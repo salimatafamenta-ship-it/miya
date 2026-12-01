@@ -445,9 +445,22 @@ async function prendreMission(): Promise<Mission | null> {
   return prise as Mission | null;
 }
 
+// Le plan gratuit Vercel limite les tâches planifiées à une par jour : le robot, toujours
+// allumé, déclenche /api/cron toutes les heures (emails, relances, synthèses).
+let dernierCron = 0;
+async function declencherCron() {
+  if (!process.env.APP_URL || !process.env.CRON_SECRET || Date.now() - dernierCron < 3600_000) return;
+  dernierCron = Date.now();
+  try {
+    const r = await fetch(`${process.env.APP_URL}/api/cron`, { headers: { authorization: `Bearer ${process.env.CRON_SECRET}` } });
+    console.log(`Tâches planifiées : ${r.status}`);
+  } catch (e) { console.error("Tâches planifiées injoignables", e); }
+}
+
 async function boucle() {
   console.log("Robot navigateur démarré.");
   for (;;) {
+    await declencherCron();
     const m = await prendreMission().catch((e) => { console.error(e); return null; });
     if (!m) { await new Promise((r) => setTimeout(r, PAUSE_MS)); continue; }
     console.log(`Mission ${m.id} : ${m.titre}`);
