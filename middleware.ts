@@ -21,7 +21,7 @@ export async function middleware(request: NextRequest) {
 
   // Rafraîchit la session et protège l'espace privé
   const { data } = await supabase.auth.getUser();
-  const prive = ["/espace", "/bienvenue"].some((p) => request.nextUrl.pathname.startsWith(p));
+  const prive = ["/espace", "/bienvenue", "/reinitialiser"].some((p) => request.nextUrl.pathname.startsWith(p));
   if (!data.user && prive) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
