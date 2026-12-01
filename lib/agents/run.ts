@@ -160,7 +160,8 @@ export async function executerAgent(
     const regles = (ctx.magasin?.parametres ?? {}) as Record<string, unknown>;
     const texte = `Règles du magasin (questionnaire d'accueil) : ${JSON.stringify(regles)}\n\n${agent.prompt(input, ctx)}`;
     const output = (await appelerClaude({
-      system, schema: agent.schema.extend(CHAMPS_COMMUNS), effort: agent.effort, texte, fichiers,
+      // Actions directes : préparation rapide, le robot vérifie de toute façon sur la plateforme
+      system, schema: agent.schema.extend(CHAMPS_COMMUNS), effort: agent.directe ? "low" : agent.effort, texte, fichiers,
     })) as Record<string, unknown>;
 
     // Supervision : un second passage de Claude contrôle le résultat.

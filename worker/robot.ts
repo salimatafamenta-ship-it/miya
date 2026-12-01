@@ -468,7 +468,8 @@ Règles générales du magasin : ${JSON.stringify(magasin?.parametres ?? {})}`;
         messages.push({ role: "user", content: recit });
       }
       const rep = await anthropic.messages.create({
-        model: MODELE, max_tokens: 16000, output_config: { effort: "high" },
+        // « medium » : nettement plus rapide à chaque étape à l'écran, l'opticien guide en cas de doute
+        model: MODELE, max_tokens: 16000, output_config: { effort: "medium" },
         system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
         tools, messages,
       });
@@ -679,6 +680,11 @@ async function declencherCron() {
 async function boucle() {
   console.log(`Robot navigateur démarré (mode ${MODE === "local" ? "PC du magasin, Google Chrome" : "cloud"}).`);
   for (;;) {
+    // Signal de vie : la plateforme sait que le robot tourne (sinon elle prévient l'opticien)
+    await db.from("robots_actifs").upsert({
+      cle: MODE === "local" ? `local:${process.env.ROBOT_MAGASIN ?? "tous"}` : "cloud",
+      mode: MODE, owner_id: process.env.ROBOT_MAGASIN ?? null, vu_le: new Date().toISOString(),
+    }).then(() => {}, () => {});
     await declencherCron();
     const m = await prendreMission().catch((e) => { console.error(e); return null; });
     if (!m) { await new Promise((r) => setTimeout(r, PAUSE_MS)); continue; }

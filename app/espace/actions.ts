@@ -344,6 +344,8 @@ export async function supprimerAcces(id: string) {
 export type EtatMission = {
   titre: string; statut: string; maj: string; image: string | null;
   etapes: { t: string; texte: string }[]; resultat: Record<string, unknown>; dossierId: string | null;
+  /** La mission attend mais aucun robot n'est allumé pour ce magasin. */
+  robotAbsent: "local" | "cloud" | null;
 };
 
 const COMMANDES = ["prendre", "rendre", "clic", "double_clic", "texte", "touche", "defiler"] as const;
@@ -367,7 +369,17 @@ export async function etatMission(id: string): Promise<EtatMission | null> {
     // Paramètre de version : force le navigateur à recharger la nouvelle capture
     image = data?.signedUrl ? `${data.signedUrl}&v=${encodeURIComponent(m.updated_at)}` : null;
   }
+  // Un robot a-t-il donné signe de vie dans les 30 dernières secondes ?
+  let robotAbsent: EtatMission["robotAbsent"] = null;
+  if (m.statut === "en_attente") {
+    const { data: mag } = await supabase.from("magasins").select("robot").maybeSingle();
+    const mode = (mag?.robot ?? "cloud") as "local" | "cloud";
+    const { data: vus } = await supabase.from("robots_actifs").select("vu_le").eq("mode", mode)
+      .gte("vu_le", new Date(Date.now() - 30_000).toISOString()).limit(1);
+    if (!vus?.length) robotAbsent = mode;
+  }
   return {
+    robotAbsent,
     titre: m.titre, statut: m.statut, maj: m.updated_at, image, dossierId: m.dossier_id,
     etapes: ((m.journal ?? []) as { t: string; texte: string }[]).slice(-40),
     resultat: (m.resultat ?? {}) as Record<string, unknown>,

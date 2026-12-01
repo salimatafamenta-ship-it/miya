@@ -437,6 +437,19 @@ create policy "commandes_insert_own" on public.commandes_mission for insert to a
     select 1 from public.missions m where m.id = mission_id and m.owner_id = (select auth.uid())));
 grant select, insert on public.commandes_mission to authenticated;
 
+-- Signal de vie des robots (la plateforme prévient l'opticien si aucun robot ne tourne)
+create table public.robots_actifs (
+  cle        text primary key,            -- cloud, ou local:<owner_id>
+  mode       text not null check (mode in ('cloud', 'local')),
+  owner_id   uuid references auth.users(id) on delete cascade,
+  vu_le      timestamptz not null default now()
+);
+create index robots_actifs_owner_idx on public.robots_actifs(owner_id);
+alter table public.robots_actifs enable row level security;
+create policy "robots_lecture" on public.robots_actifs for select to authenticated
+  using (owner_id is null or owner_id = (select auth.uid()));
+grant select on public.robots_actifs to authenticated;
+
 -- Index des clés étrangères (performances des jointures et suppressions)
 create index dossiers_client_idx on public.dossiers(client_id);
 create index missions_pec_idx on public.missions(pec_id);

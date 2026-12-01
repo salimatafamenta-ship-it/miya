@@ -67,6 +67,18 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
         </div>
       </div>
 
+      {etat.robotAbsent === "local" && (
+        <div className="bandeau-main stack">
+          <strong>⚠️ Le robot du magasin n'est pas lancé sur votre PC.</strong>
+          <span>Votre magasin est réglé sur « Chrome, sur le PC du magasin ». La mission démarrera dès que le robot sera lancé :
+            dans le dossier du projet, exécutez <code>scripts\robot-magasin.ps1</code> et laissez la fenêtre ouverte.
+            Vous pouvez aussi passer sur « Sur le serveur » dans <Link href="/espace/acces">Réglages → Accès</Link>.</span>
+        </div>
+      )}
+      {etat.robotAbsent === "cloud" && (
+        <div className="bandeau-main"><strong>⚠️ Le robot serveur ne répond pas pour le moment. La mission démarrera dès son retour.</strong></div>
+      )}
+
       {aLaMain && (
         <div className="bandeau-main stack">
           <strong>Claude vous a passé la main{demande ? ` : ${demande}` : "."}</strong>
