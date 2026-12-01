@@ -110,23 +110,45 @@ dépendent du contrat du client : liste ce qu'il faut confirmer auprès de la mu
   {
     id: "facturation",
     titre: "Faire une facture",
-    description: "Décrivez la vente en une phrase, je prépare la facture avec la répartition Sécu / mutuelle / client.",
+    description: "Décrivez la vente en une phrase : je fais la facture, je la saisis dans votre logiciel et je lance la télétransmission.",
     icone: "💶",
     fichier: "optionnel",
-    aideFichier: "Devis signé ou bon de commande (facultatif)",
+    aideFichier: "Devis signé, attestation CSS / carte mutuelle (facultatif)",
     champs: [
       { name: "client", label: "Client", type: "text", requis: true },
-      { name: "vente", label: "Ce qui a été vendu", type: "textarea", requis: true, placeholder: "Monture Ray-Ban 189 €, 2 verres progressifs Varilux 2x310 €, tiers payant mutuelle MGEN" },
+      { name: "couverture", label: "Couverture du client", type: "select", options: [
+        "Mutuelle / complémentaire classique",
+        "CSS (ex-CMU) sans participation",
+        "CSS avec participation financière",
+        "Sans complémentaire",
+        "Autre / je ne sais pas",
+      ] },
+      { name: "vente", label: "Ce qui a été vendu", type: "textarea", requis: true, placeholder: "Monture 100% Santé, 2 verres unifocaux classe A, tiers payant" },
     ],
     besoins: [],
     effort: "medium",
-    action: { id: "enregistrer_facture", label: "Enregistrer la facture" },
+    // Pas de bouton : la facture est enregistrée puis saisie dans le logiciel par le robot (missions)
     system: `Tâche : établir une facture d'optique conforme (lignes détaillées monture / verres / suppléments,
 TVA 20 % sauf indication contraire, mentions obligatoires). Pour les codes LPP, ne donne un code que
 si tu en es certain, sinon null et un point à vérifier. Répartis le total entre Sécurité sociale,
-mutuelle (tiers payant) et reste à charge client.`,
+complémentaire (tiers payant) et reste à charge client, puis indique comment la facturer et la
+télétransmettre dans le logiciel du magasin.
+
+Client bénéficiaire de la Complémentaire santé solidaire (CSS, ex-CMU) :
+- l'équipement doit relever du panier 100% Santé (classe A) pour être pris en charge sans reste à charge ;
+- tiers payant intégral : part obligatoire (Sécurité sociale) + part complémentaire (organisme
+  gestionnaire de la CSS, souvent la CPAM elle-même), reste à charge client = 0 ;
+- si le client a choisi un équipement hors panier 100% Santé, signale-le en point à vérifier
+  (prise en charge limitée, reste à charge à faire accepter par écrit) ;
+- vérifie la validité de l'attestation CSS à la date de facturation ; si elle n'est pas fournie,
+  ajoute-la aux points à vérifier.
+Ces règles évoluent : signale comme « à vérifier » tout montant de prise en charge dont tu n'es pas sûr.`,
     schema: z.object({
       client_nom: z.string(),
+      regime: z.enum(["mutuelle", "css_sans_participation", "css_avec_participation", "sans_complementaire", "autre"]),
+      organisme_complementaire: nul(z.string()),
+      tiers_payant: z.enum(["integral", "partiel_secu", "partiel_mutuelle", "aucun"]),
+      teletransmission: z.boolean(),
       lignes: z.array(z.object({
         designation: z.string(),
         code_lpp: nul(z.string()),
@@ -142,7 +164,8 @@ mutuelle (tiers payant) et reste à charge client.`,
       mentions: z.array(z.string()),
       points_a_verifier: z.array(z.string()),
     }),
-    prompt: (i, ctx) => `${magasinTxt(ctx)}\nDate : ${ctx.aujourdhui}\nClient : ${i.client}\nVente : ${i.vente}`,
+    prompt: (i, ctx) => `${magasinTxt(ctx)}\nDate : ${ctx.aujourdhui}\nClient : ${i.client}\n` +
+      `Couverture : ${i.couverture || "non précisée"}\nVente : ${i.vente}`,
   },
   {
     id: "paiements",
