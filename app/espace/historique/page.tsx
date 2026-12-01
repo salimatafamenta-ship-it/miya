@@ -1,0 +1,36 @@
+import Link from "next/link";
+import { requireUser } from "@/lib/supabase/server";
+import { getAgent } from "@/lib/agents/definitions";
+
+export default async function HistoriquePage() {
+  const { supabase } = await requireUser();
+  const { data: runs } = await supabase.from("agent_runs")
+    .select("id, agent_id, dossier_id, statut, created_at, output")
+    .order("created_at", { ascending: false }).limit(100);
+
+  return (
+    <div className="stack-lg">
+      <h1>Historique de l'assistant</h1>
+      <div className="card table-wrap">
+        <table>
+          <thead><tr><th>Date</th><th>Tâche</th><th>Ce qui a été fait</th><th>Statut</th><th></th></tr></thead>
+          <tbody>
+            {(runs ?? []).map((r) => {
+              const a = getAgent(r.agent_id);
+              const o = (r.output ?? {}) as { observation?: string };
+              return (
+                <tr key={r.id}>
+                  <td>{new Date(r.created_at).toLocaleString("fr-FR")}</td>
+                  <td>{a?.icone} {a?.titre ?? r.agent_id}</td>
+                  <td className="pre">{o.observation ?? "—"}</td>
+                  <td>{r.statut === "ok" ? "✅" : "⚠️ " + r.statut}</td>
+                  <td>{r.dossier_id && <Link href={`/espace/dossiers/${r.dossier_id}`}>Dossier →</Link>}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

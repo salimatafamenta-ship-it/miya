@@ -1,0 +1,32 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { requireUser } from "@/lib/supabase/server";
+import { seDeconnecter } from "@/app/login/actions";
+
+export default async function EspaceLayout({ children }: { children: React.ReactNode }) {
+  const { supabase, user } = await requireUser();
+  const { data: magasin } = await supabase.from("magasins").select("nom, onboarding_termine").maybeSingle();
+  // Le questionnaire d'accueil est obligatoire avant d'utiliser l'espace
+  if (!magasin?.onboarding_termine) redirect("/bienvenue");
+
+  return (
+    <div className="shell">
+      <nav className="nav">
+        <Link href="/espace" className="brand">👓 {magasin?.nom || "Mon magasin"}</Link>
+        <Link href="/espace">Tableau de bord</Link>
+        <Link href="/espace/dossiers">Dossiers</Link>
+        <Link href="/espace/missions">Missions web</Link>
+        <Link href="/espace/emails">Emails</Link>
+        <Link href="/espace/factures">Factures & paiements</Link>
+        <Link href="/espace/stock">Stock</Link>
+        <Link href="/espace/historique">Historique</Link>
+        <Link href="/espace/reglages">Réglages</Link>
+        {user.app_metadata?.role === "admin" && <Link href="/espace/admin">🛠️ Admin</Link>}
+        <form action={seDeconnecter}>
+          <button className="link">Se déconnecter</button>
+        </form>
+      </nav>
+      <main className="content">{children}</main>
+    </div>
+  );
+}

@@ -1,0 +1,394 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { requireUser } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { executerAgent, fichierDepuisFile, traiterDepot, type Resultat } from "@/lib/agents/run";
+import { getAgent } from "@/lib/agents/definitions";
+import { chiffrer } from "@/lib/crypto";
+import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
+import { TOUTES_QUESTIONS } from "@/lib/questionnaire";
+
+export type EtatAgent = Resultat | null;
+const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
+
+// ---------------------------------------------------------------- Agents
+export async function lancerAgent(_: EtatAgent, form: FormData): Promise<EtatAgent> {
+  const { supabase, user } = await requireUser();
+  const agent = getAgent(txt(form, "agent_id"));
+  if (!agent) return { ok: false, agentId: "", error: "Assistant inconnu." };
+  const input = Object.fromEntries(agent.champs.map((c) => [c.name, txt(form, c.name)]));
+  const fichier = await fichierDepuisFile(form.get("fichier") as File | null);
+  return executerAgent(supabase, user.id, agent.id, input, fichier ? [fichier] : []);
+}
+
+/** Dépôt libre sur le tableau de bord : Claude choisit l'assistant. */
+export async function deposer(_: EtatAgent, form: FormData): Promise<EtatAgent> {
+  const { supabase, user } = await requireUser();
+  const fichier = await fichierDepuisFile(form.get("fichier") as File | null);
+  const texte = txt(form, "texte");
+  if (!fichier && !texte) return { ok: false, agentId: "", error: "Déposez un document ou écrivez votre demande." };
+  const res = await traiterDepot(supabase, user.id, texte, fichier ? [fichier] : []);
+  revalidatePath("/espace");
+  return res;
+}
+
+async function lireRun(runId: string) {
+  const { supabase, user } = await requireUser();
+  const { data: run } = await supabase.from("agent_runs").select("agent_id, output, dossier_id").eq("id", runId).single();
+  if (!run?.output) throw new Error("Résultat introuvable.");
+  return { supabase, user, output: run.output as Record<string, unknown>, dossierId: run.dossier_id as string | null };
+}
+
+/** Trace dans le journal du dossier une action validée par l'opticien. */
+async function noter(supabase: Awaited<ReturnType<typeof requireUser>>["supabase"], dossierId: string | null, texte: string, auteur: "ia" | "opticien" = "opticien") {
+  if (!dossierId) return;
+  await supabase.from("observations").insert({ dossier_id: dossierId, auteur, texte });
+  await supabase.from("dossiers").update({ updated_at: new Date().toISOString() }).eq("id", dossierId);
+}
+
+// ---------------------------------------------------------------- Dossiers
+export async function creerDossier(form: FormData) {
+  const { supabase } = await requireUser();
+  const { data } = await supabase.from("dossiers").insert({ titre: txt(form, "titre") }).select("id").single();
+  if (data) redirect(`/espace/dossiers/${data.id}`);
+}
+
+export async function ajouterObservation(form: FormData) {
+  const { supabase } = await requireUser();
+  const id = txt(form, "dossier_id");
+  await noter(supabase, id, txt(form, "texte"));
+  revalidatePath(`/espace/dossiers/${id}`);
+}
+
+export async function changerEtape(form: FormData) {
+  const { supabase } = await requireUser();
+  const id = txt(form, "dossier_id");
+  const etape = txt(form, "etape");
+  await supabase.from("dossiers").update({ etape }).eq("id", id);
+  await noter(supabase, id, `Étape → ${etape}.`);
+  revalidatePath(`/espace/dossiers/${id}`);
+}
+
+// Les actions relisent le résultat en base (jamais depuis le navigateur)
+export async function enregistrerFacture(runId: string) {
+  const { supabase, output: o, dossierId } = await lireRun(runId);
+  const annee = new Date().getFullYear();
+  const { count } = await supabase.from("factures").select("id", { count: "exact", head: true })
+    .gte("date_emission", `${annee}-01-01`);
+  const echeance = new Date(Date.now() + Number(o.echeance_jours ?? 30) * 86400000).toISOString().slice(0, 10);
+  const numero = `F-${annee}-${String((count ?? 0) + 1).padStart(4, "0")}`;
+  await noter(supabase, dossierId, `Facture ${numero} enregistrée : ${o.total_ttc} € TTC (Sécu ${o.part_secu} €, mutuelle ${o.part_mutuelle} €, client ${o.reste_a_charge} €), échéance ${echeance}.`);
+  if (dossierId) await supabase.from("dossiers").update({ etape: "facture" }).eq("id", dossierId);
+  const { error } = await supabase.from("factures").insert({
+    numero, dossier_id: dossierId,
+    client_nom: o.client_nom, montant_ttc: o.total_ttc, part_secu: o.part_secu,
+    part_mutuelle: o.part_mutuelle, reste_a_charge: o.reste_a_charge,
+    statut: "emise", echeance, details: o,
+  });
+  if (error) throw new Error(error.message);
+  redirect("/espace/factures");
+}
+
+type MontureExtraite = {
+  marque: string; modele: string; reference: string; coloris: string; calibre: string;
+  ean: string | null; matiere: string; genre: string; prix_achat_ht: number | null;
+  prix_vente_ttc: number | null; quantite: number;
+};
+
+export async function ajouterAuStock(runId: string) {
+  const { supabase, output: o } = await lireRun(runId);
+  for (const m of (o.montures as MontureExtraite[]) ?? []) {
+    const cle = { marque: m.marque, reference: m.reference, coloris: m.coloris, calibre: m.calibre };
+    const { data: existe } = await supabase.from("montures").select("id, quantite").match(cle).maybeSingle();
+    if (existe) {
+      await supabase.from("montures").update({ quantite: existe.quantite + m.quantite }).eq("id", existe.id);
+    } else {
+      await supabase.from("montures").insert({
+        ...cle, modele: m.modele, ean: m.ean ?? "", matiere: m.matiere, genre: m.genre,
+        fournisseur: (o.fournisseur as string) ?? "", prix_achat_ht: m.prix_achat_ht,
+        prix_vente_ttc: m.prix_vente_ttc, quantite: m.quantite,
+      });
+    }
+  }
+  await supabase.from("taches").update({ statut: "fait" }).eq("type", "stock").contains("lien", { run_id: runId });
+  redirect("/espace/stock");
+}
+
+export async function creerClient(runId: string) {
+  const { supabase, output: o } = await lireRun(runId);
+  const p = (o.patient ?? {}) as { nom?: string; prenom?: string; date_naissance?: string };
+  const { error } = await supabase.from("clients").insert({
+    nom: p.nom ?? "(à compléter)", prenom: p.prenom ?? "",
+    date_naissance: /^\d{4}-\d{2}-\d{2}$/.test(p.date_naissance ?? "") ? p.date_naissance : null,
+    notes: `Ordonnance lue le ${new Date().toLocaleDateString("fr-FR")}`,
+  });
+  if (error) throw new Error(error.message);
+  revalidatePath("/espace");
+}
+
+// ---------------------------------------------------------------- Prises en charge (PEC)
+type PecExtraite = {
+  operation: "demande" | "annulation"; plateforme: string; organisme: string;
+  beneficiaire: { nom: string | null; prenom: string | null };
+  montant_demande_mutuelle: number; numero_pec: string | null; motif_annulation: string | null;
+  etapes_portail: string[]; message_mutuelle: string | null; client_dossier: string | null;
+};
+
+export async function enregistrerPec(runId: string) {
+  const { supabase, output, dossierId } = await lireRun(runId);
+  const o = output as unknown as PecExtraite;
+  const client = o.client_dossier ?? [o.beneficiaire.nom, o.beneficiaire.prenom].filter(Boolean).join(" ");
+  const etapes = o.etapes_portail.map((e, i) => `${i + 1}. ${e}`).join("\n");
+
+  if (o.operation === "demande") {
+    await supabase.from("prises_en_charge").insert({
+      dossier_id: dossierId, run_id: runId, client_nom: client, organisme: o.organisme,
+      plateforme: o.plateforme, montant_demande: o.montant_demande_mutuelle, details: o,
+    });
+    await supabase.from("taches").insert({
+      type: "pec", source: "agent", dossier_id: dossierId,
+      titre: `🏥 Envoyer la demande de prise en charge — ${client} (${o.plateforme})`,
+      detail: `Montant demandé : ${o.montant_demande_mutuelle} €\n\nÀ faire sur ${o.plateforme} :\n${etapes}`,
+      lien: { run_id: runId },
+    });
+    if (dossierId) await supabase.from("dossiers").update({ etape: "devis" }).eq("id", dossierId);
+    await noter(supabase, dossierId, `Demande de PEC préparée : ${o.organisme} via ${o.plateforme}, ${o.montant_demande_mutuelle} € demandés. En attente d'envoi.`, "ia");
+  } else {
+    const { data: pec } = await supabase.from("prises_en_charge").select("id")
+      .eq("numero_pec", o.numero_pec ?? "").limit(1).maybeSingle();
+    if (pec) {
+      await supabase.from("prises_en_charge").update({
+        statut: "annulation_demandee", motif: o.motif_annulation ?? "", updated_at: new Date().toISOString(),
+      }).eq("id", pec.id);
+    }
+    await supabase.from("taches").insert({
+      type: "pec", source: "agent", dossier_id: dossierId,
+      titre: `🏥 Annuler la prise en charge n° ${o.numero_pec ?? "?"} — ${client} (${o.plateforme})`,
+      detail: `Motif : ${o.motif_annulation ?? "—"}\n\nÀ faire sur ${o.plateforme} :\n${etapes}` +
+        (o.message_mutuelle ? `\n\nMessage à envoyer si pas d'annulation en ligne :\n${o.message_mutuelle}` : "") +
+        (pec ? "" : "\n\n⚠️ PEC introuvable dans l'application : vérifier le numéro."),
+      lien: { run_id: runId },
+    });
+    await noter(supabase, dossierId, `Annulation de la PEC n° ${o.numero_pec ?? "?"} préparée (${o.plateforme}). Motif : ${o.motif_annulation ?? "—"}.`, "ia");
+  }
+  revalidatePath("/espace");
+  if (dossierId) redirect(`/espace/dossiers/${dossierId}`);
+}
+
+/** Suivi : envoyée, accordée (n°, montant, validité), refusée (motif → apprentissage), annulée. */
+export async function majPec(form: FormData) {
+  const { supabase } = await requireUser();
+  const id = txt(form, "pec_id");
+  const statut = txt(form, "statut");
+  const motif = txt(form, "motif");
+  const montant = txt(form, "montant_accorde").replace(",", ".");
+  const { data: pec } = await supabase.from("prises_en_charge")
+    .update({
+      statut, motif,
+      ...(txt(form, "numero_pec") ? { numero_pec: txt(form, "numero_pec") } : {}),
+      ...(montant ? { montant_accorde: Number(montant) } : {}),
+      ...(txt(form, "date_validite") ? { date_validite: txt(form, "date_validite") } : {}),
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", id).select("dossier_id, run_id, client_nom, organisme").single();
+  if (!pec) return;
+
+  const libelle: Record<string, string> = {
+    envoyee: "envoyée", accordee: "ACCORDÉE", refusee: "REFUSÉE", annulee: "annulée",
+  };
+  await noter(supabase, pec.dossier_id, `PEC ${pec.organisme} ${libelle[statut] ?? statut}` +
+    (txt(form, "numero_pec") ? ` — n° ${txt(form, "numero_pec")}` : "") +
+    (montant ? ` — ${montant} € accordés` : "") + (motif ? ` — motif : ${motif}` : "") + ".");
+
+  // Un refus nourrit l'amélioration continue (sans donnée personnelle dans la leçon finale)
+  if (statut === "refusee") {
+    await supabase.from("retours").insert({
+      run_id: pec.run_id, agent_id: "prise_en_charge", correct: false,
+      commentaire: `Refus de prise en charge ${pec.organisme} : ${motif || "motif non précisé"}`,
+    });
+    await supabase.from("taches").insert({
+      type: "pec", source: "agent", dossier_id: pec.dossier_id,
+      titre: `🔴 PEC refusée — ${pec.client_nom}`,
+      detail: `Motif : ${motif || "non précisé"}\nCorriger et renvoyer la demande, ou préparer une dérogation.`,
+    });
+  }
+  if (statut === "accordee" && pec.dossier_id) {
+    await supabase.from("dossiers").update({ etape: "commande" }).eq("id", pec.dossier_id).eq("etape", "devis");
+  }
+  if (pec.dossier_id) revalidatePath(`/espace/dossiers/${pec.dossier_id}`);
+}
+
+// ---------------------------------------------------------------- Retours / apprentissage
+export async function donnerRetour(form: FormData) {
+  const { supabase } = await requireUser();
+  await supabase.from("retours").insert({
+    run_id: txt(form, "run_id") || null, agent_id: txt(form, "agent_id"),
+    correct: txt(form, "correct") === "oui",
+    commentaire: txt(form, "commentaire"), correction: txt(form, "correction"),
+  });
+}
+
+async function requireAdmin() {
+  const { user } = await requireUser();
+  // Rôle posé dans app_metadata (non modifiable par l'utilisateur), jamais user_metadata
+  if (user.app_metadata?.role !== "admin") redirect("/espace");
+  return createAdminClient();
+}
+
+export async function statuerLecon(id: string, statut: "validee" | "rejetee") {
+  const admin = await requireAdmin();
+  await admin.from("lecons").update({ statut }).eq("id", id);
+  revalidatePath("/espace/admin");
+}
+
+export async function ajouterLeconAdmin(form: FormData) {
+  const admin = await requireAdmin();
+  await admin.from("lecons").insert({
+    agent_id: txt(form, "agent_id"), texte: txt(form, "texte"), origine: "admin", statut: "validee",
+  });
+  revalidatePath("/espace/admin");
+}
+
+// ---------------------------------------------------------------- Factures / paiements
+export async function ajouterPaiement(form: FormData) {
+  const { supabase } = await requireUser();
+  const montant = Number(txt(form, "montant").replace(",", "."));
+  if (!(montant > 0)) return;
+  await supabase.from("paiements").insert({
+    facture_id: txt(form, "facture_id"), montant, payeur: txt(form, "payeur"), mode: txt(form, "mode"),
+  });
+  revalidatePath("/espace/factures");
+}
+
+// ---------------------------------------------------------------- Stock
+export async function majQuantite(id: string, delta: number) {
+  const { supabase } = await requireUser();
+  const { data } = await supabase.from("montures").select("quantite").eq("id", id).single();
+  if (data) await supabase.from("montures").update({ quantite: Math.max(0, data.quantite + delta) }).eq("id", id);
+  revalidatePath("/espace/stock");
+}
+
+// ---------------------------------------------------------------- Tâches
+export async function terminerTache(id: string) {
+  const { supabase } = await requireUser();
+  await supabase.from("taches").update({ statut: "fait" }).eq("id", id);
+  revalidatePath("/espace");
+}
+
+export async function envoyerBrouillon(form: FormData) {
+  const { supabase, user } = await requireUser();
+  await envoyerEmail(user.id, { to: txt(form, "to"), subject: txt(form, "subject"), text: txt(form, "text") });
+  await supabase.from("taches").update({ statut: "fait" }).eq("id", txt(form, "tache_id"));
+  revalidatePath("/espace");
+}
+
+// ---------------------------------------------------------------- Emails
+export async function repondreEmail(form: FormData) {
+  const { supabase, user } = await requireUser();
+  const { data: e } = await supabase.from("emails").select("id, message_id, expediteur").eq("id", txt(form, "email_id")).single();
+  if (!e) return;
+  const to = e.expediteur.match(/<([^>]+)>/)?.[1] ?? e.expediteur;
+  await envoyerEmail(user.id, {
+    to, subject: txt(form, "subject"), text: txt(form, "text"),
+    inReplyTo: e.message_id.startsWith("uid-") ? undefined : e.message_id,
+  });
+  await supabase.from("emails").update({ statut: "repondu", reponse: txt(form, "text") }).eq("id", e.id);
+  await supabase.from("taches").update({ statut: "fait" }).contains("lien", { email_id: e.id });
+  revalidatePath("/espace/emails");
+}
+
+export async function classerEmail(id: string) {
+  const { supabase } = await requireUser();
+  await supabase.from("emails").update({ statut: "classe" }).eq("id", id);
+  await supabase.from("taches").update({ statut: "fait" }).contains("lien", { email_id: id });
+  revalidatePath("/espace/emails");
+}
+
+export async function releverMaintenant() {
+  const { user } = await requireUser();
+  await releverEmails(user.id);
+  revalidatePath("/espace");
+  revalidatePath("/espace/emails");
+}
+
+// ---------------------------------------------------------------- Coffre-fort des accès
+export async function ajouterAcces(form: FormData) {
+  const { supabase } = await requireUser();
+  const url = txt(form, "url");
+  if (!/^https:\/\//.test(url)) throw new Error("L'adresse doit commencer par https://");
+  await supabase.from("acces").insert({
+    nom: txt(form, "nom"), type: txt(form, "type"), url, identifiant: txt(form, "identifiant"),
+    mot_de_passe_chiffre: chiffrer(txt(form, "mot_de_passe")), consignes: txt(form, "consignes"),
+  });
+  revalidatePath("/espace/acces");
+}
+
+export async function supprimerAcces(id: string) {
+  const { supabase } = await requireUser();
+  await supabase.from("acces").delete().eq("id", id);
+  revalidatePath("/espace/acces");
+}
+
+// ---------------------------------------------------------------- Missions du robot navigateur
+export async function relancerMission(id: string) {
+  const { supabase } = await requireUser();
+  await supabase.from("missions").update({ statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString() })
+    .eq("id", id).in("statut", ["a_valider", "echec", "besoin_humain"]);
+  revalidatePath("/espace/missions");
+}
+
+// ---------------------------------------------------------------- Questionnaire d'accueil
+export async function enregistrerQuestionnaire(json: string) {
+  const { supabase, user } = await requireUser();
+  const valides = new Set(TOUTES_QUESTIONS.map((q) => q.id));
+  const brut = JSON.parse(json) as Record<string, unknown>;
+  const rep = Object.fromEntries(Object.entries(brut).filter(([k]) => valides.has(k)));
+  const s = (k: string) => (typeof rep[k] === "string" ? (rep[k] as string) : "");
+  await supabase.from("magasins").update({
+    parametres: rep,
+    nom: s("nom"), adresse: s("adresse"), siret: s("siret"), numero_adeli: s("numero_adeli"),
+    finess: s("finess"), telephone: s("telephone"), email: s("email"),
+    autonomie: s("autonomie").startsWith("Validation") ? "validation" : "totale",
+    onboarding_termine: true,
+  }).eq("owner_id", user.id);
+  revalidatePath("/espace", "layout");
+  redirect("/espace/reglages?bienvenue=1");
+}
+
+// ---------------------------------------------------------------- Réglages
+export async function majMagasin(form: FormData) {
+  const { supabase, user } = await requireUser();
+  const champs = ["nom", "adresse", "siret", "numero_adeli", "finess", "telephone", "email", "mentions_facture"];
+  await supabase.from("magasins").update(Object.fromEntries(champs.map((c) => [c, txt(form, c)]))).eq("owner_id", user.id);
+  revalidatePath("/espace", "layout");
+}
+
+export type EtatBoite = { error?: string; ok?: boolean };
+
+export async function connecterBoiteMail(_: EtatBoite, form: FormData): Promise<EtatBoite> {
+  const { supabase, user } = await requireUser();
+  const cfg = {
+    email: txt(form, "email"), utilisateur: txt(form, "utilisateur") || txt(form, "email"),
+    imap_host: txt(form, "imap_host"), imap_port: Number(txt(form, "imap_port") || 993),
+    smtp_host: txt(form, "smtp_host"), smtp_port: Number(txt(form, "smtp_port") || 465),
+  };
+  const pass = txt(form, "mot_de_passe");
+  try {
+    await testerImap({ host: cfg.imap_host, port: cfg.imap_port, user: cfg.utilisateur, pass });
+  } catch {
+    return { error: "Connexion impossible : vérifiez le serveur et le mot de passe (mot de passe d'application pour Gmail/Outlook)." };
+  }
+  const { error } = await supabase.from("boites_mail")
+    .upsert({ owner_id: user.id, ...cfg, mot_de_passe_chiffre: chiffrer(pass), dernier_uid: 0 }, { onConflict: "owner_id" });
+  if (error) return { error: error.message };
+  revalidatePath("/espace/reglages");
+  return { ok: true };
+}
+
+export async function basculerPlanif(id: string, actif: boolean) {
+  const { supabase } = await requireUser();
+  await supabase.from("taches_planifiees").update({ actif }).eq("id", id);
+  revalidatePath("/espace/reglages");
+}

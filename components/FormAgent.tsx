@@ -1,0 +1,45 @@
+"use client";
+
+import { useActionState } from "react";
+import { getAgent } from "@/lib/agents/definitions";
+import { lancerAgent, type EtatAgent } from "@/app/espace/actions";
+import { Resultat } from "./Resultat";
+
+export function FormAgent({ agentId, factures }: { agentId: string; factures: { id: string; libelle: string }[] }) {
+  const agent = getAgent(agentId)!;
+  const [etat, action, pending] = useActionState<EtatAgent, FormData>(lancerAgent, null);
+
+  return (
+    <>
+      <form action={action} className="card stack">
+        <input type="hidden" name="agent_id" value={agent.id} />
+        {agent.fichier !== "aucun" && (
+          <label className="dropzone">
+            <input type="file" name="fichier" accept="image/*,application/pdf" capture="environment" required={agent.fichier === "requis"} />
+            <span className="big">📷</span>
+            <strong>{agent.aideFichier}</strong>
+          </label>
+        )}
+        {agent.champs.map((c) => (
+          <label key={c.name}>
+            {c.label}
+            {c.type === "textarea" ? (
+              <textarea name={c.name} rows={3} placeholder={c.placeholder} required={c.requis} />
+            ) : c.type === "select" ? (
+              <select name={c.name}>{c.options!.map((o) => <option key={o}>{o}</option>)}</select>
+            ) : c.type === "facture" ? (
+              <select name={c.name} required={c.requis}>
+                {factures.length ? factures.map((f) => <option key={f.id} value={f.id}>{f.libelle}</option>)
+                  : <option value="">Aucune facture impayée</option>}
+              </select>
+            ) : (
+              <input name={c.name} placeholder={c.placeholder} required={c.requis} />
+            )}
+          </label>
+        ))}
+        <button disabled={pending} className="big-btn">{pending ? "Claude travaille…" : "Lancer"}</button>
+      </form>
+      {etat && <Resultat res={etat} />}
+    </>
+  );
+}

@@ -1,0 +1,54 @@
+import Link from "next/link";
+import { requireUser } from "@/lib/supabase/server";
+import { FormBoiteMail } from "@/components/FormBoiteMail";
+import { basculerPlanif } from "../actions";
+
+const PLANIFS: Record<string, string> = {
+  tri_emails: "📥 Relever et trier les emails, préparer les réponses (toutes les heures)",
+  relances_impayes: "🔔 Préparer les relances des factures en retard (chaque jour)",
+  synthese_hebdo: "📊 Synthèse des paiements en attente (chaque semaine)",
+};
+
+export default async function ReglagesPage() {
+  const { supabase } = await requireUser();
+  const [{ data: boite }, { data: planifs }] = await Promise.all([
+    supabase.from("boites_mail").select("email").maybeSingle(),
+    supabase.from("taches_planifiees").select("id, type, actif, derniere_execution").order("type"),
+  ]);
+
+  return (
+    <div className="stack-lg narrow">
+      <h1>Réglages</h1>
+
+      <section className="card stack">
+        <h2>Mon magasin</h2>
+        <Link href="/bienvenue">📋 Modifier mes réponses au questionnaire (reste à charge, verriers, plateformes, autonomie…) →</Link>
+        <Link href="/espace/acces">🔑 Accès de l'assistant (logiciel, plateformes, verriers) →</Link>
+        <Link href="/espace/magasin">Coordonnées, SIRET, ADELI, mentions de facture →</Link>
+      </section>
+
+      <section className="card">
+        <h2>Boîte mail</h2>
+        <p className="muted">L'assistant lit les emails reçus, les classe dans les dossiers, garde les pièces jointes
+          et prépare les réponses. Rien n'est envoyé sans votre clic.</p>
+        <FormBoiteMail email={boite?.email} />
+      </section>
+
+      <section className="card">
+        <h2>Tâches automatiques</h2>
+        <ul className="planifs">
+          {(planifs ?? []).map((p) => (
+            <li key={p.id} className="row between">
+              <span>{PLANIFS[p.type] ?? p.type}
+                <br /><span className="muted">Dernière exécution : {p.derniere_execution ? new Date(p.derniere_execution).toLocaleString("fr-FR") : "jamais"}</span>
+              </span>
+              <form action={basculerPlanif.bind(null, p.id, !p.actif)}>
+                <button className={p.actif ? "" : "secondary"}>{p.actif ? "Activée" : "Désactivée"}</button>
+              </form>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}

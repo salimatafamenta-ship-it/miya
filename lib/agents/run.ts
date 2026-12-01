@@ -1,0 +1,258 @@
+import "server-only";
+import { randomUUID } from "node:crypto";
+import Anthropic from "@anthropic-ai/sdk";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { z } from "zod";
+import { getAgent, ROUTEUR_SCHEMA, ROUTEUR_SYSTEM, SYSTEM_COMMUN } from "./definitions";
+import type { Contexte } from "./types";
+import { missionsApresAgent } from "@/lib/missions";
+
+// Créé au premier appel (lit ANTHROPIC_API_KEY) : l'interface fonctionne même sans clé configurée
+let client: Anthropic | null = null;
+const anthropic = () => (client ??= new Anthropic());
+const MODELE = "claude-opus-5-5";
+
+export type Fichier = { nom: string; type: string; base64: string };
+export type Resultat =
+  | { ok: true; agentId: string; output: Record<string, unknown>; runId: string | null; dossierId: string | null }
+  | { ok: false; agentId: string; error: string };
+
+// Champs ajoutés à tous les agents : rattachement au dossier + note de journal
+const CHAMPS_COMMUNS = { client_dossier: z.string().nullable(), observation: z.string() };
+
+const SUPERVISEUR_SYSTEM = `Tu es le superviseur qualité des assistants d'un magasin d'optique.
+Vérifie le résultat produit par un assistant : exactitude par rapport au document et à la demande,
+calculs (totaux, répartition Sécu / mutuelle / reste à charge), cohérence de la correction optique,
+champs manquants, données inventées, ton des messages. Ne signale que de vrais problèmes.`;
+const SUPERVISION_SCHEMA = z.object({ valide: z.boolean(), problemes: z.array(z.string()) });
+
+const IMAGES = ["image/jpeg", "image/png", "image/gif", "image/webp"] as const;
+type ImageType = (typeof IMAGES)[number];
+
+export async function fichierDepuisFile(f: File | null): Promise<Fichier | null> {
+  if (!f || f.size === 0) return null;
+  const buf = Buffer.from(await f.arrayBuffer());
+  return { nom: f.name, type: f.type, base64: buf.toString("base64") };
+}
+
+function blocsFichiers(fichiers: Fichier[]): Anthropic.ContentBlockParam[] {
+  const blocs: Anthropic.ContentBlockParam[] = [];
+  for (const f of fichiers) {
+    if ((IMAGES as readonly string[]).includes(f.type)) {
+      blocs.push({ type: "image", source: { type: "base64", media_type: f.type as ImageType, data: f.base64 } });
+    } else if (f.type === "application/pdf") {
+      blocs.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: f.base64 } });
+    }
+  }
+  return blocs;
+}
+
+/** Appel Claude avec sortie structurée validée par le schéma Zod. */
+export async function appelerClaude<S extends z.ZodType>(opts: {
+  system: string;
+  schema: S;
+  effort: "low" | "medium" | "high";
+  texte: string;
+  fichiers: Fichier[];
+}): Promise<z.infer<S>> {
+  const response = await anthropic().messages.parse({
+    model: MODELE,
+    max_tokens: 16000,
+    // Partie stable en premier pour profiter du cache de prompt
+    system: [
+      { type: "text", text: SYSTEM_COMMUN },
+      { type: "text", text: opts.system, cache_control: { type: "ephemeral" } },
+    ],
+    output_config: { effort: opts.effort, format: zodOutputFormat(opts.schema) },
+    messages: [{ role: "user", content: [...blocsFichiers(opts.fichiers), { type: "text", text: opts.texte }] }],
+  });
+
+  if (response.stop_reason === "refusal") throw new Error("La demande n'a pas pu être traitée par l'assistant.");
+  if (response.stop_reason === "max_tokens") throw new Error("Document trop long : réponse incomplète.");
+  if (!response.parsed_output) throw new Error("Réponse illisible, réessayez.");
+  return response.parsed_output as z.infer<S>;
+}
+
+async function chargerContexte(
+  db: SupabaseClient, ownerId: string, besoins: string[], input: Record<string, string>,
+): Promise<Contexte> {
+  const { data: magasin } = await db.from("magasins")
+    .select("nom, adresse, siret, numero_adeli, finess, telephone, email, mentions_facture, autonomie, parametres")
+    .eq("owner_id", ownerId).maybeSingle();
+  const ctx: Contexte = { aujourdhui: new Date().toISOString().slice(0, 10), magasin };
+
+  const champsFacture = "numero, client_nom, date_emission, echeance, montant_ttc, part_secu, part_mutuelle, reste_a_charge, montant_paye, statut";
+  if (besoins.includes("impayes")) {
+    const { data } = await db.from("factures").select(champsFacture).eq("owner_id", ownerId)
+      .in("statut", ["emise", "payee_partiel", "en_retard"]).order("date_emission");
+    ctx.impayes = data ?? [];
+  }
+  if (besoins.includes("facture") && input.facture_id) {
+    const { data } = await db.from("factures").select(`${champsFacture}, details`)
+      .eq("owner_id", ownerId).eq("id", input.facture_id).maybeSingle();
+    ctx.facture = data;
+  }
+  if (besoins.includes("pec")) {
+    const { data } = await db.from("prises_en_charge")
+      .select("numero_pec, client_nom, organisme, plateforme, montant_accorde, statut, date_validite, created_at")
+      .eq("owner_id", ownerId).in("statut", ["a_envoyer", "envoyee", "accordee"])
+      .order("created_at", { ascending: false }).limit(50);
+    ctx.pecs = data ?? [];
+  }
+  return ctx;
+}
+
+/** Retrouve (ou crée) le dossier du client par son nom. */
+async function dossierPour(db: SupabaseClient, ownerId: string, nom: string | null, dossierId?: string) {
+  if (dossierId) return dossierId;
+  if (!nom?.trim()) return null;
+  const titre = nom.trim();
+  const { data: existe } = await db.from("dossiers").select("id").eq("owner_id", ownerId)
+    .ilike("titre", titre).neq("etape", "clos").order("updated_at", { ascending: false }).limit(1).maybeSingle();
+  if (existe) return existe.id as string;
+  const { data: cree } = await db.from("dossiers").insert({ owner_id: ownerId, titre }).select("id").single();
+  return (cree?.id as string) ?? null;
+}
+
+/** Conserve scans, photos et pièces jointes dans le stockage privé + le dossier. */
+export async function conserverFichiers(
+  db: SupabaseClient, ownerId: string, dossierId: string | null, fichiers: Fichier[], source: "scan" | "email",
+) {
+  for (const f of fichiers) {
+    const chemin = `${ownerId}/${randomUUID()}-${f.nom.replace(/[^\w.\-]/g, "_")}`;
+    const { error } = await db.storage.from("documents")
+      .upload(chemin, Buffer.from(f.base64, "base64"), { contentType: f.type || "application/octet-stream" });
+    if (!error) {
+      await db.from("documents").insert({ owner_id: ownerId, dossier_id: dossierId, nom: f.nom, type: f.type, chemin, source });
+    }
+  }
+}
+
+/**
+ * Exécute un agent, le fait superviser, l'enregistre, l'inscrit au journal du
+ * dossier client et conserve les documents. `db` est le client de l'opticien
+ * (RLS) ou le client serveur des tâches planifiées : tout filtre sur ownerId.
+ */
+export async function executerAgent(
+  db: SupabaseClient,
+  ownerId: string,
+  agentId: string,
+  input: Record<string, string>,
+  fichiers: Fichier[] = [],
+  opts: { dossierId?: string; source?: "scan" | "email"; conserver?: boolean } = {},
+): Promise<Resultat> {
+  const agent = getAgent(agentId);
+  if (!agent) return { ok: false, agentId, error: "Assistant inconnu." };
+  if (agent.fichier === "requis" && fichiers.length === 0)
+    return { ok: false, agentId, error: "Ajoutez une photo ou un PDF." };
+
+  try {
+    const ctx = await chargerContexte(db, ownerId, agent.besoins, input);
+
+    // Leçons validées, partagées entre tous les magasins (amélioration continue)
+    const { data: lecons } = await db.from("lecons").select("texte")
+      .eq("agent_id", agentId).eq("statut", "validee").order("created_at");
+    const system = lecons?.length
+      ? `${agent.system}\n\nLeçons tirées des retours (à appliquer) :\n${lecons.map((l) => `- ${l.texte}`).join("\n")}`
+      : agent.system;
+
+    const regles = (ctx.magasin?.parametres ?? {}) as Record<string, unknown>;
+    const texte = `Règles du magasin (questionnaire d'accueil) : ${JSON.stringify(regles)}\n\n${agent.prompt(input, ctx)}`;
+    const output = (await appelerClaude({
+      system, schema: agent.schema.extend(CHAMPS_COMMUNS), effort: agent.effort, texte, fichiers,
+    })) as Record<string, unknown>;
+
+    // Supervision : un second passage de Claude contrôle le résultat
+    if (agent.id !== "courrier") {
+      const controle = await appelerClaude({
+        system: SUPERVISEUR_SYSTEM, schema: SUPERVISION_SCHEMA, effort: "medium", fichiers,
+        texte: `Tâche de l'assistant « ${agent.titre} » :\n${agent.system}\n\nDemande :\n${texte}\n\nRésultat :\n${JSON.stringify(output)}`,
+      });
+      output.supervision = controle;
+      if (!controle.valide) {
+        output.points_a_verifier = [
+          ...((output.points_a_verifier as string[] | undefined) ?? []),
+          ...controle.problemes.map((p) => `Contrôle : ${p}`),
+        ];
+      }
+    }
+
+    const dossierId = await dossierPour(db, ownerId, output.client_dossier as string | null, opts.dossierId);
+
+    const { data: run } = await db.from("agent_runs").insert({
+      owner_id: ownerId, agent_id: agentId, dossier_id: dossierId, facture_id: input.facture_id || null,
+      input: { ...input, fichiers: fichiers.map((f) => f.nom) }, output,
+    }).select("id").single();
+
+    if (dossierId) {
+      await db.from("observations").insert({
+        owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: agentId, texte: String(output.observation ?? ""),
+      });
+      await db.from("dossiers").update({ updated_at: new Date().toISOString() }).eq("id", dossierId);
+    }
+    // Les ordonnances ne sont jamais stockées : lues par Claude puis oubliées
+    const contientOrdonnance = agent.conserverDocuments === false || output.contient_ordonnance === true;
+    if (opts.conserver !== false && !contientOrdonnance && fichiers.length) {
+      await conserverFichiers(db, ownerId, dossierId, fichiers, opts.source ?? "scan");
+    }
+    // Ce que Claude fait ensuite lui-même sur le web : PEC, commandes, archivage dans le
+    // logiciel (l'ordonnance y est déposée puis supprimée de la plateforme)
+    await missionsApresAgent(db, ownerId, {
+      agentId, output, runId: run?.id ?? null, dossierId, fichiers, magasin: ctx.magasin, contientOrdonnance,
+    });
+    await tacheSiBesoin(db, ownerId, agent.titre, output, run?.id ?? null, dossierId, input.facture_id);
+    return { ok: true, agentId, output, runId: run?.id ?? null, dossierId };
+  } catch (e) {
+    await db.from("agent_runs").insert({ owner_id: ownerId, agent_id: agentId, input, statut: "erreur" });
+    await db.from("taches").insert({
+      owner_id: ownerId, type: "blocage", source: "agent", dossier_id: opts.dossierId ?? null,
+      titre: `⚠️ ${agent.titre} : je n'ai pas pu terminer`,
+      detail: `${e instanceof Error ? e.message : "Erreur inconnue"}\nDemande : ${JSON.stringify(input).slice(0, 500)}`,
+    });
+    const message =
+      e instanceof Anthropic.RateLimitError ? "Trop de demandes en même temps, réessayez dans une minute."
+      : e instanceof Anthropic.AuthenticationError ? "Clé API Claude invalide (voir configuration)."
+      : e instanceof Anthropic.APIError ? `Service Claude indisponible (${e.status}).`
+      : e instanceof Error ? e.message
+      : "Erreur inconnue.";
+    return { ok: false, agentId, error: message };
+  }
+}
+
+/** Crée une tâche « À faire » quand l'agent ne peut pas conclure seul. */
+async function tacheSiBesoin(
+  db: SupabaseClient, ownerId: string, titreAgent: string, o: Record<string, unknown>,
+  runId: string | null, dossierId: string | null, factureId?: string,
+) {
+  const points = [
+    ...((o.points_a_verifier as string[] | undefined) ?? []),
+    ...((o.alertes as string[] | undefined) ?? []),
+    ...((o.champs_manquants as string[] | undefined) ?? []).map((c) => `Champ manquant : ${c}`),
+  ];
+  const incertain = o.niveau_confiance === "faible" || o.recevable === "a_verifier";
+  if (!points.length && !incertain) return;
+  await db.from("taches").insert({
+    owner_id: ownerId, type: "verification", source: "agent", dossier_id: dossierId, facture_id: factureId || null,
+    titre: `🔎 ${titreAgent}${o.client_dossier ? ` (${o.client_dossier})` : ""} : ${points.length || 1} point(s) à vérifier`,
+    detail: (incertain ? ["Résultat incertain : merci de relire avant d'utiliser."] : []).concat(points).join("\n"),
+    lien: { run_id: runId },
+  });
+}
+
+/** Dépôt libre sur l'accueil : Claude choisit l'assistant puis l'exécute. */
+export async function traiterDepot(
+  db: SupabaseClient, ownerId: string, texte: string, fichiers: Fichier[],
+): Promise<Resultat> {
+  try {
+    const route = await appelerClaude({
+      system: ROUTEUR_SYSTEM, schema: ROUTEUR_SCHEMA, effort: "low", fichiers,
+      texte: `Demande de l'opticien : ${texte || "(aucun texte, voir document joint)"}`,
+    });
+    const input = Object.fromEntries(route.champs.map((c) => [c.nom, c.valeur]));
+    if (route.agent === "courrier" && !input.texte) input.texte = texte;
+    return executerAgent(db, ownerId, route.agent, input, fichiers);
+  } catch (e) {
+    return { ok: false, agentId: "", error: e instanceof Error ? e.message : "Erreur inconnue." };
+  }
+}
