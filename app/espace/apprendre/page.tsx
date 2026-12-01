@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import {
-  basculerPlanification, ecrireSavoirFaire, lancerApprentissage, lancerSavoirFaire, majSavoirFaire,
+  basculerPlanification, ecrireSavoirFaire, lancerApprentissage, lancerSavoirFaire, majSavoirFaire, mettreAuPropre,
   planifierSavoirFaire, supprimerPlanification, supprimerSavoirFaire,
 } from "../actions";
 
@@ -86,6 +86,9 @@ export default async function ApprendrePage() {
 
             <div className="row">
               <form action={lancerSavoirFaire.bind(null, s.id)}><button>▶️ Lancer maintenant</button></form>
+              <form action={mettreAuPropre.bind(null, s.id)}>
+                <button className="secondary" title="Un seul petit appel à Claude">✨ Mettre au propre avec Claude</button>
+              </form>
             </div>
 
             <div className="stack planif">

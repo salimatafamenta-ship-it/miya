@@ -6,7 +6,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { getAgent, ROUTEUR_SCHEMA, ROUTEUR_SYSTEM, SYSTEM_COMMUN } from "./definitions";
 import type { Contexte } from "./types";
-import { missionsApresAgent } from "@/lib/missions";
+import { missionDemo, missionsApresAgent } from "@/lib/missions";
 
 // Créé au premier appel (lit ANTHROPIC_API_KEY) : l'interface fonctionne même sans clé configurée
 let client: Anthropic | null = null;
@@ -147,6 +147,17 @@ export async function executerAgent(
   if (agent.fichier === "requis" && fichiers.length === 0)
     return { ok: false, agentId, error: "Ajoutez une photo ou un PDF." };
 
+  // 🧪 Mode démo : aucun appel à Claude, aucun crédit consommé
+  const { data: demo } = await db.from("magasins").select("mode_demo").eq("owner_id", ownerId).maybeSingle();
+  if (demo?.mode_demo) {
+    if (!agent.directe) {
+      return { ok: false, agentId, error: "Mode démo actif : cet assistant a besoin de Claude. Désactivez le mode démo dans Réglages pour l'utiliser." };
+    }
+    const missionId = await missionDemo(db, ownerId, agentId, agent.titre, input);
+    if (!missionId) return { ok: false, agentId, error: "Ajoutez d'abord le site concerné dans Réglages → Accès." };
+    return { ok: true, agentId, output: { mode: "démo" }, runId: null, dossierId: null, missionId };
+  }
+
   try {
     const ctx = await chargerContexte(db, ownerId, agent.besoins, input);
 
@@ -251,6 +262,10 @@ async function tacheSiBesoin(
 export async function traiterDepot(
   db: SupabaseClient, ownerId: string, texte: string, fichiers: Fichier[],
 ): Promise<Resultat> {
+  const { data: demo } = await db.from("magasins").select("mode_demo").eq("owner_id", ownerId).maybeSingle();
+  if (demo?.mode_demo) {
+    return { ok: false, agentId: "", error: "Mode démo actif : la zone de dépôt a besoin de Claude. Utilisez les tuiles Facture, Prise en charge, RA ou Commande, ou désactivez le mode démo dans Réglages." };
+  }
   try {
     const route = await appelerClaude({
       system: ROUTEUR_SYSTEM, schema: ROUTEUR_SCHEMA, effort: "low", fichiers,

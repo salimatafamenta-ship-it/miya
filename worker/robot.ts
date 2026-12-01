@@ -249,7 +249,8 @@ async function tache(m: Mission, titre: string, detail: string) {
 async function executerMission(m: Mission) {
   const { data: acces } = await db.from("acces").select("*").eq("id", m.acces_id).eq("owner_id", m.owner_id).single();
   if (!acces) throw new Error("Accès introuvable");
-  const { data: magasin } = await db.from("magasins").select("nom, parametres").eq("owner_id", m.owner_id).single();
+  const { data: magasin } = await db.from("magasins").select("nom, parametres, mode_demo").eq("owner_id", m.owner_id).single();
+  const demo = magasin?.mode_demo === true; // aucun appel à Claude : l'opticien fait, le robot observe
   // Vide quand Chrome connaît déjà le mot de passe (mode local) : rien dans le coffre-fort
   let motDePasse = "";
   try { motDePasse = acces.mot_de_passe_chiffre ? dechiffrer(acces.mot_de_passe_chiffre) : ""; } catch { motDePasse = ""; }
@@ -474,7 +475,8 @@ async function executerMission(m: Mission) {
         }).eq("id", m.id);
         return;
       }
-      const procedure = await rediger(tache, derniersGestes);
+      // Mode démo : les gestes bruts servent de procédure (pas de reformulation par Claude, aucun crédit)
+      const procedure = demo ? derniersGestes.map((g, i) => `${i + 1}. ${g}`).join("\n") : await rediger(tache, derniersGestes);
       await db.from("savoir_faire").insert({
         owner_id: m.owner_id, acces_id: acces.id, titre: tache, procedure, origine: "demonstration", mission_id: m.id,
       });
@@ -482,6 +484,31 @@ async function executerMission(m: Mission) {
       await db.from("missions").update({
         statut: "terminee", resultat: { resume: `Savoir-faire « ${tache} » appris :\n${procedure}` }, journal, capture,
         updated_at: new Date().toISOString(),
+      }).eq("id", m.id);
+      return;
+    }
+
+    // 🧪 Mode démo : pas d'IA, l'opticien fait la tâche lui-même en direct (test sans crédit)
+    if (demo) {
+      await priseEnMain(`🧪 Mode démo : faites la tâche « ${m.titre} » vous-même, puis rendez la main.`, { maxMin: 30, apprendreApres: false });
+      // Ce que vous avez fait devient un savoir-faire pour ce site : la démo sert à configurer le robot
+      const LIBELLES: Record<string, string> = {
+        facturer_logiciel: "Facturer et télétransmettre", adaptation_ordonnance: "Renouvellement adapté (RA)",
+        envoyer_pec: "Demande de prise en charge", annuler_pec: "Annulation de prise en charge",
+        commander_verres: "Commander des verres", archiver_document: "Ajouter un document dans la fiche client",
+      };
+      const tache = LIBELLES[m.type] ?? m.titre.replace(/^🧪 Démo — /, "");
+      if (!arrete && derniersGestes.length) {
+        await db.from("savoir_faire").insert({
+          owner_id: m.owner_id, acces_id: acces.id, titre: tache, origine: "demonstration", mission_id: m.id,
+          procedure: derniersGestes.map((g, i) => `${i + 1}. ${g}`).join("\n"),
+        });
+        journal.push({ t: new Date().toISOString(), texte: `📚 Enregistré dans « Ce que le robot sait faire » : ${tache}` });
+      }
+      await db.from("missions").update({
+        statut: arrete ? "annulee" : "terminee",
+        resultat: { resume: `Mode démo : ${derniersGestes.length} geste(s) faits par vous et enregistrés comme savoir-faire « ${tache} ». Aucun crédit Claude utilisé.` },
+        journal, capture, updated_at: new Date().toISOString(),
       }).eq("id", m.id);
       return;
     }

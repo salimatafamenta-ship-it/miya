@@ -5,7 +5,7 @@ import { seDeconnecter } from "@/app/login/actions";
 
 export default async function EspaceLayout({ children }: { children: React.ReactNode }) {
   const { supabase, user } = await requireUser();
-  const { data: magasin } = await supabase.from("magasins").select("nom, onboarding_termine").maybeSingle();
+  const { data: magasin } = await supabase.from("magasins").select("nom, onboarding_termine, mode_demo").maybeSingle();
   // Le questionnaire d'accueil est obligatoire avant d'utiliser l'espace
   if (!magasin?.onboarding_termine) redirect("/bienvenue");
 
@@ -27,7 +27,12 @@ export default async function EspaceLayout({ children }: { children: React.React
           <button className="link">Se déconnecter</button>
         </form>
       </nav>
-      <main className="content">{children}</main>
+      <main className="content">
+        {magasin?.mode_demo && (
+          <Link href="/espace/reglages" className="bandeau-demo">🧪 Mode démo : aucun crédit Claude utilisé — vous faites, le robot apprend. Réglages →</Link>
+        )}
+        {children}
+      </main>
     </div>
   );
 }

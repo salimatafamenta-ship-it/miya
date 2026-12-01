@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { FormBoiteMail } from "@/components/FormBoiteMail";
-import { basculerPlanif } from "../actions";
+import { basculerModeDemo, basculerPlanif } from "../actions";
 
 const PLANIFS: Record<string, string> = {
   tri_emails: "📥 Relever et trier les emails, préparer les réponses (toutes les heures)",
@@ -11,14 +11,29 @@ const PLANIFS: Record<string, string> = {
 
 export default async function ReglagesPage() {
   const { supabase } = await requireUser();
-  const [{ data: boite }, { data: planifs }] = await Promise.all([
+  const [{ data: boite }, { data: planifs }, { data: mag }] = await Promise.all([
     supabase.from("boites_mail").select("email").maybeSingle(),
     supabase.from("taches_planifiees").select("id, type, actif, derniere_execution").order("type"),
+    supabase.from("magasins").select("mode_demo").maybeSingle(),
   ]);
+  const demo = mag?.mode_demo === true;
 
   return (
     <div className="stack-lg narrow">
       <h1>Réglages</h1>
+
+      <section className="card stack">
+        <h2>🧪 Mode démo (aucun crédit Claude)</h2>
+        <p className="muted">
+          Pour configurer et tester sans dépenser de crédits : les tâches Facture, Prise en charge, RA et Commande ouvrent le site
+          dans Chrome et vous passent directement la main. Ce que vous faites est enregistré comme savoir-faire du robot
+          (🎓 Apprendre au robot), avec vos consignes. Les assistants qui ont besoin de Claude (ordonnance, devis…) et les
+          tâches automatiques sont en pause.
+        </p>
+        <form action={basculerModeDemo.bind(null, !demo)}>
+          <button className={demo ? "" : "secondary"}>{demo ? "🧪 Mode démo ACTIVÉ — cliquer pour repasser en réel" : "Activer le mode démo"}</button>
+        </form>
+      </section>
 
       <section className="card stack">
         <h2>Mon magasin</h2>

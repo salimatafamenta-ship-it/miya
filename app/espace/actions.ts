@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { executerAgent, fichierDepuisFile, traiterDepot, type Resultat } from "@/lib/agents/run";
+import { appelerClaude, executerAgent, fichierDepuisFile, traiterDepot, type Resultat } from "@/lib/agents/run";
+import { z as zod } from "zod";
 import { getAgent } from "@/lib/agents/definitions";
 import { chiffrer } from "@/lib/crypto";
 import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
@@ -437,6 +438,31 @@ export async function viderHistorique() {
   const { supabase, user } = await requireUser();
   await supabase.from("agent_runs").delete().eq("owner_id", user.id);
   revalidatePath("/espace/historique");
+}
+
+/** ✨ Reformule des gestes bruts (mode démo) en procédure claire : un seul petit appel à Claude. */
+export async function mettreAuPropre(id: string) {
+  const { supabase } = await requireUser();
+  const { data: sf } = await supabase.from("savoir_faire").select("titre, procedure").eq("id", id).maybeSingle();
+  if (!sf) return;
+  const { procedure } = await appelerClaude({
+    system: `Tu rédiges des procédures pour l'assistant d'un magasin d'optique. À partir de gestes bruts enregistrés
+(clics, saisies, commentaires de l'opticien), écris des étapes numérotées courtes, avec les noms exacts des menus,
+boutons et champs. Remplace les valeurs propres au cas (nom du client, numéros, montants, dates, coordonnées de clic)
+par ce qu'elles représentent. Ne garde aucune donnée personnelle.`,
+    schema: zod.object({ procedure: zod.string() }),
+    effort: "low", fichiers: [],
+    texte: `Tâche : « ${sf.titre} »\nGestes bruts :\n${sf.procedure}`,
+  });
+  await supabase.from("savoir_faire").update({ procedure, updated_at: new Date().toISOString() }).eq("id", id);
+  revalidatePath("/espace/apprendre");
+}
+
+/** 🧪 Mode démo : aucun appel à Claude, aucun crédit consommé. */
+export async function basculerModeDemo(actif: boolean) {
+  const { supabase, user } = await requireUser();
+  await supabase.from("magasins").update({ mode_demo: actif }).eq("owner_id", user.id);
+  revalidatePath("/espace", "layout");
 }
 
 export async function supprimerSavoirFaire(id: string) {

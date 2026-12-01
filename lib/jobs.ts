@@ -56,8 +56,12 @@ const FREQUENCE: Record<string, number> = {
 /** Appelé par /api/cron : exécute les tâches planifiées arrivées à échéance. */
 export async function executerTachesPlanifiees(admin: SupabaseClient) {
   const { data: planifs } = await admin.from("taches_planifiees").select("*").eq("actif", true);
+  // Mode démo : aucune tâche automatique (elles utilisent Claude)
+  const { data: demos } = await admin.from("magasins").select("owner_id").eq("mode_demo", true);
+  const enDemo = new Set((demos ?? []).map((d) => d.owner_id as string));
   const bilan: string[] = [];
   for (const p of planifs ?? []) {
+    if (enDemo.has(p.owner_id)) continue;
     const derniere = p.derniere_execution ? new Date(p.derniere_execution).getTime() : 0;
     if (Date.now() - derniere < FREQUENCE[p.type]) continue;
     try {

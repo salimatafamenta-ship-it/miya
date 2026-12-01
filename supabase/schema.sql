@@ -20,6 +20,8 @@ create table public.magasins (
   parametres    jsonb not null default '{}'::jsonb,  -- réponses au questionnaire d'accueil
   -- cloud : robot hébergé (Railway) ; local : robot sur le PC du magasin, dans Chrome (mots de passe enregistrés)
   robot         text not null default 'cloud' check (robot in ('cloud', 'local')),
+  -- Mode démo : aucun appel à Claude (aucun crédit), les missions passent directement la main à l'opticien
+  mode_demo     boolean not null default false,
   onboarding_termine boolean not null default false,
   created_at    timestamptz not null default now()
 );

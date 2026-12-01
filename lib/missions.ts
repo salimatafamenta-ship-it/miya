@@ -71,6 +71,23 @@ async function pdfEtArchive(
   return docId;
 }
 
+/** Mode démo : crée directement la mission d'une tâche directe, sans appeler Claude (aucun crédit). */
+export async function missionDemo(db: SupabaseClient, ownerId: string, agentId: string, titreAgent: string, input: Record<string, string>) {
+  const cible: Record<string, { type: Parameters<typeof creerMission>[2]["type"]; acces: TypeAcces; indice?: string }> = {
+    facturation: { type: "facturer_logiciel", acces: "logiciel" },
+    adaptation: { type: "adaptation_ordonnance", acces: "logiciel" },
+    prise_en_charge: { type: "envoyer_pec", acces: "portail_mutuelle", indice: input.plateforme },
+    commande_verres: { type: "commander_verres", acces: "verrier", indice: input.verrier },
+  };
+  const c = cible[agentId];
+  if (!c) return null;
+  return creerMission(db, ownerId, {
+    type: c.type, titre: `🧪 Démo — ${titreAgent}${input.client ? ` — ${input.client}` : ""}`, acces: c.acces,
+    indiceAcces: c.indice ?? null, autonomie: "totale", dossierId: null, donnees: { demo: true, ...input },
+    instructions: `MODE DÉMO : faites la tâche vous-même, l'assistant observe. Données saisies : ${JSON.stringify(input)}`,
+  });
+}
+
 /**
  * Après chaque agent : ce que Claude doit faire lui-même sur le web
  * (envoyer / annuler la PEC, commander les verres, archiver chaque document).
