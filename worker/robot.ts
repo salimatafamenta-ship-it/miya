@@ -186,6 +186,20 @@ class Ecran {
   }
 }
 
+/** Traduit une action du robot en étape lisible pour l'opticien (null = rien à afficher). */
+function decrire(nom: string, input: Record<string, unknown>): string | null {
+  switch (nom) {
+    case "left_click": case "double_click": case "triple_click": return "🖱️ Clic";
+    case "right_click": return "🖱️ Clic droit";
+    case "type": return `⌨️ Saisie : « ${String(input.text ?? "").slice(0, 80)} »`;
+    case "key": return `⌨️ Touche ${input.text}`;
+    case "scroll": return `↕️ Défilement vers ${({ up: "le haut", down: "le bas", left: "la gauche", right: "la droite" } as Record<string, string>)[String(input.scroll_direction)] ?? ""}`;
+    case "left_click_drag": return "🖱️ Glisser-déposer";
+    case "screenshot": return "👀 Regarde l'écran";
+    default: return null;
+  }
+}
+
 // ---------------------------------------------------------------------------
 async function rangerDocument(ownerId: string, dossierId: string | null, nom: string, type: string, contenu: Buffer) {
   const chemin = `${ownerId}/${randomUUID()}-${nom.replace(/[^\w.\-]/g, "_")}`;
@@ -264,10 +278,21 @@ async function executerMission(m: Mission) {
   const pecAvecDocument = m.type === "envoyer_pec" || m.type === "annuler_pec";
   let rappelDocument = false;
 
+  // Vue « En direct » : l'écran du robot et ses étapes, visibles par l'opticien dans la plateforme
+  const capture = `${m.owner_id}/missions/${m.id}.jpg`;
+  const diffuser = async () => {
+    try {
+      const img = await page.screenshot({ type: "jpeg", quality: 60 });
+      await db.storage.from("documents").upload(capture, img, { contentType: "image/jpeg", upsert: true });
+      await db.from("missions").update({ journal, capture, updated_at: new Date().toISOString() }).eq("id", m.id);
+    } catch { /* la diffusion ne doit jamais bloquer la mission */ }
+  };
+
   let fin: Fin | null = null;
   let humain: string | null = null;
   try {
     await page.goto(acces.url, { waitUntil: "domcontentloaded" });
+    await diffuser();
 
     const system = `Tu es l'assistant administratif du magasin d'optique « ${magasin?.nom ?? ""} ». Tu travailles seul,
 dans un navigateur, sur le site « ${acces.nom} » (${acces.url}), pour exécuter une mission précise.
@@ -322,7 +347,10 @@ Règles générales du magasin : ${JSON.stringify(magasin?.parametres ?? {})}`;
             continue;
           }
           try {
+            const etape = decrire(a.name, a.input);
+            if (etape) journal.push({ t: new Date().toISOString(), texte: etape });
             resultats.push({ type: "tool_result", tool_use_id: a.id, toolset_name: "computer", content: await ecran.executer(a.name, a.input) });
+            if (etape) await diffuser();
           } catch (e) {
             echecPrecedent = true;
             resultats.push({ type: "tool_result", tool_use_id: a.id, toolset_name: "computer", is_error: true,
@@ -340,8 +368,12 @@ Règles générales du magasin : ${JSON.stringify(magasin?.parametres ?? {})}`;
             else await page.goto(url, { waitUntil: "domcontentloaded" });
             break;
           }
-          case "saisir_identifiant": await page.keyboard.type(acces.identifiant, { delay: 20 }); break;
-          case "saisir_mot_de_passe": await page.keyboard.type(motDePasse, { delay: 20 }); texte = "Mot de passe saisi."; break;
+          case "saisir_identifiant":
+            await page.keyboard.type(acces.identifiant, { delay: 20 });
+            journal.push({ t: new Date().toISOString(), texte: "🔑 Saisie de l'identifiant" }); await diffuser(); break;
+          case "saisir_mot_de_passe":
+            await page.keyboard.type(motDePasse, { delay: 20 }); texte = "Mot de passe saisi.";
+            journal.push({ t: new Date().toISOString(), texte: "🔑 Saisie du mot de passe (masqué)" }); await diffuser(); break;
           case "attendre_validation_humaine": {
             // L'opticien est prévenu (tâche urgente), le robot garde la page ouverte et attend
             const raison = String(a.input.raison);
@@ -351,9 +383,9 @@ Règles générales du magasin : ${JSON.stringify(magasin?.parametres ?? {})}`;
               titre: `📱 URGENT : ${raison}`, detail: `Mission « ${m.titre} ». Le robot attend votre validation (${minutes} min maximum).`,
               lien: { mission_id: m.id },
             }).select("id").single();
-            journal.push({ t: new Date().toISOString(), texte: `En attente de l'opticien : ${raison}` });
-            await db.from("missions").update({ journal, updated_at: new Date().toISOString() }).eq("id", m.id);
-            await page.waitForTimeout(minutes * 60_000);
+            journal.push({ t: new Date().toISOString(), texte: `⏸️ En attente de l'opticien : ${raison}` });
+            // Attente par tranches de 5 s, en continuant de diffuser l'écran
+            for (let s = 0; s < minutes * 60; s += 5) { await page.waitForTimeout(5000); await diffuser(); }
             if (t) await db.from("taches").update({ statut: "fait" }).eq("id", t.id);
             texte = `Attente de ${minutes} min terminée. Prends une capture d'écran pour vérifier si la validation a été faite ; sinon, utilise besoin_humain.`;
             break;
@@ -379,10 +411,9 @@ Règles générales du magasin : ${JSON.stringify(magasin?.parametres ?? {})}`;
       messages.push({ role: "user", content: resultats as unknown as Anthropic.ToolResultBlockParam[] });
     }
 
-    // Preuve : capture finale
-    const capture = `${m.owner_id}/missions/${m.id}.png`;
-    await db.storage.from("documents").upload(capture, await page.screenshot({ type: "png" }), { contentType: "image/png", upsert: true });
+    // Preuve : capture finale (la même image que la vue « En direct »)
     await page.waitForTimeout(2000); // laisse finir les téléchargements
+    await diffuser();
 
     const statut = fin ? (fin.succes ? "terminee" : "echec") : humain ? "besoin_humain" : "echec";
     await db.from("missions").update({

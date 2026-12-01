@@ -6,7 +6,7 @@ import { ajouterAuStock, envoyerBrouillon, terminerTache } from "@/app/espace/ac
 
 export type TacheRow = {
   id: string; titre: string; detail: string; type: string; created_at: string;
-  lien: { brouillon?: { to: string; subject: string; text: string }; sms?: string; run_id?: string; email_id?: string };
+  lien: { brouillon?: { to: string; subject: string; text: string }; sms?: string; run_id?: string; email_id?: string; mission_id?: string };
 };
 
 export function Tache({ t }: { t: TacheRow }) {
@@ -37,6 +37,7 @@ export function Tache({ t }: { t: TacheRow }) {
             <button disabled={pending} onClick={() => start(() => ajouterAuStock(t.lien.run_id!))}>Ajouter au stock</button>
           )}
           {t.lien.email_id && <Link href="/espace/emails">Ouvrir l'email et répondre →</Link>}
+          {t.lien.mission_id && <Link href={`/espace/missions/${t.lien.mission_id}`}>👁 Voir l'écran du robot →</Link>}
 
           <button className="secondary" disabled={pending} onClick={() => start(() => terminerTache(t.id))}>
             ✓ Marquer comme fait

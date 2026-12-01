@@ -10,12 +10,13 @@ const euros = (n: number) => n.toLocaleString("fr-FR", { style: "currency", curr
 export default async function TableauDeBord() {
   const { supabase } = await requireUser();
 
-  const [{ data: taches }, { data: impayes }, { data: stock }, { count: emailsATraiter }, { data: boite }] = await Promise.all([
+  const [{ data: taches }, { data: impayes }, { data: stock }, { count: emailsATraiter }, { data: boite }, { data: enCours }] = await Promise.all([
     supabase.from("taches").select("id, titre, detail, type, lien, created_at").eq("statut", "a_faire").order("created_at", { ascending: false }).limit(30),
     supabase.from("factures").select("montant_ttc, montant_paye, statut").in("statut", ["emise", "payee_partiel", "en_retard"]),
     supabase.from("montures").select("quantite"),
     supabase.from("emails").select("id", { count: "exact", head: true }).eq("statut", "a_traiter"),
     supabase.from("boites_mail").select("email").maybeSingle(),
+    supabase.from("missions").select("id, titre, statut").in("statut", ["en_cours", "en_attente"]).order("created_at").limit(5),
   ]);
 
   const du = (impayes ?? []).reduce((s, f) => s + Number(f.montant_ttc) - Number(f.montant_paye), 0);
@@ -24,6 +25,13 @@ export default async function TableauDeBord() {
 
   return (
     <div className="stack-lg">
+      {(enCours ?? []).map((m) => (
+        <Link key={m.id} href={`/espace/missions/${m.id}`} className="bandeau-direct">
+          <span className={m.statut === "en_cours" ? "point-direct" : ""}>{m.statut === "en_cours" ? "" : "⏳"}</span>
+          <strong>{m.statut === "en_cours" ? "Claude travaille en ce moment :" : "Bientôt :"}</strong> {m.titre}
+          <span className="muted">— regarder en direct →</span>
+        </Link>
+      ))}
       <section className="kpis">
         <Link href="/espace" className="kpi"><strong>{taches?.length ?? 0}</strong><span>tâches à faire</span></Link>
         <Link href="/espace/factures" className="kpi"><strong>{euros(du)}</strong><span>en attente de paiement</span></Link>

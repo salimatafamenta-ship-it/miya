@@ -41,6 +41,9 @@ export default async function MissionsPage() {
                   <button>{m.statut === "a_valider" ? "✅ Valider et lancer" : "↻ Relancer"}</button>
                 </form>
               )}
+              <Link href={`/espace/missions/${m.id}`} className="btn secondary">
+                {m.statut === "en_cours" ? "🔴 Regarder en direct" : "👁 Voir l'écran et les étapes"}
+              </Link>
               {m.dossier_id && <Link href={`/espace/dossiers/${m.dossier_id}`}>Voir le dossier →</Link>}
               {captures.get(m.id) && <img src={captures.get(m.id)} alt="Capture finale" style={{ maxWidth: "100%", borderRadius: 8 }} />}
               {Array.isArray(m.journal) && m.journal.length > 0 && (

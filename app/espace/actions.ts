@@ -332,6 +332,29 @@ export async function supprimerAcces(id: string) {
 }
 
 // ---------------------------------------------------------------- Missions du robot navigateur
+export type EtatMission = {
+  titre: string; statut: string; maj: string; image: string | null;
+  etapes: { t: string; texte: string }[]; resultat: Record<string, unknown>; dossierId: string | null;
+};
+
+/** Vue « En direct » : dernier écran du robot + ses étapes (appelée toutes les 2 s par la page). */
+export async function etatMission(id: string): Promise<EtatMission | null> {
+  const { supabase } = await requireUser();
+  const { data: m } = await supabase.from("missions")
+    .select("titre, statut, journal, capture, resultat, dossier_id, updated_at").eq("id", id).maybeSingle();
+  if (!m) return null;
+  let image: string | null = null;
+  if (m.capture) {
+    const { data } = await supabase.storage.from("documents").createSignedUrl(m.capture, 60);
+    // Paramètre de version : force le navigateur à recharger la nouvelle capture
+    image = data?.signedUrl ? `${data.signedUrl}&v=${encodeURIComponent(m.updated_at)}` : null;
+  }
+  return {
+    titre: m.titre, statut: m.statut, maj: m.updated_at, image, dossierId: m.dossier_id,
+    etapes: ((m.journal ?? []) as { t: string; texte: string }[]).slice(-40),
+    resultat: (m.resultat ?? {}) as Record<string, unknown>,
+  };
+}
 export async function relancerMission(id: string) {
   const { supabase } = await requireUser();
   await supabase.from("missions").update({ statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString() })
