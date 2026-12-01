@@ -206,7 +206,7 @@ create table public.missions (
   donnees      jsonb not null default '{}'::jsonb,
   document_ids uuid[] not null default '{}',     -- fichiers à déposer sur le site
   statut       text not null default 'en_attente' check (statut in
-               ('a_valider', 'en_attente', 'en_cours', 'prise_en_main', 'terminee', 'echec', 'besoin_humain')),
+               ('a_valider', 'en_attente', 'en_cours', 'prise_en_main', 'terminee', 'echec', 'besoin_humain', 'annulee')),
   resultat     jsonb not null default '{}'::jsonb,
   journal      jsonb not null default '[]'::jsonb, -- étapes et raisonnement de l'agent
   capture      text not null default '',          -- chemin de la dernière capture d'écran (preuve)
@@ -423,7 +423,7 @@ create table public.commandes_mission (
   id          uuid primary key default gen_random_uuid(),
   owner_id    uuid not null default auth.uid() references auth.users(id) on delete cascade,
   mission_id  uuid not null references public.missions(id) on delete cascade,
-  type        text not null check (type in ('prendre', 'rendre', 'clic', 'double_clic', 'texte', 'touche', 'defiler')),
+  type        text not null check (type in ('prendre', 'rendre', 'clic', 'double_clic', 'texte', 'touche', 'defiler', 'consigne', 'arreter')),
   donnees     jsonb not null default '{}'::jsonb,
   traite      boolean not null default false,
   created_at  timestamptz not null default now()

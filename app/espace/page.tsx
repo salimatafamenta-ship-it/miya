@@ -3,7 +3,7 @@ import { requireUser } from "@/lib/supabase/server";
 import { AGENTS } from "@/lib/agents/definitions";
 import { Depot } from "@/components/Depot";
 import { Tache, type TacheRow } from "@/components/Tache";
-import { releverMaintenant } from "./actions";
+import { releverMaintenant, supprimerDoublons } from "./actions";
 
 const euros = (n: number) => n.toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
 
@@ -49,9 +49,14 @@ export default async function TableauDeBord() {
         <section className="card">
           <div className="row between">
             <h2>À faire</h2>
-            {boite && (
-              <form action={releverMaintenant}><button className="secondary">📥 Relever les emails</button></form>
-            )}
+            <span className="row">
+              {!!taches?.length && (
+                <form action={supprimerDoublons}><button className="secondary">🧹 Supprimer les doublons</button></form>
+              )}
+              {boite && (
+                <form action={releverMaintenant}><button className="secondary">📥 Relever les emails</button></form>
+              )}
+            </span>
           </div>
           {!boite && (
             <p className="info"><Link href="/espace/reglages">Connectez votre boîte mail</Link> pour que j'en assure le suivi automatiquement.</p>

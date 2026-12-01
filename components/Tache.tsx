@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { ajouterAuStock, envoyerBrouillon, terminerTache } from "@/app/espace/actions";
+import { ajouterAuStock, envoyerBrouillon, supprimerTache, terminerTache } from "@/app/espace/actions";
 
 export type TacheRow = {
   id: string; titre: string; detail: string; type: string; created_at: string;
@@ -16,9 +16,13 @@ export function Tache({ t }: { t: TacheRow }) {
 
   return (
     <li className="tache">
-      <div className="tache-head" onClick={() => setOuvert(!ouvert)}>
-        <span>{t.titre}</span>
-        <span className="muted">{new Date(t.created_at).toLocaleDateString("fr-FR")}</span>
+      <div className="tache-head">
+        <span onClick={() => setOuvert(!ouvert)} style={{ cursor: "pointer", flex: 1 }}>{t.titre}</span>
+        <span className="row inline">
+          <span className="muted">{new Date(t.created_at).toLocaleDateString("fr-FR")}</span>
+          <button className="link" title="Supprimer cette tâche" disabled={pending}
+            onClick={() => start(() => supprimerTache(t.id))}>🗑</button>
+        </span>
       </div>
       {ouvert && (
         <div className="stack">

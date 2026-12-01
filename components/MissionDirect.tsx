@@ -6,7 +6,7 @@ import { envoyerCommande, etatMission, type EtatMission } from "@/app/espace/act
 
 const STATUT: Record<string, string> = {
   a_valider: "⏸️ À valider", en_attente: "⏳ Claude se prépare…", en_cours: "🔴 En direct — Claude travaille",
-  prise_en_main: "🙋 À vous : vous avez la main", terminee: "✅ Terminée", echec: "⚠️ Échec",
+  prise_en_main: "🙋 À vous : vous avez la main", terminee: "✅ Terminée", echec: "⚠️ Échec", annulee: "⏹ Arrêtée",
   besoin_humain: "🙋 Claude a besoin de vous",
 };
 const ACTIF = ["en_attente", "en_cours", "prise_en_main"];
@@ -20,6 +20,7 @@ const HAUTEUR_ROBOT = 800;
 export function MissionDirect({ id, initial }: { id: string; initial: EtatMission }) {
   const [etat, setEtat] = useState(initial);
   const [texte, setTexte] = useState("");
+  const [consigne, setConsigne] = useState("");
   const [envoi, setEnvoi] = useState(false);
   const fin = useRef<HTMLLIElement>(null);
   const aLaMain = etat.statut === "prise_en_main";
@@ -62,6 +63,10 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
         <div className="row">
           {etat.statut === "en_cours" && (
             <button className="secondary" disabled={envoi} onClick={() => commande("prendre")}>✋ Reprendre la main</button>
+          )}
+          {ACTIF.includes(etat.statut) && (
+            <button className="secondary" disabled={envoi}
+              onClick={() => { if (confirm("Arrêter cette mission ?")) commande("arreter"); }}>⏹ Arrêter</button>
           )}
           {etat.dossierId && <Link href={`/espace/dossiers/${etat.dossierId}`} className="btn secondary">📁 Dossier</Link>}
         </div>
@@ -107,6 +112,18 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
         </div>
         <section className="card etapes">
           <h2>Ce que fait Claude</h2>
+          {ACTIF.includes(etat.statut) && (
+            <form className="stack consigne" onSubmit={(e) => {
+              e.preventDefault();
+              if (consigne.trim()) { commande("consigne", { texte: consigne.trim() }); setConsigne(""); }
+            }}>
+              <textarea rows={2} value={consigne} onChange={(e) => setConsigne(e.target.value)}
+                placeholder="💬 Dire quelque chose à Claude… ex. « le client est en CSS, prends le tiers payant intégral »"
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
+              <button disabled={envoi || !consigne.trim()}>Envoyer à Claude</button>
+              <span className="muted">Claude la lit avant sa prochaine action et la retient pour les fois suivantes.</span>
+            </form>
+          )}
           <ol>
             {etat.etapes.map((e, i) => (
               <li key={i} ref={i === etat.etapes.length - 1 ? fin : undefined}>

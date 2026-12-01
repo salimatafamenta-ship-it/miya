@@ -277,6 +277,27 @@ export async function terminerTache(id: string) {
   revalidatePath("/espace");
 }
 
+export async function supprimerTache(id: string) {
+  const { supabase } = await requireUser();
+  await supabase.from("taches").delete().eq("id", id);
+  revalidatePath("/espace", "layout");
+}
+
+/** Supprime les tâches « À faire » en double (même titre) : garde la plus récente. */
+export async function supprimerDoublons() {
+  const { supabase } = await requireUser();
+  const { data } = await supabase.from("taches").select("id, titre")
+    .eq("statut", "a_faire").order("created_at", { ascending: false });
+  const vus = new Set<string>();
+  const doublons: string[] = [];
+  for (const t of data ?? []) {
+    const cle = t.titre.trim().toLowerCase();
+    if (vus.has(cle)) doublons.push(t.id); else vus.add(cle);
+  }
+  if (doublons.length) await supabase.from("taches").delete().in("id", doublons);
+  revalidatePath("/espace", "layout");
+}
+
 export async function envoyerBrouillon(form: FormData) {
   const { supabase, user } = await requireUser();
   await envoyerEmail(user.id, { to: txt(form, "to"), subject: txt(form, "subject"), text: txt(form, "text") });
@@ -348,7 +369,21 @@ export type EtatMission = {
   robotAbsent: "local" | "cloud" | null;
 };
 
-const COMMANDES = ["prendre", "rendre", "clic", "double_clic", "texte", "touche", "defiler"] as const;
+const COMMANDES = ["prendre", "rendre", "clic", "double_clic", "texte", "touche", "defiler", "consigne", "arreter"] as const;
+
+/** Mission en double ou plus utile : supprimée si elle n'a pas démarré, arrêtée proprement sinon. */
+export async function annulerMission(id: string) {
+  const { supabase } = await requireUser();
+  const { data: m } = await supabase.from("missions").select("statut").eq("id", id).maybeSingle();
+  if (!m) return;
+  if (m.statut === "en_cours" || m.statut === "prise_en_main") {
+    await supabase.from("commandes_mission").insert({ mission_id: id, type: "arreter" });
+  } else {
+    await supabase.from("missions").delete().eq("id", id);
+  }
+  revalidatePath("/espace/missions");
+  revalidatePath("/espace");
+}
 
 /** Prise en main en direct : un geste de l'opticien transmis au robot (clic, saisie, touche…). */
 export async function envoyerCommande(missionId: string, type: (typeof COMMANDES)[number], donnees: Record<string, unknown> = {}) {

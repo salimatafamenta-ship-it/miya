@@ -307,6 +307,8 @@ async function executerMission(m: Mission) {
   contexte.on("page", brancher);
   const pecAvecDocument = m.type === "envoyer_pec" || m.type === "annuler_pec";
   let rappelDocument = false;
+  let arrete = false;               // l'opticien a demandé l'arrêt de la mission
+  const consignes: string[] = [];   // consignes données en direct (apprises en fin de mission)
 
   // Vue « En direct » : l'écran du robot et ses étapes, visibles par l'opticien dans la plateforme
   const capture = `${m.owner_id}/missions/${m.id}.jpg`;
@@ -350,6 +352,12 @@ async function executerMission(m: Mission) {
         let geste = "";
         try {
           if (c.type === "rendre") { rendu = true; geste = ""; }
+          else if (c.type === "arreter") { arrete = true; rendu = true; }
+          else if (c.type === "prendre") { geste = ""; }
+          else if (c.type === "consigne") {
+            const consigne = String(d.texte ?? "").trim();
+            if (consigne) { consignes.push(consigne); geste = `Consigne : ${consigne}`; }
+          }
           else if (c.type === "clic" || c.type === "double_clic") {
             const x = Number(d.x), y = Number(d.y);
             const cible = await sousLeCurseur(x, y);
@@ -463,13 +471,28 @@ Règles générales du magasin : ${JSON.stringify(magasin?.parametres ?? {})}`;
     const tools = [{ type: "computer_toolset_20260801" }, ...OUTILS_ROBOT] as unknown as Anthropic.ToolUnion[];
 
     for (let tour = 0; tour < MAX_TOURS && !fin && !humain; tour++) {
-      // L'opticien a cliqué « Reprendre la main » : on lui passe le navigateur avant de continuer
-      const { data: prendre } = await db.from("commandes_mission").select("id")
-        .eq("mission_id", m.id).eq("type", "prendre").eq("traite", false).limit(1).maybeSingle();
-      if (prendre) {
-        await db.from("commandes_mission").update({ traite: true }).eq("id", prendre.id);
+      // Ce que l'opticien a dit ou demandé pendant que Claude travaillait
+      const { data: ordres } = await db.from("commandes_mission").select("id, type, donnees")
+        .eq("mission_id", m.id).eq("traite", false).in("type", ["consigne", "prendre", "arreter"]).order("created_at");
+      let reprise = false;
+      for (const o of ordres ?? []) {
+        await db.from("commandes_mission").update({ traite: true }).eq("id", o.id);
+        if (o.type === "arreter") arrete = true;
+        else if (o.type === "prendre") reprise = true;
+        else {
+          const consigne = String((o.donnees as { texte?: string })?.texte ?? "").trim();
+          if (consigne) {
+            consignes.push(consigne);
+            journal.push({ t: new Date().toISOString(), texte: `💬 Vous : ${consigne}` });
+            messages.push({ role: "user", content: `Consigne de l'opticien, à appliquer en priorité : ${consigne}` });
+          }
+        }
+      }
+      if (arrete) break;
+      if (reprise) {
         const recit = await priseEnMain("Vous avez repris la main de vous-même.");
         messages.push({ role: "user", content: recit });
+        if (arrete) break;
       }
       const rep = await anthropic.messages.create({
         // « medium » : nettement plus rapide à chaque étape à l'écran, l'opticien guide en cas de doute
@@ -568,6 +591,18 @@ Règles générales du magasin : ${JSON.stringify(magasin?.parametres ?? {})}`;
     // Preuve : capture finale (la même image que la vue « En direct »)
     await page.waitForTimeout(2000); // laisse finir les téléchargements
     await diffuser();
+
+    // Les consignes données en direct deviennent des consignes durables pour ce site
+    if (consignes.length) await apprendre("consignes données par l'opticien pendant la mission", consignes.map((c) => `Consigne : ${c}`));
+
+    if (arrete) {
+      journal.push({ t: new Date().toISOString(), texte: "⏹ Mission arrêtée à votre demande." });
+      await db.from("missions").update({
+        statut: "annulee", resultat: { raison: "Arrêtée par l'opticien" }, journal, capture, updated_at: new Date().toISOString(),
+      }).eq("id", m.id);
+      await noter(m, `Mission « ${m.titre} » arrêtée par l'opticien.`);
+      return;
+    }
 
     const statut = fin ? (fin.succes ? "terminee" : "echec") : humain ? "besoin_humain" : "echec";
     await db.from("missions").update({

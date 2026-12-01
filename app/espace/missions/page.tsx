@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
-import { relancerMission } from "../actions";
+import { annulerMission, relancerMission } from "../actions";
 
 const STATUT: Record<string, string> = {
   a_valider: "⏸️ À valider", en_attente: "⏳ En file", en_cours: "🤖 En cours", prise_en_main: "🙋 À vous la main",
-  terminee: "✅ Terminée", echec: "⚠️ Échec", besoin_humain: "🙋 Besoin de vous",
+  terminee: "✅ Terminée", echec: "⚠️ Échec", besoin_humain: "🙋 Besoin de vous", annulee: "⏹ Arrêtée",
 };
 
 /** Ce que Claude fait seul sur le web : PEC, annulations, commandes, archivage. */
@@ -36,11 +36,18 @@ export default async function MissionsPage() {
             </summary>
             <div className="stack">
               {(r.resume || r.raison || r.erreur) && <p className="pre">{r.resume ?? r.raison ?? r.erreur}{r.numero && `\nN° : ${r.numero}`}</p>}
-              {["a_valider", "echec", "besoin_humain"].includes(m.statut) && (
-                <form action={relancerMission.bind(null, m.id)}>
-                  <button>{m.statut === "a_valider" ? "✅ Valider et lancer" : "↻ Relancer"}</button>
+              <div className="row">
+                {["a_valider", "echec", "besoin_humain"].includes(m.statut) && (
+                  <form action={relancerMission.bind(null, m.id)}>
+                    <button>{m.statut === "a_valider" ? "✅ Valider et lancer" : "↻ Relancer"}</button>
+                  </form>
+                )}
+                <form action={annulerMission.bind(null, m.id)}>
+                  <button className="secondary">
+                    {m.statut === "en_cours" || m.statut === "prise_en_main" ? "⏹ Arrêter" : "🗑 Supprimer"}
+                  </button>
                 </form>
-              )}
+              </div>
               <Link href={`/espace/missions/${m.id}`} className="btn secondary">
                 {m.statut === "en_cours" ? "🔴 Regarder en direct" : "👁 Voir l'écran et les étapes"}
               </Link>

@@ -119,3 +119,4 @@ tr.muted td { opacity: .55; }
 .bandeau-main { padding: 1rem; border-radius: var(--radius); border: 2px solid var(--warn); background: var(--card); }
 .ecran.pilotable { outline: 3px solid var(--warn); }
 .ecran.pilotable img { cursor: crosshair; }
+.consigne { margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--border); }
