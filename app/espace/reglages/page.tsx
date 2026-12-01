@@ -36,6 +36,22 @@ export default async function ReglagesPage() {
       </section>
 
       <section className="card stack">
+        <h2>📂 Dossiers du bureau</h2>
+        <p className="muted">
+          Sur le PC du magasin, le robot crée sur le bureau un dossier <strong>« Miya »</strong> avec quatre sous-dossiers :
+          <strong> PEC A FAIRE</strong>, <strong>DEVIS</strong>, <strong>A FACTURER</strong> et <strong>RA</strong>.
+          Scannez-y l'ordonnance et la carte mutuelle du client (un sous-dossier par client, ou simplement les deux scans à la suite).
+          Toutes les 10 minutes, Miya les récupère, crée le dossier à la bonne étape et lance la suite.
+        </p>
+        <ul className="muted">
+          <li>Pour un <strong>RA</strong>, ajoutez un petit fichier texte avec la nouvelle correction (ex. <code>OD -2,25 (-0,50) 90° / OG -2,00</code>).</li>
+          <li>Les fichiers traités sont rangés dans <strong>Miya\Traités</strong> sur le PC : l'ordonnance garde sa trace chez vous, la plateforme ne la conserve pas.</li>
+          <li>Un scan illisible ou incomplet va dans <strong>Miya\Erreurs</strong> et une tâche vous prévient.</li>
+          <li>Le robot du magasin doit être lancé (mode « Chrome, sur le PC du magasin »).</li>
+        </ul>
+      </section>
+
+      <section className="card stack">
         <h2>Mon magasin</h2>
         <Link href="/bienvenue">📋 Modifier mes réponses au questionnaire (reste à charge, verriers, plateformes, autonomie…) →</Link>
         <Link href="/espace/acces">🔑 Accès de l'assistant (logiciel, plateformes, verriers) →</Link>

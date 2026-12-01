@@ -16,7 +16,8 @@
  *  - Navigation limitée au domaine de l'accès de la mission.
  *  - Chaque mission est journalisée (étapes + capture finale) et tracée dans le dossier client.
  */
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -820,6 +821,128 @@ async function prendreMission(): Promise<Mission | null> {
   return prise as Mission | null;
 }
 
+// ---------------------------------------------------------------------------
+// 📂 Dossiers du bureau (robot du magasin) : « Miya\PEC A FAIRE », « DEVIS », « A FACTURER », « RA ».
+// L'opticien y scanne l'ordonnance et la carte mutuelle ; toutes les 10 minutes, Miya regroupe les
+// nouveaux scans par client, les envoie à la plateforme (bon agent selon le dossier) puis les range
+// dans « Miya\Traités » : les originaux restent sur le PC, la plateforme ne les conserve pas.
+// ---------------------------------------------------------------------------
+const DOSSIERS_DEPOT = ["PEC A FAIRE", "DEVIS", "A FACTURER", "RA"];
+const EXTENSIONS = new Set([".pdf", ".jpg", ".jpeg", ".png", ".webp", ".txt"]);
+const DEPOT_MINUTES = Number(process.env.DEPOT_MINUTES ?? 10);
+const REGROUPEMENT_MS = 3 * 60_000; // scans faits à moins de 3 min d'écart = même client
+const STABLE_MS = 60_000;           // un fichier modifié il y a moins d'1 min est peut-être encore en cours de scan
+const APP = process.env.APP_URL ?? "https://optique-agents.vercel.app";
+
+function racineMiya() {
+  if (process.env.MIYA_DOSSIER) return process.env.MIYA_DOSSIER;
+  const bureaux = ["OneDrive\\Bureau", "OneDrive\\Desktop", "Desktop", "Bureau"].map((b) => path.join(homedir(), b));
+  return path.join(bureaux.find((b) => existsSync(b)) ?? homedir(), "Miya");
+}
+
+let dernierDepot = 0;
+let proprietaireLocal: string | null | undefined;
+
+async function proprietaire(): Promise<string | null> {
+  if (process.env.ROBOT_MAGASIN) return process.env.ROBOT_MAGASIN;
+  if (proprietaireLocal !== undefined) return proprietaireLocal;
+  const { data } = await db.from("magasins").select("owner_id").eq("robot", "local");
+  proprietaireLocal = data?.length === 1 ? (data[0].owner_id as string) : null;
+  if (!proprietaireLocal) console.error("Dossiers du bureau : précisez ROBOT_MAGASIN (aucun ou plusieurs magasins en mode Chrome).");
+  return proprietaireLocal;
+}
+
+type Groupe = { fichiers: string[]; sousDossier?: string };
+
+/** Regroupe les scans d'un dossier : un sous-dossier = un client ; sinon, scans proches dans le temps. */
+async function groupes(dossier: string): Promise<Groupe[]> {
+  const maintenant = Date.now();
+  const entrees = await readdir(dossier, { withFileTypes: true });
+  const res: Groupe[] = [];
+  const libres: { chemin: string; mtime: number }[] = [];
+  for (const e of entrees) {
+    const chemin = path.join(dossier, e.name);
+    if (e.isDirectory()) {
+      const fichiers = (await readdir(chemin)).map((n) => path.join(chemin, n)).filter((f) => EXTENSIONS.has(path.extname(f).toLowerCase()));
+      const mtimes = await Promise.all(fichiers.map(async (f) => (await stat(f)).mtimeMs));
+      if (fichiers.length && mtimes.every((t) => maintenant - t > STABLE_MS)) res.push({ fichiers, sousDossier: chemin });
+    } else if (EXTENSIONS.has(path.extname(e.name).toLowerCase())) {
+      libres.push({ chemin, mtime: (await stat(chemin)).mtimeMs });
+    }
+  }
+  libres.sort((a, b) => a.mtime - b.mtime);
+  let courant: typeof libres = [];
+  const fermer = () => {
+    // Groupe encore en train d'arriver : on attend le passage suivant
+    if (courant.length && maintenant - courant[courant.length - 1].mtime > STABLE_MS) res.push({ fichiers: courant.map((x) => x.chemin) });
+    courant = [];
+  };
+  for (const f of libres) {
+    if (courant.length && f.mtime - courant[courant.length - 1].mtime > REGROUPEMENT_MS) fermer();
+    courant.push(f);
+  }
+  fermer();
+  return res;
+}
+
+async function ranger(g: Groupe, dossier: string, destination: "Traités" | "Erreurs") {
+  const cible = path.join(racineMiya(), destination, new Date().toISOString().slice(0, 10), dossier);
+  await mkdir(cible, { recursive: true });
+  if (g.sousDossier) {
+    await rename(g.sousDossier, path.join(cible, `${path.basename(g.sousDossier)}-${Date.now()}`));
+  } else {
+    for (const f of g.fichiers) await rename(f, path.join(cible, `${Date.now()}-${path.basename(f)}`));
+  }
+}
+
+/** Passage de Miya dans les dossiers du bureau (toutes les DEPOT_MINUTES minutes). */
+async function surveillerDepots() {
+  if (MODE !== "local" || Date.now() - dernierDepot < DEPOT_MINUTES * 60_000) return;
+  dernierDepot = Date.now();
+  const racine = racineMiya();
+  for (const d of [...DOSSIERS_DEPOT, "Traités", "Erreurs"]) await mkdir(path.join(racine, d), { recursive: true });
+  const owner = await proprietaire();
+  if (!owner) return;
+
+  for (const dossier of DOSSIERS_DEPOT) {
+    for (const g of await groupes(path.join(racine, dossier))) {
+      const chemins: string[] = [];
+      try {
+        let note = "";
+        for (const f of g.fichiers) {
+          const ext = path.extname(f).toLowerCase();
+          if (ext === ".txt") { note += (await readFile(f, "utf8")) + "\n"; continue; }
+          const chemin = `${owner}/depot/${randomUUID()}-${path.basename(f).replace(/[^\w.\-]/g, "_")}`;
+          const { error } = await db.storage.from("documents").upload(chemin, await readFile(f), {
+            contentType: ext === ".pdf" ? "application/pdf" : `image/${ext === ".jpg" ? "jpeg" : ext.slice(1)}`,
+          });
+          if (error) throw new Error(`envoi de ${path.basename(f)} : ${error.message}`);
+          chemins.push(chemin);
+        }
+        if (!chemins.length) throw new Error("aucun scan PDF ou image dans ce groupe");
+        const rep = await fetch(`${APP}/api/depot`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${process.env.CRON_SECRET ?? ""}` },
+          body: JSON.stringify({ owner_id: owner, dossier, chemins, note: note.trim() }),
+        });
+        const r = (await rep.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (!rep.ok || r.ok === false) throw new Error(r.error ?? `plateforme : ${rep.status}`);
+        await ranger(g, dossier, "Traités");
+        console.log(`📂 ${dossier} : dossier créé (${g.fichiers.length} fichier(s))`);
+      } catch (e) {
+        console.error(`📂 ${dossier} :`, e);
+        await db.storage.from("documents").remove(chemins).catch(() => {});
+        await ranger(g, dossier, "Erreurs").catch(() => {});
+        await db.from("taches").insert({
+          owner_id: owner, type: "depot", source: "agent",
+          titre: `📂 Scan non traité dans « ${dossier} »`,
+          detail: `${e instanceof Error ? e.message : String(e)}\nLes fichiers ont été rangés dans « Miya\\Erreurs » sur le PC du magasin : vérifiez-les et redéposez-les.`,
+        }).then(() => {}, () => {});
+      }
+    }
+  }
+}
+
 // Le plan gratuit Vercel limite les tâches planifiées à une par jour : le robot, toujours
 // allumé, déclenche /api/cron toutes les heures (emails, relances, synthèses).
 let dernierCron = 0;
@@ -842,6 +965,7 @@ async function boucle() {
       mode: MODE, owner_id: process.env.ROBOT_MAGASIN ?? null, vu_le: new Date().toISOString(),
     }).then(() => {}, () => {});
     await declencherCron();
+    await surveillerDepots().catch((e) => console.error("Dossiers du bureau :", e));
     const m = await prendreMission().catch((e) => { console.error(e); return null; });
     if (!m) { await new Promise((r) => setTimeout(r, PAUSE_MS)); continue; }
     console.log(`Mission ${m.id} : ${m.titre}`);
