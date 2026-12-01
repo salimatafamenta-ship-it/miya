@@ -208,7 +208,7 @@ function decrire(nom: string, input: Record<string, unknown>): string | null {
   switch (nom) {
     case "left_click": case "double_click": case "triple_click": return "🖱️ Clic";
     case "right_click": return "🖱️ Clic droit";
-    case "type": return `⌨️ Saisie : « ${String(input.text ?? "").slice(0, 80)} »`;
+    case "type": return `⌨️ Saisie : « ${String(input.text ?? "").slice(0, 80)} »`; // Claude ne connaît jamais les mots de passe
     case "key": return `⌨️ Touche ${input.text}`;
     case "scroll": return `↕️ Défilement vers ${({ up: "le haut", down: "le bas", left: "la gauche", right: "la droite" } as Record<string, string>)[String(input.scroll_direction)] ?? ""}`;
     case "left_click_drag": return "🖱️ Glisser-déposer";
@@ -357,8 +357,12 @@ async function executerMission(m: Mission) {
             ecran.souris = [x, y];
             geste = `${c.type === "double_clic" ? "Double-clic" : "Clic"} sur « ${cible || "zone"} » (${x}, ${y})`;
           } else if (c.type === "texte") {
+            // Champ mot de passe : la saisie n'est ni affichée, ni apprise, ni conservée
+            const secret = await page.evaluate(() =>
+              (document.activeElement as HTMLInputElement | null)?.type === "password").catch(() => false);
             await page.keyboard.type(String(d.texte ?? ""), { delay: 15 });
-            geste = `Saisie : « ${String(d.texte ?? "").slice(0, 80)} »`;
+            geste = secret ? "Saisie du mot de passe (masqué)" : `Saisie : « ${String(d.texte ?? "").slice(0, 80)} »`;
+            if (secret) await db.from("commandes_mission").update({ donnees: {} }).eq("id", c.id);
           } else if (c.type === "touche") {
             await page.keyboard.press(touche(String(d.touche ?? "Enter")));
             geste = `Touche ${d.touche}`;
