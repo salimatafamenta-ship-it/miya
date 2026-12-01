@@ -216,7 +216,9 @@ export async function executerAgent(
       detail: `${e instanceof Error ? e.message : "Erreur inconnue"}\nDemande : ${JSON.stringify(input).slice(0, 500)}`,
     });
     const message =
-      e instanceof Anthropic.RateLimitError ? "Trop de demandes en même temps, réessayez dans une minute."
+      e instanceof Anthropic.APIError && /credit balance/i.test(e.message)
+        ? "Crédits Claude épuisés : rechargez votre compte sur console.anthropic.com → Billing, puis relancez."
+      : e instanceof Anthropic.RateLimitError ? "Trop de demandes en même temps, réessayez dans une minute."
       : e instanceof Anthropic.AuthenticationError ? "Clé API Claude invalide (voir configuration)."
       : e instanceof Anthropic.APIError ? `Service Claude indisponible (${e.status}).`
       : e instanceof Error ? e.message

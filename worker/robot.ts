@@ -822,12 +822,17 @@ async function boucle() {
       await executerMission(m);
     } catch (e) {
       console.error(m.id, e);
-      const encore = m.tentatives < 2;
+      // Crédits Claude épuisés : inutile de réessayer, on prévient clairement l'opticien
+      const credits = e instanceof Anthropic.APIError && /credit balance/i.test(e.message);
+      const raison = credits
+        ? "Crédits Claude épuisés : rechargez votre compte sur console.anthropic.com → Billing, puis relancez la mission."
+        : e instanceof Error ? e.message : String(e);
+      const encore = !credits && m.tentatives < 2;
       await db.from("missions").update({
         statut: encore ? "en_attente" : "echec",
-        resultat: { erreur: e instanceof Error ? e.message : String(e) }, updated_at: new Date().toISOString(),
+        resultat: { erreur: raison }, updated_at: new Date().toISOString(),
       }).eq("id", m.id);
-      if (!encore) await tache(m, `⚠️ ${m.titre} : échec technique`, e instanceof Error ? e.message : String(e));
+      if (!encore) await tache(m, credits ? "💳 Crédits Claude épuisés" : `⚠️ ${m.titre} : échec technique`, raison);
     }
   }
 }
