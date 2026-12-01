@@ -1,6 +1,15 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
-import { ecrireSavoirFaire, lancerApprentissage, majSavoirFaire, supprimerSavoirFaire } from "../actions";
+import {
+  basculerPlanification, ecrireSavoirFaire, lancerApprentissage, lancerSavoirFaire, majSavoirFaire,
+  planifierSavoirFaire, supprimerPlanification, supprimerSavoirFaire,
+} from "../actions";
+
+const JOURS = ["", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
+const quand = (p: { frequence: string; heure: number; jour_semaine: number | null; jour_mois: number | null }) =>
+  p.frequence === "quotidien" ? `Tous les jours à ${p.heure} h`
+  : p.frequence === "hebdomadaire" ? `Chaque ${JOURS[p.jour_semaine ?? 1]} à ${p.heure} h`
+  : `Le ${p.jour_mois} de chaque mois à ${p.heure} h`;
 
 const EXEMPLES = [
   "Facturer un dossier CSS et télétransmettre",
@@ -12,9 +21,10 @@ const EXEMPLES = [
 
 export default async function ApprendrePage() {
   const { supabase } = await requireUser();
-  const [{ data: acces }, { data: savoirs }] = await Promise.all([
+  const [{ data: acces }, { data: savoirs }, { data: plans }] = await Promise.all([
     supabase.from("acces").select("id, nom, type").order("nom"),
     supabase.from("savoir_faire").select("id, titre, procedure, origine, acces_id, updated_at").order("updated_at", { ascending: false }),
+    supabase.from("planifications").select("id, savoir_faire_id, frequence, heure, jour_semaine, jour_mois, actif, derniere_execution"),
   ]);
   const nomSite = new Map((acces ?? []).map((a) => [a.id, a.nom]));
 
@@ -68,8 +78,50 @@ export default async function ApprendrePage() {
             <summary className="row between">
               <span><strong>{s.titre}</strong> <span className="muted">· {nomSite.get(s.acces_id ?? "") ?? "tous les sites"} ·
                 {s.origine === "demonstration" ? " 🎓 montré" : " ✍️ écrit"}</span></span>
-              <span className="muted">{new Date(s.updated_at).toLocaleDateString("fr-FR")}</span>
+              <span className="muted">
+                {(plans ?? []).filter((p) => p.savoir_faire_id === s.id && p.actif).map((p) => `⏰ ${quand(p)}`).join(" · ")
+                  || new Date(s.updated_at).toLocaleDateString("fr-FR")}
+              </span>
             </summary>
+
+            <div className="row">
+              <form action={lancerSavoirFaire.bind(null, s.id)}><button>▶️ Lancer maintenant</button></form>
+            </div>
+
+            <div className="stack planif">
+              <strong>⏰ Planifier</strong>
+              {(plans ?? []).filter((p) => p.savoir_faire_id === s.id).map((p) => (
+                <div key={p.id} className="row between">
+                  <span>{quand(p)}{!p.actif && " (en pause)"}
+                    {p.derniere_execution && <span className="muted"> · dernière fois le {new Date(p.derniere_execution).toLocaleString("fr-FR")}</span>}</span>
+                  <span className="row">
+                    <form action={basculerPlanification.bind(null, p.id, !p.actif)}>
+                      <button className="secondary">{p.actif ? "⏸ Pause" : "▶️ Reprendre"}</button>
+                    </form>
+                    <form action={supprimerPlanification.bind(null, p.id)}><button className="secondary">🗑</button></form>
+                  </span>
+                </div>
+              ))}
+              <form action={planifierSavoirFaire} className="row">
+                <input type="hidden" name="savoir_faire_id" value={s.id} />
+                <select name="frequence" defaultValue="quotidien">
+                  <option value="quotidien">Tous les jours</option>
+                  <option value="hebdomadaire">Chaque semaine</option>
+                  <option value="mensuel">Chaque mois</option>
+                </select>
+                <select name="jour_semaine" defaultValue="1" title="Jour (si chaque semaine)">
+                  {JOURS.slice(1).map((j, i) => <option key={j} value={i + 1}>le {j}</option>)}
+                </select>
+                <select name="jour_mois" defaultValue="1" title="Jour du mois (si chaque mois)">
+                  {Array.from({ length: 28 }, (_, i) => <option key={i} value={i + 1}>le {i + 1}</option>)}
+                </select>
+                <select name="heure" defaultValue="9">
+                  {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>à {h} h</option>)}
+                </select>
+                <button className="secondary">Ajouter</button>
+              </form>
+              <span className="muted">Le jour de la semaine ne sert que pour « Chaque semaine », le jour du mois que pour « Chaque mois ».</span>
+            </div>
             <form action={majSavoirFaire} className="stack">
               <input type="hidden" name="id" value={s.id} />
               <label>Tâche<input name="titre" defaultValue={s.titre} /></label>

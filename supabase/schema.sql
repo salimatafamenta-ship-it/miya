@@ -459,6 +459,29 @@ create policy "savoir_faire_update_own" on public.savoir_faire for update to aut
 create policy "savoir_faire_delete_own" on public.savoir_faire for delete to authenticated using ((select auth.uid()) = owner_id);
 grant select, insert, update, delete on public.savoir_faire to authenticated;
 
+-- Planification des savoir-faire (ex. « tous les lundis à 9 h : relancer les PEC en attente sur Almerys »)
+create table public.planifications (
+  id                 uuid primary key default gen_random_uuid(),
+  owner_id           uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  savoir_faire_id    uuid not null references public.savoir_faire(id) on delete cascade,
+  frequence          text not null check (frequence in ('quotidien', 'hebdomadaire', 'mensuel')),
+  heure              integer not null default 9 check (heure between 0 and 23),   -- heure de Paris
+  jour_semaine       integer check (jour_semaine between 1 and 7),               -- 1 = lundi
+  jour_mois          integer check (jour_mois between 1 and 28),
+  actif              boolean not null default true,
+  derniere_execution timestamptz,
+  created_at         timestamptz not null default now()
+);
+create index planifications_owner_idx on public.planifications(owner_id);
+create index planifications_sf_idx on public.planifications(savoir_faire_id);
+create index planifications_actif_idx on public.planifications(actif);
+alter table public.planifications enable row level security;
+create policy "planifications_select_own" on public.planifications for select to authenticated using ((select auth.uid()) = owner_id);
+create policy "planifications_insert_own" on public.planifications for insert to authenticated with check ((select auth.uid()) = owner_id);
+create policy "planifications_update_own" on public.planifications for update to authenticated using ((select auth.uid()) = owner_id) with check ((select auth.uid()) = owner_id);
+create policy "planifications_delete_own" on public.planifications for delete to authenticated using ((select auth.uid()) = owner_id);
+grant select, insert, update, delete on public.planifications to authenticated;
+
 -- Signal de vie des robots (la plateforme prévient l'opticien si aucun robot ne tourne)
 create table public.robots_actifs (
   cle        text primary key,            -- cloud, ou local:<owner_id>

@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { getAgent } from "@/lib/agents/definitions";
+import { supprimerHistorique, viderHistorique } from "../actions";
+import { BoutonConfirmer } from "@/components/BoutonConfirmer";
 
 export default async function HistoriquePage() {
   const { supabase } = await requireUser();
@@ -10,10 +12,17 @@ export default async function HistoriquePage() {
 
   return (
     <div className="stack-lg">
-      <h1>Historique de l'assistant</h1>
+      <div className="row between">
+        <h1>Historique de l'assistant</h1>
+        {!!runs?.length && (
+          <BoutonConfirmer action={viderHistorique} message="Effacer tout l'historique ? Les dossiers, factures et documents ne sont pas touchés.">
+            🗑 Effacer tout l'historique
+          </BoutonConfirmer>
+        )}
+      </div>
       <div className="card table-wrap">
         <table>
-          <thead><tr><th>Date</th><th>Tâche</th><th>Ce qui a été fait</th><th>Statut</th><th></th></tr></thead>
+          <thead><tr><th>Date</th><th>Tâche</th><th>Ce qui a été fait</th><th>Statut</th><th></th><th></th></tr></thead>
           <tbody>
             {(runs ?? []).map((r) => {
               const a = getAgent(r.agent_id);
@@ -25,11 +34,17 @@ export default async function HistoriquePage() {
                   <td className="pre">{o.observation ?? "—"}</td>
                   <td>{r.statut === "ok" ? "✅" : "⚠️ " + r.statut}</td>
                   <td>{r.dossier_id && <Link href={`/espace/dossiers/${r.dossier_id}`}>Dossier →</Link>}</td>
+                  <td>
+                    <form action={supprimerHistorique.bind(null, r.id)}>
+                      <button className="link" title="Supprimer cette ligne">🗑</button>
+                    </form>
+                  </td>
                 </tr>
               );
             })}
           </tbody>
         </table>
+        {!runs?.length && <p className="muted">Historique vide.</p>}
       </div>
     </div>
   );

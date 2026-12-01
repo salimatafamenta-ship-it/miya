@@ -9,6 +9,7 @@ import { getAgent } from "@/lib/agents/definitions";
 import { chiffrer } from "@/lib/crypto";
 import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
 import { TOUTES_QUESTIONS } from "@/lib/questionnaire";
+import { missionDepuisSavoir } from "@/lib/savoirs";
 
 export type EtatAgent = Resultat | null;
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -390,6 +391,52 @@ export async function majSavoirFaire(form: FormData) {
     titre: txt(form, "titre"), procedure: txt(form, "procedure"), updated_at: new Date().toISOString(),
   }).eq("id", txt(form, "id"));
   revalidatePath("/espace/apprendre");
+}
+
+/** ▶️ Lancer un savoir-faire tout de suite, et regarder le robot le faire en direct. */
+export async function lancerSavoirFaire(id: string) {
+  const { supabase, user } = await requireUser();
+  const { data: sf } = await supabase.from("savoir_faire").select("id, titre, procedure, acces_id").eq("id", id).maybeSingle();
+  if (!sf) return;
+  const missionId = await missionDepuisSavoir(supabase, user.id, sf, "manuel");
+  if (missionId) redirect(`/espace/missions/${missionId}`);
+}
+
+/** ⏰ Planifier un savoir-faire (tous les jours, chaque semaine ou chaque mois, à une heure donnée). */
+export async function planifierSavoirFaire(form: FormData) {
+  const { supabase } = await requireUser();
+  const frequence = txt(form, "frequence");
+  await supabase.from("planifications").insert({
+    savoir_faire_id: txt(form, "savoir_faire_id"), frequence, heure: Number(txt(form, "heure") || 9),
+    jour_semaine: frequence === "hebdomadaire" ? Number(txt(form, "jour_semaine") || 1) : null,
+    jour_mois: frequence === "mensuel" ? Number(txt(form, "jour_mois") || 1) : null,
+  });
+  revalidatePath("/espace/apprendre");
+}
+
+export async function basculerPlanification(id: string, actif: boolean) {
+  const { supabase } = await requireUser();
+  await supabase.from("planifications").update({ actif }).eq("id", id);
+  revalidatePath("/espace/apprendre");
+}
+
+export async function supprimerPlanification(id: string) {
+  const { supabase } = await requireUser();
+  await supabase.from("planifications").delete().eq("id", id);
+  revalidatePath("/espace/apprendre");
+}
+
+// ---------------------------------------------------------------- Historique
+export async function supprimerHistorique(id: string) {
+  const { supabase } = await requireUser();
+  await supabase.from("agent_runs").delete().eq("id", id);
+  revalidatePath("/espace/historique");
+}
+
+export async function viderHistorique() {
+  const { supabase, user } = await requireUser();
+  await supabase.from("agent_runs").delete().eq("owner_id", user.id);
+  revalidatePath("/espace/historique");
 }
 
 export async function supprimerSavoirFaire(id: string) {

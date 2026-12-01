@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { distillerLecons, executerTachesPlanifiees } from "@/lib/jobs";
+import { executerPlanifications } from "@/lib/savoirs";
 
 export const maxDuration = 300;
 
@@ -16,6 +17,7 @@ export async function GET(req: NextRequest) {
   if (!autorise(req)) return NextResponse.json({ error: "non autorisé" }, { status: 401 });
   const admin = createAdminClient();
   const bilan = await executerTachesPlanifiees(admin);
+  bilan.push(`savoir-faire planifies:${await executerPlanifications(admin)}`);
   // Amélioration continue : une fois par jour, à 3 h (UTC)
   if (new Date().getUTCHours() === 3) bilan.push(`lecons:${await distillerLecons(admin)}`);
   return NextResponse.json({ bilan });
