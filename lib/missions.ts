@@ -32,7 +32,7 @@ async function trouverAcces(db: SupabaseClient, ownerId: string, type: TypeAcces
  * tâche pour l'opticien. En mode « validation », la mission attend son feu vert.
  */
 export async function creerMission(db: SupabaseClient, ownerId: string, m: {
-  type: "envoyer_pec" | "annuler_pec" | "commander_verres" | "archiver_document" | "facturer_logiciel";
+  type: "envoyer_pec" | "annuler_pec" | "commander_verres" | "archiver_document" | "facturer_logiciel" | "adaptation_ordonnance";
   titre: string; instructions: string; donnees?: Record<string, unknown>;
   dossierId: string | null; pecId?: string | null; documentIds?: string[];
   acces: TypeAcces; indiceAcces?: string | null; autonomie: string;
@@ -172,6 +172,22 @@ Télécharge ensuite la facture et l'accusé / le lot de télétransmission s'il
       });
       if (dossierId) await db.from("dossiers").update({ etape: "facture" }).eq("id", dossierId);
     }
+  }
+
+  // Renouvellement adapté : lire l'ordonnance dans le logiciel et y reporter les nouvelles corrections
+  if (agentId === "adaptation") {
+    const correction = { od: o.od, og: o.og, ecart_pupillaire: o.ecart_pupillaire, remarque: o.commentaire };
+    principale = await creerMission(db, ownerId, {
+      type: "adaptation_ordonnance", titre: `Renouvellement adapté — ${client}`, acces: "logiciel", autonomie, dossierId,
+      donnees: correction,
+      instructions: `Dans le logiciel du magasin, ouvre la fiche du client « ${client} » et ouvre son ordonnance en cours.
+1. Lis l'ordonnance (ouvre-la puis appelle lire_document ; sinon zoome sur l'écran) : prescripteur, date, correction OD / OG, mentions.
+2. Vérifie qu'une adaptation par l'opticien est possible : ordonnance encore valable pour un renouvellement à la date du jour, pas de mention du prescripteur s'opposant à l'adaptation, âge du client compatible. Au moindre doute, appelle demander_prise_en_main.
+3. Reporte les nouvelles corrections sur l'ordonnance, en tant que renouvellement / adaptation par l'opticien, datée d'aujourd'hui (${date}). Si le logiciel distingue la prescription du médecin et l'adaptation, ne modifie pas la prescription d'origine.
+Nouvelles corrections : ${JSON.stringify(correction)}
+4. Vérifie champ par champ à l'écran, enregistre, et télécharge l'ordonnance adaptée si le logiciel la propose.
+Dans terminer_mission, indique l'ancienne correction lue et la nouvelle correction saisie.${consigneDoutes}`,
+    });
   }
 
   if (agentId === "commande_verres") {
