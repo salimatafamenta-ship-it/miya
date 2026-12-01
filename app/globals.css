@@ -116,3 +116,6 @@ tr.muted td { opacity: .55; }
 .bandeau-direct { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; padding: .75rem 1rem; border-radius: var(--radius); border: 1px solid var(--err); background: var(--card); color: var(--text); }
 .point-direct { width: .7rem; height: .7rem; border-radius: 50%; background: var(--err); animation: clignote 1.2s infinite; }
 @keyframes clignote { 50% { opacity: .2; } }
+.bandeau-main { padding: 1rem; border-radius: var(--radius); border: 2px solid var(--warn); background: var(--card); }
+.ecran.pilotable { outline: 3px solid var(--warn); }
+.ecran.pilotable img { cursor: crosshair; }

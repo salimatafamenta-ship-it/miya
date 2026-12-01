@@ -26,6 +26,11 @@ export type AgentDef = {
   icone: string;
   fichier: "aucun" | "optionnel" | "requis";
   aideFichier?: string;
+  /**
+   * true : action à faire sur un site (facture, PEC, commande). Claude prépare vite les données
+   * puis le robot part aussitôt sur la plateforme ; l'opticien suit en direct.
+   */
+  directe?: boolean;
   /** false : le document est lu par Claude puis jeté, jamais stocké (ex. ordonnances). */
   conserverDocuments?: boolean;
   champs: Champ[];

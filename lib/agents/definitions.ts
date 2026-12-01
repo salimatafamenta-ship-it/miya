@@ -109,6 +109,7 @@ dépendent du contrat du client : liste ce qu'il faut confirmer auprès de la mu
   },
   {
     id: "facturation",
+    directe: true,
     titre: "Faire une facture",
     description: "Décrivez la vente en une phrase : je fais la facture, je la saisis dans votre logiciel et je lance la télétransmission.",
     icone: "💶",
@@ -247,6 +248,7 @@ t'appuies (à vérifier dans la LPP / le contrat) et les pièces à joindre.`,
   },
   {
     id: "prise_en_charge",
+    directe: true,
     titre: "Prise en charge mutuelle",
     description: "Demande ou annulation de prise en charge : je prépare tout ce qu'il faut saisir sur la plateforme de la mutuelle.",
     icone: "🏥",
@@ -314,6 +316,7 @@ Dans les deux cas, décris dans etapes_portail les étapes concrètes à faire s
   },
   {
     id: "commande_verres",
+    directe: true,
     titre: "Commander des verres",
     description: "Donnez l'ordonnance et les mesures, je prépare le bon de commande verrier complet et je vérifie qu'il ne manque rien.",
     icone: "🔬",

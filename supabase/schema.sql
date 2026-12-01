@@ -18,6 +18,8 @@ create table public.magasins (
   -- totale : Claude exécute seul (PEC, commandes, archivage) ; validation : l'opticien lance chaque mission
   autonomie     text not null default 'totale' check (autonomie in ('totale', 'validation')),
   parametres    jsonb not null default '{}'::jsonb,  -- réponses au questionnaire d'accueil
+  -- cloud : robot hébergé (Railway) ; local : robot sur le PC du magasin, dans Chrome (mots de passe enregistrés)
+  robot         text not null default 'cloud' check (robot in ('cloud', 'local')),
   onboarding_termine boolean not null default false,
   created_at    timestamptz not null default now()
 );
@@ -204,7 +206,7 @@ create table public.missions (
   donnees      jsonb not null default '{}'::jsonb,
   document_ids uuid[] not null default '{}',     -- fichiers à déposer sur le site
   statut       text not null default 'en_attente' check (statut in
-               ('a_valider', 'en_attente', 'en_cours', 'terminee', 'echec', 'besoin_humain')),
+               ('a_valider', 'en_attente', 'en_cours', 'prise_en_main', 'terminee', 'echec', 'besoin_humain')),
   resultat     jsonb not null default '{}'::jsonb,
   journal      jsonb not null default '[]'::jsonb, -- étapes et raisonnement de l'agent
   capture      text not null default '',          -- chemin de la dernière capture d'écran (preuve)
@@ -415,6 +417,25 @@ create policy "paiements_facture_du_meme_owner" on public.paiements
     select 1 from public.factures f
     where f.id = facture_id and f.owner_id = (select auth.uid())
   ));
+
+-- Prise en main en direct : clics / saisies de l'opticien transmis au robot
+create table public.commandes_mission (
+  id          uuid primary key default gen_random_uuid(),
+  owner_id    uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  mission_id  uuid not null references public.missions(id) on delete cascade,
+  type        text not null check (type in ('prendre', 'rendre', 'clic', 'double_clic', 'texte', 'touche', 'defiler')),
+  donnees     jsonb not null default '{}'::jsonb,
+  traite      boolean not null default false,
+  created_at  timestamptz not null default now()
+);
+create index commandes_mission_file_idx on public.commandes_mission(mission_id, traite, created_at);
+create index commandes_mission_owner_idx on public.commandes_mission(owner_id);
+alter table public.commandes_mission enable row level security;
+create policy "commandes_select_own" on public.commandes_mission for select to authenticated using ((select auth.uid()) = owner_id);
+create policy "commandes_insert_own" on public.commandes_mission for insert to authenticated
+  with check ((select auth.uid()) = owner_id and exists (
+    select 1 from public.missions m where m.id = mission_id and m.owner_id = (select auth.uid())));
+grant select, insert on public.commandes_mission to authenticated;
 
 -- Index des clés étrangères (performances des jointures et suppressions)
 create index dossiers_client_idx on public.dossiers(client_id);

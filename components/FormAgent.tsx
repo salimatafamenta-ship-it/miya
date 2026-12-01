@@ -4,10 +4,12 @@ import { useActionState } from "react";
 import { getAgent } from "@/lib/agents/definitions";
 import { lancerAgent, type EtatAgent } from "@/app/espace/actions";
 import { Resultat } from "./Resultat";
+import { useVersDirect } from "./VersDirect";
 
 export function FormAgent({ agentId, factures }: { agentId: string; factures: { id: string; libelle: string }[] }) {
   const agent = getAgent(agentId)!;
   const [etat, action, pending] = useActionState<EtatAgent, FormData>(lancerAgent, null);
+  useVersDirect(etat);
 
   return (
     <>
@@ -37,9 +39,12 @@ export function FormAgent({ agentId, factures }: { agentId: string; factures: { 
             )}
           </label>
         ))}
-        <button disabled={pending} className="big-btn">{pending ? "Claude travaille…" : "Lancer"}</button>
+        <button disabled={pending} className="big-btn">
+          {pending ? (agent.directe ? "Claude prépare et part sur la plateforme…" : "Claude travaille…") : "Lancer"}
+        </button>
       </form>
-      {etat && <Resultat res={etat} />}
+      {etat && !(etat.ok && etat.missionId) && <Resultat res={etat} />}
+      {etat?.ok && etat.missionId && <p className="info">Claude est parti sur la plateforme, ouverture de la vue en direct…</p>}
     </>
   );
 }

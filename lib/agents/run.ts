@@ -15,7 +15,7 @@ const MODELE = "claude-opus-5-5";
 
 export type Fichier = { nom: string; type: string; base64: string };
 export type Resultat =
-  | { ok: true; agentId: string; output: Record<string, unknown>; runId: string | null; dossierId: string | null }
+  | { ok: true; agentId: string; output: Record<string, unknown>; runId: string | null; dossierId: string | null; missionId?: string | null }
   | { ok: false; agentId: string; error: string };
 
 // Champs ajoutés à tous les agents : rattachement au dossier + note de journal
@@ -163,8 +163,9 @@ export async function executerAgent(
       system, schema: agent.schema.extend(CHAMPS_COMMUNS), effort: agent.effort, texte, fichiers,
     })) as Record<string, unknown>;
 
-    // Supervision : un second passage de Claude contrôle le résultat
-    if (agent.id !== "courrier") {
+    // Supervision : un second passage de Claude contrôle le résultat.
+    // Pas pour les actions directes : le robot part tout de suite et vérifie sur la plateforme.
+    if (agent.id !== "courrier" && !agent.directe) {
       const controle = await appelerClaude({
         system: SUPERVISEUR_SYSTEM, schema: SUPERVISION_SCHEMA, effort: "medium", fichiers,
         texte: `Tâche de l'assistant « ${agent.titre} » :\n${agent.system}\n\nDemande :\n${texte}\n\nRésultat :\n${JSON.stringify(output)}`,
@@ -198,11 +199,14 @@ export async function executerAgent(
     }
     // Ce que Claude fait ensuite lui-même sur le web : PEC, commandes, archivage dans le
     // logiciel (l'ordonnance y est déposée puis supprimée de la plateforme)
-    await missionsApresAgent(db, ownerId, {
+    const missionId = await missionsApresAgent(db, ownerId, {
       agentId, output, runId: run?.id ?? null, dossierId, fichiers, magasin: ctx.magasin, contientOrdonnance,
     });
-    await tacheSiBesoin(db, ownerId, agent.titre, output, run?.id ?? null, dossierId, input.facture_id);
-    return { ok: true, agentId, output, runId: run?.id ?? null, dossierId };
+    // Action directe : les points à vérifier sont traités sur place par le robot (ou avec l'opticien en direct)
+    if (!agent.directe || !missionId) {
+      await tacheSiBesoin(db, ownerId, agent.titre, output, run?.id ?? null, dossierId, input.facture_id);
+    }
+    return { ok: true, agentId, output, runId: run?.id ?? null, dossierId, missionId };
   } catch (e) {
     await db.from("agent_runs").insert({ owner_id: ownerId, agent_id: agentId, input, statut: "erreur" });
     await db.from("taches").insert({

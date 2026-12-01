@@ -78,12 +78,12 @@ async function pdfEtArchive(
 export async function missionsApresAgent(db: SupabaseClient, ownerId: string, ctx: {
   agentId: string; output: Record<string, unknown>; runId: string | null; dossierId: string | null;
   fichiers: Fichier[]; magasin: Record<string, unknown> | null; contientOrdonnance: boolean;
-}) {
+}): Promise<string | null> {
   const { agentId, output: o, dossierId, magasin } = ctx;
+  let principale: string | null = null; // mission à ouvrir en direct
   const autonomie = String(magasin?.autonomie ?? "totale");
   const client = String(o.client_dossier ?? "client");
   const date = new Date().toISOString().slice(0, 10);
-  const manquants = ((o.champs_manquants as string[] | undefined) ?? []).length > 0;
 
   // Ordonnance : déposée dans le logiciel puis supprimée de la plateforme
   if (ctx.contientOrdonnance && ctx.fichiers.length) {
@@ -110,7 +110,13 @@ export async function missionsApresAgent(db: SupabaseClient, ownerId: string, ct
     await pdfEtArchive(db, ownerId, dossierId, magasin, autonomie, "Demande de dérogation", `derogation-${date}.pdf`, o, client);
   }
 
-  if (agentId === "prise_en_charge" && !manquants) {
+  // Les champs manquants ne bloquent plus : le robot les cherche sur place ou demande la main en direct
+  const aVerifier = [...((o.points_a_verifier as string[] | undefined) ?? []), ...((o.champs_manquants as string[] | undefined) ?? [])];
+  const consigneDoutes = aVerifier.length
+    ? `\nPoints à vérifier sur place : ${aVerifier.join(" ; ")}. Si tu ne trouves pas l'information ou si tu as un doute, appelle demander_prise_en_main pour que l'opticien te guide en direct.`
+    : "";
+
+  if (agentId === "prise_en_charge") {
     const plateforme = String(o.plateforme ?? "");
     if (o.operation === "demande") {
       const { data: pec } = await db.from("prises_en_charge").insert({
@@ -119,28 +125,27 @@ export async function missionsApresAgent(db: SupabaseClient, ownerId: string, ct
       }).select("id").single();
       const docId = await pdfEtArchive(db, ownerId, dossierId, magasin, autonomie,
         "Demande de prise en charge", `demande-pec-${date}.pdf`, o, client);
-      await creerMission(db, ownerId, {
+      principale = await creerMission(db, ownerId, {
         type: "envoyer_pec", titre: `Demande de prise en charge — ${client} (${plateforme})`,
         acces: "portail_mutuelle", indiceAcces: plateforme, autonomie, dossierId, pecId: pec?.id,
         documentIds: docId ? [docId] : [], donnees: o,
-        instructions: `Sur la plateforme ${plateforme}, saisis une demande de prise en charge optique pour ce bénéficiaire avec exactement ces données : ${JSON.stringify(o)}.\nÉtapes connues : ${(o.etapes_portail as string[]).join(" ; ")}.\nValide l'envoi, puis relève la réponse (accord, refus ou en attente), le numéro de prise en charge, le montant accordé et la date de validité. Télécharge l'accusé / l'accord / le refus s'il est proposé.`,
+        instructions: `Sur la plateforme ${plateforme}, saisis une demande de prise en charge optique pour ce bénéficiaire avec exactement ces données : ${JSON.stringify(o)}.\nÉtapes connues : ${(o.etapes_portail as string[]).join(" ; ")}.\nValide l'envoi, puis relève la réponse (accord, refus ou en attente), le numéro de prise en charge, le montant accordé et la date de validité. Télécharge l'accusé / l'accord / le refus s'il est proposé.${consigneDoutes}`,
       });
       if (dossierId) await db.from("dossiers").update({ etape: "devis" }).eq("id", dossierId);
     } else {
       const { data: pec } = await db.from("prises_en_charge").select("id")
         .eq("owner_id", ownerId).eq("numero_pec", String(o.numero_pec ?? "")).limit(1).maybeSingle();
       if (pec) await db.from("prises_en_charge").update({ statut: "annulation_demandee", motif: o.motif_annulation ?? "" }).eq("id", pec.id);
-      await creerMission(db, ownerId, {
+      principale = await creerMission(db, ownerId, {
         type: "annuler_pec", titre: `Annulation de la prise en charge n° ${o.numero_pec ?? "?"} — ${client}`,
         acces: "portail_mutuelle", indiceAcces: plateforme, autonomie, dossierId, pecId: pec?.id ?? null, donnees: o,
-        instructions: `Sur la plateforme ${plateforme}, retrouve la prise en charge n° ${o.numero_pec ?? "(chercher par bénéficiaire)"} de « ${client} » et annule-la. Motif : ${o.motif_annulation ?? "non précisé"}. Si l'annulation en ligne est impossible, utilise la messagerie de la plateforme avec ce message : ${o.message_mutuelle ?? ""}. Télécharge la confirmation d'annulation si elle est proposée.`,
+        instructions: `Sur la plateforme ${plateforme}, retrouve la prise en charge n° ${o.numero_pec ?? "(chercher par bénéficiaire)"} de « ${client} » et annule-la. Motif : ${o.motif_annulation ?? "non précisé"}. Si l'annulation en ligne est impossible, utilise la messagerie de la plateforme avec ce message : ${o.message_mutuelle ?? ""}. Télécharge la confirmation d'annulation si elle est proposée.${consigneDoutes}`,
       });
     }
   }
 
   // Facture : enregistrée, puis saisie et télétransmise dans le logiciel du magasin par le robot
   if (agentId === "facturation") {
-    const points = ((o.points_a_verifier as string[] | undefined) ?? []).length;
     const annee = new Date().getFullYear();
     const { count } = await db.from("factures").select("id", { count: "exact", head: true })
       .eq("owner_id", ownerId).gte("date_emission", `${annee}-01-01`);
@@ -150,35 +155,35 @@ export async function missionsApresAgent(db: SupabaseClient, ownerId: string, ct
       owner_id: ownerId, dossier_id: dossierId, numero, client_nom: String(o.client_nom ?? client),
       montant_ttc: o.total_ttc, part_secu: o.part_secu, part_mutuelle: o.part_mutuelle,
       reste_a_charge: o.reste_a_charge, echeance, details: o,
-      // Avec des points à vérifier, la facture reste en brouillon et rien n'est envoyé
-      statut: points ? "brouillon" : "emise",
+      statut: "emise",
     }).select("id").single();
 
-    if (!points && facture) {
+    if (facture) {
       const css = String(o.regime ?? "").startsWith("css");
       const docId = await pdfEtArchive(db, ownerId, dossierId, magasin, autonomie,
         `Facture ${numero}`, `facture-${numero}.pdf`, { numero, ...o }, client);
-      await creerMission(db, ownerId, {
+      principale = await creerMission(db, ownerId, {
         type: "facturer_logiciel", titre: `Facturer et télétransmettre ${numero} — ${client}${css ? " (CSS)" : ""}`,
         acces: "logiciel", autonomie, dossierId, documentIds: docId ? [docId] : [], donnees: { numero, ...o },
         instructions: `Dans le logiciel du magasin, ouvre la fiche du client « ${client} » et crée la facture correspondant exactement à ces données : ${JSON.stringify({ numero, ...o })}.
 ${css ? "Le client est bénéficiaire de la Complémentaire santé solidaire (CSS, ex-CMU) : sélectionne ce régime / la complémentaire CSS, en tiers payant intégral, reste à charge 0. " : ""}Vérifie que les montants Sécurité sociale / complémentaire / client affichés par le logiciel correspondent avant de valider.
 ${o.teletransmission ? `Puis lance la télétransmission (feuille de soins électronique) et valide-la directement. SEULEMENT si le logiciel bloque en demandant une validation de l'opticien (application e-CPS, code), appelle attendre_validation_humaine avec la raison affichée ; sinon ne sollicite pas l'opticien. Vérifie à l'écran que l'envoi est accepté.` : "Pas de télétransmission demandée pour cette facture."}
-Télécharge ensuite la facture et l'accusé / le lot de télétransmission s'ils sont proposés. Indique dans terminer_mission le numéro de facture du logiciel et le numéro de lot ou de FSE.`,
+Télécharge ensuite la facture et l'accusé / le lot de télétransmission s'ils sont proposés. Indique dans terminer_mission le numéro de facture du logiciel et le numéro de lot ou de FSE.${consigneDoutes}`,
       });
       if (dossierId) await db.from("dossiers").update({ etape: "facture" }).eq("id", dossierId);
     }
   }
 
-  if (agentId === "commande_verres" && o.pret_a_commander === true) {
+  if (agentId === "commande_verres") {
     const verrier = String(o.verrier ?? "");
     const docId = await pdfEtArchive(db, ownerId, dossierId, magasin, autonomie,
       "Bon de commande verres", `commande-verres-${date}.pdf`, o, client);
-    await creerMission(db, ownerId, {
+    principale = await creerMission(db, ownerId, {
       type: "commander_verres", titre: `Commande de verres ${verrier} — ${client}`,
       acces: "verrier", indiceAcces: verrier, autonomie, dossierId, documentIds: docId ? [docId] : [], donnees: o,
-      instructions: `Sur le site de commande ${verrier}, passe la commande de verres avec exactement ces données : ${JSON.stringify(o)}. Référence de commande : ${o.reference_commande}. Valide la commande et relève le numéro de commande et la date de livraison annoncée.`,
+      instructions: `Sur le site de commande ${verrier}, passe la commande de verres avec exactement ces données : ${JSON.stringify(o)}. Référence de commande : ${o.reference_commande}. Valide la commande et relève le numéro de commande et la date de livraison annoncée.${consigneDoutes}`,
     });
     if (dossierId) await db.from("dossiers").update({ etape: "commande" }).eq("id", dossierId);
   }
+  return principale;
 }

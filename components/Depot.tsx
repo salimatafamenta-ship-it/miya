@@ -3,10 +3,12 @@
 import { useActionState, useState } from "react";
 import { deposer, type EtatAgent } from "@/app/espace/actions";
 import { Resultat } from "./Resultat";
+import { useVersDirect } from "./VersDirect";
 
 /** Zone unique : on dépose un scan / une photo ou on écrit sa demande, Claude s'occupe du reste. */
 export function Depot() {
   const [etat, action, pending] = useActionState<EtatAgent, FormData>(deposer, null);
+  useVersDirect(etat);
   const [nomFichier, setNomFichier] = useState("");
 
   return (
@@ -24,7 +26,8 @@ export function Depot() {
         <textarea name="texte" rows={2} placeholder="…ou écrivez simplement ce que vous voulez faire : « fais la facture de Mme Martin, progressifs 640 € tiers payant MGEN »" />
         <button disabled={pending} className="big-btn">{pending ? "Claude s'en occupe…" : "Envoyer à mon assistant"}</button>
       </form>
-      {etat && <Resultat res={etat} />}
+      {etat && !(etat.ok && etat.missionId) && <Resultat res={etat} />}
+      {etat?.ok && etat.missionId && <p className="info">Claude est parti sur la plateforme, ouverture de la vue en direct…</p>}
     </>
   );
 }

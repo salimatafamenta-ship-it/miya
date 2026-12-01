@@ -3,7 +3,7 @@ import { requireUser } from "@/lib/supabase/server";
 import { relancerMission } from "../actions";
 
 const STATUT: Record<string, string> = {
-  a_valider: "⏸️ À valider", en_attente: "⏳ En file", en_cours: "🤖 En cours",
+  a_valider: "⏸️ À valider", en_attente: "⏳ En file", en_cours: "🤖 En cours", prise_en_main: "🙋 À vous la main",
   terminee: "✅ Terminée", echec: "⚠️ Échec", besoin_humain: "🙋 Besoin de vous",
 };
 

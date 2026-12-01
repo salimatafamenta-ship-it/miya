@@ -1,47 +1,97 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
-import { etatMission, type EtatMission } from "@/app/espace/actions";
+import { envoyerCommande, etatMission, type EtatMission } from "@/app/espace/actions";
 
 const STATUT: Record<string, string> = {
-  a_valider: "⏸️ À valider", en_attente: "⏳ En file d'attente", en_cours: "🔴 En direct — Claude travaille",
-  terminee: "✅ Terminée", echec: "⚠️ Échec", besoin_humain: "🙋 Claude a besoin de vous",
+  a_valider: "⏸️ À valider", en_attente: "⏳ Claude se prépare…", en_cours: "🔴 En direct — Claude travaille",
+  prise_en_main: "🙋 À vous : vous avez la main", terminee: "✅ Terminée", echec: "⚠️ Échec",
+  besoin_humain: "🙋 Claude a besoin de vous",
 };
-const ACTIF = ["en_attente", "en_cours"];
+const ACTIF = ["en_attente", "en_cours", "prise_en_main"];
+const LARGEUR_ROBOT = 1280; // résolution de l'écran du robot
+const HAUTEUR_ROBOT = 800;
 
-/** Écran du robot rafraîchi toutes les 2 secondes, avec ses étapes, comme le navigateur de Claude. */
+/**
+ * Écran du robot en direct, comme le navigateur de Claude. Pendant une prise en main,
+ * l'opticien clique et tape directement sur l'image : ses gestes sont rejoués dans le navigateur.
+ */
 export function MissionDirect({ id, initial }: { id: string; initial: EtatMission }) {
   const [etat, setEtat] = useState(initial);
+  const [texte, setTexte] = useState("");
+  const [envoi, setEnvoi] = useState(false);
   const fin = useRef<HTMLLIElement>(null);
+  const aLaMain = etat.statut === "prise_en_main";
 
   useEffect(() => {
     if (!ACTIF.includes(etat.statut)) return;
     const minuteur = setInterval(async () => {
       const e = await etatMission(id);
       if (e) setEtat(e);
-    }, 2000);
+    }, aLaMain ? 1000 : 2000);
     return () => clearInterval(minuteur);
-  }, [id, etat.statut]);
+  }, [id, etat.statut, aLaMain]);
 
   useEffect(() => { fin.current?.scrollIntoView({ block: "nearest" }); }, [etat.etapes.length]);
 
+  const commande = async (type: Parameters<typeof envoyerCommande>[1], donnees: Record<string, unknown> = {}) => {
+    setEnvoi(true);
+    try { await envoyerCommande(id, type, donnees); } finally { setEnvoi(false); }
+  };
+
+  // Convertit un clic sur l'image en coordonnées de l'écran du robot
+  const clic = (e: MouseEvent<HTMLImageElement>, double = false) => {
+    if (!aLaMain) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = Math.round(((e.clientX - r.left) / r.width) * LARGEUR_ROBOT);
+    const y = Math.round(((e.clientY - r.top) / r.height) * HAUTEUR_ROBOT);
+    commande(double ? "double_clic" : "clic", { x, y });
+  };
+
+  const demande = [...etat.etapes].reverse().find((e) => e.texte.startsWith("🙋"))?.texte.replace(/^🙋 Claude vous passe la main : /, "");
   const r = etat.resultat as { resume?: string; numero?: string; raison?: string; erreur?: string };
+
   return (
     <div className="stack-lg">
       <div className="row between">
         <div>
           <h1>{etat.titre}</h1>
-          <p className={etat.statut === "en_cours" ? "direct" : "muted"}>{STATUT[etat.statut] ?? etat.statut}</p>
+          <p className={etat.statut === "en_cours" || aLaMain ? "direct" : "muted"}>{STATUT[etat.statut] ?? etat.statut}</p>
         </div>
-        {etat.dossierId && <Link href={`/espace/dossiers/${etat.dossierId}`} className="btn secondary">📁 Dossier</Link>}
+        <div className="row">
+          {etat.statut === "en_cours" && (
+            <button className="secondary" disabled={envoi} onClick={() => commande("prendre")}>✋ Reprendre la main</button>
+          )}
+          {etat.dossierId && <Link href={`/espace/dossiers/${etat.dossierId}`} className="btn secondary">📁 Dossier</Link>}
+        </div>
       </div>
 
+      {aLaMain && (
+        <div className="bandeau-main stack">
+          <strong>Claude vous a passé la main{demande ? ` : ${demande}` : "."}</strong>
+          <span>Cliquez directement sur l'écran ci-dessous et tapez comme d'habitude. Claude enregistre vos gestes
+            pour savoir le faire seul la prochaine fois. Quand c'est bon, rendez-lui la main.</span>
+          <form className="row" onSubmit={(e) => { e.preventDefault(); if (texte) { commande("texte", { texte }); setTexte(""); } }}>
+            <input value={texte} onChange={(e) => setTexte(e.target.value)} placeholder="Texte à taper dans le champ sélectionné…" style={{ flex: 1 }} />
+            <button disabled={envoi || !texte}>Taper</button>
+          </form>
+          <div className="row">
+            {[["Enter", "↵ Entrée"], ["Tab", "⇥ Tab"], ["Backspace", "⌫ Effacer"], ["Escape", "Échap"]].map(([k, l]) => (
+              <button key={k} className="secondary" disabled={envoi} onClick={() => commande("touche", { touche: k })}>{l}</button>
+            ))}
+            <button className="secondary" disabled={envoi} onClick={() => commande("defiler", { dy: -400 })}>↑ Monter</button>
+            <button className="secondary" disabled={envoi} onClick={() => commande("defiler", { dy: 400 })}>↓ Descendre</button>
+            <button disabled={envoi} onClick={() => commande("rendre")}>✅ Rendre la main à Claude</button>
+          </div>
+        </div>
+      )}
+
       <div className="direct-grille">
-        <div className="ecran">
+        <div className={`ecran ${aLaMain ? "pilotable" : ""}`}>
           {etat.image
-            ? <img src={etat.image} alt="Écran du robot" />
-            : <p className="muted">{etat.statut === "en_attente" ? "La mission va démarrer…" : "Pas encore d'image."}</p>}
+            ? <img src={etat.image} alt="Écran du robot" onClick={(e) => clic(e)} onDoubleClick={(e) => clic(e, true)} draggable={false} />
+            : <p className="muted">{etat.statut === "en_attente" ? "Claude ouvre la plateforme…" : "Pas encore d'image."}</p>}
         </div>
         <section className="card etapes">
           <h2>Ce que fait Claude</h2>

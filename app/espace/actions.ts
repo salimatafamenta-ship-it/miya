@@ -318,10 +318,19 @@ export async function ajouterAcces(form: FormData) {
   const { supabase } = await requireUser();
   const url = txt(form, "url");
   if (!/^https:\/\//.test(url)) throw new Error("L'adresse doit commencer par https://");
+  const mdp = txt(form, "mot_de_passe");
   await supabase.from("acces").insert({
     nom: txt(form, "nom"), type: txt(form, "type"), url, identifiant: txt(form, "identifiant"),
-    mot_de_passe_chiffre: chiffrer(txt(form, "mot_de_passe")), consignes: txt(form, "consignes"),
+    // Vide si Chrome connaît déjà le mot de passe (robot du magasin)
+    mot_de_passe_chiffre: mdp ? chiffrer(mdp) : "", consignes: txt(form, "consignes"),
   });
+  revalidatePath("/espace/acces");
+}
+
+/** Où travaille l'assistant : Chrome du PC du magasin (mots de passe enregistrés) ou serveur. */
+export async function choisirRobot(robot: "cloud" | "local") {
+  const { supabase, user } = await requireUser();
+  await supabase.from("magasins").update({ robot }).eq("owner_id", user.id);
   revalidatePath("/espace/acces");
 }
 
@@ -336,6 +345,15 @@ export type EtatMission = {
   titre: string; statut: string; maj: string; image: string | null;
   etapes: { t: string; texte: string }[]; resultat: Record<string, unknown>; dossierId: string | null;
 };
+
+const COMMANDES = ["prendre", "rendre", "clic", "double_clic", "texte", "touche", "defiler"] as const;
+
+/** Prise en main en direct : un geste de l'opticien transmis au robot (clic, saisie, touche…). */
+export async function envoyerCommande(missionId: string, type: (typeof COMMANDES)[number], donnees: Record<string, unknown> = {}) {
+  if (!COMMANDES.includes(type)) return;
+  const { supabase } = await requireUser();
+  await supabase.from("commandes_mission").insert({ mission_id: missionId, type, donnees });
+}
 
 /** Vue « En direct » : dernier écran du robot + ses étapes (appelée toutes les 2 s par la page). */
 export async function etatMission(id: string): Promise<EtatMission | null> {

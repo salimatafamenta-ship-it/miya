@@ -16,7 +16,7 @@ export default async function TableauDeBord() {
     supabase.from("montures").select("quantite"),
     supabase.from("emails").select("id", { count: "exact", head: true }).eq("statut", "a_traiter"),
     supabase.from("boites_mail").select("email").maybeSingle(),
-    supabase.from("missions").select("id, titre, statut").in("statut", ["en_cours", "en_attente"]).order("created_at").limit(5),
+    supabase.from("missions").select("id, titre, statut").in("statut", ["prise_en_main", "en_cours", "en_attente"]).order("created_at").limit(5),
   ]);
 
   const du = (impayes ?? []).reduce((s, f) => s + Number(f.montant_ttc) - Number(f.montant_paye), 0);
@@ -27,8 +27,8 @@ export default async function TableauDeBord() {
     <div className="stack-lg">
       {(enCours ?? []).map((m) => (
         <Link key={m.id} href={`/espace/missions/${m.id}`} className="bandeau-direct">
-          <span className={m.statut === "en_cours" ? "point-direct" : ""}>{m.statut === "en_cours" ? "" : "⏳"}</span>
-          <strong>{m.statut === "en_cours" ? "Claude travaille en ce moment :" : "Bientôt :"}</strong> {m.titre}
+          <span className={m.statut === "en_attente" ? "" : "point-direct"}>{m.statut === "en_attente" ? "⏳" : ""}</span>
+          <strong>{m.statut === "prise_en_main" ? "🙋 Claude a besoin de vous :" : m.statut === "en_cours" ? "Claude travaille en ce moment :" : "Bientôt :"}</strong> {m.titre}
           <span className="muted">— regarder en direct →</span>
         </Link>
       ))}
