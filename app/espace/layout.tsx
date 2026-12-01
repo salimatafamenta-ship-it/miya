@@ -16,6 +16,7 @@ export default async function EspaceLayout({ children }: { children: React.React
         <Link href="/espace">Tableau de bord</Link>
         <Link href="/espace/dossiers">Dossiers</Link>
         <Link href="/espace/missions">Missions web</Link>
+        <Link href="/espace/apprendre">🎓 Apprendre au robot</Link>
         <Link href="/espace/emails">Emails</Link>
         <Link href="/espace/factures">Factures & paiements</Link>
         <Link href="/espace/stock">Stock</Link>

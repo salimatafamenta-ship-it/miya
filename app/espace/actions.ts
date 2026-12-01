@@ -361,6 +361,43 @@ export async function supprimerAcces(id: string) {
   revalidatePath("/espace/acces");
 }
 
+// ---------------------------------------------------------------- 🎓 Apprendre au robot
+/** Démonstration : le robot ouvre le site et passe la main ; vos gestes deviennent une procédure. */
+export async function lancerApprentissage(form: FormData) {
+  const { supabase } = await requireUser();
+  const accesId = txt(form, "acces_id");
+  const tache = txt(form, "titre");
+  if (!accesId || !tache) return;
+  const { data: m } = await supabase.from("missions").insert({
+    acces_id: accesId, type: "apprentissage", titre: `🎓 Apprendre : ${tache}`, donnees: { titre_tache: tache },
+    instructions: `Démonstration par l'opticien : « ${tache} ».`, statut: "en_attente",
+  }).select("id").single();
+  if (m) redirect(`/espace/missions/${m.id}`);
+}
+
+export async function ecrireSavoirFaire(form: FormData) {
+  const { supabase } = await requireUser();
+  const titre = txt(form, "titre");
+  const procedure = txt(form, "procedure");
+  if (!titre || !procedure) return;
+  await supabase.from("savoir_faire").insert({ acces_id: txt(form, "acces_id") || null, titre, procedure, origine: "ecrit" });
+  revalidatePath("/espace/apprendre");
+}
+
+export async function majSavoirFaire(form: FormData) {
+  const { supabase } = await requireUser();
+  await supabase.from("savoir_faire").update({
+    titre: txt(form, "titre"), procedure: txt(form, "procedure"), updated_at: new Date().toISOString(),
+  }).eq("id", txt(form, "id"));
+  revalidatePath("/espace/apprendre");
+}
+
+export async function supprimerSavoirFaire(id: string) {
+  const { supabase } = await requireUser();
+  await supabase.from("savoir_faire").delete().eq("id", id);
+  revalidatePath("/espace/apprendre");
+}
+
 // ---------------------------------------------------------------- Missions du robot navigateur
 export type EtatMission = {
   titre: string; statut: string; maj: string; image: string | null;

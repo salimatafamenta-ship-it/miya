@@ -332,7 +332,8 @@ async function executerMission(m: Mission) {
    * Prise en main en direct : l'opticien pilote le navigateur depuis la plateforme
    * (clics, saisies, touches). Ses gestes sont enregistrés puis transformés en consigne.
    */
-  const priseEnMain = async (raison: string): Promise<string> => {
+  let derniersGestes: string[] = [];
+  const priseEnMain = async (raison: string, opts: { maxMin?: number; apprendreApres?: boolean } = {}): Promise<string> => {
     await db.from("missions").update({ statut: "prise_en_main" }).eq("id", m.id);
     const { data: t } = await db.from("taches").insert({
       owner_id: m.owner_id, dossier_id: m.dossier_id, type: "prise_en_main", source: "agent",
@@ -342,7 +343,7 @@ async function executerMission(m: Mission) {
     await diffuser();
 
     const gestes: string[] = [];
-    const limite = Date.now() + PRISE_EN_MAIN_MAX_MIN * 60_000;
+    const limite = Date.now() + (opts.maxMin ?? PRISE_EN_MAIN_MAX_MIN) * 60_000;
     let rendu = false;
     while (!rendu && Date.now() < limite) {
       const { data: cmds } = await db.from("commandes_mission").select("id, type, donnees")
@@ -391,10 +392,26 @@ async function executerMission(m: Mission) {
     await db.from("missions").update({ statut: "en_cours" }).eq("id", m.id);
     journal.push({ t: new Date().toISOString(), texte: rendu ? "🤖 Claude reprend la main." : "⏱️ Délai de prise en main écoulé, Claude reprend." });
     await diffuser();
-    if (gestes.length) await apprendre(raison, gestes);
+    derniersGestes = gestes;
+    if (gestes.length && opts.apprendreApres !== false) await apprendre(raison, gestes);
     return gestes.length
       ? `L'opticien a repris la main (« ${raison} ») et a fait, dans l'ordre :\n- ${gestes.join("\n- ")}\nIl t'a rendu la main. Prends une capture d'écran et continue la mission là où il l'a laissée.`
       : "L'opticien n'a rien fait pendant la prise en main. Prends une capture d'écran ; si tu es toujours bloqué, utilise besoin_humain.";
+  };
+
+  /** Démonstration → procédure pas à pas, réutilisable (sans donnée personnelle). */
+  const rediger = async (tache: string, gestes: string[]): Promise<string> => {
+    const rep = await anthropic.messages.create({
+      model: MODELE, max_tokens: 4000, output_config: { effort: "medium" },
+      messages: [{ role: "user", content:
+        `Sur le site « ${acces.nom} », l'opticien a montré comment faire : « ${tache} ».\n` +
+        `Ses gestes et commentaires, dans l'ordre :\n- ${gestes.join("\n- ")}\n\n` +
+        `Rédige la procédure pour qu'un assistant puisse refaire cette tâche seul : étapes numérotées, courtes, ` +
+        `avec les noms exacts des menus, onglets, boutons et champs. Remplace les valeurs propres à ce cas ` +
+        `(nom du client, numéros, montants, dates) par ce qu'elles représentent, ex. « saisir le nom du client ». ` +
+        `Tiens compte des commentaires de l'opticien. Réponds uniquement par la procédure.` }],
+    });
+    return rep.content.filter((b) => b.type === "text").map((b) => (b as Anthropic.TextBlock).text).join("\n").trim();
   };
 
   /** Transforme les gestes de l'opticien en consigne réutilisable pour ce site (et pour les autres magasins). */
@@ -425,6 +442,36 @@ async function executerMission(m: Mission) {
   try {
     await page.goto(acces.url, { waitUntil: "domcontentloaded" });
     await diffuser();
+
+    // 🎓 Démonstration : l'opticien montre une tâche, Claude en tire une procédure réutilisable
+    if (m.type === "apprentissage") {
+      const tache = String((m.donnees as { titre_tache?: string }).titre_tache ?? m.titre);
+      journal.push({ t: new Date().toISOString(), texte: `🎓 Démonstration : « ${tache} »` });
+      await priseEnMain(
+        `Montrez-moi comment faire « ${tache} ». Faites-le comme d'habitude, en commentant si vous voulez (zone « Dire quelque chose à Claude »), puis rendez-moi la main.`,
+        { maxMin: 30, apprendreApres: false },
+      );
+      if (arrete || !derniersGestes.length) {
+        await db.from("missions").update({
+          statut: "annulee", resultat: { raison: arrete ? "Démonstration arrêtée" : "Aucun geste enregistré" }, journal, updated_at: new Date().toISOString(),
+        }).eq("id", m.id);
+        return;
+      }
+      const procedure = await rediger(tache, derniersGestes);
+      await db.from("savoir_faire").insert({
+        owner_id: m.owner_id, acces_id: acces.id, titre: tache, procedure, origine: "demonstration", mission_id: m.id,
+      });
+      journal.push({ t: new Date().toISOString(), texte: `📚 Savoir-faire enregistré : « ${tache} »\n${procedure}` });
+      await db.from("missions").update({
+        statut: "terminee", resultat: { resume: `Savoir-faire « ${tache} » appris :\n${procedure}` }, journal, capture,
+        updated_at: new Date().toISOString(),
+      }).eq("id", m.id);
+      return;
+    }
+
+    // Procédures que l'opticien a apprises au robot sur ce site
+    const { data: savoirs } = await db.from("savoir_faire").select("titre, procedure")
+      .eq("owner_id", m.owner_id).eq("acces_id", acces.id);
 
     // Consignes apprises sur ce site par d'autres magasins (validées par l'administrateur)
     const { data: leconsSite } = await db.from("lecons").select("texte")
@@ -461,6 +508,8 @@ ${connexion}
 - Termine toujours par terminer_mission avec un compte rendu précis.
 
 Consignes du magasin pour ce site (apprises avec l'opticien, à suivre en priorité) : ${acces.consignes || "aucune"}
+Procédures que l'opticien t'a apprises sur ce site (suis-les étape par étape quand la mission correspond) :
+${(savoirs ?? []).map((s) => `### ${s.titre}\n${s.procedure}`).join("\n\n") || "aucune"}
 Consignes apprises sur ce site dans d'autres magasins : ${(leconsSite ?? []).map((l) => l.texte).join(" ; ") || "aucune"}
 Règles générales du magasin : ${JSON.stringify(magasin?.parametres ?? {})}`;
 
