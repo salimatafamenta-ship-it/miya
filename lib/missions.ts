@@ -32,27 +32,66 @@ async function trouverAcces(db: SupabaseClient, ownerId: string, type: TypeAcces
  * tâche pour l'opticien. En mode « validation », la mission attend son feu vert.
  */
 export async function creerMission(db: SupabaseClient, ownerId: string, m: {
-  type: "envoyer_pec" | "annuler_pec" | "commander_verres" | "archiver_document" | "facturer_logiciel" | "adaptation_ordonnance";
+  type: "envoyer_pec" | "annuler_pec" | "commander_verres" | "archiver_document" | "facturer_logiciel" | "adaptation_ordonnance" | "dossier_pec_complet";
   titre: string; instructions: string; donnees?: Record<string, unknown>;
   dossierId: string | null; pecId?: string | null; documentIds?: string[];
   acces: TypeAcces; indiceAcces?: string | null; autonomie: string;
+  /** Autres sites utilisés dans la même mission (ex. le logiciel puis la plateforme de tiers payant) */
+  autresAcces?: { acces: TypeAcces; indice?: string | null }[];
 }) {
-  const acces = await trouverAcces(db, ownerId, m.acces, m.indiceAcces);
-  if (!acces) {
-    const quoi = { logiciel: "votre logiciel", portail_mutuelle: `la plateforme ${m.indiceAcces ?? "de tiers payant"}`, verrier: `le site du verrier ${m.indiceAcces ?? ""}` }[m.acces];
+  const sites = [{ acces: m.acces, indice: m.indiceAcces ?? null }, ...(m.autresAcces ?? [])];
+  const trouves = await Promise.all(sites.map((s) => trouverAcces(db, ownerId, s.acces, s.indice)));
+  const manquant = sites.findIndex((_, i) => !trouves[i]);
+  if (manquant >= 0) {
+    const s = sites[manquant];
+    const quoi = { logiciel: "votre logiciel", portail_mutuelle: `la plateforme ${s.indice ?? "de tiers payant"}`, verrier: `le site du verrier ${s.indice ?? ""}` }[s.acces];
     await db.from("taches").insert({
       owner_id: ownerId, type: "acces", source: "agent", dossier_id: m.dossierId,
       titre: `🔑 ${m.titre} : ajoutez l'accès à ${quoi}`,
-      detail: `Je ne peux pas le faire seul : aucun identifiant enregistré pour ${quoi}. Ajoutez-le dans Réglages > Accès, puis relancez la mission.\n\n${m.instructions}`,
+      detail: `Je ne peux pas le faire seul : aucun site enregistré pour ${quoi}. Ajoutez-le dans Réglages > Accès, puis relancez la mission.\n\n${m.instructions}`,
     });
     return null;
   }
+  const [principal, ...autres] = trouves as { id: string }[];
   const { data } = await db.from("missions").insert({
-    owner_id: ownerId, dossier_id: m.dossierId, pec_id: m.pecId ?? null, acces_id: acces.id,
+    owner_id: ownerId, dossier_id: m.dossierId, pec_id: m.pecId ?? null, acces_id: principal.id,
+    autres_acces_ids: autres.map((a) => a.id),
     type: m.type, titre: m.titre, instructions: m.instructions, donnees: m.donnees ?? {},
     document_ids: m.documentIds ?? [], statut: m.autonomie === "validation" ? "a_valider" : "en_attente",
   }).select("id").single();
   return data?.id ?? null;
+}
+
+/**
+ * Dossier PEC complet, dans l'ordre : visite dans le logiciel → simulation du remboursement →
+ * calcul (monture dans la fourchette, verres au-dessus du prix de base, remise selon le remboursement)
+ * → devis dans le logiciel → prise en charge finale avec le bon reste à charge.
+ */
+function instructionsDossierPec(o: Record<string, unknown>, client: string, plateforme: string, p: Record<string, unknown>) {
+  const v = (k: string, d: string) => String(p[k] ?? d) || d;
+  return `Dossier de prise en charge complet pour « ${client} ». Données lues sur l'ordonnance et la carte mutuelle : ${JSON.stringify(o)}.
+
+ÉTAPE 1 — LOGICIEL DU MAGASIN (site « logiciel ») :
+- Recherche le client ; s'il n'existe pas, crée sa fiche (nom, prénom, date de naissance, n° de sécurité sociale, mutuelle et n° adhérent).
+- Crée une NOUVELLE VISITE / un nouveau dossier pour ce client et saisis l'ordonnance (prescripteur, date, OD / OG).
+
+ÉTAPE 2 — PLATEFORME ${plateforme} (ouvre-la avec ouvrir_site) :
+- Fais une simulation / estimation de prise en charge pour un équipement optique à ce nom, afin de connaître les montants remboursés (Sécurité sociale et mutuelle) pour la monture et pour chaque verre.
+
+ÉTAPE 3 — CALCUL DU DEVIS (règles du magasin, à respecter strictement) :
+- Offre : par défaut, fais TOUJOURS une offre B (tarif libre). Si la simulation montre que la mutuelle ne rembourse qu'à hauteur du ticket modérateur, passe en offre A (100% Santé) et fais le devis et la prise en charge en classe A.
+- Monture : choisis une monture du stock au prix de vente compris entre ${v("monture_min", "100")} € et ${v("monture_max", "135")} €.
+- Verres : choisis la gamme et l'indice adaptés à la correction ET au remboursement. Prix de base des verres, à ne JAMAIS dépasser à la baisse : ${v("grille_verres", "voir la grille tarifaire du logiciel")}.
+- Remise : ${v("regle_remise", "remise sur les verres pour atteindre le reste à charge cible")}, sans dépasser ${v("remise_max", "10")} % de remise.
+- Reste à charge visé : ${v("reste_a_charge", "selon les règles du magasin")}${p.rac_montant ? ` (montant minimum : ${p.rac_montant} €)` : ""}.
+- Si, même avec la remise maximale, le reste à charge dépasse la règle, ou si un prix devait passer sous le prix de base : n'envoie rien, appelle demander_prise_en_main en expliquant les montants.
+- Écris ton calcul dans ta réponse (prix monture, prix verres, remise, part Sécu, part mutuelle, reste à charge) avant de continuer.
+
+ÉTAPE 4 — LOGICIEL : crée le DEVIS de cette visite avec exactement ces lignes et ces montants, puis enregistre-le.
+
+ÉTAPE 5 — PLATEFORME ${plateforme} : fais la demande de PRISE EN CHARGE FINALE avec les montants du devis. Vérifie champ par champ, envoie, puis relève l'accord (n°, montant accordé, date de validité) et TÉLÉCHARGE l'accord ou l'accusé.
+
+Dans terminer_mission : n° de prise en charge, montant accordé, et un résumé du devis (monture, verres, remise, reste à charge).`;
 }
 
 async function pdfEtArchive(
@@ -140,13 +179,15 @@ export async function missionsApresAgent(db: SupabaseClient, ownerId: string, ct
         owner_id: ownerId, dossier_id: dossierId, run_id: ctx.runId, client_nom: client,
         organisme: o.organisme, plateforme, montant_demande: o.montant_demande_mutuelle, details: o,
       }).select("id").single();
-      const docId = await pdfEtArchive(db, ownerId, dossierId, magasin, autonomie,
-        "Demande de prise en charge", `demande-pec-${date}.pdf`, o, client);
+      // Une seule mission, dans l'ordre : visite dans le logiciel → simulation → devis → PEC finale.
+      // Le devis est calculé sur place (remboursement réel), selon les règles du magasin.
+      const regles = (magasin?.parametres ?? {}) as Record<string, unknown>;
       principale = await creerMission(db, ownerId, {
-        type: "envoyer_pec", titre: `Demande de prise en charge — ${client} (${plateforme})`,
-        acces: "portail_mutuelle", indiceAcces: plateforme, autonomie, dossierId, pecId: pec?.id,
-        documentIds: docId ? [docId] : [], donnees: o,
-        instructions: `Sur la plateforme ${plateforme}, saisis une demande de prise en charge optique pour ce bénéficiaire avec exactement ces données : ${JSON.stringify(o)}.\nÉtapes connues : ${(o.etapes_portail as string[]).join(" ; ")}.\nValide l'envoi, puis relève la réponse (accord, refus ou en attente), le numéro de prise en charge, le montant accordé et la date de validité. Télécharge l'accusé / l'accord / le refus s'il est proposé.${consigneDoutes}`,
+        type: "dossier_pec_complet", titre: `Dossier PEC complet — ${client} (${plateforme})`,
+        acces: "logiciel", autresAcces: [{ acces: "portail_mutuelle", indice: plateforme }],
+        autonomie, dossierId, pecId: pec?.id, donnees: o,
+        instructions: instructionsDossierPec(o, client, plateforme, regles) +
+          `\nÉtapes connues sur la plateforme : ${((o.etapes_portail as string[]) ?? []).join(" ; ") || "aucune"}.${consigneDoutes}`,
       });
       if (dossierId) await db.from("dossiers").update({ etape: "devis" }).eq("id", dossierId);
     } else {

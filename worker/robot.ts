@@ -43,7 +43,7 @@ const db: SupabaseClient = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, p
 type Mission = {
   id: string; owner_id: string; dossier_id: string | null; pec_id: string | null; acces_id: string | null;
   type: string; titre: string; instructions: string; donnees: Record<string, unknown>;
-  document_ids: string[]; tentatives: number;
+  document_ids: string[]; tentatives: number; autres_acces_ids?: string[];
 };
 type Fin = {
   succes: boolean; resume: string; numero: string | null; statut_pec: string | null;
@@ -58,6 +58,11 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
     name: "ouvrir_url",
     description: "Ouvre une adresse dans le navigateur. Seules les adresses du site de la mission sont autorisées.",
     input_schema: { type: "object", properties: { url: { type: "string" } }, required: ["url"], additionalProperties: false },
+  },
+  {
+    name: "ouvrir_site",
+    description: "Ouvre un autre site de la mission (ex. passer du logiciel du magasin à la plateforme de tiers payant). Donne le nom du site tel qu'il est listé dans tes instructions.",
+    input_schema: { type: "object", properties: { nom: { type: "string" } }, required: ["nom"], additionalProperties: false },
   },
   {
     name: "saisir_identifiant",
@@ -253,9 +258,17 @@ async function executerMission(m: Mission) {
   const { data: magasin } = await db.from("magasins").select("nom, parametres, mode_demo").eq("owner_id", m.owner_id).single();
   const demo = magasin?.mode_demo === true; // aucun appel à Claude : l'opticien fait, le robot observe
   // Vide quand Chrome connaît déjà le mot de passe (mode local) : rien dans le coffre-fort
-  let motDePasse = "";
-  try { motDePasse = acces.mot_de_passe_chiffre ? dechiffrer(acces.mot_de_passe_chiffre) : ""; } catch { motDePasse = ""; }
-  const domaine = new URL(acces.url).hostname.split(".").slice(-2).join(".");
+  // Une mission peut utiliser plusieurs sites (ex. logiciel du magasin puis plateforme de tiers payant)
+  const { data: autres } = m.autres_acces_ids?.length
+    ? await db.from("acces").select("*").in("id", m.autres_acces_ids).eq("owner_id", m.owner_id)
+    : { data: [] as typeof acces[] };
+  const sites = [acces, ...(autres ?? [])];
+  let site = acces; // site sur lequel le robot travaille en ce moment
+  const motDePasseDe = (s: typeof acces): string => {
+    try { return s.mot_de_passe_chiffre ? dechiffrer(s.mot_de_passe_chiffre) : ""; } catch { return ""; }
+  };
+  const domaineDe = (url: string) => new URL(url).hostname.split(".").slice(-2).join(".");
+  const domaines = new Set(sites.map((s) => domaineDe(s.url)));
 
   // Documents à déposer : téléchargés dans un dossier temporaire du robot
   const dossierTmp = await mkdtemp(path.join(tmpdir(), "mission-"));
@@ -306,7 +319,7 @@ async function executerMission(m: Mission) {
       const contenu = await readFile(f);
       const pdf = nom.toLowerCase().endsWith(".pdf");
       // Logiciel du magasin : lu seulement (ordonnances non hébergées), sauf facture / accusé de télétransmission
-      if (acces.type === "logiciel" && m.type !== "facturer_logiciel") { if (pdf) dernierPdf = { nom, contenu }; return; }
+      if (site.type === "logiciel" && m.type !== "facturer_logiciel") { if (pdf) dernierPdf = { nom, contenu }; return; }
       await garder(nom, contenu, pdf ? "application/pdf" : "application/octet-stream");
     });
     // PDF affichés directement dans un onglet : toujours lisibles par Claude (lire_document),
@@ -318,13 +331,13 @@ async function executerMission(m: Mission) {
       const corps = await r.body().catch(() => null);
       if (!corps) return;
       const nom = `document-${new Date().toISOString().slice(0, 10)}-${dejaVus.size}.pdf`;
-      if (acces.type === "logiciel") dernierPdf = { nom, contenu: corps };
+      if (site.type === "logiciel") dernierPdf = { nom, contenu: corps };
       else await garder(nom, corps, "application/pdf");
     });
   };
   brancher(page);
   contexte.on("page", brancher);
-  const pecAvecDocument = m.type === "envoyer_pec" || m.type === "annuler_pec";
+  const pecAvecDocument = ["envoyer_pec", "annuler_pec", "dossier_pec_complet"].includes(m.type);
   let rappelDocument = false;
   let arrete = false;               // l'opticien a demandé l'arrêt de la mission
   const consignes: string[] = [];   // consignes données en direct (apprises en fin de mission)
@@ -423,7 +436,7 @@ async function executerMission(m: Mission) {
     const rep = await anthropic.messages.create({
       model: MODELE, max_tokens: 4000, output_config: { effort: "medium" },
       messages: [{ role: "user", content:
-        `Sur le site « ${acces.nom} », l'opticien a montré comment faire : « ${tache} ».\n` +
+        `Sur le site « ${site.nom} », l'opticien a montré comment faire : « ${tache} ».\n` +
         `Ses gestes et commentaires, dans l'ordre :\n- ${gestes.join("\n- ")}\n\n` +
         `Rédige la procédure pour qu'un assistant puisse refaire cette tâche seul : étapes numérotées, courtes, ` +
         `avec les noms exacts des menus, onglets, boutons et champs. Remplace les valeurs propres à ce cas ` +
@@ -439,7 +452,7 @@ async function executerMission(m: Mission) {
       const rep = await anthropic.messages.create({
         model: MODELE, max_tokens: 2000, output_config: { effort: "low" },
         messages: [{ role: "user", content:
-          `Sur le site « ${acces.nom} », pendant la mission « ${m.titre} », l'assistant était bloqué : ${raison}.\n` +
+          `Sur le site « ${site.nom} », pendant la mission « ${m.titre} », l'assistant était bloqué : ${raison}.\n` +
           `L'opticien a montré comment faire :\n- ${gestes.join("\n- ")}\n\n` +
           `Écris en 1 à 3 phrases une consigne claire et générale pour faire ce type d'étape seul la prochaine fois sur ce site ` +
           `(noms de menus et de boutons). Aucune donnée personnelle : pas de nom de client, de numéro de dossier ni de montant. ` +
@@ -448,10 +461,10 @@ async function executerMission(m: Mission) {
       const consigne = rep.content.filter((b) => b.type === "text").map((b) => (b as Anthropic.TextBlock).text).join(" ").trim();
       if (!consigne) return;
       // Consigne du magasin pour ce site : utilisée dès la prochaine mission
-      await db.from("acces").update({ consignes: `${acces.consignes ? `${acces.consignes}\n` : ""}• ${consigne}` }).eq("id", acces.id);
-      acces.consignes = `${acces.consignes ? `${acces.consignes}\n` : ""}• ${consigne}`;
+      await db.from("acces").update({ consignes: `${site.consignes ? `${site.consignes}\n` : ""}• ${consigne}` }).eq("id", site.id);
+      site.consignes = `${site.consignes ? `${site.consignes}\n` : ""}• ${consigne}`;
       // Proposition partagée avec tous les magasins (validée par l'administrateur)
-      await db.from("lecons").insert({ agent_id: `robot:${acces.nom}`, texte: consigne, origine: "retours", statut: "proposee" });
+      await db.from("lecons").insert({ agent_id: `robot:${site.nom}`, texte: consigne, origine: "retours", statut: "proposee" });
       journal.push({ t: new Date().toISOString(), texte: `📚 Appris pour la prochaine fois : ${consigne}` });
     } catch (e) { console.error("apprentissage", e); }
   };
@@ -516,11 +529,11 @@ async function executerMission(m: Mission) {
 
     // Procédures que l'opticien a apprises au robot sur ce site
     const { data: savoirs } = await db.from("savoir_faire").select("titre, procedure")
-      .eq("owner_id", m.owner_id).eq("acces_id", acces.id);
+      .eq("owner_id", m.owner_id).in("acces_id", sites.map((s) => s.id));
 
     // Consignes apprises sur ce site par d'autres magasins (validées par l'administrateur)
     const { data: leconsSite } = await db.from("lecons").select("texte")
-      .eq("agent_id", `robot:${acces.nom}`).eq("statut", "validee");
+      .in("agent_id", sites.map((s) => `robot:${s.nom}`)).eq("statut", "validee");
 
     const connexion = MODE === "local"
       ? `- Connexion : tu es dans le Google Chrome du magasin, qui a déjà les identifiants enregistrés. Clique dans le champ
@@ -532,6 +545,7 @@ async function executerMission(m: Mission) {
 
     const system = `Tu es l'assistant administratif du magasin d'optique « ${magasin?.nom ?? ""} ». Tu travailles seul,
 dans un navigateur, sur le site « ${acces.nom} » (${acces.url}), pour exécuter une mission précise.
+Sites de cette mission (passe de l'un à l'autre avec ouvrir_site) : ${sites.map((s) => `« ${s.nom} » (${s.type === "logiciel" ? "logiciel du magasin" : s.type === "portail_mutuelle" ? "plateforme de tiers payant" : s.type}) : ${s.url}`).join(" ; ")}.
 L'opticien regarde ton écran en direct : va droit au but, sans commentaire inutile.
 
 Règles :
@@ -565,7 +579,8 @@ Règles générales du magasin : ${JSON.stringify(magasin?.parametres ?? {})}`;
     }];
     const tools = [{ type: "computer_toolset_20260801" }, ...OUTILS_ROBOT] as unknown as Anthropic.ToolUnion[];
 
-    for (let tour = 0; tour < MAX_TOURS && !fin && !humain; tour++) {
+    const maxTours = m.type === "dossier_pec_complet" ? 160 : MAX_TOURS;
+    for (let tour = 0; tour < maxTours && !fin && !humain; tour++) {
       // Ce que l'opticien a dit ou demandé pendant que Claude travaillait
       const { data: ordres } = await db.from("commandes_mission").select("id, type, donnees")
         .eq("mission_id", m.id).eq("traite", false).in("type", ["consigne", "prendre", "arreter"]).order("created_at");
@@ -632,17 +647,28 @@ Règles générales du magasin : ${JSON.stringify(magasin?.parametres ?? {})}`;
           case "ouvrir_url": {
             const url = String(a.input.url);
             const hote = new URL(url).hostname;
-            if (hote !== domaine && !hote.endsWith(`.${domaine}`)) { texte = `Refusé : seules les adresses *.${domaine} sont autorisées.`; erreur = true; }
+            if (![...domaines].some((d) => hote === d || hote.endsWith(`.${d}`))) { texte = `Refusé : seules les adresses des sites de la mission sont autorisées.`; erreur = true; }
             else await page.goto(url, { waitUntil: "domcontentloaded" });
             break;
           }
+          case "ouvrir_site": {
+            const cible = sites.find((s) => s.nom.toLowerCase() === String(a.input.nom ?? "").toLowerCase())
+              ?? sites.find((s) => s.nom.toLowerCase().includes(String(a.input.nom ?? "").toLowerCase()));
+            if (!cible) { texte = `Site inconnu. Sites de la mission : ${sites.map((s) => s.nom).join(", ")}.`; erreur = true; break; }
+            site = cible;
+            await page.goto(cible.url, { waitUntil: "domcontentloaded" });
+            journal.push({ t: new Date().toISOString(), texte: `🌐 Ouvre ${cible.nom}` });
+            await diffuser();
+            texte = `Site « ${cible.nom} » ouvert. Consignes pour ce site : ${cible.consignes || "aucune"}. Prends une capture d'écran.`;
+            break;
+          }
           case "saisir_identifiant":
-            if (!acces.identifiant) { texte = "Aucun identifiant dans le coffre-fort : compte sur le remplissage automatique de Chrome, sinon demander_prise_en_main."; break; }
-            await page.keyboard.type(acces.identifiant, { delay: 20 });
+            if (!site.identifiant) { texte = "Aucun identifiant dans le coffre-fort : compte sur le remplissage automatique de Chrome, sinon demander_prise_en_main."; break; }
+            await page.keyboard.type(site.identifiant, { delay: 20 });
             journal.push({ t: new Date().toISOString(), texte: "🔑 Saisie de l'identifiant" }); await diffuser(); break;
           case "saisir_mot_de_passe":
-            if (!motDePasse) { texte = "Aucun mot de passe dans le coffre-fort : compte sur le remplissage automatique de Chrome, sinon demander_prise_en_main."; break; }
-            await page.keyboard.type(motDePasse, { delay: 20 }); texte = "Mot de passe saisi.";
+            if (!motDePasseDe(site)) { texte = "Aucun mot de passe dans le coffre-fort : compte sur le remplissage automatique de Chrome, sinon demander_prise_en_main."; break; }
+            await page.keyboard.type(motDePasseDe(site), { delay: 20 }); texte = "Mot de passe saisi.";
             journal.push({ t: new Date().toISOString(), texte: "🔑 Saisie du mot de passe (masqué)" }); await diffuser(); break;
           case "demander_prise_en_main":
             texte = await priseEnMain(String(a.input.raison ?? "Aide demandée"));
@@ -754,7 +780,7 @@ async function appliquerResultat(m: Mission, statut: string, fin: Fin | null, hu
       "La demande est faite mais aucun document n'a pu être téléchargé. Récupérez l'accord / l'accusé sur la plateforme et ajoutez-le au dossier.");
   }
 
-  if ((m.type === "envoyer_pec" || m.type === "annuler_pec") && m.pec_id) {
+  if (["envoyer_pec", "annuler_pec", "dossier_pec_complet"].includes(m.type) && m.pec_id) {
     const statutPec = m.type === "annuler_pec" ? "annulee" : (fin.statut_pec ?? "envoyee");
     await db.from("prises_en_charge").update({
       statut: statutPec,

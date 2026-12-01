@@ -207,6 +207,7 @@ create table public.missions (
   instructions text not null,
   donnees      jsonb not null default '{}'::jsonb,
   document_ids uuid[] not null default '{}',     -- fichiers à déposer sur le site
+  autres_acces_ids uuid[] not null default '{}', -- autres sites de la même mission (ex. logiciel + plateforme)
   statut       text not null default 'en_attente' check (statut in
                ('a_valider', 'en_attente', 'en_cours', 'prise_en_main', 'terminee', 'echec', 'besoin_humain', 'annulee')),
   resultat     jsonb not null default '{}'::jsonb,

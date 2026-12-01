@@ -60,6 +60,14 @@ export const QUESTIONNAIRE: Etape[] = [
       { id: "remise_max", label: "Remise maximale autorisée (%)", type: "number", defaut: "10" },
       { id: "deuxieme_paire", label: "Offre deuxième paire", type: "choix", options: ["Aucune", "Deuxième paire offerte", "Deuxième paire à 1 €", "Remise sur la deuxième paire"], defaut: "Aucune" },
       { id: "coef_montures", label: "Coefficient de vente des montures (× prix d'achat HT)", type: "number", defaut: "2.8" },
+      { id: "monture_min", label: "Devis de prise en charge : prix de monture minimum (€)", type: "number", defaut: "100", aide: "Miya choisit une monture dans cette fourchette" },
+      { id: "monture_max", label: "Devis de prise en charge : prix de monture maximum (€)", type: "number", defaut: "135" },
+      { id: "grille_verres", label: "Prix de base de vos verres (jamais en dessous)", type: "textarea", aide: "Une ligne par gamme et indice, ex. « Unifocal 1.5 : 50 € — 1.6 : 80 € ; Progressif Elite 1.5 : 90 € »" },
+      { id: "regle_remise", label: "Règle de remise selon le remboursement", type: "choix", options: [
+        "Remise sur les verres pour atteindre le reste à charge cible, dans la limite de la remise maximale",
+        "Remise sur la monture d'abord, puis sur les verres",
+        "Pas de remise : ajuster seulement le choix de la monture et des verres",
+      ], defaut: "Remise sur les verres pour atteindre le reste à charge cible, dans la limite de la remise maximale" },
     ],
   },
   {
