@@ -11,6 +11,7 @@ import { chiffrer } from "@/lib/crypto";
 import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
 import { TOUTES_QUESTIONS } from "@/lib/questionnaire";
 import { missionDepuisSavoir } from "@/lib/savoirs";
+import { CHAMPS, ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
 
 export type EtatAgent = Resultat | null;
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -64,12 +65,86 @@ export async function ajouterObservation(form: FormData) {
   revalidatePath(`/espace/dossiers/${id}`);
 }
 
+type Db = Awaited<ReturnType<typeof requireUser>>["supabase"];
+
+/**
+ * Correction à la main d'une valeur posée par Miya : tracée au journal et envoyée en retour
+ * (la nuit, les retours deviennent des leçons partagées, après validation Sola Santé).
+ */
+async function corrigerMiya(supabase: Db, ownerId: string, dossierId: string, quoi: string, avant: string, apres: string) {
+  const { data: derniere } = await supabase.from("observations").select("agent_id")
+    .eq("dossier_id", dossierId).eq("auteur", "ia").not("agent_id", "is", null)
+    .order("created_at", { ascending: false }).limit(1).maybeSingle();
+  await supabase.from("observations").insert({
+    dossier_id: dossierId, auteur: "opticien", genre: "correction", texte: `Correction — ${quoi} : « ${avant} » → « ${apres} ».`,
+  });
+  if (derniere?.agent_id) {
+    await supabase.from("retours").insert({
+      owner_id: ownerId, agent_id: derniere.agent_id, correct: false,
+      commentaire: `L'opticien a corrigé à la main « ${quoi} » dans un dossier : la valeur posée était « ${avant} ».`,
+      correction: `Valeur attendue : « ${apres} ».`,
+    });
+  }
+}
+
 export async function changerEtape(form: FormData) {
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
   const id = txt(form, "dossier_id");
   const etape = txt(form, "etape");
-  await supabase.from("dossiers").update({ etape }).eq("id", id);
-  await noter(supabase, id, `Étape → ${etape}.`);
+  if (!ETAPES.includes(etape as (typeof ETAPES)[number])) return;
+  const { data: d } = await supabase.from("dossiers").select("etape").eq("id", id).maybeSingle();
+  if (!d || d.etape === etape) return;
+  await supabase.from("dossiers").update({ etape, updated_at: new Date().toISOString() }).eq("id", id);
+  await corrigerMiya(supabase, user.id, id, "Étape", ETAPE_LIBELLE[d.etape] ?? d.etape, ETAPE_LIBELLE[etape] ?? etape);
+  revalidatePath("/espace/dossiers", "layout");
+}
+
+/** Glisser-déposer sur le tableau (même effet que changer l'étape dans la fiche). */
+export async function deplacerDossier(id: string, etape: string) {
+  const f = new FormData();
+  f.set("dossier_id", id);
+  f.set("etape", etape);
+  await changerEtape(f);
+}
+
+export async function majChamps(form: FormData) {
+  const { supabase, user } = await requireUser();
+  const id = txt(form, "dossier_id");
+  const { data: d } = await supabase.from("dossiers").select("champs").eq("id", id).maybeSingle();
+  if (!d) return;
+  const avant = (d.champs ?? {}) as Record<string, string>;
+  const apres: Record<string, string> = { ...avant };
+  for (const c of CHAMPS) {
+    const v = txt(form, c.id);
+    const ancien = avant[c.id] ?? "";
+    if (v === ancien) continue;
+    if (v) apres[c.id] = v; else delete apres[c.id];
+    // Une valeur déjà remplie (par Miya) puis changée = correction ; un ajout simple n'en est pas une
+    if (ancien) await corrigerMiya(supabase, user.id, id, c.label, ancien, v || "vide");
+    else await supabase.from("observations").insert({ dossier_id: id, auteur: "opticien", texte: `${c.label} : ${v}.` });
+  }
+  await supabase.from("dossiers").update({ champs: apres, updated_at: new Date().toISOString() }).eq("id", id);
+  revalidatePath(`/espace/dossiers/${id}`);
+}
+
+export async function ajouterCommentaire(form: FormData) {
+  const { supabase, user } = await requireUser();
+  const id = txt(form, "dossier_id");
+  const texte = txt(form, "texte");
+  if (!texte) return;
+  await supabase.from("observations").insert({
+    dossier_id: id, auteur: "opticien", genre: "commentaire", texte, auteur_nom: user.email?.split("@")[0] ?? null,
+  });
+  await supabase.from("dossiers").update({ updated_at: new Date().toISOString() }).eq("id", id);
+  revalidatePath(`/espace/dossiers/${id}`);
+}
+
+export async function ajouterTacheDossier(form: FormData) {
+  const { supabase } = await requireUser();
+  const id = txt(form, "dossier_id");
+  const titre = txt(form, "titre");
+  if (!titre) return;
+  await supabase.from("taches").insert({ dossier_id: id, titre, detail: txt(form, "detail"), type: "autre", source: "opticien" });
   revalidatePath(`/espace/dossiers/${id}`);
 }
 

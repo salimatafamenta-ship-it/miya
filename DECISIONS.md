@@ -1,0 +1,81 @@
+# Miya — décisions de construction (par blocs)
+
+Journal des choix validés avec Sola Santé. Chaque bloc liste ce qui est décidé, ce qui est
+pris par défaut (modifiable) et ce qui reste à faire.
+
+## Blocs
+
+1. Offre et utilisateurs
+2. Onboarding du magasin (questionnaire)
+3. Dossiers clients façon Asana
+4. Logiciels métier (My Easy d'abord)
+5. Plateformes de tiers payant
+6. Devis et prise en charge
+7. Commande et réception
+8. Facturation et télétransmission
+9. Paiements, relances, recouvrement
+10. Blocages et refus
+11. Mutuelles
+12. Conformité et lancement
+
+---
+
+## Bloc 1 — Offre et utilisateurs
+
+**Décidé**
+- Nouvelle version : l'opticien fait tout seul avec Miya (plus d'assistante Sola Santé).
+- Prix : **un seul tarif rond, le même pour tous, tout compris** (pas de paliers, pas de prix au dossier affiché).
+  **990 € HT/mois**, sans engagement.
+- Essai : **14 jours gratuits en mode démo** (configuration et apprentissage, aucun crédit Claude dépensé),
+  puis paiement pour passer en réel.
+- Alertes à l'opticien (prise en main, validation, refus de PEC) : **dans l'application + WhatsApp + email**.
+- Utilisateurs : l'opticien **et ses employés** (plusieurs comptes par magasin).
+- Inscription : **entièrement en ligne**, sans appel.
+- Conventionnement CETIP / SP Santé : **Miya guide l'opticien** dans la démarche.
+
+**Par défaut (modifiable)**
+- Rôles : opticien (tout) / vendeur (crée et suit ses ventes, sans réglages ni facturation).
+- Clause d'usage raisonnable dans les CGV (au-delà de ~200 dossiers/mois), non affichée sur la page de prix.
+
+**À faire (technique)**
+- Réduire le coût du robot avant la vente : mise en cache des échanges, oubli des anciennes captures
+  d'écran, mesure du coût réel par dossier (journal des jetons consommés par mission).
+- Passer Vercel en plan Pro (usage commercial interdit en Hobby).
+
+## Bloc 2 — Onboarding du magasin
+
+**Décidé**
+- Logiciels : **tous dès le départ** (My Easy, Optimum, Winoptic, Cosium, autres). Miya apprend chaque
+  logiciel la première fois qu'un opticien le lui montre en prise en main (mode démo pendant l'essai).
+- Plateformes : **toutes les plateformes existantes** : Almerys, Viamedis, SP Santé / iSanté, Actil,
+  réseaux (Kalixia, Itelis, Santéclair, Carte Blanche, Sévéane) et toute autre que l'opticien ajoute.
+- Fiches mutuelles : **Miya les remplit seule** à chaque dossier (portail, délais, pièges) ; partagées à tous
+  les magasins après validation Sola Santé (mécanisme des leçons).
+- WhatsApp : **l'opticien choisit ses créneaux « ne pas déranger »** dans Mon magasin ; l'app et l'email
+  restent toujours à jour.
+
+**Par défaut (modifiable)**
+- Grille tarifaire : les trois formes acceptées (PDF/Excel du verrier, lecture dans le logiciel, tableau à remplir).
+- « Devis obligatoire » : réglage par magasin, posé à l'inscription ; si oui, la commande est bloquée sans devis signé.
+
+## Bloc 3 — Dossiers clients façon Asana
+
+**Décidé**
+- Vue : **liste et tableau par étape, avec un bouton pour passer de l'un à l'autre**. Étapes du tableau :
+  PEC à faire → Devis → Commandé → À facturer → Payé.
+- Fiche dossier : **fil chronologique** (observation courte en haut), **champs** (mutuelle, n° PEC, montants,
+  offre A/B, monture, verres, transition et couleur), **tâches et commentaires** de l'équipe, **documents**
+  (devis, accord PEC, facture ; l'ordonnance reste dans le logiciel).
+- Modification à la main : **oui, et chaque correction devient une leçon** pour les prochains dossiers.
+
+## Inventaire Notion / Asana (au 02/12/2026)
+
+- Fiches « Comment faire » vides : My Easy, Optimum, Winoptic, Cosium, autre logiciel ; Carte Blanche, Itelis,
+  autre plateforme ; vérifier expédition, commande lentilles, importer documents, facturer sur plateforme mutuelle,
+  dérogation délai ; toutes les fiches mutuelles (MGEN, Harmonie, AG2R, APICIL, LMDE, Swiss Life, Aésio,
+  Mutuelle Générale, Eovi, Malakoff, Mutex, autre).
+- Blocages vides : franchise non atteinte, retard paiement mutuelle, incohérence montants, accès/identifiants refusés,
+  erreur logiciel métier, rupture de stock.
+- Acteurs : les 43 fiches sont vides (portail, support, délais).
+- Magasins : seule CONCEPT OPTIC est complète.
+- Asana onboarding : checklist existante ; liens et process CETIP à compléter.

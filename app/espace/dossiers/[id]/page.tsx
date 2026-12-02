@@ -2,14 +2,21 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { Tache, type TacheRow } from "@/components/Tache";
-import { ajouterObservation, changerEtape, majPec } from "../../actions";
+import { CHAMPS, ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
+import { ajouterCommentaire, ajouterTacheDossier, changerEtape, majChamps, majPec } from "../../actions";
 
 const PEC_STATUT: Record<string, string> = {
   a_envoyer: "📝 À envoyer", envoyee: "📤 Envoyée", accordee: "✅ Accordée", refusee: "🔴 Refusée",
   annulation_demandee: "↩️ Annulation demandée", annulee: "Annulée",
 };
-import { ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
+const MISSION_STATUT: Record<string, string> = {
+  a_valider: "à valider", en_attente: "en attente", en_cours: "en cours", prise_en_main: "prise en main",
+  terminee: "✅ terminée", echec: "🔴 échec", besoin_humain: "🙋 besoin de vous", annulee: "annulée",
+};
 
+type Evenement = { t: string; icone: string; qui: string; texte: string; genre: string; lien?: string };
+
+/** Fiche dossier façon Asana : résumé, champs, fil chronologique, tâches, commentaires, documents. */
 export default async function DossierPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { supabase } = await requireUser();
@@ -17,14 +24,15 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const { data: d } = await supabase.from("dossiers").select("*").eq("id", id).maybeSingle();
   if (!d) notFound();
 
-  const [{ data: obs }, { data: docs }, { data: taches }, { data: factures }, { data: pecs }] = await Promise.all([
-    supabase.from("observations").select("id, auteur, agent_id, texte, created_at").eq("dossier_id", id).order("created_at", { ascending: false }),
+  const [{ data: obs }, { data: docs }, { data: taches }, { data: factures }, { data: pecs }, { data: missions }] = await Promise.all([
+    supabase.from("observations").select("id, auteur, auteur_nom, agent_id, genre, texte, created_at").eq("dossier_id", id),
     supabase.from("documents").select("id, nom, type, chemin, source, envoye_logiciel, created_at").eq("dossier_id", id).order("created_at", { ascending: false }),
     supabase.from("taches").select("id, titre, detail, type, lien, created_at").eq("dossier_id", id).eq("statut", "a_faire"),
     supabase.from("factures").select("numero, montant_ttc, montant_paye, statut").eq("dossier_id", id),
     supabase.from("prises_en_charge")
       .select("id, organisme, plateforme, numero_pec, montant_demande, montant_accorde, statut, motif, date_validite, created_at")
       .eq("dossier_id", id).order("created_at", { ascending: false }),
+    supabase.from("missions").select("id, titre, statut, created_at").eq("dossier_id", id),
   ]);
 
   // Liens de téléchargement temporaires (1 h) vers le stockage privé
@@ -34,8 +42,28 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     data?.forEach((s, i) => s.signedUrl && liens.set(docs[i].id, s.signedUrl));
   }
 
+  // Fil chronologique : tout ce qui s'est passé sur le dossier, du plus récent au plus ancien
+  const fil: Evenement[] = [
+    ...(obs ?? []).map((o) => ({
+      t: o.created_at, genre: o.genre ?? "note",
+      icone: o.genre === "commentaire" ? "💬" : o.genre === "correction" ? "✏️" : o.auteur === "ia" ? "🤖" : "👤",
+      qui: o.auteur === "ia" ? `Miya · ${o.agent_id ?? ""}` : (o.auteur_nom ?? "Opticien"), texte: o.texte,
+    })),
+    ...(missions ?? []).map((m) => ({
+      t: m.created_at, genre: "mission", icone: "🖥️", qui: "Miya · robot",
+      texte: `${m.titre} — ${MISSION_STATUT[m.statut] ?? m.statut}`, lien: `/espace/missions/${m.id}`,
+    })),
+    ...(docs ?? []).map((doc) => ({
+      t: doc.created_at, genre: "document", icone: "📎", qui: doc.source === "email" ? "Email" : "Scan",
+      texte: `Document ajouté : ${doc.nom}`, lien: liens.get(doc.id),
+    })),
+  ].sort((a, b) => b.t.localeCompare(a.t));
+
+  const champs = (d.champs ?? {}) as Record<string, string>;
+
   return (
     <div className="stack-lg">
+      <p><Link href="/espace/dossiers">← Dossiers</Link></p>
       <div className="row between">
         <h1>📁 {d.titre}</h1>
         <form action={changerEtape} className="row">
@@ -47,31 +75,63 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
         </form>
       </div>
 
+      <section className="card resume-dossier">
+        <h2>Où en est le dossier</h2>
+        <p className="pre">{d.resume || "Miya n'a encore rien fait sur ce dossier."}</p>
+      </section>
+
       <div className="grid-2">
-        <section className="card">
-          <h2>Journal d'observations</h2>
-          <form action={ajouterObservation} className="stack">
-            <input type="hidden" name="dossier_id" value={d.id} />
-            <textarea name="texte" rows={2} placeholder="Ajouter une note (appel client, info mutuelle…)" required />
-            <button className="secondary">Ajouter la note</button>
-          </form>
-          <ul className="journal">
-            {(obs ?? []).map((o) => (
-              <li key={o.id}>
-                <span className="muted">
-                  {new Date(o.created_at).toLocaleString("fr-FR")} · {o.auteur === "ia" ? `🤖 ${o.agent_id ?? "IA"}` : "👤 Opticien"}
-                </span>
-                <p className="pre">{o.texte}</p>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <div className="stack-lg">
+          <section className="card">
+            <h2>Fil du dossier</h2>
+            <form action={ajouterCommentaire} className="stack">
+              <input type="hidden" name="dossier_id" value={d.id} />
+              <textarea name="texte" rows={2} placeholder="Commentaire pour l'équipe ou consigne pour Miya…" required />
+              <button className="secondary">💬 Commenter</button>
+            </form>
+            <ul className="journal">
+              {fil.map((e, i) => (
+                <li key={i} className={`fil-${e.genre}`}>
+                  <span className="muted">{e.icone} {new Date(e.t).toLocaleString("fr-FR")} · {e.qui}</span>
+                  {e.lien ? <p><a href={e.lien}>{e.texte}</a></p> : <p className="pre">{e.texte}</p>}
+                </li>
+              ))}
+              {!fil.length && <li className="muted">Rien pour l'instant.</li>}
+            </ul>
+          </section>
+        </div>
 
         <div className="stack-lg">
           <section className="card">
-            <h2>À faire</h2>
+            <h2>Champs</h2>
+            <p className="muted">Remplis par Miya. Si vous corrigez une valeur, elle en tire une leçon pour les prochains dossiers.</p>
+            <form action={majChamps} className="champs-dossier">
+              <input type="hidden" name="dossier_id" value={d.id} />
+              {CHAMPS.map((c) => (
+                <label key={c.id}>{c.label}
+                  {c.type === "choix" ? (
+                    <select name={c.id} defaultValue={champs[c.id] ?? ""}>
+                      <option value="">—</option>
+                      {c.options!.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
+                  ) : (
+                    <input name={c.id} defaultValue={champs[c.id] ?? ""} inputMode={c.type === "number" ? "decimal" : undefined} />
+                  )}
+                </label>
+              ))}
+              <button>Enregistrer</button>
+            </form>
+          </section>
+
+          <section className="card">
+            <h2>À faire ({taches?.length ?? 0})</h2>
             {taches?.length ? <ul className="taches">{(taches as TacheRow[]).map((t) => <Tache key={t.id} t={t} />)}</ul>
               : <p className="muted">Aucune tâche en attente.</p>}
+            <form action={ajouterTacheDossier} className="row">
+              <input type="hidden" name="dossier_id" value={d.id} />
+              <input name="titre" placeholder="Nouvelle tâche (ex. rappeler le client)" required />
+              <button className="secondary">+ Tâche</button>
+            </form>
           </section>
 
           <section className="card">
@@ -109,6 +169,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
 
           <section className="card">
             <h2>Documents ({docs?.length ?? 0})</h2>
+            <p className="muted">L'ordonnance reste dans votre logiciel, elle n'est jamais conservée ici.</p>
             <ul className="docs">
               {(docs ?? []).map((doc) => (
                 <li key={doc.id}>

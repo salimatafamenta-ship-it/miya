@@ -1,6 +1,36 @@
-export const ETAPES = ["nouveau", "devis", "commande", "montage", "livre", "facture", "paye", "clos"] as const;
+// Étapes du dossier client. Le tableau affiche 5 colonnes ; « facture » (facturé, en attente
+// de paiement) apparaît dans la colonne « À facturer » avec un badge.
+export const ETAPES = ["pec_a_faire", "devis", "commande", "a_facturer", "facture", "paye", "clos"] as const;
+export type Etape = (typeof ETAPES)[number];
 
 export const ETAPE_LIBELLE: Record<string, string> = {
-  nouveau: "Nouveau", devis: "Devis", commande: "Verres commandés", montage: "Montage",
-  livre: "Livré", facture: "Facturé", paye: "Payé", clos: "Clos",
+  pec_a_faire: "PEC à faire", devis: "Devis", commande: "Commandé", a_facturer: "À facturer",
+  facture: "Facturé · attente paiement", paye: "Payé", clos: "Clos",
 };
+
+/** Colonnes du tableau, avec les étapes qu'elles regroupent. */
+export const COLONNES: { id: string; titre: string; etapes: string[] }[] = [
+  { id: "pec_a_faire", titre: "PEC à faire", etapes: ["pec_a_faire"] },
+  { id: "devis", titre: "Devis", etapes: ["devis"] },
+  { id: "commande", titre: "Commandé", etapes: ["commande"] },
+  { id: "a_facturer", titre: "À facturer", etapes: ["a_facturer", "facture"] },
+  { id: "paye", titre: "Payé", etapes: ["paye"] },
+];
+
+/** Champs du dossier (comme les champs personnalisés Asana). */
+export type Champ = { id: string; label: string; type: "text" | "number" | "choix"; options?: string[] };
+export const CHAMPS: Champ[] = [
+  { id: "mutuelle", label: "Mutuelle", type: "text" },
+  { id: "numero_pec", label: "N° PEC", type: "text" },
+  { id: "offre", label: "Offre", type: "choix", options: ["A (100% Santé)", "B (libre)"] },
+  { id: "montant_total", label: "Total TTC (€)", type: "number" },
+  { id: "part_secu", label: "Part Sécu (€)", type: "number" },
+  { id: "part_mutuelle", label: "Part mutuelle (€)", type: "number" },
+  { id: "reste_a_charge", label: "Reste à charge (€)", type: "number" },
+  { id: "monture", label: "Monture", type: "text" },
+  { id: "prix_monture", label: "Prix monture (€)", type: "number" },
+  { id: "verres", label: "Verres", type: "text" },
+  { id: "transition", label: "Transition", type: "choix", options: ["Oui", "Non"] },
+  { id: "couleur", label: "Couleur", type: "text" },
+];
+export const CHAMPS_IDS = CHAMPS.map((c) => c.id);

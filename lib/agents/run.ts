@@ -1,6 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
+import { CHAMPS_IDS } from "@/lib/dossiers";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
@@ -19,7 +20,9 @@ export type Resultat =
   | { ok: false; agentId: string; error: string };
 
 // Champs ajoutés à tous les agents : rattachement au dossier + note de journal
-const CHAMPS_COMMUNS = { client_dossier: z.string().nullable(), observation: z.string() };
+// Champs du dossier que l'agent a appris (null = inconnu : la valeur existante est gardée)
+const CHAMPS_DOSSIER = z.object(Object.fromEntries(CHAMPS_IDS.map((id) => [id, z.string().nullable()])));
+const CHAMPS_COMMUNS = { client_dossier: z.string().nullable(), observation: z.string(), champs_dossier: CHAMPS_DOSSIER };
 
 const SUPERVISEUR_SYSTEM = `Tu es le superviseur qualité des assistants d'un magasin d'optique.
 Vérifie le résultat produit par un assistant : exactitude par rapport au document et à la demande,
@@ -202,7 +205,13 @@ export async function executerAgent(
       await db.from("observations").insert({
         owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: agentId, texte: String(output.observation ?? ""),
       });
-      await db.from("dossiers").update({ updated_at: new Date().toISOString() }).eq("id", dossierId);
+      const { data: dos } = await db.from("dossiers").select("champs").eq("id", dossierId).maybeSingle();
+      const appris = Object.fromEntries(Object.entries((output.champs_dossier ?? {}) as Record<string, string | null>)
+        .filter(([, v]) => v != null && String(v).trim() !== ""));
+      await db.from("dossiers").update({
+        updated_at: new Date().toISOString(), resume: String(output.observation ?? "").slice(0, 500),
+        champs: { ...((dos?.champs as Record<string, string>) ?? {}), ...appris },
+      }).eq("id", dossierId);
     }
     // Les ordonnances ne sont jamais stockées : lues par Claude puis oubliées
     const contientOrdonnance = agent.conserverDocuments === false || output.contient_ordonnance === true;
