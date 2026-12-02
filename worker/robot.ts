@@ -290,7 +290,7 @@ async function executerMission(m: Mission) {
         ignoreDefaultArgs: ["--disable-component-extensions-with-background-pages", "--password-store=basic", "--use-mock-keychain"],
       })
     : await (await chromium.launch({ headless: true })).newContext({
-        viewport: { width: LARGEUR, height: HAUTEUR }, acceptDownloads: true, locale: "fr-FR",
+        viewport: { width: LARGEUR, height: HAUTEUR }, acceptDownloads: true, locale: "fr-FR", timezoneId: "Europe/Paris",
       });
   const navigateur = { close: () => contexte.close() };
   const page = contexte.pages()[0] ?? await contexte.newPage();
