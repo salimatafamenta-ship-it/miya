@@ -325,7 +325,7 @@ details[open] > *:not(summary) { animation: entree .3s var(--ease) both; }
 }
 
 /* Assistant Admin : chat façon Claude / ChatGPT */
-.assistant { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 1.25rem; height: calc(100vh - 9.5rem); min-height: 480px; }
+.assistant { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 1.25rem; height: calc(100vh - 6.5rem); min-height: 480px; }
 .assistant-liste { display: flex; flex-direction: column; gap: .5rem; min-height: 0; }
 .nouvelle-conv { padding: .55rem .85rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); color: var(--text); font-weight: 500; font-size: .9rem; box-shadow: var(--shadow); transition: border-color .15s, transform .2s var(--ease); }
 .nouvelle-conv:hover { border-color: var(--accent); transform: translateY(-1px); }

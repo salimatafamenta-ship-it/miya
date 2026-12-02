@@ -23,40 +23,60 @@ export default async function EspaceLayout({ children }: { children: React.React
   return (
     <div className="shell">
       <aside className="nav" aria-label="Navigation">
-        <Link href="/espace/dossiers" className="brand">
+        <Link href={admin ? "/espace/admin/assistant" : "/espace/dossiers"} className="brand">
           <span className="logo" aria-hidden>M</span>
-          <span className="brand-texte"><strong>Miya</strong><small>{nomMagasin}</small></span>
+          <span className="brand-texte"><strong>Miya</strong><small>{admin ? "Espace créateur" : nomMagasin}</small></span>
         </Link>
 
-        <Link href="/espace/vente" className="nouvelle-vente">
-          <span aria-hidden>＋</span> Nouvelle vente
-        </Link>
-
-        <nav className="nav-groupe">
-          <NavLien href="/espace/dossiers" icone="📁">Dossiers</NavLien>
-          <NavLien href="/espace/missions" icone="🤖">Missions web</NavLien>
-          <NavLien href="/espace/emails" icone="✉️">Emails</NavLien>
-          <NavLien href="/espace/factures" icone="🧾">Factures & paiements</NavLien>
-        </nav>
-
-        <nav className="nav-groupe">
-          <p className="nav-titre">Magasin</p>
-          <NavLien href="/espace/tableau" icone="📊">Tableau de bord</NavLien>
-          <NavLien href="/espace/stock" icone="👓">Stock</NavLien>
-          <NavLien href="/espace/historique" icone="🕘">Historique</NavLien>
-          <NavLien href="/espace/reglages" icone="⚙️">Réglages</NavLien>
-        </nav>
-
-        {admin && (
-          <nav className="nav-groupe">
-            <p className="nav-titre">Créateur</p>
-            <NavLien href="/espace/admin/pilotage" racine="/espace/admin" icone="🛠️">Admin</NavLien>
-          </nav>
+        {admin ? (
+          // Créateur de Miya : uniquement le pilotage de la plateforme, pas l'espace d'un magasin
+          <>
+            <Link href="/espace/admin/assistant" className="nouvelle-vente">
+              <span aria-hidden>＋</span> Demander à l'assistant
+            </Link>
+            <nav className="nav-groupe">
+              <NavLien href="/espace/admin/assistant" icone="💬">Assistant</NavLien>
+              <NavLien href="/espace/admin/pilotage" icone="📊">Pilotage</NavLien>
+              <NavLien href="/espace/admin/clients" icone="🏪">Clients</NavLien>
+              <NavLien href="/espace/admin/facturation" icone="💳">Abonnements et facturation</NavLien>
+            </nav>
+            <nav className="nav-groupe">
+              <p className="nav-titre">Miya</p>
+              <NavLien href="/espace/admin/taches" icone="🧩">Tâches de Miya</NavLien>
+              <NavLien href="/espace/apprendre" icone="🎓">Savoir-faire du robot</NavLien>
+              <NavLien href="/espace/admin" exact icone="📚">Leçons et propositions</NavLien>
+              <NavLien href="/espace/missions" icone="🤖">Essais du robot</NavLien>
+              <NavLien href="/espace/acces" icone="🔑">Sites et accès</NavLien>
+            </nav>
+            <nav className="nav-groupe">
+              <p className="nav-titre">Plateforme</p>
+              <NavLien href="/espace/admin/parametres" icone="⚙️">Paramètres</NavLien>
+            </nav>
+          </>
+        ) : (
+          <>
+            <Link href="/espace/vente" className="nouvelle-vente">
+              <span aria-hidden>＋</span> Nouvelle vente
+            </Link>
+            <nav className="nav-groupe">
+              <NavLien href="/espace/dossiers" icone="📁">Dossiers</NavLien>
+              <NavLien href="/espace/missions" icone="🤖">Missions web</NavLien>
+              <NavLien href="/espace/emails" icone="✉️">Emails</NavLien>
+              <NavLien href="/espace/factures" icone="🧾">Factures & paiements</NavLien>
+            </nav>
+            <nav className="nav-groupe">
+              <p className="nav-titre">Magasin</p>
+              <NavLien href="/espace/tableau" icone="📊">Tableau de bord</NavLien>
+              <NavLien href="/espace/stock" icone="👓">Stock</NavLien>
+              <NavLien href="/espace/historique" icone="🕘">Historique</NavLien>
+              <NavLien href="/espace/reglages" icone="⚙️">Réglages</NavLien>
+            </nav>
+          </>
         )}
 
         <div className="nav-pied">
-          <span className="avatar" aria-hidden>{nomMagasin.charAt(0).toUpperCase()}</span>
-          <span className="nav-compte">{nomMagasin}</span>
+          <span className="avatar" aria-hidden>{(admin ? "S" : nomMagasin.charAt(0)).toUpperCase()}</span>
+          <span className="nav-compte">{admin ? user.email : nomMagasin}</span>
           <form action={seDeconnecter}>
             <button className="link" title="Se déconnecter">Déconnexion</button>
           </form>
@@ -74,17 +94,17 @@ export default async function EspaceLayout({ children }: { children: React.React
             <p className="muted">Pour réactiver votre abonnement, contactez Sola Santé.</p>
           </section>
         ) : <>
-        {acces.essaiFini && (
+        {acces.essaiFini && !admin && (
           <p className="bandeau-demo alerte-essai" role="alert">
             <span className="pastille">Essai terminé</span> Votre essai gratuit s'est terminé le {dateFr(abonnement?.essai_fin)}. Contactez Sola Santé pour activer votre abonnement.
           </p>
         )}
-        {acces.joursRestants != null && acces.joursRestants >= 0 && acces.joursRestants <= 3 && (
+        {!admin && acces.joursRestants != null && acces.joursRestants >= 0 && acces.joursRestants <= 3 && (
           <p className="bandeau-demo" role="status">
             <span className="pastille">Essai</span> {acces.joursRestants === 0 ? "Dernier jour" : `Plus que ${acces.joursRestants} jour${acces.joursRestants > 1 ? "s" : ""}`} d'essai gratuit.
           </p>
         )}
-        {magasin?.mode_demo && (
+        {magasin?.mode_demo && !admin && (
           <Link href="/espace/reglages" className="bandeau-demo">
             <span className="pastille">Démo</span> Aucun crédit Claude utilisé : vous faites la tâche vous-même pendant l'essai. <span className="muted">Réglages →</span>
           </Link>
