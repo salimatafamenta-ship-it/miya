@@ -7,6 +7,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { appelerClaude, executerAgent, fichierDepuisFile, traiterDepot, type Resultat } from "@/lib/agents/run";
 import { z as zod } from "zod";
 import { getAgent } from "@/lib/agents/definitions";
+import { reagirAuCommentaire } from "@/lib/agents/commentaire";
 import { chiffrer } from "@/lib/crypto";
 import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
 import { TOUTES_QUESTIONS } from "@/lib/questionnaire";
@@ -205,6 +206,11 @@ export async function ajouterCommentaire(form: FormData) {
     dossier_id: id, auteur: "opticien", genre: "commentaire", texte, auteur_nom: user.email?.split("@")[0] ?? null,
   });
   await supabase.from("dossiers").update({ updated_at: new Date().toISOString() }).eq("id", id);
+  // Miya lit le commentaire et agit (relance, consigne au robot, assistant, champs…)
+  if (form.get("miya") === "on") {
+    const { missionId } = await reagirAuCommentaire(supabase, user.id, id, texte);
+    if (missionId) redirect(`/espace/missions/${missionId}`);
+  }
   revalidatePath(`/espace/dossiers/${id}`);
 }
 

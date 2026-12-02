@@ -2,6 +2,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { Tache, type TacheRow } from "@/components/Tache";
+import { BoutonEnvoi } from "@/components/BoutonEnvoi";
+
+// Miya peut relancer un assistant depuis un commentaire : laisser le temps à Claude
+export const maxDuration = 300;
 import { CHAMPS, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER } from "@/lib/dossiers";
 import { ajouterCommentaire, ajouterTacheDossier, changerEtape, creerSousDossier, dupliquerDossier, lancerTacheMiya, majChamps, majPec } from "../../actions";
 
@@ -119,8 +123,11 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             <h2>Fil du dossier</h2>
             <form action={ajouterCommentaire} className="stack">
               <input type="hidden" name="dossier_id" value={d.id} />
-              <textarea name="texte" rows={2} placeholder="Commentaire pour l'équipe ou consigne pour Miya…" required />
-              <button className="secondary">💬 Commenter</button>
+              <textarea name="texte" rows={2} placeholder="Commentaire pour l'équipe ou consigne pour Miya (ex. « reprends la commande »)…" required />
+              <div className="row between">
+                <label className="row"><input type="checkbox" name="miya" defaultChecked /> Miya lit et agit</label>
+                <BoutonEnvoi className="secondary" attente="⏳ Miya s'en occupe…">💬 Commenter</BoutonEnvoi>
+              </div>
             </form>
             <ul className="journal">
               {fil.map((e, i) => (
