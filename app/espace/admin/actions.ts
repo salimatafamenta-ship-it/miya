@@ -9,6 +9,7 @@ import {
   opChangerStatut, opCreerFacture, opGenererFacturesDuMois, opMarquerRetards, opModeDemo, opModifierAbonnement,
   opModifierParametres, opProlongerEssai, opStatuerFacture,
 } from "@/lib/pilotage-ops";
+import { changerStatutProspect, importerProspects, lireListe, type StatutProspect } from "@/lib/marketing";
 
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const nombre = (s: string) => {
@@ -87,4 +88,31 @@ export async function enregistrerParametres(form: FormData) {
   });
   revalidatePath("/espace", "layout");
   redirect("/espace/admin/parametres?ok=1");
+}
+
+// ---------------------------------------------------------------- Marketing : prospects
+/** Import d'une liste collée (emails, ou tableau avec en-tête). Les existants et désinscrits ne sont pas touchés. */
+export async function importerListe(form: FormData) {
+  const db = await requireAdmin();
+  const lignes = lireListe(String(form.get("liste") ?? "").slice(0, 2_000_000));
+  const r = await importerProspects(db, lignes, txt(form, "nom_liste"));
+  revalidatePath("/espace/admin/marketing");
+  redirect(`/espace/admin/marketing?ajoutes=${r.ajoutes}&deja=${r.deja}`);
+}
+
+export async function ajouterProspect(form: FormData) {
+  const db = await requireAdmin();
+  const email = txt(form, "email").toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) redirect("/espace/admin/marketing?erreur=email");
+  const { error } = await db.from("prospects").insert({
+    email, nom: txt(form, "nom"), magasin: txt(form, "magasin"), telephone: txt(form, "telephone"), ville: txt(form, "ville"),
+    source: "manuel", notes: `${new Date().toLocaleDateString("fr-FR")} — ajouté à la main`,
+  });
+  revalidatePath("/espace/admin/marketing");
+  redirect(error ? "/espace/admin/marketing?erreur=existe" : "/espace/admin/marketing?ajoutes=1&deja=0");
+}
+
+export async function statuerProspect(id: string, form: FormData) {
+  await changerStatutProspect(await requireAdmin(), id, txt(form, "statut") as StatutProspect, txt(form, "note"));
+  revalidatePath("/espace/admin/marketing");
 }

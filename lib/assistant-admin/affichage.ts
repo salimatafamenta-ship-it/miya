@@ -28,4 +28,7 @@ export const LIBELLE_OUTIL: Record<string, string> = {
   modifier_parametres: "Paramètres modifiés",
   ajouter_regle_agent: "Règle ajoutée",
   statuer_lecon: "Leçon traitée",
+  statistiques_marketing: "Chiffres du marketing",
+  lister_prospects: "Prospects",
+  changer_statut_prospect: "Statut de prospect modifié",
 };

@@ -39,6 +39,7 @@ export default async function EspaceLayout({ children }: { children: React.React
               <NavLien href="/espace/admin/pilotage" icone="📊">Pilotage</NavLien>
               <NavLien href="/espace/admin/clients" icone="🏪">Clients</NavLien>
               <NavLien href="/espace/admin/facturation" icone="💳">Abonnements et facturation</NavLien>
+              <NavLien href="/espace/admin/marketing" icone="📣">Marketing</NavLien>
             </nav>
             <nav className="nav-groupe">
               <p className="nav-titre">Miya</p>

@@ -142,3 +142,15 @@ pris par défaut (modifiable) et ce qui reste à faire.
   de pilotage (clients, abonnements, factures, tâches de Miya, paramètres, règles des assistants). Il demande
   confirmation avant les actions lourdes (suspendre, résilier, publier, tarif, actions sur plusieurs magasins).
   Il ne modifie ni le code ni le design, et ne voit ni mots de passe ni IBAN. Conversations sauvegardées.
+
+## Marketing et site de vente
+
+**Décidé**
+- Site de vente public à l adresse principale (/) : présentation, tarif 990 € HT, FAQ, essai gratuit (/inscription)
+  et formulaire « Être rappelé ». Pas de faux avis ni de chiffres inventés.
+- Admin › Marketing : prospects du site et des listes importées, statuts (nouveau → client), notes, export CSV.
+- Pubs : liens avec ?utm_source=…&utm_campaign=… ; pixel Meta et balise Google chargés seulement après accord cookies.
+
+**À faire**
+- Mentions légales : compléter raison sociale, adresse, SIRET, email dans Admin › Paramètres.
+- Emails aux prospects : choisir l outil d envoi (Brevo, Resend…) avant la première campagne ; lien de désinscription prêt.

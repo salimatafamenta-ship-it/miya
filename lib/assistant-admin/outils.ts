@@ -12,6 +12,7 @@ import {
 } from "@/lib/pilotage-ops";
 import { DECLENCHEURS, etapesDe, procedureDepuisEtapes } from "@/lib/taches-miya";
 import { AGENTS } from "@/lib/agents/definitions";
+import { STATUTS_PROSPECT, changerStatutProspect, statistiquesMarketing } from "@/lib/marketing";
 
 type Db = ReturnType<typeof createAdminClient>;
 export type Contexte = { db: Db; adminId: string };
@@ -161,7 +162,35 @@ export const OUTILS: Outil<z.ZodType>[] = [
     },
   }),
 
+  outil({
+    nom: "statistiques_marketing", ecriture: false, schema: z.object({}),
+    description: "Chiffres du marketing : prospects par statut, source, campagne de pub et liste importée ; demandes du site et inscriptions sur 30 jours.",
+    async executer({ db }) { return { donnees: await statistiquesMarketing(db), lien: "/espace/admin/marketing" }; },
+  }),
+  outil({
+    nom: "lister_prospects", ecriture: false,
+    description: "Prospects (demandes du site, listes importées) avec coordonnées, statut, provenance et notes. Filtre facultatif.",
+    schema: z.object({ statut: z.enum(STATUTS_PROSPECT).optional(), recherche: z.string().optional() }),
+    async executer({ db }, { statut, recherche }) {
+      let q = db.from("prospects").select("id, email, nom, magasin, telephone, ville, logiciel, source, liste, statut, consentement, utm, notes, created_at").order("created_at", { ascending: false }).limit(100);
+      if (statut) q = q.eq("statut", statut);
+      const m = (recherche ?? "").replace(/[%_,()*"\\]/g, "").trim();
+      if (m) q = q.or(`email.ilike.%${m}%,nom.ilike.%${m}%,magasin.ilike.%${m}%,ville.ilike.%${m}%`);
+      const { data } = await q;
+      return { donnees: data ?? [], lien: "/espace/admin/marketing" };
+    },
+  }),
+
   // ------------------------------------------------------------ Écriture
+  outil({
+    nom: "changer_statut_prospect", ecriture: true,
+    description: "Change le statut d'un prospect (nouveau, contacte, rdv, essai, client, perdu, desinscrit) avec une note facultative (ex. compte rendu d'appel).",
+    schema: z.object({ id: z.string().uuid(), statut: z.enum(STATUTS_PROSPECT), note: z.string().optional() }),
+    async executer({ db }, { id, statut, note }) {
+      await changerStatutProspect(db, id, statut, note);
+      return { donnees: { ok: true, statut }, lien: "/espace/admin/marketing" };
+    },
+  }),
   outil({
     nom: "changer_statut_abonnement", ecriture: true,
     description: "Passe un magasin en essai, abonné (actif → Miya en réel), suspendu ou résilié (→ accès bloqué, retour en démo).",

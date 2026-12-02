@@ -1,0 +1,16 @@
+import "server-only";
+import { createAdminClient } from "@/lib/supabase/admin";
+
+/** Coordonnées publiques de l'éditeur (Admin › Paramètres › Émetteur des factures), sans l'IBAN. */
+export async function editeur() {
+  const { data } = await createAdminClient().from("plateforme_parametres").select("emetteur").eq("id", 1).maybeSingle();
+  const e = (data?.emetteur ?? {}) as Record<string, string>;
+  const manque = "[à compléter dans Admin › Paramètres]";
+  return {
+    raison_sociale: e.raison_sociale || "Sola Santé",
+    adresse: e.adresse || manque,
+    siret: e.siret || manque,
+    tva: e.tva || "",
+    email: e.email || manque,
+  };
+}
