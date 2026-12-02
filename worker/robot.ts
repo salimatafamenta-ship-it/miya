@@ -126,6 +126,11 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
     input_schema: { type: "object", properties: { nom: { type: "string" } }, required: ["nom"], additionalProperties: false },
   },
   {
+    name: "enregistrer_adresse_site",
+    description: "Pour un site « à trouver » : quand tu es sur la page de connexion officielle de l'espace professionnel, enregistre son adresse. Miya y ira directement les fois suivantes.",
+    input_schema: { type: "object", properties: { url: { type: "string", description: "Adresse https de la page de connexion" } }, required: ["url"], additionalProperties: false },
+  },
+  {
     name: "saisir_identifiant",
     description: "Tape l'identifiant de connexion du magasin dans le champ actuellement sélectionné. Clique d'abord dans le champ identifiant.",
     input_schema: { type: "object", properties: {}, additionalProperties: false },
@@ -628,6 +633,9 @@ async function executerMission(m: Mission) {
 
     const system = `Tu es l'assistant administratif du magasin d'optique « ${magasin?.nom ?? ""} ». Tu travailles seul,
 dans un navigateur, sur le site « ${acces.nom} » (${acces.url}), pour exécuter une mission précise.
+Si l'adresse d'un site est une recherche Google, c'est un site « à trouver » : ouvre-le avec ouvrir_site, clique sur le
+résultat officiel de l'espace professionnel / opticien (jamais une annonce ni un site tiers), et dès que tu es sur sa page de
+connexion appelle enregistrer_adresse_site. Chrome remplit ensuite l'identifiant et le mot de passe déjà enregistrés.
 Sites de cette mission (passe de l'un à l'autre avec ouvrir_site) : ${sites.map((s) => `« ${s.nom} » (${s.type === "logiciel" ? "logiciel du magasin" : s.type === "portail_mutuelle" ? "plateforme de tiers payant" : s.type}) : ${s.url}`).join(" ; ")}.
 L'opticien regarde ton écran en direct : va droit au but, sans commentaire inutile.
 Tu t'appelles Miya. Écris toujours en français (journal, questions, résumé) et ne mentionne jamais le nom du modèle d'IA ni de son fournisseur.
@@ -744,6 +752,20 @@ Règles générales du magasin : ${JSON.stringify(magasin?.parametres ?? {})}`;
             journal.push({ t: new Date().toISOString(), texte: `🌐 Ouvre ${cible.nom}` });
             await diffuser();
             texte = `Site « ${cible.nom} » ouvert. Consignes pour ce site : ${cible.consignes || "aucune"}. Prends une capture d'écran.`;
+            break;
+          }
+          case "enregistrer_adresse_site": {
+            let url: URL | null = null;
+            try { url = new URL(String(a.input.url)); } catch { /* invalide */ }
+            if (!url || url.protocol !== "https:" || /(^|\.)google\./.test(url.hostname)) {
+              texte = "Adresse refusée : donne l'adresse https de la page de connexion du site lui-même (pas Google)."; erreur = true; break;
+            }
+            await db.from("acces").update({ url: url.href, consignes: site.consignes?.startsWith("🔎") ? null : site.consignes }).eq("id", site.id).eq("owner_id", m.owner_id);
+            site.url = url.href;
+            domaines.add(domaineDe(url.href));
+            journal.push({ t: new Date().toISOString(), texte: `📌 Adresse de ${site.nom} retenue : ${url.hostname}` });
+            await diffuser();
+            texte = "Adresse enregistrée. Continue la mission.";
             break;
           }
           case "saisir_identifiant":
@@ -1065,6 +1087,22 @@ async function declencherCron() {
   } catch (e) { console.error("Tâches planifiées injoignables", e); }
 }
 
+// Mise à jour automatique (Robot Miya) : entre deux missions, si une nouvelle version est en ligne,
+// le robot s'arrête ; son lanceur télécharge la nouvelle version et le relance aussitôt.
+let versionEnLigne: string | null = null;
+let derniereVerif = 0;
+async function nouvelleVersion(): Promise<boolean> {
+  if (!JUMELE || Date.now() - derniereVerif < 10 * 60_000) return false;
+  derniereVerif = Date.now();
+  try {
+    const r = await fetch(`${APP}/robot/robot.mjs`, { method: "HEAD" });
+    const v = r.headers.get("etag") ?? r.headers.get("last-modified");
+    if (!v) return false;
+    if (versionEnLigne === null) { versionEnLigne = v; return false; }
+    return v !== versionEnLigne;
+  } catch { return false; }
+}
+
 async function boucle() {
   console.log(`Robot navigateur démarré (mode ${MODE === "local" ? "PC du magasin, Google Chrome" : "cloud"}).`);
   for (;;) {
@@ -1092,7 +1130,10 @@ async function boucle() {
     await declencherCron();
     await surveillerDepots().catch((e) => console.error("Dossiers du bureau :", e));
     const m = await prendreMission().catch((e) => { console.error(e); return null; });
-    if (!m) { await new Promise((r) => setTimeout(r, PAUSE_MS)); continue; }
+    if (!m) {
+      if (await nouvelleVersion()) { console.log("Nouvelle version de Miya : redémarrage du robot."); process.exit(0); }
+      await new Promise((r) => setTimeout(r, PAUSE_MS)); continue;
+    }
     console.log(`Mission ${m.id} : ${m.titre}`);
     try {
       await executerMission(m);

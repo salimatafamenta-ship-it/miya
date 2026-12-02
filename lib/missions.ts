@@ -41,6 +41,21 @@ export async function creerMission(db: SupabaseClient, ownerId: string, m: {
 }) {
   const sites = [{ acces: m.acces, indice: m.indiceAcces ?? null }, ...(m.autresAcces ?? [])];
   const trouves = await Promise.all(sites.map((s) => trouverAcces(db, ownerId, s.acces, s.indice)));
+  // Robot du magasin (Chrome avec le compte Google du magasin) : un site manquant est trouvé par Miya
+  // elle-même (recherche, puis Chrome remplit le mot de passe) ; elle retient ensuite son adresse.
+  const { data: mag } = await db.from("magasins").select("robot").eq("owner_id", ownerId).maybeSingle();
+  if (mag?.robot === "local") {
+    for (const [i, s] of sites.entries()) {
+      if (trouves[i] || !s.indice?.trim() || s.indice === "Je ne sais pas") continue;
+      const nom = s.indice.trim();
+      const { data: cree } = await db.from("acces").insert({
+        owner_id: ownerId, nom, type: s.acces,
+        url: `https://www.google.com/search?q=${encodeURIComponent(`${nom} connexion espace professionnel opticien`)}`,
+        consignes: "🔎 Adresse à trouver par Miya au premier passage (Chrome connaît le mot de passe).",
+      }).select("id, nom").single();
+      trouves[i] = cree ?? null;
+    }
+  }
   const manquant = sites.findIndex((_, i) => !trouves[i]);
   if (manquant >= 0) {
     const s = sites[manquant];
