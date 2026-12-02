@@ -487,3 +487,5 @@ details[open] > *:not(summary) { animation: entree .3s var(--ease) both; }
 .code-jumelage { display: flex; flex-direction: column; gap: .2rem; margin: 0; }
 .code-jumelage strong { font-size: 1.8rem; letter-spacing: .15em; font-family: ui-monospace, monospace; }
 pre.commande { white-space: pre-wrap; word-break: break-all; background: var(--sidebar); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .6rem .8rem; font-size: .82rem; user-select: all; }
+
+.direct-dossier { border: 2px solid var(--err); }

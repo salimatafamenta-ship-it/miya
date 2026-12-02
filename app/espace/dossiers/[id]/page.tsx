@@ -8,7 +8,8 @@ import { questionDuRobot } from "@/lib/question-robot";
 // Miya peut relancer un assistant depuis un commentaire : laisser le temps à Claude
 export const maxDuration = 300;
 import { CHAMPS, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER } from "@/lib/dossiers";
-import { ajouterCommentaire, ajouterTacheDossier, changerEtape, creerSousDossier, dupliquerDossier, lancerTacheMiya, majChamps, majPec } from "../../actions";
+import { DirectDossier } from "@/components/DirectDossier";
+import { ajouterCommentaire, ajouterDocumentsDossier, ajouterTacheDossier, etatMission, missionActiveDuDossier, changerEtape, creerSousDossier, dupliquerDossier, lancerTacheMiya, majChamps, majPec } from "../../actions";
 
 const PEC_STATUT: Record<string, string> = {
   a_envoyer: "📝 À envoyer", envoyee: "📤 Envoyée", accordee: "✅ Accordée", refusee: "🔴 Refusée",
@@ -78,6 +79,9 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   ].sort((a, b) => b.t.localeCompare(a.t));
 
   const champs = (d.champs ?? {}) as Record<string, string>;
+  // Mission du robot en cours : son écran s'affiche en direct en haut de la fiche
+  const idDirect = await missionActiveDuDossier(id);
+  const etatDirect = idDirect ? await etatMission(idDirect) : null;
 
   return (
     <div className="stack-lg">
@@ -98,6 +102,8 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
           <button className="secondary">Changer d'étape</button>
         </form>
       </div>
+
+      <DirectDossier dossierId={d.id} initial={idDirect && etatDirect ? { id: idDirect, etat: etatDirect } : null} />
 
       <section className="card resume-dossier">
         <h2>Où en est le dossier</h2>
@@ -239,6 +245,14 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
           <section className="card">
             <h2>Documents ({docs?.length ?? 0})</h2>
             <p className="muted">L'ordonnance reste dans votre logiciel, elle n'est jamais conservée ici.</p>
+            <form action={ajouterDocumentsDossier} className="stack">
+              <input type="hidden" name="dossier_id" value={d.id} />
+              <input type="file" name="fichier" multiple accept="image/*,application/pdf" required aria-label="Documents à ajouter" />
+              <div className="row between">
+                <label className="row muted"><input type="checkbox" name="miya" defaultChecked /> Prévenir Miya</label>
+                <BoutonEnvoi className="secondary" attente="⏳ Envoi…">📎 Ajouter au dossier</BoutonEnvoi>
+              </div>
+            </form>
             <ul className="docs">
               {(docs ?? []).map((doc) => (
                 <li key={doc.id}>

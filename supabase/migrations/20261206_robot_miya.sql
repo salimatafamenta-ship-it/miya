@@ -34,3 +34,8 @@ create policy savoir_faire_proposition_own on public.savoir_faire for insert
 -- Consigne apprise pendant une prise en main : simple proposition, validée par le créateur
 create policy lecons_proposition on public.lecons for insert to authenticated
   with check (statut = 'proposee');
+
+-- Capture d'écran du robot en direct : remplacée à chaque étape (upsert = mise à jour)
+create policy documents_mise_a_jour on storage.objects for update
+  using (bucket_id = 'documents' and (storage.foldername(name))[1] = (select auth.uid())::text)
+  with check (bucket_id = 'documents' and (storage.foldername(name))[1] = (select auth.uid())::text);

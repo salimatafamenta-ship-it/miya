@@ -5,7 +5,7 @@ import { deposer, type EtatAgent } from "@/app/espace/actions";
 import { Resultat } from "./Resultat";
 import { useVersDirect } from "./VersDirect";
 
-/** Zone unique : on dépose un scan / une photo ou on écrit sa demande, Claude s'occupe du reste. */
+/** Zone unique : on dépose un scan / une photo ou on écrit sa demande, Miya s'occupe du reste. */
 export function Depot() {
   const [etat, action, pending] = useActionState<EtatAgent, FormData>(deposer, null);
   useVersDirect(etat);
@@ -16,12 +16,15 @@ export function Depot() {
       <form action={action} className="depot">
         <label className="dropzone">
           <input
-            type="file" name="fichier" accept="image/*,application/pdf" capture="environment"
-            onChange={(e) => setNomFichier(e.target.files?.[0]?.name ?? "")}
+            type="file" name="fichier" accept="image/*,application/pdf" multiple
+            onChange={(e) => {
+              const f = [...(e.target.files ?? [])];
+              setNomFichier(f.length > 1 ? `${f.length} documents : ${f.map((x) => x.name).join(", ")}` : f[0]?.name ?? "");
+            }}
           />
           <span className="big">📷</span>
           <strong>{nomFichier || "Prendre en photo ou déposer un document"}</strong>
-          <span className="muted">Ordonnance, bon de livraison, étiquette de monture, courrier de mutuelle…</span>
+          <span className="muted">Un ou plusieurs documents d'un coup : ordonnance, carte mutuelle, devis, courrier…</span>
         </label>
         <textarea name="texte" rows={2} placeholder="…ou écrivez simplement ce que vous voulez faire : « fais la facture de Mme Martin, progressifs 640 € tiers payant MGEN »" />
         <button disabled={pending} className="big-btn">{pending ? "Miya s'en occupe…" : "Envoyer à mon assistant"}</button>

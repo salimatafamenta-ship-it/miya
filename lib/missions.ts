@@ -45,11 +45,14 @@ export async function creerMission(db: SupabaseClient, ownerId: string, m: {
   const trouves = await Promise.all(sites.map((s) => trouverAcces(db, ownerId, s.acces, s.indice)));
   // Robot du magasin (Chrome avec le compte Google du magasin) : un site manquant est trouvé par Miya
   // elle-même (recherche, puis Chrome remplit le mot de passe) ; elle retient ensuite son adresse.
-  const { data: mag } = await db.from("magasins").select("robot").eq("owner_id", ownerId).maybeSingle();
+  const { data: mag } = await db.from("magasins").select("robot, parametres").eq("owner_id", ownerId).maybeSingle();
   if (mag?.robot === "local") {
+    const logiciel = String((mag.parametres as Record<string, unknown> | null)?.logiciel ?? "").trim();
     for (const [i, s] of sites.entries()) {
-      if (trouves[i] || !s.indice?.trim() || s.indice === "Je ne sais pas") continue;
-      const nom = s.indice.trim();
+      // Sans nom précis, le logiciel est celui déclaré dans le questionnaire d'accueil
+      const indice = s.indice?.trim() || (s.acces === "logiciel" ? logiciel : "");
+      if (trouves[i] || !indice || indice === "Je ne sais pas") continue;
+      const nom = indice;
       const { data: cree } = await db.from("acces").insert({
         owner_id: ownerId, nom, type: s.acces,
         url: `https://www.google.com/search?q=${encodeURIComponent(`${nom} connexion espace professionnel opticien`)}`,

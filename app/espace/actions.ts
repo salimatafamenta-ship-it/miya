@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { appelerClaude, executerAgent, fichierDepuisFile, traiterDepot, type Resultat } from "@/lib/agents/run";
+import { appelerClaude, conserverFichiers, executerAgent, fichierDepuisFile, traiterDepot, type Resultat } from "@/lib/agents/run";
 import { z as zod } from "zod";
 import { getAgent } from "@/lib/agents/definitions";
 import { reagirAuCommentaire } from "@/lib/agents/commentaire";
@@ -25,19 +25,24 @@ export async function lancerAgent(_: EtatAgent, form: FormData): Promise<EtatAge
   const agent = getAgent(txt(form, "agent_id"));
   if (!agent) return { ok: false, agentId: "", error: "Assistant inconnu." };
   const input = Object.fromEntries(agent.champs.map((c) => [c.name, txt(form, c.name)]));
-  const fichier = await fichierDepuisFile(form.get("fichier") as File | null);
-  return executerAgent(supabase, user.id, agent.id, input, fichier ? [fichier] : []);
+  return executerAgent(supabase, user.id, agent.id, input, await fichiersDuFormulaire(form));
 }
 
 /** Dépôt libre sur le tableau de bord : Claude choisit l'assistant. */
 export async function deposer(_: EtatAgent, form: FormData): Promise<EtatAgent> {
   const { supabase, user } = await requireUser();
-  const fichier = await fichierDepuisFile(form.get("fichier") as File | null);
+  const fichiers = await fichiersDuFormulaire(form);
   const texte = txt(form, "texte");
-  if (!fichier && !texte) return { ok: false, agentId: "", error: "Déposez un document ou écrivez votre demande." };
-  const res = await traiterDepot(supabase, user.id, texte, fichier ? [fichier] : []);
+  if (!fichiers.length && !texte) return { ok: false, agentId: "", error: "Déposez un document ou écrivez votre demande." };
+  const res = await traiterDepot(supabase, user.id, texte, fichiers);
   revalidatePath("/espace");
   return res;
+}
+
+/** Tous les documents envoyés d'un coup (ordonnance + carte mutuelle + devis…). */
+async function fichiersDuFormulaire(form: FormData) {
+  const tous = await Promise.all(form.getAll("fichier").map((f) => fichierDepuisFile(f as File)));
+  return tous.filter((f): f is NonNullable<typeof f> => !!f);
 }
 
 async function lireRun(runId: string) {
@@ -245,6 +250,35 @@ export async function ajouterCommentaire(form: FormData) {
   // Miya lit le message, agit (relance, consigne au robot, assistant, champs…) et répond dans la conversation
   if (form.get("miya") === "on") await reagirAuCommentaire(supabase, user.id, id, texte);
   revalidatePath(`/espace/dossiers/${id}`);
+}
+
+/** Documents ajoutés après coup sur un dossier (carte mutuelle oubliée, devis signé…), puis Miya est prévenue. */
+export async function ajouterDocumentsDossier(form: FormData) {
+  const { supabase, user } = await requireUser();
+  const id = txt(form, "dossier_id");
+  const fichiers = await fichiersDuFormulaire(form);
+  if (!id || !fichiers.length) return;
+  await conserverFichiers(supabase, user.id, id, fichiers, "scan");
+  const noms = fichiers.map((f) => f.nom).join(", ");
+  await supabase.from("observations").insert({
+    dossier_id: id, auteur: "opticien", genre: "commentaire", auteur_nom: user.email?.split("@")[0] ?? null,
+    texte: `📎 Documents ajoutés : ${noms}`,
+  });
+  await supabase.from("dossiers").update({ updated_at: new Date().toISOString() }).eq("id", id);
+  if (form.get("miya") === "on") {
+    await reagirAuCommentaire(supabase, user.id, id,
+      `J'ai ajouté ces documents au dossier : ${noms}. Utilise-les pour continuer ce qui était en cours (relance ce qui était bloqué faute de document).`);
+  }
+  revalidatePath(`/espace/dossiers/${id}`);
+}
+
+/** Mission du robot en cours sur ce dossier (pour l'afficher en direct dans la fiche). */
+export async function missionActiveDuDossier(dossierId: string): Promise<string | null> {
+  const { supabase } = await requireUser();
+  const { data } = await supabase.from("missions").select("id").eq("dossier_id", dossierId)
+    .in("statut", ["a_valider", "en_attente", "en_cours", "prise_en_main", "besoin_humain"])
+    .order("created_at", { ascending: false }).limit(1).maybeSingle();
+  return (data?.id as string) ?? null;
 }
 
 export async function ajouterTacheDossier(form: FormData) {

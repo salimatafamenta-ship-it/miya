@@ -17,9 +17,10 @@ export function FormAgent({ agentId, factures }: { agentId: string; factures: { 
         <input type="hidden" name="agent_id" value={agent.id} />
         {agent.fichier !== "aucun" && (
           <label className="dropzone">
-            <input type="file" name="fichier" accept="image/*,application/pdf" capture="environment" required={agent.fichier === "requis"} />
+            <input type="file" name="fichier" accept="image/*,application/pdf" multiple required={agent.fichier === "requis"} />
             <span className="big">📷</span>
             <strong>{agent.aideFichier}</strong>
+            <span className="muted">Vous pouvez en choisir plusieurs d'un coup.</span>
           </label>
         )}
         {agent.champs.map((c) => (
