@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const ONGLETS = [
+  { href: "/espace/admin/assistant", label: "💬 Assistant" },
   { href: "/espace/admin/pilotage", label: "📊 Pilotage" },
   { href: "/espace/admin/clients", label: "🏪 Clients" },
   { href: "/espace/admin/facturation", label: "💳 Abonnements et facturation" },

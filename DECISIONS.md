@@ -138,3 +138,7 @@ pris par défaut (modifiable) et ce qui reste à faire.
 - Essai terminé : bandeau chez l'opticien, l'accès reste ouvert en démo. Suspendu ou résilié : accès bloqué,
   retour en démo. Le mode réel n'est possible que pour un magasin abonné (le créateur peut forcer).
 - Abonnement activé par le créateur : le magasin passe en réel automatiquement.
+- **Assistant Admin** (onglet 💬) : chat avec Claude (Opus 5.5) qui consulte, crée et modifie via les outils
+  de pilotage (clients, abonnements, factures, tâches de Miya, paramètres, règles des assistants). Il demande
+  confirmation avant les actions lourdes (suspendre, résilier, publier, tarif, actions sur plusieurs magasins).
+  Il ne modifie ni le code ni le design, et ne voit ni mots de passe ni IBAN. Conversations sauvegardées.

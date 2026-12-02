@@ -1,0 +1,47 @@
+import Link from "next/link";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { adminDb } from "@/lib/pilotage";
+import { requireUser } from "@/lib/supabase/server";
+import type { Bulle } from "@/lib/assistant-admin/affichage";
+import { Chat } from "./Chat";
+
+async function supprimerConversation(id: string) {
+  "use server";
+  const db = await adminDb();
+  const { user } = await requireUser();
+  await db.from("admin_conversations").delete().eq("id", id).eq("owner_id", user.id);
+  revalidatePath("/espace/admin/assistant");
+  redirect("/espace/admin/assistant");
+}
+
+/** Assistant Admin : on lui demande en français, il crée ou modifie ce qu'il faut avec les outils de pilotage. */
+export default async function Assistant({ searchParams }: { searchParams: Promise<{ c?: string }> }) {
+  const { c } = await searchParams;
+  const db = await adminDb();
+  const { user } = await requireUser();
+  const [{ data: conversations }, { data: courante }] = await Promise.all([
+    db.from("admin_conversations").select("id, titre, updated_at").eq("owner_id", user.id).order("updated_at", { ascending: false }).limit(50),
+    c ? db.from("admin_conversations").select("id, affichage").eq("id", c).eq("owner_id", user.id).maybeSingle()
+      : Promise.resolve({ data: null }),
+  ]);
+
+  return (
+    <div className="assistant">
+      <aside className="assistant-liste" aria-label="Conversations">
+        <Link href="/espace/admin/assistant" className="nouvelle-conv">＋ Nouvelle conversation</Link>
+        <ul>
+          {(conversations ?? []).map((x) => (
+            <li key={x.id} className={x.id === courante?.id ? "actif" : ""}>
+              <Link href={`/espace/admin/assistant?c=${x.id}`} title={x.titre}>{x.titre}</Link>
+              <form action={supprimerConversation.bind(null, x.id)}>
+                <button className="link supprimer" aria-label={`Supprimer « ${x.titre} »`} title="Supprimer">✕</button>
+              </form>
+            </li>
+          ))}
+        </ul>
+      </aside>
+      <Chat key={courante?.id ?? "nouvelle"} conversationId={courante?.id ?? null} initial={(courante?.affichage ?? []) as Bulle[]} />
+    </div>
+  );
+}
