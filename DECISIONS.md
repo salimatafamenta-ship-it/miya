@@ -20,6 +20,15 @@ pris par défaut (modifiable) et ce qui reste à faire.
 
 ---
 
+## Magasin pilote
+
+- Le magasin où travaille l'utilisateur sert à construire et tester l'application (pas CONCEPT OPTIC ;
+  nom à saisir dans le questionnaire d'inscription).
+- Logiciel : **My Easy** (web).
+- Titulaire **d'accord** pour l'accès de Miya au logiciel et aux données clients.
+- Déroulé : **mode démo d'abord** (l'opticien montre chaque tâche, aucun crédit dépensé), **puis réel**
+  sur quelques dossiers.
+
 ## Bloc 1 — Offre et utilisateurs
 
 **Décidé**
