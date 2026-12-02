@@ -13,6 +13,7 @@ import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
 import { TOUTES_QUESTIONS } from "@/lib/questionnaire";
 import { missionDepuisSavoir } from "@/lib/savoirs";
 import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
+import { questionDuRobot } from "@/lib/question-robot";
 import { DECLENCHEURS, etapesDe, procedureDepuisEtapes, type Etape } from "@/lib/taches-miya";
 
 export type EtatAgent = Resultat | null;
@@ -127,7 +128,8 @@ async function regleDeVente(supabase: Db, ownerId: string, depart: string) {
   if (!t) return null;
   const procedure = t.procedure?.trim() || procedureDepuisEtapes(etapesDe(t));
   if (!procedure) return null;
-  const { data: acces } = await supabase.from("acces").select("id").eq("owner_id", ownerId).ilike("nom", t.site ?? "").limit(1).maybeSingle();
+  const { data: acces } = await supabase.from("acces").select("id").eq("owner_id", ownerId)
+    .ilike("nom", `%${(t.site ?? "").replace(/[%_]/g, "")}%`).limit(1).maybeSingle(); // « Myeasy » trouve « Myeasy optic »
   return { id: t.id as string, titre: t.titre as string, site: t.site as string | null, procedure, accesId: (acces?.id as string) ?? null };
 }
 
@@ -773,6 +775,8 @@ export type EtatMission = {
   etapes: { t: string; texte: string }[]; resultat: Record<string, unknown>; dossierId: string | null;
   /** La mission attend mais aucun robot n'est allumé pour ce magasin. */
   robotAbsent: "local" | "cloud" | null;
+  /** La mission attend parce que le robot est occupé sur une autre (et peut-être vous y attend). */
+  occupe: { id: string; titre: string; attendVous: boolean; demande: string | null } | null;
 };
 
 const COMMANDES = ["prendre", "rendre", "clic", "double_clic", "texte", "touche", "defiler", "consigne", "arreter"] as const;
@@ -812,7 +816,18 @@ export async function etatMission(id: string): Promise<EtatMission | null> {
   }
   // Un robot a-t-il donné signe de vie dans les 30 dernières secondes ?
   let robotAbsent: EtatMission["robotAbsent"] = null;
+  let occupe: EtatMission["occupe"] = null;
   if (m.statut === "en_attente") {
+    // Une autre mission du magasin occupe-t-elle le robot ?
+    const { data: autre } = await supabase.from("missions").select("id, titre, statut, journal")
+      .in("statut", ["en_cours", "prise_en_main", "besoin_humain"]).neq("id", id)
+      .order("updated_at", { ascending: false }).limit(1).maybeSingle();
+    if (autre) {
+      const attendVous = autre.statut !== "en_cours";
+      occupe = { id: autre.id, titre: autre.titre, attendVous, demande: attendVous ? questionDuRobot(autre.journal) : null };
+    }
+  }
+  if (m.statut === "en_attente" && !occupe) {
     const { data: mag } = await supabase.from("magasins").select("robot").maybeSingle();
     const mode = (mag?.robot ?? "cloud") as "local" | "cloud";
     const { data: vus } = await supabase.from("robots_actifs").select("vu_le").eq("mode", mode)
@@ -820,7 +835,7 @@ export async function etatMission(id: string): Promise<EtatMission | null> {
     if (!vus?.length) robotAbsent = mode;
   }
   return {
-    robotAbsent,
+    robotAbsent, occupe,
     titre: m.titre, statut: m.statut, maj: m.updated_at, image, dossierId: m.dossier_id,
     etapes: ((m.journal ?? []) as { t: string; texte: string }[]).slice(-40),
     resultat: (m.resultat ?? {}) as Record<string, unknown>,

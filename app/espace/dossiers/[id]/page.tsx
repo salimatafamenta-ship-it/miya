@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { Tache, type TacheRow } from "@/components/Tache";
 import { BoutonEnvoi } from "@/components/BoutonEnvoi";
+import { questionDuRobot } from "@/lib/question-robot";
 
 // Miya peut relancer un assistant depuis un commentaire : laisser le temps à Claude
 export const maxDuration = 300;
@@ -36,7 +37,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     supabase.from("prises_en_charge")
       .select("id, organisme, plateforme, numero_pec, montant_demande, montant_accorde, statut, motif, date_validite, created_at")
       .eq("dossier_id", id).order("created_at", { ascending: false }),
-    supabase.from("missions").select("id, titre, statut, created_at").eq("dossier_id", id),
+    supabase.from("missions").select("id, titre, statut, created_at, updated_at, journal").eq("dossier_id", id),
   ]);
   const [{ data: sousDossiers }, { data: tachesMiya }, { data: parent }] = await Promise.all([
     supabase.from("dossiers").select("id, type, etape").eq("parent_id", id).order("created_at"),
@@ -64,6 +65,11 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     ...(missions ?? []).map((m) => ({
       t: m.created_at, genre: "mission", icone: "🖥️", qui: "Miya · robot",
       texte: `${m.titre} — ${MISSION_STATUT[m.statut] ?? m.statut}`, lien: `/espace/missions/${m.id}`,
+    })),
+    // Le robot attend une réponse : sa question devient un message de Miya dans la conversation
+    ...(missions ?? []).filter((m) => ["prise_en_main", "besoin_humain"].includes(m.statut) && questionDuRobot(m.journal)).map((m) => ({
+      t: m.updated_at ?? m.created_at, genre: "note", icone: "🙋", qui: "Miya · robot",
+      texte: `🙋 ${questionDuRobot(m.journal)}\n(Répondez ici ou sur la page de la mission.)\n/espace/missions/${m.id}`,
     })),
     ...(docs ?? []).map((doc) => ({
       t: doc.created_at, genre: "document", icone: "📎", qui: doc.source === "email" ? "Email" : "Scan",

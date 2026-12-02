@@ -80,6 +80,15 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
             Vous pouvez aussi passer sur « Sur le serveur » dans <Link href="/espace/acces">Réglages → Accès</Link>.</span>
         </div>
       )}
+      {etat.occupe && (
+        <div className="bandeau-main stack">
+          <strong>⏳ Cette mission attend son tour : Miya est sur « {etat.occupe.titre} ».</strong>
+          {etat.occupe.attendVous
+            ? <span>🙋 Elle vous y attend{etat.occupe.demande ? ` : ${etat.occupe.demande}` : "."}</span>
+            : <span>Elle démarrera celle-ci dès qu'elle aura fini.</span>}
+          <Link href={`/espace/missions/${etat.occupe.id}`} className="btn">Voir la mission en cours</Link>
+        </div>
+      )}
       {etat.robotAbsent === "cloud" && (
         <div className="bandeau-main"><strong>⚠️ Le robot serveur ne répond pas pour le moment. La mission démarrera dès son retour.</strong></div>
       )}
