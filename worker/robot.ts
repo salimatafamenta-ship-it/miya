@@ -17,7 +17,8 @@
  *  - Chaque mission est journalisée (étapes + capture finale) et tracée dans le dossier client.
  */
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -31,14 +32,69 @@ const LARGEUR = 1280;
 const HAUTEUR = 800;
 const MAX_TOURS = 80;
 const PAUSE_MS = 3_000; // les missions démarrent dans les 3 secondes
-const MODE: "cloud" | "local" = process.env.ROBOT_MODE === "local" ? "local" : "cloud";
-const PROFIL_CHROME = process.env.CHROME_PROFIL ?? path.join(homedir(), "OptiqueAgents", "chrome-profil");
+// ---------------------------------------------------------------------------
+// Robot Miya (installé chez le magasin) : jumelé par un code, il ne détient qu'un jeton.
+// Le serveur vérifie l'abonnement, lui ouvre une session aux droits du magasin (RLS)
+// et relaie ses appels à l'IA. Sans jeton : ancien mode (serveur / PC avec .env.local).
+// ---------------------------------------------------------------------------
+const DOSSIER_MIYA = path.join(process.env.LOCALAPPDATA ?? homedir(), "Miya");
+const CONFIG = (() => {
+  try { return JSON.parse(readFileSync(process.env.MIYA_CONFIG ?? path.join(DOSSIER_MIYA, "config.json"), "utf8")) as { jeton?: string; app?: string }; }
+  catch { return {}; }
+})();
+const JETON = process.env.MIYA_JETON ?? CONFIG.jeton ?? "";
+const JUMELE = !!JETON;
+const APP = (process.env.APP_URL ?? CONFIG.app ?? "https://optique-agents.vercel.app").replace(/\/$/, "");
+
+const MODE: "cloud" | "local" = JUMELE || process.env.ROBOT_MODE === "local" ? "local" : "cloud";
+const PROFIL_CHROME = process.env.CHROME_PROFIL
+  ?? (JUMELE ? path.join(DOSSIER_MIYA, "chrome-profil") : path.join(homedir(), "OptiqueAgents", "chrome-profil"));
 const PRISE_EN_MAIN_MAX_MIN = 15;
 
-const anthropic = new Anthropic();
-const db: SupabaseClient = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SECRET_KEY!, {
-  auth: { persistSession: false, autoRefreshToken: false },
-});
+const anthropic = JUMELE ? new Anthropic({ apiKey: JETON, baseURL: `${APP}/api/robot/ia` }) : new Anthropic();
+let db: SupabaseClient = JUMELE
+  ? (null as unknown as SupabaseClient) // ouvert par ouvrirSession() avant toute mission
+  : createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SECRET_KEY!, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+let magasinJumele: string | null = null;
+let sessionOuverteLe = 0;
+
+/** Appel au serveur Miya avec le jeton du robot. */
+async function serveur<T>(chemin: string, corps: unknown = {}): Promise<T> {
+  const r = await fetch(`${APP}/api/robot/${chemin}`, {
+    method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${JETON}` }, body: JSON.stringify(corps),
+  });
+  const json = (await r.json().catch(() => ({}))) as T & { erreur?: string };
+  if (!r.ok) throw new Error(json.erreur ?? `Serveur Miya : ${r.status}`);
+  return json;
+}
+
+/** Session aux droits du magasin, renouvelée toutes les 50 minutes (l'abonnement est revérifié). */
+async function sessionAJour() {
+  if (!JUMELE || Date.now() - sessionOuverteLe < 50 * 60_000) return;
+  const s = await serveur<{ token_hash: string; owner_id: string; magasin: string; supabase_url: string; supabase_cle: string }>("session");
+  const client = createClient(s.supabase_url, s.supabase_cle, { auth: { persistSession: false, autoRefreshToken: false } });
+  const { error } = await client.auth.verifyOtp({ token_hash: s.token_hash, type: "magiclink" });
+  if (error) throw new Error(`Session refusée : ${error.message}`);
+  if (!magasinJumele) console.log(`Robot Miya connecté au magasin « ${s.magasin} ».`);
+  db = client; magasinJumele = s.owner_id; sessionOuverteLe = Date.now();
+}
+
+/** Magasin servi par ce robot : celui du jumelage, ou ROBOT_MAGASIN (ancien mode). */
+const magasinCible = () => magasinJumele ?? process.env.ROBOT_MAGASIN ?? null;
+
+/** Ouvre le Chrome du robot (hors pilotage) pour que l'opticien connecte le compte Google du magasin. */
+function ouvrirChromeGoogle() {
+  const chrome = [
+    path.join(process.env.ProgramFiles ?? "C:\\Program Files", "Google\\Chrome\\Application\\chrome.exe"),
+    path.join(process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)", "Google\\Chrome\\Application\\chrome.exe"),
+    path.join(process.env.LOCALAPPDATA ?? "", "Google\\Chrome\\Application\\chrome.exe"),
+  ].find((c) => existsSync(c));
+  if (!chrome) { console.error("Google Chrome n'est pas installé sur ce PC."); return; }
+  spawn(chrome, [`--user-data-dir=${PROFIL_CHROME}`, "https://accounts.google.com/"], { detached: true, stdio: "ignore" }).unref();
+  console.log("Chrome ouvert : connectez le compte Google du magasin et activez la synchronisation des mots de passe.");
+}
 
 type Mission = {
   id: string; owner_id: string; dossier_id: string | null; pec_id: string | null; acces_id: string | null;
@@ -264,9 +320,16 @@ async function executerMission(m: Mission) {
     : { data: [] as typeof acces[] };
   const sites = [acces, ...(autres ?? [])];
   let site = acces; // site sur lequel le robot travaille en ce moment
-  const motDePasseDe = (s: typeof acces): string => {
-    try { return s.mot_de_passe_chiffre ? dechiffrer(s.mot_de_passe_chiffre) : ""; } catch { return ""; }
-  };
+  const motsDePasse = new Map<string, string>();
+  for (const s of sites) {
+    if (!s.mot_de_passe_chiffre) continue;
+    try {
+      motsDePasse.set(s.id, JUMELE
+        ? (await serveur<{ mot_de_passe: string }>("mot-de-passe", { acces_id: s.id })).mot_de_passe
+        : dechiffrer(s.mot_de_passe_chiffre));
+    } catch { /* vide : Chrome ou l'opticien prendront le relais */ }
+  }
+  const motDePasseDe = (s: typeof acces): string => motsDePasse.get(s.id) ?? "";
   const domaineDe = (url: string) => new URL(url).hostname.split(".").slice(-2).join(".");
   const domaines = new Set(sites.map((s) => domaineDe(s.url)));
 
@@ -847,7 +910,7 @@ async function appliquerResultat(m: Mission, statut: string, fin: Fin | null, hu
 async function prendreMission(): Promise<Mission | null> {
   // Chaque robot ne prend que les missions des magasins de son mode (cloud ou PC du magasin)
   let req = db.from("missions").select("*").eq("statut", "en_attente").order("created_at").limit(20);
-  if (process.env.ROBOT_MAGASIN) req = req.eq("owner_id", process.env.ROBOT_MAGASIN);
+  if (magasinCible()) req = req.eq("owner_id", magasinCible()!);
   const { data: file } = await req;
   if (!file?.length) return null;
   const owners = [...new Set(file.map((x) => x.owner_id as string))];
@@ -873,7 +936,6 @@ const EXTENSIONS = new Set([".pdf", ".jpg", ".jpeg", ".png", ".webp", ".txt"]);
 const DEPOT_MINUTES = Number(process.env.DEPOT_MINUTES ?? 10);
 const REGROUPEMENT_MS = 3 * 60_000; // scans faits à moins de 3 min d'écart = même client
 const STABLE_MS = 60_000;           // un fichier modifié il y a moins d'1 min est peut-être encore en cours de scan
-const APP = process.env.APP_URL ?? "https://optique-agents.vercel.app";
 
 function racineMiya() {
   if (process.env.MIYA_DOSSIER) return process.env.MIYA_DOSSIER;
@@ -885,7 +947,7 @@ let dernierDepot = 0;
 let proprietaireLocal: string | null | undefined;
 
 async function proprietaire(): Promise<string | null> {
-  if (process.env.ROBOT_MAGASIN) return process.env.ROBOT_MAGASIN;
+  if (magasinCible()) return magasinCible();
   if (proprietaireLocal !== undefined) return proprietaireLocal;
   const { data } = await db.from("magasins").select("owner_id").eq("robot", "local");
   proprietaireLocal = data?.length === 1 ? (data[0].owner_id as string) : null;
@@ -963,7 +1025,7 @@ async function surveillerDepots() {
         if (!chemins.length) throw new Error("aucun scan PDF ou image dans ce groupe");
         const rep = await fetch(`${APP}/api/depot`, {
           method: "POST",
-          headers: { "content-type": "application/json", authorization: `Bearer ${process.env.CRON_SECRET ?? ""}` },
+          headers: { "content-type": "application/json", authorization: `Bearer ${JUMELE ? JETON : process.env.CRON_SECRET ?? ""}` },
           body: JSON.stringify({ owner_id: owner, dossier, chemins, note: note.trim() }),
         });
         const r = (await rep.json().catch(() => ({}))) as { ok?: boolean; error?: string };
@@ -1000,11 +1062,27 @@ async function declencherCron() {
 async function boucle() {
   console.log(`Robot navigateur démarré (mode ${MODE === "local" ? "PC du magasin, Google Chrome" : "cloud"}).`);
   for (;;) {
-    // Signal de vie : la plateforme sait que le robot tourne (sinon elle prévient l'opticien)
-    await db.from("robots_actifs").upsert({
-      cle: MODE === "local" ? `local:${process.env.ROBOT_MAGASIN ?? "tous"}` : "cloud",
-      mode: MODE, owner_id: process.env.ROBOT_MAGASIN ?? null, vu_le: new Date().toISOString(),
-    }).then(() => {}, () => {});
+    if (JUMELE) {
+      // Robot Miya : signal de vie, abonnement et demandes de l'opticien passent par le serveur
+      try {
+        const b = await serveur<{ abonnement_actif: boolean; reconnecter_google: boolean }>("battement");
+        if (b.reconnecter_google) ouvrirChromeGoogle();
+        if (!b.abonnement_actif) {
+          console.log("Abonnement Miya inactif : le robot est en pause.");
+          await new Promise((r) => setTimeout(r, 60_000)); continue;
+        }
+        await sessionAJour();
+      } catch (e) {
+        console.error(e instanceof Error ? e.message : e);
+        await new Promise((r) => setTimeout(r, 30_000)); continue;
+      }
+    } else {
+      // Signal de vie : la plateforme sait que le robot tourne (sinon elle prévient l'opticien)
+      await db.from("robots_actifs").upsert({
+        cle: MODE === "local" ? `local:${process.env.ROBOT_MAGASIN ?? "tous"}` : "cloud",
+        mode: MODE, owner_id: process.env.ROBOT_MAGASIN ?? null, vu_le: new Date().toISOString(),
+      }).then(() => {}, () => {});
+    }
     await declencherCron();
     await surveillerDepots().catch((e) => console.error("Dossiers du bureau :", e));
     const m = await prendreMission().catch((e) => { console.error(e); return null; });

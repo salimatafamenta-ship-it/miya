@@ -555,6 +555,35 @@ export async function choisirRobot(robot: "cloud" | "local") {
   revalidatePath("/espace/acces");
 }
 
+// ---------------------------------------------------------------- Robot Miya (PC du magasin)
+export type EtatCode = { code?: string; expire?: string; erreur?: string } | null;
+
+/** Code de jumelage à 8 caractères, valable 15 minutes, à saisir dans l'installateur du robot. */
+export async function genererCodeRobot(): Promise<EtatCode> {
+  const { user } = await requireUser();
+  const { nouveauCode, hacher } = await import("@/lib/robot-miya");
+  const code = nouveauCode();
+  const expire = new Date(Date.now() + 15 * 60_000).toISOString();
+  const admin = createAdminClient();
+  await admin.from("codes_jumelage").delete().eq("owner_id", user.id); // un seul code valable à la fois
+  const { error } = await admin.from("codes_jumelage").insert({ code_hash: hacher(code), owner_id: user.id, expire_le: expire });
+  return error ? { erreur: "Code impossible à créer, réessayez." } : { code: `${code.slice(0, 4)}-${code.slice(4)}`, expire };
+}
+
+export async function revoquerRobot(id: string) {
+  const { supabase } = await requireUser();
+  await supabase.from("robots_magasin").update({ revoque_le: new Date().toISOString() }).eq("id", id);
+  revalidatePath("/espace/robot");
+}
+
+/** Le robot rouvrira son Chrome pour reconnecter le compte Google du magasin (au prochain signal de vie). */
+export async function reconnecterGoogle(id: string) {
+  const { supabase, user } = await requireUser();
+  const { data: m } = await supabase.from("magasins").select("parametres").eq("owner_id", user.id).maybeSingle();
+  await supabase.from("magasins").update({ parametres: { ...((m?.parametres as object) ?? {}), robot_reconnecter_google: id } }).eq("owner_id", user.id);
+  revalidatePath("/espace/robot");
+}
+
 export async function supprimerAcces(id: string) {
   const { supabase } = await requireUser();
   await supabase.from("acces").delete().eq("id", id);

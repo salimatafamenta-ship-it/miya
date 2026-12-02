@@ -9,3 +9,6 @@ next-env.d.ts
 
 .vercel
 .env*
+
+# Robot Miya construit au déploiement
+public/robot/robot.mjs

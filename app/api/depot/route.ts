@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { executerAgent, type Fichier } from "@/lib/agents/run";
+import { estRefus, robotDepuisRequete } from "@/lib/robot-miya";
 
 /**
  * Dépôt depuis les dossiers du bureau du magasin (« Miya\PEC A FAIRE », « DEVIS »…).
@@ -42,10 +43,16 @@ function autorise(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  if (!autorise(req)) return NextResponse.json({ error: "non autorisé" }, { status: 401 });
-  const { owner_id: ownerId, dossier, chemins, note } = (await req.json()) as {
-    owner_id: string; dossier: string; chemins: string[]; note?: string;
-  };
+  // Robot Miya (jeton de jumelage : le magasin vient du jeton) ou ancien robot (secret serveur)
+  let ownerDuRobot: string | null = null;
+  if (!autorise(req)) {
+    const robot = await robotDepuisRequete(req);
+    if (estRefus(robot)) return NextResponse.json({ error: robot.erreur }, { status: robot.statut });
+    ownerDuRobot = robot.ownerId;
+  }
+  const corps = (await req.json()) as { owner_id: string; dossier: string; chemins: string[]; note?: string };
+  const { dossier, chemins, note } = corps;
+  const ownerId = ownerDuRobot ?? corps.owner_id;
   const cible = PAR_DOSSIER[dossier];
   if (!ownerId || !cible || !Array.isArray(chemins) || !chemins.length) {
     return NextResponse.json({ error: "dépôt invalide" }, { status: 400 });

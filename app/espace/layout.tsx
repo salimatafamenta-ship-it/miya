@@ -55,6 +55,7 @@ export default async function EspaceLayout({ children }: { children: React.React
               <NavLien href="/espace/dossiers" icone="📁">Dossiers de test</NavLien>
               <NavLien href="/espace/vente" icone="＋">Nouvelle vente de test</NavLien>
               <NavLien href="/espace/reglages" icone="🧪">Réglages du magasin test</NavLien>
+              <NavLien href="/espace/robot" icone="🤖">Robot du magasin test</NavLien>
             </nav>
             <nav className="nav-groupe">
               <p className="nav-titre">Plateforme</p>
@@ -77,6 +78,7 @@ export default async function EspaceLayout({ children }: { children: React.React
               <NavLien href="/espace/tableau" icone="📊">Tableau de bord</NavLien>
               <NavLien href="/espace/stock" icone="👓">Stock</NavLien>
               <NavLien href="/espace/historique" icone="🕘">Historique</NavLien>
+              <NavLien href="/espace/robot" icone="🤖">Robot du magasin</NavLien>
               <NavLien href="/espace/reglages" icone="⚙️">Réglages</NavLien>
             </nav>
           </>
