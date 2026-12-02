@@ -50,6 +50,13 @@ export async function creerMission(db: SupabaseClient, ownerId: string, m: {
       titre: `🔑 ${m.titre} : ajoutez l'accès à ${quoi}`,
       detail: `Je ne peux pas le faire seul : aucun site enregistré pour ${quoi}. Ajoutez-le dans Réglages > Accès, puis relancez la mission.\n\n${m.instructions}`,
     });
+    // Dit aussi dans la conversation du dossier : c'est là que l'opticien regarde
+    if (m.dossierId) {
+      await db.from("observations").insert({
+        owner_id: ownerId, dossier_id: m.dossierId, auteur: "ia", agent_id: "robot",
+        texte: `🔑 Je n'ai pas pu partir sur « ${m.titre} » : il me manque l'adresse de ${quoi}. Ajoutez-la dans Sites et accès (avec le robot du magasin, Chrome connaît déjà le mot de passe : l'adresse suffit), puis écrivez-moi « reprends ».`,
+      });
+    }
     return null;
   }
   const [principal, ...autres] = trouves as { id: string }[];
