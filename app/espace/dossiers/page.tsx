@@ -46,26 +46,34 @@ export default async function DossiersPage({ searchParams }: {
 
   return (
     <div className="stack-lg">
-      <div className="row between">
+      <header className="accueil">
         <h1>Dossiers clients</h1>
-        <Link href="/espace/vente" className="btn">+ Nouvelle vente</Link>
-      </div>
+        <p className="muted">{dossiers.length} dossier{dossiers.length > 1 ? "s" : ""} en cours · Miya suit chaque étape, de la PEC au paiement.</p>
+      </header>
 
-      <form className="row filtres" action="/espace/dossiers">
+      <form className="filtres" action="/espace/dossiers">
         <input type="hidden" name="vue" value={vue} />
-        <input name="nom" defaultValue={nom} placeholder="Nom du client" aria-label="Nom du client" />
-        <input name="q" defaultValue={q} placeholder="Rechercher (mutuelle, n° PEC, type…)" aria-label="Recherche" />
+        <div className="composer">
+          <span aria-hidden className="composer-icone">⌕</span>
+          <input name="nom" defaultValue={nom} placeholder="Nom du client" aria-label="Nom du client" />
+          <span className="composer-sep" aria-hidden />
+          <input name="q" defaultValue={q} placeholder="Mutuelle, n° PEC, type…" aria-label="Recherche" />
+          <button className="rond" aria-label="Rechercher">↑</button>
+        </div>
+        <div className="row filtres-ligne">
         <select name="etape" defaultValue={etape} aria-label="Étape">
           <option value="">Toutes les étapes</option>
           {ETAPES.map((e) => <option key={e} value={e}>{ETAPE_LIBELLE[e]}</option>)}
         </select>
-        <label className="row"><input type="checkbox" name="clos" value="1" defaultChecked={!!clos} /> clos</label>
-        <button className="secondary">Filtrer</button>
-        {(nom || q || etape || clos) && <Link href={`/espace/dossiers?vue=${vue}`}>Effacer</Link>}
+        <label className="puce"><input type="checkbox" name="clos" value="1" defaultChecked={!!clos} /> Afficher les clos</label>
+        <button className="secondary petit">Appliquer</button>
+        {(nom || q || etape || clos) && <Link href={`/espace/dossiers?vue=${vue}`} className="puce">Effacer les filtres ✕</Link>}
         <span className="bascule">
           <Link href={lien({ vue: "liste" })} className={vue === "liste" ? "actif" : ""}>☰ Liste</Link>
           <Link href={lien({ vue: "tableau" })} className={vue === "tableau" ? "actif" : ""}>▦ Tableau</Link>
         </span>
+        <Link href="/espace/vente" className="btn">＋ Nouvelle vente</Link>
+        </div>
       </form>
 
       {vue === "tableau" ? (

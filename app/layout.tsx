@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Optique Agents",
-  description: "Agents IA spécialisés pour opticiens",
+  title: "Miya",
+  description: "L’assistante administrative des opticiens",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

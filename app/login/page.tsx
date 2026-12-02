@@ -35,11 +35,12 @@ export default function LoginPage() {
   return (
     <main className="auth">
       <div className="card stack">
-        <h1>Optique Agents</h1>
+        <span className="logo logo-grand" aria-hidden>M</span>
+        <h1>Miya</h1>
         <p className="muted">
           {mode === "oubli"
             ? "Entrez votre email : vous recevrez un lien pour choisir un nouveau mot de passe."
-            : "Votre espace privé d'assistants IA pour opticiens."}
+            : "L’assistante administrative de votre magasin d’optique."}
         </p>
         {/* key : réinitialise le formulaire et ses messages à chaque changement de mode */}
         <Formulaire key={mode} mode={mode} />
