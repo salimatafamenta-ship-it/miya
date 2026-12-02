@@ -24,7 +24,9 @@ async function trouverAcces(db: SupabaseClient, ownerId: string, type: TypeAcces
   const { data } = await db.from("acces").select("id, nom").eq("owner_id", ownerId).eq("type", type);
   if (!data?.length) return null;
   const i = (indice ?? "").toLowerCase();
-  return data.find((a) => i && (a.nom.toLowerCase().includes(i) || i.includes(a.nom.toLowerCase()))) ?? (data.length === 1 ? data[0] : null);
+  const trouve = data.find((a) => i && (a.nom.toLowerCase().includes(i) || i.includes(a.nom.toLowerCase())));
+  // Logiciel du magasin : un seul en pratique, même s'il a été enregistré deux fois
+  return trouve ?? (data.length === 1 || type === "logiciel" ? data[0] : null);
 }
 
 /**
@@ -195,7 +197,10 @@ export async function missionsApresAgent(db: SupabaseClient, ownerId: string, ct
     : "";
 
   if (agentId === "prise_en_charge") {
-    const plateforme = String(o.plateforme ?? "");
+    // Plateforme incertaine (« à confirmer… ») : le robot la lit sur la carte mutuelle dans le logiciel
+    const brute = String(o.plateforme ?? "");
+    const sure = !!brute && brute.length <= 30 && !/confirmer|vérifier|je ne sais|^autre|\(/i.test(brute);
+    const plateforme = sure ? brute : String(o.organisme ?? "").trim() || "tiers payant";
     if (o.operation === "demande") {
       const { data: pec } = await db.from("prises_en_charge").insert({
         owner_id: ownerId, dossier_id: dossierId, run_id: ctx.runId, client_nom: client,
@@ -209,7 +214,9 @@ export async function missionsApresAgent(db: SupabaseClient, ownerId: string, ct
         acces: "logiciel", autresAcces: [{ acces: "portail_mutuelle", indice: plateforme }],
         autonomie, dossierId, pecId: pec?.id, donnees: o,
         instructions: instructionsDossierPec(o, client, plateforme, regles) +
-          `\nÉtapes connues sur la plateforme : ${((o.etapes_portail as string[]) ?? []).join(" ; ") || "aucune"}.${consigneDoutes}`,
+          `\nÉtapes connues sur la plateforme : ${((o.etapes_portail as string[]) ?? []).join(" ; ") || "aucune"}.` +
+          (sure ? "" : `\nLa plateforme exacte n'est pas connue (${brute || "non indiquée"}) : lis-la sur la carte mutuelle du client dans le logiciel. Si le site « ${plateforme} » de la mission n'est pas la bonne plateforme, ouvre-le quand même (c'est une recherche) et cherche l'espace professionnel de la plateforme lue sur la carte.`) +
+          consigneDoutes,
       });
       if (dossierId) await db.from("dossiers").update({ etape: "devis" }).eq("id", dossierId);
     } else {
