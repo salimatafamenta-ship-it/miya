@@ -5,9 +5,9 @@ import Link from "next/link";
 import { envoyerCommande, etatMission, type EtatMission } from "@/app/espace/actions";
 
 const STATUT: Record<string, string> = {
-  a_valider: "⏸️ À valider", en_attente: "⏳ Claude se prépare…", en_cours: "🔴 En direct — Claude travaille",
+  a_valider: "⏸️ À valider", en_attente: "⏳ Miya se prépare…", en_cours: "🔴 En direct — Miya travaille",
   prise_en_main: "🙋 À vous : vous avez la main", terminee: "✅ Terminée", echec: "⚠️ Échec", annulee: "⏹ Arrêtée",
-  besoin_humain: "🙋 Claude a besoin de vous",
+  besoin_humain: "🙋 Miya a besoin de vous",
 };
 const ACTIF = ["en_attente", "en_cours", "prise_en_main"];
 const LARGEUR_ROBOT = 1280; // résolution de l'écran du robot
@@ -50,7 +50,7 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
     commande(double ? "double_clic" : "clic", { x, y });
   };
 
-  const demande = [...etat.etapes].reverse().find((e) => e.texte.startsWith("🙋"))?.texte.replace(/^🙋 Claude vous passe la main : /, "");
+  const demande = [...etat.etapes].reverse().find((e) => e.texte.startsWith("🙋"))?.texte.replace(/^🙋 (Claude|Miya) vous passe la main : /, "");
   const r = etat.resultat as { resume?: string; numero?: string; raison?: string; erreur?: string };
 
   return (
@@ -95,8 +95,8 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
 
       {aLaMain && (
         <div className="bandeau-main stack">
-          <strong>Claude vous a passé la main{demande ? ` : ${demande}` : "."}</strong>
-          <span>Cliquez directement sur l'écran ci-dessous et tapez comme d'habitude. Claude enregistre vos gestes
+          <strong>Miya vous a passé la main{demande ? ` : ${demande}` : "."}</strong>
+          <span>Cliquez directement sur l'écran ci-dessous et tapez comme d'habitude. Miya enregistre vos gestes
             pour savoir le faire seul la prochaine fois. Quand c'est bon, rendez-lui la main.</span>
           <form className="row" onSubmit={(e) => { e.preventDefault(); if (texte) { commande("texte", { texte }); setTexte(""); } }}>
             <input value={texte} onChange={(e) => setTexte(e.target.value)} placeholder="Texte à taper dans le champ sélectionné…" style={{ flex: 1 }} />
@@ -108,7 +108,7 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
             ))}
             <button className="secondary" disabled={envoi} onClick={() => commande("defiler", { dy: -400 })}>↑ Monter</button>
             <button className="secondary" disabled={envoi} onClick={() => commande("defiler", { dy: 400 })}>↓ Descendre</button>
-            <button disabled={envoi} onClick={() => commande("rendre")}>✅ Rendre la main à Claude</button>
+            <button disabled={envoi} onClick={() => commande("rendre")}>✅ Rendre la main à Miya</button>
           </div>
         </div>
       )}
@@ -117,20 +117,20 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
         <div className={`ecran ${aLaMain ? "pilotable" : ""}`}>
           {etat.image
             ? <img src={etat.image} alt="Écran du robot" onClick={(e) => clic(e)} onDoubleClick={(e) => clic(e, true)} draggable={false} />
-            : <p className="muted">{etat.statut === "en_attente" ? "Claude ouvre la plateforme…" : "Pas encore d'image."}</p>}
+            : <p className="muted">{etat.statut === "en_attente" ? "Miya ouvre la plateforme…" : "Pas encore d'image."}</p>}
         </div>
         <section className="card etapes">
-          <h2>Ce que fait Claude</h2>
+          <h2>Ce que fait Miya</h2>
           {ACTIF.includes(etat.statut) && (
             <form className="stack consigne" onSubmit={(e) => {
               e.preventDefault();
               if (consigne.trim()) { commande("consigne", { texte: consigne.trim() }); setConsigne(""); }
             }}>
               <textarea rows={2} value={consigne} onChange={(e) => setConsigne(e.target.value)}
-                placeholder="💬 Dire quelque chose à Claude… ex. « le client est en CSS, prends le tiers payant intégral »"
+                placeholder="💬 Dire quelque chose à Miya… ex. « le client est en CSS, prends le tiers payant intégral »"
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
-              <button disabled={envoi || !consigne.trim()}>Envoyer à Claude</button>
-              <span className="muted">Claude la lit avant sa prochaine action et la retient pour les fois suivantes.</span>
+              <button disabled={envoi || !consigne.trim()}>Envoyer à Miya</button>
+              <span className="muted">Miya la lit avant sa prochaine action et la retient pour les fois suivantes.</span>
             </form>
           )}
           <ol>

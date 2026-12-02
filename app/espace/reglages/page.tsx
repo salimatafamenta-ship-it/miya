@@ -61,11 +61,11 @@ export default async function ReglagesPage({ searchParams }: { searchParams: Pro
       )}
 
       <section className="card stack">
-        <h2>🧪 Mode démo (aucun crédit Claude)</h2>
+        <h2>🧪 Mode démo (sans intelligence artificielle)</h2>
         <p className="muted">
           Pour configurer et tester sans dépenser de crédits : les tâches Facture, Prise en charge, RA et Commande ouvrent le site
           dans Chrome et vous passent directement la main. Ce que vous faites est enregistré comme savoir-faire du robot
-          (🎓 Apprendre au robot), avec vos consignes. Les assistants qui ont besoin de Claude (ordonnance, devis…) et les
+          (🎓 Apprendre au robot), avec vos consignes. Les assistants qui ont besoin de l'intelligence artificielle (ordonnance, devis…) et les
           tâches automatiques sont en pause.
         </p>
         <form action={basculerModeDemo.bind(null, !demo)}>

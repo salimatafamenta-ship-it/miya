@@ -43,7 +43,8 @@ export default async function Confidentialite() {
         <h2>Données des clients des opticiens</h2>
         <p>
           Les données traitées par Miya pour le compte d'un magasin (dossiers clients, prises en charge, factures) font l'objet
-          d'un contrat de sous-traitance avec chaque opticien abonné, distinct de cette politique.
+          d'un contrat de sous-traitance avec chaque opticien abonné, distinct de cette politique. Ce contrat liste les
+          sous-traitants ultérieurs (hébergement, base de données, intelligence artificielle) et leurs garanties.
         </p>
       </main>
       <PiedSite />

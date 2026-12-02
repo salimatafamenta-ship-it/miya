@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { estRefus, robotDepuisRequete } from "@/lib/robot-miya";
+import { alerterCreateur } from "@/lib/alerte-createur";
 
 /**
  * Relais IA du Robot Miya : le robot du magasin n'a jamais la clé de l'IA. Il présente son jeton,
@@ -31,6 +32,9 @@ export async function POST(req: Request) {
   if (!rep.ok) {
     const detail = await rep.text();
     console.error(`Relais IA robot ${robot.robotId} : ${rep.status} ${detail.slice(0, 500)}`);
+    if (/credit balance/i.test(detail) || rep.status === 401) {
+      await alerterCreateur("⚠️ IA indisponible : crédits épuisés ou clé invalide", `Robot Miya : ${detail.slice(0, 300)}\nRechargez les crédits sur console.anthropic.com (Billing).`);
+    }
     // Message neutre pour le magasin (le détail reste dans les journaux du serveur)
     const message = /credit balance/i.test(detail)
       ? "Service Miya momentanément indisponible : l'équipe Miya a été prévenue."

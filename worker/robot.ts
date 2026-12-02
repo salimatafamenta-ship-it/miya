@@ -432,9 +432,9 @@ async function executerMission(m: Mission) {
     await db.from("missions").update({ statut: "prise_en_main" }).eq("id", m.id);
     const { data: t } = await db.from("taches").insert({
       owner_id: m.owner_id, dossier_id: m.dossier_id, type: "prise_en_main", source: "agent",
-      titre: `🙋 URGENT : Claude a besoin de vous — ${m.titre}`, detail: raison, lien: { mission_id: m.id },
+      titre: `🙋 URGENT : Miya a besoin de vous — ${m.titre}`, detail: raison, lien: { mission_id: m.id },
     }).select("id").single();
-    journal.push({ t: new Date().toISOString(), texte: `🙋 Claude vous passe la main : ${raison}` });
+    journal.push({ t: new Date().toISOString(), texte: `🙋 Miya vous passe la main : ${raison}` });
     await diffuser();
 
     const gestes: string[] = [];
@@ -485,7 +485,7 @@ async function executerMission(m: Mission) {
 
     if (t) await db.from("taches").update({ statut: "fait" }).eq("id", t.id);
     await db.from("missions").update({ statut: "en_cours" }).eq("id", m.id);
-    journal.push({ t: new Date().toISOString(), texte: rendu ? "🤖 Claude reprend la main." : "⏱️ Délai de prise en main écoulé, Claude reprend." });
+    journal.push({ t: new Date().toISOString(), texte: rendu ? "🤖 Miya reprend la main." : "⏱️ Délai de prise en main écoulé, Miya reprend." });
     await diffuser();
     derniersGestes = gestes;
     if (gestes.length && opts.apprendreApres !== false) await apprendre(raison, gestes);
@@ -541,7 +541,7 @@ async function executerMission(m: Mission) {
       const tache = String((m.donnees as { titre_tache?: string }).titre_tache ?? m.titre);
       journal.push({ t: new Date().toISOString(), texte: `🎓 Démonstration : « ${tache} »` });
       await priseEnMain(
-        `Montrez-moi comment faire « ${tache} ». Faites-le comme d'habitude, en commentant si vous voulez (zone « Dire quelque chose à Claude »), puis rendez-moi la main.`,
+        `Montrez-moi comment faire « ${tache} ». Faites-le comme d'habitude, en commentant si vous voulez (zone « Dire quelque chose à Miya »), puis rendez-moi la main.`,
         { maxMin: 30, apprendreApres: false },
       );
       if (arrete || !derniersGestes.length) {
@@ -594,7 +594,7 @@ async function executerMission(m: Mission) {
       }
       await db.from("missions").update({
         statut: arrete ? "annulee" : "terminee",
-        resultat: { resume: `Mode démo : tâche faite par vous (${derniersGestes.length} geste(s)). Aucun crédit Claude utilisé.` },
+        resultat: { resume: `Mode démo : tâche faite par vous (${derniersGestes.length} geste(s)). Sans intelligence artificielle.` },
         journal, capture, updated_at: new Date().toISOString(),
       }).eq("id", m.id);
       return;
@@ -625,6 +625,7 @@ async function executerMission(m: Mission) {
 dans un navigateur, sur le site « ${acces.nom} » (${acces.url}), pour exécuter une mission précise.
 Sites de cette mission (passe de l'un à l'autre avec ouvrir_site) : ${sites.map((s) => `« ${s.nom} » (${s.type === "logiciel" ? "logiciel du magasin" : s.type === "portail_mutuelle" ? "plateforme de tiers payant" : s.type}) : ${s.url}`).join(" ; ")}.
 L'opticien regarde ton écran en direct : va droit au but, sans commentaire inutile.
+Tu t'appelles Miya. Écris toujours en français (journal, questions, résumé) et ne mentionne jamais le nom du modèle d'IA ni de son fournisseur.
 
 Règles :
 - Fais exactement la mission, rien d'autre. N'invente aucune donnée.
@@ -1095,14 +1096,14 @@ async function boucle() {
       // Crédits Claude épuisés : inutile de réessayer, on prévient clairement l'opticien
       const credits = e instanceof Anthropic.APIError && /credit balance/i.test(e.message);
       const raison = credits
-        ? "Crédits Claude épuisés : rechargez votre compte sur console.anthropic.com → Billing, puis relancez la mission."
+        ? "Service Miya momentanément indisponible : l'équipe Miya a été prévenue. Relancez la mission un peu plus tard."
         : e instanceof Error ? e.message : String(e);
       const encore = !credits && m.tentatives < 2;
       await db.from("missions").update({
         statut: encore ? "en_attente" : "echec",
         resultat: { erreur: raison }, updated_at: new Date().toISOString(),
       }).eq("id", m.id);
-      if (!encore) await tache(m, credits ? "💳 Crédits Claude épuisés" : `⚠️ ${m.titre} : échec technique`, raison);
+      if (!encore) await tache(m, credits ? "⏸️ Service Miya momentanément indisponible" : `⚠️ ${m.titre} : échec technique`, raison);
     }
   }
 }

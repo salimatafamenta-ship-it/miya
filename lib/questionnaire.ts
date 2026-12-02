@@ -41,7 +41,7 @@ export const QUESTIONNAIRE: Etape[] = [
   },
   {
     titre: "Tiers payant et mutuelles",
-    intro: "Pour que Claude fasse vos demandes et annulations de prise en charge sur les bonnes plateformes.",
+    intro: "Pour que Miya fasse vos demandes et annulations de prise en charge sur les bonnes plateformes.",
     questions: [
       { id: "tiers_payant", label: "Pratiquez-vous le tiers payant ?", type: "choix", options: ["Sécu + mutuelle", "Mutuelle uniquement", "Sécu uniquement", "Non"], requis: true },
       { id: "plateformes", label: "Plateformes de tiers payant utilisées", type: "multi", options: ["Almerys", "Viamedis", "SP Santé", "iSanté", "Actil"], autre: true, requis: true },
@@ -98,10 +98,10 @@ export const QUESTIONNAIRE: Etape[] = [
   },
   {
     titre: "Autonomie de l'assistant",
-    intro: "Jusqu'où Claude peut aller seul.",
+    intro: "Jusqu'où Miya peut aller seule.",
     questions: [
-      { id: "autonomie", label: "Niveau d'autonomie", type: "choix", options: ["Totale : Claude fait tout seul et me tient informé", "Validation : je valide chaque envoi, commande et annulation"], defaut: "Totale : Claude fait tout seul et me tient informé", requis: true },
-      { id: "emails_auto", label: "Réponses aux emails", type: "choix", options: ["Claude répond seul aux emails simples", "Claude prépare, j'envoie"], defaut: "Claude prépare, j'envoie" },
+      { id: "autonomie", label: "Niveau d'autonomie", type: "choix", options: ["Totale : Miya fait tout seule et me tient informé", "Validation : je valide chaque envoi, commande et annulation"], defaut: "Totale : Miya fait tout seule et me tient informé", requis: true },
+      { id: "emails_auto", label: "Réponses aux emails", type: "choix", options: ["Miya répond seule aux emails simples", "Miya prépare, j'envoie"], defaut: "Miya prépare, j'envoie" },
       { id: "remarques", label: "Autre chose que l'assistant doit savoir ?", type: "textarea", aide: "Habitudes du magasin, cas particuliers, consignes…" },
     ],
   },

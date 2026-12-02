@@ -24,10 +24,10 @@ export function Depot() {
           <span className="muted">Ordonnance, bon de livraison, étiquette de monture, courrier de mutuelle…</span>
         </label>
         <textarea name="texte" rows={2} placeholder="…ou écrivez simplement ce que vous voulez faire : « fais la facture de Mme Martin, progressifs 640 € tiers payant MGEN »" />
-        <button disabled={pending} className="big-btn">{pending ? "Claude s'en occupe…" : "Envoyer à mon assistant"}</button>
+        <button disabled={pending} className="big-btn">{pending ? "Miya s'en occupe…" : "Envoyer à mon assistant"}</button>
       </form>
       {etat && !(etat.ok && etat.missionId) && <Resultat res={etat} />}
-      {etat?.ok && etat.missionId && <p className="info">Claude est parti sur la plateforme, ouverture de la vue en direct…</p>}
+      {etat?.ok && etat.missionId && <p className="info">Miya est partie sur la plateforme, ouverture de la vue en direct…</p>}
     </>
   );
 }

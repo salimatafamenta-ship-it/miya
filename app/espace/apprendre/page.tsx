@@ -35,7 +35,7 @@ export default async function ApprendrePage() {
     <div className="stack-lg">
       <div>
         <h1>🎓 Apprendre au robot</h1>
-        <p className="muted">Montrez une tâche une fois : Claude la refait seul ensuite, en suivant la procédure tirée de votre démonstration.</p>
+        <p className="muted">Montrez une tâche une fois : Miya la refait seule ensuite, en suivant la procédure tirée de votre démonstration.</p>
       </div>
 
       {!acces?.length ? (
@@ -90,7 +90,7 @@ export default async function ApprendrePage() {
             <div className="row">
               <form action={lancerSavoirFaire.bind(null, s.id)}><button>▶️ Lancer maintenant</button></form>
               <form action={mettreAuPropre.bind(null, s.id)}>
-                <button className="secondary" title="Un seul petit appel à Claude">✨ Mettre au propre avec Claude</button>
+                <button className="secondary" title="Miya reformule la procédure">✨ Mettre au propre avec Miya</button>
               </form>
             </div>
 

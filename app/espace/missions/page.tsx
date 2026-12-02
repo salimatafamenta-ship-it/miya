@@ -25,7 +25,7 @@ export default async function MissionsPage() {
     <div className="stack-lg">
       <h1>🤖 Missions de l'assistant sur le web</h1>
       <p className="muted">Demandes et annulations de prise en charge, commandes de verres et archivage dans votre logiciel,
-        faits par Claude dans un navigateur. Chaque mission garde son journal et une capture d'écran finale.</p>
+        faits par Miya dans un navigateur. Chaque mission garde son journal et une capture d'écran finale.</p>
       {(missions ?? []).map((m) => {
         const r = (m.resultat ?? {}) as { resume?: string; numero?: string; raison?: string; erreur?: string };
         return (

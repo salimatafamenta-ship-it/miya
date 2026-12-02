@@ -8,6 +8,7 @@ import { z } from "zod";
 import { getAgent, ROUTEUR_SCHEMA, ROUTEUR_SYSTEM, SYSTEM_COMMUN } from "./definitions";
 import type { Contexte } from "./types";
 import { missionDemo, missionsApresAgent } from "@/lib/missions";
+import { SERVICE_INDISPONIBLE, alerterCreateur } from "@/lib/alerte-createur";
 
 // Créé au premier appel (lit ANTHROPIC_API_KEY) : l'interface fonctionne même sans clé configurée
 let client: Anthropic | null = null;
@@ -185,7 +186,7 @@ export async function executerAgent(
   const { data: demo } = await db.from("magasins").select("mode_demo").eq("owner_id", ownerId).maybeSingle();
   if (demo?.mode_demo) {
     if (!agent.directe) {
-      return { ok: false, agentId, error: "Mode démo actif : cet assistant a besoin de Claude. Désactivez le mode démo dans Réglages pour l'utiliser." };
+      return { ok: false, agentId, error: "Mode démo actif : cet assistant a besoin de l'intelligence artificielle. Désactivez le mode démo dans Réglages pour l'utiliser." };
     }
     const missionId = await missionDemo(db, ownerId, agentId, agent.titre, input);
     if (!missionId) return { ok: false, agentId, error: "Ajoutez d'abord le site concerné dans Réglages → Accès." };
@@ -266,12 +267,17 @@ export async function executerAgent(
       titre: `⚠️ ${agent.titre} : je n'ai pas pu terminer`,
       detail: `${e instanceof Error ? e.message : "Erreur inconnue"}\nDemande : ${JSON.stringify(input).slice(0, 500)}`,
     });
+    // Panne de l'IA (crédits, clé) : message neutre pour l'opticien, vraie raison pour le créateur
+    if ((e instanceof Anthropic.APIError && /credit balance/i.test(e.message)) || e instanceof Anthropic.AuthenticationError) {
+      await alerterCreateur("⚠️ IA indisponible : crédits épuisés ou clé invalide",
+        `${e instanceof Error ? e.message : String(e)}\nRechargez les crédits sur console.anthropic.com (Billing) ou vérifiez ANTHROPIC_API_KEY sur Vercel.`);
+    }
     const message =
       e instanceof Anthropic.APIError && /credit balance/i.test(e.message)
-        ? "Crédits Claude épuisés : rechargez votre compte sur console.anthropic.com → Billing, puis relancez."
+        ? SERVICE_INDISPONIBLE
       : e instanceof Anthropic.RateLimitError ? "Trop de demandes en même temps, réessayez dans une minute."
-      : e instanceof Anthropic.AuthenticationError ? "Clé API Claude invalide (voir configuration)."
-      : e instanceof Anthropic.APIError ? `Service Claude indisponible (${e.status}).`
+      : e instanceof Anthropic.AuthenticationError ? SERVICE_INDISPONIBLE
+      : e instanceof Anthropic.APIError ? `Service Miya momentanément indisponible (${e.status}), réessayez dans quelques minutes.`
       : e instanceof Error ? e.message
       : "Erreur inconnue.";
     return { ok: false, agentId, error: message };
@@ -304,7 +310,7 @@ export async function traiterDepot(
 ): Promise<Resultat> {
   const { data: demo } = await db.from("magasins").select("mode_demo").eq("owner_id", ownerId).maybeSingle();
   if (demo?.mode_demo) {
-    return { ok: false, agentId: "", error: "Mode démo actif : la zone de dépôt a besoin de Claude. Utilisez les tuiles Facture, Prise en charge, RA ou Commande, ou désactivez le mode démo dans Réglages." };
+    return { ok: false, agentId: "", error: "Mode démo actif : la zone de dépôt a besoin de l'intelligence artificielle. Utilisez les tuiles Facture, Prise en charge, RA ou Commande, ou désactivez le mode démo dans Réglages." };
   }
   try {
     const route = await appelerClaude({

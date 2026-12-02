@@ -40,11 +40,11 @@ export function FormAgent({ agentId, factures }: { agentId: string; factures: { 
           </label>
         ))}
         <button disabled={pending} className="big-btn">
-          {pending ? (agent.directe ? "Claude prépare et part sur la plateforme…" : "Claude travaille…") : "Lancer"}
+          {pending ? (agent.directe ? "Miya prépare et part sur la plateforme…" : "Miya travaille…") : "Lancer"}
         </button>
       </form>
       {etat && !(etat.ok && etat.missionId) && <Resultat res={etat} />}
-      {etat?.ok && etat.missionId && <p className="info">Claude est parti sur la plateforme, ouverture de la vue en direct…</p>}
+      {etat?.ok && etat.missionId && <p className="info">Miya est partie sur la plateforme, ouverture de la vue en direct…</p>}
     </>
   );
 }

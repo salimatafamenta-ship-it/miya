@@ -6,6 +6,7 @@ import { CHAMPS_IDS, ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
 import { missionDepuisSavoir } from "@/lib/savoirs";
 import { AGENTS, getAgent } from "./definitions";
 import { appelerClaude, executerAgent, type Fichier } from "./run";
+import { alerterCreateur } from "@/lib/alerte-createur";
 
 const SYSTEM = `Tâche : l'opticien vient d'écrire un commentaire dans le fil d'un dossier client.
 Tu es Miya, son assistante : lis le commentaire avec tout le contexte du dossier et AGIS.
@@ -96,9 +97,13 @@ export async function reagirAuCommentaire(
       texte: `${contexte}\n\nNOUVEAU COMMENTAIRE DE L'OPTICIEN :\n${commentaire}`,
     });
   } catch (e) {
-    const msg = e instanceof Anthropic.APIError && /credit balance/i.test(e.message)
-      ? "Crédits Claude épuisés : je ne peux pas lire votre commentaire. Rechargez le compte puis commentez à nouveau."
-      : `Je n'ai pas pu lire votre commentaire (${e instanceof Error ? e.message : "erreur inconnue"}). Réessayez dans un instant.`;
+    const panne = (e instanceof Anthropic.APIError && /credit balance/i.test(e.message)) || e instanceof Anthropic.AuthenticationError;
+    if (panne) await alerterCreateur("⚠️ IA indisponible : crédits épuisés ou clé invalide", `${e instanceof Error ? e.message : String(e)}\nRechargez les crédits sur console.anthropic.com (Billing).`);
+    const msg = panne
+      ? "Je suis momentanément indisponible : l'équipe Miya a été prévenue. Réécrivez votre message dans quelques minutes."
+      : "Je n'ai pas pu lire votre message. Réessayez dans un instant.";
+    // Le détail technique va au créateur, jamais à l'opticien
+    if (!panne) await alerterCreateur("⚠️ Miya n'a pas pu lire un message de dossier", `${e instanceof Error ? e.message : String(e)}`.slice(0, 1500));
     await dire(`⚠️ ${msg}`);
     return { erreur: msg };
   }

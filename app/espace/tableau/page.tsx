@@ -28,7 +28,7 @@ export default async function TableauDeBord() {
       {(enCours ?? []).map((m) => (
         <Link key={m.id} href={`/espace/missions/${m.id}`} className="bandeau-direct">
           <span className={m.statut === "en_attente" ? "" : "point-direct"}>{m.statut === "en_attente" ? "⏳" : ""}</span>
-          <strong>{m.statut === "prise_en_main" ? "🙋 Claude a besoin de vous :" : m.statut === "en_cours" ? "Claude travaille en ce moment :" : "Bientôt :"}</strong> {m.titre}
+          <strong>{m.statut === "prise_en_main" ? "🙋 Miya a besoin de vous :" : m.statut === "en_cours" ? "Miya travaille en ce moment :" : "Bientôt :"}</strong> {m.titre}
           <span className="muted">— regarder en direct →</span>
         </Link>
       ))}

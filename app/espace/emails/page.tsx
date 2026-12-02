@@ -43,7 +43,7 @@ export default async function EmailsPage({ searchParams }: { searchParams: Promi
               <form action={repondreEmail} className="stack">
                 <input type="hidden" name="email_id" value={e.id} />
                 <label>Objet<input name="subject" defaultValue={e.reponse_objet} /></label>
-                <label>Réponse préparée par Claude (modifiable)<textarea name="text" rows={8} defaultValue={e.reponse} required /></label>
+                <label>Réponse préparée par Miya (modifiable)<textarea name="text" rows={8} defaultValue={e.reponse} required /></label>
                 <button>Envoyer la réponse</button>
               </form>
               <form action={classerEmail.bind(null, e.id)}><button className="secondary">Classer sans répondre</button></form>

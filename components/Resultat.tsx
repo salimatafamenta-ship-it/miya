@@ -59,7 +59,7 @@ export function Resultat({ res }: { res: R }) {
       <h2>{agent?.icone} {agent?.titre}</h2>
       {sup && (
         <p className={sup.valide ? "info" : "warn"}>
-          {sup.valide ? "✅ Vérifié par le superviseur Claude" : "⚠️ Le superviseur a relevé des points à vérifier (voir ci-dessous)"}
+          {sup.valide ? "✅ Vérifié par le double contrôle de Miya" : "⚠️ Le superviseur a relevé des points à vérifier (voir ci-dessous)"}
         </p>
       )}
       <Champs o={res.output} />
