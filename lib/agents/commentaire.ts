@@ -118,41 +118,41 @@ export async function reagirAuCommentaire(
   return res;
 
   async function agir(r: z.infer<typeof SCHEMA>): Promise<Reaction> {
-  const mission = (missions ?? []).find((m) => m.id === r.mission_id);
-  switch (r.action) {
-    case "relancer_mission": {
-      if (!mission || !ARRETEES.includes(mission.statut)) break;
-      await db.from("missions").update({ statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString() }).eq("id", mission.id);
-      if (r.consigne?.trim()) await db.from("commandes_mission").insert({ mission_id: mission.id, type: "consigne", donnees: { texte: r.consigne.trim() } });
-      return { missionId: mission.id };
-    }
-    case "consigne_mission": {
-      if (!mission || !ACTIVES.includes(mission.statut)) break;
-      await db.from("commandes_mission").insert({ mission_id: mission.id, type: "consigne", donnees: { texte: (r.consigne || commentaire).trim() } });
-      if (mission.statut === "besoin_humain") {
+    const mission = (missions ?? []).find((m) => m.id === r.mission_id);
+    switch (r.action) {
+      case "relancer_mission": {
+        if (!mission || !ARRETEES.includes(mission.statut)) break;
         await db.from("missions").update({ statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString() }).eq("id", mission.id);
+        if (r.consigne?.trim()) await db.from("commandes_mission").insert({ mission_id: mission.id, type: "consigne", donnees: { texte: r.consigne.trim() } });
+        return { missionId: mission.id };
       }
-      return { missionId: mission.id };
+      case "consigne_mission": {
+        if (!mission || !ACTIVES.includes(mission.statut)) break;
+        await db.from("commandes_mission").insert({ mission_id: mission.id, type: "consigne", donnees: { texte: (r.consigne || commentaire).trim() } });
+        if (mission.statut === "besoin_humain") {
+          await db.from("missions").update({ statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString() }).eq("id", mission.id);
+        }
+        return { missionId: mission.id };
+      }
+      case "agent": {
+        const agent = r.agent_id ? getAgent(r.agent_id) : undefined;
+        if (!agent) break;
+        const entrees = Object.fromEntries(r.agent_entrees.map((e) => [e.cle, e.valeur]));
+        const fichiers = r.utiliser_documents || agent.fichier === "requis" ? await documentsDuDossier(db, docs ?? []) : [];
+        const res = await executerAgent(db, ownerId, agent.id, { client: titreDossier, ...entrees }, fichiers, { dossierId, conserver: false });
+        if (!res.ok) { await dire(`⚠️ ${agent.titre} : ${res.error}`); return { erreur: res.error }; }
+        return { missionId: res.missionId ?? null };
+      }
+      case "tache_miya": {
+        const { data: sf } = await db.from("savoir_faire").select("id, titre, procedure, site")
+          .eq("id", r.tache_miya_id ?? "").eq("publie", true).maybeSingle();
+        if (!sf) break;
+        const { data: acces } = await db.from("acces").select("id").eq("nom", sf.site ?? "").limit(1).maybeSingle();
+        if (!acces) { await dire(`⚠️ Pour « ${sf.titre} », ajoutez d'abord votre accès « ${sf.site} » dans Accès.`); break; }
+        return { missionId: await missionDepuisSavoir(db, ownerId, { ...sf, acces_id: acces.id }, "manuel", dossierId) };
+      }
     }
-    case "agent": {
-      const agent = r.agent_id ? getAgent(r.agent_id) : undefined;
-      if (!agent) break;
-      const entrees = Object.fromEntries(r.agent_entrees.map((e) => [e.cle, e.valeur]));
-      const fichiers = r.utiliser_documents || agent.fichier === "requis" ? await documentsDuDossier(db, docs ?? []) : [];
-      const res = await executerAgent(db, ownerId, agent.id, { client: titreDossier, ...entrees }, fichiers, { dossierId, conserver: false });
-      if (!res.ok) { await dire(`⚠️ ${agent.titre} : ${res.error}`); return { erreur: res.error }; }
-      return { missionId: res.missionId ?? null };
-    }
-    case "tache_miya": {
-      const { data: sf } = await db.from("savoir_faire").select("id, titre, procedure, site")
-        .eq("id", r.tache_miya_id ?? "").eq("publie", true).maybeSingle();
-      if (!sf) break;
-      const { data: acces } = await db.from("acces").select("id").eq("nom", sf.site ?? "").limit(1).maybeSingle();
-      if (!acces) { await dire(`⚠️ Pour « ${sf.titre} », ajoutez d'abord votre accès « ${sf.site} » dans Accès.`); break; }
-      return { missionId: await missionDepuisSavoir(db, ownerId, { ...sf, acces_id: acces.id }, "manuel", dossierId) };
-    }
-  }
-  return {};
+    return {};
   }
 }
 
