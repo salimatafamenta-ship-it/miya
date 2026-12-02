@@ -46,9 +46,13 @@ export default async function RobotPage() {
       <section className="card stack">
         <h2>Installer le robot sur un PC du magasin</h2>
         <ol className="stack">
-          <li>Sur le PC du magasin (Windows, avec Google Chrome), ouvrez le menu Démarrer, tapez <strong>PowerShell</strong> et ouvrez-le.</li>
-          <li>Copiez-collez cette ligne puis appuyez sur Entrée :
-            <pre className="commande">{commande}</pre>
+          <li>Sur le PC du magasin (Windows, avec Google Chrome), téléchargez le robot :
+            <p><a href="/robot/Installer-Robot-Miya.cmd" download className="btn">⬇️ Télécharger le robot Miya</a></p>
+            <span className="muted">Ouvrez le fichier téléchargé. Si Windows affiche « Windows a protégé votre ordinateur »,
+              cliquez sur <strong>Informations complémentaires</strong> puis <strong>Exécuter quand même</strong>.</span>
+            <details><summary className="muted">Ou, à la place : installer en collant une ligne dans PowerShell</summary>
+              <pre className="commande">{commande}</pre>
+            </details>
           </li>
           <li>Quand l'installateur le demande, saisissez ce code :
             <CodeJumelage />
