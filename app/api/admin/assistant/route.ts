@@ -58,7 +58,11 @@ export async function POST(req: NextRequest) {
       } catch (e) {
         const v = e instanceof Anthropic.RateLimitError ? "Claude est très sollicité : réessayez dans un instant."
           : e instanceof Anthropic.AuthenticationError ? "Clé Claude manquante ou invalide (ANTHROPIC_API_KEY)."
-          : e instanceof Anthropic.APIError ? `Erreur Claude (${e.status}).` : "Erreur inattendue.";
+          : e instanceof Anthropic.PermissionDeniedError ? "Accès refusé par Claude : vérifiez la clé et l'espace de travail Anthropic."
+          : e instanceof Anthropic.APIError
+            // Le message de l'API dit la vraie raison (ex. crédits épuisés) : on l'affiche tel quel
+            ? `Erreur Claude (${e.status}) : ${(e.error as { error?: { message?: string } } | undefined)?.error?.message ?? e.message}`
+          : "Erreur inattendue.";
         console.error("assistant admin", e);
         bulle.erreur = v;
         envoyer({ t: "erreur", v });
