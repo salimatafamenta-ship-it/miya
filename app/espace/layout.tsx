@@ -17,13 +17,12 @@ export default async function EspaceLayout({ children }: { children: React.React
         <Link href="/espace/vente">+ Nouvelle vente</Link>
         <Link href="/espace/tableau">Tableau de bord</Link>
         <Link href="/espace/missions">Missions web</Link>
-        {user.app_metadata?.role === "admin" && <Link href="/espace/apprendre">🎓 Apprendre au robot</Link>}
         <Link href="/espace/emails">Emails</Link>
         <Link href="/espace/factures">Factures & paiements</Link>
         <Link href="/espace/stock">Stock</Link>
         <Link href="/espace/historique">Historique</Link>
         <Link href="/espace/reglages">Réglages</Link>
-        {user.app_metadata?.role === "admin" && <Link href="/espace/admin">🛠️ Admin</Link>}
+        {user.app_metadata?.role === "admin" && <Link href="/espace/admin/taches">🛠️ Admin</Link>}
         <form action={seDeconnecter}>
           <button className="link">Se déconnecter</button>
         </form>

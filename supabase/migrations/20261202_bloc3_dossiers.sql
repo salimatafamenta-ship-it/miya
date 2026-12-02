@@ -35,3 +35,12 @@ create policy "savoir_faire_ecriture_admin" on public.savoir_faire for all to au
 alter table public.dossiers add column if not exists parent_id uuid references public.dossiers(id) on delete cascade;
 alter table public.dossiers add column if not exists type text not null default 'Lunettes';
 create index if not exists dossiers_parent_idx on public.dossiers(parent_id);
+
+-- Espace admin : les tâches de Miya, écrites étape par étape par le créateur, testées puis publiées.
+-- Publiée, une tâche devient une option pour tous les opticiens qui ont ce site.
+alter table public.savoir_faire add column if not exists description text not null default '';
+alter table public.savoir_faire add column if not exists etapes jsonb not null default '[]'::jsonb;
+alter table public.savoir_faire add column if not exists declencheur text not null default 'manuel'
+  check (declencheur in ('manuel', 'pec', 'devis', 'facturer', 'ra'));
+alter table public.savoir_faire add column if not exists publie boolean not null default false;
+create index if not exists savoir_faire_publie_idx on public.savoir_faire(site) where publie;

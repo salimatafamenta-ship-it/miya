@@ -489,11 +489,20 @@ async function executerMission(m: Mission) {
       }
       // Mode démo : les gestes bruts servent de procédure (pas de reformulation par Claude, aucun crédit)
       const procedure = demo ? derniersGestes.map((g, i) => `${i + 1}. ${g}`).join("\n") : await rediger(tache, derniersGestes);
-      // Démonstration (lancée par le créateur de Miya) : partagée à tous les magasins qui ont ce site
-      await db.from("savoir_faire").insert({
-        owner_id: m.owner_id, acces_id: acces.id, titre: tache, procedure, origine: "demonstration", mission_id: m.id,
-        site: acces.nom, partage: true, statut: "valide",
-      });
+      // Démonstration (lancée par le créateur de Miya) : partagée à tous les magasins qui ont ce site.
+      // Lancée depuis une tâche de l'espace Admin : les gestes deviennent les étapes de cette tâche.
+      const tacheId = (m.donnees as { savoir_faire_id?: string }).savoir_faire_id;
+      const etapes = procedure.split("\n").map((l) => l.replace(/^\s*\d+[.)]\s*/, "").trim()).filter(Boolean).map((texte) => ({ texte }));
+      if (tacheId) {
+        await db.from("savoir_faire").update({
+          procedure, etapes, origine: "demonstration", mission_id: m.id, updated_at: new Date().toISOString(),
+        }).eq("id", tacheId).eq("owner_id", m.owner_id);
+      } else {
+        await db.from("savoir_faire").insert({
+          owner_id: m.owner_id, acces_id: acces.id, titre: tache, procedure, etapes, origine: "demonstration", mission_id: m.id,
+          site: acces.nom, partage: true, statut: "valide",
+        });
+      }
       journal.push({ t: new Date().toISOString(), texte: `📚 Savoir-faire enregistré : « ${tache} »\n${procedure}` });
       await db.from("missions").update({
         statut: "terminee", resultat: { resume: `Savoir-faire « ${tache} » appris :\n${procedure}` }, journal, capture,

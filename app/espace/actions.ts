@@ -12,6 +12,7 @@ import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
 import { TOUTES_QUESTIONS } from "@/lib/questionnaire";
 import { missionDepuisSavoir } from "@/lib/savoirs";
 import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
+import { DECLENCHEURS, procedureDepuisEtapes, type Etape } from "@/lib/taches-miya";
 
 export type EtatAgent = Resultat | null;
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -632,6 +633,96 @@ export async function supprimerSavoirFaire(id: string) {
   const { supabase } = await requireCreateur();
   await supabase.from("savoir_faire").delete().eq("id", id);
   revalidatePath("/espace/apprendre");
+}
+
+// ---------------------------------------------------------------- 🛠️ Admin : tâches de Miya
+/** Nouvelle tâche (brouillon non publié), puis ouverture de l'éditeur étape par étape. */
+export async function creerTacheMiya(form: FormData) {
+  const { supabase } = await requireCreateur();
+  const titre = txt(form, "titre");
+  const accesId = txt(form, "acces_id") || null;
+  if (!titre) return;
+  const { data: a } = accesId ? await supabase.from("acces").select("nom").eq("id", accesId).maybeSingle() : { data: null };
+  const declencheur = DECLENCHEURS.some((d) => d.id === txt(form, "declencheur")) ? txt(form, "declencheur") : "manuel";
+  const { data } = await supabase.from("savoir_faire").insert({
+    titre, acces_id: accesId, site: a?.nom ?? null, declencheur, origine: "ecrit", procedure: "", etapes: [],
+    partage: true, statut: "valide", publie: false,
+  }).select("id").single();
+  if (data) redirect(`/espace/admin/taches/${data.id}`);
+}
+
+export type TacheMiyaSaisie = {
+  titre: string; description: string; acces_id: string | null; declencheur: string; etapes: Etape[];
+};
+
+/** Enregistre la tâche telle qu'écrite dans l'éditeur (la procédure du robot suit les étapes). */
+export async function enregistrerTacheMiya(id: string, t: TacheMiyaSaisie): Promise<{ ok: boolean; message: string }> {
+  const { supabase } = await requireCreateur();
+  const etapes = t.etapes.map((e) => ({ texte: String(e.texte ?? "").slice(0, 2000), attention: String(e.attention ?? "").slice(0, 1000) }))
+    .filter((e) => e.texte.trim());
+  if (!t.titre.trim()) return { ok: false, message: "Donnez un titre à la tâche." };
+  const { data: a } = t.acces_id ? await supabase.from("acces").select("nom").eq("id", t.acces_id).maybeSingle() : { data: null };
+  const { error } = await supabase.from("savoir_faire").update({
+    titre: t.titre.trim(), description: t.description.trim(), acces_id: t.acces_id || null, site: a?.nom ?? null,
+    declencheur: DECLENCHEURS.some((d) => d.id === t.declencheur) ? t.declencheur : "manuel",
+    etapes, procedure: procedureDepuisEtapes(etapes), updated_at: new Date().toISOString(),
+  }).eq("id", id);
+  revalidatePath("/espace/admin/taches", "layout");
+  return error ? { ok: false, message: "Enregistrement impossible : " + error.message } : { ok: true, message: `Enregistré (${etapes.length} étape(s)).` };
+}
+
+/** 🎓 Le robot ouvre le site et vous regarde faire : vos gestes remplacent les étapes de cette tâche. */
+export async function montrerTacheMiya(id: string) {
+  const { supabase } = await requireCreateur();
+  const { data: sf } = await supabase.from("savoir_faire").select("titre, acces_id").eq("id", id).maybeSingle();
+  if (!sf?.acces_id) redirect(`/espace/admin/taches/${id}?erreur=site`);
+  const { data: m } = await supabase.from("missions").insert({
+    acces_id: sf.acces_id, type: "apprentissage", titre: `🎓 Apprendre : ${sf.titre}`,
+    donnees: { titre_tache: sf.titre, savoir_faire_id: id },
+    instructions: `Démonstration par le créateur de Miya : « ${sf.titre} ».`, statut: "en_attente",
+  }).select("id").single();
+  if (m) redirect(`/espace/missions/${m.id}`);
+}
+
+/** ▶️ Tester la tâche telle qu'écrite : le robot l'exécute dans le navigateur, vous regardez en direct. */
+export async function testerTacheMiya(id: string) {
+  const { supabase, user } = await requireCreateur();
+  const { data: sf } = await supabase.from("savoir_faire").select("id, titre, procedure, acces_id").eq("id", id).maybeSingle();
+  if (!sf?.acces_id) redirect(`/espace/admin/taches/${id}?erreur=site`);
+  if (!sf.procedure.trim()) redirect(`/espace/admin/taches/${id}?erreur=etapes`);
+  const missionId = await missionDepuisSavoir(supabase, user.id, sf, "manuel");
+  if (missionId) redirect(`/espace/missions/${missionId}`);
+}
+
+/** Publier = la tâche devient une option pour tous les opticiens qui ont ce site. */
+export async function publierTacheMiya(id: string, publie: boolean) {
+  const { supabase } = await requireCreateur();
+  await supabase.from("savoir_faire").update({ publie, updated_at: new Date().toISOString() }).eq("id", id);
+  revalidatePath("/espace/admin/taches", "layout");
+}
+
+export async function supprimerTacheMiya(id: string) {
+  const { supabase } = await requireCreateur();
+  await supabase.from("savoir_faire").delete().eq("id", id);
+  redirect("/espace/admin/taches");
+}
+
+/** Opticien : lance une tâche publiée sur un dossier, avec son propre accès au site. */
+export async function lancerTacheMiya(form: FormData) {
+  const { supabase, user } = await requireUser();
+  const dossierId = txt(form, "dossier_id") || null;
+  const { data: sf } = await supabase.from("savoir_faire").select("id, titre, procedure, site, publie")
+    .eq("id", txt(form, "tache_id")).eq("publie", true).maybeSingle();
+  if (!sf) return;
+  const { data: acces } = await supabase.from("acces").select("id").eq("nom", sf.site ?? "").limit(1).maybeSingle();
+  if (!acces) {
+    if (dossierId) await noter(supabase, dossierId, `⚠️ Tâche « ${sf.titre} » : ajoutez d'abord votre accès « ${sf.site} » dans Accès.`);
+    if (dossierId) revalidatePath(`/espace/dossiers/${dossierId}`);
+    return;
+  }
+  const missionId = await missionDepuisSavoir(supabase, user.id, { ...sf, acces_id: acces.id }, "manuel", dossierId);
+  if (dossierId) await noter(supabase, dossierId, `▶️ Tâche Miya lancée : ${sf.titre}.`);
+  if (missionId) redirect(`/espace/missions/${missionId}`);
 }
 
 // ---------------------------------------------------------------- Missions du robot navigateur

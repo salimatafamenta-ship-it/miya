@@ -154,3 +154,10 @@ tr.muted td { opacity: .55; }
 .formulaire-vente legend { font-weight: 600; padding: 0 .4rem; }
 .grille-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: .75rem 1rem; }
 .grille-2 label, .formulaire-vente > label:not(.row), .formulaire-vente fieldset > label:not(.row):not(.dropzone) { display: flex; flex-direction: column; gap: .25rem; }
+.onglets-admin { display: flex; flex-wrap: wrap; gap: .5rem; border-bottom: 1px solid var(--border); padding-bottom: .5rem; }
+.onglets-admin a { padding: .35rem .8rem; border-radius: 8px; color: var(--text); }
+.onglets-admin a:hover { background: var(--card); }
+.etapes { margin: 0; padding-left: 1.4rem; display: flex; flex-direction: column; gap: .75rem; }
+.etape { display: flex; flex-direction: column; gap: .3rem; }
+.etape textarea, .etape input { width: 100%; box-sizing: border-box; }
+.procedure { white-space: pre-wrap; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: .75rem; font-size: .9rem; }

@@ -93,6 +93,9 @@ pris par défaut (modifiable) et ce qui reste à faire.
 - Ce qu'apprend le créateur est **partagé à tous les magasins** qui ont le même site (ex. My Easy).
 - Ce que fait un opticien en mode démo ou en prise en main devient une **proposition**, appliquée seulement
   après validation par le créateur (page Admin).
+- **Espace Admin › Tâches de Miya** : le créateur écrit chaque tâche étape par étape (avec points
+  d'attention), la teste dans le navigateur (▶️) ou la montre au robot (🎓), puis la **publie**.
+  Publiée, elle apparaît chez l'opticien dans « Demander à Miya » (fiche dossier), avec son propre accès au site.
 
 ## Bloc 4 — Logiciels métier
 

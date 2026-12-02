@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { Tache, type TacheRow } from "@/components/Tache";
 import { CHAMPS, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER } from "@/lib/dossiers";
-import { ajouterCommentaire, ajouterTacheDossier, changerEtape, creerSousDossier, dupliquerDossier, majChamps, majPec } from "../../actions";
+import { ajouterCommentaire, ajouterTacheDossier, changerEtape, creerSousDossier, dupliquerDossier, lancerTacheMiya, majChamps, majPec } from "../../actions";
 
 const PEC_STATUT: Record<string, string> = {
   a_envoyer: "📝 À envoyer", envoyee: "📤 Envoyée", accordee: "✅ Accordée", refusee: "🔴 Refusée",
@@ -34,8 +34,10 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
       .eq("dossier_id", id).order("created_at", { ascending: false }),
     supabase.from("missions").select("id, titre, statut, created_at").eq("dossier_id", id),
   ]);
-  const [{ data: sousDossiers }, { data: parent }] = await Promise.all([
+  const [{ data: sousDossiers }, { data: tachesMiya }, { data: parent }] = await Promise.all([
     supabase.from("dossiers").select("id, type, etape").eq("parent_id", id).order("created_at"),
+    // Tâches publiées par le créateur de Miya : les options de l'opticien
+    supabase.from("savoir_faire").select("id, titre, site, description").eq("publie", true).order("titre"),
     d.parent_id
       ? supabase.from("dossiers").select("id, titre, type").eq("id", d.parent_id).maybeSingle()
       : Promise.resolve({ data: null as { id: string; titre: string; type: string } | null }),
@@ -152,6 +154,21 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
               ))}
               <button>Enregistrer</button>
             </form>
+          </section>
+
+          <section className="card">
+            <h2>Demander à Miya</h2>
+            {tachesMiya?.length ? (
+              <form action={lancerTacheMiya} className="stack">
+                <input type="hidden" name="dossier_id" value={d.id} />
+                <select name="tache_id" aria-label="Tâche à lancer" required defaultValue="">
+                  <option value="" disabled>Choisir une tâche…</option>
+                  {tachesMiya.map((tm) => <option key={tm.id} value={tm.id}>{tm.titre}{tm.site ? ` — ${tm.site}` : ""}</option>)}
+                </select>
+                <button>▶️ Lancer</button>
+                <p className="muted">Miya fait la tâche dans le navigateur ; vous la regardez en direct.</p>
+              </form>
+            ) : <p className="muted">Aucune tâche disponible pour l'instant.</p>}
           </section>
 
           <section className="card">

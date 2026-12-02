@@ -1,0 +1,80 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { DECLENCHEURS, procedureDepuisEtapes, type Etape } from "@/lib/taches-miya";
+import { enregistrerTacheMiya, type TacheMiyaSaisie } from "../../../actions";
+
+/** Écrire une tâche détail par détail : une étape = une action à l'écran, avec ses points d'attention. */
+export function EditeurTache({ id, acces, initial }: {
+  id: string; acces: { id: string; nom: string }[]; initial: TacheMiyaSaisie;
+}) {
+  const [t, setT] = useState<TacheMiyaSaisie>(initial.etapes.length ? initial : { ...initial, etapes: [{ texte: "" }] });
+  const [message, setMessage] = useState("");
+  const [enCours, demarrer] = useTransition();
+
+  const maj = (p: Partial<TacheMiyaSaisie>) => { setT((x) => ({ ...x, ...p })); setMessage(""); };
+  const majEtape = (i: number, p: Partial<Etape>) => maj({ etapes: t.etapes.map((e, k) => (k === i ? { ...e, ...p } : e)) });
+  const deplacer = (i: number, d: -1 | 1) => {
+    const j = i + d;
+    if (j < 0 || j >= t.etapes.length) return;
+    const l = [...t.etapes];
+    [l[i], l[j]] = [l[j], l[i]];
+    maj({ etapes: l });
+  };
+  const enregistrer = () => demarrer(async () => setMessage((await enregistrerTacheMiya(id, t)).message));
+
+  return (
+    <div className="grid-2 editeur-tache">
+      <section className="card stack">
+        <h2>La tâche</h2>
+        <label>Titre<input value={t.titre} onChange={(e) => maj({ titre: e.target.value })} /></label>
+        <label>Site où Miya la fait
+          <select value={t.acces_id ?? ""} onChange={(e) => maj({ acces_id: e.target.value || null })}>
+            <option value="">Choisir…</option>
+            {acces.map((a) => <option key={a.id} value={a.id}>{a.nom}</option>)}
+          </select>
+        </label>
+        <label>Quand Miya la fait
+          <select value={t.declencheur} onChange={(e) => maj({ declencheur: e.target.value })}>
+            {DECLENCHEURS.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+          </select>
+        </label>
+        <label>Explication pour l'opticien
+          <textarea rows={3} value={t.description} onChange={(e) => maj({ description: e.target.value })}
+            placeholder="Ce que fait la tâche et ce qu'il faut avoir avant (ex. carte mutuelle scannée, devis signé)." />
+        </label>
+
+        <h2>Étapes ({t.etapes.filter((e) => e.texte.trim()).length})</h2>
+        <ol className="etapes">
+          {t.etapes.map((e, i) => (
+            <li key={i} className="etape">
+              <textarea rows={2} value={e.texte} onChange={(ev) => majEtape(i, { texte: ev.target.value })}
+                placeholder="Une action précise : « Cliquer sur Tiers payant > Nouvelle demande », « Saisir le n° d'adhérent de la carte mutuelle »…"
+                aria-label={`Étape ${i + 1}`} />
+              <input value={e.attention ?? ""} onChange={(ev) => majEtape(i, { attention: ev.target.value })}
+                placeholder="Point d'attention (facultatif) : « si le bouton est grisé, vérifier la date de l'ordonnance »"
+                aria-label={`Point d'attention de l'étape ${i + 1}`} />
+              <span className="row">
+                <button type="button" className="link" onClick={() => deplacer(i, -1)} aria-label="Monter">↑</button>
+                <button type="button" className="link" onClick={() => deplacer(i, 1)} aria-label="Descendre">↓</button>
+                <button type="button" className="link" onClick={() => maj({ etapes: [...t.etapes.slice(0, i + 1), { texte: "" }, ...t.etapes.slice(i + 1)] })}>+ insérer après</button>
+                <button type="button" className="link" onClick={() => maj({ etapes: t.etapes.filter((_, k) => k !== i) })}>Supprimer</button>
+              </span>
+            </li>
+          ))}
+        </ol>
+        <button type="button" className="secondary" onClick={() => maj({ etapes: [...t.etapes, { texte: "" }] })}>+ Ajouter une étape</button>
+        <div className="row">
+          <button type="button" onClick={enregistrer} disabled={enCours}>{enCours ? "Enregistrement…" : "Enregistrer"}</button>
+          {message && <span className="muted" role="status">{message}</span>}
+        </div>
+      </section>
+
+      <section className="card stack">
+        <h2>Ce que lira le robot</h2>
+        <pre className="pre procedure">{procedureDepuisEtapes(t.etapes) || "Écrivez les étapes à gauche."}</pre>
+        <p className="muted">Pensez à enregistrer avant de tester.</p>
+      </section>
+    </div>
+  );
+}
