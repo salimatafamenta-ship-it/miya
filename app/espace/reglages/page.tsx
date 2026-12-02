@@ -2,6 +2,10 @@ import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { FormBoiteMail } from "@/components/FormBoiteMail";
 import { basculerModeDemo, basculerPlanif } from "../actions";
+import {
+  BADGE_ABONNEMENT, BADGE_FACTURE, LIBELLE_ABONNEMENT, LIBELLE_FACTURE, dateFr, euros, prixEffectif, ttc,
+  type StatutAbonnement, type StatutFacture,
+} from "@/lib/abonnements";
 
 const PLANIFS: Record<string, string> = {
   tri_emails: "📥 Relever et trier les emails, préparer les réponses (toutes les heures)",
@@ -9,18 +13,52 @@ const PLANIFS: Record<string, string> = {
   synthese_hebdo: "📊 Synthèse des paiements en attente (chaque semaine)",
 };
 
-export default async function ReglagesPage() {
+export default async function ReglagesPage({ searchParams }: { searchParams: Promise<{ abonnement?: string }> }) {
+  const { abonnement: alerteAbonnement } = await searchParams;
   const { supabase } = await requireUser();
-  const [{ data: boite }, { data: planifs }, { data: mag }] = await Promise.all([
+  const [{ data: boite }, { data: planifs }, { data: mag }, { data: abo }, { data: facturesAbo }, { data: plateforme }] = await Promise.all([
     supabase.from("boites_mail").select("email").maybeSingle(),
     supabase.from("taches_planifiees").select("id, type, actif, derniere_execution").order("type"),
     supabase.from("magasins").select("mode_demo").maybeSingle(),
+    supabase.from("abonnements").select("statut, essai_fin, prix_mensuel_ht, debut").maybeSingle(),
+    supabase.from("factures_abonnement").select("id, numero, periode_debut, montant_ht, taux_tva, statut, echeance").neq("statut", "annulee").order("periode_debut", { ascending: false }).limit(12),
+    supabase.from("plateforme_parametres").select("prix_mensuel_ht").eq("id", 1).maybeSingle(),
   ]);
   const demo = mag?.mode_demo === true;
+  const statutAbo = (abo?.statut ?? "essai") as StatutAbonnement;
 
   return (
     <div className="stack-lg narrow">
       <h1>Réglages</h1>
+      {alerteAbonnement === "requis" && (
+        <p className="error" role="alert">Le mode réel (Miya fait les tâches seule) est disponible une fois l'abonnement activé. Contactez Sola Santé.</p>
+      )}
+
+      {abo && (
+        <section className="card stack">
+          <h2>💳 Mon abonnement <span className={`badge ${BADGE_ABONNEMENT[statutAbo]}`}>{LIBELLE_ABONNEMENT[statutAbo]}</span></h2>
+          <p className="muted">
+            {statutAbo === "essai"
+              ? `Essai gratuit jusqu'au ${dateFr(abo.essai_fin)}, puis ${euros(prixEffectif(abo, Number(plateforme?.prix_mensuel_ht ?? 990)))} HT par mois, sans engagement.`
+              : statutAbo === "actif"
+                ? `${euros(prixEffectif(abo, Number(plateforme?.prix_mensuel_ht ?? 990)))} HT par mois, depuis le ${dateFr(abo.debut)}. Sans engagement.`
+                : "Abonnement arrêté. Contactez Sola Santé pour le réactiver."}
+          </p>
+          {!!facturesAbo?.length && (
+            <table>
+              <thead><tr><th>Facture</th><th>Mois</th><th>TTC</th><th>État</th></tr></thead>
+              <tbody>{facturesAbo.map((f) => (
+                <tr key={f.id}>
+                  <td>{f.numero}</td>
+                  <td>{new Date(`${f.periode_debut}T12:00:00`).toLocaleDateString("fr-FR", { month: "long", year: "numeric" })}</td>
+                  <td>{euros(ttc(Number(f.montant_ht), Number(f.taux_tva)))}</td>
+                  <td><span className={`badge ${BADGE_FACTURE[f.statut as StatutFacture]}`}>{LIBELLE_FACTURE[f.statut as StatutFacture]}</span></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          )}
+        </section>
+      )}
 
       <section className="card stack">
         <h2>🧪 Mode démo (aucun crédit Claude)</h2>

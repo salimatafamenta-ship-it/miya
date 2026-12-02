@@ -124,3 +124,17 @@ pris par défaut (modifiable) et ce qui reste à faire.
 - Acteurs : les 43 fiches sont vides (portail, support, délais).
 - Magasins : seule CONCEPT OPTIC est complète.
 - Asana onboarding : checklist existante ; liens et process CETIP à compléter.
+
+## Espace Admin — pilotage de la plateforme
+
+**Décidé**
+- Le créateur pilote tout depuis **Admin** : Pilotage (revenu mensuel, essais, conversion, encaissements,
+  retards, activité), Clients (tous les magasins), Abonnements et facturation, Tâches de Miya, Leçons,
+  Savoir-faire, Paramètres (tarif, durée d'essai, annonce à tous les opticiens, émetteur des factures).
+
+**Par défaut (modifiable)**
+- Paiement suivi à la main (virement, prélèvement, carte, chèque) ; pas encore de Stripe / GoCardless.
+- Facture mensuelle au 1er du mois, échéance 30 jours, TVA 20 %, numéro `MIYA-AAAAMM-0001` ; PDF par Imprimer.
+- Essai terminé : bandeau chez l'opticien, l'accès reste ouvert en démo. Suspendu ou résilié : accès bloqué,
+  retour en démo. Le mode réel n'est possible que pour un magasin abonné (le créateur peut forcer).
+- Abonnement activé par le créateur : le magasin passe en réel automatiquement.

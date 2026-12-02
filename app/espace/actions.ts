@@ -625,6 +625,11 @@ par ce qu'elles représentent. Ne garde aucune donnée personnelle.`,
 /** 🧪 Mode démo : aucun appel à Claude, aucun crédit consommé. */
 export async function basculerModeDemo(actif: boolean) {
   const { supabase, user } = await requireUser();
+  // Le mode réel (crédits Claude) est réservé aux magasins abonnés ; le créateur peut toujours basculer
+  if (!actif && user.app_metadata?.role !== "admin") {
+    const { data: abo } = await supabase.from("abonnements").select("statut").maybeSingle();
+    if (abo && abo.statut !== "actif") redirect("/espace/reglages?abonnement=requis");
+  }
   await supabase.from("magasins").update({ mode_demo: actif }).eq("owner_id", user.id);
   revalidatePath("/espace", "layout");
 }

@@ -589,3 +589,123 @@ alter table public.savoir_faire add column if not exists declencheur text not nu
   check (declencheur in ('manuel', 'pec', 'devis', 'facturer', 'ra'));
 alter table public.savoir_faire add column if not exists publie boolean not null default false;
 create index if not exists savoir_faire_publie_idx on public.savoir_faire(site) where publie;
+
+-- =====================================================================
+-- Espace Admin : pilotage de la plateforme (abonnements, clients, facturation, paramètres)
+-- À passer APRÈS 20261202_bloc3_dossiers.sql.
+-- Ces tables ne sont écrites que par le serveur (clé secrète, réservée au créateur) :
+-- l'opticien peut lire son abonnement et ses factures, jamais les modifier.
+-- =====================================================================
+
+-- ---------- Abonnement de chaque magasin ----------
+create table if not exists public.abonnements (
+  owner_id        uuid primary key references auth.users(id) on delete cascade,
+  statut          text not null default 'essai' check (statut in ('essai', 'actif', 'suspendu', 'resilie')),
+  essai_fin       date not null default ((now() at time zone 'Europe/Paris')::date + 14),
+  prix_mensuel_ht numeric(10, 2),          -- null = tarif standard (paramètres)
+  debut           date,                    -- début de l'abonnement payant
+  fin             date,                    -- date de résiliation
+  note_admin      text not null default '',
+  updated_at      timestamptz not null default now()
+);
+alter table public.abonnements enable row level security;
+drop policy if exists abonnements_select_own on public.abonnements;
+create policy abonnements_select_own on public.abonnements
+  for select to authenticated using ((select auth.uid()) = owner_id);
+revoke all on public.abonnements from anon, authenticated;
+grant select on public.abonnements to authenticated;
+
+-- Magasins existants : essai de 14 jours à partir de l'inscription
+insert into public.abonnements (owner_id, essai_fin)
+select owner_id, (created_at at time zone 'Europe/Paris')::date + 14 from public.magasins
+on conflict (owner_id) do nothing;
+
+-- ---------- Factures d'abonnement (Sola Santé → magasin) ----------
+create table if not exists public.factures_abonnement (
+  id            uuid primary key default gen_random_uuid(),
+  owner_id      uuid not null references auth.users(id) on delete cascade,
+  numero        text not null unique,
+  periode_debut date not null,
+  periode_fin   date not null,
+  libelle       text not null default 'Abonnement Miya',
+  montant_ht    numeric(10, 2) not null,
+  taux_tva      numeric(5, 2) not null default 20,
+  statut        text not null default 'a_envoyer'
+                check (statut in ('a_envoyer', 'envoyee', 'payee', 'en_retard', 'annulee')),
+  emise_le      date not null default (now() at time zone 'Europe/Paris')::date,
+  echeance      date not null default ((now() at time zone 'Europe/Paris')::date + 30),
+  payee_le      date,
+  moyen         text not null default '',   -- virement, prélèvement SEPA, carte…
+  created_at    timestamptz not null default now(),
+  unique (owner_id, periode_debut)
+);
+create index if not exists factures_abonnement_statut_idx on public.factures_abonnement(statut, echeance);
+alter table public.factures_abonnement enable row level security;
+drop policy if exists factures_abonnement_select_own on public.factures_abonnement;
+create policy factures_abonnement_select_own on public.factures_abonnement
+  for select to authenticated using ((select auth.uid()) = owner_id);
+revoke all on public.factures_abonnement from anon, authenticated;
+grant select on public.factures_abonnement to authenticated;
+
+-- ---------- Paramètres de la plateforme (une seule ligne) ----------
+create table if not exists public.plateforme_parametres (
+  id                 int primary key default 1 check (id = 1),
+  prix_mensuel_ht    numeric(10, 2) not null default 990,
+  duree_essai_jours  int not null default 14 check (duree_essai_jours between 0 and 90),
+  annonce            text not null default '',
+  annonce_active     boolean not null default false,
+  emetteur           jsonb not null default '{}'::jsonb,  -- raison sociale, adresse, SIRET, TVA, IBAN
+  updated_at         timestamptz not null default now()
+);
+insert into public.plateforme_parametres (id) values (1) on conflict (id) do nothing;
+alter table public.plateforme_parametres enable row level security;
+drop policy if exists plateforme_parametres_lecture on public.plateforme_parametres;
+create policy plateforme_parametres_lecture on public.plateforme_parametres
+  for select to authenticated using (true);
+revoke all on public.plateforme_parametres from anon, authenticated;
+grant select (id, annonce, annonce_active, prix_mensuel_ht, duree_essai_jours) on public.plateforme_parametres to authenticated;
+
+-- ---------- Inscription : le magasin démarre en essai ----------
+create or replace function private.creer_magasin()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare jours int;
+begin
+  insert into public.magasins (owner_id, email) values (new.id, coalesce(new.email, ''));
+  insert into public.taches_planifiees (owner_id, type)
+  values (new.id, 'relances_impayes'), (new.id, 'synthese_hebdo'), (new.id, 'tri_emails');
+  select duree_essai_jours into jours from public.plateforme_parametres where id = 1;
+  insert into public.abonnements (owner_id, essai_fin)
+  values (new.id, (now() at time zone 'Europe/Paris')::date + coalesce(jours, 14))
+  on conflict (owner_id) do nothing;
+  return new;
+end;
+$$;
+revoke execute on function private.creer_magasin() from public, anon, authenticated;
+
+-- ---------- Le mode réel (crédits Claude) est réservé aux magasins abonnés ----------
+-- Un opticien ne peut pas quitter le mode démo lui-même sans abonnement actif ;
+-- le serveur (clé secrète, utilisée par le créateur) n'est pas concerné.
+create or replace function private.garder_mode_demo()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if old.mode_demo and not new.mode_demo
+     and coalesce(auth.role(), '') = 'authenticated'
+     and coalesce((auth.jwt() -> 'app_metadata' ->> 'role'), '') <> 'admin'
+     and not exists (select 1 from public.abonnements a where a.owner_id = new.owner_id and a.statut = 'actif') then
+    raise exception 'Le mode réel est disponible une fois l''abonnement activé.';
+  end if;
+  return new;
+end;
+$$;
+revoke execute on function private.garder_mode_demo() from public, anon, authenticated;
+drop trigger if exists magasins_garder_mode_demo on public.magasins;
+create trigger magasins_garder_mode_demo before update of mode_demo on public.magasins
+  for each row execute function private.garder_mode_demo();

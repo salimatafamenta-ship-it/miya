@@ -3,14 +3,22 @@ import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { seDeconnecter } from "@/app/login/actions";
 import { NavLien } from "./NavLien";
+import { dateFr, etatAcces, type Abonnement } from "@/lib/abonnements";
 
 export default async function EspaceLayout({ children }: { children: React.ReactNode }) {
   const { supabase, user } = await requireUser();
-  const { data: magasin } = await supabase.from("magasins").select("nom, onboarding_termine, mode_demo").maybeSingle();
+  const [{ data: magasin }, { data: abonnement }, { data: plateforme }] = await Promise.all([
+    supabase.from("magasins").select("nom, onboarding_termine, mode_demo").maybeSingle(),
+    supabase.from("abonnements").select("statut, essai_fin").maybeSingle(),
+    supabase.from("plateforme_parametres").select("annonce, annonce_active").eq("id", 1).maybeSingle(),
+  ]);
   // Le questionnaire d'accueil est obligatoire avant d'utiliser l'espace
   if (!magasin?.onboarding_termine) redirect("/bienvenue");
   const nomMagasin = magasin?.nom || "Mon magasin";
   const admin = user.app_metadata?.role === "admin";
+  const acces = etatAcces(abonnement as Pick<Abonnement, "statut" | "essai_fin"> | null);
+  // Le créateur garde toujours l'accès, pour aider les magasins et piloter
+  const bloque = acces.bloque && !admin;
 
   return (
     <div className="shell">
@@ -42,7 +50,7 @@ export default async function EspaceLayout({ children }: { children: React.React
         {admin && (
           <nav className="nav-groupe">
             <p className="nav-titre">Créateur</p>
-            <NavLien href="/espace/admin/taches" racine="/espace/admin" icone="🛠️">Admin</NavLien>
+            <NavLien href="/espace/admin/pilotage" racine="/espace/admin" icone="🛠️">Admin</NavLien>
           </nav>
         )}
 
@@ -56,12 +64,33 @@ export default async function EspaceLayout({ children }: { children: React.React
       </aside>
 
       <main className="content">
+        {plateforme?.annonce_active && plateforme.annonce && (
+          <p className="bandeau-demo annonce" role="status"><span className="pastille">Nouveau</span> {plateforme.annonce}</p>
+        )}
+        {bloque ? (
+          <section className="card stack narrow bloque">
+            <h1>Abonnement {abonnement?.statut === "suspendu" ? "suspendu" : "résilié"}</h1>
+            <p>Miya ne travaille plus pour votre magasin pour le moment. Vos dossiers sont conservés.</p>
+            <p className="muted">Pour réactiver votre abonnement, contactez Sola Santé.</p>
+          </section>
+        ) : <>
+        {acces.essaiFini && (
+          <p className="bandeau-demo alerte-essai" role="alert">
+            <span className="pastille">Essai terminé</span> Votre essai gratuit s'est terminé le {dateFr(abonnement?.essai_fin)}. Contactez Sola Santé pour activer votre abonnement.
+          </p>
+        )}
+        {acces.joursRestants != null && acces.joursRestants >= 0 && acces.joursRestants <= 3 && (
+          <p className="bandeau-demo" role="status">
+            <span className="pastille">Essai</span> {acces.joursRestants === 0 ? "Dernier jour" : `Plus que ${acces.joursRestants} jour${acces.joursRestants > 1 ? "s" : ""}`} d'essai gratuit.
+          </p>
+        )}
         {magasin?.mode_demo && (
           <Link href="/espace/reglages" className="bandeau-demo">
             <span className="pastille">Démo</span> Aucun crédit Claude utilisé : vous faites la tâche vous-même pendant l'essai. <span className="muted">Réglages →</span>
           </Link>
         )}
         {children}
+        </>}
       </main>
     </div>
   );
