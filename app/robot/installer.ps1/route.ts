@@ -47,7 +47,7 @@ else {
     $code = Read-Host "Code affiche dans Miya (Robot du magasin)"
     try {
       $r = Invoke-RestMethod -Method Post -Uri "$site/api/robot/jumeler" -ContentType "application/json" -Body (@{ code = $code; nom = $env:COMPUTERNAME } | ConvertTo-Json)
-      @{ jeton = $r.jeton; app = $site } | ConvertTo-Json | Set-Content -Encoding utf8 $config
+      [IO.File]::WriteAllText($config, (@{ jeton = $r.jeton; app = $site } | ConvertTo-Json))
       Write-Host "Jumele au magasin : $($r.magasin)" -ForegroundColor Green
       break
     } catch { Write-Host "Code refuse ou expire : affichez un nouveau code dans Miya et reessayez." -ForegroundColor Yellow }
@@ -69,8 +69,8 @@ $lanceur = Join-Path $dir "lancer-robot.cmd"
 title Robot Miya
 rem Met le robot a jour puis le lance (il redemarre tout seul en cas d'arret)
 cd /d "%~dp0robot"
-powershell -NoProfile -Command "try { Invoke-WebRequest '$site/robot/robot.mjs' -OutFile robot.mjs.new; Move-Item -Force robot.mjs.new robot.mjs } catch {}"
 :boucle
+powershell -NoProfile -Command "try { Invoke-WebRequest '$site/robot/robot.mjs' -OutFile robot.mjs.new; Move-Item -Force robot.mjs.new robot.mjs } catch {}"
 "%~dp0node\node.exe" robot.mjs
 timeout /t 10 /nobreak >nul
 goto boucle

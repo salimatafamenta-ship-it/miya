@@ -39,7 +39,8 @@ const PAUSE_MS = 3_000; // les missions démarrent dans les 3 secondes
 // ---------------------------------------------------------------------------
 const DOSSIER_MIYA = path.join(process.env.LOCALAPPDATA ?? homedir(), "Miya");
 const CONFIG = (() => {
-  try { return JSON.parse(readFileSync(process.env.MIYA_CONFIG ?? path.join(DOSSIER_MIYA, "config.json"), "utf8")) as { jeton?: string; app?: string }; }
+  // .replace : Windows PowerShell écrit un BOM au début du fichier, que JSON.parse refuse
+  try { return JSON.parse(readFileSync(process.env.MIYA_CONFIG ?? path.join(DOSSIER_MIYA, "config.json"), "utf8").replace(/^\uFEFF/, "")) as { jeton?: string; app?: string }; }
   catch { return {}; }
 })();
 const JETON = process.env.MIYA_JETON ?? CONFIG.jeton ?? "";
@@ -52,6 +53,10 @@ const PROFIL_CHROME = process.env.CHROME_PROFIL
 const PRISE_EN_MAIN_MAX_MIN = 15;
 
 const anthropic = JUMELE ? new Anthropic({ apiKey: JETON, baseURL: `${APP}/api/robot/ia` }) : new Anthropic();
+if (!JUMELE && !process.env.SUPABASE_SECRET_KEY) {
+  console.error("Robot Miya non jumelé : relancez l'installateur et saisissez le code affiché dans Miya (Robot du magasin).");
+  process.exit(1);
+}
 let db: SupabaseClient = JUMELE
   ? (null as unknown as SupabaseClient) // ouvert par ouvrirSession() avant toute mission
   : createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SECRET_KEY!, {
