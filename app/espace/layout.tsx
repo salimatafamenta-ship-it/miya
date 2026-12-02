@@ -49,6 +49,13 @@ export default async function EspaceLayout({ children }: { children: React.React
               <NavLien href="/espace/acces" icone="🔑">Sites et accès</NavLien>
             </nav>
             <nav className="nav-groupe">
+              <p className="nav-titre">Magasin de test</p>
+              {/* Le magasin du compte créateur : tester ce que voit l'opticien (Demander à Miya, ventes…) */}
+              <NavLien href="/espace/dossiers" icone="📁">Dossiers de test</NavLien>
+              <NavLien href="/espace/vente" icone="＋">Nouvelle vente de test</NavLien>
+              <NavLien href="/espace/reglages" icone="🧪">Réglages du magasin test</NavLien>
+            </nav>
+            <nav className="nav-groupe">
               <p className="nav-titre">Plateforme</p>
               <NavLien href="/espace/admin/parametres" icone="⚙️">Paramètres</NavLien>
             </nav>
