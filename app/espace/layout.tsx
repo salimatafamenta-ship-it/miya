@@ -12,10 +12,10 @@ export default async function EspaceLayout({ children }: { children: React.React
     supabase.from("abonnements").select("statut, essai_fin").maybeSingle(),
     supabase.from("plateforme_parametres").select("annonce, annonce_active").eq("id", 1).maybeSingle(),
   ]);
-  // Le questionnaire d'accueil est obligatoire avant d'utiliser l'espace
-  if (!magasin?.onboarding_termine) redirect("/bienvenue");
-  const nomMagasin = magasin?.nom || "Mon magasin";
   const admin = user.app_metadata?.role === "admin";
+  // Le questionnaire d'accueil est obligatoire avant d'utiliser l'espace (sauf pour le compte créateur)
+  if (!magasin?.onboarding_termine && !admin) redirect("/bienvenue");
+  const nomMagasin = magasin?.nom || (admin ? "Sola Santé" : "Mon magasin");
   const acces = etatAcces(abonnement as Pick<Abonnement, "statut" | "essai_fin"> | null);
   // Le créateur garde toujours l'accès, pour aider les magasins et piloter
   const bloque = acces.bloque && !admin;
