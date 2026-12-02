@@ -22,7 +22,7 @@ Ce que tu peux faire (une seule action principale) :
 - "tache_miya" : lancer une tâche navigateur publiée → donne son id.
 - "aucune" : simple note pour l'équipe, question à laquelle tu réponds, ou demande impossible.
 
-En plus, si le commentaire le dit clairement : mets à jour les champs du dossier (null = inchangé),
+En plus, si le commentaire le dit clairement : mets à jour les champs du dossier (liste vide = rien à changer),
 change l'étape, ajoute des tâches « À faire » pour l'opticien.
 
 Champ « reponse » : ce que tu écris dans le fil, court, en t'adressant à l'opticien (« Je relance… »,
@@ -40,7 +40,8 @@ const SCHEMA = z.object({
   utiliser_documents: z.boolean(),
   tache_miya_id: z.string().nullable(),
   nouvelle_etape: z.enum(ETAPES).nullable(),
-  champs_dossier: z.object(Object.fromEntries(CHAMPS_IDS.map((id) => [id, z.string().nullable()]))),
+  // Liste plutôt qu'objet à champs facultatifs : l'API limite le nombre de paramètres « nullable »
+  champs_a_modifier: z.array(z.object({ champ: z.enum(CHAMPS_IDS as [string, ...string[]]), valeur: z.string() })),
   taches_a_creer: z.array(z.string()),
 });
 
@@ -103,7 +104,7 @@ export async function reagirAuCommentaire(
   }
 
   // Champs, étape, tâches : ce que le commentaire dit clairement
-  const appris = Object.fromEntries(Object.entries(r.champs_dossier).filter(([, v]) => v != null && String(v).trim() !== ""));
+  const appris = Object.fromEntries(r.champs_a_modifier.filter((c) => c.valeur.trim()).map((c) => [c.champ, c.valeur.trim()]));
   const maj: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (Object.keys(appris).length) maj.champs = { ...((d.champs as Record<string, string>) ?? {}), ...appris };
   if (r.nouvelle_etape && r.nouvelle_etape !== d.etape) maj.etape = r.nouvelle_etape;
