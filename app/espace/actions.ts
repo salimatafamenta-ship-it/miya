@@ -11,7 +11,7 @@ import { chiffrer } from "@/lib/crypto";
 import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
 import { TOUTES_QUESTIONS } from "@/lib/questionnaire";
 import { missionDepuisSavoir } from "@/lib/savoirs";
-import { CHAMPS, ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
+import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER } from "@/lib/dossiers";
 
 export type EtatAgent = Resultat | null;
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -52,10 +52,54 @@ async function noter(supabase: Awaited<ReturnType<typeof requireUser>>["supabase
 }
 
 // ---------------------------------------------------------------- Dossiers
+/** Nouvelle vente : dossier du client (+ sous-dossier lentilles si coché). */
 export async function creerDossier(form: FormData) {
   const { supabase } = await requireUser();
-  const { data } = await supabase.from("dossiers").insert({ titre: txt(form, "titre") }).select("id").single();
-  if (data) redirect(`/espace/dossiers/${data.id}`);
+  const titre = txt(form, "titre");
+  if (!titre) return;
+  const type = TYPES_DOSSIER.includes(txt(form, "type")) ? txt(form, "type") : "Lunettes";
+  const etape = DEPART_VENTE.find((d) => d.id === txt(form, "depart"))?.etape ?? "pec_a_faire";
+  const champs = Object.fromEntries(CHAMPS.map((c) => [c.id, txt(form, c.id)]).filter(([, v]) => v));
+  const { data } = await supabase.from("dossiers").insert({ titre, type, etape, champs }).select("id").single();
+  if (!data) return;
+  await supabase.from("observations").insert({ dossier_id: data.id, auteur: "opticien", texte: `Nouvelle vente : ${type}, départ « ${ETAPE_LIBELLE[etape]} ».` });
+  if (form.get("avec_lentilles") === "on" && type !== "Lentilles") {
+    await supabase.from("dossiers").insert({
+      titre, type: "Lentilles", etape, parent_id: data.id, champs: champs.mutuelle ? { mutuelle: champs.mutuelle } : {},
+    });
+  }
+  redirect(`/espace/dossiers/${data.id}`);
+}
+
+/** Sous-dossier rattaché (comme une sous-tâche Asana), ex. les lentilles du client. */
+export async function creerSousDossier(form: FormData) {
+  const { supabase } = await requireUser();
+  const parentId = txt(form, "parent_id");
+  const { data: p } = await supabase.from("dossiers").select("titre, etape, champs").eq("id", parentId).maybeSingle();
+  if (!p) return;
+  const type = TYPES_DOSSIER.includes(txt(form, "type")) ? txt(form, "type") : "Lentilles";
+  const mutuelle = (p.champs as Record<string, string>)?.mutuelle;
+  const { data } = await supabase.from("dossiers").insert({
+    titre: p.titre, type, etape: p.etape, parent_id: parentId, champs: mutuelle ? { mutuelle } : {},
+  }).select("id").single();
+  if (data) {
+    await supabase.from("observations").insert({ dossier_id: parentId, auteur: "opticien", texte: `Sous-dossier ${type} ajouté.` });
+    redirect(`/espace/dossiers/${data.id}`);
+  }
+}
+
+/** Duplique un dossier (champs, type, rattachement) sans son historique ni ses documents. */
+export async function dupliquerDossier(id: string) {
+  const { supabase } = await requireUser();
+  const { data: d } = await supabase.from("dossiers").select("titre, type, etape, champs, parent_id").eq("id", id).maybeSingle();
+  if (!d) return;
+  const { numero_pec: _pec, ...champs } = (d.champs ?? {}) as Record<string, string>;
+  const { data } = await supabase.from("dossiers").insert({
+    titre: d.titre, type: d.type, etape: "pec_a_faire", parent_id: d.parent_id, champs,
+  }).select("id").single();
+  if (!data) return;
+  await supabase.from("observations").insert({ dossier_id: data.id, auteur: "opticien", texte: `Dossier dupliqué (${d.type}) : champs repris, sans le n° de PEC, l'historique ni les documents.` });
+  redirect(`/espace/dossiers/${data.id}`);
 }
 
 export async function ajouterObservation(form: FormData) {
@@ -314,9 +358,24 @@ async function requireAdmin() {
   return createAdminClient();
 }
 
+/** Apprendre des tâches au robot : réservé au créateur de Miya (rôle admin), jamais à l'opticien. */
+async function requireCreateur() {
+  const r = await requireUser();
+  if (r.user.app_metadata?.role !== "admin") redirect("/espace");
+  return r;
+}
+
 export async function statuerLecon(id: string, statut: "validee" | "rejetee") {
   const admin = await requireAdmin();
   await admin.from("lecons").update({ statut }).eq("id", id);
+  revalidatePath("/espace/admin");
+}
+
+/** Savoir-faire proposé par un opticien (gestes en mode démo) : le créateur le valide ou le rejette. */
+export async function statuerSavoirFaire(id: string, valider: boolean) {
+  const admin = await requireAdmin();
+  if (valider) await admin.from("savoir_faire").update({ statut: "valide", partage: true, updated_at: new Date().toISOString() }).eq("id", id);
+  else await admin.from("savoir_faire").delete().eq("id", id).eq("statut", "propose");
   revalidatePath("/espace/admin");
 }
 
@@ -441,7 +500,7 @@ export async function supprimerAcces(id: string) {
 // ---------------------------------------------------------------- 🎓 Apprendre au robot
 /** Démonstration : le robot ouvre le site et passe la main ; vos gestes deviennent une procédure. */
 export async function lancerApprentissage(form: FormData) {
-  const { supabase } = await requireUser();
+  const { supabase } = await requireCreateur();
   const accesId = txt(form, "acces_id");
   const tache = txt(form, "titre");
   if (!accesId || !tache) return;
@@ -453,16 +512,21 @@ export async function lancerApprentissage(form: FormData) {
 }
 
 export async function ecrireSavoirFaire(form: FormData) {
-  const { supabase } = await requireUser();
+  const { supabase } = await requireCreateur();
   const titre = txt(form, "titre");
   const procedure = txt(form, "procedure");
   if (!titre || !procedure) return;
-  await supabase.from("savoir_faire").insert({ acces_id: txt(form, "acces_id") || null, titre, procedure, origine: "ecrit" });
+  const accesId = txt(form, "acces_id") || null;
+  const { data: a } = accesId ? await supabase.from("acces").select("nom").eq("id", accesId).maybeSingle() : { data: null };
+  // Appris par le créateur : partagé à tous les magasins qui ont ce site
+  await supabase.from("savoir_faire").insert({
+    acces_id: accesId, titre, procedure, origine: "ecrit", site: a?.nom ?? null, partage: true, statut: "valide",
+  });
   revalidatePath("/espace/apprendre");
 }
 
 export async function majSavoirFaire(form: FormData) {
-  const { supabase } = await requireUser();
+  const { supabase } = await requireCreateur();
   await supabase.from("savoir_faire").update({
     titre: txt(form, "titre"), procedure: txt(form, "procedure"), updated_at: new Date().toISOString(),
   }).eq("id", txt(form, "id"));
@@ -471,7 +535,7 @@ export async function majSavoirFaire(form: FormData) {
 
 /** ▶️ Lancer un savoir-faire tout de suite, et regarder le robot le faire en direct. */
 export async function lancerSavoirFaire(id: string) {
-  const { supabase, user } = await requireUser();
+  const { supabase, user } = await requireCreateur();
   const { data: sf } = await supabase.from("savoir_faire").select("id, titre, procedure, acces_id").eq("id", id).maybeSingle();
   if (!sf) return;
   const missionId = await missionDepuisSavoir(supabase, user.id, sf, "manuel");
@@ -480,7 +544,7 @@ export async function lancerSavoirFaire(id: string) {
 
 /** ⏰ Planifier un savoir-faire (tous les jours, chaque semaine ou chaque mois, à une heure donnée). */
 export async function planifierSavoirFaire(form: FormData) {
-  const { supabase } = await requireUser();
+  const { supabase } = await requireCreateur();
   const frequence = txt(form, "frequence");
   await supabase.from("planifications").insert({
     savoir_faire_id: txt(form, "savoir_faire_id"), frequence, heure: Number(txt(form, "heure") || 9),
@@ -491,13 +555,13 @@ export async function planifierSavoirFaire(form: FormData) {
 }
 
 export async function basculerPlanification(id: string, actif: boolean) {
-  const { supabase } = await requireUser();
+  const { supabase } = await requireCreateur();
   await supabase.from("planifications").update({ actif }).eq("id", id);
   revalidatePath("/espace/apprendre");
 }
 
 export async function supprimerPlanification(id: string) {
-  const { supabase } = await requireUser();
+  const { supabase } = await requireCreateur();
   await supabase.from("planifications").delete().eq("id", id);
   revalidatePath("/espace/apprendre");
 }
@@ -517,7 +581,7 @@ export async function viderHistorique() {
 
 /** ✨ Reformule des gestes bruts (mode démo) en procédure claire : un seul petit appel à Claude. */
 export async function mettreAuPropre(id: string) {
-  const { supabase } = await requireUser();
+  const { supabase } = await requireCreateur();
   const { data: sf } = await supabase.from("savoir_faire").select("titre, procedure").eq("id", id).maybeSingle();
   if (!sf) return;
   const { procedure } = await appelerClaude({
@@ -541,7 +605,7 @@ export async function basculerModeDemo(actif: boolean) {
 }
 
 export async function supprimerSavoirFaire(id: string) {
-  const { supabase } = await requireUser();
+  const { supabase } = await requireCreateur();
   await supabase.from("savoir_faire").delete().eq("id", id);
   revalidatePath("/espace/apprendre");
 }

@@ -112,7 +112,7 @@ async function dossierPour(db: SupabaseClient, ownerId: string, nom: string | nu
   if (!nom?.trim()) return null;
   const titre = nom.trim();
   const { data: existe } = await db.from("dossiers").select("id").eq("owner_id", ownerId)
-    .ilike("titre", titre).neq("etape", "clos").order("updated_at", { ascending: false }).limit(1).maybeSingle();
+    .ilike("titre", titre).is("parent_id", null).neq("etape", "clos").order("updated_at", { ascending: false }).limit(1).maybeSingle();
   if (existe) return existe.id as string;
   const { data: cree } = await db.from("dossiers").insert({ owner_id: ownerId, titre }).select("id").single();
   return (cree?.id as string) ?? null;

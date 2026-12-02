@@ -17,6 +17,16 @@ export const COLONNES: { id: string; titre: string; etapes: string[] }[] = [
   { id: "paye", titre: "Payé", etapes: ["paye"] },
 ];
 
+/** Types de dossier (un sous-dossier, ex. lentilles, se rattache au dossier lunettes du client). */
+export const TYPES_DOSSIER = ["Lunettes", "Lentilles", "Deuxième paire", "Solaire", "Renouvellement adapté (RA)", "Autre"];
+
+/** Par quoi commence une nouvelle vente : décide l'étape d'entrée du dossier. */
+export const DEPART_VENTE: { id: string; label: string; etape: string }[] = [
+  { id: "pec", label: "PEC à faire", etape: "pec_a_faire" },
+  { id: "devis", label: "Devis", etape: "devis" },
+  { id: "facturer", label: "À facturer", etape: "a_facturer" },
+];
+
 /** Champs du dossier (comme les champs personnalisés Asana). */
 export type Champ = { id: string; label: string; type: "text" | "number" | "choix"; options?: string[] };
 export const CHAMPS: Champ[] = [

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import {
   basculerPlanification, ecrireSavoirFaire, lancerApprentissage, lancerSavoirFaire, majSavoirFaire, mettreAuPropre,
@@ -19,8 +20,10 @@ const EXEMPLES = [
   "Ajouter un document dans la fiche client",
 ];
 
+/** Réservé au créateur de Miya : ce qu'il apprend ici sert à tous les magasins. */
 export default async function ApprendrePage() {
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
+  if (user.app_metadata?.role !== "admin") redirect("/espace");
   const [{ data: acces }, { data: savoirs }, { data: plans }] = await Promise.all([
     supabase.from("acces").select("id, nom, type").order("nom"),
     supabase.from("savoir_faire").select("id, titre, procedure, origine, acces_id, updated_at").order("updated_at", { ascending: false }),

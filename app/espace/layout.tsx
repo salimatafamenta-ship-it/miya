@@ -12,11 +12,12 @@ export default async function EspaceLayout({ children }: { children: React.React
   return (
     <div className="shell">
       <nav className="nav">
-        <Link href="/espace" className="brand">👓 {magasin?.nom || "Mon magasin"}</Link>
-        <Link href="/espace">Tableau de bord</Link>
+        <Link href="/espace/dossiers" className="brand">👓 {magasin?.nom || "Mon magasin"}</Link>
         <Link href="/espace/dossiers">Dossiers</Link>
+        <Link href="/espace/vente">+ Nouvelle vente</Link>
+        <Link href="/espace/tableau">Tableau de bord</Link>
         <Link href="/espace/missions">Missions web</Link>
-        <Link href="/espace/apprendre">🎓 Apprendre au robot</Link>
+        {user.app_metadata?.role === "admin" && <Link href="/espace/apprendre">🎓 Apprendre au robot</Link>}
         <Link href="/espace/emails">Emails</Link>
         <Link href="/espace/factures">Factures & paiements</Link>
         <Link href="/espace/stock">Stock</Link>
@@ -29,7 +30,7 @@ export default async function EspaceLayout({ children }: { children: React.React
       </nav>
       <main className="content">
         {magasin?.mode_demo && (
-          <Link href="/espace/reglages" className="bandeau-demo">🧪 Mode démo : aucun crédit Claude utilisé — vous faites, le robot apprend. Réglages →</Link>
+          <Link href="/espace/reglages" className="bandeau-demo">🧪 Mode démo : aucun crédit Claude utilisé — vous faites la tâche vous-même pendant l'essai. Réglages →</Link>
         )}
         {children}
       </main>

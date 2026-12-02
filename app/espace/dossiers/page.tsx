@@ -1,34 +1,46 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
-import { creerDossier } from "../actions";
 import { Tableau, type CarteDossier } from "./Tableau";
 
-/** Dossiers clients façon Asana : liste ou tableau par étape, avec recherche. */
+const nettoyer = (s: string) => s.replace(/[%_,()*"\\]/g, "").trim();
+
+/** Page d'accueil : les dossiers clients façon Asana, en liste (par défaut) ou en tableau. */
 export default async function DossiersPage({ searchParams }: {
-  searchParams: Promise<{ vue?: string; q?: string; etape?: string; clos?: string }>;
+  searchParams: Promise<{ vue?: string; nom?: string; q?: string; etape?: string; clos?: string }>;
 }) {
-  const { vue = "tableau", q = "", etape = "", clos } = await searchParams;
+  const { vue = "liste", nom = "", q = "", etape = "", clos } = await searchParams;
   const { supabase } = await requireUser();
 
   let req = supabase.from("dossiers")
-    .select("id, titre, etape, resume, champs, updated_at, taches(count)")
+    .select("id, titre, type, parent_id, etape, resume, champs, updated_at, taches(count)")
     .eq("taches.statut", "a_faire")
     .order("updated_at", { ascending: false }).limit(500);
   if (!clos) req = req.neq("etape", "clos");
-  if (q) req = req.ilike("titre", `%${q.replace(/[%_]/g, "")}%`);
-  if (etape && vue === "liste") req = req.eq("etape", etape);
+  if (nettoyer(nom)) req = req.ilike("titre", `%${nettoyer(nom)}%`);
+  if (nettoyer(q)) {
+    const m = nettoyer(q);
+    req = req.or(`titre.ilike.%${m}%,resume.ilike.%${m}%,type.ilike.%${m}%,champs->>mutuelle.ilike.%${m}%,champs->>numero_pec.ilike.%${m}%`);
+  }
+  if (etape) req = req.eq("etape", etape);
   const { data } = await req;
 
-  const dossiers: CarteDossier[] = (data ?? []).map((d) => ({
-    id: d.id, titre: d.titre, etape: d.etape, resume: d.resume ?? "",
+  const dossiers: (CarteDossier & { type: string; parent_id: string | null })[] = (data ?? []).map((d) => ({
+    id: d.id, titre: d.titre, type: d.type ?? "Lunettes", parent_id: d.parent_id, etape: d.etape, resume: d.resume ?? "",
     champs: (d.champs ?? {}) as Record<string, string>, updated_at: d.updated_at,
     taches: (d.taches as { count: number }[] | null)?.[0]?.count ?? 0,
   }));
 
+  // Liste : chaque sous-dossier s'affiche sous son dossier principal (comme les sous-tâches Asana)
+  const ids = new Set(dossiers.map((d) => d.id));
+  const enfants = new Map<string, typeof dossiers>();
+  for (const d of dossiers) if (d.parent_id && ids.has(d.parent_id)) enfants.set(d.parent_id, [...(enfants.get(d.parent_id) ?? []), d]);
+  const lignes = dossiers.filter((d) => !d.parent_id || !ids.has(d.parent_id))
+    .flatMap((d) => [{ d, sous: false }, ...(enfants.get(d.id) ?? []).map((e) => ({ d: e, sous: true }))]);
+
   const lien = (p: Record<string, string | undefined>) => {
     const s = new URLSearchParams();
-    for (const [k, v] of Object.entries({ vue, q, etape, clos, ...p })) if (v) s.set(k, v);
+    for (const [k, v] of Object.entries({ vue, nom, q, etape, clos, ...p })) if (v) s.set(k, v);
     return `/espace/dossiers?${s}`;
   };
 
@@ -36,40 +48,38 @@ export default async function DossiersPage({ searchParams }: {
     <div className="stack-lg">
       <div className="row between">
         <h1>Dossiers clients</h1>
-        <form action={creerDossier} className="row">
-          <input name="titre" placeholder="NOM Prénom — objet" required />
-          <button>+ Nouveau dossier</button>
-        </form>
+        <Link href="/espace/vente" className="btn">+ Nouvelle vente</Link>
       </div>
 
-      <div className="row between">
-        <div className="bascule">
-          <Link href={lien({ vue: "tableau" })} className={vue === "tableau" ? "actif" : ""}>▦ Tableau</Link>
+      <form className="row filtres" action="/espace/dossiers">
+        <input type="hidden" name="vue" value={vue} />
+        <input name="nom" defaultValue={nom} placeholder="Nom du client" aria-label="Nom du client" />
+        <input name="q" defaultValue={q} placeholder="Rechercher (mutuelle, n° PEC, type…)" aria-label="Recherche" />
+        <select name="etape" defaultValue={etape} aria-label="Étape">
+          <option value="">Toutes les étapes</option>
+          {ETAPES.map((e) => <option key={e} value={e}>{ETAPE_LIBELLE[e]}</option>)}
+        </select>
+        <label className="row"><input type="checkbox" name="clos" value="1" defaultChecked={!!clos} /> clos</label>
+        <button className="secondary">Filtrer</button>
+        {(nom || q || etape || clos) && <Link href={`/espace/dossiers?vue=${vue}`}>Effacer</Link>}
+        <span className="bascule">
           <Link href={lien({ vue: "liste" })} className={vue === "liste" ? "actif" : ""}>☰ Liste</Link>
-        </div>
-        <form className="row" action="/espace/dossiers">
-          <input type="hidden" name="vue" value={vue} />
-          <input name="q" defaultValue={q} placeholder="Rechercher un client…" />
-          {vue === "liste" && (
-            <select name="etape" defaultValue={etape}>
-              <option value="">Toutes les étapes</option>
-              {ETAPES.map((e) => <option key={e} value={e}>{ETAPE_LIBELLE[e]}</option>)}
-            </select>
-          )}
-          <label className="row"><input type="checkbox" name="clos" value="1" defaultChecked={!!clos} /> clos</label>
-          <button className="secondary">Filtrer</button>
-        </form>
-      </div>
+          <Link href={lien({ vue: "tableau" })} className={vue === "tableau" ? "actif" : ""}>▦ Tableau</Link>
+        </span>
+      </form>
 
-      {vue === "liste" ? (
+      {vue === "tableau" ? (
+        <Tableau dossiers={dossiers} />
+      ) : (
         <table className="liste-dossiers">
           <thead>
-            <tr><th>Client</th><th>Étape</th><th>Mutuelle</th><th>Offre</th><th>Reste à charge</th><th>Où en est-on</th><th>À faire</th><th>Mis à jour</th></tr>
+            <tr><th>Client</th><th>Type</th><th>Étape</th><th>Mutuelle</th><th>Offre</th><th>Reste à charge</th><th>Où en est-on</th><th>À faire</th><th>Mis à jour</th></tr>
           </thead>
           <tbody>
-            {dossiers.map((d) => (
-              <tr key={d.id}>
-                <td><Link href={`/espace/dossiers/${d.id}`}><strong>{d.titre}</strong></Link></td>
+            {lignes.map(({ d, sous }) => (
+              <tr key={d.id} className={sous ? "sous-dossier" : ""}>
+                <td><Link href={`/espace/dossiers/${d.id}`}>{sous ? "↳ " : ""}<strong>{d.titre}</strong></Link></td>
+                <td>{d.type}</td>
                 <td><span className={`badge etape-${d.etape}`}>{ETAPE_LIBELLE[d.etape] ?? d.etape}</span></td>
                 <td>{d.champs.mutuelle ?? "—"}</td>
                 <td>{d.champs.offre ?? "—"}</td>
@@ -79,11 +89,9 @@ export default async function DossiersPage({ searchParams }: {
                 <td className="muted">{new Date(d.updated_at).toLocaleDateString("fr-FR")}</td>
               </tr>
             ))}
-            {!dossiers.length && <tr><td colSpan={8} className="muted">Aucun dossier.</td></tr>}
+            {!lignes.length && <tr><td colSpan={9} className="muted">Aucun dossier.</td></tr>}
           </tbody>
         </table>
-      ) : (
-        <Tableau dossiers={dossiers} />
       )}
     </div>
   );

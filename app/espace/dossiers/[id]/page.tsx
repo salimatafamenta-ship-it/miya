@@ -2,8 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { Tache, type TacheRow } from "@/components/Tache";
-import { CHAMPS, ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
-import { ajouterCommentaire, ajouterTacheDossier, changerEtape, majChamps, majPec } from "../../actions";
+import { CHAMPS, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER } from "@/lib/dossiers";
+import { ajouterCommentaire, ajouterTacheDossier, changerEtape, creerSousDossier, dupliquerDossier, majChamps, majPec } from "../../actions";
 
 const PEC_STATUT: Record<string, string> = {
   a_envoyer: "📝 À envoyer", envoyee: "📤 Envoyée", accordee: "✅ Accordée", refusee: "🔴 Refusée",
@@ -34,6 +34,12 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
       .eq("dossier_id", id).order("created_at", { ascending: false }),
     supabase.from("missions").select("id, titre, statut, created_at").eq("dossier_id", id),
   ]);
+  const [{ data: sousDossiers }, { data: parent }] = await Promise.all([
+    supabase.from("dossiers").select("id, type, etape").eq("parent_id", id).order("created_at"),
+    d.parent_id
+      ? supabase.from("dossiers").select("id, titre, type").eq("id", d.parent_id).maybeSingle()
+      : Promise.resolve({ data: null as { id: string; titre: string; type: string } | null }),
+  ]);
 
   // Liens de téléchargement temporaires (1 h) vers le stockage privé
   const liens = new Map<string, string>();
@@ -63,9 +69,15 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
 
   return (
     <div className="stack-lg">
-      <p><Link href="/espace/dossiers">← Dossiers</Link></p>
+      <p>
+        <Link href="/espace/dossiers">← Dossiers</Link>
+        {parent && <> · <Link href={`/espace/dossiers/${parent.id}`}>↑ Dossier principal : {parent.titre} ({parent.type})</Link></>}
+      </p>
       <div className="row between">
-        <h1>📁 {d.titre}</h1>
+        <h1>📁 {d.titre} <span className="muted">· {d.type ?? "Lunettes"}</span></h1>
+        <form action={dupliquerDossier.bind(null, d.id)}>
+          <button className="secondary">⧉ Dupliquer</button>
+        </form>
         <form action={changerEtape} className="row">
           <input type="hidden" name="dossier_id" value={d.id} />
           <select name="etape" defaultValue={d.etape}>
@@ -82,6 +94,25 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
 
       <div className="grid-2">
         <div className="stack-lg">
+          <section className="card">
+            <h2>Sous-dossiers ({sousDossiers?.length ?? 0})</h2>
+            <ul className="sous-dossiers">
+              {(sousDossiers ?? []).map((s) => (
+                <li key={s.id} className="row between">
+                  <Link href={`/espace/dossiers/${s.id}`}>↳ <strong>{s.type}</strong></Link>
+                  <span className={`badge etape-${s.etape}`}>{ETAPE_LIBELLE[s.etape] ?? s.etape}</span>
+                </li>
+              ))}
+            </ul>
+            <form action={creerSousDossier} className="row">
+              <input type="hidden" name="parent_id" value={d.id} />
+              <select name="type" defaultValue="Lentilles" aria-label="Type de sous-dossier">
+                {TYPES_DOSSIER.filter((t) => t !== "Lunettes").map((t) => <option key={t}>{t}</option>)}
+              </select>
+              <button className="secondary">+ Sous-dossier</button>
+            </form>
+          </section>
+
           <section className="card">
             <h2>Fil du dossier</h2>
             <form action={ajouterCommentaire} className="stack">

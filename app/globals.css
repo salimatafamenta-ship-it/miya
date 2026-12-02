@@ -144,3 +144,8 @@ tr.muted td { opacity: .55; }
 .champs-dossier button { grid-column: 1 / -1; }
 .fil-commentaire { border-left: 3px solid #3b82f6; padding-left: .5rem; }
 .fil-correction { border-left: 3px solid #f59e0b; padding-left: .5rem; }
+.filtres { flex-wrap: wrap; gap: .5rem; }
+.filtres .bascule { margin-left: auto; }
+.liste-dossiers tr.sous-dossier td { background: color-mix(in srgb, var(--primary) 4%, transparent); }
+.liste-dossiers tr.sous-dossier td:first-child { padding-left: 1.5rem; }
+.sous-dossiers { list-style: none; padding: 0; margin: 0 0 .5rem; display: flex; flex-direction: column; gap: .35rem; }

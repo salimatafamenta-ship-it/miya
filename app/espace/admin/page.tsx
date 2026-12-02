@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { AGENTS } from "@/lib/agents/definitions";
-import { ajouterLeconAdmin, statuerLecon } from "../actions";
+import { ajouterLeconAdmin, statuerLecon, statuerSavoirFaire } from "../actions";
 
 /** Réservé à l'équipe de la plateforme (app_metadata.role = 'admin'). */
 export default async function AdminPage() {
@@ -10,11 +10,12 @@ export default async function AdminPage() {
   if (user.app_metadata?.role !== "admin") redirect("/espace");
   const admin = createAdminClient();
 
-  const [{ data: proposees }, { data: validees }, { data: retours }] = await Promise.all([
+  const [{ data: proposees }, { data: validees }, { data: retours }, { data: savoirsProposes }] = await Promise.all([
     admin.from("lecons").select("*").eq("statut", "proposee").order("occurrences", { ascending: false }),
     admin.from("lecons").select("*").eq("statut", "validee").order("agent_id"),
     admin.from("retours").select("agent_id, correct, commentaire, correction, created_at")
       .eq("correct", false).order("created_at", { ascending: false }).limit(50),
+    admin.from("savoir_faire").select("id, site, titre, procedure").eq("statut", "propose").order("created_at", { ascending: false }),
   ]);
 
   return (
@@ -40,6 +41,21 @@ export default async function AdminPage() {
               <form action={statuerLecon.bind(null, l.id, "rejetee")}><button className="secondary">Rejeter</button></form>
             </span>
           </div>
+        ))}
+      </section>
+
+      <section className="card">
+        <h2>Savoir-faire proposés par les opticiens ({savoirsProposes?.length ?? 0})</h2>
+        <p className="muted">Gestes faits par un opticien en mode démo. Validé, le savoir-faire sert à tous les magasins qui ont ce site.</p>
+        {(savoirsProposes ?? []).map((s) => (
+          <details key={s.id} className="lecon">
+            <summary><strong>{s.site ?? "site ?"}</strong> — {s.titre}</summary>
+            <p className="pre">{s.procedure}</p>
+            <span className="row">
+              <form action={statuerSavoirFaire.bind(null, s.id, true)}><button>Valider pour tous</button></form>
+              <form action={statuerSavoirFaire.bind(null, s.id, false)}><button className="secondary">Rejeter</button></form>
+            </span>
+          </details>
         ))}
       </section>
 

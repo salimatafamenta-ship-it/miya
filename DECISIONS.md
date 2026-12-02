@@ -76,6 +76,20 @@ pris par défaut (modifiable) et ce qui reste à faire.
   offre A/B, monture, verres, transition et couleur), **tâches et commentaires** de l'équipe, **documents**
   (devis, accord PEC, facture ; l'ordonnance reste dans le logiciel).
 - Modification à la main : **oui, et chaque correction devient une leçon** pour les prochains dossiers.
+- **Dossiers = page d'accueil**, en **liste par défaut**, avec filtres « Nom du client » et « Rechercher »
+  (mutuelle, n° PEC, type) et le bouton **« + Nouvelle vente »**.
+- **Sous-dossiers** comme les sous-tâches Asana : ex. lentilles rattachées au dossier lunettes ; cochable à la
+  création (« Ajouter un sous-dossier lentilles ») ou ajouté depuis la fiche.
+- **Dupliquer** un dossier : champs repris (sans n° de PEC), sans historique ni documents.
+
+## Apprentissage du robot
+
+**Décidé**
+- **Seul le créateur de Miya (Sola Santé) et Claude apprennent des tâches au robot.** L'opticien n'a pas
+  accès à « Apprendre au robot ».
+- Ce qu'apprend le créateur est **partagé à tous les magasins** qui ont le même site (ex. My Easy).
+- Ce que fait un opticien en mode démo ou en prise en main devient une **proposition**, appliquée seulement
+  après validation par le créateur (page Admin).
 
 ## Bloc 4 — Logiciels métier
 

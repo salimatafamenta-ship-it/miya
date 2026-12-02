@@ -460,12 +460,10 @@ async function executerMission(m: Mission) {
       });
       const consigne = rep.content.filter((b) => b.type === "text").map((b) => (b as Anthropic.TextBlock).text).join(" ").trim();
       if (!consigne) return;
-      // Consigne du magasin pour ce site : utilisée dès la prochaine mission
-      await db.from("acces").update({ consignes: `${site.consignes ? `${site.consignes}\n` : ""}• ${consigne}` }).eq("id", site.id);
-      site.consignes = `${site.consignes ? `${site.consignes}\n` : ""}• ${consigne}`;
-      // Proposition partagée avec tous les magasins (validée par l'administrateur)
+      // Seul le créateur de Miya apprend : ce que l'opticien a montré n'est qu'une proposition,
+      // appliquée à tous les magasins une fois validée dans la page Admin
       await db.from("lecons").insert({ agent_id: `robot:${site.nom}`, texte: consigne, origine: "retours", statut: "proposee" });
-      journal.push({ t: new Date().toISOString(), texte: `📚 Appris pour la prochaine fois : ${consigne}` });
+      journal.push({ t: new Date().toISOString(), texte: `📝 Proposé au créateur de Miya : ${consigne}` });
     } catch (e) { console.error("apprentissage", e); }
   };
 
@@ -491,8 +489,10 @@ async function executerMission(m: Mission) {
       }
       // Mode démo : les gestes bruts servent de procédure (pas de reformulation par Claude, aucun crédit)
       const procedure = demo ? derniersGestes.map((g, i) => `${i + 1}. ${g}`).join("\n") : await rediger(tache, derniersGestes);
+      // Démonstration (lancée par le créateur de Miya) : partagée à tous les magasins qui ont ce site
       await db.from("savoir_faire").insert({
         owner_id: m.owner_id, acces_id: acces.id, titre: tache, procedure, origine: "demonstration", mission_id: m.id,
+        site: acces.nom, partage: true, statut: "valide",
       });
       journal.push({ t: new Date().toISOString(), texte: `📚 Savoir-faire enregistré : « ${tache} »\n${procedure}` });
       await db.from("missions").update({
@@ -505,7 +505,7 @@ async function executerMission(m: Mission) {
     // 🧪 Mode démo : pas d'IA, l'opticien fait la tâche lui-même en direct (test sans crédit)
     if (demo) {
       await priseEnMain(`🧪 Mode démo : faites la tâche « ${m.titre} » vous-même, puis rendez la main.`, { maxMin: 30, apprendreApres: false });
-      // Ce que vous avez fait devient un savoir-faire pour ce site : la démo sert à configurer le robot
+      // Ce que l'opticien a fait devient une proposition : le créateur de Miya la valide (page Admin)
       const LIBELLES: Record<string, string> = {
         facturer_logiciel: "Facturer et télétransmettre", adaptation_ordonnance: "Renouvellement adapté (RA)",
         envoyer_pec: "Demande de prise en charge", annuler_pec: "Annulation de prise en charge",
@@ -516,20 +516,26 @@ async function executerMission(m: Mission) {
         await db.from("savoir_faire").insert({
           owner_id: m.owner_id, acces_id: acces.id, titre: tache, origine: "demonstration", mission_id: m.id,
           procedure: derniersGestes.map((g, i) => `${i + 1}. ${g}`).join("\n"),
+          site: acces.nom, partage: false, statut: "propose",
         });
-        journal.push({ t: new Date().toISOString(), texte: `📚 Enregistré dans « Ce que le robot sait faire » : ${tache}` });
+        journal.push({ t: new Date().toISOString(), texte: `📝 Proposé au créateur de Miya : « ${tache} »` });
       }
       await db.from("missions").update({
         statut: arrete ? "annulee" : "terminee",
-        resultat: { resume: `Mode démo : ${derniersGestes.length} geste(s) faits par vous et enregistrés comme savoir-faire « ${tache} ». Aucun crédit Claude utilisé.` },
+        resultat: { resume: `Mode démo : tâche faite par vous (${derniersGestes.length} geste(s)). Aucun crédit Claude utilisé.` },
         journal, capture, updated_at: new Date().toISOString(),
       }).eq("id", m.id);
       return;
     }
 
-    // Procédures que l'opticien a apprises au robot sur ce site
-    const { data: savoirs } = await db.from("savoir_faire").select("titre, procedure")
-      .eq("owner_id", m.owner_id).in("acces_id", sites.map((s) => s.id));
+    // Procédures apprises par le créateur de Miya : les siennes sur ce site + celles partagées pour ce site
+    const [{ data: propres }, { data: partages }] = await Promise.all([
+      db.from("savoir_faire").select("id, titre, procedure").eq("statut", "valide")
+        .eq("owner_id", m.owner_id).in("acces_id", sites.map((s) => s.id)),
+      db.from("savoir_faire").select("id, titre, procedure").eq("statut", "valide").eq("partage", true)
+        .in("site", sites.map((s) => s.nom)),
+    ]);
+    const savoirs = [...new Map([...(propres ?? []), ...(partages ?? [])].map((x) => [x.id, x])).values()];
 
     // Consignes apprises sur ce site par d'autres magasins (validées par l'administrateur)
     const { data: leconsSite } = await db.from("lecons").select("texte")
