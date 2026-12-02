@@ -11,7 +11,7 @@ import { chiffrer } from "@/lib/crypto";
 import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
 import { TOUTES_QUESTIONS } from "@/lib/questionnaire";
 import { missionDepuisSavoir } from "@/lib/savoirs";
-import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER } from "@/lib/dossiers";
+import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
 
 export type EtatAgent = Resultat | null;
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -52,21 +52,45 @@ async function noter(supabase: Awaited<ReturnType<typeof requireUser>>["supabase
 }
 
 // ---------------------------------------------------------------- Dossiers
-/** Nouvelle vente : dossier du client (+ sous-dossier lentilles si coché). */
-export async function creerDossier(form: FormData) {
-  const { supabase } = await requireUser();
+export type EtatVente = { erreur?: string } | null;
+
+/**
+ * Nouvelle vente, un seul formulaire : crée le dossier (+ sous-dossier lentilles si coché), joint les
+ * pièces et lance Miya sur l'étape choisie (PEC, devis, facturation ou RA). L'ordonnance n'est jamais
+ * conservée : l'agent la lit puis l'oublie.
+ */
+export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVente> {
+  const { supabase, user } = await requireUser();
   const titre = txt(form, "titre");
-  if (!titre) return;
+  if (!titre) return { erreur: "Indiquez le nom du client." };
   const type = TYPES_DOSSIER.includes(txt(form, "type")) ? txt(form, "type") : "Lunettes";
-  const etape = DEPART_VENTE.find((d) => d.id === txt(form, "depart"))?.etape ?? "pec_a_faire";
-  const champs = Object.fromEntries(CHAMPS.map((c) => [c.id, txt(form, c.id)]).filter(([, v]) => v));
-  const { data } = await supabase.from("dossiers").insert({ titre, type, etape, champs }).select("id").single();
-  if (!data) return;
-  await supabase.from("observations").insert({ dossier_id: data.id, auteur: "opticien", texte: `Nouvelle vente : ${type}, départ « ${ETAPE_LIBELLE[etape]} ».` });
+  const depart = DEPART_VENTE.find((d) => d.id === txt(form, "depart")) ?? DEPART_VENTE[0];
+  const v = Object.fromEntries(["telephone", "mutuelle", "plateforme", "od", "og", "transition", "couleur", "notes"]
+    .map((k) => [k, txt(form, k)]));
+  const champs: Record<string, string> = Object.fromEntries(
+    Object.entries({ mutuelle: v.mutuelle, transition: v.transition, couleur: v.transition === "Oui" ? v.couleur : "" }).filter(([, x]) => x));
+
+  const { data } = await supabase.from("dossiers").insert({ titre, type, etape: depart.etape, champs }).select("id").single();
+  if (!data) return { erreur: "Le dossier n'a pas pu être créé." };
+  await supabase.from("observations").insert({
+    dossier_id: data.id, auteur: "opticien",
+    texte: `Nouvelle vente : ${type}, départ « ${depart.label} ».${v.telephone ? ` Tél. ${v.telephone}.` : ""}${v.notes ? ` ${v.notes}` : ""}`,
+  });
   if (form.get("avec_lentilles") === "on" && type !== "Lentilles") {
     await supabase.from("dossiers").insert({
-      titre, type: "Lentilles", etape, parent_id: data.id, champs: champs.mutuelle ? { mutuelle: champs.mutuelle } : {},
+      titre, type: "Lentilles", etape: depart.etape, parent_id: data.id, champs: v.mutuelle ? { mutuelle: v.mutuelle } : {},
     });
+  }
+
+  if (form.get("lancer") === "on") {
+    const fichiers = (await Promise.all(form.getAll("pieces").map((f) => fichierDepuisFile(f as File))))
+      .filter((f): f is NonNullable<typeof f> => !!f);
+    const res = await executerAgent(supabase, user.id, depart.agent,
+      entreeAgentVente(depart.id, { ...v, client: titre, equipement: type }), fichiers, { dossierId: data.id });
+    if (res.ok && res.missionId) redirect(`/espace/missions/${res.missionId}`);
+    if (!res.ok) {
+      await supabase.from("observations").insert({ dossier_id: data.id, auteur: "opticien", texte: `⚠️ Miya n'a pas pu lancer la suite : ${res.error}` });
+    }
   }
   redirect(`/espace/dossiers/${data.id}`);
 }

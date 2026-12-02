@@ -80,6 +80,9 @@ pris par défaut (modifiable) et ce qui reste à faire.
   (mutuelle, n° PEC, type) et le bouton **« + Nouvelle vente »**.
 - **Sous-dossiers** comme les sous-tâches Asana : ex. lentilles rattachées au dossier lunettes ; cochable à la
   création (« Ajouter un sous-dossier lentilles ») ou ajouté depuis la fiche.
+- **Nouvelle vente = un seul formulaire** avec tout à l'intérieur (client, mutuelle, plateforme, départ,
+  équipement, correction, transition, sous-dossier lentilles, notes, pièces jointes) ; plus de modes
+  séparés « scanner / saisie manuelle / déposer par type ».
 - **Dupliquer** un dossier : champs repris (sans n° de PEC), sans historique ni documents.
 
 ## Apprentissage du robot

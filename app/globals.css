@@ -149,3 +149,8 @@ tr.muted td { opacity: .55; }
 .liste-dossiers tr.sous-dossier td { background: color-mix(in srgb, var(--primary) 4%, transparent); }
 .liste-dossiers tr.sous-dossier td:first-child { padding-left: 1.5rem; }
 .sous-dossiers { list-style: none; padding: 0; margin: 0 0 .5rem; display: flex; flex-direction: column; gap: .35rem; }
+.vente { max-width: 820px; }
+.formulaire-vente fieldset { border: 1px solid var(--border); border-radius: var(--radius); padding: .75rem 1rem 1rem; display: flex; flex-direction: column; gap: .75rem; }
+.formulaire-vente legend { font-weight: 600; padding: 0 .4rem; }
+.grille-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: .75rem 1rem; }
+.grille-2 label, .formulaire-vente > label:not(.row), .formulaire-vente fieldset > label:not(.row):not(.dropzone) { display: flex; flex-direction: column; gap: .25rem; }

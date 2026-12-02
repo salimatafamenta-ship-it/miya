@@ -21,11 +21,33 @@ export const COLONNES: { id: string; titre: string; etapes: string[] }[] = [
 export const TYPES_DOSSIER = ["Lunettes", "Lentilles", "Deuxième paire", "Solaire", "Renouvellement adapté (RA)", "Autre"];
 
 /** Par quoi commence une nouvelle vente : décide l'étape d'entrée du dossier. */
-export const DEPART_VENTE: { id: string; label: string; etape: string }[] = [
-  { id: "pec", label: "PEC à faire", etape: "pec_a_faire" },
-  { id: "devis", label: "Devis", etape: "devis" },
-  { id: "facturer", label: "À facturer", etape: "a_facturer" },
+export const DEPART_VENTE: { id: string; label: string; etape: string; agent: string }[] = [
+  { id: "pec", label: "PEC à faire", etape: "pec_a_faire", agent: "prise_en_charge" },
+  { id: "devis", label: "Devis", etape: "devis", agent: "devis" },
+  { id: "facturer", label: "À facturer", etape: "a_facturer", agent: "facturation" },
+  { id: "ra", label: "Renouvellement adapté (RA)", etape: "pec_a_faire", agent: "adaptation" },
 ];
+
+export const PLATEFORMES_VENTE = ["Je ne sais pas", "Almerys", "Viamedis", "SP Santé", "iSanté", "Actil", "Kalixia", "Itelis", "Santéclair", "Sévéane", "Carte Blanche", "Autre"];
+
+/** Ce que Miya reçoit pour lancer la suite d'une nouvelle vente, selon le départ choisi. */
+export function entreeAgentVente(depart: string, v: Record<string, string>): Record<string, string> {
+  const pieces = "voir les documents joints";
+  const note = [v.equipement && `Équipement : ${v.equipement}`, v.transition === "Oui" && `Transition ${v.couleur || ""}`.trim(),
+    v.notes].filter(Boolean).join(". ");
+  switch (depart) {
+    case "devis":
+      return { client: v.client, correction: [v.od && `OD ${v.od}`, v.og && `OG ${v.og}`].filter(Boolean).join(" ; ") || pieces,
+        mutuelle: v.mutuelle || pieces, souhaits: note };
+    case "facturer":
+      return { client: v.client, couverture: "Autre / je ne sais pas", vente: note || pieces };
+    case "ra":
+      return { client: v.client, od: v.od || "non fournie", og: v.og || "non fournie", commentaire: note };
+    default:
+      return { operation: "Demande de prise en charge", client: v.client, mutuelle: v.mutuelle || pieces,
+        plateforme: v.plateforme || "Je ne sais pas", devis: note };
+  }
+}
 
 /** Champs du dossier (comme les champs personnalisés Asana). */
 export type Champ = { id: string; label: string; type: "text" | "number" | "choix"; options?: string[] };
