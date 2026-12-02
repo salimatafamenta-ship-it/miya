@@ -13,7 +13,7 @@ import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
 import { TOUTES_QUESTIONS } from "@/lib/questionnaire";
 import { missionDepuisSavoir } from "@/lib/savoirs";
 import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
-import { DECLENCHEURS, procedureDepuisEtapes, type Etape } from "@/lib/taches-miya";
+import { DECLENCHEURS, etapesDe, procedureDepuisEtapes, type Etape } from "@/lib/taches-miya";
 
 export type EtatAgent = Resultat | null;
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -85,6 +85,25 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
   }
 
   if (form.get("lancer") === "on") {
+    // Règle de Miya réglée sur ce départ (ex. « Nouvelle vente RA ») : elle passe avant l'assistant
+    const regle = await regleDeVente(supabase, user.id, depart.id);
+    if (regle) {
+      const correction = v.od || v.og ? `OD ${v.od || "non fournie"} ; OG ${v.og || "non fournie"}`
+        : "NON FOURNIE — demande-la à l'opticien (demander_prise_en_main) avant de créer quoi que ce soit.";
+      const contexte = [`Client : ${titre}`, `Type : ${type}`, v.telephone && `Téléphone : ${v.telephone}`,
+        v.mutuelle && `Mutuelle : ${v.mutuelle}`, v.plateforme && `Plateforme : ${v.plateforme}`,
+        `Nouvelle correction : ${correction}`, v.transition === "Oui" && `Transition ${v.couleur || ""}`.trim(),
+        v.notes && `Remarques : ${v.notes}`].filter(Boolean).join("\n");
+      if (!regle.accesId) {
+        await noter(supabase, data.id, `⚠️ Règle « ${regle.titre} » : ajoutez d'abord votre accès « ${regle.site} » dans Réglages › Accès.`);
+        redirect(`/espace/dossiers/${data.id}`);
+      }
+      const missionId = await missionDepuisSavoir(supabase, user.id,
+        { id: regle.id, titre: regle.titre, procedure: regle.procedure, acces_id: regle.accesId }, "vente", data.id, contexte);
+      await noter(supabase, data.id, `▶️ Règle Miya lancée : ${regle.titre}.`, "ia");
+      if (missionId) redirect(`/espace/missions/${missionId}`);
+      redirect(`/espace/dossiers/${data.id}`);
+    }
     const fichiers = (await Promise.all(form.getAll("pieces").map((f) => fichierDepuisFile(f as File))))
       .filter((f): f is NonNullable<typeof f> => !!f);
     const res = await executerAgent(supabase, user.id, depart.agent,
@@ -95,6 +114,21 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
     }
   }
   redirect(`/espace/dossiers/${data.id}`);
+}
+
+/**
+ * Tâche de Miya déclenchée par le départ d'une vente : celle du magasin (le créateur teste les siennes
+ * avant publication), sinon une tâche publiée. Avec l'accès au site correspondant, s'il existe.
+ */
+async function regleDeVente(supabase: Db, ownerId: string, depart: string) {
+  const { data: taches } = await supabase.from("savoir_faire").select("id, owner_id, titre, procedure, etapes, site, publie")
+    .eq("declencheur", depart).or(`publie.eq.true,owner_id.eq.${ownerId}`).order("updated_at", { ascending: false });
+  const t = taches?.find((x) => x.owner_id === ownerId) ?? taches?.find((x) => x.publie);
+  if (!t) return null;
+  const procedure = t.procedure?.trim() || procedureDepuisEtapes(etapesDe(t));
+  if (!procedure) return null;
+  const { data: acces } = await supabase.from("acces").select("id").eq("owner_id", ownerId).ilike("nom", t.site ?? "").limit(1).maybeSingle();
+  return { id: t.id as string, titre: t.titre as string, site: t.site as string | null, procedure, accesId: (acces?.id as string) ?? null };
 }
 
 /** Sous-dossier rattaché (comme une sous-tâche Asana), ex. les lentilles du client. */

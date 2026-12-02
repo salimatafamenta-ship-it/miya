@@ -5,13 +5,15 @@ type Savoir = { id: string; titre: string; procedure: string; acces_id: string |
 
 /** Crée la mission qui fait exécuter un savoir-faire appris par le robot (maintenant ou planifié). */
 export async function missionDepuisSavoir(
-  db: SupabaseClient, ownerId: string, sf: Savoir, origine: "manuel" | "planifie", dossierId: string | null = null,
+  db: SupabaseClient, ownerId: string, sf: Savoir, origine: "manuel" | "planifie" | "vente", dossierId: string | null = null,
+  contexte = "",
 ) {
   const { data: mag } = await db.from("magasins").select("autonomie").eq("owner_id", ownerId).maybeSingle();
   const { data } = await db.from("missions").insert({
     owner_id: ownerId, acces_id: sf.acces_id, type: "executer_savoir_faire", dossier_id: dossierId,
     titre: `${origine === "planifie" ? "⏰" : "▶️"} ${sf.titre}`,
     instructions: `Exécute la tâche « ${sf.titre} » en suivant exactement cette procédure apprise par le créateur de Miya :\n${sf.procedure}\n` +
+      (contexte ? `\nInformations données par l'opticien pour ce dossier :\n${contexte}\n` : "") +
       `Si une étape ne correspond pas à ce que tu vois à l'écran, appelle demander_prise_en_main.`,
     donnees: { savoir_faire_id: sf.id, origine },
     statut: origine === "planifie" && mag?.autonomie === "validation" ? "a_valider" : "en_attente",
