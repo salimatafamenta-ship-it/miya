@@ -36,9 +36,8 @@ export async function chargerClients(db: ReturnType<typeof createAdminClient>): 
   const nbDossiers = compte(dossiers), nbMissions = compte(missions);
   const abos = new Map((abonnements ?? []).map((a) => [a.owner_id, a as Abonnement]));
   const users = new Map((utilisateurs.data?.users ?? []).map((u) => [u.id, u]));
-  // Le compte créateur (rôle admin) sans magasin réel n'est pas un client
-  const estClient = (m: { owner_id: string; onboarding_termine: boolean }) =>
-    users.get(m.owner_id)?.app_metadata?.role !== "admin" || m.onboarding_termine;
+  // Les comptes créateurs (rôle admin) ne sont pas des clients
+  const estClient = (m: { owner_id: string }) => users.get(m.owner_id)?.app_metadata?.role !== "admin";
   return (magasins ?? []).filter(estClient).map((m) => {
     const p = (m.parametres ?? {}) as Record<string, unknown>;
     const u = users.get(m.owner_id);
