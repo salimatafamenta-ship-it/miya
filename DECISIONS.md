@@ -68,6 +68,22 @@ pris par défaut (modifiable) et ce qui reste à faire.
   (devis, accord PEC, facture ; l'ordonnance reste dans le logiciel).
 - Modification à la main : **oui, et chaque correction devient une leçon** pour les prochains dossiers.
 
+## Bloc 4 — Logiciels métier
+
+**Décidé**
+- **Miya ne travaille qu'avec les logiciels web** (ouverts dans un navigateur), comme My Easy et Optimum.
+  Un logiciel installé sur le PC n'est pas pris en charge : l'inscription le signale.
+
+**Par défaut (modifiable)**
+- Compte utilisé : celui de l'opticien, mot de passe déjà enregistré dans Chrome.
+- Documents déposés dans la fiche client : nommés « type + date » (ex. « Accord PEC Viamedis 02-12-2026 »).
+- Logiciel inconnu : Miya demande à l'opticien de lui montrer en prise en main, garde les gestes comme
+  savoir-faire, puis le fait seule.
+
+**⚠️ Rappel : à faire par Sola Santé**
+- Passer la migration `supabase/migrations/20261202_bloc3_dossiers.sql` dans Supabase (SQL Editor, projet
+  optique-agents), puis prévenir Claude : vérification de la base, puis déploiement Vercel + Railway.
+
 ## Inventaire Notion / Asana (au 02/12/2026)
 
 - Fiches « Comment faire » vides : My Easy, Optimum, Winoptic, Cosium, autre logiciel ; Carte Blanche, Itelis,

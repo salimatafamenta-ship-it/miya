@@ -33,9 +33,9 @@ export const QUESTIONNAIRE: Etape[] = [
     titre: "Votre logiciel et vos outils",
     intro: "L'assistant se connecte à ces outils pour faire le travail à votre place.",
     questions: [
-      { id: "logiciel", label: "Quel logiciel de gestion utilisez-vous ?", type: "text", requis: true, aide: "Nom de votre logiciel opticien" },
-      { id: "logiciel_acces", label: "Comment y accédez-vous ?", type: "choix", options: ["Dans un navigateur web (adresse internet)", "Logiciel installé sur l'ordinateur du magasin"], requis: true },
-      { id: "logiciel_url", label: "Adresse web du logiciel (si navigateur)", type: "text" },
+      { id: "logiciel", label: "Quel logiciel de gestion utilisez-vous ?", type: "text", requis: true,
+        aide: "Miya travaille uniquement avec les logiciels qui s'ouvrent dans un navigateur web (ex. My Easy, Optimum). Un logiciel installé sur l'ordinateur n'est pas pris en charge." },
+      { id: "logiciel_url", label: "Adresse web du logiciel", type: "text", requis: true, aide: "L'adresse que vous tapez dans Chrome pour l'ouvrir" },
       { id: "archivage", label: "Où archiver les documents des clients ?", type: "choix", options: ["Dans la fiche client du logiciel", "Dans la fiche client + dossier partagé"], defaut: "Dans la fiche client du logiciel" },
     ],
   },
