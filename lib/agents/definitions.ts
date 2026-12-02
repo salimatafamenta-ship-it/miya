@@ -23,9 +23,10 @@ Règles :
   aucun détail utile (ce que tu as fait, les valeurs clés, ce qui reste à faire). Style télégraphique,
   ex. « Ordonnance Dr Durand 12/03 lue : OD -2,25 (-0,50) 90°, OG -2,00, add +2,00. Valide jusqu'au
   12/03/2029. Reste : choix monture. »
-- Champ « champs_dossier » : remplis ce que tu sais du dossier (mutuelle, numero_pec, offre « A (100% Santé) »
+- Champ « champs_dossier » : liste des champs du dossier que tu connais (mutuelle, numero_pec, offre « A (100% Santé) »
   ou « B (libre) », montants en euros sans symbole, monture, prix_monture, verres, transition « Oui »/« Non »,
-  couleur). Mets null pour tout ce que tu ne sais pas : n'invente jamais.`;
+  couleur). N'y mets que ce que tu sais : n'invente jamais.
+- Un champ facultatif que tu ne connais pas : mets null, ou laisse-le de côté s'il n'accepte pas null.`;
 
 const nul = <T extends z.ZodType>(t: T) => t.nullable();
 

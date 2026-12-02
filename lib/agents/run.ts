@@ -20,8 +20,9 @@ export type Resultat =
   | { ok: false; agentId: string; error: string };
 
 // Champs ajoutés à tous les agents : rattachement au dossier + note de journal
-// Champs du dossier que l'agent a appris (null = inconnu : la valeur existante est gardée)
-const CHAMPS_DOSSIER = z.object(Object.fromEntries(CHAMPS_IDS.map((id) => [id, z.string().nullable()])));
+// Champs du dossier que l'agent a appris, en liste (un champ absent garde sa valeur) : un objet
+// à 12 champs « nullable » ferait dépasser la limite de l'API (16 paramètres facultatifs)
+const CHAMPS_DOSSIER = z.array(z.object({ champ: z.enum(CHAMPS_IDS as [string, ...string[]]), valeur: z.string() }));
 const CHAMPS_COMMUNS = { client_dossier: z.string().nullable(), observation: z.string(), champs_dossier: CHAMPS_DOSSIER };
 
 const SUPERVISEUR_SYSTEM = `Tu es le superviseur qualité des assistants d'un magasin d'optique.
@@ -51,6 +52,36 @@ function blocsFichiers(fichiers: Fichier[]): Anthropic.ContentBlockParam[] {
   return blocs;
 }
 
+// L'API refuse un schéma avec plus de 16 paramètres « nullable » (unions). Au-delà, les champs
+// nullable en trop deviennent facultatifs (absents = inconnus), puis on remet null à leur place.
+const MAX_UNIONS = 16;
+
+function adapterSchema(s: z.ZodType, budget: { reste: number }): z.ZodType {
+  if (s instanceof z.ZodObject) {
+    const shape: Record<string, z.ZodType> = {};
+    for (const [k, v] of Object.entries(s.shape as Record<string, z.ZodType>)) {
+      if (v instanceof z.ZodNullable) {
+        const inner = adapterSchema(v.unwrap() as z.ZodType, budget);
+        shape[k] = budget.reste-- > 0 ? inner.nullable() : inner.optional();
+      } else shape[k] = adapterSchema(v, budget);
+    }
+    return z.object(shape);
+  }
+  if (s instanceof z.ZodArray) return z.array(adapterSchema(s.element as z.ZodType, budget));
+  return s;
+}
+
+function remettreNull(s: z.ZodType, v: unknown): unknown {
+  if (s instanceof z.ZodNullable) return v === undefined ? null : remettreNull(s.unwrap() as z.ZodType, v);
+  if (s instanceof z.ZodObject && v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    for (const [k, f] of Object.entries(s.shape as Record<string, z.ZodType>)) o[k] = remettreNull(f, o[k]);
+    return o;
+  }
+  if (s instanceof z.ZodArray && Array.isArray(v)) return v.map((x) => remettreNull(s.element as z.ZodType, x));
+  return v;
+}
+
 /** Appel Claude avec sortie structurée validée par le schéma Zod. */
 export async function appelerClaude<S extends z.ZodType>(opts: {
   system: string;
@@ -67,14 +98,14 @@ export async function appelerClaude<S extends z.ZodType>(opts: {
       { type: "text", text: SYSTEM_COMMUN },
       { type: "text", text: opts.system, cache_control: { type: "ephemeral" } },
     ],
-    output_config: { effort: opts.effort, format: zodOutputFormat(opts.schema) },
+    output_config: { effort: opts.effort, format: zodOutputFormat(adapterSchema(opts.schema, { reste: MAX_UNIONS - 1 })) },
     messages: [{ role: "user", content: [...blocsFichiers(opts.fichiers), { type: "text", text: opts.texte }] }],
   });
 
   if (response.stop_reason === "refusal") throw new Error("La demande n'a pas pu être traitée par l'assistant.");
   if (response.stop_reason === "max_tokens") throw new Error("Document trop long : réponse incomplète.");
   if (!response.parsed_output) throw new Error("Réponse illisible, réessayez.");
-  return response.parsed_output as z.infer<S>;
+  return remettreNull(opts.schema, response.parsed_output) as z.infer<S>;
 }
 
 async function chargerContexte(
@@ -206,8 +237,8 @@ export async function executerAgent(
         owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: agentId, texte: String(output.observation ?? ""),
       });
       const { data: dos } = await db.from("dossiers").select("champs").eq("id", dossierId).maybeSingle();
-      const appris = Object.fromEntries(Object.entries((output.champs_dossier ?? {}) as Record<string, string | null>)
-        .filter(([, v]) => v != null && String(v).trim() !== ""));
+      const appris = Object.fromEntries(((output.champs_dossier ?? []) as { champ: string; valeur: string }[])
+        .filter((c) => c.valeur?.trim()).map((c) => [c.champ, c.valeur.trim()]));
       await db.from("dossiers").update({
         updated_at: new Date().toISOString(), resume: String(output.observation ?? "").slice(0, 500),
         champs: { ...((dos?.champs as Record<string, string>) ?? {}), ...appris },
