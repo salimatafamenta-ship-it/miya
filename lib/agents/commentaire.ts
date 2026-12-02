@@ -65,6 +65,7 @@ export async function reagirAuCommentaire(
 
   const { data: d } = await db.from("dossiers").select("titre, type, etape, champs, resume").eq("id", dossierId).maybeSingle();
   if (!d) return {};
+  const titreDossier = d.titre as string;
   const [{ data: obs }, { data: missions }, { data: taches }, { data: docs }, { data: savoirs }] = await Promise.all([
     db.from("observations").select("auteur, agent_id, texte, created_at").eq("dossier_id", dossierId)
       .order("created_at", { ascending: false }).limit(20),
@@ -110,8 +111,13 @@ export async function reagirAuCommentaire(
   for (const titre of r.taches_a_creer.filter((t) => t.trim())) {
     await db.from("taches").insert({ owner_id: ownerId, dossier_id: dossierId, titre, type: "autre", source: "agent" });
   }
-  if (r.repondre && r.reponse.trim()) await dire(r.reponse.trim());
+  const res = await agir(r);
+  // La réponse va dans la conversation, avec le lien pour suivre la mission en direct
+  const lien = res.missionId ? `\n/espace/missions/${res.missionId}` : "";
+  if ((r.repondre && r.reponse.trim()) || lien) await dire(`${r.reponse.trim() || "C'est parti."}${lien}`);
+  return res;
 
+  async function agir(r: z.infer<typeof SCHEMA>): Promise<Reaction> {
   const mission = (missions ?? []).find((m) => m.id === r.mission_id);
   switch (r.action) {
     case "relancer_mission": {
@@ -133,7 +139,7 @@ export async function reagirAuCommentaire(
       if (!agent) break;
       const entrees = Object.fromEntries(r.agent_entrees.map((e) => [e.cle, e.valeur]));
       const fichiers = r.utiliser_documents || agent.fichier === "requis" ? await documentsDuDossier(db, docs ?? []) : [];
-      const res = await executerAgent(db, ownerId, agent.id, { client: d.titre, ...entrees }, fichiers, { dossierId, conserver: false });
+      const res = await executerAgent(db, ownerId, agent.id, { client: titreDossier, ...entrees }, fichiers, { dossierId, conserver: false });
       if (!res.ok) { await dire(`⚠️ ${agent.titre} : ${res.error}`); return { erreur: res.error }; }
       return { missionId: res.missionId ?? null };
     }
@@ -147,6 +153,7 @@ export async function reagirAuCommentaire(
     }
   }
   return {};
+  }
 }
 
 /** Documents du dossier lisibles par Claude (photos, PDF), pour relancer un assistant. */

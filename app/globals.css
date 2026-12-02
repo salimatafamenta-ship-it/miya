@@ -239,6 +239,19 @@ tr.muted td { opacity: .55; }
 .fil-commentaire { border-left: 3px solid var(--border); padding-left: .5rem; }
 .fil-correction { border-left: 3px solid #f59e0b; padding-left: .5rem; }
 .filtres { flex-wrap: wrap; gap: .5rem; }
+
+/* Conversation du dossier : opticien à droite, Miya à gauche, événements au centre */
+.conversation { display: flex; flex-direction: column; gap: .75rem; }
+.bulles { list-style: none; margin: 0; padding: .25rem; display: flex; flex-direction: column-reverse; gap: .6rem; max-height: 60vh; overflow-y: auto; }
+.bulle { max-width: 85%; padding: .55rem .8rem; border-radius: 14px; display: flex; flex-direction: column; gap: .3rem; }
+.bulle p { margin: 0; }
+.bulle .qui { font-size: .75rem; color: var(--muted); }
+.bulle.moi { align-self: flex-end; background: var(--accent-soft); border-bottom-right-radius: 4px; }
+.bulle.miya { align-self: flex-start; background: var(--sidebar); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+.bulle.evenement { align-self: center; max-width: 95%; padding: .2rem .6rem; font-size: .82rem; color: var(--muted); text-align: center; }
+.bulle.evenement.fil-correction { color: var(--warn); }
+.bulle .btn { align-self: flex-start; }
+.saisie { display: flex; flex-direction: column; gap: .5rem; border-top: 1px solid var(--border); padding-top: .75rem; }
 .filtres .bascule { margin-left: auto; }
 .liste-dossiers tr.sous-dossier td { background: transparent; color: var(--muted); }
 .liste-dossiers tr.sous-dossier td:first-child { padding-left: 1.5rem; }

@@ -119,25 +119,33 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             </form>
           </section>
 
-          <section className="card">
-            <h2>Fil du dossier</h2>
-            <form action={ajouterCommentaire} className="stack">
+          <section className="card conversation">
+            <h2>💬 Conversation avec Miya</h2>
+            {/* Liste du plus récent au plus ancien, affichée à l'envers : on arrive en bas, sur le dernier message */}
+            <ul className="bulles">
+              {fil.map((e, i) => {
+                const heure = new Date(e.t).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+                const mission = e.texte.match(/\/espace\/missions\/[0-9a-f-]{36}/)?.[0];
+                const texte = mission ? e.texte.replace(mission, "").trim() : e.texte;
+                const cote = e.genre === "commentaire" ? "moi" : e.qui.startsWith("Miya") && e.genre === "note" ? "miya" : "evenement";
+                return (
+                  <li key={i} className={`bulle ${cote} fil-${e.genre}`}>
+                    <span className="qui">{cote === "miya" ? "🤖 Miya" : cote === "moi" ? e.qui : e.icone} · {heure}</span>
+                    {e.lien ? <a href={e.lien}>{texte}</a> : <p className="pre">{texte}</p>}
+                    {mission && <a href={mission} className="btn secondary">▶️ Suivre Miya en direct</a>}
+                  </li>
+                );
+              })}
+              {!fil.length && <li className="bulle evenement">Écrivez à Miya ce qu'il faut faire sur ce dossier.</li>}
+            </ul>
+            <form action={ajouterCommentaire} className="saisie">
               <input type="hidden" name="dossier_id" value={d.id} />
-              <textarea name="texte" rows={2} placeholder="Commentaire pour l'équipe ou consigne pour Miya (ex. « reprends la commande »)…" required />
+              <textarea name="texte" rows={2} placeholder="Écrivez à Miya (ex. « reprends le dossier sur MyEasy ») ou une note pour l'équipe…" required />
               <div className="row between">
-                <label className="row"><input type="checkbox" name="miya" defaultChecked /> Miya lit et agit</label>
-                <BoutonEnvoi className="secondary" attente="⏳ Miya s'en occupe…">💬 Commenter</BoutonEnvoi>
+                <label className="row muted"><input type="checkbox" name="miya" defaultChecked /> Miya lit et répond</label>
+                <BoutonEnvoi attente="⏳ Miya réfléchit…">Envoyer</BoutonEnvoi>
               </div>
             </form>
-            <ul className="journal">
-              {fil.map((e, i) => (
-                <li key={i} className={`fil-${e.genre}`}>
-                  <span className="muted">{e.icone} {new Date(e.t).toLocaleString("fr-FR")} · {e.qui}</span>
-                  {e.lien ? <p><a href={e.lien}>{e.texte}</a></p> : <p className="pre">{e.texte}</p>}
-                </li>
-              ))}
-              {!fil.length && <li className="muted">Rien pour l'instant.</li>}
-            </ul>
           </section>
         </div>
 

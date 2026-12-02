@@ -206,11 +206,8 @@ export async function ajouterCommentaire(form: FormData) {
     dossier_id: id, auteur: "opticien", genre: "commentaire", texte, auteur_nom: user.email?.split("@")[0] ?? null,
   });
   await supabase.from("dossiers").update({ updated_at: new Date().toISOString() }).eq("id", id);
-  // Miya lit le commentaire et agit (relance, consigne au robot, assistant, champs…)
-  if (form.get("miya") === "on") {
-    const { missionId } = await reagirAuCommentaire(supabase, user.id, id, texte);
-    if (missionId) redirect(`/espace/missions/${missionId}`);
-  }
+  // Miya lit le message, agit (relance, consigne au robot, assistant, champs…) et répond dans la conversation
+  if (form.get("miya") === "on") await reagirAuCommentaire(supabase, user.id, id, texte);
   revalidatePath(`/espace/dossiers/${id}`);
 }
 
