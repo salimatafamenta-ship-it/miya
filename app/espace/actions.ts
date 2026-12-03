@@ -599,6 +599,33 @@ const MARQUE_FAVORI = "⭐ Favori importé de Chrome (adresse seule).";
  * Import depuis Chrome (mots de passe CSV / favoris HTML) des seuls sites cochés par l'opticien.
  * Mots de passe chiffrés aussitôt ; même site + même identifiant = mise à jour, pas de doublon.
  */
+/**
+ * Mode « compléter » : recroise un export Chrome avec les sites DÉJÀ enregistrés et remplit seulement
+ * les champs vides (identifiant, mot de passe). N'ajoute aucun site, ne remplace rien de déjà rempli.
+ */
+export async function completerAccesChrome(lignes: { cible_id: string; identifiant: string; mot_de_passe: string }[]): Promise<{ ok: boolean; message: string }> {
+  const { user } = await requireUser();
+  if (!Array.isArray(lignes) || !lignes.length || lignes.length > 300) return { ok: false, message: "Rien à compléter." };
+  // Lecture serveur filtrée sur le magasin : la colonne chiffrée n'est pas lisible par l'opticien
+  const admin = createAdminClient();
+  const { data: sites } = await admin.from("acces").select("id, identifiant, mot_de_passe_chiffre").eq("owner_id", user.id);
+  const parId = new Map((sites ?? []).map((s) => [s.id as string, s]));
+  let mdp = 0, ident = 0;
+  for (const l of lignes) {
+    const s = parId.get(String(l.cible_id));
+    if (!s) continue; // jamais de nouveau site dans ce mode
+    const maj: Record<string, string> = {};
+    if (!s.identifiant && l.identifiant) { maj.identifiant = String(l.identifiant).slice(0, 200); ident++; }
+    if (!s.mot_de_passe_chiffre && l.mot_de_passe) { maj.mot_de_passe_chiffre = chiffrer(String(l.mot_de_passe)); mdp++; }
+    if (Object.keys(maj).length) {
+      await admin.from("acces").update({ ...maj, consignes: "" }).eq("id", s.id).eq("owner_id", user.id).like("consignes", "⭐%");
+      await admin.from("acces").update(maj).eq("id", s.id).eq("owner_id", user.id).not("consignes", "like", "⭐%");
+    }
+  }
+  revalidatePath("/espace/acces");
+  return { ok: true, message: `✅ Complété : ${mdp} mot(s) de passe et ${ident} identifiant(s) ajoutés. Aucun site ajouté. Pensez à supprimer le fichier CSV.` };
+}
+
 export async function importerAccesChrome(lignes: LigneImport[]): Promise<{ ok: boolean; message: string }> {
   const { supabase, user } = await requireUser();
   if (!Array.isArray(lignes) || !lignes.length || lignes.length > 300) return { ok: false, message: "Rien à importer." };

@@ -1,7 +1,10 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { importerAccesChrome, type LigneImport } from "../actions";
+import { completerAccesChrome, importerAccesChrome, type LigneImport } from "../actions";
+
+/** Site déjà enregistré (sans mot de passe en clair : seulement s'il en a un). */
+export type SiteExistant = { id: string; nom: string; hote: string; identifiant: string; aMdp: boolean };
 
 type Ligne = LigneImport & { cle: string; coche: boolean; aMotDePasse: boolean };
 const hoteDe = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } };
@@ -52,8 +55,10 @@ function lireCsv(texte: string): string[][] {
  * Import depuis Chrome : fichier des mots de passe (CSV) et/ou des favoris (HTML). Tout est lu ici,
  * dans le navigateur ; seules les lignes cochées partent au serveur, qui chiffre aussitôt les mots de passe.
  */
-export function ImportChrome() {
+export function ImportChrome({ existants }: { existants: SiteExistant[] }) {
   const [lignes, setLignes] = useState<Ligne[]>([]);
+  // Compléter : seulement les sites déjà enregistrés (le tri est fait) ; Ajouter : nouveaux sites aussi
+  const [mode, setMode] = useState<"completer" | "ajouter">(existants.length ? "completer" : "ajouter");
   const [message, setMessage] = useState("");
   const [enCours, demarrer] = useTransition();
 
@@ -93,6 +98,21 @@ export function ImportChrome() {
   const couvert = (l: Ligne) => l.source === "favori" && sitesAvecCompte.has(hoteDe(l.url));
   const cochees = lignes.filter((l) => l.coche && !couvert(l));
 
+  // Croisement fichier ↔ sites déjà enregistrés : ce que chaque ligne viendrait remplir
+  const complements = lignes.filter((l) => l.source === "mdp").flatMap((l) => {
+    const site = existants.find((e) => e.hote === hoteDe(l.url) && (!e.identifiant || e.identifiant === l.identifiant));
+    if (!site) return [];
+    const ajoute = [!site.aMdp && l.mot_de_passe ? "mot de passe" : "", !site.identifiant && l.identifiant ? "identifiant" : ""].filter(Boolean);
+    return ajoute.length ? [{ site, ligne: l, ajoute }] : [];
+  }).filter((c, i, t) => t.findIndex((x) => x.site.id === c.site.id) === i); // un seul complément par site
+  const dejaComplets = existants.filter((e) => e.aMdp && e.identifiant).length;
+
+  const completer = () => demarrer(async () => {
+    const r = await completerAccesChrome(complements.map((c) => ({ cible_id: c.site.id, identifiant: c.ligne.identifiant, mot_de_passe: c.ligne.mot_de_passe })));
+    setMessage(r.message);
+    if (r.ok) setLignes([]);
+  });
+
   const importer = () => demarrer(async () => {
     const r = await importerAccesChrome(cochees.map(({ nom, url, identifiant, mot_de_passe, type, source, interface: i }) => ({ nom, url, identifiant, mot_de_passe, type, source, interface: i })));
     setMessage(r.message);
@@ -116,7 +136,41 @@ export function ImportChrome() {
         </label>
       </div>
 
-      {!!lignes.length && (
+      {!!existants.length && (
+        <div className="bascule" role="radiogroup" aria-label="Mode d'import">
+          <button type="button" className={mode === "completer" ? "actif" : ""} onClick={() => setMode("completer")}>🧩 Compléter les sites déjà enregistrés</button>
+          <button type="button" className={mode === "ajouter" ? "actif" : ""} onClick={() => setMode("ajouter")}>➕ Ajouter de nouveaux sites</button>
+        </div>
+      )}
+      {mode === "completer" && (
+        <p className="muted">Miya recroise le fichier avec vos {existants.length} sites et remplit seulement ce qui manque
+          (mot de passe, identifiant). Aucun nouveau site n'est ajouté, rien de déjà rempli n'est remplacé.</p>
+      )}
+
+      {mode === "completer" && !!lignes.length && (
+        <>
+          <h3>🧩 À compléter — {complements.length} site(s)</h3>
+          {complements.length ? (
+            <div className="import-chrome">
+              {complements.map((c) => (
+                <div key={c.site.id} className="row ligne-import cochee">
+                  <strong>{c.site.nom}</strong>
+                  <span className="muted">{c.site.hote} · ajoutera : {c.ajoute.join(" + ")}{c.ligne.identifiant ? ` (${c.ligne.identifiant})` : ""}</span>
+                </div>
+              ))}
+            </div>
+          ) : <p className="muted">Rien à compléter : le fichier n'apporte rien de nouveau pour vos sites.</p>}
+          <p className="muted">{dejaComplets} site(s) déjà complets. Les sites du fichier qui ne sont pas chez vous sont ignorés.</p>
+          <div className="row">
+            <button type="button" onClick={completer} disabled={enCours || !complements.length}>
+              {enCours ? "En cours…" : `Compléter ${complements.length} site(s)`}
+            </button>
+            <button type="button" className="secondary" onClick={() => setLignes([])}>Annuler</button>
+          </div>
+        </>
+      )}
+
+      {mode === "ajouter" && !!lignes.length && (
         <>
           <p className="muted">Cochez uniquement les sites professionnels ({cochees.length} cochés sur {lignes.length}). Les sites reconnus sont déjà cochés.</p>
           {(["mdp", "favori"] as const).map((src) => {

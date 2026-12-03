@@ -502,3 +502,6 @@ pre.commande { white-space: pre-wrap; word-break: break-all; background: var(--s
 .ligne-site { padding: .45rem 0; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: .2rem; }
 .ligne-site .choix { font-size: .9rem; }
 .ligne-site details summary { font-size: .85rem; cursor: pointer; }
+
+.bascule button { border: 0; background: transparent; color: var(--muted); padding: .32rem .9rem; border-radius: 999px; font-size: .88rem; cursor: pointer; }
+.bascule button.actif { background: var(--card); color: var(--text); font-weight: 500; box-shadow: var(--shadow); }
