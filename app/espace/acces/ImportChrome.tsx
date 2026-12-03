@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { importerAccesChrome, type LigneImport } from "../actions";
 
 type Ligne = LigneImport & { cle: string; coche: boolean; aMotDePasse: boolean };
+const hoteDe = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } };
 
 const TYPES: Record<string, string> = {
   logiciel: "💻 Logiciel du magasin", portail_mutuelle: "🏥 Tiers payant / mutuelle", verrier: "🔬 Verrier", autre: "🔗 Autre",
@@ -69,7 +70,7 @@ export function ImportChrome() {
     ajouter(rows.filter((r) => /^https?:\/\//.test(r[iUrl] ?? "")).map((r) => {
       const url = r[iUrl]; const t = typeDe(url);
       return { cle: `${url}|${r[iId] ?? ""}`, nom: nomDe(r[iNom] ?? "", url), url, identifiant: r[iId] ?? "",
-        mot_de_passe: r[iMdp] ?? "", type: t.type, coche: t.pro, aMotDePasse: !!r[iMdp] };
+        mot_de_passe: r[iMdp] ?? "", type: t.type, coche: t.pro, aMotDePasse: !!r[iMdp], source: "mdp" as const };
     }));
     setMessage("");
   };
@@ -81,16 +82,19 @@ export function ImportChrome() {
     if (!liens.length) { setMessage("Aucun favori trouvé dans ce fichier."); return; }
     ajouter(liens.map((a) => {
       const t = typeDe(a.url);
-      return { cle: `${a.url}|`, nom: nomDe(a.titre, a.url), url: a.url, identifiant: "", mot_de_passe: "", type: t.type, coche: t.pro, aMotDePasse: false };
+      return { cle: `${a.url}|`, nom: nomDe(a.titre, a.url), url: a.url, identifiant: "", mot_de_passe: "", type: t.type, coche: t.pro, aMotDePasse: false, source: "favori" as const };
     }));
     setMessage("");
   };
 
   const maj = (cle: string, p: Partial<Ligne>) => setLignes((l) => l.map((x) => (x.cle === cle ? { ...x, ...p } : x)));
-  const cochees = lignes.filter((l) => l.coche);
+  // Un favori dont le site a déjà un compte (mot de passe) n'apporte rien : décoché, signalé
+  const sitesAvecCompte = new Set(lignes.filter((l) => l.source === "mdp").map((l) => hoteDe(l.url)));
+  const couvert = (l: Ligne) => l.source === "favori" && sitesAvecCompte.has(hoteDe(l.url));
+  const cochees = lignes.filter((l) => l.coche && !couvert(l));
 
   const importer = () => demarrer(async () => {
-    const r = await importerAccesChrome(cochees.map(({ nom, url, identifiant, mot_de_passe, type }) => ({ nom, url, identifiant, mot_de_passe, type })));
+    const r = await importerAccesChrome(cochees.map(({ nom, url, identifiant, mot_de_passe, type, source }) => ({ nom, url, identifiant, mot_de_passe, type, source })));
     setMessage(r.message);
     if (r.ok) setLignes([]); // les mots de passe ne restent pas affichables dans la page
   });
@@ -115,18 +119,30 @@ export function ImportChrome() {
       {!!lignes.length && (
         <>
           <p className="muted">Cochez uniquement les sites professionnels ({cochees.length} cochés sur {lignes.length}). Les sites reconnus sont déjà cochés.</p>
-          <div className="import-chrome">
-            {lignes.map((l) => (
-              <label key={l.cle} className={`row ligne-import${l.coche ? " cochee" : ""}`}>
-                <input type="checkbox" checked={l.coche} onChange={(e) => maj(l.cle, { coche: e.target.checked })} />
-                <input value={l.nom} onChange={(e) => maj(l.cle, { nom: e.target.value })} aria-label="Nom du site" />
-                <select value={l.type} onChange={(e) => maj(l.cle, { type: e.target.value as LigneImport["type"] })} aria-label="Type">
-                  {Object.entries(TYPES).map(([v, t]) => <option key={v} value={v}>{t}</option>)}
-                </select>
-                <span className="muted">{l.identifiant || "—"} · {l.aMotDePasse ? "🔒 mot de passe" : "pas de mot de passe"} · {(() => { try { return new URL(l.url).hostname; } catch { return l.url; } })()}</span>
-              </label>
-            ))}
-          </div>
+          {(["mdp", "favori"] as const).map((src) => {
+            const groupe = lignes.filter((l) => l.source === src);
+            if (!groupe.length) return null;
+            return (
+              <div key={src} className="stack">
+                <h3>{src === "mdp" ? "🔑 Comptes (identifiant + mot de passe)" : "⭐ Favoris (adresses seules, sans mot de passe)"} — {groupe.length}</h3>
+                <div className="import-chrome">
+                  {groupe.map((l) => (
+                    <label key={l.cle} className={`row ligne-import${l.coche && !couvert(l) ? " cochee" : ""}`}>
+                      <input type="checkbox" checked={l.coche && !couvert(l)} disabled={couvert(l)} onChange={(e) => maj(l.cle, { coche: e.target.checked })} />
+                      <input value={l.nom} onChange={(e) => maj(l.cle, { nom: e.target.value })} aria-label="Nom du site" />
+                      <select value={l.type} onChange={(e) => maj(l.cle, { type: e.target.value as LigneImport["type"] })} aria-label="Type">
+                        {Object.entries(TYPES).map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+                      </select>
+                      <span className="muted">
+                        {src === "mdp" ? `${l.identifiant || "—"} · ${l.aMotDePasse ? "🔒 mot de passe" : "pas de mot de passe"} · ` : ""}
+                        {hoteDe(l.url)}{couvert(l) ? " · déjà couvert par un compte" : ""}
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
           <div className="row">
             <button type="button" onClick={importer} disabled={enCours || !cochees.length}>
               {enCours ? "Import…" : `Importer ${cochees.length} site(s)`}

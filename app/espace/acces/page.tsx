@@ -59,9 +59,10 @@ export default async function AccesPage() {
             <div className="row between">
               <label className="row choix">
                 <input type="checkbox" name="ids" value={a.id} form="suppression-groupee" aria-label={`Sélectionner ${a.nom}`} />
-                <span>{TYPES[a.type] ?? a.type} — <strong>{a.nom}</strong><br />
+                <span>{TYPES[a.type] ?? a.type} — <strong>{a.nom}</strong>{" "}
+                  {a.identifiant || aMdp.has(a.id) ? <span className="badge etape-paye">🔑 Compte</span> : <span className="badge etape-devis">⭐ Favori · adresse seule</span>}<br />
                   <span className="muted">{a.url}{a.identifiant && ` · ${a.identifiant}`}{aMdp.has(a.id) ? " · 🔒 mot de passe enregistré" : ""}</span>
-                  {a.consignes && <><br /><span className="muted pre">📚 {a.consignes}</span></>}
+                  {a.consignes && !a.consignes.startsWith("⭐") && <><br /><span className="muted pre">📚 {a.consignes}</span></>}
                 </span>
               </label>
               <form action={supprimerAcces.bind(null, a.id)}><button className="secondary">Supprimer</button></form>

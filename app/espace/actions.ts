@@ -582,7 +582,13 @@ export async function ajouterAcces(form: FormData) {
   revalidatePath("/espace/acces");
 }
 
-export type LigneImport = { nom: string; url: string; identifiant: string; mot_de_passe: string; type: "logiciel" | "portail_mutuelle" | "verrier" | "autre" };
+export type LigneImport = {
+  nom: string; url: string; identifiant: string; mot_de_passe: string;
+  type: "logiciel" | "portail_mutuelle" | "verrier" | "autre";
+  /** mdp = compte (fichier des mots de passe) ; favori = adresse seule (fichier des favoris) */
+  source: "mdp" | "favori";
+};
+const MARQUE_FAVORI = "⭐ Favori importé de Chrome (adresse seule).";
 
 /**
  * Import depuis Chrome (mots de passe CSV / favoris HTML) des seuls sites cochés par l'opticien.
@@ -591,7 +597,7 @@ export type LigneImport = { nom: string; url: string; identifiant: string; mot_d
 export async function importerAccesChrome(lignes: LigneImport[]): Promise<{ ok: boolean; message: string }> {
   const { supabase, user } = await requireUser();
   if (!Array.isArray(lignes) || !lignes.length || lignes.length > 300) return { ok: false, message: "Rien à importer." };
-  const { data: existants } = await supabase.from("acces").select("id, url, identifiant").eq("owner_id", user.id);
+  const { data: existants } = await supabase.from("acces").select("id, url, identifiant, consignes").eq("owner_id", user.id);
   const hote = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
   let crees = 0, mis = 0;
   for (const l of lignes) {
@@ -601,11 +607,25 @@ export async function importerAccesChrome(lignes: LigneImport[]): Promise<{ ok: 
     const type = (["logiciel", "portail_mutuelle", "verrier", "autre"] as const).includes(l.type) ? l.type : "autre";
     const identifiant = String(l.identifiant ?? "").slice(0, 200);
     const mdp = String(l.mot_de_passe ?? "");
-    const deja = (existants ?? []).find((a) => hote(a.url) === hote(url.href) && (a.identifiant ?? "") === identifiant);
+    // Favori : seulement si aucun site enregistré n'a déjà cette adresse (sinon il n'apporte rien)
+    if (l.source === "favori") {
+      if ((existants ?? []).some((a) => hote(a.url) === hote(url.href))) continue;
+      await supabase.from("acces").insert({ nom: String(l.nom ?? "").slice(0, 80) || url.hostname, type, url: url.href,
+        identifiant: "", mot_de_passe_chiffre: "", consignes: MARQUE_FAVORI });
+      existants?.push({ id: "", url: url.href, identifiant: "", consignes: MARQUE_FAVORI });
+      crees++; continue;
+    }
+    const deja = (existants ?? []).find((a) => hote(a.url) === hote(url.href) && ((a.identifiant ?? "") === identifiant || !a.identifiant));
     const champs = { nom: String(l.nom ?? "").slice(0, 80) || url.hostname, type, url: url.href, identifiant,
       ...(mdp ? { mot_de_passe_chiffre: chiffrer(mdp) } : {}) };
-    if (deja) { await supabase.from("acces").update(champs).eq("id", deja.id); mis++; }
-    else { await supabase.from("acces").insert({ ...champs, mot_de_passe_chiffre: mdp ? chiffrer(mdp) : "" }); crees++; }
+    if (deja) {
+      // Seule la mention « favori » est retirée : les consignes apprises par le robot restent
+      await supabase.from("acces").update({ ...champs, ...(deja.consignes?.startsWith("⭐") ? { consignes: null } : {}) }).eq("id", deja.id);
+      deja.identifiant = identifiant; mis++; // un favori devient un compte ; le compte suivant du même site ne l'écrase pas
+    } else {
+      await supabase.from("acces").insert({ ...champs, mot_de_passe_chiffre: mdp ? chiffrer(mdp) : "" });
+      existants?.push({ id: "", url: url.href, identifiant, consignes: null }); crees++;
+    }
   }
   revalidatePath("/espace/acces");
   return { ok: true, message: `✅ ${crees} site(s) ajouté(s), ${mis} mis à jour. Pensez à supprimer le fichier CSV de l'ordinateur.` };
