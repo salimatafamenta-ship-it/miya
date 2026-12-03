@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { SUJET_PAR_ID, TOUTES_CONNAISSANCES, type Sujet } from "./connaissances";
+import { PLATEFORMES, SUJET_PAR_ID, TOUTES_CONNAISSANCES, facturationPlateforme, slug, type Sujet } from "./connaissances";
 import type { Question } from "./questionnaire";
 import { MAILS_TYPES, mailsTypesEnTexte } from "./mails-types";
 
@@ -87,5 +87,7 @@ export function depuisQuestionnaire(p: Record<string, unknown> | null | undefine
   if (/^Systématiquement/.test(s("pec_auto"))) r["pec.moment"] = "Dès le devis, avant que le client parte";
   // E-mails types : le modèle de Miya, que l'opticien modifie à son goût
   for (const m of MAILS_TYPES) r[m.id] = m.texte;
+  // Facturation aux plateformes : ce qu'on sait déjà (Almerys, CGRM, Génération…), sinon le cas général du portail
+  for (const p of PLATEFORMES) r[`plateforme-${slug(p)}.facturation`] = facturationPlateforme(slug(p));
   return r;
 }

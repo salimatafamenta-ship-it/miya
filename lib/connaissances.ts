@@ -30,6 +30,15 @@ export const VERRIERS = [
   "Nikon", "Digital Vision", "Mont Royal", "Hephilens",
 ];
 
+/** Ce que chaque plateforme demande pour payer (règles de base, l'opticien peut corriger). */
+export const FACTURATION_PLATEFORMES: Record<string, string> = {
+  almerys: "Par e-mail : facture + accord de prise en charge + ordonnance.",
+  cgrm: "Sur le portail : bon de livraison, numéro de facture et date de facture.",
+  generation: "Facture + ordonnance, avec le numéro et la date de facture.",
+};
+const PAR_DEFAUT_PORTAIL = "Sur le portail : numéro de facture et date de facture.";
+export const facturationPlateforme = (id: string) => FACTURATION_PLATEFORMES[id] ?? PAR_DEFAUT_PORTAIL;
+
 export const slug = (nom: string) =>
   nom.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const trouver = (liste: string[], libre: string) => liste.find((p) => libre.toLowerCase().includes(p.toLowerCase().split(/[ /]/)[0]));
@@ -47,6 +56,7 @@ function sujetPlateforme(nom: string): Sujet {
       texte(`${s}.verriers_imposes`, "Verriers ou marques imposés par ce réseau ?", "ex. uniquement Novacel"),
       choix(`${s}.reglement`, "Comment êtes-vous payé de la part mutuelle ?", ["Automatiquement après télétransmission", "En déposant la facture sur le portail", "En envoyant la facture par email", "Autre"]),
       texte(`${s}.pieces`, "Pièces à joindre sur cette plateforme ?", "ex. ordonnance, devis signé, carte mutuelle"),
+      texte(`${s}.facturation`, "Pour être payé : que faut-il envoyer après la facture, et comment ?", "ex. portail : n° et date de facture ; e-mail : facture + accord + ordonnance"),
       habitude(s),
     ],
   };
