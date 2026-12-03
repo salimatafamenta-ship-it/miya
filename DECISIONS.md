@@ -189,3 +189,7 @@ pris par défaut (modifiable) et ce qui reste à faire.
 - Mot de passe qui ne fonctionne pas pendant une mission : bandeau d'alerte affiché dans l'app + message WhatsApp ou
   email à l'opticien (lien direct pour corriger le mot de passe), pour que Miya puisse reprendre le travail.
   Prérequis : choisir l'outil d'envoi WhatsApp (ex. API WhatsApp Business) et email (Brevo / Resend).
+- Profil Chrome du robot sans compte Google synchronisé : quand Miya crée ou découvre un site (MyEasy, plateforme,
+  verrier…), elle l'enregistre elle-même dans le Chrome qu'elle utilise — en FAVORI, et avec l'identifiant / mot de
+  passe du coffre-fort de Miya dans le gestionnaire de mots de passe de ce Chrome — pour que ce navigateur reste
+  complet et à jour, comme un profil Google synchronisé. (À faire à la finalisation de l'app.)
