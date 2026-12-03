@@ -46,6 +46,8 @@ export const QUESTIONNAIRE: Etape[] = [
       { id: "tiers_payant", label: "Pratiquez-vous le tiers payant ?", type: "choix", options: ["Sécu + mutuelle", "Mutuelle uniquement", "Sécu uniquement", "Non"], requis: true },
       { id: "plateformes", label: "Plateformes de tiers payant utilisées", type: "multi", options: ["Almerys", "Viamedis", "SP Santé", "iSanté", "Actil"], autre: true, requis: true },
       { id: "reseaux", label: "Réseaux de soins dont vous êtes partenaire", type: "multi", options: ["Kalixia", "Itelis", "Santéclair", "Sévéane", "Carte Blanche", "Aucun"], autre: true },
+      { id: "pec_logiciel", label: "Faites-vous les demandes de prise en charge électroniques dans votre logiciel (crédits PEC) ?", type: "choix", options: ["Oui, j'ai des crédits PEC dans mon logiciel", "Non, je passe par le site des plateformes", "Je ne sais pas"], defaut: "Je ne sais pas" },
+      { id: "teletransmission_mode", label: "Télétransmission", type: "choix", options: ["En dégradé (pas d'e-CPS ni de carte Vitale lue)", "En SESAM-Vitale avec ma carte ou e-CPS (je tape le code)"], defaut: "En dégradé (pas d'e-CPS ni de carte Vitale lue)" },
       { id: "pec_auto", label: "Faire la demande de prise en charge", type: "choix", options: ["Systématiquement dès que le devis est prêt", "Seulement quand je le demande"], defaut: "Systématiquement dès que le devis est prêt" },
       { id: "pec_annulation", label: "Annuler une prise en charge", type: "choix", options: ["Automatiquement si le client change d'équipement ou abandonne", "Seulement quand je le demande"], defaut: "Seulement quand je le demande" },
     ],

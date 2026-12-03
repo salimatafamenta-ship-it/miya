@@ -102,9 +102,10 @@ function instructionsDossierPec(o: Record<string, unknown>, client: string, plat
 - Recherche le client ; s'il n'existe pas, crée sa fiche (nom, prénom, date de naissance, n° de sécurité sociale, mutuelle et n° adhérent).
 - Crée une NOUVELLE VISITE / un nouveau dossier pour ce client et saisis l'ordonnance (prescripteur, date, OD / OG).
 
-Si le logiciel est MyEasy et que la mutuelle y accepte la PEC électronique (colonne « PEC » = opt ou opt/len),
-fais la simulation et la demande de PEC directement dans MyEasy (Détail tiers payant > onglet PEC) et n'ouvre pas la
-plateforme. Sinon :
+Si le logiciel est MyEasy, que le magasin a des crédits PEC (règle « ${v("pec_logiciel", "Je ne sais pas")} ») et que la
+mutuelle y accepte la PEC électronique (colonne « PEC » = opt ou opt/len), fais la demande directement dans MyEasy
+(Détail tiers payant > onglet PEC) et n'ouvre pas la plateforme. Sans crédit PEC, ou si MyEasy refuse faute de crédit
+ou d'option, passe par la plateforme puis reporte le n° et la date de PEC dans MyEasy. Sinon :
 ÉTAPE 2 — PLATEFORME ${plateforme} (ouvre-la avec ouvrir_site) :
 - Fais une simulation / estimation de prise en charge pour un équipement optique à ce nom, afin de connaître les montants remboursés (Sécurité sociale et mutuelle) pour la monture et pour chaque verre.
 

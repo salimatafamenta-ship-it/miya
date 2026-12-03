@@ -38,6 +38,10 @@ TIERS PAYANT ET PRISE EN CHARGE (dans la visite)
 - Mutuelle : bouton dans le champ « Mutuelle RC1 », taper le nom (ou plateau, ou n° préfectoral). Colonne
   « PEC » : « opt/len » ou « opt » = demande de PEC électronique possible DIRECTEMENT DANS MYEASY ;
   « non » = passer par le site de la plateforme ou par la mutuelle.
+- La PEC dans MyEasy consomme des CRÉDITS PEC et demande l'option « Installation PEC ». Si la règle du
+  magasin « pec_logiciel » dit qu'il n'en a pas, ou si MyEasy indique qu'il n'y a plus de crédit / pas
+  d'option : ne pas insister, faire la demande sur le site de la plateforme de tiers payant. Dans ce cas,
+  reporter ensuite dans l'onglet PEC de MyEasy le n° et la date de prise en charge obtenus.
 - Onglet PEC : recopier depuis la carte mutuelle le n° de contrat et/ou le n° adhérent (selon la mutuelle,
   l'un, l'autre, les deux ou aucun). Cocher « Consentement imprimé » : le consentement doit avoir été imprimé
   et signé par le client — si ce n'est pas confirmé, demander à l'opticien avant de cocher.
@@ -59,7 +63,12 @@ FACTURATION ET TÉLÉTRANSMISSION
 - Facturer = imprimer la facture ou en faire un aperçu. L'écran de la FSE s'affiche, puis son récapitulatif
   (plus rien n'est modifiable ensuite : vérifier avant de valider), puis l'ajout des documents SCOR
   (ordonnance ; feuille de soins si mode dégradé).
-- Le code CPS (4 chiffres) peut être demandé : c'est l'opticien qui le tape → attendre_validation_humaine.
+- Mode de sécurisation : beaucoup de magasins n'ont pas encore l'e-CPS. Par défaut (règle du magasin
+  « teletransmission_mode » = dégradé, ou pas de carte Vitale dans le lecteur), faire la FSE EN DÉGRADÉ :
+  c'est normal, ne pas solliciter l'opticien pour ça. En dégradé, ajouter aux documents SCOR l'ordonnance ET
+  la feuille de soins, et contrôler le visuel de chaque document avant de valider la conformité.
+- Seulement si le magasin est en SESAM-Vitale et que MyEasy demande le code CPS (4 chiffres) : c'est
+  l'opticien qui le tape → attendre_validation_humaine.
 - Envoi : Tiers Payant > Télétransmissions > onglet « À télétransmettre » : seuls les dossiers facturés
   « À télétransmettre » partent ; « Incomplet » = cliquer dessus pour voir ce qui manque. Bouton
   « Télétransmettre Auto ». Les dossiers passent ensuite dans « Télétransmis » (Attente AR → Télétransmis).
