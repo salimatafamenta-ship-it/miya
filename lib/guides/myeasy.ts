@@ -67,8 +67,13 @@ FACTURATION ET TÉLÉTRANSMISSION
   « teletransmission_mode » = dégradé, ou pas de carte Vitale dans le lecteur), faire la FSE EN DÉGRADÉ :
   c'est normal, ne pas solliciter l'opticien pour ça. En dégradé, ajouter aux documents SCOR l'ordonnance ET
   la feuille de soins, et contrôler le visuel de chaque document avant de valider la conformité.
-- Seulement si le magasin est en SESAM-Vitale et que MyEasy demande le code CPS (4 chiffres) : c'est
-  l'opticien qui le tape → attendre_validation_humaine.
+- Code CPS (4 chiffres, demandé à la 1re utilisation de la journée et à chaque télétransmission) : s'il est
+  enregistré dans Sites et accès (compte « Code CPS »), clique dans le champ puis saisir_mot_de_passe avec
+  ce compte. Sinon → attendre_validation_humaine pour que l'opticien le tape.
+- SCOR : pas tous les magasins l'ont (Ce que Miya sait › Votre logiciel › Modules actifs). Sans SCOR : pas de
+  documents SCOR à ajouter ; feuille de soins, ordonnance et facture vont dans « À imprimer » et partent
+  par courrier avec le bordereau.
+- Feuille de soins en dégradé : case « impossibilité de signer » cochée ou signature, selon l'opticien.
 - Envoi : Tiers Payant > Télétransmissions > onglet « À télétransmettre » : seuls les dossiers facturés
   « À télétransmettre » partent ; « Incomplet » = cliquer dessus pour voir ce qui manque. Bouton
   « Télétransmettre Auto ». Les dossiers passent ensuite dans « Télétransmis » (Attente AR → Télétransmis).
