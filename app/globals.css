@@ -505,3 +505,12 @@ pre.commande { white-space: pre-wrap; word-break: break-all; background: var(--s
 
 .bascule button { border: 0; background: transparent; color: var(--muted); padding: .32rem .9rem; border-radius: 999px; font-size: .88rem; cursor: pointer; }
 .bascule button.actif { background: var(--card); color: var(--text); font-weight: 500; box-shadow: var(--shadow); }
+
+/* Sites et accès : cartes par catégorie */
+.cartes-sites { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 1rem; }
+.carte-site h2 { font-size: 1.05rem; margin: 0; }
+.carte-site p.muted { margin: 0; font-size: .82rem; }
+.sites-carte { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .3rem; flex: 1; }
+.sites-carte li { font-size: .9rem; padding: .2rem 0; border-bottom: 1px dashed var(--border); gap: .4rem; }
+.sites-carte .badge { font-size: .7rem; }
+.barre-sites .bascule a { white-space: nowrap; }

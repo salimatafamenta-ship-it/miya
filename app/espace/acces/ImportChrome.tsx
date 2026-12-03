@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { completerAccesChrome, importerAccesChrome, type LigneImport } from "../actions";
+import { LIBELLE_TYPE, typeDepuisAdresse } from "@/lib/categories-acces";
 
 /** Site déjà enregistré (sans mot de passe en clair : seulement s'il en a un). */
 export type SiteExistant = { id: string; nom: string; hote: string; identifiant: string; aMdp: boolean };
@@ -9,20 +10,8 @@ export type SiteExistant = { id: string; nom: string; hote: string; identifiant:
 type Ligne = LigneImport & { cle: string; coche: boolean; aMotDePasse: boolean };
 const hoteDe = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } };
 
-const TYPES: Record<string, string> = {
-  logiciel: "💻 Logiciel du magasin", portail_mutuelle: "🏥 Tiers payant / mutuelle", verrier: "🔬 Verrier", autre: "🔗 Autre",
-};
-
-// Sites professionnels reconnus : cochés d'office, avec leur type
-const PROS: [RegExp, LigneImport["type"]][] = [
-  [/myeasyoptic|optimum|ivoir|winoptic|osiris|opti-?soft|cosium|ebp/i, "logiciel"],
-  [/almerys|viamedis|korelio|santeclair|kalixia|itelis|isante|sp-?sante|spsante|actil|carte-?blanche|seveane|harmonie|mgen|malakoff|ag2r|axa|swisslife|allianz|generali|ameli|tiers-?payant|ocam|area/i, "portail_mutuelle"],
-  [/essilor|zeiss|hoya|bbgr|nikon|novacel|shamir|megaoptic|mega-optic|hephilens|rodenstock|ophtalmic|optic-?2000-?pro/i, "verrier"],
-];
-const typeDe = (url: string): { type: LigneImport["type"]; pro: boolean } => {
-  for (const [re, type] of PROS) if (re.test(url)) return { type, pro: true };
-  return { type: "autre", pro: false };
-};
+const TYPES = LIBELLE_TYPE;
+const typeDe = typeDepuisAdresse;
 const nomDe = (titre: string, url: string) => {
   try { return titre.trim() || new URL(url).hostname.replace(/^www\./, ""); } catch { return titre || url; }
 };

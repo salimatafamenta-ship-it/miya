@@ -14,6 +14,7 @@ import { TOUTES_QUESTIONS } from "@/lib/questionnaire";
 import { missionDepuisSavoir, procedureComplete } from "@/lib/savoirs";
 import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
 import { questionDuRobot } from "@/lib/question-robot";
+import { estTypeAcces, type TypeAcces } from "@/lib/categories-acces";
 import { DECLENCHEURS, etapesDe, procedureDepuisEtapes, type Etape } from "@/lib/taches-miya";
 
 export type EtatAgent = Resultat | null;
@@ -578,7 +579,7 @@ export async function ajouterAcces(form: FormData) {
   if (!/^https:\/\//.test(url)) throw new Error("L'adresse doit commencer par https://");
   const mdp = txt(form, "mot_de_passe");
   await supabase.from("acces").insert({
-    nom: txt(form, "nom"), type: txt(form, "type"), url, identifiant: txt(form, "identifiant"), interface: interfaceDe(form),
+    nom: txt(form, "nom"), type: estTypeAcces(txt(form, "type")) ? txt(form, "type") : "autre", url, identifiant: txt(form, "identifiant"), interface: interfaceDe(form),
     // Vide si Chrome connaît déjà le mot de passe (robot du magasin)
     mot_de_passe_chiffre: mdp ? chiffrer(mdp) : "", consignes: txt(form, "consignes"),
   });
@@ -587,7 +588,7 @@ export async function ajouterAcces(form: FormData) {
 
 export type LigneImport = {
   nom: string; url: string; identifiant: string; mot_de_passe: string;
-  type: "logiciel" | "portail_mutuelle" | "verrier" | "autre";
+  type: TypeAcces;
   /** mdp = compte (fichier des mots de passe) ; favori = adresse seule (fichier des favoris) */
   source: "mdp" | "favori";
   /** Logiciel à deux écrans (MyEasy) : 1 = interface magasin, 2 = interface utilisateur */
@@ -636,7 +637,7 @@ export async function importerAccesChrome(lignes: LigneImport[]): Promise<{ ok: 
     let url: URL;
     try { url = new URL(String(l.url)); } catch { continue; }
     if (url.protocol !== "https:") continue;
-    const type = (["logiciel", "portail_mutuelle", "verrier", "autre"] as const).includes(l.type) ? l.type : "autre";
+    const type = estTypeAcces(l.type) ? l.type : "autre";
     const identifiant = String(l.identifiant ?? "").slice(0, 200);
     const mdp = String(l.mot_de_passe ?? "");
     // Favori : seulement si aucun site enregistré n'a déjà cette adresse (sinon il n'apporte rien)
@@ -719,9 +720,11 @@ export async function modifierAcces(form: FormData) {
   const { supabase } = await requireUser();
   const id = txt(form, "id");
   const url = txt(form, "url");
-  const retour = (q: string) => redirect(`/espace/acces?${new URLSearchParams({ onglet: txt(form, "onglet") || "comptes", ...(txt(form, "q") ? { q: txt(form, "q") } : {}), ...(txt(form, "page") ? { page: txt(form, "page") } : {}) })}&${q}#site-${id}`);
+  // Revient sur la même vue (cartes / liste, filtres, page) que celle d'où vient la modification
+  const base = txt(form, "retour").startsWith("/espace/acces") ? txt(form, "retour") : "/espace/acces";
+  const retour = (q: string) => redirect(`${base}${base.includes("?") ? "&" : "?"}${q}#site-${id}`);
   if (!/^https:\/\//.test(url)) retour("erreur=adresse");
-  const type = ["logiciel", "portail_mutuelle", "verrier", "autre"].includes(txt(form, "type")) ? txt(form, "type") : "autre";
+  const type = estTypeAcces(txt(form, "type")) ? txt(form, "type") : "autre";
   const mdp = txt(form, "mot_de_passe");
   const { error } = await supabase.from("acces").update({
     nom: txt(form, "nom"), type, url, identifiant: txt(form, "identifiant"), consignes: txt(form, "consignes"),
