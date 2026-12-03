@@ -229,6 +229,9 @@ export const SUJETS: Sujet[] = [
     pourquoi: "Pour facturer et télétransmettre comme vous le faites.",
     questions: [
       choix("facture.moment", "Quand facturez-vous ?", ["À la livraison", "En fin de mois", "Dès la commande"]),
+      multi("facture.vente_facturee", "Quand Miya passe-t-elle la visite en « Vente facturée » ?", ["X jours après l'accord de prise en charge", "Quand les verres sont arrivés (site du fournisseur)", "Quand je lui donne la liste des dossiers", "À la livraison au client"], "Par défaut : 7 jours après l'accord"),
+      nombre("facture.jours_apres_accord", "Nombre de jours après l'accord avant de facturer", "Par défaut 7"),
+      choix("facture.signature_devis", "Signature du devis normalisé", ["Lien envoyé au client (signature sur son téléphone)", "Sur tablette ou écran dans Miya, en magasin", "Envoyé à l'opticien qui fait signer", "Papier, puis scan"]),
       texte("facture.delai_fabrication", "Délai avant de facturer, selon les verres", "ex. progressifs : 10 jours"),
       choix("facture.part_mutuelle", "La part mutuelle dans le logiciel", ["Je saisis le montant de l'accord", "Elle est calculée par le logiciel"]),
       choix("facture.fse_qui", "Qui signe les feuilles de soins ?", ["Moi (opticien diplômé)", "Un autre opticien du magasin", "Peu importe"]),

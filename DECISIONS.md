@@ -200,3 +200,16 @@ pris par défaut (modifiable) et ce qui reste à faire.
 - Une règle de base modifiée se met à jour chez ceux qui ne l'ont pas changée.
 - Les questions couvertes par une règle de base ne s'affichent plus dans la fenêtre « première fois ».
 - Les règles de facturation de base seront données par la créatrice.
+
+## Signature dématérialisée du devis normalisé — validé le 03/12/2026, à construire
+- Construite dans Miya (sans service payant). Miya récupère le devis dans MyEasy, puis au choix :
+  lien au client (WhatsApp / e-mail, signature au doigt sur téléphone), écran de signature dans Miya (tablette en magasin),
+  ou envoi à l'opticien qui fait signer.
+- Miya appose signature + date/heure sur le PDF, le range dans les scans de la visite MyEasy et dans le dossier, puis passe la visite en Vente.
+
+## Dossier « À imprimer » — validé le 03/12/2026, à construire
+- Page « À imprimer » dans le menu (tous les documents prêts par client : factures, accords, devis…, boutons Imprimer / Imprimé ✓)
+  + rappel dans chaque dossier client. Suivi des paiements sur la page Factures.
+
+## PEC « en cours » — à construire
+- Miya revient automatiquement 48 h après une demande sans réponse (réactualise la PEC MyEasy, ou lit messages et documents de la plateforme).
