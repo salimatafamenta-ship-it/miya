@@ -213,3 +213,12 @@ pris par défaut (modifiable) et ce qui reste à faire.
 
 ## PEC « en cours » — à construire
 - Miya revient automatiquement 48 h après une demande sans réponse (réactualise la PEC MyEasy, ou lit messages et documents de la plateforme).
+
+## Tâches par logiciel — validé le 03/12/2026, à construire avec l'assemblage des grandes tâches
+- Le fond du métier est le même pour tous (client → visite → ordonnance → équipement → tiers payant → facture → télétransmission),
+  mais chaque logiciel a ses écrans : les mini-tâches actuelles sont celles de MyEasy (site = "myeasy").
+- Un opticien ne voit et n'utilise que les tâches de SON logiciel (réponse « logiciel » du questionnaire) ;
+  les tâches sans logiciel (portails mutuelles, verriers, e-mails…) restent pour tout le monde.
+- Grandes tâches = déroulé commun ; à chaque étape, Miya prend la mini-tâche du logiciel du magasin.
+- Logiciel sans mini-tâches encore écrites : Miya travaille avec le déroulé commun + ce qu'elle lit à l'écran,
+  et le créateur est prévenu pour écrire les mini-tâches de ce logiciel (comme pour MyEasy).
