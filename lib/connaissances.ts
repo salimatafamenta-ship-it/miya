@@ -201,6 +201,8 @@ export const SUJETS: Sujet[] = [
       choix("pec.adri", "À la création du dossier, vérifiez-vous les droits Sécu (ADRi : régime, caisse) ?", ["Oui, toujours", "Non", "Seulement en cas de doute"]),
       choix("pec.certifications", "Les cases « Je certifie… » des portails", ["Miya peut les cocher", "Je veux les valider moi-même"]),
       choix("pec.consentement", "Le consentement du client pour la demande", ["Je le fais toujours signer avant", "Miya doit me demander s'il est signé"]),
+      multi("pec.reseaux", "De quels réseaux de soins êtes-vous partenaire ?", ["Aucun", "Kalivia", "Santéclair", "Itelis", "Carte Blanche", "Sévéane", "Optistya"], "Partenaire : Miya respecte la grille de prix et les verres du réseau"),
+      choix("pec.mails_types", "Vos e-mails types (HD CONTROL, PRIX HORS MARCHÉ…)", ["Ils sont dans ma boîte mail (modèles / brouillons)", "Je les écris dans Miya", "Je n'en ai pas, Miya rédige"]),
       choix("pec.refus", "En cas de refus", ["Miya corrige et redemande si c'est évident", "Miya me prévient, je décide"]),
       choix("pec.prevenir_client", "Quand l'accord arrive, prévenir le client ?", ["Oui, par SMS", "Oui, par email", "Non, je m'en occupe"]),
       choix("pec.suivi", "Suivi des accords en cours", ["Dans Miya", "Dans un tableau (Excel, Google Sheets)", "Dans le logiciel", "Pas de suivi"]),
