@@ -262,3 +262,18 @@ pris par défaut (modifiable) et ce qui reste à faire.
   bouton « Transformer en correction » de la mini-tâche concernée.
 - Alertes : badge dans l'app (tout de suite) ; e-mail et WhatsApp pour l'urgent quand l'outil d'envoi sera choisi
   (Brevo / Resend, API WhatsApp Business).
+
+## Option « Délégation 100 % » (Miya + Support Miya) — validé le 03/12/2026, à construire
+- Option mensuelle EN PLUS de l'abonnement Miya (le tarif Miya reste unique), activable / désactivable dans l'Admin.
+  Prix proposé : 590 € HT/mois avec un usage raisonnable (~10 h d'interventions/mois), puis facturation au temps au-delà — À CONFIRMER par la créatrice.
+- Le support fait ce que Miya ne peut pas faire seule :
+  téléphoner (mutuelles, CPAM, plateformes : décomptes, refus, paiements introuvables, dossiers en instance) ;
+  refus et cas inédits (puis les apprend à Miya) ; prises en main du robot à la place de l'opticien ;
+  codes SMS / captchas / comptes bloqués (les SMS doivent arriver au support) ; appeler les clients ;
+  traiter les pièces papier photographiées par l'opticien ; rapprochement bancaire ; démarches de conventionnement.
+- Pas inclus : SAV verriers, relance des restes à charge impayés, mise à jour des tarifs, contrôle qualité à la place de l'opticien.
+- Organisation : comptes « Support » créés dans l'Admin, chacun ne voit que les magasins qui lui sont attribués ;
+  chaque action notée dans le dossier (« 👤 Support Miya : … ») visible par l'opticien ; temps et interventions comptés par magasin.
+- Reste à l'opticien : validations e-CPS (télétransmission), tout le physique (mesures, essayage, remise, impression, courrier).
+- À la souscription : avenant de sous-traitance RGPD (données de santé) + mandat de l'opticien pour agir en son nom (à faire relire par un juriste).
+- Prix Miya (990 € HT/mois) : à revoir avant le lancement selon le coût réel mesuré par dossier pendant les tests.
