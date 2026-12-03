@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { appelerClaude, conserverFichiers, executerAgent, fichierDepuisFile, traiterDepot, type Resultat } from "@/lib/agents/run";
+import { appelerClaude, executerAgent, fichierDepuisFile, traiterDepot, type Resultat } from "@/lib/agents/run";
 import { z as zod } from "zod";
 import { getAgent } from "@/lib/agents/definitions";
 import { reagirAuCommentaire } from "@/lib/agents/commentaire";
@@ -12,6 +12,7 @@ import { chiffrer, dechiffrer } from "@/lib/crypto";
 import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
 import { TOUTES_QUESTIONS } from "@/lib/questionnaire";
 import { missionDepuisSavoir, procedureComplete } from "@/lib/savoirs";
+import { rangerDocument } from "@/lib/missions";
 import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
 import { questionDuRobot } from "@/lib/question-robot";
 import { estTypeAcces, type TypeAcces } from "@/lib/categories-acces";
@@ -47,6 +48,29 @@ export async function deposer(_: EtatAgent, form: FormData): Promise<EtatAgent> 
 async function fichiersDuFormulaire(form: FormData) {
   const tous = await Promise.all(form.getAll("fichier").map((f) => fichierDepuisFile(f as File)));
   return tous.filter((f): f is NonNullable<typeof f> => !!f);
+}
+
+/** Pièces jointes du formulaire avec leur type choisi par l'opticien (même ordre que les fichiers). */
+function piecesDuFormulaire(form: FormData, champ: string) {
+  const types = form.getAll(`${champ}_type`).map(String);
+  return form.getAll(champ).flatMap((f, i) =>
+    typeof f === "string" || f.size === 0 ? [] : [{ fichier: f as File, type: types[i] || "Autre" }]);
+}
+
+/**
+ * Range toutes les pièces dans le dossier. L'ordonnance est temporaire : supprimée une fois scannée
+ * dans le logiciel du magasin, sinon gardée 5 jours avec une alerte (voir ordonnancesTemporaires).
+ */
+async function rangerPieces(supabase: Db, ownerId: string, dossierId: string, pieces: ReturnType<typeof piecesDuFormulaire>) {
+  const ids: string[] = [], noms: string[] = [];
+  for (const p of pieces) {
+    const nom = p.type === "Autre" ? p.fichier.name : `${p.type} - ${p.fichier.name}`;
+    const id = await rangerDocument(supabase, ownerId, dossierId,
+      { nom, type: p.fichier.type || "application/octet-stream", contenu: Buffer.from(await p.fichier.arrayBuffer()) },
+      "scan", p.type === "Ordonnance");
+    if (id) { ids.push(id); noms.push(nom); }
+  }
+  return { ids, noms, echecs: pieces.length - ids.length };
 }
 
 async function lireRun(runId: string) {
@@ -88,6 +112,12 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
     dossier_id: data.id, auteur: "opticien",
     texte: `Nouvelle vente : ${type}, départ « ${depart.label} ».${v.telephone ? ` Tél. ${v.telephone}.` : ""}${v.notes ? ` ${v.notes}` : ""}`,
   });
+  const pieces = piecesDuFormulaire(form, "pieces");
+  const docs = await rangerPieces(supabase, user.id, data.id, pieces);
+  if (pieces.length) {
+    await noter(supabase, data.id, `📎 Documents joints : ${docs.noms.join(", ") || "aucun"}.` +
+      (docs.echecs ? ` ⚠️ ${docs.echecs} document(s) n'ont pas pu être enregistrés : ajoutez-les depuis le dossier.` : ""));
+  }
   if (form.get("avec_lentilles") === "on" && type !== "Lentilles") {
     await supabase.from("dossiers").insert({
       titre, type: "Lentilles", etape: depart.etape, parent_id: data.id, champs: v.mutuelle ? { mutuelle: v.mutuelle } : {},
@@ -103,21 +133,24 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
       const contexte = [`Client : ${titre}`, `Type : ${type}`, v.telephone && `Téléphone : ${v.telephone}`,
         v.mutuelle && `Mutuelle : ${v.mutuelle}`, v.plateforme && `Plateforme : ${v.plateforme}`,
         `Nouvelle correction : ${correction}`, v.transition === "Oui" && `Transition ${v.couleur || ""}`.trim(),
-        v.notes && `Remarques : ${v.notes}`].filter(Boolean).join("\n");
+        v.notes && `Remarques : ${v.notes}`,
+        docs.noms.length && `Documents joints à la mission (ouvrables depuis ton dossier de téléchargement) : ${docs.noms.join(" ; ")}`,
+      ].filter(Boolean).join("\n");
       if (!regle.accesId) {
         await noter(supabase, data.id, `⚠️ Règle « ${regle.titre} » : ajoutez d'abord votre accès « ${regle.site} » dans Réglages › Accès.`);
         redirect(`/espace/dossiers/${data.id}`);
       }
       const missionId = await missionDepuisSavoir(supabase, user.id,
-        { id: regle.id, titre: regle.titre, procedure: regle.procedure, acces_id: regle.accesId }, "vente", data.id, contexte);
+        { id: regle.id, titre: regle.titre, procedure: regle.procedure, acces_id: regle.accesId }, "vente", data.id, contexte, docs.ids);
       await noter(supabase, data.id, `▶️ Règle Miya lancée : ${regle.titre}.`, "ia");
       if (missionId) redirect(`/espace/missions/${missionId}`);
       redirect(`/espace/dossiers/${data.id}`);
     }
-    const fichiers = (await Promise.all(form.getAll("pieces").map((f) => fichierDepuisFile(f as File))))
+    const fichiers = (await Promise.all(pieces.map((p) => fichierDepuisFile(p.fichier))))
       .filter((f): f is NonNullable<typeof f> => !!f);
+    // Pièces déjà rangées dans le dossier ci-dessus : l'assistant ne les conserve pas une 2e fois
     const res = await executerAgent(supabase, user.id, depart.agent,
-      entreeAgentVente(depart.id, { ...v, client: titre, equipement: type }), fichiers, { dossierId: data.id });
+      entreeAgentVente(depart.id, { ...v, client: titre, equipement: type }), fichiers, { dossierId: data.id, conserver: false });
     if (res.ok && res.missionId) redirect(`/espace/missions/${res.missionId}`);
     if (!res.ok) {
       await supabase.from("observations").insert({ dossier_id: data.id, auteur: "opticien", texte: `⚠️ Miya n'a pas pu lancer la suite : ${res.error}` });
@@ -262,10 +295,11 @@ export async function ajouterCommentaire(form: FormData) {
 export async function ajouterDocumentsDossier(form: FormData) {
   const { supabase, user } = await requireUser();
   const id = txt(form, "dossier_id");
-  const fichiers = await fichiersDuFormulaire(form);
-  if (!id || !fichiers.length) return;
-  await conserverFichiers(supabase, user.id, id, fichiers, "scan");
-  const noms = fichiers.map((f) => f.nom).join(", ");
+  const pieces = piecesDuFormulaire(form, "fichier");
+  if (!id || !pieces.length) return;
+  const docs = await rangerPieces(supabase, user.id, id, pieces);
+  if (!docs.ids.length) return;
+  const noms = docs.noms.join(", ");
   await supabase.from("observations").insert({
     dossier_id: id, auteur: "opticien", genre: "commentaire", auteur_nom: user.email?.split("@")[0] ?? null,
     texte: `📎 Documents ajoutés : ${noms}`,

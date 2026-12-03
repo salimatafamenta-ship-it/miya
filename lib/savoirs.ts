@@ -35,7 +35,7 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string) {
 /** Crée la mission qui fait exécuter un savoir-faire appris par le robot (maintenant ou planifié). */
 export async function missionDepuisSavoir(
   db: SupabaseClient, ownerId: string, sf: Savoir, origine: "manuel" | "planifie" | "vente", dossierId: string | null = null,
-  contexte = "",
+  contexte = "", documentIds: string[] = [],
 ) {
   const { data: mag } = await db.from("magasins").select("autonomie").eq("owner_id", ownerId).maybeSingle();
   const complete = await procedureComplete(db, sf.id);
@@ -49,6 +49,7 @@ export async function missionDepuisSavoir(
   }
   const { data } = await db.from("missions").insert({
     owner_id: ownerId, acces_id: sf.acces_id, autres_acces_ids: autres, type: "executer_savoir_faire", dossier_id: dossierId,
+    document_ids: documentIds,
     titre: `${origine === "planifie" ? "⏰" : "▶️"} ${sf.titre}`,
     instructions: `Exécute la tâche « ${sf.titre} » en suivant exactement cette procédure apprise par le créateur de Miya :\n${complete?.procedure || sf.procedure}\n` +
       (contexte ? `\nInformations données par l'opticien pour ce dossier :\n${contexte}\n` : "") +

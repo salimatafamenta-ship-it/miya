@@ -244,7 +244,7 @@ pris par défaut (modifiable) et ce qui reste à faire.
 ## Archivage des dossiers — à construire
 - Dossier archivé : caché de la liste par défaut, filtre « Archivés », toujours trouvable par la recherche.
 
-## Plusieurs documents au dépôt de la vente — demandé le 03/12/2026, à construire (prochain bloc)
+## Plusieurs documents au dépôt de la vente — construit le 03/12/2026
 - Formulaire de vente : on ajoute les fichiers en plusieurs fois (photo, PDF, glisser-déposer), aperçu de chacun, bouton retirer,
   type par fichier (Ordonnance / Carte mutuelle / Attestation Vitale / Devis signé / Accord PEC / Autre). Photos allégées dans le
   navigateur avant l'envoi (limite Vercel ~4,5 Mo par envoi).
@@ -265,7 +265,7 @@ pris par défaut (modifiable) et ce qui reste à faire.
 
 ## Option « Délégation 100 % » (Miya + Support Miya) — validé le 03/12/2026, à construire
 - Option mensuelle EN PLUS de l'abonnement Miya (le tarif Miya reste unique), activable / désactivable dans l'Admin.
-  Prix proposé : 590 € HT/mois avec un usage raisonnable (~10 h d'interventions/mois), puis facturation au temps au-delà — À CONFIRMER par la créatrice.
+  Prix : 590 € HT/mois avec un usage raisonnable (~10 h d'interventions/mois), puis facturation au temps au-delà (validé le 03/12/2026, modifiable dans l'Admin).
 - Le support fait ce que Miya ne peut pas faire seule :
   téléphoner (mutuelles, CPAM, plateformes : décomptes, refus, paiements introuvables, dossiers en instance) ;
   refus et cas inédits (puis les apprend à Miya) ; prises en main du robot à la place de l'opticien ;

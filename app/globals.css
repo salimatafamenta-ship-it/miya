@@ -185,8 +185,14 @@ tr.muted td { opacity: .55; }
 .journal li { padding: 0 0 .9rem 1rem; }
 .journal p { margin: .2rem 0 0; }
 .docs { list-style: none; padding: 0; display: flex; flex-direction: column; gap: .6rem; }
-.docs li { display: flex; flex-direction: column; gap: .2rem; }
-.docs img { max-width: 220px; border-radius: 8px; border: 1px solid var(--border); }
+.docs li, .pieces-liste li { display: flex; align-items: center; gap: .75rem; padding: .5rem; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.pieces-liste { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: .5rem; }
+.pieces-vignette { flex: none; width: 72px; height: 72px; display: flex; align-items: center; justify-content: center; border-radius: 8px; border: 1px solid var(--border); background: var(--accent-soft); overflow: hidden; font-size: .8rem; text-decoration: none; color: var(--text); }
+.pieces-vignette img { width: 100%; height: 100%; object-fit: cover; }
+.pieces-info { flex: 1; min-width: 0; gap: .25rem; }
+.pieces-nom { font-weight: 500; overflow-wrap: anywhere; }
+.pieces-info select { max-width: 220px; }
+.dropzone.survol { border-color: var(--accent); background: var(--accent-soft); }
 
 .email summary { display: flex; flex-direction: column; gap: .2rem; cursor: pointer; }
 .planifs { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 1rem; }

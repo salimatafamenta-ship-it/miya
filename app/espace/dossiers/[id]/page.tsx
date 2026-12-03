@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { Tache, type TacheRow } from "@/components/Tache";
 import { BoutonEnvoi } from "@/components/BoutonEnvoi";
+import { PiecesJointes } from "@/components/PiecesJointes";
 import { questionDuRobot } from "@/lib/question-robot";
 
 // Miya peut relancer un assistant depuis un commentaire : laisser le temps à Claude
@@ -32,7 +33,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
 
   const [{ data: obs }, { data: docs }, { data: taches }, { data: factures }, { data: pecs }, { data: missions }] = await Promise.all([
     supabase.from("observations").select("id, auteur, auteur_nom, agent_id, genre, texte, created_at").eq("dossier_id", id),
-    supabase.from("documents").select("id, nom, type, chemin, source, envoye_logiciel, created_at").eq("dossier_id", id).order("created_at", { ascending: false }),
+    supabase.from("documents").select("id, nom, type, chemin, source, envoye_logiciel, temporaire, expire_le, created_at").eq("dossier_id", id).order("created_at", { ascending: false }),
     supabase.from("taches").select("id, titre, detail, type, lien, created_at").eq("dossier_id", id).eq("statut", "a_faire"),
     supabase.from("factures").select("numero, montant_ttc, montant_paye, statut").eq("dossier_id", id),
     supabase.from("prises_en_charge")
@@ -244,24 +245,45 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
 
           <section className="card">
             <h2>Documents ({docs?.length ?? 0})</h2>
-            <p className="muted">L'ordonnance reste dans votre logiciel, elle n'est jamais conservée ici.</p>
+            <p className="muted">L'ordonnance est rangée dans les scans de votre logiciel puis supprimée de Miya (5 jours au plus).</p>
             <form action={ajouterDocumentsDossier} className="stack">
               <input type="hidden" name="dossier_id" value={d.id} />
-              <input type="file" name="fichier" multiple accept="image/*,application/pdf" required aria-label="Documents à ajouter" />
+              <PiecesJointes name="fichier" texte="Ajouter des documents (photo ou PDF)" />
               <div className="row between">
                 <label className="row muted"><input type="checkbox" name="miya" defaultChecked /> Prévenir Miya</label>
                 <BoutonEnvoi className="secondary" attente="⏳ Envoi…">📎 Ajouter au dossier</BoutonEnvoi>
               </div>
             </form>
             <ul className="docs">
-              {(docs ?? []).map((doc) => (
-                <li key={doc.id}>
-                  {doc.type.startsWith("image/") && liens.get(doc.id) && <img src={liens.get(doc.id)} alt={doc.nom} />}
-                  <a href={liens.get(doc.id)} download={doc.nom}>{doc.type.startsWith("image/") ? "🖼️" : "📎"} {doc.nom}</a>
-                  <span className="muted">{doc.source === "email" ? "reçu par email" : "scanné"} · {new Date(doc.created_at).toLocaleDateString("fr-FR")}
-                    {doc.envoye_logiciel ? " · ✅ dans le logiciel" : ""}</span>
-                </li>
-              ))}
+              {(docs ?? []).map((doc) => {
+                const lien = liens.get(doc.id);
+                const image = doc.type.startsWith("image/");
+                const pdf = doc.type === "application/pdf";
+                return (
+                  <li key={doc.id}>
+                    <a href={lien} target="_blank" rel="noreferrer" className="pieces-vignette" title="Voir">
+                      {image && lien ? <img src={lien} alt={doc.nom} /> : <span>{pdf ? "📄 PDF" : "📎"}</span>}
+                    </a>
+                    <div className="stack pieces-info">
+                      <span className="pieces-nom">{doc.nom}</span>
+                      <span className="muted">
+                        {{ email: "reçu par e-mail", portail: "récupéré sur la plateforme", genere: "créé par Miya" }[doc.source as string] ?? "ajouté"}
+                        {" · "}{new Date(doc.created_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" })}
+                        {doc.envoye_logiciel ? " · ✅ dans le logiciel" : ""}
+                        {doc.temporaire ? (doc.expire_le
+                          ? ` · ⏳ supprimé le ${new Date(doc.expire_le).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}`
+                          : " · ⏳ temporaire") : ""}
+                      </span>
+                      {lien && (
+                        <span className="row">
+                          <a className="btn secondary petit" href={lien} target="_blank" rel="noreferrer">👁️ Voir</a>
+                          <a className="btn secondary petit" href={lien} download={doc.nom}>⬇️ Télécharger</a>
+                        </span>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           </section>
 

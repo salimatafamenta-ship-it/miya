@@ -3,13 +3,13 @@
 import { useActionState, useState } from "react";
 import { DEPART_VENTE, PLATEFORMES_VENTE, TYPES_DOSSIER } from "@/lib/dossiers";
 import { lancerVente, type EtatVente } from "../actions";
+import { PiecesJointes } from "@/components/PiecesJointes";
 
 /** Un seul formulaire pour toute nouvelle vente : client, départ, équipement, pièces jointes. */
 export function FormulaireVente() {
   const [etat, action, pending] = useActionState<EtatVente, FormData>(lancerVente, null);
   const [depart, setDepart] = useState("pec");
   const [transition, setTransition] = useState("Non");
-  const [pieces, setPieces] = useState<string[]>([]);
   const avecCorrection = depart === "devis" || depart === "ra";
 
   return (
@@ -58,12 +58,9 @@ export function FormulaireVente() {
 
       <fieldset>
         <legend>Pièces jointes</legend>
-        <label className="dropzone">
-          <input type="file" name="pieces" multiple accept="image/*,application/pdf"
-            onChange={(e) => setPieces(Array.from(e.target.files ?? []).map((f) => f.name))} />
-          <strong>{pieces.length ? pieces.join(", ") : "Ordonnance, carte mutuelle, devis signé…"}</strong>
-          <span className="muted">Photo ou PDF. L'ordonnance est lue puis oubliée : elle reste seulement dans votre logiciel.</span>
-        </label>
+        <PiecesJointes name="pieces" />
+        <p className="muted">L'ordonnance sert à Miya puis est rangée dans les scans de votre logiciel ; elle n'est pas gardée dans Miya
+          (5 jours au plus si elle n'a pas pu être scannée).</p>
       </fieldset>
 
       <label className="row"><input type="checkbox" name="lancer" defaultChecked /> Miya lance la suite tout de suite</label>

@@ -117,6 +117,9 @@ de naissance, montant d'un cas précis). Ne répète pas une leçon déjà exist
  * Ordonnances que le robot n'a pas pu mettre dans les scans du logiciel du magasin :
  * Miya les garde 5 jours, prévient l'opticien (tâche « à scanner avant le JJ/MM »), puis les supprime.
  */
+// Compte rendu du robot qui dit que le scan de l'ordonnance n'a pas pu être fait
+const SCAN_RATE = /(scan|numéris)[^.]{0,60}(pas|impossible|échou|non fait)|(pas pu|impossible|n'ai pas|échec)[^.]{0,60}(scan|numéris)/i;
+
 export async function ordonnancesTemporaires(admin: SupabaseClient) {
   const ECHECS = ["echec", "besoin_humain", "annulee"];
   let alertes = 0, supprimees = 0;
@@ -125,11 +128,27 @@ export async function ordonnancesTemporaires(admin: SupabaseClient) {
   const { data: docs } = await admin.from("documents")
     .select("id, owner_id, dossier_id, nom, created_at").eq("temporaire", true).is("expire_le", null).limit(200);
   for (const d of docs ?? []) {
-    const { data: missions } = await admin.from("missions").select("statut")
-      .eq("owner_id", d.owner_id).eq("type", "archiver_document").contains("document_ids", [d.id]);
-    const enCours = (missions ?? []).some((x) => !ECHECS.includes(x.statut as string));
+    const { data: missions } = await admin.from("missions").select("type, statut, resultat")
+      .eq("owner_id", d.owner_id).contains("document_ids", [d.id]);
+    // Une mission de vente terminée a fait l'étape « Scan » ; l'archivage terminé est géré par le robot
+    const venteFinie = (x: { type: string; statut: string }) => x.statut === "terminee" && x.type !== "archiver_document";
+    const enCours = (missions ?? []).some((x) => !ECHECS.includes(x.statut as string) && !venteFinie(x));
+    if (enCours) continue;
+    const scannee = (missions ?? []).some((x) => venteFinie(x)
+      && !SCAN_RATE.test(String((x.resultat as { resume?: string } | null)?.resume ?? "")));
+    if (scannee) {
+      const { data: doc } = await admin.from("documents").select("chemin").eq("id", d.id).maybeSingle();
+      if (doc) await admin.storage.from("documents").remove([doc.chemin as string]);
+      await admin.from("documents").delete().eq("id", d.id);
+      if (d.dossier_id) {
+        await admin.from("observations").insert({ owner_id: d.owner_id, dossier_id: d.dossier_id, auteur: "ia", agent_id: "robot",
+          texte: `🗑️ « ${d.nom} » scannée dans le logiciel par Miya, puis supprimée de Miya.` });
+      }
+      supprimees++;
+      continue;
+    }
     const vieux = Date.now() - new Date(d.created_at as string).getTime() > JOUR;
-    if (enCours || (!missions?.length && !vieux)) continue;
+    if (!missions?.length && !vieux) continue;
     const expire = new Date(Date.now() + 5 * JOUR);
     const jjmm = expire.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", timeZone: "Europe/Paris" });
     await admin.from("documents").update({ expire_le: expire.toISOString() }).eq("id", d.id);

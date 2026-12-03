@@ -1,0 +1,132 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+export const TYPES_PIECE = ["Ordonnance", "Carte mutuelle", "Attestation Vitale", "Devis signé", "Accord PEC", "Autre"] as const;
+
+type Piece = { id: string; fichier: File; type: string; apercu: string };
+
+// Vercel refuse les envois de plus de ~4,5 Mo : les photos sont allégées dans le navigateur
+const LIMITE = 4 * 1024 * 1024;
+const COTE_MAX = 2200;
+
+async function alleger(f: File): Promise<File> {
+  if (!f.type.startsWith("image/") || f.type === "image/gif" || f.size < 700_000) return f;
+  try {
+    const img = await createImageBitmap(f);
+    const r = Math.min(1, COTE_MAX / Math.max(img.width, img.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.width * r);
+    canvas.height = Math.round(img.height * r);
+    canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, "image/jpeg", 0.85));
+    if (!blob || blob.size >= f.size) return f;
+    return new File([blob], f.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+  } catch {
+    return f; // format non lisible par le navigateur (ex. HEIC) : envoyé tel quel
+  }
+}
+
+const taille = (o: number) => (o > 1024 * 1024 ? `${(o / 1024 / 1024).toFixed(1)} Mo` : `${Math.max(1, Math.round(o / 1024))} Ko`);
+
+function typeParDefaut(nom: string, dejaOrdonnance: boolean) {
+  const n = nom.toLowerCase();
+  if (/ordo|prescri/.test(n)) return "Ordonnance";
+  if (/mutuel|tiers|carte/.test(n)) return "Carte mutuelle";
+  if (/vitale|attest/.test(n)) return "Attestation Vitale";
+  if (/devis/.test(n)) return "Devis signé";
+  if (/accord|pec/.test(n)) return "Accord PEC";
+  return dejaOrdonnance ? "Autre" : "Ordonnance";
+}
+
+/**
+ * Pièces jointes à ajouter en plusieurs fois : aperçu, type de chaque pièce, retrait avant l'envoi.
+ * Les fichiers partent dans le champ `name`, leurs types dans `${name}_type` (même ordre).
+ */
+export function PiecesJointes({ name, texte = "Ordonnance, carte mutuelle, devis signé…" }: { name: string; texte?: string }) {
+  const [pieces, setPieces] = useState<Piece[]>([]);
+  const [survol, setSurvol] = useState(false);
+  const [prepa, setPrepa] = useState(false);
+  const champ = useRef<HTMLInputElement>(null);
+
+  // Le vrai champ du formulaire reflète la liste affichée
+  useEffect(() => {
+    if (!champ.current) return;
+    const dt = new DataTransfer();
+    pieces.forEach((p) => dt.items.add(p.fichier));
+    champ.current.files = dt.files;
+  }, [pieces]);
+
+  // Libère les aperçus quand le composant disparaît
+  const liste = useRef(pieces);
+  liste.current = pieces;
+  useEffect(() => () => liste.current.forEach((p) => URL.revokeObjectURL(p.apercu)), []);
+
+  async function ajouter(fichiers: FileList | File[] | null) {
+    const tous = Array.from(fichiers ?? []).filter((f) => f.type.startsWith("image/") || f.type === "application/pdf");
+    if (!tous.length) return;
+    setPrepa(true);
+    const legers = await Promise.all(tous.map(alleger));
+    setPrepa(false);
+    setPieces((avant) => {
+      let ordo = avant.some((p) => p.type === "Ordonnance");
+      return [...avant, ...legers.map((f) => {
+        const type = typeParDefaut(f.name, ordo);
+        if (type === "Ordonnance") ordo = true;
+        return { id: crypto.randomUUID(), fichier: f, type, apercu: URL.createObjectURL(f) };
+      })];
+    });
+  }
+
+  function retirer(id: string) {
+    setPieces((avant) => {
+      const p = avant.find((x) => x.id === id);
+      if (p) URL.revokeObjectURL(p.apercu);
+      return avant.filter((x) => x.id !== id);
+    });
+  }
+
+  const total = pieces.reduce((s, p) => s + p.fichier.size, 0);
+
+  return (
+    <div className="stack pieces">
+      <input ref={champ} type="file" name={name} multiple hidden tabIndex={-1} aria-hidden />
+      <label className={`dropzone${survol ? " survol" : ""}`}
+        onDragOver={(e) => { e.preventDefault(); setSurvol(true); }}
+        onDragLeave={() => setSurvol(false)}
+        onDrop={(e) => { e.preventDefault(); setSurvol(false); ajouter(e.dataTransfer.files); }}>
+        <input type="file" multiple accept="image/*,application/pdf"
+          onChange={(e) => { ajouter(e.target.files); e.target.value = ""; }} />
+        <strong>{prepa ? "⏳ Préparation des fichiers…" : pieces.length ? "➕ Ajouter d'autres documents" : `📎 ${texte}`}</strong>
+        <span className="muted">Photo ou PDF, un ou plusieurs à la fois (cliquez ou glissez ici).</span>
+      </label>
+
+      {!!pieces.length && (
+        <ul className="pieces-liste">
+          {pieces.map((p, i) => (
+            <li key={p.id}>
+              <a href={p.apercu} target="_blank" rel="noreferrer" className="pieces-vignette" title="Voir">
+                {p.fichier.type.startsWith("image/") ? <img src={p.apercu} alt={p.fichier.name} /> : <span>📄 PDF</span>}
+              </a>
+              <div className="stack pieces-info">
+                <span className="pieces-nom">{p.fichier.name}</span>
+                <span className="muted">{taille(p.fichier.size)}</span>
+                <select name={`${name}_type`} value={p.type} aria-label={`Type du document ${i + 1}`}
+                  onChange={(e) => setPieces((l) => l.map((x) => (x.id === p.id ? { ...x, type: e.target.value } : x)))}>
+                  {TYPES_PIECE.map((t) => <option key={t}>{t}</option>)}
+                </select>
+              </div>
+              <button type="button" className="secondary petit" onClick={() => retirer(p.id)} aria-label={`Retirer ${p.fichier.name}`}>✕</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!!pieces.length && (
+        <p className={total > LIMITE ? "error" : "muted"}>
+          {pieces.length} document(s) · {taille(total)}
+          {total > LIMITE ? " — trop lourd pour un seul envoi : retirez un PDF et ajoutez-le ensuite depuis le dossier." : ""}
+        </p>
+      )}
+    </div>
+  );
+}
