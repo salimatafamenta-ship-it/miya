@@ -491,3 +491,9 @@ pre.commande { white-space: pre-wrap; word-break: break-all; background: var(--s
 .direct-dossier { border: 2px solid var(--err); }
 
 .etape-brique { border-left: 3px solid var(--accent); padding-left: .5rem; }
+
+/* Import depuis Chrome */
+.import-chrome { max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; gap: .3rem; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .5rem; }
+.ligne-import { gap: .5rem; flex-wrap: wrap; font-weight: 400; opacity: .6; }
+.ligne-import.cochee { opacity: 1; }
+.ligne-import input:not([type=checkbox]) { flex: 1; min-width: 140px; }

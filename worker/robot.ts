@@ -140,13 +140,13 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
   },
   {
     name: "saisir_identifiant",
-    description: "Tape l'identifiant de connexion du magasin dans le champ actuellement sélectionné. Clique d'abord dans le champ identifiant.",
-    input_schema: { type: "object", properties: {}, additionalProperties: false },
+    description: "Tape l'identifiant de connexion dans le champ actuellement sélectionné. Clique d'abord dans le champ identifiant. Si le site a plusieurs comptes (ex. portail magasin puis portail utilisateur), donne le nom du compte.",
+    input_schema: { type: "object", properties: { compte: { type: "string", description: "Nom du compte (liste « Comptes enregistrés »), facultatif" } }, additionalProperties: false },
   },
   {
     name: "saisir_mot_de_passe",
-    description: "Tape le mot de passe du magasin dans le champ actuellement sélectionné (tu ne le vois jamais). Clique d'abord dans le champ mot de passe.",
-    input_schema: { type: "object", properties: {}, additionalProperties: false },
+    description: "Tape le mot de passe dans le champ actuellement sélectionné (tu ne le vois jamais). Clique d'abord dans le champ mot de passe. Même compte que pour l'identifiant.",
+    input_schema: { type: "object", properties: { compte: { type: "string", description: "Nom du compte, facultatif" } }, additionalProperties: false },
   },
   {
     name: "attendre_validation_humaine",
@@ -337,9 +337,14 @@ async function executerMission(m: Mission) {
     ? await db.from("acces").select("*").in("id", m.autres_acces_ids).eq("owner_id", m.owner_id)
     : { data: [] as typeof acces[] };
   const sites = [acces, ...(autres ?? [])];
+  // Autres comptes du magasin sur les mêmes sites (ex. MyEasy : compte magasin + compte utilisateur)
+  const hoteDe = (u: string) => { try { return new URL(u).hostname.split(".").slice(-2).join("."); } catch { return ""; } };
+  const hotes = new Set(sites.map((x) => hoteDe(x.url)));
+  const { data: tous } = await db.from("acces").select("*").eq("owner_id", m.owner_id);
+  const comptes = [...sites, ...(tous ?? []).filter((a) => hotes.has(hoteDe(a.url)) && !sites.some((x) => x.id === a.id))];
   let site = acces; // site sur lequel le robot travaille en ce moment
   const motsDePasse = new Map<string, string>();
-  for (const s of sites) {
+  for (const s of comptes) {
     if (!s.mot_de_passe_chiffre) continue;
     try {
       motsDePasse.set(s.id, JUMELE
@@ -348,6 +353,14 @@ async function executerMission(m: Mission) {
     } catch { /* vide : Chrome ou l'opticien prendront le relais */ }
   }
   const motDePasseDe = (s: typeof acces): string => motsDePasse.get(s.id) ?? "";
+  /** Compte demandé par son nom (ou identifiant), sinon le compte du site courant. */
+  const compteDe = (nom: unknown): typeof acces => {
+    const n = String(nom ?? "").trim().toLowerCase();
+    if (!n) return site;
+    const memeSite = comptes.filter((c) => hoteDe(c.url) === hoteDe(site.url));
+    return memeSite.find((c) => c.nom.toLowerCase() === n || (c.identifiant ?? "").toLowerCase() === n)
+      ?? memeSite.find((c) => c.nom.toLowerCase().includes(n) || n.includes(c.nom.toLowerCase())) ?? site;
+  };
   const domaineDe = (url: string) => new URL(url).hostname.split(".").slice(-2).join(".");
   const domaines = new Set(sites.map((s) => domaineDe(s.url)));
 
@@ -644,6 +657,7 @@ dans un navigateur, sur le site « ${acces.nom} » (${acces.url}), pour exécute
 Si l'adresse d'un site est une recherche Google, c'est un site « à trouver » : ouvre-le avec ouvrir_site, clique sur le
 résultat officiel de l'espace professionnel / opticien (jamais une annonce ni un site tiers), et dès que tu es sur sa page de
 connexion appelle enregistrer_adresse_site. Chrome remplit ensuite l'identifiant et le mot de passe déjà enregistrés.
+Comptes enregistrés (pour saisir_identifiant / saisir_mot_de_passe, donne le nom du compte quand un site en a plusieurs) : ${comptes.map((c) => `« ${c.nom} »${c.identifiant ? ` (${c.identifiant})` : ""} sur ${hoteDe(c.url)}`).join(" ; ")}.
 Sites de cette mission (passe de l'un à l'autre avec ouvrir_site) : ${sites.map((s) => `« ${s.nom} » (${s.type === "logiciel" ? "logiciel du magasin" : s.type === "portail_mutuelle" ? "plateforme de tiers payant" : s.type}) : ${s.url}`).join(" ; ")}.
 L'opticien regarde ton écran en direct : va droit au but, sans commentaire inutile.
 Tu t'appelles Miya. Écris toujours en français (journal, questions, résumé) et ne mentionne jamais le nom du modèle d'IA ni de son fournisseur.
@@ -777,14 +791,18 @@ Règles générales du magasin : ${JSON.stringify(magasin?.parametres ?? {})}${
             texte = "Adresse enregistrée. Continue la mission.";
             break;
           }
-          case "saisir_identifiant":
-            if (!site.identifiant) { texte = "Aucun identifiant dans le coffre-fort : compte sur le remplissage automatique de Chrome, sinon demander_prise_en_main."; break; }
-            await page.keyboard.type(site.identifiant, { delay: 20 });
-            journal.push({ t: new Date().toISOString(), texte: "🔑 Saisie de l'identifiant" }); await diffuser(); break;
-          case "saisir_mot_de_passe":
-            if (!motDePasseDe(site)) { texte = "Aucun mot de passe dans le coffre-fort : compte sur le remplissage automatique de Chrome, sinon demander_prise_en_main."; break; }
-            await page.keyboard.type(motDePasseDe(site), { delay: 20 }); texte = "Mot de passe saisi.";
-            journal.push({ t: new Date().toISOString(), texte: "🔑 Saisie du mot de passe (masqué)" }); await diffuser(); break;
+          case "saisir_identifiant": {
+            const c = compteDe(a.input.compte);
+            if (!c.identifiant) { texte = "Aucun identifiant dans le coffre-fort : compte sur le remplissage automatique de Chrome, sinon demander_prise_en_main."; break; }
+            await page.keyboard.type(c.identifiant, { delay: 20 });
+            journal.push({ t: new Date().toISOString(), texte: `🔑 Saisie de l'identifiant (${c.nom})` }); await diffuser(); break;
+          }
+          case "saisir_mot_de_passe": {
+            const c = compteDe(a.input.compte);
+            if (!motDePasseDe(c)) { texte = "Aucun mot de passe dans le coffre-fort : compte sur le remplissage automatique de Chrome, sinon demander_prise_en_main."; break; }
+            await page.keyboard.type(motDePasseDe(c), { delay: 20 }); texte = "Mot de passe saisi.";
+            journal.push({ t: new Date().toISOString(), texte: `🔑 Saisie du mot de passe (${c.nom}, masqué)` }); await diffuser(); break;
+          }
           case "demander_prise_en_main":
             texte = await priseEnMain(String(a.input.raison ?? "Aide demandée"));
             break;

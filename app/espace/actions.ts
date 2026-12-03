@@ -582,6 +582,35 @@ export async function ajouterAcces(form: FormData) {
   revalidatePath("/espace/acces");
 }
 
+export type LigneImport = { nom: string; url: string; identifiant: string; mot_de_passe: string; type: "logiciel" | "portail_mutuelle" | "verrier" | "autre" };
+
+/**
+ * Import depuis Chrome (mots de passe CSV / favoris HTML) des seuls sites cochés par l'opticien.
+ * Mots de passe chiffrés aussitôt ; même site + même identifiant = mise à jour, pas de doublon.
+ */
+export async function importerAccesChrome(lignes: LigneImport[]): Promise<{ ok: boolean; message: string }> {
+  const { supabase, user } = await requireUser();
+  if (!Array.isArray(lignes) || !lignes.length || lignes.length > 300) return { ok: false, message: "Rien à importer." };
+  const { data: existants } = await supabase.from("acces").select("id, url, identifiant").eq("owner_id", user.id);
+  const hote = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
+  let crees = 0, mis = 0;
+  for (const l of lignes) {
+    let url: URL;
+    try { url = new URL(String(l.url)); } catch { continue; }
+    if (url.protocol !== "https:") continue;
+    const type = (["logiciel", "portail_mutuelle", "verrier", "autre"] as const).includes(l.type) ? l.type : "autre";
+    const identifiant = String(l.identifiant ?? "").slice(0, 200);
+    const mdp = String(l.mot_de_passe ?? "");
+    const deja = (existants ?? []).find((a) => hote(a.url) === hote(url.href) && (a.identifiant ?? "") === identifiant);
+    const champs = { nom: String(l.nom ?? "").slice(0, 80) || url.hostname, type, url: url.href, identifiant,
+      ...(mdp ? { mot_de_passe_chiffre: chiffrer(mdp) } : {}) };
+    if (deja) { await supabase.from("acces").update(champs).eq("id", deja.id); mis++; }
+    else { await supabase.from("acces").insert({ ...champs, mot_de_passe_chiffre: mdp ? chiffrer(mdp) : "" }); crees++; }
+  }
+  revalidatePath("/espace/acces");
+  return { ok: true, message: `✅ ${crees} site(s) ajouté(s), ${mis} mis à jour. Pensez à supprimer le fichier CSV de l'ordinateur.` };
+}
+
 /** Où travaille l'assistant : Chrome du PC du magasin (mots de passe enregistrés) ou serveur. */
 export async function choisirRobot(robot: "cloud" | "local") {
   const { supabase, user } = await requireUser();

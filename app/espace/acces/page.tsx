@@ -1,5 +1,6 @@
 import { requireUser } from "@/lib/supabase/server";
 import { ajouterAcces, choisirRobot, supprimerAcces } from "../actions";
+import { ImportChrome } from "./ImportChrome";
 
 const TYPES: Record<string, string> = {
   logiciel: "💻 Logiciel du magasin", portail_mutuelle: "🏥 Plateforme tiers payant / mutuelle",
@@ -57,6 +58,8 @@ export default async function AccesPage() {
         ))}
         {!acces?.length && <p className="muted">Aucun site enregistré.</p>}
       </section>
+
+      <ImportChrome />
 
       <section className="card">
         <h2>Ajouter un site</h2>
