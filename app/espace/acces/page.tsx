@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ajouterAcces, choisirRobot, modifierAcces, supprimerAcces, supprimerAccesCoches } from "../actions";
@@ -10,7 +11,8 @@ const TYPES: Record<string, string> = {
   verrier: "🔬 Site de commande verrier", autre: "🔗 Autre (Gmail, fournisseur…)",
 };
 
-export default async function AccesPage() {
+export default async function AccesPage({ searchParams }: { searchParams: Promise<{ onglet?: string }> }) {
+  const { onglet: ongletDemande } = await searchParams;
   const { supabase, user } = await requireUser();
   const [{ data: acces }, { data: m }] = await Promise.all([
     supabase.from("acces").select("id, nom, type, url, identifiant, consignes, interface").order("type").order("nom"),
@@ -20,6 +22,11 @@ export default async function AccesPage() {
   // Mot de passe enregistré ? (la colonne chiffrée n'est pas lisible par l'opticien : le serveur répond oui / non)
   const { data: mdp } = await createAdminClient().from("acces").select("id, mot_de_passe_chiffre").eq("owner_id", user.id);
   const aMdp = new Set((mdp ?? []).filter((x) => x.mot_de_passe_chiffre).map((x) => x.id as string));
+  const estCompte = (a: { id: string; identifiant: string | null }) => !!a.identifiant || aMdp.has(a.id);
+  const comptes = (acces ?? []).filter(estCompte);
+  const favoris = (acces ?? []).filter((a) => !estCompte(a));
+  const onglet = ongletDemande === "favoris" ? "favoris" : "comptes";
+  const liste = onglet === "favoris" ? favoris : comptes;
   const p = (m?.parametres ?? {}) as Record<string, unknown>;
   const attendus = [
     ...(p.logiciel ? [`${p.logiciel} (logiciel)`] : []),
@@ -53,10 +60,14 @@ export default async function AccesPage() {
       )}
 
       <section className="card stack">
-        <h2>Sites enregistrés ({acces?.length ?? 0})</h2>
+        {/* Deux onglets : comptes (identifiant + mot de passe) et favoris (adresse seule) */}
+        <div className="bascule" role="tablist">
+          <Link href="/espace/acces?onglet=comptes" className={onglet === "comptes" ? "actif" : ""} role="tab">🔑 Mots de passe ({comptes.length})</Link>
+          <Link href="/espace/acces?onglet=favoris" className={onglet === "favoris" ? "actif" : ""} role="tab">⭐ Favoris ({favoris.length})</Link>
+        </div>
         {/* Cases à cocher reliées au formulaire de suppression groupée (attribut form) */}
         <form id="suppression-groupee" action={supprimerAccesCoches} />
-        {(acces ?? []).map((a) => (
+        {liste.map((a) => (
           <div key={a.id} className="lecon stack">
             <div className="row between">
               <label className="row choix">
@@ -95,8 +106,8 @@ export default async function AccesPage() {
             </details>
           </div>
         ))}
-        {!acces?.length && <p className="muted">Aucun site enregistré.</p>}
-        {!!acces?.length && <button form="suppression-groupee" className="secondary">🗑️ Supprimer les sites cochés</button>}
+        {!liste.length && <p className="muted">{onglet === "favoris" ? "Aucun favori : importez le fichier des favoris de Chrome ci-dessous." : "Aucun compte enregistré."}</p>}
+        {!!liste.length && <button form="suppression-groupee" className="secondary">🗑️ Supprimer les sites cochés</button>}
       </section>
 
       <ImportChrome />
