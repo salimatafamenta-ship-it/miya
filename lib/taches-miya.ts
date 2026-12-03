@@ -7,15 +7,31 @@ export const DECLENCHEURS: { id: string; label: string }[] = [
   { id: "devis", label: "Nouvelle vente « Devis »" },
   { id: "facturer", label: "Nouvelle vente « À facturer »" },
   { id: "ra", label: "Nouvelle vente « Renouvellement adapté »" },
+  { id: "etape", label: "Mini-tâche (sert d'étape dans d'autres tâches)" },
 ];
 export const LIBELLE_DECLENCHEUR = Object.fromEntries(DECLENCHEURS.map((d) => [d.id, d.label]));
 
-export type Etape = { texte: string; attention?: string };
+/** Une étape : une action écrite, ou une mini-tâche réutilisée (brique = id de la mini-tâche). */
+export type Etape = { texte: string; attention?: string; brique?: string };
+export type MiniTache = { id: string; titre: string; etapes: Etape[] };
 
-/** La procédure que lit le robot : les étapes numérotées, avec les points d'attention. */
-export function procedureDepuisEtapes(etapes: Etape[]) {
-  return etapes.filter((e) => e.texte.trim())
-    .map((e, i) => `${i + 1}. ${e.texte.trim()}${e.attention?.trim() ? `\n   ⚠️ ${e.attention.trim()}` : ""}`).join("\n");
+/**
+ * La procédure que lit le robot : les étapes numérotées, avec les points d'attention.
+ * Une étape « mini-tâche » est remplacée par les étapes de cette mini-tâche (numérotées 3.1, 3.2…).
+ */
+export function procedureDepuisEtapes(etapes: Etape[], minis: Map<string, MiniTache> = new Map(), prefixe = "", vues: string[] = []): string {
+  return etapes.filter((e) => e.texte.trim() || e.brique).map((e, i) => {
+    const n = `${prefixe}${i + 1}`;
+    const retrait = "   ".repeat(prefixe.split(".").length - 1);
+    const attention = e.attention?.trim() ? `\n${retrait}   ⚠️ ${e.attention.trim()}` : "";
+    const mini = e.brique ? minis.get(e.brique) : undefined;
+    if (e.brique && mini && !vues.includes(mini.id) && vues.length < 3) {
+      const sous = procedureDepuisEtapes(mini.etapes, minis, `${n}.`, [...vues, mini.id]);
+      return `${retrait}${n}. ▶ ${mini.titre} :${attention}\n${sous}`;
+    }
+    const texte = e.brique ? `${e.texte.trim() || "Mini-tâche"} (mini-tâche introuvable)` : e.texte.trim();
+    return `${retrait}${n}. ${texte}${attention}`;
+  }).join("\n");
 }
 
 /** Étapes d'une tâche : la liste structurée, ou à défaut la procédure (une ligne = une étape). */

@@ -17,11 +17,12 @@ export default async function TacheMiya({ params, searchParams }: {
   const { id } = await params;
   const { erreur } = await searchParams;
   const { supabase, user } = await requireUser();
-  const [{ data: t }, { data: acces }, { data: missions }] = await Promise.all([
+  const [{ data: t }, { data: acces }, { data: missions }, { data: minis }] = await Promise.all([
     supabase.from("savoir_faire").select("*").eq("id", id).eq("owner_id", user.id).maybeSingle(),
     supabase.from("acces").select("id, nom").order("nom"),
     supabase.from("missions").select("id, titre, statut, created_at").contains("donnees", { savoir_faire_id: id })
       .order("created_at", { ascending: false }).limit(5),
+    supabase.from("savoir_faire").select("id, titre, etapes, procedure").eq("declencheur", "etape").neq("id", id).order("titre"),
   ]);
   if (!t) notFound();
 
@@ -47,6 +48,7 @@ export default async function TacheMiya({ params, searchParams }: {
       <EditeurTache
         id={t.id}
         acces={acces ?? []}
+        minis={(minis ?? []).map((m) => ({ id: m.id, titre: m.titre, etapes: etapesDe(m) }))}
         initial={{
           titre: t.titre, description: t.description ?? "", acces_id: t.acces_id, declencheur: t.declencheur ?? "manuel",
           etapes: etapesDe(t),

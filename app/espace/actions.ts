@@ -11,7 +11,7 @@ import { reagirAuCommentaire } from "@/lib/agents/commentaire";
 import { chiffrer } from "@/lib/crypto";
 import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
 import { TOUTES_QUESTIONS } from "@/lib/questionnaire";
-import { missionDepuisSavoir } from "@/lib/savoirs";
+import { missionDepuisSavoir, procedureComplete } from "@/lib/savoirs";
 import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
 import { questionDuRobot } from "@/lib/question-robot";
 import { DECLENCHEURS, etapesDe, procedureDepuisEtapes, type Etape } from "@/lib/taches-miya";
@@ -765,15 +765,20 @@ export type TacheMiyaSaisie = {
 /** Enregistre la tâche telle qu'écrite dans l'éditeur (la procédure du robot suit les étapes). */
 export async function enregistrerTacheMiya(id: string, t: TacheMiyaSaisie): Promise<{ ok: boolean; message: string }> {
   const { supabase } = await requireCreateur();
-  const etapes = t.etapes.map((e) => ({ texte: String(e.texte ?? "").slice(0, 2000), attention: String(e.attention ?? "").slice(0, 1000) }))
-    .filter((e) => e.texte.trim());
+  const etapes = t.etapes.map((e) => ({
+    texte: String(e.texte ?? "").slice(0, 2000), attention: String(e.attention ?? "").slice(0, 1000),
+    ...(e.brique && e.brique !== id ? { brique: String(e.brique) } : {}),
+  })).filter((e) => e.texte.trim() || e.brique);
   if (!t.titre.trim()) return { ok: false, message: "Donnez un titre à la tâche." };
   const { data: a } = t.acces_id ? await supabase.from("acces").select("nom").eq("id", t.acces_id).maybeSingle() : { data: null };
   const { error } = await supabase.from("savoir_faire").update({
     titre: t.titre.trim(), description: t.description.trim(), acces_id: t.acces_id || null, site: a?.nom ?? null,
     declencheur: DECLENCHEURS.some((d) => d.id === t.declencheur) ? t.declencheur : "manuel",
-    etapes, procedure: procedureDepuisEtapes(etapes), updated_at: new Date().toISOString(),
+    etapes, updated_at: new Date().toISOString(),
   }).eq("id", id);
+  // Procédure lisible, mini-tâches développées (recalculée aussi à chaque lancement)
+  const complete = await procedureComplete(supabase, id);
+  await supabase.from("savoir_faire").update({ procedure: complete?.procedure ?? procedureDepuisEtapes(etapes) }).eq("id", id);
   revalidatePath("/espace/admin/taches", "layout");
   return error ? { ok: false, message: "Enregistrement impossible : " + error.message } : { ok: true, message: `Enregistré (${etapes.length} étape(s)).` };
 }

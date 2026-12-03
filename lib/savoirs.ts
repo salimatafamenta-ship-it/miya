@@ -1,7 +1,34 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { etapesDe, procedureDepuisEtapes, type MiniTache } from "@/lib/taches-miya";
+
 type Savoir = { id: string; titre: string; procedure: string; acces_id: string | null };
+
+/**
+ * Procédure complète d'une tâche : ses mini-tâches sont remplacées par leurs étapes du moment
+ * (corriger une mini-tâche corrige toutes les tâches qui l'utilisent). Renvoie aussi les sites
+ * des mini-tâches utilisées, pour les ajouter à la mission.
+ */
+export async function procedureComplete(db: SupabaseClient, savoirId: string) {
+  const { data: sf } = await db.from("savoir_faire").select("etapes, procedure").eq("id", savoirId).maybeSingle();
+  if (!sf) return null;
+  const { data: rows } = await db.from("savoir_faire").select("id, titre, etapes, procedure, site").eq("declencheur", "etape");
+  const minis = new Map<string, MiniTache & { site: string | null }>(
+    (rows ?? []).map((r) => [r.id as string, { id: r.id, titre: r.titre, etapes: etapesDe(r), site: r.site }]));
+  const etapes = etapesDe(sf);
+  // Sites des mini-tâches utilisées (y compris les mini-tâches imbriquées)
+  const sites = new Set<string>();
+  const parcourir = (l: typeof etapes, vues: string[]) => l.forEach((e) => {
+    const m = e.brique ? minis.get(e.brique) : undefined;
+    if (!m || vues.includes(m.id)) return;
+    if (m.site) sites.add(m.site);
+    parcourir(m.etapes, [...vues, m.id]);
+  });
+  parcourir(etapes, []);
+  const procedure = etapes.some((e) => e.brique) ? procedureDepuisEtapes(etapes, minis) : (sf.procedure || procedureDepuisEtapes(etapes));
+  return { procedure, sites: [...sites] };
+}
 
 /** Crée la mission qui fait exécuter un savoir-faire appris par le robot (maintenant ou planifié). */
 export async function missionDepuisSavoir(
@@ -9,10 +36,18 @@ export async function missionDepuisSavoir(
   contexte = "",
 ) {
   const { data: mag } = await db.from("magasins").select("autonomie").eq("owner_id", ownerId).maybeSingle();
+  const complete = await procedureComplete(db, sf.id);
+  // Sites des mini-tâches : les accès du magasin qui portent ce nom
+  const autres: string[] = [];
+  for (const site of complete?.sites ?? []) {
+    const { data: a } = await db.from("acces").select("id").eq("owner_id", ownerId)
+      .ilike("nom", `%${site.replace(/[%_]/g, "")}%`).limit(1).maybeSingle();
+    if (a && a.id !== sf.acces_id) autres.push(a.id as string);
+  }
   const { data } = await db.from("missions").insert({
-    owner_id: ownerId, acces_id: sf.acces_id, type: "executer_savoir_faire", dossier_id: dossierId,
+    owner_id: ownerId, acces_id: sf.acces_id, autres_acces_ids: autres, type: "executer_savoir_faire", dossier_id: dossierId,
     titre: `${origine === "planifie" ? "⏰" : "▶️"} ${sf.titre}`,
-    instructions: `Exécute la tâche « ${sf.titre} » en suivant exactement cette procédure apprise par le créateur de Miya :\n${sf.procedure}\n` +
+    instructions: `Exécute la tâche « ${sf.titre} » en suivant exactement cette procédure apprise par le créateur de Miya :\n${complete?.procedure || sf.procedure}\n` +
       (contexte ? `\nInformations données par l'opticien pour ce dossier :\n${contexte}\n` : "") +
       `Si une étape ne correspond pas à ce que tu vois à l'écran, appelle demander_prise_en_main.`,
     donnees: { savoir_faire_id: sf.id, origine },

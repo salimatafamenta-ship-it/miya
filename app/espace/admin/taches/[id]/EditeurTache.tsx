@@ -1,13 +1,14 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { DECLENCHEURS, procedureDepuisEtapes, type Etape } from "@/lib/taches-miya";
+import { DECLENCHEURS, procedureDepuisEtapes, type Etape, type MiniTache } from "@/lib/taches-miya";
 import { enregistrerTacheMiya, type TacheMiyaSaisie } from "../../../actions";
 
 /** Écrire une tâche détail par détail : une étape = une action à l'écran, avec ses points d'attention. */
-export function EditeurTache({ id, acces, initial }: {
-  id: string; acces: { id: string; nom: string }[]; initial: TacheMiyaSaisie;
+export function EditeurTache({ id, acces, minis, initial }: {
+  id: string; acces: { id: string; nom: string }[]; minis: MiniTache[]; initial: TacheMiyaSaisie;
 }) {
+  const parId = new Map(minis.map((m) => [m.id, m]));
   const [t, setT] = useState<TacheMiyaSaisie>(initial.etapes.length ? initial : { ...initial, etapes: [{ texte: "" }] });
   const [message, setMessage] = useState("");
   const [enCours, demarrer] = useTransition();
@@ -44,13 +45,28 @@ export function EditeurTache({ id, acces, initial }: {
             placeholder="Ce que fait la tâche et ce qu'il faut avoir avant (ex. carte mutuelle scannée, devis signé)." />
         </label>
 
-        <h2>Étapes ({t.etapes.filter((e) => e.texte.trim()).length})</h2>
+        <h2>Étapes ({t.etapes.filter((e) => e.texte.trim() || e.brique).length})</h2>
+        {t.declencheur === "etape"
+          ? <p className="muted">Cette mini-tâche peut servir d'étape dans les grandes tâches.</p>
+          : !!minis.length && <p className="muted">Une étape peut être une mini-tâche déjà écrite : choisissez-la dans « Utiliser une mini-tâche ».</p>}
         <ol className="etapes">
           {t.etapes.map((e, i) => (
-            <li key={i} className="etape">
-              <textarea rows={2} value={e.texte} onChange={(ev) => majEtape(i, { texte: ev.target.value })}
-                placeholder="Une action précise : « Cliquer sur Tiers payant > Nouvelle demande », « Saisir le n° d'adhérent de la carte mutuelle »…"
-                aria-label={`Étape ${i + 1}`} />
+            <li key={i} className={`etape${e.brique ? " etape-brique" : ""}`}>
+              {!!minis.length && (
+                <select value={e.brique ?? ""} aria-label={`Mini-tâche de l'étape ${i + 1}`}
+                  onChange={(ev) => {
+                    const m = parId.get(ev.target.value);
+                    majEtape(i, m ? { brique: m.id, texte: m.titre } : { brique: undefined, texte: "" });
+                  }}>
+                  <option value="">✍️ Action écrite</option>
+                  {minis.map((m) => <option key={m.id} value={m.id}>▶ Utiliser la mini-tâche : {m.titre}</option>)}
+                </select>
+              )}
+              {e.brique
+                ? <p className="muted pre">{parId.get(e.brique)?.etapes.map((x, k) => `${k + 1}. ${x.texte}`).join("\n") || "Mini-tâche introuvable."}</p>
+                : <textarea rows={2} value={e.texte} onChange={(ev) => majEtape(i, { texte: ev.target.value })}
+                    placeholder="Une action précise : « Cliquer sur Tiers payant > Nouvelle demande », « Saisir le n° d'adhérent de la carte mutuelle »…"
+                    aria-label={`Étape ${i + 1}`} />}
               <input value={e.attention ?? ""} onChange={(ev) => majEtape(i, { attention: ev.target.value })}
                 placeholder="Point d'attention (facultatif) : « si le bouton est grisé, vérifier la date de l'ordonnance »"
                 aria-label={`Point d'attention de l'étape ${i + 1}`} />
@@ -72,7 +88,7 @@ export function EditeurTache({ id, acces, initial }: {
 
       <section className="card stack">
         <h2>Ce que lira le robot</h2>
-        <pre className="pre procedure">{procedureDepuisEtapes(t.etapes) || "Écrivez les étapes à gauche."}</pre>
+        <pre className="pre procedure">{procedureDepuisEtapes(t.etapes, parId) || "Écrivez les étapes à gauche."}</pre>
         <p className="muted">Pensez à enregistrer avant de tester.</p>
       </section>
     </div>

@@ -489,3 +489,5 @@ details[open] > *:not(summary) { animation: entree .3s var(--ease) both; }
 pre.commande { white-space: pre-wrap; word-break: break-all; background: var(--sidebar); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .6rem .8rem; font-size: .82rem; user-select: all; }
 
 .direct-dossier { border: 2px solid var(--err); }
+
+.etape-brique { border-left: 3px solid var(--accent); padding-left: .5rem; }
