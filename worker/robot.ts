@@ -52,6 +52,13 @@ const MODE: "cloud" | "local" = JUMELE || process.env.ROBOT_MODE === "local" ? "
 const PROFIL_CHROME = process.env.CHROME_PROFIL
   ?? (JUMELE ? path.join(DOSSIER_MIYA, "chrome-profil") : path.join(homedir(), "OptiqueAgents", "chrome-profil"));
 const PRISE_EN_MAIN_MAX_MIN = 15;
+// Règle générale : le navigateur se présente toujours comme en France (heure, langue, position),
+// sinon MyEasy et les plateformes mutuelles signalent un décalage ou bloquent.
+const FRANCE = {
+  locale: "fr-FR", timezoneId: "Europe/Paris",
+  geolocation: { latitude: 48.8566, longitude: 2.3522 }, permissions: ["geolocation"],
+  extraHTTPHeaders: { "Accept-Language": "fr-FR,fr;q=0.9" },
+};
 
 const anthropic = JUMELE ? new Anthropic({ apiKey: JETON, baseURL: `${APP}/api/robot/ia` }) : new Anthropic();
 if (!JUMELE && !process.env.SUPABASE_SECRET_KEY) {
@@ -359,12 +366,12 @@ async function executerMission(m: Mission) {
   const contexte: BrowserContext = MODE === "local"
     ? await chromium.launchPersistentContext(PROFIL_CHROME, {
         channel: "chrome", headless: false, viewport: { width: LARGEUR, height: HAUTEUR },
-        acceptDownloads: true, locale: "fr-FR",
+        acceptDownloads: true, ...FRANCE,
         // Laisse Chrome proposer et remplir les mots de passe enregistrés
         ignoreDefaultArgs: ["--disable-component-extensions-with-background-pages", "--password-store=basic", "--use-mock-keychain"],
       })
     : await (await chromium.launch({ headless: true })).newContext({
-        viewport: { width: LARGEUR, height: HAUTEUR }, acceptDownloads: true, locale: "fr-FR", timezoneId: "Europe/Paris",
+        viewport: { width: LARGEUR, height: HAUTEUR }, acceptDownloads: true, ...FRANCE,
       });
   const navigateur = { close: () => contexte.close() };
   const page = contexte.pages()[0] ?? await contexte.newPage();
