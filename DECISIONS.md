@@ -193,3 +193,10 @@ pris par défaut (modifiable) et ce qui reste à faire.
   verrier…), elle l'enregistre elle-même dans le Chrome qu'elle utilise — en FAVORI, et avec l'identifiant / mot de
   passe du coffre-fort de Miya dans le gestionnaire de mots de passe de ce Chrome — pour que ce navigateur reste
   complet et à jour, comme un profil Google synchronisé. (À faire à la finalisation de l'app.)
+
+## Règles de base Miya (admin) — validé le 03/12/2026, à faire plus tard
+- Page admin « Règles de base Miya » : mêmes questions que « Ce que Miya sait » (facturation, prix, remises, reste à charge, fourchettes monture…), valables pour tous les magasins.
+- Chez l'opticien : pré-remplies avec le badge « règle Miya par défaut », modifiables ; sa réponse prime pour son magasin.
+- Une règle de base modifiée se met à jour chez ceux qui ne l'ont pas changée.
+- Les questions couvertes par une règle de base ne s'affichent plus dans la fenêtre « première fois ».
+- Les règles de facturation de base seront données par la créatrice.
