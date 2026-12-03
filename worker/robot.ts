@@ -357,7 +357,7 @@ async function executerMission(m: Mission) {
   }
   const motDePasseDe = (s: typeof acces): string => motsDePasse.get(s.id) ?? "";
   /** Compte demandé par son nom (ou identifiant), sinon le compte du site courant. */
-  const compteDe = (nom: unknown): typeof acces => {
+  const compteDe = (nom: unknown): typeof acces | null => {
     const n = String(nom ?? "").trim().toLowerCase();
     if (!n) return site;
     const memeSite = comptes.filter((c) => hoteDe(c.url) === hoteDe(site.url));
@@ -365,6 +365,8 @@ async function executerMission(m: Mission) {
     const i = n.match(/interface\s*([12])/)?.[1] ?? (/magasin/.test(n) ? "1" : /utilisateur/.test(n) ? "2" : null);
     const parInterface = i ? memeSite.find((c) => String(c.interface ?? "") === i) : undefined;
     if (parInterface) return parInterface;
+    // Interface demandée mais aucun compte de cette catégorie : jamais le mot de passe d'un autre compte
+    if (i) return null;
     return memeSite.find((c) => c.nom.toLowerCase() === n || (c.identifiant ?? "").toLowerCase() === n)
       ?? memeSite.find((c) => c.nom.toLowerCase().includes(n) || n.includes(c.nom.toLowerCase())) ?? site;
   };
@@ -668,7 +670,7 @@ Comptes enregistrés (pour saisir_identifiant / saisir_mot_de_passe, donne le no
 Logiciel à deux écrans de connexion : sur le 1er écran (magasin) utilise compte="interface 1", sur le 2e écran (utilisateur) compte="interface 2".
 Sites de cette mission (passe de l'un à l'autre avec ouvrir_site) : ${sites.map((s) => `« ${s.nom} » (${s.type === "logiciel" ? "logiciel du magasin" : s.type === "portail_mutuelle" ? "plateforme de tiers payant" : s.type}) : ${s.url}`).join(" ; ")}.
 L'opticien regarde ton écran en direct : va droit au but, sans commentaire inutile.
-Tu t'appelles Miya. Écris toujours en français (journal, questions, résumé) et ne mentionne jamais le nom du modèle d'IA ni de son fournisseur.
+Tu t'appelles Miya. Écris toujours en français, y compris tes courtes phrases entre deux actions (journal, questions, résumé) et ne mentionne jamais le nom du modèle d'IA ni de son fournisseur.
 
 Règles :
 - Fais exactement la mission, rien d'autre. N'invente aucune donnée.
@@ -801,12 +803,14 @@ Règles générales du magasin : ${JSON.stringify(magasin?.parametres ?? {})}${
           }
           case "saisir_identifiant": {
             const c = compteDe(a.input.compte);
+            if (!c) { texte = `Aucun compte « ${String(a.input.compte)} » enregistré dans Miya : demander_prise_en_main pour que l'opticien se connecte (et l'enregistre).`; erreur = true; break; }
             if (!c.identifiant) { texte = "Aucun identifiant dans le coffre-fort : compte sur le remplissage automatique de Chrome, sinon demander_prise_en_main."; break; }
             await page.keyboard.type(c.identifiant, { delay: 20 });
             journal.push({ t: new Date().toISOString(), texte: `🔑 Saisie de l'identifiant (${c.nom})` }); await diffuser(); break;
           }
           case "saisir_mot_de_passe": {
             const c = compteDe(a.input.compte);
+            if (!c) { texte = `Aucun compte « ${String(a.input.compte)} » enregistré dans Miya : demander_prise_en_main pour que l'opticien se connecte (et l'enregistre).`; erreur = true; break; }
             if (!motDePasseDe(c)) { texte = "Aucun mot de passe dans le coffre-fort : compte sur le remplissage automatique de Chrome, sinon demander_prise_en_main."; break; }
             await page.keyboard.type(motDePasseDe(c), { delay: 20 }); texte = "Mot de passe saisi.";
             journal.push({ t: new Date().toISOString(), texte: `🔑 Saisie du mot de passe (${c.nom}, masqué)` }); await diffuser(); break;
