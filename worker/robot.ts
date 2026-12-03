@@ -1201,7 +1201,8 @@ async function boucle() {
     } catch (e) {
       console.error(m.id, e);
       // Crédits Claude épuisés : inutile de réessayer, on prévient clairement l'opticien
-      const credits = e instanceof Anthropic.APIError && /credit balance/i.test(e.message);
+      // Crédits épuisés (clé directe) ou service IA indisponible (relais du serveur Miya) : inutile de recommencer
+      const credits = e instanceof Anthropic.APIError && /credit balance|momentanément indisponible|miya_error/i.test(e.message);
       const raison = credits
         ? "Service Miya momentanément indisponible : l'équipe Miya a été prévenue. Relancez la mission un peu plus tard."
         : e instanceof Error ? e.message : String(e);
