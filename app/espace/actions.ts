@@ -8,7 +8,7 @@ import { appelerClaude, conserverFichiers, executerAgent, fichierDepuisFile, tra
 import { z as zod } from "zod";
 import { getAgent } from "@/lib/agents/definitions";
 import { reagirAuCommentaire } from "@/lib/agents/commentaire";
-import { chiffrer } from "@/lib/crypto";
+import { chiffrer, dechiffrer } from "@/lib/crypto";
 import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
 import { TOUTES_QUESTIONS } from "@/lib/questionnaire";
 import { missionDepuisSavoir, procedureComplete } from "@/lib/savoirs";
@@ -600,6 +600,15 @@ const MARQUE_FAVORI = "⭐ Favori importé de Chrome (adresse seule).";
  * Import depuis Chrome (mots de passe CSV / favoris HTML) des seuls sites cochés par l'opticien.
  * Mots de passe chiffrés aussitôt ; même site + même identifiant = mise à jour, pas de doublon.
  */
+/** 👁 Mot de passe d'un site du magasin, affiché à la demande de l'opticien (jamais celui d'un autre magasin). */
+export async function revelerMotDePasse(id: string): Promise<{ ok: boolean; mot_de_passe?: string }> {
+  const { user } = await requireUser();
+  const { data: a } = await createAdminClient().from("acces").select("mot_de_passe_chiffre")
+    .eq("id", id).eq("owner_id", user.id).maybeSingle();
+  if (!a?.mot_de_passe_chiffre) return { ok: false };
+  try { return { ok: true, mot_de_passe: dechiffrer(a.mot_de_passe_chiffre) }; } catch { return { ok: false }; }
+}
+
 /**
  * Mode « compléter » : recroise un export Chrome avec les sites DÉJÀ enregistrés et remplit seulement
  * les champs vides (identifiant, mot de passe). N'ajoute aucun site, ne remplace rien de déjà rempli.

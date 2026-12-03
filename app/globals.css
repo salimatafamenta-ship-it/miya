@@ -514,3 +514,4 @@ pre.commande { white-space: pre-wrap; word-break: break-all; background: var(--s
 .sites-carte li { font-size: .9rem; padding: .2rem 0; border-bottom: 1px dashed var(--border); gap: .4rem; }
 .sites-carte .badge { font-size: .7rem; }
 .barre-sites .bascule a { white-space: nowrap; }
+.mdp-visible code { background: var(--sidebar); padding: .1rem .4rem; border-radius: 4px; user-select: all; }

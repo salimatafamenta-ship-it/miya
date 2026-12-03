@@ -47,7 +47,7 @@ function lireCsv(texte: string): string[][] {
 export function ImportChrome({ existants }: { existants: SiteExistant[] }) {
   const [lignes, setLignes] = useState<Ligne[]>([]);
   // Compléter : seulement les sites déjà enregistrés (le tri est fait) ; Ajouter : nouveaux sites aussi
-  const [mode, setMode] = useState<"completer" | "ajouter">(existants.length ? "completer" : "ajouter");
+  const [mode, setMode] = useState<"completer" | "ajouter">("ajouter");
   const [message, setMessage] = useState("");
   const [enCours, demarrer] = useTransition();
 

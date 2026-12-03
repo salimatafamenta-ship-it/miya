@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { CATEGORIES, LIBELLE_TYPE } from "@/lib/categories-acces";
 import { ajouterAcces, choisirRobot, modifierAcces, supprimerAcces, supprimerAccesCoches } from "../actions";
 import { ImportChrome } from "./ImportChrome";
+import { VoirMotDePasse } from "./VoirMotDePasse";
 
 const INTERFACES: Record<string, string> = { "1": "Interface 1 · magasin", "2": "Interface 2 · utilisateur" };
 const PAR_PAGE = 20;
@@ -142,7 +143,8 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
                 <label className="row choix">
                   <input type="checkbox" name="ids" value={a.id} form="suppression-groupee" aria-label={`Sélectionner ${a.nom}`} />
                   <span>{LIBELLE_TYPE[a.type] ?? a.type} — <strong>{a.nom}</strong> {badges(a)}<br />
-                    <span className="muted">{a.url}{a.identifiant && ` · ${a.identifiant}`}{aMdp.has(a.id) ? " · 🔒 mot de passe enregistré" : ""}</span>
+                    <span className="muted">{a.url}{a.identifiant && ` · ${a.identifiant}`}{aMdp.has(a.id) ? " · 🔒 mot de passe enregistré " : ""}</span>
+                    {aMdp.has(a.id) && <VoirMotDePasse id={a.id} />}
                     {a.consignes && !a.consignes.startsWith("⭐") && <><br /><span className="muted pre">📚 {a.consignes}</span></>}
                   </span>
                 </label>
