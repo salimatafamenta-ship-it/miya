@@ -180,3 +180,12 @@ pris par défaut (modifiable) et ce qui reste à faire.
 
 - Page « Sites et accès » : transformer « Importer depuis Chrome » et « Ajouter un site » en deux BOUTONS placés en
   haut, à côté du titre « Sites et accès », qui ouvrent chacun une fenêtre (pop-up) au lieu de blocs dans la page.
+- Inscription / questionnaire : quand l'opticien choisit le logiciel MyEasy, une CARTE MyEasy s'ouvre où il saisit
+  l'identifiant + mot de passe de l'Interface 1 (magasin) et l'identifiant + mot de passe de l'Interface 2
+  (l'utilisateur « Miya » qu'elle utilisera pour travailler). Enregistrés chiffrés dans Sites et accès.
+- Tutoriels vidéo dans l'app : exporter / importer ses mots de passe et ses favoris depuis Google Chrome ET Mozilla
+  Firefox, en expliquant qu'un tri sera fait (seuls les sites pros sont gardés). Prévoir l'import du CSV Firefox
+  (colonnes url, username, password) en plus de celui de Chrome.
+- Mot de passe qui ne fonctionne pas pendant une mission : bandeau d'alerte affiché dans l'app + message WhatsApp ou
+  email à l'opticien (lien direct pour corriger le mot de passe), pour que Miya puisse reprendre le travail.
+  Prérequis : choisir l'outil d'envoi WhatsApp (ex. API WhatsApp Business) et email (Brevo / Resend).
