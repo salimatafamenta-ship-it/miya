@@ -252,7 +252,7 @@ pris par défaut (modifiable) et ce qui reste à faire.
   scannée dans le logiciel, sinon gardée 5 jours + alerte (règle existante).
 - Fiche dossier : liste claire avec aperçu, « Voir » (nouvel onglet), « Télécharger », type et date ; même ajout multiple.
 
-## Tickets de support opticien → créatrice — validé le 03/12/2026, à construire
+## Tickets de support opticien → créatrice — validé et construit le 03/12/2026 (e-mail / WhatsApp à la finalisation)
 - Ouverture : bouton « Aide » fixe sur toutes les pages, page « Support » (ses tickets + fil), bouton « Signaler un problème »
   dans un dossier / une mission (ticket relié automatiquement).
 - Contenu : catégorie (Bug, Miya s'est trompée, Question, Nouvelle tâche / logiciel, Abonnement), urgence (Normale / Urgente),
@@ -277,3 +277,5 @@ pris par défaut (modifiable) et ce qui reste à faire.
 - Reste à l'opticien : validations e-CPS (télétransmission), tout le physique (mesures, essayage, remise, impression, courrier).
 - À la souscription : avenant de sous-traitance RGPD (données de santé) + mandat de l'opticien pour agir en son nom (à faire relire par un juriste).
 - Prix Miya (990 € HT/mois) : à revoir avant le lancement selon le coût réel mesuré par dossier pendant les tests.
+- Par défaut : un ticket « En attente opticien » sans réponse depuis 7 jours passe en « Résolu » (message automatique, rouvrable) ;
+  les vendeurs peuvent ouvrir des tickets ; pas de note de satisfaction pour l'instant.

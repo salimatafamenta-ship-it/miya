@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/supabase/server";
 import { Tache, type TacheRow } from "@/components/Tache";
 import { BoutonEnvoi } from "@/components/BoutonEnvoi";
 import { PiecesJointes } from "@/components/PiecesJointes";
+import { BoutonAide } from "@/components/BoutonAide";
 import { questionDuRobot } from "@/lib/question-robot";
 
 // Miya peut relancer un assistant depuis un commentaire : laisser le temps à Claude
@@ -95,6 +96,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
         <form action={dupliquerDossier.bind(null, d.id)}>
           <button className="secondary">⧉ Dupliquer</button>
         </form>
+        <BoutonAide dossierId={d.id} />
         <form action={changerEtape} className="row">
           <input type="hidden" name="dossier_id" value={d.id} />
           <select name="etape" defaultValue={d.etape}>

@@ -43,7 +43,9 @@ function typeParDefaut(nom: string, dejaOrdonnance: boolean) {
  * Pièces jointes à ajouter en plusieurs fois : aperçu, type de chaque pièce, retrait avant l'envoi.
  * Les fichiers partent dans le champ `name`, leurs types dans `${name}_type` (même ordre).
  */
-export function PiecesJointes({ name, texte = "Ordonnance, carte mutuelle, devis signé…" }: { name: string; texte?: string }) {
+export function PiecesJointes({ name, texte = "Ordonnance, carte mutuelle, devis signé…", sansType = false }: {
+  name: string; texte?: string; /** Pas de type par pièce (ex. captures pour un ticket) */ sansType?: boolean;
+}) {
   const [pieces, setPieces] = useState<Piece[]>([]);
   const [survol, setSurvol] = useState(false);
   const [prepa, setPrepa] = useState(false);
@@ -56,6 +58,15 @@ export function PiecesJointes({ name, texte = "Ordonnance, carte mutuelle, devis
     pieces.forEach((p) => dt.items.add(p.fichier));
     champ.current.files = dt.files;
   }, [pieces]);
+
+  // Formulaire envoyé puis remis à zéro : la liste aussi
+  useEffect(() => {
+    const form = champ.current?.form;
+    if (!form) return;
+    const vider = () => setPieces((avant) => { avant.forEach((p) => URL.revokeObjectURL(p.apercu)); return []; });
+    form.addEventListener("reset", vider);
+    return () => form.removeEventListener("reset", vider);
+  }, []);
 
   // Libère les aperçus quand le composant disparaît
   const liste = useRef(pieces);
@@ -71,7 +82,7 @@ export function PiecesJointes({ name, texte = "Ordonnance, carte mutuelle, devis
     setPieces((avant) => {
       let ordo = avant.some((p) => p.type === "Ordonnance");
       return [...avant, ...legers.map((f) => {
-        const type = typeParDefaut(f.name, ordo);
+        const type = sansType ? "Autre" : typeParDefaut(f.name, ordo);
         if (type === "Ordonnance") ordo = true;
         return { id: crypto.randomUUID(), fichier: f, type, apercu: URL.createObjectURL(f) };
       })];
@@ -111,10 +122,12 @@ export function PiecesJointes({ name, texte = "Ordonnance, carte mutuelle, devis
               <div className="stack pieces-info">
                 <span className="pieces-nom">{p.fichier.name}</span>
                 <span className="muted">{taille(p.fichier.size)}</span>
-                <select name={`${name}_type`} value={p.type} aria-label={`Type du document ${i + 1}`}
-                  onChange={(e) => setPieces((l) => l.map((x) => (x.id === p.id ? { ...x, type: e.target.value } : x)))}>
-                  {TYPES_PIECE.map((t) => <option key={t}>{t}</option>)}
-                </select>
+                {sansType ? <input type="hidden" name={`${name}_type`} value="Autre" /> : (
+                  <select name={`${name}_type`} value={p.type} aria-label={`Type du document ${i + 1}`}
+                    onChange={(e) => setPieces((l) => l.map((x) => (x.id === p.id ? { ...x, type: e.target.value } : x)))}>
+                    {TYPES_PIECE.map((t) => <option key={t}>{t}</option>)}
+                  </select>
+                )}
               </div>
               <button type="button" className="secondary petit" onClick={() => retirer(p.id)} aria-label={`Retirer ${p.fichier.name}`}>✕</button>
             </li>

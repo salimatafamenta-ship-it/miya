@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { distillerLecons, executerTachesPlanifiees, ordonnancesTemporaires } from "@/lib/jobs";
+import { fermerTicketsInactifs } from "@/lib/tickets-serveur";
 import { executerPlanifications } from "@/lib/savoirs";
 
 export const maxDuration = 300;
@@ -19,6 +20,7 @@ export async function GET(req: NextRequest) {
   const bilan = await executerTachesPlanifiees(admin);
   bilan.push(`savoir-faire planifies:${await executerPlanifications(admin)}`);
   bilan.push(await ordonnancesTemporaires(admin));
+  bilan.push(await fermerTicketsInactifs(admin));
   // Amélioration continue : une fois par jour, à 3 h (UTC)
   if (new Date().getUTCHours() === 3) bilan.push(`lecons:${await distillerLecons(admin)}`);
   return NextResponse.json({ bilan });

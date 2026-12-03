@@ -5,6 +5,8 @@ import { requireUser } from "@/lib/supabase/server";
 import { seDeconnecter } from "@/app/login/actions";
 import { NavLien } from "./NavLien";
 import { dateFr, etatAcces, type Abonnement } from "@/lib/abonnements";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { BoutonAide } from "@/components/BoutonAide";
 
 export default async function EspaceLayout({ children }: { children: React.ReactNode }) {
   const { supabase, user } = await requireUser();
@@ -14,6 +16,10 @@ export default async function EspaceLayout({ children }: { children: React.React
     supabase.from("plateforme_parametres").select("annonce, annonce_active").eq("id", 1).maybeSingle(),
   ]);
   const admin = user.app_metadata?.role === "admin";
+  // Pastilles « Support » (réponses non lues) et « Tickets » (demandes non lues, côté équipe Miya)
+  const { count: nonLus } = admin
+    ? await createAdminClient().from("tickets").select("id", { count: "exact", head: true }).eq("non_lu_admin", true)
+    : await supabase.from("tickets").select("id", { count: "exact", head: true }).eq("non_lu_opticien", true);
   // Le questionnaire d'accueil est obligatoire avant d'utiliser l'espace (sauf pour le compte créateur)
   if (!magasin?.onboarding_termine && !admin) redirect("/bienvenue");
   const nomMagasin = magasin?.nom || (admin ? "Sola Santé" : "Mon magasin");
@@ -38,6 +44,7 @@ export default async function EspaceLayout({ children }: { children: React.React
             <nav className="nav-groupe">
               <NavLien href="/espace/admin/assistant" icone="💬">Assistant</NavLien>
               <NavLien href="/espace/admin/pilotage" icone="📊">Pilotage</NavLien>
+              <NavLien href="/espace/admin/tickets" icone="🎫" badge={nonLus ?? 0}>Tickets</NavLien>
               <NavLien href="/espace/admin/clients" icone="🏪">Clients</NavLien>
               <NavLien href="/espace/admin/facturation" icone="💳">Abonnements et facturation</NavLien>
               <NavLien href="/espace/admin/marketing" icone="📣">Marketing</NavLien>
@@ -82,6 +89,7 @@ export default async function EspaceLayout({ children }: { children: React.React
               <NavLien href="/espace/historique" icone="🕘">Historique</NavLien>
               <NavLien href="/espace/robot" icone="🤖">Robot du magasin</NavLien>
               <NavLien href="/espace/connaissances" icone="🧠">Ce que Miya sait</NavLien>
+              <NavLien href="/espace/support" icone="🎫" badge={nonLus ?? 0}>Support</NavLien>
               <NavLien href="/espace/reglages" icone="⚙️">Réglages</NavLien>
             </nav>
           </>
@@ -126,6 +134,8 @@ export default async function EspaceLayout({ children }: { children: React.React
         {/* Fenêtres « première fois » : questions de Miya au moment où un sujet arrive */}
         <FenetreConnaissances />
         </>}
+        {/* Aide accessible partout, même abonnement suspendu */}
+        {!admin && <BoutonAide flottant />}
       </main>
     </div>
   );
