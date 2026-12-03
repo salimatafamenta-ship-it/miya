@@ -222,3 +222,9 @@ pris par défaut (modifiable) et ce qui reste à faire.
 - Grandes tâches = déroulé commun ; à chaque étape, Miya prend la mini-tâche du logiciel du magasin.
 - Logiciel sans mini-tâches encore écrites : Miya travaille avec le déroulé commun + ce qu'elle lit à l'écran,
   et le créateur est prévenu pour écrire les mini-tâches de ce logiciel (comme pour MyEasy).
+
+## E-mails types mutuelles — validés le 03/12/2026
+- 5 modèles de base (lib/mails-types.ts) : HD CONTROL, PRIX HORS MARCHÉ, Dérogation, Annulation, Code LPP.
+- Modifiables par l'opticien dans « Ce que Miya sait › Vos prises en charge » (pré-remplis « modèle proposé par Miya »).
+- Envoyés depuis la boîte du magasin avec les pièces ; envoi direct ou brouillon selon « Ce que Miya fait seule ».
+- À la construction des règles de base admin : ces modèles deviendront modifiables depuis l'admin pour tous.

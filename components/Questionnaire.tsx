@@ -8,7 +8,7 @@ type Reponses = Record<string, string | string[]>;
 
 export function Champ({ q, valeur, maj }: { q: Question; valeur: string | string[] | undefined; maj: (v: string | string[]) => void }) {
   const v = valeur ?? (q.type === "multi" ? [] : q.defaut ?? "");
-  if (q.type === "textarea") return <textarea rows={3} value={v as string} onChange={(e) => maj(e.target.value)} />;
+  if (q.type === "textarea") return <textarea rows={q.id.startsWith("mail.") ? 12 : 3} value={v as string} onChange={(e) => maj(e.target.value)} />;
   if (q.type === "choix")
     return (
       <div className="stack">

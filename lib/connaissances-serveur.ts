@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { SUJET_PAR_ID, TOUTES_CONNAISSANCES, type Sujet } from "./connaissances";
 import type { Question } from "./questionnaire";
+import { MAILS_TYPES, mailsTypesEnTexte } from "./mails-types";
 
 /** Une réponse connue : sa valeur, d'où elle vient, quand. */
 export type Connaissance = { valeur: string | string[]; source: "opticien" | "deduit" | "appris"; date: string };
@@ -47,12 +48,13 @@ export function connaissancesEnTexte(parametres: Record<string, unknown> | null 
   const labels = new Map(TOUTES_CONNAISSANCES.map((q) => [q.id, q.label]));
   const lignes: string[] = [];
   for (const [id, k] of Object.entries(c)) {
-    if (vide(k?.valeur) || !labels.has(id)) continue;
+    if (vide(k?.valeur) || !labels.has(id) || id.startsWith("mail.")) continue;
     const sujet = [...SUJET_PAR_ID.values()].find((s) => s.questions.some((q) => q.id === id));
     const v = Array.isArray(k.valeur) ? k.valeur.join(", ") : k.valeur;
     lignes.push(`- [${sujet?.titre ?? ""}] ${labels.get(id)} → ${v}${k.source === "deduit" ? " (déduit, à confirmer)" : ""}`);
   }
-  return lignes.length ? `Ce que Miya sait de ce magasin (réponses de l'opticien, à respecter) :\n${lignes.join("\n")}` : "";
+  const savoir = lignes.length ? `Ce que Miya sait de ce magasin (réponses de l'opticien, à respecter) :\n${lignes.join("\n")}\n\n` : "";
+  return savoir + mailsTypesEnTexte(c);
 }
 
 /** Paramètres sans le bloc des connaissances (envoyé à part, en texte lisible). */
@@ -83,5 +85,7 @@ export function depuisQuestionnaire(p: Record<string, unknown> | null | undefine
   const mails = s("emails_auto");
   if (mails) r["auto.emails"] = /seule/.test(mails) ? "Miya le fait seule" : "Miya prépare, je valide";
   if (/^Systématiquement/.test(s("pec_auto"))) r["pec.moment"] = "Dès le devis, avant que le client parte";
+  // E-mails types : le modèle de Miya, que l'opticien modifie à son goût
+  for (const m of MAILS_TYPES) r[m.id] = m.texte;
   return r;
 }

@@ -70,7 +70,7 @@ export default async function ConnaissancesPage() {
                     <ul className="sites-carte">
                       {repondues.slice(0, 4).map((q) => (
                         <li key={q.id}><span className="muted">{q.label}</span><br />
-                          {Array.isArray(c[q.id].valeur) ? (c[q.id].valeur as string[]).join(", ") : String(c[q.id].valeur)}
+                          {(() => { const t = Array.isArray(c[q.id].valeur) ? (c[q.id].valeur as string[]).join(", ") : String(c[q.id].valeur); return t.length > 140 ? `${t.slice(0, 140)}…` : t; })()}
                           {c[q.id].source === "appris" && <span className="muted"> · appris en vous regardant</span>}
                         </li>
                       ))}
