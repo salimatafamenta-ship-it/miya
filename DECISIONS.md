@@ -154,3 +154,24 @@ pris par défaut (modifiable) et ce qui reste à faire.
 **À faire**
 - Mentions légales : compléter raison sociale, adresse, SIRET, email dans Admin › Paramètres.
 - Emails aux prospects : choisir l outil d envoi (Brevo, Resend…) avant la première campagne ; lien de désinscription prêt.
+
+## Règle générale — toujours depuis la France (validée le 03/12/2026)
+
+**Décidé**
+- Le robot travaille toujours comme depuis la France : Chrome à l heure de Paris, en français, position France,
+  et sortie internet par un réseau français (sinon MyEasy et les plateformes mutuelles bloquent). Pas de pause :
+  l application est construite pour passer par un réseau français.
+- Magasin test : le robot tourne sur le PC (réseau du PC).
+
+**⚠️ RAPPEL AVANT LE LANCEMENT OFFICIEL**
+- Héberger le robot serveur des magasins chez un hébergeur en France (OVHcloud ou Scaleway, Paris), quand le budget
+  le permet, à la place de Railway (hors de France). Le rappeler à la créatrice au moment du lancement.
+
+## Tâches de Miya — méthode (validée le 03/12/2026)
+
+- On construit des mini-tâches très détaillées (par type de vente et par type de tâche), validées une par une
+  dans la conversation AVANT toute modification de l app ou de la base, puis on les assemble en grandes tâches.
+- Utilisateur MyEasy de Miya : « Miya » (créé chez chaque opticien) ; magasin test : « Salimata ».
+- Mots de passe : restent dans le profil Chrome du magasin (pas d export de fichier en clair).
+- Télétransmission MyEasy : imprimer feuille de soins + ordonnance + facture, onglet Carte Vitale, chercher le
+  client, télétransmettre, imprimer le bordereau Sécu (envoyé par courrier par l opticien). Dégradé par défaut.
