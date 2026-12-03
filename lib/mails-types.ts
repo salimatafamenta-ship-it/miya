@@ -67,6 +67,19 @@ Suite à votre retour, vous trouverez ci-joint le devis normalisé corrigé avec
 
 ${SIGNATURE}`,
   },
+  {
+    id: "mail.relance_paiement", titre: "Relance de paiement", quand: "Facture non payée 15 jours après l'envoi",
+    texte: `Objet : Relance — facture n° {n° facture} du {date facture} — {NOM Prénom}
+
+Bonjour,
+
+Sauf erreur de notre part, la facture n° {n° facture} du {date facture} concernant {NOM Prénom} (n° adhérent {numéro adhérent}, PEC n° {numéro}) d'un montant de {montant} € n'a pas encore été réglée.
+Vous la trouverez de nouveau ci-jointe, avec l'accord de prise en charge.
+
+Merci de bien vouloir procéder à son règlement.
+
+${SIGNATURE}`,
+  },
 ];
 
 /** Les e-mails types du magasin (sa version si modifiée, sinon celle de Miya), en texte pour l'IA. */
