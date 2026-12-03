@@ -52,6 +52,8 @@ const MODE: "cloud" | "local" = JUMELE || process.env.ROBOT_MODE === "local" ? "
 const PROFIL_CHROME = process.env.CHROME_PROFIL
   ?? (JUMELE ? path.join(DOSSIER_MIYA, "chrome-profil") : path.join(homedir(), "OptiqueAgents", "chrome-profil"));
 const PRISE_EN_MAIN_MAX_MIN = 15;
+// Avec la session du magasin (Robot Miya), la colonne des mots de passe chiffrés n'est pas lisible
+const COLONNES_ACCES = (JUMELE ? "id, owner_id, nom, type, url, identifiant, consignes, created_at" : "*") as "*";
 // Règle générale : le navigateur se présente toujours comme en France (heure, langue, position),
 // sinon MyEasy et les plateformes mutuelles signalent un décalage ou bloquent.
 const FRANCE = {
@@ -327,25 +329,26 @@ async function tache(m: Mission, titre: string, detail: string) {
 
 // ---------------------------------------------------------------------------
 async function executerMission(m: Mission) {
-  const { data: acces } = await db.from("acces").select("*").eq("id", m.acces_id).eq("owner_id", m.owner_id).single();
+  const { data: acces } = await db.from("acces").select(COLONNES_ACCES).eq("id", m.acces_id).eq("owner_id", m.owner_id).single();
   if (!acces) throw new Error("Accès introuvable");
   const { data: magasin } = await db.from("magasins").select("nom, parametres, mode_demo").eq("owner_id", m.owner_id).single();
   const demo = magasin?.mode_demo === true; // aucun appel à Claude : l'opticien fait, le robot observe
   // Vide quand Chrome connaît déjà le mot de passe (mode local) : rien dans le coffre-fort
   // Une mission peut utiliser plusieurs sites (ex. logiciel du magasin puis plateforme de tiers payant)
   const { data: autres } = m.autres_acces_ids?.length
-    ? await db.from("acces").select("*").in("id", m.autres_acces_ids).eq("owner_id", m.owner_id)
+    ? await db.from("acces").select(COLONNES_ACCES).in("id", m.autres_acces_ids).eq("owner_id", m.owner_id)
     : { data: [] as typeof acces[] };
   const sites = [acces, ...(autres ?? [])];
   // Autres comptes du magasin sur les mêmes sites (ex. MyEasy : compte magasin + compte utilisateur)
   const hoteDe = (u: string) => { try { return new URL(u).hostname.split(".").slice(-2).join("."); } catch { return ""; } };
   const hotes = new Set(sites.map((x) => hoteDe(x.url)));
-  const { data: tous } = await db.from("acces").select("*").eq("owner_id", m.owner_id);
+  const { data: tous } = await db.from("acces").select(COLONNES_ACCES).eq("owner_id", m.owner_id);
   const comptes = [...sites, ...(tous ?? []).filter((a) => hotes.has(hoteDe(a.url)) && !sites.some((x) => x.id === a.id))];
   let site = acces; // site sur lequel le robot travaille en ce moment
   const motsDePasse = new Map<string, string>();
   for (const s of comptes) {
-    if (!s.mot_de_passe_chiffre) continue;
+    // Robot Miya : la colonne chiffrée ne lui est pas lisible ; le serveur répond (vide s'il n'y a rien)
+    if (!JUMELE && !s.mot_de_passe_chiffre) continue;
     try {
       motsDePasse.set(s.id, JUMELE
         ? (await serveur<{ mot_de_passe: string }>("mot-de-passe", { acces_id: s.id })).mot_de_passe

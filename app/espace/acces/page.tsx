@@ -1,5 +1,6 @@
 import { requireUser } from "@/lib/supabase/server";
-import { ajouterAcces, choisirRobot, supprimerAcces } from "../actions";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { ajouterAcces, choisirRobot, modifierAcces, supprimerAcces, supprimerAccesCoches } from "../actions";
 import { ImportChrome } from "./ImportChrome";
 
 const TYPES: Record<string, string> = {
@@ -8,12 +9,15 @@ const TYPES: Record<string, string> = {
 };
 
 export default async function AccesPage() {
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
   const [{ data: acces }, { data: m }] = await Promise.all([
-    supabase.from("acces").select("id, nom, type, url, identifiant, consignes").order("type"),
+    supabase.from("acces").select("id, nom, type, url, identifiant, consignes").order("type").order("nom"),
     supabase.from("magasins").select("parametres, robot").maybeSingle(),
   ]);
   const local = m?.robot === "local";
+  // Mot de passe enregistré ? (la colonne chiffrée n'est pas lisible par l'opticien : le serveur répond oui / non)
+  const { data: mdp } = await createAdminClient().from("acces").select("id, mot_de_passe_chiffre").eq("owner_id", user.id);
+  const aMdp = new Set((mdp ?? []).filter((x) => x.mot_de_passe_chiffre).map((x) => x.id as string));
   const p = (m?.parametres ?? {}) as Record<string, unknown>;
   const attendus = [
     ...(p.logiciel ? [`${p.logiciel} (logiciel)`] : []),
@@ -46,17 +50,46 @@ export default async function AccesPage() {
         <p className="warn">D'après votre questionnaire, il manque encore : {attendus.join(", ")}.</p>
       )}
 
-      <section className="card">
+      <section className="card stack">
+        <h2>Sites enregistrés ({acces?.length ?? 0})</h2>
+        {/* Cases à cocher reliées au formulaire de suppression groupée (attribut form) */}
+        <form id="suppression-groupee" action={supprimerAccesCoches} />
         {(acces ?? []).map((a) => (
-          <div key={a.id} className="row between lecon">
-            <span>{TYPES[a.type]} — <strong>{a.nom}</strong><br />
-              <span className="muted">{a.url}{a.identifiant && ` · ${a.identifiant}`}</span>
-              {a.consignes && <><br /><span className="muted pre">📚 {a.consignes}</span></>}
-            </span>
-            <form action={supprimerAcces.bind(null, a.id)}><button className="secondary">Supprimer</button></form>
+          <div key={a.id} className="lecon stack">
+            <div className="row between">
+              <label className="row choix">
+                <input type="checkbox" name="ids" value={a.id} form="suppression-groupee" aria-label={`Sélectionner ${a.nom}`} />
+                <span>{TYPES[a.type] ?? a.type} — <strong>{a.nom}</strong><br />
+                  <span className="muted">{a.url}{a.identifiant && ` · ${a.identifiant}`}{aMdp.has(a.id) ? " · 🔒 mot de passe enregistré" : ""}</span>
+                  {a.consignes && <><br /><span className="muted pre">📚 {a.consignes}</span></>}
+                </span>
+              </label>
+              <form action={supprimerAcces.bind(null, a.id)}><button className="secondary">Supprimer</button></form>
+            </div>
+            <details>
+              <summary className="muted">✏️ Modifier</summary>
+              <form action={modifierAcces} className="stack">
+                <input type="hidden" name="id" value={a.id} />
+                <div className="row">
+                  <label>Nom<input name="nom" defaultValue={a.nom} required /></label>
+                  <label>Type<select name="type" defaultValue={a.type}>{Object.entries(TYPES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+                </div>
+                <label>Adresse du site<input name="url" type="url" defaultValue={a.url} required /></label>
+                <div className="row">
+                  <label>Identifiant<input name="identifiant" defaultValue={a.identifiant ?? ""} autoComplete="off" /></label>
+                  <label>Nouveau mot de passe <span className="muted">(vide = inchangé)</span>
+                    <input name="mot_de_passe" type="password" autoComplete="new-password" />
+                  </label>
+                </div>
+                {aMdp.has(a.id) && <label className="row choix muted"><input type="checkbox" name="effacer_mdp" /> Effacer le mot de passe enregistré</label>}
+                <label>Consignes pour l'assistant<textarea name="consignes" rows={2} defaultValue={a.consignes ?? ""} /></label>
+                <button>Enregistrer les modifications</button>
+              </form>
+            </details>
           </div>
         ))}
         {!acces?.length && <p className="muted">Aucun site enregistré.</p>}
+        {!!acces?.length && <button form="suppression-groupee" className="secondary">🗑️ Supprimer les sites cochés</button>}
       </section>
 
       <ImportChrome />

@@ -653,6 +653,30 @@ export async function supprimerAcces(id: string) {
   revalidatePath("/espace/acces");
 }
 
+/** Supprime les sites cochés (ex. après un import). */
+export async function supprimerAccesCoches(form: FormData) {
+  const { supabase } = await requireUser();
+  const ids = form.getAll("ids").map(String).filter(Boolean);
+  if (ids.length) await supabase.from("acces").delete().in("id", ids);
+  revalidatePath("/espace/acces");
+}
+
+/** Modifie un site ; mot de passe laissé vide = inchangé. */
+export async function modifierAcces(form: FormData) {
+  const { supabase } = await requireUser();
+  const id = txt(form, "id");
+  const url = txt(form, "url");
+  if (!/^https:\/\//.test(url)) throw new Error("L'adresse doit commencer par https://");
+  const type = ["logiciel", "portail_mutuelle", "verrier", "autre"].includes(txt(form, "type")) ? txt(form, "type") : "autre";
+  const mdp = txt(form, "mot_de_passe");
+  await supabase.from("acces").update({
+    nom: txt(form, "nom"), type, url, identifiant: txt(form, "identifiant"), consignes: txt(form, "consignes") || null,
+    ...(mdp ? { mot_de_passe_chiffre: chiffrer(mdp) } : {}),
+    ...(form.get("effacer_mdp") === "on" && !mdp ? { mot_de_passe_chiffre: "" } : {}),
+  }).eq("id", id);
+  revalidatePath("/espace/acces");
+}
+
 // ---------------------------------------------------------------- 🎓 Apprendre au robot
 /** Démonstration : le robot ouvre le site et passe la main ; vos gestes deviennent une procédure. */
 export async function lancerApprentissage(form: FormData) {
