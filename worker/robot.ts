@@ -126,6 +126,26 @@ type Fin = {
 // ---------------------------------------------------------------------------
 const OUTILS_ROBOT: Anthropic.Tool[] = [
   {
+    name: "lire_page",
+    description: "Lis la page affichée sous forme de TEXTE structuré (titres, boutons, champs, listes, messages), chaque élément ayant une référence [ref=…]. À utiliser EN PREMIER pour savoir où tu es et quoi faire : c'est rapide et bien moins coûteux qu'une capture d'écran.",
+    input_schema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "cliquer",
+    description: "Clique sur un élément de la page par sa référence (lue avec lire_page), par ex. ref « e12 ».",
+    input_schema: { type: "object", properties: { ref: { type: "string" } }, required: ["ref"], additionalProperties: false },
+  },
+  {
+    name: "remplir",
+    description: "Remplit un champ de saisie par sa référence (lue avec lire_page). Remplace le contenu du champ. Jamais pour un mot de passe : utilise saisir_mot_de_passe.",
+    input_schema: { type: "object", properties: { ref: { type: "string" }, texte: { type: "string" } }, required: ["ref", "texte"], additionalProperties: false },
+  },
+  {
+    name: "choisir",
+    description: "Choisit une option dans une liste déroulante (select) par sa référence et le libellé de l'option.",
+    input_schema: { type: "object", properties: { ref: { type: "string" }, option: { type: "string" } }, required: ["ref", "option"], additionalProperties: false },
+  },
+  {
     name: "ouvrir_url",
     description: "Ouvre une adresse dans le navigateur. Seules les adresses du site de la mission sont autorisées.",
     input_schema: { type: "object", properties: { url: { type: "string" } }, required: ["url"], additionalProperties: false },
@@ -691,6 +711,9 @@ Comptes enregistrés (pour saisir_identifiant / saisir_mot_de_passe, donne le no
 Logiciel à deux écrans de connexion : sur le 1er écran (magasin) utilise compte="interface 1", sur le 2e écran (utilisateur) compte="interface 2".
 Sites de cette mission (passe de l'un à l'autre avec ouvrir_site) : ${sites.map((s) => `« ${s.nom} » (${s.type === "logiciel" ? "logiciel du magasin" : s.type === "portail_mutuelle" ? "plateforme de tiers payant" : s.type}) : ${s.url}`).join(" ; ")}.
 L'opticien regarde ton écran en direct : va droit au but, sans commentaire inutile.
+Pour voir la page : utilise D'ABORD lire_page (texte, rapide, peu coûteux) puis agis avec cliquer / remplir / choisir.
+Ne prends une capture d'écran que si le texte ne suffit pas : image ou document scanné à lire, élément introuvable dans le
+texte, écran incohérent, ou juste avant une validation importante (facture, envoi, télétransmission).
 Tu t'appelles Miya. Écris toujours en français, y compris tes courtes phrases entre deux actions (journal, questions, résumé) et ne mentionne jamais le nom du modèle d'IA ni de son fournisseur.
 
 Règles :
@@ -791,6 +814,36 @@ Règles générales du magasin : ${JSON.stringify(magasin?.parametres ?? {})}${
         let texte = "OK";
         let erreur = false;
         switch (a.name) {
+          case "lire_page": {
+            // Version texte de la page, pensée pour l'IA (références [ref=…] utilisables par cliquer / remplir / choisir)
+            const t = await page.ariaSnapshot({ mode: "ai" }).catch((e: unknown) => `Lecture impossible : ${e instanceof Error ? e.message : e}`);
+            texte = t.length > 20_000 ? `${t.slice(0, 20_000)}\n… (page tronquée : utilise une capture d'écran si l'élément cherché n'apparaît pas)` : t;
+            break;
+          }
+          case "cliquer":
+          case "remplir":
+          case "choisir": {
+            const ref = String(a.input.ref ?? "").replace(/^ref=/, "");
+            const el = page.locator(`aria-ref=${ref}`);
+            try {
+              if (a.name === "cliquer") { await el.click({ timeout: 8000 }); journal.push({ t: new Date().toISOString(), texte: "🖱️ Clic" }); }
+              else if (a.name === "remplir") {
+                await el.fill(String(a.input.texte ?? ""), { timeout: 8000 });
+                journal.push({ t: new Date().toISOString(), texte: `⌨️ Saisie : « ${String(a.input.texte ?? "").slice(0, 80)} »` });
+              } else {
+                const option = String(a.input.option ?? "");
+                await el.selectOption({ label: option }, { timeout: 8000 }).catch(() => el.selectOption(option, { timeout: 8000 }));
+                journal.push({ t: new Date().toISOString(), texte: `📋 Choix : « ${option.slice(0, 80)} »` });
+              }
+              await page.waitForLoadState("domcontentloaded").catch(() => {});
+              await diffuser();
+              texte = "OK. Relis la page (lire_page) pour vérifier le résultat.";
+            } catch (e) {
+              texte = `Échec sur ref ${ref} : ${e instanceof Error ? e.message.split("\n")[0] : e}. Relis la page (les références changent quand la page change) ou utilise une capture d'écran.`;
+              erreur = true;
+            }
+            break;
+          }
           case "ouvrir_url": {
             const url = String(a.input.url);
             const hote = new URL(url).hostname;
