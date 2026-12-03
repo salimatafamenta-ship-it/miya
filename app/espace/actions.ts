@@ -135,7 +135,9 @@ async function regleDeVente(supabase: Db, ownerId: string, depart: string) {
     .eq("declencheur", depart).or(`publie.eq.true,owner_id.eq.${ownerId}`).order("updated_at", { ascending: false });
   const t = taches?.find((x) => x.owner_id === ownerId) ?? taches?.find((x) => x.publie);
   if (!t) return null;
-  const procedure = t.procedure?.trim() || procedureDepuisEtapes(etapesDe(t));
+  // Mini-tâches remplacées par leurs étapes du moment (une correction de mini-tâche vaut partout)
+  const complete = await procedureComplete(supabase, t.id as string);
+  const procedure = complete?.procedure?.trim() || t.procedure?.trim() || procedureDepuisEtapes(etapesDe(t));
   if (!procedure) return null;
   const { data: acces } = await supabase.from("acces").select("id").eq("owner_id", ownerId)
     .ilike("nom", `%${(t.site ?? "").replace(/[%_]/g, "")}%`).limit(1).maybeSingle(); // « Myeasy » trouve « Myeasy optic »

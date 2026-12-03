@@ -232,3 +232,14 @@ pris par défaut (modifiable) et ce qui reste à faire.
 ## Choix du montage — validé le 03/12/2026, à construire
 - Question « Montage : au magasin / télédétourage / envoi de la monture » au dépôt de la vente (formulaire), modifiable dans le dossier jusqu'à la commande.
 - La commande des verres se fait uniquement sur ordre de l'opticien (bouton ou commentaire dans le dossier).
+
+## Grandes tâches assemblées (03/12/2026) — magasin test Look optique
+- Vente PEC, Vente RA, Vente Devis, Vente À facturer (déclenchées au dépôt de la vente) ;
+  boutons : Commander les verres, Faire une dérogation, Annuler une PEC ;
+  automatiques (planifications créées INACTIVES, à activer quand les crédits API seront rechargés) :
+  suivi quotidien des commandes (10 h), suivi quotidien des PEC (11 h), suivi hebdomadaire des paiements (lundi 14 h).
+- Pas de « cagnotte » : la facture correspond toujours à l'équipement remis. C2S : équipement du stock remis le jour même → facture et télétransmission le jour de la remise.
+- Devis : PEC faite pour estimer les remboursements ; validée → vente PEC avec ajustement ; sinon annulée à 30 jours et dossier archivé.
+
+## Archivage des dossiers — à construire
+- Dossier archivé : caché de la liste par défaut, filtre « Archivés », toujours trouvable par la recherche.
