@@ -192,7 +192,7 @@ export async function missionsApresAgent(db: SupabaseClient, ownerId: string, ct
       await creerMission(db, ownerId, {
         type: "archiver_document", titre: `Archiver l'ordonnance — ${client}`, acces: "logiciel", autonomie, dossierId,
         documentIds: ids,
-        instructions: `Dans le logiciel du magasin, ouvre (ou crée) la fiche du client « ${client} » et scanne / ajoute l'ordonnance jointe dans ses documents. Si le logiciel a un écran de saisie d'ordonnance, saisis aussi la prescription : ${JSON.stringify({ od: o.od, og: o.og, date: o.date_ordonnance, prescripteur: o.prescripteur })}.`,
+        instructions: `Dans le logiciel du magasin, ouvre (ou crée) la fiche du client « ${client} » et ajoute l'ordonnance jointe dans les scans de la fiche (partie « Identité »). Si tu n'y arrives pas, termine en échec en expliquant pourquoi : Miya garde l'ordonnance 5 jours et demande à l'opticien de la scanner. Si le logiciel a un écran de saisie d'ordonnance, saisis aussi la prescription : ${JSON.stringify({ od: o.od, og: o.og, date: o.date_ordonnance, prescripteur: o.prescripteur })}.`,
       });
     }
   }

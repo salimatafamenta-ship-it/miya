@@ -112,3 +112,48 @@ de naissance, montant d'un cas précis). Ne répète pas une leçon déjà exist
   await admin.from("retours").update({ traite: true }).in("id", retours.map((r) => r.id));
   return lecons.length;
 }
+
+/**
+ * Ordonnances que le robot n'a pas pu mettre dans les scans du logiciel du magasin :
+ * Miya les garde 5 jours, prévient l'opticien (tâche « à scanner avant le JJ/MM »), puis les supprime.
+ */
+export async function ordonnancesTemporaires(admin: SupabaseClient) {
+  const ECHECS = ["echec", "besoin_humain", "annulee"];
+  let alertes = 0, supprimees = 0;
+
+  // 1. Pas archivées : mission échouée, ou aucune mission depuis 24 h → 5 jours de garde + alerte
+  const { data: docs } = await admin.from("documents")
+    .select("id, owner_id, dossier_id, nom, created_at").eq("temporaire", true).is("expire_le", null).limit(200);
+  for (const d of docs ?? []) {
+    const { data: missions } = await admin.from("missions").select("statut")
+      .eq("owner_id", d.owner_id).eq("type", "archiver_document").contains("document_ids", [d.id]);
+    const enCours = (missions ?? []).some((x) => !ECHECS.includes(x.statut as string));
+    const vieux = Date.now() - new Date(d.created_at as string).getTime() > JOUR;
+    if (enCours || (!missions?.length && !vieux)) continue;
+    const expire = new Date(Date.now() + 5 * JOUR);
+    const jjmm = expire.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", timeZone: "Europe/Paris" });
+    await admin.from("documents").update({ expire_le: expire.toISOString() }).eq("id", d.id);
+    await admin.from("taches").insert({
+      owner_id: d.owner_id, dossier_id: d.dossier_id, type: "autre", source: "agent",
+      titre: `📄 Ordonnance à scanner dans le logiciel avant le ${jjmm}`,
+      detail: `Miya n'a pas réussi à mettre « ${d.nom} » dans les scans de la fiche client. ` +
+        `Elle la garde jusqu'au ${jjmm}, puis la supprime : scannez-la dans le logiciel avant cette date.`,
+      lien: { document_id: d.id },
+    });
+    alertes++;
+  }
+
+  // 2. Délai dépassé : suppression du fichier et note dans le dossier
+  const { data: expires } = await admin.from("documents")
+    .select("id, owner_id, dossier_id, nom, chemin").eq("temporaire", true).lt("expire_le", new Date().toISOString()).limit(200);
+  for (const d of expires ?? []) {
+    await admin.storage.from("documents").remove([d.chemin as string]);
+    await admin.from("documents").delete().eq("id", d.id);
+    if (d.dossier_id) {
+      await admin.from("observations").insert({ owner_id: d.owner_id, dossier_id: d.dossier_id, auteur: "ia", agent_id: "robot",
+        texte: `🗑️ « ${d.nom} » supprimée de Miya après 5 jours (délai de conservation).` });
+    }
+    supprimees++;
+  }
+  return `ordonnances:${alertes} alerte(s), ${supprimees} supprimee(s)`;
+}
