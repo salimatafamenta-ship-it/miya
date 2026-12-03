@@ -94,7 +94,7 @@ export function ImportChrome() {
   const cochees = lignes.filter((l) => l.coche && !couvert(l));
 
   const importer = () => demarrer(async () => {
-    const r = await importerAccesChrome(cochees.map(({ nom, url, identifiant, mot_de_passe, type, source }) => ({ nom, url, identifiant, mot_de_passe, type, source })));
+    const r = await importerAccesChrome(cochees.map(({ nom, url, identifiant, mot_de_passe, type, source, interface: i }) => ({ nom, url, identifiant, mot_de_passe, type, source, interface: i })));
     setMessage(r.message);
     if (r.ok) setLignes([]); // les mots de passe ne restent pas affichables dans la page
   });
@@ -133,6 +133,14 @@ export function ImportChrome() {
                       <select value={l.type} onChange={(e) => maj(l.cle, { type: e.target.value as LigneImport["type"] })} aria-label="Type">
                         {Object.entries(TYPES).map(([v, t]) => <option key={v} value={v}>{t}</option>)}
                       </select>
+                      {src === "mdp" && l.type === "logiciel" && (
+                        <select value={l.interface ?? ""} aria-label="Catégorie de mot de passe"
+                          onChange={(e) => maj(l.cle, { interface: e.target.value ? (Number(e.target.value) as 1 | 2) : null })}>
+                          <option value="">Catégorie…</option>
+                          <option value="1">Interface 1 · magasin</option>
+                          <option value="2">Interface 2 · utilisateur</option>
+                        </select>
+                      )}
                       <span className="muted">
                         {src === "mdp" ? `${l.identifiant || "—"} · ${l.aMotDePasse ? "🔒 mot de passe" : "pas de mot de passe"} · ` : ""}
                         {hoteDe(l.url)}{couvert(l) ? " · déjà couvert par un compte" : ""}

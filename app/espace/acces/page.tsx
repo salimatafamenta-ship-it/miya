@@ -3,6 +3,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { ajouterAcces, choisirRobot, modifierAcces, supprimerAcces, supprimerAccesCoches } from "../actions";
 import { ImportChrome } from "./ImportChrome";
 
+const INTERFACES: Record<string, string> = { "1": "Interface 1 · magasin", "2": "Interface 2 · utilisateur" };
+
 const TYPES: Record<string, string> = {
   logiciel: "💻 Logiciel du magasin", portail_mutuelle: "🏥 Plateforme tiers payant / mutuelle",
   verrier: "🔬 Site de commande verrier", autre: "🔗 Autre (Gmail, fournisseur…)",
@@ -11,7 +13,7 @@ const TYPES: Record<string, string> = {
 export default async function AccesPage() {
   const { supabase, user } = await requireUser();
   const [{ data: acces }, { data: m }] = await Promise.all([
-    supabase.from("acces").select("id, nom, type, url, identifiant, consignes").order("type").order("nom"),
+    supabase.from("acces").select("id, nom, type, url, identifiant, consignes, interface").order("type").order("nom"),
     supabase.from("magasins").select("parametres, robot").maybeSingle(),
   ]);
   const local = m?.robot === "local";
@@ -60,7 +62,8 @@ export default async function AccesPage() {
               <label className="row choix">
                 <input type="checkbox" name="ids" value={a.id} form="suppression-groupee" aria-label={`Sélectionner ${a.nom}`} />
                 <span>{TYPES[a.type] ?? a.type} — <strong>{a.nom}</strong>{" "}
-                  {a.identifiant || aMdp.has(a.id) ? <span className="badge etape-paye">🔑 Compte</span> : <span className="badge etape-devis">⭐ Favori · adresse seule</span>}<br />
+                  {a.identifiant || aMdp.has(a.id) ? <span className="badge etape-paye">🔑 Compte</span> : <span className="badge etape-devis">⭐ Favori · adresse seule</span>}
+                  {a.interface && <span className="badge etape-commande">{INTERFACES[a.interface]}</span>}<br />
                   <span className="muted">{a.url}{a.identifiant && ` · ${a.identifiant}`}{aMdp.has(a.id) ? " · 🔒 mot de passe enregistré" : ""}</span>
                   {a.consignes && !a.consignes.startsWith("⭐") && <><br /><span className="muted pre">📚 {a.consignes}</span></>}
                 </span>
@@ -74,6 +77,9 @@ export default async function AccesPage() {
                 <div className="row">
                   <label>Nom<input name="nom" defaultValue={a.nom} required /></label>
                   <label>Type<select name="type" defaultValue={a.type}>{Object.entries(TYPES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+                  <label>Catégorie de mot de passe<select name="interface" defaultValue={a.interface ? String(a.interface) : ""}>
+                    <option value="">—</option>{Object.entries(INTERFACES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                  </select></label>
                 </div>
                 <label>Adresse du site<input name="url" type="url" defaultValue={a.url} required /></label>
                 <div className="row">
@@ -100,6 +106,9 @@ export default async function AccesPage() {
         <form action={ajouterAcces} className="stack">
           <label>Type<select name="type">{Object.entries(TYPES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
           <label>Nom (ex. MyEasy, Almerys, Novacel, Gmail)<input name="nom" required /></label>
+          <label>Catégorie de mot de passe <span className="muted">(logiciel à deux connexions, comme MyEasy)</span>
+            <select name="interface" defaultValue=""><option value="">—</option>{Object.entries(INTERFACES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+          </label>
           <label>Adresse du site<input name="url" type="url" placeholder="https://…" required /></label>
           <label>Identifiant {local && <span className="muted">(facultatif : Chrome le connaît déjà)</span>}
             <input name="identifiant" required={!local} autoComplete="off" />

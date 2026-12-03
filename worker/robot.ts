@@ -53,7 +53,7 @@ const PROFIL_CHROME = process.env.CHROME_PROFIL
   ?? (JUMELE ? path.join(DOSSIER_MIYA, "chrome-profil") : path.join(homedir(), "OptiqueAgents", "chrome-profil"));
 const PRISE_EN_MAIN_MAX_MIN = 15;
 // Avec la session du magasin (Robot Miya), la colonne des mots de passe chiffrés n'est pas lisible
-const COLONNES_ACCES = (JUMELE ? "id, owner_id, nom, type, url, identifiant, consignes, created_at" : "*") as "*";
+const COLONNES_ACCES = (JUMELE ? "id, owner_id, nom, type, url, identifiant, consignes, created_at, interface" : "*") as "*";
 // Règle générale : le navigateur se présente toujours comme en France (heure, langue, position),
 // sinon MyEasy et les plateformes mutuelles signalent un décalage ou bloquent.
 const FRANCE = {
@@ -142,7 +142,7 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
   },
   {
     name: "saisir_identifiant",
-    description: "Tape l'identifiant de connexion dans le champ actuellement sélectionné. Clique d'abord dans le champ identifiant. Si le site a plusieurs comptes (ex. portail magasin puis portail utilisateur), donne le nom du compte.",
+    description: "Tape l'identifiant de connexion dans le champ actuellement sélectionné. Clique d'abord dans le champ identifiant. Si le site a plusieurs comptes, donne le compte : « interface 1 » (écran magasin), « interface 2 » (écran utilisateur) ou le nom du compte.",
     input_schema: { type: "object", properties: { compte: { type: "string", description: "Nom du compte (liste « Comptes enregistrés »), facultatif" } }, additionalProperties: false },
   },
   {
@@ -361,6 +361,10 @@ async function executerMission(m: Mission) {
     const n = String(nom ?? "").trim().toLowerCase();
     if (!n) return site;
     const memeSite = comptes.filter((c) => hoteDe(c.url) === hoteDe(site.url));
+    // « interface 1 » / « interface 2 » (MyEasy : écran magasin puis écran utilisateur)
+    const i = n.match(/interface\s*([12])/)?.[1] ?? (/magasin/.test(n) ? "1" : /utilisateur/.test(n) ? "2" : null);
+    const parInterface = i ? memeSite.find((c) => String(c.interface ?? "") === i) : undefined;
+    if (parInterface) return parInterface;
     return memeSite.find((c) => c.nom.toLowerCase() === n || (c.identifiant ?? "").toLowerCase() === n)
       ?? memeSite.find((c) => c.nom.toLowerCase().includes(n) || n.includes(c.nom.toLowerCase())) ?? site;
   };
@@ -660,7 +664,8 @@ dans un navigateur, sur le site « ${acces.nom} » (${acces.url}), pour exécute
 Si l'adresse d'un site est une recherche Google, c'est un site « à trouver » : ouvre-le avec ouvrir_site, clique sur le
 résultat officiel de l'espace professionnel / opticien (jamais une annonce ni un site tiers), et dès que tu es sur sa page de
 connexion appelle enregistrer_adresse_site. Chrome remplit ensuite l'identifiant et le mot de passe déjà enregistrés.
-Comptes enregistrés (pour saisir_identifiant / saisir_mot_de_passe, donne le nom du compte quand un site en a plusieurs) : ${comptes.map((c) => `« ${c.nom} »${c.identifiant ? ` (${c.identifiant})` : ""} sur ${hoteDe(c.url)}`).join(" ; ")}.
+Comptes enregistrés (pour saisir_identifiant / saisir_mot_de_passe, donne le nom du compte quand un site en a plusieurs) : ${comptes.map((c) => `« ${c.nom} »${c.identifiant ? ` (${c.identifiant})` : ""}${c.interface ? ` [interface ${c.interface} : ${c.interface === 1 ? "écran magasin" : "écran utilisateur"}]` : ""} sur ${hoteDe(c.url)}`).join(" ; ")}.
+Logiciel à deux écrans de connexion : sur le 1er écran (magasin) utilise compte="interface 1", sur le 2e écran (utilisateur) compte="interface 2".
 Sites de cette mission (passe de l'un à l'autre avec ouvrir_site) : ${sites.map((s) => `« ${s.nom} » (${s.type === "logiciel" ? "logiciel du magasin" : s.type === "portail_mutuelle" ? "plateforme de tiers payant" : s.type}) : ${s.url}`).join(" ; ")}.
 L'opticien regarde ton écran en direct : va droit au but, sans commentaire inutile.
 Tu t'appelles Miya. Écris toujours en français (journal, questions, résumé) et ne mentionne jamais le nom du modèle d'IA ni de son fournisseur.

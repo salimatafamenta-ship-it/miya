@@ -569,13 +569,16 @@ export async function releverMaintenant() {
 }
 
 // ---------------------------------------------------------------- Coffre-fort des accès
+/** Interface de connexion d'un logiciel à deux écrans (MyEasy) : 1 = magasin, 2 = utilisateur. */
+const interfaceDe = (form: FormData) => (["1", "2"].includes(txt(form, "interface")) ? Number(txt(form, "interface")) : null);
+
 export async function ajouterAcces(form: FormData) {
   const { supabase } = await requireUser();
   const url = txt(form, "url");
   if (!/^https:\/\//.test(url)) throw new Error("L'adresse doit commencer par https://");
   const mdp = txt(form, "mot_de_passe");
   await supabase.from("acces").insert({
-    nom: txt(form, "nom"), type: txt(form, "type"), url, identifiant: txt(form, "identifiant"),
+    nom: txt(form, "nom"), type: txt(form, "type"), url, identifiant: txt(form, "identifiant"), interface: interfaceDe(form),
     // Vide si Chrome connaît déjà le mot de passe (robot du magasin)
     mot_de_passe_chiffre: mdp ? chiffrer(mdp) : "", consignes: txt(form, "consignes"),
   });
@@ -587,6 +590,8 @@ export type LigneImport = {
   type: "logiciel" | "portail_mutuelle" | "verrier" | "autre";
   /** mdp = compte (fichier des mots de passe) ; favori = adresse seule (fichier des favoris) */
   source: "mdp" | "favori";
+  /** Logiciel à deux écrans (MyEasy) : 1 = interface magasin, 2 = interface utilisateur */
+  interface?: 1 | 2 | null;
 };
 const MARQUE_FAVORI = "⭐ Favori importé de Chrome (adresse seule).";
 
@@ -617,6 +622,7 @@ export async function importerAccesChrome(lignes: LigneImport[]): Promise<{ ok: 
     }
     const deja = (existants ?? []).find((a) => hote(a.url) === hote(url.href) && ((a.identifiant ?? "") === identifiant || !a.identifiant));
     const champs = { nom: String(l.nom ?? "").slice(0, 80) || url.hostname, type, url: url.href, identifiant,
+      interface: l.interface === 1 || l.interface === 2 ? l.interface : null,
       ...(mdp ? { mot_de_passe_chiffre: chiffrer(mdp) } : {}) };
     if (deja) {
       // Seule la mention « favori » est retirée : les consignes apprises par le robot restent
@@ -691,6 +697,7 @@ export async function modifierAcces(form: FormData) {
   const mdp = txt(form, "mot_de_passe");
   await supabase.from("acces").update({
     nom: txt(form, "nom"), type, url, identifiant: txt(form, "identifiant"), consignes: txt(form, "consignes") || null,
+    interface: interfaceDe(form),
     ...(mdp ? { mot_de_passe_chiffre: chiffrer(mdp) } : {}),
     ...(form.get("effacer_mdp") === "on" && !mdp ? { mot_de_passe_chiffre: "" } : {}),
   }).eq("id", id);
