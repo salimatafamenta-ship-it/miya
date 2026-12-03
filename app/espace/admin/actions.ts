@@ -87,6 +87,7 @@ export async function enregistrerParametres(form: FormData) {
     emetteur: Object.fromEntries(["raison_sociale", "adresse", "siret", "tva", "iban", "email"].map((k) => [k, txt(form, k)])),
   });
   revalidatePath("/espace", "layout");
+  revalidatePath("/mentions-legales"); // les mentions légales publiques se mettent à jour tout de suite
   redirect("/espace/admin/parametres?ok=1");
 }
 

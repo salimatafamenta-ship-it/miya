@@ -159,6 +159,7 @@ a.puce:hover { text-decoration: none; border-color: var(--text); }
 .tuiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem; }
 .tuile { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.1rem; box-shadow: var(--shadow); color: var(--text); display: flex; flex-direction: column; gap: .35rem; }
 .tuile:hover { border-color: var(--accent); text-decoration: none; }
+.tuile button { align-self: flex-start; margin-top: auto; }
 
 .taches { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: .5rem; }
 .tache { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); padding: .6rem .8rem; }
@@ -377,6 +378,11 @@ details[open] > *:not(summary) { animation: entree .3s var(--ease) both; }
 .action-etat { width: 1.1rem; display: grid; place-items: center; font-weight: 700; }
 .action.ecriture .action-etat { color: var(--ok); } .action.echec .action-etat { color: var(--err); }
 .action-lien { margin-left: auto; color: var(--accent); font-weight: 500; }
+.action.a-confirmer { color: var(--text); border-color: color-mix(in srgb, var(--warn) 55%, var(--border)); background: color-mix(in srgb, var(--warn) 8%, var(--card)); flex-wrap: wrap; }
+.action.a-confirmer .action-etat { color: var(--warn); }
+.action-boutons { margin-left: auto; gap: .35rem; }
+button.rond.stop { background: var(--text); border-color: var(--text); color: var(--card); font-size: .8rem; }
+button.rond.stop:hover { transform: none; }
 .rond-attente { width: .8rem; height: .8rem; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: tourne .8s linear infinite; }
 @keyframes tourne { to { transform: rotate(360deg); } }
 .ecrit { display: flex; gap: 4px; padding: .5rem 0; }

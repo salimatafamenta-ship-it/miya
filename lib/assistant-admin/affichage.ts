@@ -1,6 +1,10 @@
 // Ce que le chat affiche (partagé entre le serveur et la page) : bulles de texte et cartes d'action.
 
-export type Action = { id: string; nom: string; ecriture: boolean; ok?: boolean; lien?: string; erreur?: string };
+export type Action = {
+  id: string; nom: string; ecriture: boolean; ok?: boolean; lien?: string; erreur?: string;
+  /** Action lourde : attend le bouton du créateur (l'entrée reste côté serveur jusqu'au clic). */
+  confirmation?: { texte: string; etat: "attente" | "confirmee" | "annulee"; input?: unknown };
+};
 export type Bulle = { role: "user" | "assistant"; texte: string; actions: Action[]; erreur?: string };
 
 /** Libellés lisibles des outils, pour les cartes d'action. */

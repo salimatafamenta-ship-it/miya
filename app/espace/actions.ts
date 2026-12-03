@@ -881,7 +881,7 @@ export async function ecrireSavoirFaire(form: FormData) {
   await supabase.from("savoir_faire").insert({
     acces_id: accesId, titre, procedure, origine: "ecrit", site: a?.nom ?? null, partage: true, statut: "valide",
   });
-  revalidatePath("/espace/apprendre");
+  revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
 }
 
 export async function majSavoirFaire(form: FormData) {
@@ -889,7 +889,7 @@ export async function majSavoirFaire(form: FormData) {
   await supabase.from("savoir_faire").update({
     titre: txt(form, "titre"), procedure: txt(form, "procedure"), updated_at: new Date().toISOString(),
   }).eq("id", txt(form, "id"));
-  revalidatePath("/espace/apprendre");
+  revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
 }
 
 /** ▶️ Lancer un savoir-faire tout de suite, et regarder le robot le faire en direct. */
@@ -910,19 +910,19 @@ export async function planifierSavoirFaire(form: FormData) {
     jour_semaine: frequence === "hebdomadaire" ? Number(txt(form, "jour_semaine") || 1) : null,
     jour_mois: frequence === "mensuel" ? Number(txt(form, "jour_mois") || 1) : null,
   });
-  revalidatePath("/espace/apprendre");
+  revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
 }
 
 export async function basculerPlanification(id: string, actif: boolean) {
   const { supabase } = await requireCreateur();
   await supabase.from("planifications").update({ actif }).eq("id", id);
-  revalidatePath("/espace/apprendre");
+  revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
 }
 
 export async function supprimerPlanification(id: string) {
   const { supabase } = await requireCreateur();
   await supabase.from("planifications").delete().eq("id", id);
-  revalidatePath("/espace/apprendre");
+  revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
 }
 
 // ---------------------------------------------------------------- Historique
@@ -953,7 +953,7 @@ par ce qu'elles représentent. Ne garde aucune donnée personnelle.`,
     texte: `Tâche : « ${sf.titre} »\nGestes bruts :\n${sf.procedure}`,
   });
   await supabase.from("savoir_faire").update({ procedure, updated_at: new Date().toISOString() }).eq("id", id);
-  revalidatePath("/espace/apprendre");
+  revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
 }
 
 /** 🧪 Mode démo : aucun appel à Claude, aucun crédit consommé. */
@@ -971,7 +971,7 @@ export async function basculerModeDemo(actif: boolean) {
 export async function supprimerSavoirFaire(id: string) {
   const { supabase } = await requireCreateur();
   await supabase.from("savoir_faire").delete().eq("id", id);
-  revalidatePath("/espace/apprendre");
+  revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
 }
 
 // ---------------------------------------------------------------- 🛠️ Admin : tâches de Miya
@@ -1060,8 +1060,9 @@ export async function lancerTacheMiya(form: FormData) {
   if (!sf) return;
   const { data: acces } = await supabase.from("acces").select("id").eq("nom", sf.site ?? "").limit(1).maybeSingle();
   if (!acces) {
-    if (dossierId) await noter(supabase, dossierId, `⚠️ Tâche « ${sf.titre} » : ajoutez d'abord votre accès « ${sf.site} » dans Accès.`);
-    if (dossierId) revalidatePath(`/espace/dossiers/${dossierId}`);
+    if (!dossierId) redirect(`/espace/tableau?manque=${encodeURIComponent(sf.site ?? "")}`);
+    await noter(supabase, dossierId, `⚠️ Tâche « ${sf.titre} » : ajoutez d'abord votre accès « ${sf.site} » dans Accès.`);
+    revalidatePath(`/espace/dossiers/${dossierId}`);
     return;
   }
   const missionId = await missionDepuisSavoir(supabase, user.id, { ...sf, acces_id: acces.id }, "manuel", dossierId);

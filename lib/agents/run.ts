@@ -195,7 +195,7 @@ export async function executerAgent(
       return { ok: false, agentId, error: "Mode démo actif : cet assistant a besoin de l'intelligence artificielle. Désactivez le mode démo dans Réglages pour l'utiliser." };
     }
     const missionId = await missionDemo(db, ownerId, agentId, agent.titre, input);
-    if (!missionId) return { ok: false, agentId, error: "Ajoutez d'abord le site concerné dans Réglages → Accès." };
+    if (!missionId) return { ok: false, agentId, error: "Ajoutez d'abord le site concerné dans Sites et accès." };
     return { ok: true, agentId, output: { mode: "démo" }, runId: null, dossierId: null, missionId };
   }
 

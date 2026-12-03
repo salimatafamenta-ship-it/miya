@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
-import { LIBELLE_OUTIL, type Bulle } from "@/lib/assistant-admin/affichage";
+import { LIBELLE_OUTIL, type Action, type Bulle } from "@/lib/assistant-admin/affichage";
 
 const SUGGESTIONS = [
   "Où en sont les essais cette semaine ?",
@@ -41,6 +41,8 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
   const idRef = useRef<string | null>(conversationId);
   const finRef = useRef<HTMLDivElement>(null);
   const zoneRef = useRef<HTMLTextAreaElement>(null);
+  const arretRef = useRef<AbortController | null>(null);
+  const [confirmant, setConfirmant] = useState<string | null>(null);
 
   useEffect(() => { finRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [bulles]);
   useEffect(() => {
@@ -58,10 +60,12 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
     setEnCours(true);
     setBulles((l) => [...l, { role: "user", texte: message, actions: [] }, { role: "assistant", texte: "", actions: [] }]);
     let nouvelle = false;
+    const arret = new AbortController();
+    arretRef.current = arret;
     try {
       const rep = await fetch("/api/admin/assistant", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ conversation_id: idRef.current, message }),
+        body: JSON.stringify({ conversation_id: idRef.current, message }), signal: arret.signal,
       });
       if (!rep.ok || !rep.body) {
         const e = await rep.json().catch(() => ({}));
@@ -84,17 +88,39 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
           else if (ev.t === "texte") majDerniere((b) => ({ ...b, texte: b.texte + ev.v }));
           else if (ev.t === "outil") majDerniere((b) => ({ ...b, actions: [...b.actions, { id: ev.id, nom: ev.nom, ecriture: ev.ecriture }] }));
           else if (ev.t === "resultat") majDerniere((b) => ({ ...b, actions: b.actions.map((a) => a.id === ev.id ? { ...a, ok: ev.ok, lien: ev.lien, erreur: ev.erreur } : a) }));
+          else if (ev.t === "confirmation") majDerniere((b) => ({ ...b, actions: b.actions.map((a) => a.id === ev.id ? { ...a, confirmation: { texte: ev.texte, etat: "attente" } } : a) }));
           else if (ev.t === "erreur") majDerniere((b) => ({ ...b, erreur: ev.v }));
         }
       }
     } catch {
-      majDerniere((b) => ({ ...b, erreur: "Connexion perdue. Réessayez." }));
+      majDerniere((b) => ({ ...b, erreur: arret.signal.aborted ? "⏹ Arrêté." : "Connexion perdue. Réessayez." }));
     } finally {
+      arretRef.current = null;
       setEnCours(false);
       // Nouvelle conversation : on l'ouvre dans l'URL (elle apparaît dans la liste) ; sinon on rafraîchit les pages admin
       if (nouvelle && idRef.current) router.replace(`/espace/admin/assistant?c=${idRef.current}`, { scroll: false });
       else router.refresh();
       zoneRef.current?.focus();
+    }
+  }
+
+  /** Bouton « Confirmer » ou « Annuler » sous une action lourde : c'est lui qui l'exécute, pas le modèle. */
+  async function decider(a: Action, accepte: boolean) {
+    if (!idRef.current || confirmant) return;
+    setConfirmant(a.id);
+    try {
+      const rep = await fetch("/api/admin/assistant", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversation_id: idRef.current, confirmer: { action_id: a.id, accepte } }),
+      });
+      const r = await rep.json().catch(() => ({}));
+      const maj: Action = rep.ok && r.action ? r.action : { ...a, erreur: r.error ?? `Erreur ${rep.status}` };
+      setBulles((l) => l.map((b) => ({ ...b, actions: b.actions.map((x) => (x.id === a.id ? maj : x)) })));
+      if (rep.ok) router.refresh();
+    } catch {
+      setBulles((l) => l.map((b) => ({ ...b, actions: b.actions.map((x) => (x.id === a.id ? { ...x, erreur: "Connexion perdue. Réessayez." } : x)) })));
+    } finally {
+      setConfirmant(null);
     }
   }
 
@@ -118,10 +144,23 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
               {b.actions.length > 0 && (
                 <ul className="actions">
                   {b.actions.map((a) => (
-                    <li key={a.id} className={`action${a.ecriture ? " ecriture" : ""}${a.ok === false ? " echec" : ""}`}>
-                      <span className="action-etat" aria-hidden>{a.ok === undefined ? <span className="rond-attente" /> : a.ok ? (a.ecriture ? "✓" : "◦") : "!"}</span>
-                      <span>{LIBELLE_OUTIL[a.nom] ?? a.nom}{a.erreur && <span className="error"> — {a.erreur}</span>}</span>
-                      {a.lien && a.ok && a.ecriture && <Link href={a.lien} className="action-lien">Voir →</Link>}
+                    <li key={a.id} className={`action${a.ecriture ? " ecriture" : ""}${a.ok === false ? " echec" : ""}${a.confirmation?.etat === "attente" ? " a-confirmer" : ""}`}>
+                      <span className="action-etat" aria-hidden>
+                        {a.confirmation?.etat === "attente" ? "?" : a.ok === undefined ? <span className="rond-attente" /> : a.ok ? (a.ecriture ? "✓" : "◦") : "!"}
+                      </span>
+                      <span>
+                        {a.confirmation ? a.confirmation.texte : (LIBELLE_OUTIL[a.nom] ?? a.nom)}
+                        {a.confirmation?.etat === "annulee" ? <span className="muted"> — annulé</span>
+                          : a.erreur && <span className="error"> — {a.erreur}</span>}
+                      </span>
+                      {a.confirmation?.etat === "attente" ? (
+                        <span className="row action-boutons">
+                          <button type="button" className="petit" disabled={enCours || !!confirmant} onClick={() => decider(a, true)}>
+                            {confirmant === a.id ? "⏳" : "Confirmer"}
+                          </button>
+                          <button type="button" className="secondary petit" disabled={enCours || !!confirmant} onClick={() => decider(a, false)}>Annuler</button>
+                        </span>
+                      ) : a.lien && a.ok && a.ecriture && <Link href={a.lien} className="action-lien">Voir →</Link>}
                     </li>
                   ))}
                 </ul>
@@ -140,9 +179,11 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
           <textarea ref={zoneRef} rows={1} value={saisie} onChange={(e) => setSaisie(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); envoyer(saisie); } }}
             placeholder="Demandez à Miya… (Entrée pour envoyer, Maj+Entrée pour aller à la ligne)" aria-label="Message" />
-          <button className="rond" disabled={enCours || !saisie.trim()} aria-label="Envoyer">↑</button>
+          {enCours
+            ? <button type="button" className="rond stop" onClick={() => arretRef.current?.abort()} aria-label="Arrêter la réponse" title="Arrêter">■</button>
+            : <button className="rond" disabled={!saisie.trim()} aria-label="Envoyer">↑</button>}
         </div>
-        <p className="muted chat-note">Les actions faites apparaissent en cartes. Les plus lourdes (suspendre, résilier, publier…) vous sont demandées avant.</p>
+        <p className="muted chat-note">Les actions faites apparaissent en cartes. Les plus lourdes (suspendre, résilier, publier, annuler une facture, changer le tarif) attendent votre clic sur « Confirmer ».</p>
       </form>
     </section>
   );

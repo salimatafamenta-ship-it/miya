@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/supabase/server";
 import { etapesDe } from "@/lib/taches-miya";
 import { montrerTacheMiya, publierTacheMiya, supprimerTacheMiya, testerTacheMiya } from "../../../actions";
 import { EditeurTache } from "./EditeurTache";
+import { Planification, type Plan } from "./Planification";
 
 const ERREURS: Record<string, string> = {
   site: "Choisissez d'abord le site de la tâche (et enregistrez).",
@@ -17,12 +18,14 @@ export default async function TacheMiya({ params, searchParams }: {
   const { id } = await params;
   const { erreur } = await searchParams;
   const { supabase, user } = await requireUser();
-  const [{ data: t }, { data: acces }, { data: missions }, { data: minis }] = await Promise.all([
+  const [{ data: t }, { data: acces }, { data: missions }, { data: minis }, { data: plans }] = await Promise.all([
     supabase.from("savoir_faire").select("*").eq("id", id).eq("owner_id", user.id).maybeSingle(),
     supabase.from("acces").select("id, nom").order("nom"),
     supabase.from("missions").select("id, titre, statut, created_at").contains("donnees", { savoir_faire_id: id })
       .order("created_at", { ascending: false }).limit(5),
     supabase.from("savoir_faire").select("id, titre, etapes, procedure").eq("declencheur", "etape").neq("id", id).order("titre"),
+    supabase.from("planifications").select("id, frequence, heure, jour_semaine, jour_mois, actif, derniere_execution")
+      .eq("savoir_faire_id", id).order("created_at"),
   ]);
   if (!t) notFound();
 
@@ -54,6 +57,8 @@ export default async function TacheMiya({ params, searchParams }: {
           etapes: etapesDe(t),
         }}
       />
+
+      {t.declencheur !== "etape" && <Planification tacheId={t.id} plans={(plans ?? []) as Plan[]} />}
 
       {!!missions?.length && (
         <section className="card">

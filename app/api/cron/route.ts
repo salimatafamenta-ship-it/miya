@@ -8,22 +8,32 @@ import { executerPlanifications } from "@/lib/savoirs";
 
 export const maxDuration = 300;
 
-function autorise(req: NextRequest) {
+/** Secret de Vercel (variable CRON_SECRET) ou secret de l'horloge Supabase (coffre chiffré). */
+async function autorise(req: NextRequest, admin: ReturnType<typeof createAdminClient>) {
+  const recu = req.headers.get("authorization") ?? "";
   const attendu = Buffer.from(`Bearer ${process.env.CRON_SECRET ?? ""}`);
-  const recu = Buffer.from(req.headers.get("authorization") ?? "");
-  return process.env.CRON_SECRET && attendu.length === recu.length && timingSafeEqual(attendu, recu);
+  const b = Buffer.from(recu);
+  if (process.env.CRON_SECRET && attendu.length === b.length && timingSafeEqual(attendu, b)) return true;
+  const jeton = recu.startsWith("Bearer ") ? recu.slice(7) : "";
+  if (jeton.length !== 64) return false;
+  const { data } = await admin.rpc("verifier_secret_cron", { t: jeton });
+  return data === true;
 }
 
-// Appelé toutes les heures (vercel.json, ou pg_cron + pg_net côté Supabase)
+// Appelé toutes les heures par pg_cron (Supabase) ; Vercel (3 h UTC) et le robot serveur servent de secours.
+// Un seul passage par heure, quelle que soit l'horloge.
 export async function GET(req: NextRequest) {
-  if (!autorise(req)) return NextResponse.json({ error: "non autorisé" }, { status: 401 });
   const admin = createAdminClient();
+  if (!(await autorise(req, admin))) return NextResponse.json({ error: "non autorisé" }, { status: 401 });
+  const { data: tour } = await admin.rpc("prendre_passage_cron");
+  const { passage, distiller } = (tour ?? {}) as { passage?: boolean; distiller?: boolean };
+  if (!passage) return NextResponse.json({ bilan: ["déjà passé cette heure-ci"] });
   const bilan = await executerTachesPlanifiees(admin);
   bilan.push(`savoir-faire planifies:${await executerPlanifications(admin)}`);
   bilan.push(await ordonnancesTemporaires(admin));
   bilan.push(await fermerTicketsInactifs(admin));
   bilan.push(await suivreDocumentsManquants(admin));
-  // Amélioration continue : une fois par jour, à 3 h (UTC)
-  if (new Date().getUTCHours() === 3) bilan.push(`lecons:${await distillerLecons(admin)}`);
+  // Amélioration continue : une fois par jour, à partir de 3 h (UTC)
+  if (distiller) bilan.push(`lecons:${await distillerLecons(admin)}`);
   return NextResponse.json({ bilan });
 }

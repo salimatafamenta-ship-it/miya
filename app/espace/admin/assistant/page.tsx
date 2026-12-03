@@ -5,6 +5,7 @@ import { adminDb } from "@/lib/pilotage";
 import { requireUser } from "@/lib/supabase/server";
 import type { Bulle } from "@/lib/assistant-admin/affichage";
 import { Chat } from "./Chat";
+import { SupprimerConversation } from "./SupprimerConversation";
 
 async function supprimerConversation(id: string) {
   "use server";
@@ -14,6 +15,11 @@ async function supprimerConversation(id: string) {
   revalidatePath("/espace/admin/assistant");
   redirect("/espace/admin/assistant");
 }
+
+/** L'entrée d'une action à confirmer reste côté serveur : le navigateur n'envoie que l'identifiant de l'action. */
+const sansEntrees = (bulles: Bulle[]) => bulles.map((b) => ({
+  ...b, actions: b.actions.map((a) => (a.confirmation ? { ...a, confirmation: { texte: a.confirmation.texte, etat: a.confirmation.etat } } : a)),
+}));
 
 /** Assistant Admin : on lui demande en français, il crée ou modifie ce qu'il faut avec les outils de pilotage. */
 export default async function Assistant({ searchParams }: { searchParams: Promise<{ c?: string }> }) {
@@ -34,14 +40,12 @@ export default async function Assistant({ searchParams }: { searchParams: Promis
           {(conversations ?? []).map((x) => (
             <li key={x.id} className={x.id === courante?.id ? "actif" : ""}>
               <Link href={`/espace/admin/assistant?c=${x.id}`} title={x.titre}>{x.titre}</Link>
-              <form action={supprimerConversation.bind(null, x.id)}>
-                <button className="link supprimer" aria-label={`Supprimer « ${x.titre} »`} title="Supprimer">✕</button>
-              </form>
+              <SupprimerConversation action={supprimerConversation.bind(null, x.id)} titre={x.titre} />
             </li>
           ))}
         </ul>
       </aside>
-      <Chat key={courante?.id ?? "nouvelle"} conversationId={courante?.id ?? null} initial={(courante?.affichage ?? []) as Bulle[]} />
+      <Chat key={courante?.id ?? "nouvelle"} conversationId={courante?.id ?? null} initial={sansEntrees((courante?.affichage ?? []) as Bulle[])} />
     </div>
   );
 }

@@ -52,7 +52,6 @@ export default async function EspaceLayout({ children }: { children: React.React
             <nav className="nav-groupe">
               <p className="nav-titre">Miya</p>
               <NavLien href="/espace/admin/taches" icone="🧩">Tâches de Miya</NavLien>
-              <NavLien href="/espace/apprendre" icone="🎓">Savoir-faire du robot</NavLien>
               <NavLien href="/espace/admin" exact icone="📚">Leçons et propositions</NavLien>
               <NavLien href="/espace/missions" icone="🤖">Essais du robot</NavLien>
               <NavLien href="/espace/acces" icone="🔑">Sites et accès</NavLien>

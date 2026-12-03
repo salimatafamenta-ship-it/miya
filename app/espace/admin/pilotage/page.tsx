@@ -31,6 +31,9 @@ export default async function Pilotage() {
   const inactifs = abonnes.filter((c) => !c.derniere_connexion || c.derniere_connexion < `${ajouterJours(jour, -10)}`);
   const nomDe = new Map(clients.map((c) => [c.owner_id, c.nom]));
   const conversion = clients.length ? Math.round((abonnes.length / clients.length) * 100) : 0;
+  // Mentions légales publiques : obligatoires avant d'ouvrir aux clients
+  const CHAMPS_EDITEUR: [string, string][] = [["raison_sociale", "raison sociale"], ["adresse", "adresse"], ["siret", "SIRET"], ["email", "e-mail"]];
+  const manquants = CHAMPS_EDITEUR.filter(([k]) => !params.emetteur[k]?.trim()).map(([, l]) => l);
 
   return (
     <div className="stack-lg">
@@ -38,6 +41,12 @@ export default async function Pilotage() {
         <h1>Pilotage</h1>
         <p className="muted">Abonnements, clients, facturation et activité de Miya, tous magasins confondus.</p>
       </header>
+      {!!manquants.length && (
+        <p className="error" role="alert">
+          ⚠️ Mentions légales incomplètes sur le site public : il manque {manquants.join(", ")}.{" "}
+          <Link href="/espace/admin/parametres">Compléter l'émetteur dans Paramètres →</Link>
+        </p>
+      )}
 
       <div className="kpis">
         <div className="kpi"><span>Revenu mensuel (HT)</span><strong>{euros(mrr)}</strong><span className="muted">{abonnes.length} magasin{abonnes.length > 1 ? "s" : ""} abonné{abonnes.length > 1 ? "s" : ""}</span></div>

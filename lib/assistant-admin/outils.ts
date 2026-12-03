@@ -10,7 +10,8 @@ import {
   opChangerStatut, opCreerFacture, opGenererFacturesDuMois, opMarquerRetards, opModeDemo, opModifierAbonnement,
   opModifierParametres, opProlongerEssai, opStatuerFacture,
 } from "@/lib/pilotage-ops";
-import { DECLENCHEURS, etapesDe, procedureDepuisEtapes } from "@/lib/taches-miya";
+import { DECLENCHEURS, etapesDe, procedureDepuisEtapes, type Etape } from "@/lib/taches-miya";
+import { procedureComplete } from "@/lib/savoirs";
 import { AGENTS } from "@/lib/agents/definitions";
 import { STATUTS_PROSPECT, changerStatutProspect, statistiquesMarketing } from "@/lib/marketing";
 
@@ -22,21 +23,53 @@ export type Sortie = { donnees: unknown; lien?: string; ecriture?: boolean };
 type Outil<S extends z.ZodType> = {
   nom: string; description: string; schema: S; ecriture: boolean;
   executer: (ctx: Contexte, input: z.infer<S>) => Promise<Sortie>;
+  /**
+   * Action lourde : renvoie la phrase à confirmer. L'outil n'est alors PAS exécuté quand le modèle l'appelle :
+   * le chat affiche « Confirmer / Annuler » et seul le bouton du créateur l'exécute.
+   */
+  confirmer?: (ctx: Contexte, input: z.infer<S>) => Promise<string | null>;
 };
 const outil = <S extends z.ZodType>(o: Outil<S>) => o as unknown as Outil<z.ZodType>;
 
 const idMagasin = z.string().uuid().describe("owner_id du magasin (voir lister_clients)");
 const etape = z.object({
-  texte: z.string().min(1).describe("Une action précise à l'écran"),
+  texte: z.string().describe("Une action précise à l'écran ; pour une mini-tâche, précision facultative (ex. « si le reste à charge est trop élevé »)"),
   attention: z.string().optional().describe("Point d'attention facultatif"),
-});
+  brique: z.string().uuid().optional().describe("id d'une mini-tâche (déclencheur « etape ») réutilisée comme étape : à recopier tel quel en modifiant une tâche"),
+}).refine((e) => e.texte.trim() || e.brique, "Une étape a un texte ou une mini-tâche.");
 const declencheur = z.enum(DECLENCHEURS.map((d) => d.id) as [string, ...string[]]);
+
+async function nomMagasin(ctx: Contexte, ownerId: string) {
+  const { data } = await ctx.db.from("magasins").select("nom").eq("owner_id", ownerId).maybeSingle();
+  return data?.nom || "ce magasin";
+}
 
 async function siteDe(ctx: Contexte, siteId: string | null | undefined) {
   if (!siteId) return null;
   const { data } = await ctx.db.from("acces").select("id, nom").eq("id", siteId).eq("owner_id", ctx.adminId).maybeSingle();
   if (!data) throw new Error("Site introuvable parmi vos accès (voir lister_sites).");
   return data;
+}
+
+/** Étapes propres ; une mini-tâche doit exister (et ne pas être la tâche elle-même). */
+async function etapesPropres(ctx: Contexte, brutes: z.infer<typeof etape>[], soi?: string): Promise<Etape[]> {
+  const ids = [...new Set(brutes.map((e) => e.brique).filter((b): b is string => !!b))];
+  if (ids.includes(soi ?? "")) throw new Error("Une tâche ne peut pas s'utiliser elle-même comme mini-tâche.");
+  if (ids.length) {
+    const { data } = await ctx.db.from("savoir_faire").select("id").in("id", ids).eq("declencheur", "etape");
+    const connues = new Set((data ?? []).map((m) => m.id as string));
+    const absente = ids.find((i) => !connues.has(i));
+    if (absente) throw new Error(`Mini-tâche introuvable : ${absente} (voir lister_taches_miya, déclencheur « etape »).`);
+  }
+  return brutes.map((e) => ({
+    texte: e.texte.trim(), attention: (e.attention ?? "").trim(), ...(e.brique ? { brique: e.brique } : {}),
+  }));
+}
+
+/** Procédure lue par le robot : mini-tâches développées. */
+async function majProcedure(ctx: Contexte, id: string, etapes: Etape[]) {
+  const complete = await procedureComplete(ctx.db, id);
+  await ctx.db.from("savoir_faire").update({ procedure: complete?.procedure ?? procedureDepuisEtapes(etapes) }).eq("id", id);
 }
 
 export const OUTILS: Outil<z.ZodType>[] = [
@@ -135,11 +168,22 @@ export const OUTILS: Outil<z.ZodType>[] = [
   }),
   outil({
     nom: "lire_tache_miya", ecriture: false, schema: z.object({ id: z.string().uuid() }),
-    description: "Détail d'une tâche de Miya : description et étapes avec points d'attention.",
+    description: "Détail d'une tâche de Miya : description et étapes avec points d'attention ; une étape avec « brique » utilise la mini-tâche nommée dans « mini_tache ».",
     async executer({ db, adminId }, { id }) {
       const { data: t } = await db.from("savoir_faire").select("*").eq("id", id).eq("owner_id", adminId).maybeSingle();
       if (!t) throw new Error("Tâche introuvable.");
-      return { donnees: { id: t.id, titre: t.titre, site: t.site, acces_id: t.acces_id, declencheur: t.declencheur, description: t.description, publie: t.publie, etapes: etapesDe(t) }, lien: `/espace/admin/taches/${id}` };
+      const etapes = etapesDe(t);
+      const ids = etapes.map((e) => e.brique).filter((b): b is string => !!b);
+      const { data: minis } = ids.length ? await db.from("savoir_faire").select("id, titre").in("id", ids) : { data: [] };
+      const titreMini = new Map((minis ?? []).map((m) => [m.id as string, m.titre as string]));
+      return {
+        donnees: {
+          id: t.id, titre: t.titre, site: t.site, acces_id: t.acces_id, declencheur: t.declencheur, description: t.description, publie: t.publie,
+          // brique = lien vers une mini-tâche : à recopier tel quel dans modifier_tache_miya
+          etapes: etapes.map((e) => (e.brique ? { ...e, mini_tache: titreMini.get(e.brique) ?? "introuvable" } : e)),
+        },
+        lien: `/espace/admin/taches/${id}`,
+      };
     },
   }),
   outil({
@@ -195,6 +239,10 @@ export const OUTILS: Outil<z.ZodType>[] = [
     nom: "changer_statut_abonnement", ecriture: true,
     description: "Passe un magasin en essai, abonné (actif → Miya en réel), suspendu ou résilié (→ accès bloqué, retour en démo).",
     schema: z.object({ owner_id: idMagasin, statut: z.enum(STATUTS_ABONNEMENT) }),
+    async confirmer(ctx, { owner_id, statut }) {
+      if (statut !== "suspendu" && statut !== "resilie") return null;
+      return `${statut === "suspendu" ? "Suspendre" : "Résilier"} l'abonnement de « ${await nomMagasin(ctx, owner_id)} » (son accès à Miya sera bloqué)`;
+    },
     async executer({ db }, { owner_id, statut }) {
       await opChangerStatut(db, owner_id, statut);
       return { donnees: { ok: true, statut }, lien: `/espace/admin/clients/${owner_id}` };
@@ -238,6 +286,7 @@ export const OUTILS: Outil<z.ZodType>[] = [
   }),
   outil({
     nom: "generer_factures_du_mois", ecriture: true, schema: z.object({}),
+    async confirmer() { return "Créer la facture du mois pour tous les magasins abonnés"; },
     description: "Crée la facture du mois en cours pour tous les magasins abonnés (ceux qui l'ont déjà sont ignorés).",
     async executer({ db }) {
       return { donnees: { creees: await opGenererFacturesDuMois(db) }, lien: "/espace/admin/facturation" };
@@ -250,6 +299,11 @@ export const OUTILS: Outil<z.ZodType>[] = [
       facture_id: z.string().uuid(), statut: z.enum(STATUTS_FACTURE),
       moyen: z.enum(["virement", "prelevement", "carte", "cheque"]).optional(),
     }),
+    async confirmer({ db }, { facture_id, statut }) {
+      if (statut !== "annulee") return null;
+      const { data } = await db.from("factures_abonnement").select("numero").eq("id", facture_id).maybeSingle();
+      return `Annuler la facture ${data?.numero ?? ""}`.trim();
+    },
     async executer({ db }, { facture_id, statut, moyen }) {
       const f = await opStatuerFacture(db, facture_id, statut, moyen);
       return { donnees: { ok: true, numero: f.numero, statut }, lien: `/espace/admin/facturation/${facture_id}` };
@@ -264,7 +318,7 @@ export const OUTILS: Outil<z.ZodType>[] = [
   }),
   outil({
     nom: "creer_tache_miya", ecriture: true,
-    description: "Crée une tâche de Miya (brouillon, non publiée) écrite étape par étape. Une étape = une action précise à l'écran.",
+    description: "Crée une tâche de Miya (brouillon, non publiée) écrite étape par étape. Une étape = une action précise à l'écran, ou une mini-tâche existante réutilisée (champ « brique »).",
     schema: z.object({
       titre: z.string().min(1), site_id: z.string().uuid().nullable().describe("id d'un site de lister_sites, ou null"),
       declencheur, description: z.string().describe("Explication pour l'opticien : ce que fait la tâche, ce qu'il faut avoir avant"),
@@ -272,19 +326,20 @@ export const OUTILS: Outil<z.ZodType>[] = [
     }),
     async executer(ctx, t) {
       const site = await siteDe(ctx, t.site_id);
-      const etapes = t.etapes.map((e) => ({ texte: e.texte.trim(), attention: (e.attention ?? "").trim() }));
+      const etapes = await etapesPropres(ctx, t.etapes);
       const { data, error } = await ctx.db.from("savoir_faire").insert({
         owner_id: ctx.adminId, titre: t.titre.trim(), acces_id: site?.id ?? null, site: site?.nom ?? null,
         declencheur: t.declencheur, description: t.description.trim(), origine: "ecrit",
         etapes, procedure: procedureDepuisEtapes(etapes), partage: true, statut: "valide", publie: false,
       }).select("id").single();
       if (error) throw new Error(error.message);
+      if (etapes.some((e) => e.brique)) await majProcedure(ctx, data.id, etapes);
       return { donnees: { ok: true, id: data.id, publie: false }, lien: `/espace/admin/taches/${data.id}` };
     },
   }),
   outil({
     nom: "modifier_tache_miya", ecriture: true,
-    description: "Modifie une tâche de Miya. Les étapes fournies remplacent toutes les étapes existantes (relire la tâche avant).",
+    description: "Modifie une tâche de Miya. Les étapes fournies remplacent toutes les étapes existantes : relire la tâche avant et recopier le champ « brique » des étapes qui utilisent une mini-tâche, sinon le lien est perdu.",
     schema: z.object({
       id: z.string().uuid(), titre: z.string().min(1).optional(), site_id: z.string().uuid().nullable().optional(),
       declencheur: declencheur.optional(), description: z.string().optional(), etapes: z.array(etape).min(1).optional(),
@@ -295,13 +350,12 @@ export const OUTILS: Outil<z.ZodType>[] = [
       if (t.description !== undefined) maj.description = t.description.trim();
       if (t.declencheur) maj.declencheur = t.declencheur;
       if (t.site_id !== undefined) { const s = await siteDe(ctx, t.site_id); maj.acces_id = s?.id ?? null; maj.site = s?.nom ?? null; }
-      if (t.etapes) {
-        const etapes = t.etapes.map((e) => ({ texte: e.texte.trim(), attention: (e.attention ?? "").trim() }));
-        maj.etapes = etapes; maj.procedure = procedureDepuisEtapes(etapes);
-      }
+      const etapes = t.etapes ? await etapesPropres(ctx, t.etapes, id) : null;
+      if (etapes) { maj.etapes = etapes; maj.procedure = procedureDepuisEtapes(etapes); }
       const { data, error } = await ctx.db.from("savoir_faire").update(maj).eq("id", id).eq("owner_id", ctx.adminId).select("id").maybeSingle();
       if (error) throw new Error(error.message);
       if (!data) throw new Error("Tâche introuvable.");
+      if (etapes) await majProcedure(ctx, id, etapes);
       return { donnees: { ok: true }, lien: `/espace/admin/taches/${id}` };
     },
   }),
@@ -309,6 +363,11 @@ export const OUTILS: Outil<z.ZodType>[] = [
     nom: "publier_tache_miya", ecriture: true,
     description: "Publie une tâche (elle apparaît chez les opticiens dans « Demander à Miya ») ou la retire.",
     schema: z.object({ id: z.string().uuid(), publie: z.boolean() }),
+    async confirmer({ db }, { id, publie }) {
+      if (!publie) return null;
+      const { data } = await db.from("savoir_faire").select("titre").eq("id", id).maybeSingle();
+      return `Publier la tâche « ${data?.titre ?? "?"} » pour tous les opticiens`;
+    },
     async executer({ db, adminId }, { id, publie }) {
       const { data: t } = await db.from("savoir_faire").select("acces_id, etapes, procedure").eq("id", id).eq("owner_id", adminId).maybeSingle();
       if (!t) throw new Error("Tâche introuvable.");
@@ -328,6 +387,9 @@ export const OUTILS: Outil<z.ZodType>[] = [
         tva: z.string().optional(), email: z.string().optional(),
       }).optional().describe("L'IBAN se saisit uniquement à la main dans Paramètres"),
     }),
+    async confirmer(_ctx, p) {
+      return p.prix_mensuel_ht === undefined ? null : `Passer le tarif standard à ${p.prix_mensuel_ht} € HT/mois (nouvelles factures de tous les abonnés sans prix négocié)`;
+    },
     async executer({ db }, p) {
       await opModifierParametres(db, { ...p, emetteur: p.emetteur as Record<string, string> | undefined });
       return { donnees: { ok: true }, lien: "/espace/admin/parametres" };

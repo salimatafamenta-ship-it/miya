@@ -16,7 +16,7 @@ tâche « À faire » dès qu'il ne peut pas conclure seul.
 | Supervision | `executerAgent` | 2ᵉ passage de Claude qui contrôle chaque résultat |
 | Dossiers clients | `dossiers`, `observations`, `documents` | Kanban par étape, journal des actions, pièces jointes et photos |
 | Emails | `lib/mail.ts` (IMAP/SMTP) | Relève, classe, garde les pièces jointes, prépare la réponse, envoi en 1 clic |
-| Tâches planifiées | `/api/cron` + `lib/jobs.ts` | Tri emails (1 h), relances impayés (jour), synthèse (semaine) |
+| Tâches planifiées | `/api/cron` + `lib/jobs.ts`, appelé chaque heure par pg_cron (Supabase) ; Vercel (3 h UTC) et le robot serveur en secours, un seul passage par heure (`cron_passages`) | Tri emails (1 h), relances impayés (jour), synthèse (semaine), documents manquants, tickets |
 | Tâches À faire | `taches` | Créées automatiquement : blocage, point à vérifier, champ manquant, email à traiter |
 | Amélioration continue | `retours` → `lecons` | Corrections opticien + admin → leçons anonymisées partagées à tous |
 

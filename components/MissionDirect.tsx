@@ -76,9 +76,9 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
       {etat.robotAbsent === "local" && (
         <div className="bandeau-main stack">
           <strong>⚠️ Le robot du magasin n'est pas lancé sur votre PC.</strong>
-          <span>Votre magasin est réglé sur « Chrome, sur le PC du magasin ». La mission démarrera dès que le robot sera lancé :
-            dans le dossier du projet, exécutez <code>scripts\robot-magasin.ps1</code> et laissez la fenêtre ouverte.
-            Vous pouvez aussi passer sur « Sur le serveur » dans <Link href="/espace/acces">Réglages → Accès</Link>.</span>
+          <span>La mission démarrera dès que le robot Miya sera allumé : vérifiez que le PC du magasin est allumé et
+            que la fenêtre « Robot Miya » est ouverte dans la barre des tâches (elle se relance à chaque démarrage). S'il n'est pas encore installé, ou s'il apparaît hors ligne, ouvrez
+            {" "}<Link href="/espace/robot">Robot du magasin</Link> (installation en 3 étapes).</span>
         </div>
       )}
       {etat.occupe && (

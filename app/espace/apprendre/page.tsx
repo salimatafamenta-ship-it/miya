@@ -38,8 +38,13 @@ export default async function ApprendrePage() {
         <p className="muted">Montrez une tâche une fois : Miya la refait seule ensuite, en suivant la procédure tirée de votre démonstration.</p>
       </div>
 
+      <p className="info">
+        Cette page est remplacée par <Link href="/espace/admin/taches">🧩 Tâches de Miya</Link> : on y écrit les étapes,
+        on lui montre (🎓 Je lui montre), on teste, on publie et on planifie (⏰). Elle reste ouverte pour consulter les anciens savoir-faire.
+      </p>
+
       {!acces?.length ? (
-        <p className="warn">Ajoutez d'abord un site (MyEasy, plateforme…) dans <Link href="/espace/acces">Réglages → Accès</Link>.</p>
+        <p className="warn">Ajoutez d'abord un site (MyEasy, plateforme…) dans <Link href="/espace/acces">Sites et accès</Link>.</p>
       ) : (
         <div className="grid-2">
           <section className="card stack">

@@ -3,12 +3,16 @@ import { requireUser } from "@/lib/supabase/server";
 import { AGENTS } from "@/lib/agents/definitions";
 import { Depot } from "@/components/Depot";
 import { Tache, type TacheRow } from "@/components/Tache";
-import { releverMaintenant, supprimerDoublons } from "../actions";
+import { lancerTacheMiya, releverMaintenant, supprimerDoublons } from "../actions";
 
 const euros = (n: number) => n.toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
 
-export default async function TableauDeBord() {
+export default async function TableauDeBord({ searchParams }: { searchParams: Promise<{ manque?: string }> }) {
+  const { manque } = await searchParams;
   const { supabase } = await requireUser();
+  // Les tâches de Miya publiées « à la demande » : ce que l'opticien peut lancer d'ici
+  const { data: tachesMiya } = await supabase.from("savoir_faire").select("id, titre, site, description")
+    .eq("publie", true).eq("declencheur", "manuel").order("titre");
 
   const [{ data: taches }, { data: impayes }, { data: stock }, { count: emailsATraiter }, { data: boite }, { data: enCours }] = await Promise.all([
     supabase.from("taches").select("id, titre, detail, type, lien, created_at").eq("statut", "a_faire").order("created_at", { ascending: false }).limit(30),
@@ -69,17 +73,34 @@ export default async function TableauDeBord() {
         </section>
       </div>
 
-      <section>
-        <h2>Ou choisissez une tâche</h2>
-        <div className="tuiles">
-          {AGENTS.map((a) => (
-            <Link key={a.id} href={`/espace/agents/${a.id}`} className="tuile">
-              <span className="big">{a.icone}</span>
-              <strong>{a.titre}</strong>
-              <span className="muted">{a.description}</span>
-            </Link>
-          ))}
-        </div>
+      <section className="stack">
+        <h2>Ou demandez une tâche à Miya</h2>
+        {manque && <p className="warn" role="alert">Ajoutez d'abord votre accès « {manque} » dans <Link href="/espace/acces">Sites et accès</Link>, puis relancez la tâche.</p>}
+        {tachesMiya?.length ? (
+          <div className="tuiles">
+            {tachesMiya.map((t) => (
+              <form key={t.id} action={lancerTacheMiya} className="tuile">
+                <input type="hidden" name="tache_id" value={t.id} />
+                <span className="big">🧩</span>
+                <strong>{t.titre}</strong>
+                <span className="muted">{t.description || (t.site ? `Sur ${t.site}` : "")}</span>
+                <button className="secondary petit">▶️ Lancer</button>
+              </form>
+            ))}
+          </div>
+        ) : <p className="muted">Aucune tâche disponible pour l'instant. Pour un client, passez par <Link href="/espace/vente">＋ Nouvelle vente</Link> ou sa fiche dossier.</p>}
+        <details className="card">
+          <summary>Autres assistants (ordonnance, devis, dérogation, stock, courrier…)</summary>
+          <div className="tuiles">
+            {AGENTS.map((a) => (
+              <Link key={a.id} href={`/espace/agents/${a.id}`} className="tuile">
+                <span className="big">{a.icone}</span>
+                <strong>{a.titre}</strong>
+                <span className="muted">{a.description}</span>
+              </Link>
+            ))}
+          </div>
+        </details>
       </section>
     </div>
   );

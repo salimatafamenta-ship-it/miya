@@ -2,8 +2,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { tourDeConversation } from "@/lib/assistant-admin/agent";
-import type { Bulle } from "@/lib/assistant-admin/affichage";
+import { executerConfirme, reparerApresArret, tourDeConversation } from "@/lib/assistant-admin/agent";
+import { LIBELLE_OUTIL, type Bulle } from "@/lib/assistant-admin/affichage";
 
 export const maxDuration = 300;
 
@@ -16,11 +16,15 @@ export async function POST(req: NextRequest) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user || user.app_metadata?.role !== "admin") return Response.json({ error: "Réservé au créateur de Miya." }, { status: 403 });
 
-  const corps = await req.json().catch(() => null) as { conversation_id?: string; message?: string } | null;
+  const corps = await req.json().catch(() => null) as {
+    conversation_id?: string; message?: string; confirmer?: { action_id?: string; accepte?: boolean };
+  } | null;
+  const db = createAdminClient();
+  if (corps?.confirmer) return confirmer(db, user.id, String(corps.conversation_id ?? ""), String(corps.confirmer.action_id ?? ""), !!corps.confirmer.accepte);
+
   const texte = String(corps?.message ?? "").trim().slice(0, 20_000);
   if (!texte) return Response.json({ error: "Message vide." }, { status: 400 });
 
-  const db = createAdminClient();
   type Conv = { id: string; messages: Anthropic.Beta.BetaMessageParam[]; affichage: Bulle[] };
   let conv: Conv | null = null;
   if (corps?.conversation_id) {
@@ -43,35 +47,83 @@ export async function POST(req: NextRequest) {
   affichage.push(bulle);
 
   const enc = new TextEncoder();
+  // Bouton « Stop » : le navigateur coupe la requête, on arrête le tour proprement
+  const arret = new AbortController();
+  req.signal.addEventListener("abort", () => arret.abort());
+  const entrees = new Map<string, unknown>();
   const flux = new ReadableStream({
     async start(ctrl) {
-      const envoyer = (o: unknown) => ctrl.enqueue(enc.encode(JSON.stringify(o) + "\n"));
+      const envoyer = (o: unknown) => { try { ctrl.enqueue(enc.encode(JSON.stringify(o) + "\n")); } catch { /* navigateur parti */ } };
       envoyer({ t: "conversation", id: conv!.id });
       try {
-        for await (const ev of tourDeConversation({ db, adminId: user.id }, messages)) {
-          envoyer(ev);
+        for await (const ev of tourDeConversation({ db, adminId: user.id }, messages, arret.signal)) {
+          if (ev.t === "outil") { entrees.set(ev.id, ev.input); envoyer({ ...ev, input: undefined }); } else envoyer(ev);
           if (ev.t === "texte") bulle.texte += ev.v;
           else if (ev.t === "outil") bulle.actions.push({ id: ev.id, nom: ev.nom, ecriture: ev.ecriture });
           else if (ev.t === "resultat") Object.assign(bulle.actions.find((a) => a.id === ev.id) ?? {}, { ok: ev.ok, lien: ev.lien, erreur: ev.erreur });
+          else if (ev.t === "confirmation") Object.assign(bulle.actions.find((a) => a.id === ev.id) ?? {}, {
+            confirmation: { texte: ev.texte, etat: "attente", input: entrees.get(ev.id) },
+          });
           else if (ev.t === "erreur") bulle.erreur = ev.v;
         }
+        if (arret.signal.aborted) bulle.erreur = "⏹ Arrêté.";
       } catch (e) {
-        const v = e instanceof Anthropic.RateLimitError ? "Claude est très sollicité : réessayez dans un instant."
+        const v = arret.signal.aborted ? "⏹ Arrêté."
+          : e instanceof Anthropic.RateLimitError ? "Claude est très sollicité : réessayez dans un instant."
           : e instanceof Anthropic.AuthenticationError ? "Clé Claude manquante ou invalide (ANTHROPIC_API_KEY)."
           : e instanceof Anthropic.PermissionDeniedError ? "Accès refusé par Claude : vérifiez la clé et l'espace de travail Anthropic."
           : e instanceof Anthropic.APIError
             // Le message de l'API dit la vraie raison (ex. crédits épuisés) : on l'affiche tel quel
             ? `Erreur Claude (${e.status}) : ${(e.error as { error?: { message?: string } } | undefined)?.error?.message ?? e.message}`
           : "Erreur inattendue.";
-        console.error("assistant admin", e);
+        if (!arret.signal.aborted) console.error("assistant admin", e);
         bulle.erreur = v;
         envoyer({ t: "erreur", v });
       } finally {
+        if (arret.signal.aborted) reparerApresArret(messages);
         await db.from("admin_conversations").update({ messages, affichage, updated_at: new Date().toISOString() }).eq("id", conv!.id);
         envoyer({ t: "fin" });
-        ctrl.close();
+        try { ctrl.close(); } catch { /* déjà fermé */ }
       }
     },
+    cancel() { arret.abort(); },
   });
   return new Response(flux, { headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" } });
+}
+
+type Db = ReturnType<typeof createAdminClient>;
+
+/** Clic « Confirmer » / « Annuler » sous une action lourde : seul ce bouton l'exécute. */
+async function confirmer(db: Db, ownerId: string, convId: string, actionId: string, accepte: boolean) {
+  const { data } = await db.from("admin_conversations").select("id, messages, affichage").eq("id", convId).eq("owner_id", ownerId).maybeSingle();
+  if (!data) return Response.json({ error: "Conversation introuvable." }, { status: 404 });
+  const affichage = data.affichage as Bulle[];
+  const messages = data.messages as Anthropic.Beta.BetaMessageParam[];
+  const action = affichage.flatMap((b) => b.actions).find((a) => a.id === actionId);
+  if (!action?.confirmation) return Response.json({ error: "Action introuvable." }, { status: 404 });
+  if (action.confirmation.etat !== "attente") return Response.json({ action: { ...action, confirmation: { ...action.confirmation, input: undefined } } });
+
+  const { texte, input } = action.confirmation;
+  let note: string;
+  if (!accepte) {
+    action.confirmation = { texte, etat: "annulee" };
+    action.ok = false; action.erreur = "Annulé";
+    note = `[Bouton] Le créateur a annulé : « ${texte} ». Rien n'a été fait.`;
+  } else {
+    try {
+      const sortie = await executerConfirme({ db, adminId: ownerId }, action.nom, input);
+      Object.assign(action, { ok: true, lien: sortie.lien, erreur: undefined });
+      note = `[Bouton] Le créateur a confirmé : « ${texte} ». Fait. Résultat : ${JSON.stringify(sortie.donnees).slice(0, 4000)}`;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      Object.assign(action, { ok: false, erreur: msg });
+      note = `[Bouton] Le créateur a confirmé « ${texte} », mais l'action a échoué : ${msg}`;
+    }
+    action.confirmation = { texte, etat: "confirmee" };
+  }
+  // Le modèle le saura au prochain message (deux messages « user » qui se suivent sont fusionnés par l'API)
+  messages.push({ role: "user", content: note });
+  await db.from("admin_conversations").update({ messages, affichage, updated_at: new Date().toISOString() }).eq("id", data.id);
+  console.info("assistant admin : confirmation", LIBELLE_OUTIL[action.nom] ?? action.nom, accepte ? "acceptée" : "refusée");
+  return Response.json({ action });
 }
