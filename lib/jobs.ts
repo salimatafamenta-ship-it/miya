@@ -121,7 +121,7 @@ de naissance, montant d'un cas précis). Ne répète pas une leçon déjà exist
 const SCAN_RATE = /(scan|numéris)[^.]{0,60}(pas|impossible|échou|non fait)|(pas pu|impossible|n'ai pas|échec)[^.]{0,60}(scan|numéris)/i;
 
 export async function ordonnancesTemporaires(admin: SupabaseClient) {
-  const ECHECS = ["echec", "besoin_humain", "annulee"];
+  const ECHECS = ["echec", "besoin_humain", "annulee", "attente_document"];
   let alertes = 0, supprimees = 0;
 
   // 1. Pas archivées : mission échouée, ou aucune mission depuis 24 h → 5 jours de garde + alerte

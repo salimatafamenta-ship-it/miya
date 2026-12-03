@@ -16,7 +16,7 @@ export default async function DossiersPage({ searchParams }: {
     .select("id, titre, type, parent_id, etape, resume, champs, updated_at, taches(count)")
     .eq("taches.statut", "a_faire")
     .order("updated_at", { ascending: false }).limit(500);
-  if (!clos) req = req.neq("etape", "clos");
+  if (!clos && !etape) req = req.not("etape", "in", "(clos,sans_suite)");
   if (nettoyer(nom)) req = req.ilike("titre", `%${nettoyer(nom)}%`);
   if (nettoyer(q)) {
     const m = nettoyer(q);
@@ -65,7 +65,7 @@ export default async function DossiersPage({ searchParams }: {
           <option value="">Toutes les étapes</option>
           {ETAPES.map((e) => <option key={e} value={e}>{ETAPE_LIBELLE[e]}</option>)}
         </select>
-        <label className="puce"><input type="checkbox" name="clos" value="1" defaultChecked={!!clos} /> Afficher les clos</label>
+        <label className="puce"><input type="checkbox" name="clos" value="1" defaultChecked={!!clos} /> Afficher les clos et sans suite</label>
         <button className="secondary petit">Appliquer</button>
         {(nom || q || etape || clos) && <Link href={`/espace/dossiers?vue=${vue}`} className="puce">Effacer les filtres ✕</Link>}
         <span className="bascule">

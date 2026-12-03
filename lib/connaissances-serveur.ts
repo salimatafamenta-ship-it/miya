@@ -89,5 +89,7 @@ export function depuisQuestionnaire(p: Record<string, unknown> | null | undefine
   for (const m of MAILS_TYPES) r[m.id] = m.texte;
   // Facturation aux plateformes : ce qu'on sait déjà (Almerys, CGRM, Génération…), sinon le cas général du portail
   for (const p of PLATEFORMES) r[`plateforme-${slug(p)}.facturation`] = facturationPlateforme(slug(p));
+  // Documents manquants : par défaut, Miya ne relance que l'opticien
+  r["docs.relance"] = "Moi seulement (je contacte le client)";
   return r;
 }

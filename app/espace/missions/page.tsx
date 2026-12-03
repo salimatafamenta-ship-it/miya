@@ -4,7 +4,7 @@ import { annulerMission, relancerMission } from "../actions";
 
 const STATUT: Record<string, string> = {
   a_valider: "⏸️ À valider", en_attente: "⏳ En file", en_cours: "🤖 En cours", prise_en_main: "🙋 À vous la main",
-  terminee: "✅ Terminée", echec: "⚠️ Échec", besoin_humain: "🙋 Besoin de vous", annulee: "⏹ Arrêtée",
+  terminee: "✅ Terminée", echec: "⚠️ Échec", besoin_humain: "🙋 Besoin de vous", attente_document: "📄 Attente document", annulee: "⏹ Arrêtée",
 };
 
 /** Ce que Claude fait seul sur le web : PEC, annulations, commandes, archivage. */
@@ -37,7 +37,7 @@ export default async function MissionsPage() {
             <div className="stack">
               {(r.resume || r.raison || r.erreur) && <p className="pre">{r.resume ?? r.raison ?? r.erreur}{r.numero && `\nN° : ${r.numero}`}</p>}
               <div className="row">
-                {["a_valider", "echec", "besoin_humain"].includes(m.statut) && (
+                {["a_valider", "echec", "besoin_humain", "attente_document"].includes(m.statut) && (
                   <form action={relancerMission.bind(null, m.id)}>
                     <button>{m.statut === "a_valider" ? "✅ Valider et lancer" : "↻ Relancer"}</button>
                   </form>

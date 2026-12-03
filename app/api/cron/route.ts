@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { distillerLecons, executerTachesPlanifiees, ordonnancesTemporaires } from "@/lib/jobs";
 import { fermerTicketsInactifs } from "@/lib/tickets-serveur";
+import { suivreDocumentsManquants } from "@/lib/attente";
 import { executerPlanifications } from "@/lib/savoirs";
 
 export const maxDuration = 300;
@@ -21,6 +22,7 @@ export async function GET(req: NextRequest) {
   bilan.push(`savoir-faire planifies:${await executerPlanifications(admin)}`);
   bilan.push(await ordonnancesTemporaires(admin));
   bilan.push(await fermerTicketsInactifs(admin));
+  bilan.push(await suivreDocumentsManquants(admin));
   // Amélioration continue : une fois par jour, à 3 h (UTC)
   if (new Date().getUTCHours() === 3) bilan.push(`lecons:${await distillerLecons(admin)}`);
   return NextResponse.json({ bilan });

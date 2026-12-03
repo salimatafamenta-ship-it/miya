@@ -19,7 +19,7 @@ const PEC_STATUT: Record<string, string> = {
 };
 const MISSION_STATUT: Record<string, string> = {
   a_valider: "à valider", en_attente: "en attente", en_cours: "en cours", prise_en_main: "prise en main",
-  terminee: "✅ terminée", echec: "🔴 échec", besoin_humain: "🙋 besoin de vous", annulee: "annulée",
+  terminee: "✅ terminée", echec: "🔴 échec", besoin_humain: "🙋 besoin de vous", attente_document: "📄 en attente de document", annulee: "annulée",
 };
 
 type Evenement = { t: string; icone: string; qui: string; texte: string; genre: string; lien?: string };
@@ -105,6 +105,14 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
           <button className="secondary">Changer d'étape</button>
         </form>
       </div>
+      {d.etape === "attente_document" && d.attente && (
+        <p className="bandeau-demo alerte-essai" role="status">
+          <span className="pastille">📄 En attente</span>
+          Il manque : <strong>{((d.attente as { documents?: string[] }).documents ?? []).join(", ")}</strong>
+          {" "}— depuis le {new Date((d.attente as { depuis: string }).depuis).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}.
+          {" "}Ajoutez-le dans « Documents » : Miya reprend toute seule. Sans document, classé « Sans suite » à J+15.
+        </p>
+      )}
 
       <DirectDossier dossierId={d.id} initial={idDirect && etatDirect ? { id: idDirect, etat: etatDirect } : null} />
 

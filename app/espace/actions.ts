@@ -13,6 +13,7 @@ import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
 import { TOUTES_QUESTIONS } from "@/lib/questionnaire";
 import { missionDepuisSavoir, procedureComplete } from "@/lib/savoirs";
 import { rangerDocument } from "@/lib/missions";
+import { reprendreSiDocument } from "@/lib/attente";
 import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
 import { questionDuRobot } from "@/lib/question-robot";
 import { estTypeAcces, type TypeAcces } from "@/lib/categories-acces";
@@ -305,6 +306,8 @@ export async function ajouterDocumentsDossier(form: FormData) {
     texte: `📎 Documents ajoutés : ${noms}`,
   });
   await supabase.from("dossiers").update({ updated_at: new Date().toISOString() }).eq("id", id);
+  // Dossier « En attente de document » : la mission bloquée repart toute seule
+  if (await reprendreSiDocument(supabase, id, docs.ids)) { revalidatePath(`/espace/dossiers/${id}`); return; }
   if (form.get("miya") === "on") {
     await reagirAuCommentaire(supabase, user.id, id,
       `J'ai ajouté ces documents au dossier : ${noms}. Utilise-les pour continuer ce qui était en cours (relance ce qui était bloqué faute de document).`);
@@ -1141,7 +1144,7 @@ export async function etatMission(id: string): Promise<EtatMission | null> {
 export async function relancerMission(id: string) {
   const { supabase } = await requireUser();
   await supabase.from("missions").update({ statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString() })
-    .eq("id", id).in("statut", ["a_valider", "echec", "besoin_humain"]);
+    .eq("id", id).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document"]);
   revalidatePath("/espace/missions");
 }
 

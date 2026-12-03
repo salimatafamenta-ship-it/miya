@@ -1,0 +1,75 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+type Attente = { documents: string[]; raison?: string; depuis: string; etape_avant?: string; mission_id?: string; relances?: number };
+const JOUR = 86400_000;
+
+/**
+ * Un document est arrivé dans un dossier « En attente de document » (ajouté par l'opticien ou reçu par e-mail) :
+ * le dossier revient à son étape d'avant et la mission bloquée repart avec les nouveaux documents.
+ */
+export async function reprendreSiDocument(db: SupabaseClient, dossierId: string, nouveauxDocs: string[] = []) {
+  const { data: d } = await db.from("dossiers").select("owner_id, etape, attente").eq("id", dossierId).maybeSingle();
+  // « Sans suite » garde la liste : un document ajouté plus tard relance aussi le dossier
+  if (!d?.attente || !["attente_document", "sans_suite"].includes(d.etape as string)) return false;
+  const a = (d.attente ?? {}) as Attente;
+  let docs = nouveauxDocs;
+  if (!docs.length) {
+    const { data: recus } = await db.from("documents").select("id").eq("dossier_id", dossierId)
+      .gt("created_at", a.depuis ?? new Date(0).toISOString()).neq("source", "genere");
+    docs = (recus ?? []).map((x) => x.id as string);
+  }
+  if (!docs.length) return false;
+  await db.from("dossiers").update({ etape: a.etape_avant ?? "pec_a_faire", attente: null, updated_at: new Date().toISOString() }).eq("id", dossierId);
+  await db.from("taches").update({ statut: "fait" }).eq("dossier_id", dossierId).eq("statut", "a_faire").like("titre", "📄 Document manquant%");
+  await db.from("taches").update({ statut: "fait" }).eq("dossier_id", dossierId).eq("statut", "a_faire").like("titre", "🔔 Relance%");
+  if (a.mission_id) {
+    const { data: m } = await db.from("missions").select("document_ids, statut").eq("id", a.mission_id).maybeSingle();
+    if (m && ["attente_document", "annulee"].includes(m.statut as string)) {
+      await db.from("missions").update({
+        statut: "en_attente", tentatives: 0, document_ids: [...new Set([...(m.document_ids ?? []), ...docs])],
+        updated_at: new Date().toISOString(),
+      }).eq("id", a.mission_id);
+    }
+  }
+  await db.from("observations").insert({ owner_id: d.owner_id, dossier_id: dossierId, auteur: "ia",
+    texte: `▶️ Document reçu : Miya reprend là où elle s'était arrêtée (${(a.documents ?? []).join(", ")}).` });
+  return true;
+}
+
+/** Appelé par le cron : reprise si un document est arrivé, relances J+2 et J+5, « Sans suite » à J+15. */
+export async function suivreDocumentsManquants(admin: SupabaseClient) {
+  const { data: dossiers } = await admin.from("dossiers").select("id, owner_id, titre, attente").eq("etape", "attente_document").limit(500);
+  let reprises = 0, relances = 0, classes = 0;
+  for (const d of dossiers ?? []) {
+    if (await reprendreSiDocument(admin, d.id)) { reprises++; continue; }
+    const a = (d.attente ?? {}) as Attente;
+    const jours = (Date.now() - new Date(a.depuis ?? Date.now()).getTime()) / JOUR;
+    const faites = a.relances ?? 0;
+    const liste = (a.documents ?? []).join(", ");
+    if (jours >= 15) {
+      await admin.from("dossiers").update({ etape: "sans_suite", updated_at: new Date().toISOString() }).eq("id", d.id);
+      await admin.from("taches").update({ statut: "fait" }).eq("dossier_id", d.id).eq("statut", "a_faire").like("titre", "📄 Document manquant%");
+      await admin.from("taches").update({ statut: "fait" }).eq("dossier_id", d.id).eq("statut", "a_faire").like("titre", "🔔 Relance%");
+      if (a.mission_id) await admin.from("missions").update({ statut: "annulee", updated_at: new Date().toISOString() }).eq("id", a.mission_id).eq("statut", "attente_document");
+      await admin.from("observations").insert({ owner_id: d.owner_id, dossier_id: d.id, auteur: "ia",
+        texte: `🗂️ Classé « Sans suite » : ${liste} toujours manquant(s) après 15 jours. Le dossier reste retrouvable ; ajoutez le document pour le relancer.` });
+      classes++;
+      continue;
+    }
+    const due = (jours >= 5 && faites < 2) ? 5 : (jours >= 2 && faites < 1) ? 2 : 0;
+    if (!due) continue;
+    const { data: mag } = await admin.from("magasins").select("parametres").eq("owner_id", d.owner_id).maybeSingle();
+    const choix = String(((mag?.parametres as { connaissances?: Record<string, { valeur?: unknown }> } | null)?.connaissances?.["docs.relance"]?.valeur) ?? "");
+    const client = /client/i.test(choix) && !/seulement/i.test(choix);
+    await admin.from("taches").insert({
+      owner_id: d.owner_id, dossier_id: d.id, type: "autre", source: "agent",
+      titre: `🔔 Relance J+${due} : document manquant pour ${d.titre}`,
+      detail: `Toujours en attente : ${liste}. Sans document, le dossier sera classé « Sans suite » dans ${due === 2 ? 13 : 10} jours.` +
+        (client ? " Le message au client partira automatiquement quand l'envoi de messages sera branché ; en attendant, contactez-le." : " Pensez à contacter le client."),
+    });
+    await admin.from("dossiers").update({ attente: { ...a, relances: due === 5 ? 2 : 1 } }).eq("id", d.id);
+    relances++;
+  }
+  return `documents manquants:${reprises} reprise(s), ${relances} relance(s), ${classes} sans suite`;
+}

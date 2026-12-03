@@ -213,6 +213,8 @@ export const SUJETS: Sujet[] = [
       choix("pec.certifications", "Les cases « Je certifie… » des portails", ["Miya peut les cocher", "Je veux les valider moi-même"]),
       choix("pec.consentement", "Le consentement du client pour la demande", ["Je le fais toujours signer avant", "Miya doit me demander s'il est signé"]),
       multi("pec.reseaux", "De quels réseaux de soins êtes-vous partenaire ?", ["Aucun", "Kalivia", "Santéclair", "Itelis", "Carte Blanche", "Sévéane", "Optistya"], "Partenaire : Miya respecte la grille de prix et les verres du réseau"),
+      texte("pec.mutuelle_plateforme", "Mutuelles et leur plateforme de tiers payant", "Une ligne par mutuelle, ex. « Helium → Viamedis ». Miya s'en sert quand la carte n'indique pas la plateforme, et complète cette liste avec vos réponses."),
+      choix("docs.relance", "Document manquant (ordonnance, carte…) : Miya relance à J+2 et J+5, puis classe « Sans suite » à J+15. Qui relance-t-elle ?", ["Moi seulement (je contacte le client)", "Moi et le client (quand l'envoi de messages sera branché)"]),
       ...MAILS_TYPES.map((m) => texte(m.id, `E-mail type : ${m.titre}`, `${m.quand}. Pré-rempli avec le modèle de Miya : modifiez-le à votre goût.`)),
       choix("pec.refus", "En cas de refus", ["Miya corrige et redemande si c'est évident", "Miya me prévient, je décide"]),
       choix("pec.prevenir_client", "Quand l'accord arrive, prévenir le client ?", ["Oui, par SMS", "Oui, par email", "Non, je m'en occupe"]),

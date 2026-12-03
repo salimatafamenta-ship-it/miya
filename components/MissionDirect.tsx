@@ -8,6 +8,7 @@ const STATUT: Record<string, string> = {
   a_valider: "⏸️ À valider", en_attente: "⏳ Miya se prépare…", en_cours: "🔴 En direct — Miya travaille",
   prise_en_main: "🙋 À vous : vous avez la main", terminee: "✅ Terminée", echec: "⚠️ Échec", annulee: "⏹ Arrêtée",
   besoin_humain: "🙋 Miya a besoin de vous",
+  attente_document: "📄 En attente d'un document",
 };
 const ACTIF = ["en_attente", "en_cours", "prise_en_main"];
 const LARGEUR_ROBOT = 1280; // résolution de l'écran du robot

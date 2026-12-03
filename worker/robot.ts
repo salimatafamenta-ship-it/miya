@@ -199,6 +199,20 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
     },
   },
   {
+    name: "document_manquant",
+    description: "Un document indispensable manque (ordonnance, carte mutuelle, attestation Vitale, justificatif du bénéficiaire…) et tu l'as cherché partout " +
+      "(documents de la fiche client du logiciel, visites précédentes, e-mails du magasin, dossier Miya). Le dossier passe « En attente de document », " +
+      "l'opticien est prévenu et relancé ; la mission reprendra toute seule quand le document arrivera. Termine la mission.",
+    input_schema: {
+      type: "object",
+      properties: {
+        documents: { type: "array", items: { type: "string" }, description: "Liste des documents manquants, ex. « Ordonnance lunettes de moins de 3 ans »" },
+        raison: { type: "string", description: "Où tu as cherché et ce qui bloque, en une phrase." },
+      },
+      required: ["documents", "raison"], additionalProperties: false,
+    },
+  },
+  {
     name: "besoin_humain",
     description: "À utiliser si un humain est indispensable : code de double authentification (SMS), captcha, compte bloqué, information manquante, situation imprévue ou risquée.",
     input_schema: { type: "object", properties: { raison: { type: "string" } }, required: ["raison"], additionalProperties: false },
@@ -614,6 +628,7 @@ async function executerMission(m: Mission) {
 
   let fin: Fin | null = null;
   let humain: string | null = null;
+  let manquant: { documents: string[]; raison: string } | null = null;
   try {
     await page.goto(acces.url, { waitUntil: "domcontentloaded" });
     await diffuser();
@@ -751,7 +766,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
     const tools = [{ type: "computer_toolset_20260801" }, ...OUTILS_ROBOT] as unknown as Anthropic.ToolUnion[];
 
     const maxTours = m.type === "dossier_pec_complet" ? 160 : MAX_TOURS;
-    for (let tour = 0; tour < maxTours && !fin && !humain; tour++) {
+    for (let tour = 0; tour < maxTours && !fin && !humain && !manquant; tour++) {
       // Ce que l'opticien a dit ou demandé pendant que Claude travaillait
       const { data: ordres } = await db.from("commandes_mission").select("id, type, donnees")
         .eq("mission_id", m.id).eq("traite", false).in("type", ["consigne", "prendre", "arreter"]).order("created_at");
@@ -924,6 +939,12 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
             break;
           }
           case "besoin_humain": humain = String(a.input.raison); break;
+          case "document_manquant": {
+            const docs = (Array.isArray(a.input.documents) ? a.input.documents : []).map(String).filter(Boolean);
+            manquant = { documents: docs.length ? docs : ["Document à préciser"], raison: String(a.input.raison ?? "") };
+            journal.push({ t: new Date().toISOString(), texte: `📄 Document manquant : ${manquant.documents.join(", ")}` });
+            break;
+          }
           case "terminer_mission": {
             const f = a.input as unknown as Fin;
             // Toujours récupérer les documents de la plateforme (accord, refus, accusé…)
@@ -970,6 +991,14 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
       return;
     }
 
+    if (manquant) {
+      await db.from("missions").update({
+        statut: "attente_document", resultat: { raison: manquant.raison, documents: manquant.documents }, journal, capture,
+        updated_at: new Date().toISOString(),
+      }).eq("id", m.id);
+      await mettreEnAttente(m, manquant);
+      return;
+    }
     const statut = fin ? (fin.succes ? "terminee" : "echec") : humain ? "besoin_humain" : "echec";
     await db.from("missions").update({
       statut, resultat: fin ?? { raison: humain ?? "nombre d'étapes maximal atteint" }, journal, capture,
@@ -980,6 +1009,26 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
     await navigateur.close();
     await rm(dossierTmp, { recursive: true, force: true });
   }
+}
+
+/**
+ * Document introuvable : le dossier passe « En attente de document » (étape d'avant gardée pour la reprise),
+ * l'opticien a une tâche ; les relances J+2 / J+5 et le classement à J+15 sont faits par le serveur (cron).
+ */
+async function mettreEnAttente(m: Mission, manquant: { documents: string[]; raison: string }) {
+  const liste = manquant.documents.join(", ");
+  if (m.dossier_id) {
+    const { data: d } = await db.from("dossiers").select("etape, attente").eq("id", m.dossier_id).maybeSingle();
+    const etapeAvant = d?.etape === "attente_document" ? (d.attente as { etape_avant?: string } | null)?.etape_avant : d?.etape;
+    await db.from("dossiers").update({
+      etape: "attente_document", updated_at: new Date().toISOString(),
+      attente: { documents: manquant.documents, raison: manquant.raison, depuis: new Date().toISOString(),
+        etape_avant: etapeAvant ?? "pec_a_faire", mission_id: m.id, relances: 0 },
+    }).eq("id", m.dossier_id);
+  }
+  await tache(m, `📄 Document manquant : ${liste}`,
+    `${manquant.raison}\nAjoutez le document dans le dossier (bouton « Ajouter au dossier ») : Miya reprendra toute seule.`);
+  await noter(m, `📄 En attente de document : ${liste}. ${manquant.raison}`);
 }
 
 /** Conséquences d'une mission sur les PEC, documents, dossier et tâches. */

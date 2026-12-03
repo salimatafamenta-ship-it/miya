@@ -279,3 +279,10 @@ pris par défaut (modifiable) et ce qui reste à faire.
 - Prix Miya (990 € HT/mois) : à revoir avant le lancement selon le coût réel mesuré par dossier pendant les tests.
 - Par défaut : un ticket « En attente opticien » sans réponse depuis 7 jours passe en « Résolu » (message automatique, rouvrable) ;
   les vendeurs peuvent ouvrir des tickets ; pas de note de satisfaction pour l'instant.
+
+## Carte mutuelle et documents manquants — validé et construit le 03/12/2026
+- Mini-tâche « Lire la carte mutuelle et trouver la plateforme » : Miya lit le logo ou la mention de la carte ; si elle ne trouve pas, elle demande à l'opticien et sa réponse devient une règle du magasin (connaissance « Mutuelles et leur plateforme de tiers payant »). Elle vérifie seulement que le bénéficiaire figure sur la carte ; s'il n'y est pas, elle tente quand même la PEC.
+- Mini-tâche « Chercher un document manquant » : fiche client du logiciel, visites précédentes, e-mails du magasin, dossiers Miya. Introuvable → outil `document_manquant`.
+- Branchée dans : Tiers payant (début : carte ; pièce manquante), Saisir l'ordonnance (ordonnance absente), Refus (justificatif demandé).
+- Nouvel état de dossier « 📄 En attente de document » : tâche pour l'opticien, relances J+2 et J+5, « Sans suite » à J+15 (masqué par défaut dans la liste). Dès qu'un document est ajouté au dossier, Miya reprend la mission là où elle s'était arrêtée.
+- Qui relancer : réglage par magasin « docs.relance » (par défaut : l'opticien seul ; le client quand l'envoi de messages sera branché).
