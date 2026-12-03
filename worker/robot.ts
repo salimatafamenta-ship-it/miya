@@ -791,7 +791,7 @@ Règles générales du magasin : ${JSON.stringify(magasin?.parametres ?? {})}${
             if (!url || url.protocol !== "https:" || /(^|\.)google\./.test(url.hostname)) {
               texte = "Adresse refusée : donne l'adresse https de la page de connexion du site lui-même (pas Google)."; erreur = true; break;
             }
-            await db.from("acces").update({ url: url.href, consignes: site.consignes?.startsWith("🔎") ? null : site.consignes }).eq("id", site.id).eq("owner_id", m.owner_id);
+            await db.from("acces").update({ url: url.href, consignes: site.consignes?.startsWith("🔎") ? "" : site.consignes }).eq("id", site.id).eq("owner_id", m.owner_id);
             site.url = url.href;
             domaines.add(domaineDe(url.href));
             journal.push({ t: new Date().toISOString(), texte: `📌 Adresse de ${site.nom} retenue : ${url.hostname}` });

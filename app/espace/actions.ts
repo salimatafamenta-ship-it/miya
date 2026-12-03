@@ -626,11 +626,11 @@ export async function importerAccesChrome(lignes: LigneImport[]): Promise<{ ok: 
       ...(mdp ? { mot_de_passe_chiffre: chiffrer(mdp) } : {}) };
     if (deja) {
       // Seule la mention « favori » est retirée : les consignes apprises par le robot restent
-      await supabase.from("acces").update({ ...champs, ...(deja.consignes?.startsWith("⭐") ? { consignes: null } : {}) }).eq("id", deja.id);
+      await supabase.from("acces").update({ ...champs, ...(deja.consignes?.startsWith("⭐") ? { consignes: "" } : {}) }).eq("id", deja.id);
       deja.identifiant = identifiant; mis++; // un favori devient un compte ; le compte suivant du même site ne l'écrase pas
     } else {
       await supabase.from("acces").insert({ ...champs, mot_de_passe_chiffre: mdp ? chiffrer(mdp) : "" });
-      existants?.push({ id: "", url: url.href, identifiant, consignes: null }); crees++;
+      existants?.push({ id: "", url: url.href, identifiant, consignes: "" }); crees++;
     }
   }
   revalidatePath("/espace/acces");
@@ -692,16 +692,18 @@ export async function modifierAcces(form: FormData) {
   const { supabase } = await requireUser();
   const id = txt(form, "id");
   const url = txt(form, "url");
-  if (!/^https:\/\//.test(url)) throw new Error("L'adresse doit commencer par https://");
+  const retour = (q: string) => redirect(`/espace/acces?${new URLSearchParams({ onglet: txt(form, "onglet") || "comptes", ...(txt(form, "q") ? { q: txt(form, "q") } : {}), ...(txt(form, "page") ? { page: txt(form, "page") } : {}) })}&${q}#site-${id}`);
+  if (!/^https:\/\//.test(url)) retour("erreur=adresse");
   const type = ["logiciel", "portail_mutuelle", "verrier", "autre"].includes(txt(form, "type")) ? txt(form, "type") : "autre";
   const mdp = txt(form, "mot_de_passe");
-  await supabase.from("acces").update({
-    nom: txt(form, "nom"), type, url, identifiant: txt(form, "identifiant"), consignes: txt(form, "consignes") || null,
+  const { error } = await supabase.from("acces").update({
+    nom: txt(form, "nom"), type, url, identifiant: txt(form, "identifiant"), consignes: txt(form, "consignes"),
     interface: interfaceDe(form),
     ...(mdp ? { mot_de_passe_chiffre: chiffrer(mdp) } : {}),
     ...(form.get("effacer_mdp") === "on" && !mdp ? { mot_de_passe_chiffre: "" } : {}),
   }).eq("id", id);
   revalidatePath("/espace/acces");
+  retour(error ? "erreur=enregistrement" : `ok=${id}`);
 }
 
 // ---------------------------------------------------------------- 🎓 Apprendre au robot

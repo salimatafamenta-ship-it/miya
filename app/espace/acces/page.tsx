@@ -11,8 +11,12 @@ const TYPES: Record<string, string> = {
   verrier: "🔬 Site de commande verrier", autre: "🔗 Autre (Gmail, fournisseur…)",
 };
 
-export default async function AccesPage({ searchParams }: { searchParams: Promise<{ onglet?: string }> }) {
-  const { onglet: ongletDemande } = await searchParams;
+const PAR_PAGE = 20;
+
+export default async function AccesPage({ searchParams }: {
+  searchParams: Promise<{ onglet?: string; q?: string; page?: string; ok?: string; erreur?: string }>;
+}) {
+  const { onglet: ongletDemande, q = "", page: pageDemandee, ok, erreur } = await searchParams;
   const { supabase, user } = await requireUser();
   const [{ data: acces }, { data: m }] = await Promise.all([
     supabase.from("acces").select("id, nom, type, url, identifiant, consignes, interface").order("type").order("nom"),
@@ -26,7 +30,14 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
   const comptes = (acces ?? []).filter(estCompte);
   const favoris = (acces ?? []).filter((a) => !estCompte(a));
   const onglet = ongletDemande === "favoris" ? "favoris" : "comptes";
-  const liste = onglet === "favoris" ? favoris : comptes;
+  // Recherche + pages de 20 : la liste reste courte même après un gros import
+  const cherche = q.trim().toLowerCase();
+  const trouves = (onglet === "favoris" ? favoris : comptes)
+    .filter((a) => !cherche || [a.nom, a.url, a.identifiant ?? ""].some((x) => x.toLowerCase().includes(cherche)));
+  const pages = Math.max(1, Math.ceil(trouves.length / PAR_PAGE));
+  const page = Math.min(pages, Math.max(1, Number(pageDemandee) || 1));
+  const liste = trouves.slice((page - 1) * PAR_PAGE, page * PAR_PAGE);
+  const lien = (p: Record<string, string>) => `/espace/acces?${new URLSearchParams({ onglet, ...(q ? { q } : {}), ...p })}`;
   const p = (m?.parametres ?? {}) as Record<string, unknown>;
   const attendus = [
     ...(p.logiciel ? [`${p.logiciel} (logiciel)`] : []),
@@ -65,10 +76,19 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
           <Link href="/espace/acces?onglet=comptes" className={onglet === "comptes" ? "actif" : ""} role="tab">🔑 Mots de passe ({comptes.length})</Link>
           <Link href="/espace/acces?onglet=favoris" className={onglet === "favoris" ? "actif" : ""} role="tab">⭐ Favoris ({favoris.length})</Link>
         </div>
+        {ok && <p className="info" role="status">✅ Modification enregistrée.</p>}
+        {erreur && <p className="error" role="alert">{erreur === "adresse" ? "L'adresse doit commencer par https://" : "La modification n'a pas pu être enregistrée, réessayez."}</p>}
+        <form className="row" action="/espace/acces">
+          <input type="hidden" name="onglet" value={onglet} />
+          <input name="q" defaultValue={q} placeholder="Rechercher un site, une adresse, un identifiant…" style={{ flex: 1 }} aria-label="Rechercher" />
+          <button className="secondary">Rechercher</button>
+          {q && <Link href={`/espace/acces?onglet=${onglet}`} className="btn secondary">Tout afficher</Link>}
+        </form>
+        <p className="muted">{trouves.length} site(s){q ? ` pour « ${q} »` : ""} · page {page} / {pages}</p>
         {/* Cases à cocher reliées au formulaire de suppression groupée (attribut form) */}
         <form id="suppression-groupee" action={supprimerAccesCoches} />
         {liste.map((a) => (
-          <div key={a.id} className="lecon stack">
+          <div key={a.id} id={`site-${a.id}`} className="ligne-site">
             <div className="row between">
               <label className="row choix">
                 <input type="checkbox" name="ids" value={a.id} form="suppression-groupee" aria-label={`Sélectionner ${a.nom}`} />
@@ -85,6 +105,9 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
               <summary className="muted">✏️ Modifier</summary>
               <form action={modifierAcces} className="stack">
                 <input type="hidden" name="id" value={a.id} />
+                <input type="hidden" name="onglet" value={onglet} />
+                <input type="hidden" name="q" value={q} />
+                <input type="hidden" name="page" value={String(page)} />
                 <div className="row">
                   <label>Nom<input name="nom" defaultValue={a.nom} required /></label>
                   <label>Type<select name="type" defaultValue={a.type}>{Object.entries(TYPES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
@@ -107,7 +130,16 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
           </div>
         ))}
         {!liste.length && <p className="muted">{onglet === "favoris" ? "Aucun favori : importez le fichier des favoris de Chrome ci-dessous." : "Aucun compte enregistré."}</p>}
-        {!!liste.length && <button form="suppression-groupee" className="secondary">🗑️ Supprimer les sites cochés</button>}
+        <div className="row between">
+          {!!liste.length && <button form="suppression-groupee" className="secondary">🗑️ Supprimer les sites cochés</button>}
+          {pages > 1 && (
+            <span className="row">
+              {page > 1 && <Link href={lien({ page: String(page - 1) })} className="btn secondary">← Précédents</Link>}
+              <span className="muted">{page} / {pages}</span>
+              {page < pages && <Link href={lien({ page: String(page + 1) })} className="btn secondary">Suivants →</Link>}
+            </span>
+          )}
+        </div>
       </section>
 
       <ImportChrome />
