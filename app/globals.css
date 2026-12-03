@@ -515,3 +515,11 @@ pre.commande { white-space: pre-wrap; word-break: break-all; background: var(--s
 .sites-carte .badge { font-size: .7rem; }
 .barre-sites .bascule a { white-space: nowrap; }
 .mdp-visible code { background: var(--sidebar); padding: .1rem .4rem; border-radius: 4px; user-select: all; }
+
+/* Fenêtre « première fois » et jauge de « Ce que Miya sait » */
+.fenetre-fond { position: fixed; inset: 0; background: rgba(0, 0, 0, .45); display: grid; place-items: center; z-index: 50; padding: 16px; }
+.fenetre { width: min(640px, 100%); max-height: 90vh; display: flex; flex-direction: column; box-shadow: var(--shadow-lg); }
+.fenetre-questions { overflow-y: auto; padding-right: .25rem; }
+.jauge { height: 10px; border-radius: 999px; background: var(--sidebar); overflow: hidden; }
+.jauge span { display: block; height: 100%; background: var(--accent); border-radius: 999px; transition: width .4s var(--ease); }
+.carte-site h3 { font-size: 1rem; margin: 0; }

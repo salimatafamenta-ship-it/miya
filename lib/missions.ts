@@ -1,5 +1,7 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
+import { demanderSiNouveau } from "@/lib/connaissances-serveur";
+import { sujetsDe } from "@/lib/connaissances";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { genererPdf } from "@/lib/pdf";
 import type { Fichier } from "@/lib/agents/run";
@@ -42,6 +44,12 @@ export async function creerMission(db: SupabaseClient, ownerId: string, m: {
   autresAcces?: { acces: TypeAcces; indice?: string | null }[];
 }) {
   const sites = [{ acces: m.acces, indice: m.indiceAcces ?? null }, ...(m.autresAcces ?? [])];
+  // Première fois sur ce sujet / cette plateforme / ce verrier : fenêtre de questions pour l'opticien
+  await demanderSiNouveau(db, ownerId, sujetsDe({
+    typeMission: m.type,
+    plateforme: sites.filter((x) => x.acces === "portail_mutuelle").map((x) => x.indice).join(" ") || null,
+    verrier: sites.filter((x) => x.acces === "verrier").map((x) => x.indice).join(" ") || null,
+  }));
   const trouves = await Promise.all(sites.map((s) => trouverAcces(db, ownerId, s.acces, s.indice)));
   // Robot du magasin (Chrome avec le compte Google du magasin) : un site manquant est trouvé par Miya
   // elle-même (recherche, puis Chrome remplit le mot de passe) ; elle retient ensuite son adresse.

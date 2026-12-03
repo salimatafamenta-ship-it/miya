@@ -1,0 +1,91 @@
+import { requireUser } from "@/lib/supabase/server";
+import { PLATEFORMES, SUJETS, VERRIERS, slug, type Sujet } from "@/lib/connaissances";
+import { questionsUtiles, sujetConnu, type Connaissances } from "@/lib/connaissances-serveur";
+import { BoutonSujet } from "./BoutonSujet";
+
+/** Ce que Miya sait du magasin : jauge, un sujet par carte, réponses modifiables à tout moment. */
+export default async function ConnaissancesPage() {
+  const { supabase } = await requireUser();
+  const [{ data: m }, { data: demandes }] = await Promise.all([
+    supabase.from("magasins").select("parametres").maybeSingle(),
+    supabase.from("connaissances_demandes").select("sujet, statut"),
+  ]);
+  const p = (m?.parametres ?? {}) as Record<string, unknown>;
+  const c = (p.connaissances ?? {}) as Connaissances;
+  const statut = new Map((demandes ?? []).map((d) => [d.sujet as string, d.statut as string]));
+
+  // Plateformes et verriers : seulement ceux du magasin (questionnaire) ou déjà rencontrés
+  const declares = [...((p.plateformes as string[] | undefined) ?? []), ...((p.verriers as string[] | undefined) ?? []), String(p.verrier_principal ?? "")]
+    .map((x) => slug(x));
+  const garder = (s: Sujet) => {
+    if (!s.id.startsWith("plateforme:") && !s.id.startsWith("verrier:")) return true;
+    const id = s.id.split(":")[1];
+    return statut.has(s.id) || declares.some((d) => d && (d.includes(id.split("-")[0]) || id.includes(d.split("-")[0])));
+  };
+  const sujets = SUJETS.filter(garder);
+  const connus = sujets.filter((s) => sujetConnu(s, c));
+  const pourcent = sujets.length ? Math.round((connus.length / sujets.length) * 100) : 0;
+  const valeurs = Object.fromEntries(Object.entries(c).map(([k, v]) => [k, v.valeur]));
+
+  const etat = (s: Sujet) => sujetConnu(s, c) ? { t: "✅ Connu", cl: "etape-paye" }
+    : statut.get(s.id) === "ignore" ? { t: "❓ Je ne sais pas", cl: "etape-devis" }
+    : statut.has(s.id) ? { t: "⏳ À compléter", cl: "etape-pec_a_faire" }
+    : { t: "⏳ Demandé à la 1re fois", cl: "etape-commande" };
+
+  return (
+    <div className="stack-lg">
+      <div>
+        <h1>🧠 Ce que Miya sait de votre magasin</h1>
+        <p className="muted">
+          Pas besoin de tout remplir : la première fois que Miya touche un sujet (une PEC Almerys, une commande, une facture…),
+          elle vous pose ses questions. Vous pouvez aussi répondre en avance ou corriger ici.
+        </p>
+      </div>
+      <section className="card stack">
+        <div className="row between">
+          <strong>Miya connaît votre magasin à {pourcent} %</strong>
+          <span className="muted">{connus.length} sujet(s) sur {sujets.length}</span>
+        </div>
+        <div className="jauge"><span style={{ width: `${pourcent}%` }} /></div>
+      </section>
+
+      {([["Votre magasin", (s: Sujet) => !s.id.includes(":") || s.id.startsWith("tache:") || s.id.startsWith("magasin:") || s.id.startsWith("logiciel:")],
+         ["Plateformes de tiers payant", (s: Sujet) => s.id.startsWith("plateforme:")],
+         ["Verriers", (s: Sujet) => s.id.startsWith("verrier:")]] as const).map(([titre, filtre]) => {
+        const liste = sujets.filter(filtre);
+        if (!liste.length) return null;
+        return (
+          <section key={titre} className="stack">
+            <h2>{titre}</h2>
+            <div className="cartes-sites">
+              {liste.map((s) => {
+                const e = etat(s);
+                const repondues = questionsUtiles(s, valeurs).filter((q) => c[q.id]);
+                return (
+                  <div key={s.id} className="card carte-site stack">
+                    <div className="row between">
+                      <h3>{s.icone} {s.titre.replace(/^Première (fois avec|commande chez) /, "")}</h3>
+                      <span className={`badge ${e.cl}`}>{e.t}</span>
+                    </div>
+                    <ul className="sites-carte">
+                      {repondues.slice(0, 4).map((q) => (
+                        <li key={q.id}><span className="muted">{q.label}</span><br />
+                          {Array.isArray(c[q.id].valeur) ? (c[q.id].valeur as string[]).join(", ") : String(c[q.id].valeur)}
+                          {c[q.id].source === "appris" && <span className="muted"> · appris en vous regardant</span>}
+                        </li>
+                      ))}
+                      {!repondues.length && <li className="muted">{s.pourquoi}</li>}
+                      {repondues.length > 4 && <li className="muted">… et {repondues.length - 4} autre(s) réponse(s)</li>}
+                    </ul>
+                    <BoutonSujet sujetId={s.id} libelle={repondues.length ? "✏️ Voir / modifier" : "Répondre maintenant"} />
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
+      <p className="muted">Plateformes et verriers : seuls ceux de votre questionnaire ou déjà rencontrés sont affichés ({PLATEFORMES.length} plateformes et {VERRIERS.length} verriers connus de Miya).</p>
+    </div>
+  );
+}

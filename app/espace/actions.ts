@@ -15,6 +15,9 @@ import { missionDepuisSavoir, procedureComplete } from "@/lib/savoirs";
 import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
 import { questionDuRobot } from "@/lib/question-robot";
 import { estTypeAcces, type TypeAcces } from "@/lib/categories-acces";
+import { SUJET_PAR_ID } from "@/lib/connaissances";
+import { depuisQuestionnaire, type Connaissances } from "@/lib/connaissances-serveur";
+import type { Question } from "@/lib/questionnaire";
 import { DECLENCHEURS, etapesDe, procedureDepuisEtapes, type Etape } from "@/lib/taches-miya";
 
 export type EtatAgent = Resultat | null;
@@ -600,6 +603,75 @@ const MARQUE_FAVORI = "⭐ Favori importé de Chrome (adresse seule).";
  * Import depuis Chrome (mots de passe CSV / favoris HTML) des seuls sites cochés par l'opticien.
  * Mots de passe chiffrés aussitôt ; même site + même identifiant = mise à jour, pas de doublon.
  */
+// ---------------------------------------------------------------- Ce que Miya sait du magasin
+export type FenetreSujet = {
+  demandeId: string | null;
+  sujet: { id: string; titre: string; icone: string; pourquoi: string; questions: Question[] };
+  reponses: Record<string, string | string[]>;
+  preremplies: string[];
+};
+
+async function fenetrePour(supabase: Db, userId: string, sujetId: string, demandeId: string | null): Promise<FenetreSujet | null> {
+  const s = SUJET_PAR_ID.get(sujetId);
+  if (!s) return null;
+  const { data: m } = await supabase.from("magasins").select("parametres").eq("owner_id", userId).maybeSingle();
+  const p = (m?.parametres ?? {}) as Record<string, unknown>;
+  const connues = (p.connaissances ?? {}) as Connaissances;
+  const reprises = depuisQuestionnaire(p);
+  const reponses: Record<string, string | string[]> = {};
+  const preremplies: string[] = [];
+  for (const q of s.questions) {
+    if (connues[q.id]) reponses[q.id] = connues[q.id].valeur;
+    else if (reprises[q.id] !== undefined) { reponses[q.id] = reprises[q.id]; preremplies.push(q.id); }
+  }
+  return { demandeId, sujet: { id: s.id, titre: s.titre, icone: s.icone, pourquoi: s.pourquoi, questions: s.questions }, reponses, preremplies };
+}
+
+/** La prochaine fenêtre « première fois » à montrer (ou rien). */
+export async function demandeAPoser(): Promise<FenetreSujet | null> {
+  const { supabase, user } = await requireUser();
+  const maintenant = new Date().toISOString();
+  const { data } = await supabase.from("connaissances_demandes").select("id, sujet")
+    .or(`statut.eq.a_poser,and(statut.eq.plus_tard,plus_tard_jusqu_au.lt.${maintenant})`)
+    .order("created_at").limit(1).maybeSingle();
+  return data ? fenetrePour(supabase, user.id, data.sujet, data.id) : null;
+}
+
+/** Ouvrir un sujet à la demande (page « Ce que Miya sait ») pour répondre en avance ou modifier. */
+export async function ouvrirSujet(sujetId: string): Promise<FenetreSujet | null> {
+  const { supabase, user } = await requireUser();
+  return fenetrePour(supabase, user.id, sujetId, null);
+}
+
+/** Réponses d'une fenêtre : enregistrer, plus tard (demain), ou « je ne sais pas ». */
+export async function repondreSujet(sujetId: string, reponses: Record<string, string | string[]>, mode: "enregistrer" | "plus_tard" | "ignore") {
+  const { supabase, user } = await requireUser();
+  const s = SUJET_PAR_ID.get(sujetId);
+  if (!s) return { ok: false };
+  const maintenant = new Date();
+  if (mode === "enregistrer") {
+    const ids = new Set(s.questions.map((q) => q.id));
+    const { data: m } = await supabase.from("magasins").select("parametres").eq("owner_id", user.id).maybeSingle();
+    const p = (m?.parametres ?? {}) as Record<string, unknown>;
+    const c = { ...((p.connaissances ?? {}) as Connaissances) };
+    for (const [id, v] of Object.entries(reponses ?? {})) {
+      if (!ids.has(id)) continue;
+      const valeur = Array.isArray(v) ? v.map(String).slice(0, 50) : String(v ?? "").slice(0, 2000);
+      if (Array.isArray(valeur) ? !valeur.length : !valeur.trim()) { delete c[id]; continue; }
+      c[id] = { valeur, source: "opticien", date: maintenant.toISOString() };
+    }
+    await supabase.from("magasins").update({ parametres: { ...p, connaissances: c } }).eq("owner_id", user.id);
+  }
+  await supabase.from("connaissances_demandes").upsert({
+    owner_id: user.id, sujet: sujetId,
+    statut: mode === "enregistrer" ? "repondu" : mode,
+    plus_tard_jusqu_au: mode === "plus_tard" ? new Date(maintenant.getTime() + 24 * 3600_000).toISOString() : null,
+    repondu_le: mode === "plus_tard" ? null : maintenant.toISOString(),
+  }, { onConflict: "owner_id,sujet" });
+  revalidatePath("/espace/connaissances");
+  return { ok: true };
+}
+
 /** 👁 Mot de passe d'un site du magasin, affiché à la demande de l'opticien (jamais celui d'un autre magasin). */
 export async function revelerMotDePasse(id: string): Promise<{ ok: boolean; mot_de_passe?: string }> {
   const { user } = await requireUser();

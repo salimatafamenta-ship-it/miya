@@ -9,6 +9,8 @@ import { getAgent, ROUTEUR_SCHEMA, ROUTEUR_SYSTEM, SYSTEM_COMMUN } from "./defin
 import type { Contexte } from "./types";
 import { missionDemo, missionsApresAgent } from "@/lib/missions";
 import { SERVICE_INDISPONIBLE, alerterCreateur } from "@/lib/alerte-createur";
+import { connaissancesEnTexte, demanderSiNouveau, sansConnaissances } from "@/lib/connaissances-serveur";
+import { sujetsDe } from "@/lib/connaissances";
 
 // Créé au premier appel (lit ANTHROPIC_API_KEY) : l'interface fonctionne même sans clé configurée
 let client: Anthropic | null = null;
@@ -179,6 +181,10 @@ export async function executerAgent(
 ): Promise<Resultat> {
   const agent = getAgent(agentId);
   if (!agent) return { ok: false, agentId, error: "Assistant inconnu." };
+  // Première fois sur ce sujet (ex. première PEC Almerys) : la fenêtre de questions s'ouvrira pour l'opticien
+  await demanderSiNouveau(db, ownerId, sujetsDe({
+    agentId, plateforme: [input.plateforme, input.mutuelle, input.organisme].filter(Boolean).join(" "), verrier: input.verrier,
+  }));
   if (agent.fichier === "requis" && fichiers.length === 0)
     return { ok: false, agentId, error: "Ajoutez une photo ou un PDF." };
 
@@ -204,7 +210,7 @@ export async function executerAgent(
       : agent.system;
 
     const regles = (ctx.magasin?.parametres ?? {}) as Record<string, unknown>;
-    const texte = `Règles du magasin (questionnaire d'accueil) : ${JSON.stringify(regles)}\n\n${agent.prompt(input, ctx)}`;
+    const texte = `Règles du magasin (questionnaire d'accueil) : ${JSON.stringify(sansConnaissances(regles))}\n${connaissancesEnTexte(regles)}\n\n${agent.prompt(input, ctx)}`;
     const output = (await appelerClaude({
       // Actions directes : préparation rapide, le robot vérifie de toute façon sur la plateforme
       system, schema: agent.schema.extend(CHAMPS_COMMUNS), effort: agent.directe ? "low" : agent.effort, texte, fichiers,

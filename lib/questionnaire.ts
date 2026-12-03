@@ -36,6 +36,8 @@ export const QUESTIONNAIRE: Etape[] = [
       { id: "logiciel", label: "Quel logiciel de gestion utilisez-vous ?", type: "text", requis: true,
         aide: "Miya travaille uniquement avec les logiciels qui s'ouvrent dans un navigateur web (ex. My Easy, Optimum). Un logiciel installé sur l'ordinateur n'est pas pris en charge." },
       { id: "logiciel_url", label: "Adresse web du logiciel", type: "text", requis: true, aide: "L'adresse que vous tapez dans Chrome pour l'ouvrir" },
+      { id: "utilisateur_myeasy", label: "Utilisateur du logiciel que Miya utilisera", type: "text", defaut: "Miya",
+        aide: "Créez dans votre logiciel un utilisateur « Miya » : elle ne déconnectera jamais un vendeur en plein travail." },
       { id: "archivage", label: "Où archiver les documents des clients ?", type: "choix", options: ["Dans la fiche client du logiciel", "Dans la fiche client + dossier partagé"], defaut: "Dans la fiche client du logiciel" },
     ],
   },
@@ -102,6 +104,9 @@ export const QUESTIONNAIRE: Etape[] = [
     titre: "Autonomie de l'assistant",
     intro: "Jusqu'où Miya peut aller seule.",
     questions: [
+      { id: "responsable", label: "Prénom de la personne que Miya consulte pour valider", type: "text", requis: true },
+      { id: "canal_contact", label: "Comment Miya vous prévient quand elle a besoin de vous ?", type: "choix", options: ["WhatsApp", "Email", "WhatsApp et email"], defaut: "WhatsApp", requis: true },
+      { id: "telephone_contact", label: "Numéro WhatsApp (si WhatsApp)", type: "text", aide: "ex. 06 12 34 56 78" },
       { id: "autonomie", label: "Niveau d'autonomie", type: "choix", options: ["Totale : Miya fait tout seule et me tient informé", "Validation : je valide chaque envoi, commande et annulation"], defaut: "Totale : Miya fait tout seule et me tient informé", requis: true },
       { id: "emails_auto", label: "Réponses aux emails", type: "choix", options: ["Miya répond seule aux emails simples", "Miya prépare, j'envoie"], defaut: "Miya prépare, j'envoie" },
       { id: "remarques", label: "Autre chose que l'assistant doit savoir ?", type: "textarea", aide: "Habitudes du magasin, cas particuliers, consignes…" },

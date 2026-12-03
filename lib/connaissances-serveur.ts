@@ -1,0 +1,87 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { SUJET_PAR_ID, TOUTES_CONNAISSANCES, type Sujet } from "./connaissances";
+import type { Question } from "./questionnaire";
+
+/** Une réponse connue : sa valeur, d'où elle vient, quand. */
+export type Connaissance = { valeur: string | string[]; source: "opticien" | "deduit" | "appris"; date: string };
+export type Connaissances = Record<string, Connaissance>;
+
+const vide = (v: unknown) => v == null || v === "" || (Array.isArray(v) && !v.length);
+
+/**
+ * Questions encore utiles d'un sujet, selon les réponses déjà données : une plateforme ou un verrier
+ * « non utilisé » n'a plus d'autre question.
+ */
+export function questionsUtiles(sujet: Sujet, reponses: Record<string, unknown>): Question[] {
+  const canal = sujet.questions.find((q) => q.id.endsWith(".canal"));
+  if (canal && /je ne (l'utilise|commande) pas/i.test(String(reponses[canal.id] ?? ""))) return [canal];
+  return sujet.questions;
+}
+
+/** Un sujet est connu quand toutes ses questions utiles ont une réponse (les « habitudes » sont facultatives). */
+export function sujetConnu(sujet: Sujet, c: Connaissances): boolean {
+  const reponses = Object.fromEntries(Object.entries(c).map(([k, v]) => [k, v.valeur]));
+  return questionsUtiles(sujet, reponses).filter((q) => !q.id.endsWith(".habitudes")).every((q) => !vide(c[q.id]?.valeur));
+}
+
+/**
+ * Première fois qu'une tâche touche ces sujets : prépare la fenêtre de questions pour l'opticien
+ * (une seule fois par sujet ; rien si le sujet est déjà connu). Ne bloque jamais la tâche.
+ */
+export async function demanderSiNouveau(db: SupabaseClient, ownerId: string, sujets: string[]) {
+  if (!sujets.length) return;
+  try {
+    const { data: m } = await db.from("magasins").select("parametres").eq("owner_id", ownerId).maybeSingle();
+    const c = ((m?.parametres as Record<string, unknown> | null)?.connaissances ?? {}) as Connaissances;
+    const nouveaux = sujets.filter((id) => { const s = SUJET_PAR_ID.get(id); return s && !sujetConnu(s, c); });
+    if (!nouveaux.length) return;
+    // « unique (owner_id, sujet) » : un sujet déjà demandé (répondu, plus tard, ignoré) n'est pas recréé
+    await db.from("connaissances_demandes").upsert(nouveaux.map((sujet) => ({ owner_id: ownerId, sujet })),
+      { onConflict: "owner_id,sujet", ignoreDuplicates: true });
+  } catch (e) { console.error("Connaissances : demande impossible", e); }
+}
+
+/** Ce que Miya sait, en phrases lisibles pour l'IA (« question : réponse »), rangé par sujet. */
+export function connaissancesEnTexte(parametres: Record<string, unknown> | null | undefined): string {
+  const c = (parametres?.connaissances ?? {}) as Connaissances;
+  const labels = new Map(TOUTES_CONNAISSANCES.map((q) => [q.id, q.label]));
+  const lignes: string[] = [];
+  for (const [id, k] of Object.entries(c)) {
+    if (vide(k?.valeur) || !labels.has(id)) continue;
+    const sujet = [...SUJET_PAR_ID.values()].find((s) => s.questions.some((q) => q.id === id));
+    const v = Array.isArray(k.valeur) ? k.valeur.join(", ") : k.valeur;
+    lignes.push(`- [${sujet?.titre ?? ""}] ${labels.get(id)} → ${v}${k.source === "deduit" ? " (déduit, à confirmer)" : ""}`);
+  }
+  return lignes.length ? `Ce que Miya sait de ce magasin (réponses de l'opticien, à respecter) :\n${lignes.join("\n")}` : "";
+}
+
+/** Paramètres sans le bloc des connaissances (envoyé à part, en texte lisible). */
+export const sansConnaissances = (p: Record<string, unknown> | null | undefined) => {
+  const { connaissances: _c, ...reste } = p ?? {};
+  return reste;
+};
+
+/**
+ * Réponses déjà données dans le questionnaire d'accueil, reprises pour pré-remplir les fenêtres
+ * (on ne redemande pas ce que l'opticien a déjà dit ; il confirme d'un clic).
+ */
+export function depuisQuestionnaire(p: Record<string, unknown> | null | undefined): Record<string, string | string[]> {
+  const q = p ?? {};
+  const s = (k: string) => (typeof q[k] === "string" ? (q[k] as string).trim() : "");
+  const traitements = Array.isArray(q.traitements) ? (q.traitements as string[]) : [];
+  const r: Record<string, string | string[]> = {};
+  if (s("acompte")) r["prix.acompte"] = s("acompte");
+  if (s("relance_mutuelle")) r["paiement.relance_jours"] = s("relance_mutuelle");
+  if (s("gamme_unifocal")) r["vente.verres_unifocal"] = s("gamme_unifocal");
+  if (s("gamme_progressif")) r["vente.verres_progressif"] = s("gamme_progressif");
+  if (s("horaires")) r["orga.horaires"] = s("horaires");
+  if (s("fournisseurs_montures")) r["stock.fournisseurs"] = s("fournisseurs_montures");
+  if (traitements.includes("Antireflet")) r["vente.option_antireflet"] = "Toujours inclus";
+  if (traitements.includes("Filtre lumière bleue")) r["vente.option_lumiere_bleue"] = "Toujours inclus";
+  const montage = s("envoi_monture");
+  if (montage) r["commande.montage"] = /^Jamais/.test(montage) ? "Au magasin" : /^Toujours/.test(montage) ? "Par le verrier" : "Selon la monture";
+  const mails = s("emails_auto");
+  if (mails) r["auto.emails"] = /seule/.test(mails) ? "Miya le fait seule" : "Miya prépare, je valide";
+  if (/^Systématiquement/.test(s("pec_auto"))) r["pec.moment"] = "Dès le devis, avant que le client parte";
+  return r;
+}

@@ -27,6 +27,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { chromium, type BrowserContext, type Page } from "playwright";
 import { dechiffrer } from "../lib/crypto-core";
 import { GUIDE_MYEASY, estMyEasy } from "../lib/guides/myeasy";
+import { connaissancesEnTexte, sansConnaissances } from "../lib/connaissances-serveur";
 
 const MODELE = "claude-opus-5-5";
 const LARGEUR = 1280;
@@ -739,7 +740,8 @@ Consignes du magasin pour ce site (apprises avec l'opticien, à suivre en priori
 Procédures que l'opticien t'a apprises sur ce site (suis-les étape par étape quand la mission correspond) :
 ${(savoirs ?? []).map((s) => `### ${s.titre}\n${s.procedure}`).join("\n\n") || "aucune"}
 Consignes apprises sur ce site dans d'autres magasins : ${(leconsSite ?? []).map((l) => l.texte).join(" ; ") || "aucune"}
-Règles générales du magasin : ${JSON.stringify(magasin?.parametres ?? {})}${
+Règles générales du magasin : ${JSON.stringify(sansConnaissances(magasin?.parametres as Record<string, unknown>))}
+${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
   sites.some((x) => estMyEasy(x.url, x.nom)) ? `\n\n${GUIDE_MYEASY}` : ""}`;
 
     const messages: Anthropic.MessageParam[] = [{

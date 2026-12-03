@@ -2,6 +2,8 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { etapesDe, procedureDepuisEtapes, type MiniTache } from "@/lib/taches-miya";
+import { demanderSiNouveau } from "@/lib/connaissances-serveur";
+import { sujetsDe } from "@/lib/connaissances";
 
 type Savoir = { id: string; titre: string; procedure: string; acces_id: string | null };
 
@@ -37,6 +39,7 @@ export async function missionDepuisSavoir(
 ) {
   const { data: mag } = await db.from("magasins").select("autonomie").eq("owner_id", ownerId).maybeSingle();
   const complete = await procedureComplete(db, sf.id);
+  await demanderSiNouveau(db, ownerId, sujetsDe({ typeMission: "executer_savoir_faire" }));
   // Sites des mini-tâches : les accès du magasin qui portent ce nom
   const autres: string[] = [];
   for (const site of complete?.sites ?? []) {
