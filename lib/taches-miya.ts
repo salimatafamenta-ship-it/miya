@@ -25,9 +25,11 @@ export function procedureDepuisEtapes(etapes: Etape[], minis: Map<string, MiniTa
     const retrait = "   ".repeat(prefixe.split(".").length - 1);
     const attention = e.attention?.trim() ? `\n${retrait}   ⚠️ ${e.attention.trim()}` : "";
     const mini = e.brique ? minis.get(e.brique) : undefined;
-    if (e.brique && mini && !vues.includes(mini.id) && vues.length < 3) {
+    if (e.brique && mini && !vues.includes(mini.id) && vues.length < 6) {
       const sous = procedureDepuisEtapes(mini.etapes, minis, `${n}.`, [...vues, mini.id]);
-      return `${retrait}${n}. ▶ ${mini.titre} :${attention}\n${sous}`;
+      // Le texte de l'étape reste (ex. « reste à charge trop élevé : … »), la mini-tâche détaille le comment
+      const avant = e.texte.trim() ? `${e.texte.trim()} ` : "";
+      return `${retrait}${n}. ${avant}▶ ${mini.titre} :${attention}\n${sous}`;
     }
     const texte = e.brique ? `${e.texte.trim() || "Mini-tâche"} (mini-tâche introuvable)` : e.texte.trim();
     return `${retrait}${n}. ${texte}${attention}`;
