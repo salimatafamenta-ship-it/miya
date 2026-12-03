@@ -243,3 +243,22 @@ pris par défaut (modifiable) et ce qui reste à faire.
 
 ## Archivage des dossiers — à construire
 - Dossier archivé : caché de la liste par défaut, filtre « Archivés », toujours trouvable par la recherche.
+
+## Plusieurs documents au dépôt de la vente — demandé le 03/12/2026, à construire (prochain bloc)
+- Formulaire de vente : on ajoute les fichiers en plusieurs fois (photo, PDF, glisser-déposer), aperçu de chacun, bouton retirer,
+  type par fichier (Ordonnance / Carte mutuelle / Attestation Vitale / Devis signé / Accord PEC / Autre). Photos allégées dans le
+  navigateur avant l'envoi (limite Vercel ~4,5 Mo par envoi).
+- Tous les fichiers rangés dans le dossier et transmis à la mission du robot. Ordonnance = temporaire : supprimée de Miya une fois
+  scannée dans le logiciel, sinon gardée 5 jours + alerte (règle existante).
+- Fiche dossier : liste claire avec aperçu, « Voir » (nouvel onglet), « Télécharger », type et date ; même ajout multiple.
+
+## Tickets de support opticien → créatrice — validé le 03/12/2026, à construire
+- Ouverture : bouton « Aide » fixe sur toutes les pages, page « Support » (ses tickets + fil), bouton « Signaler un problème »
+  dans un dossier / une mission (ticket relié automatiquement).
+- Contenu : catégorie (Bug, Miya s'est trompée, Question, Nouvelle tâche / logiciel, Abonnement), urgence (Normale / Urgente),
+  pièces jointes multiples, contexte automatique (page, dossier, mission, logiciel, dernier journal du robot).
+- Admin › Tickets : filtres (statut, magasin, catégorie, urgence), fil de réponses, statuts Ouvert → En cours → En attente opticien
+  → Résolu, notes internes invisibles pour l'opticien, brouillon de réponse proposé par Miya (validé avant envoi),
+  bouton « Transformer en correction » de la mini-tâche concernée.
+- Alertes : badge dans l'app (tout de suite) ; e-mail et WhatsApp pour l'urgent quand l'outil d'envoi sera choisi
+  (Brevo / Resend, API WhatsApp Business).
