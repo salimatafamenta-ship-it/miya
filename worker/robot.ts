@@ -216,7 +216,28 @@ const touche = (combo: string) =>
 
 type Contenu = Anthropic.ToolResultBlockParam["content"];
 const ok: Contenu = [{ type: "text", text: "OK" }];
-const image = (png: Buffer): Contenu => [{ type: "image", source: { type: "base64", media_type: "image/png", data: png.toString("base64") } }];
+// Captures en JPEG (≈ 5 fois plus légères que le PNG) : les envois à l'IA restent petits
+const image = (jpeg: Buffer): Contenu => [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpeg.toString("base64") } }];
+const CAPTURES_GARDEES = 3;
+
+/**
+ * N'envoie à l'IA que les dernières captures d'écran : les plus anciennes sont remplacées par une
+ * mention (le texte de la conversation reste). Sans ça, chaque envoi grossit jusqu'à dépasser la limite
+ * de taille du serveur et le robot reste bloqué ; c'est aussi bien moins coûteux.
+ */
+function oublierAnciennesCaptures(messages: Anthropic.MessageParam[]) {
+  let vues = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const contenu = messages[i].content;
+    if (typeof contenu === "string") continue;
+    for (const bloc of contenu) {
+      if (bloc.type !== "tool_result" || !Array.isArray(bloc.content)) continue;
+      if (!bloc.content.some((c) => c.type === "image")) continue;
+      vues++;
+      if (vues > CAPTURES_GARDEES) bloc.content = [{ type: "text", text: "[capture d'écran plus ancienne retirée]" }];
+    }
+  }
+}
 
 class Ecran {
   souris: [number, number] = [0, 0];
@@ -238,10 +259,10 @@ class Ecran {
   async executer(nom: string, input: Record<string, unknown>): Promise<Contenu> {
     const p = this.page;
     switch (nom) {
-      case "screenshot": return image(await p.screenshot({ type: "png" }));
+      case "screenshot": return image(await p.screenshot({ type: "jpeg", quality: 70 }));
       case "zoom": {
         const [x0, y0, x1, y1] = input.region as number[];
-        return image(await p.screenshot({ type: "png", clip: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } }));
+        return image(await p.screenshot({ type: "jpeg", quality: 80, clip: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } }));
       }
       case "left_click": await this.clic(input, "left"); return ok;
       case "right_click": await this.clic(input, "right"); return ok;
@@ -729,6 +750,7 @@ Règles générales du magasin : ${JSON.stringify(magasin?.parametres ?? {})}${
         messages.push({ role: "user", content: recit });
         if (arrete) break;
       }
+      oublierAnciennesCaptures(messages);
       const rep = await anthropic.messages.create({
         // « medium » : nettement plus rapide à chaque étape à l'écran, l'opticien guide en cas de doute
         model: MODELE, max_tokens: 16000, output_config: { effort: "medium" },
