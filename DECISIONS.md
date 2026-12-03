@@ -175,3 +175,8 @@ pris par défaut (modifiable) et ce qui reste à faire.
 - Mots de passe : restent dans le profil Chrome du magasin (pas d export de fichier en clair).
 - Télétransmission MyEasy : imprimer feuille de soins + ordonnance + facture, onglet Carte Vitale, chercher le
   client, télétransmettre, imprimer le bordereau Sécu (envoyé par courrier par l opticien). Dégradé par défaut.
+
+## Finitions à faire à la fin (demandées par la créatrice)
+
+- Page « Sites et accès » : transformer « Importer depuis Chrome » et « Ajouter un site » en deux BOUTONS placés en
+  haut, à côté du titre « Sites et accès », qui ouvrent chacun une fenêtre (pop-up) au lieu de blocs dans la page.
