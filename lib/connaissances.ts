@@ -177,6 +177,9 @@ export const SUJETS: Sujet[] = [
     pourquoi: "Pour fixer les prix et annoncer le bon reste à charge.",
     questions: [
       choix("prix.politique", "Comment fixez-vous vos prix de vente ?", ["Coefficient sur le prix d'achat", "Prix conseillés du verrier", "Grilles des réseaux / mutuelles", "Au cas par cas"]),
+      texte("prix.grille_verres", "Grille tarifaire de vos verres (prix de base)", "Une ligne par verre : verrier, gamme, indice, traitement, prix. Miya la complète avec ce qu'elle apprend en vous regardant."),
+      nombre("prix.rac_max_pourcent", "Reste à charge maximum laissé au client (% du dossier)", "Ex. 5 : dossier de 420 € → 21 € maximum. Toujours 0 € pour un client C2S."),
+      ligne("prix.monture_b_fourchette", "Panier B : prix final de la monture (minimum – maximum)", "Ex. 100 € – 135 € : jamais sous le remboursement mutuelle de la monture"),
       choix("prix.remise", "Pour arriver au prix voulu", ["Remise sur les verres", "Remise sur la monture", "Remise globale", "Au cas par cas"]),
       choix("prix.plafond", "Face au plafond de la mutuelle", ["J'ajuste le prix au plafond", "Je laisse le reste à charge au client", "Je propose une autre gamme"]),
       choix("prix.equipement_supplementaire", "Quand le client prend un équipement en plus de celui pris en charge", ["Devis séparé", "Même devis", "Offre commerciale"]),
