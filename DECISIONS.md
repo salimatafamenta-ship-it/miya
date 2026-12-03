@@ -228,3 +228,7 @@ pris par défaut (modifiable) et ce qui reste à faire.
 - Modifiables par l'opticien dans « Ce que Miya sait › Vos prises en charge » (pré-remplis « modèle proposé par Miya »).
 - Envoyés depuis la boîte du magasin avec les pièces ; envoi direct ou brouillon selon « Ce que Miya fait seule ».
 - À la construction des règles de base admin : ces modèles deviendront modifiables depuis l'admin pour tous.
+
+## Choix du montage — validé le 03/12/2026, à construire
+- Question « Montage : au magasin / télédétourage / envoi de la monture » au dépôt de la vente (formulaire), modifiable dans le dossier jusqu'à la commande.
+- La commande des verres se fait uniquement sur ordre de l'opticien (bouton ou commentaire dans le dossier).
