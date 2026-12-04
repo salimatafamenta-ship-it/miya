@@ -1,7 +1,7 @@
 "use client";
 import { sansEmoji } from "@/lib/affichage-texte";
 
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { ArrowDown, ArrowUp, FolderOpen, Hand, Square } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { envoyerCommande, etatMission, type EtatMission } from "@/app/espace/actions";
@@ -57,26 +57,29 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
   const r = etat.resultat as { resume?: string; numero?: string; raison?: string; erreur?: string };
 
   return (
-    <div className="stack-lg">
-      <div className="row between">
+    <div className="page mission-direct">
+      <header className="page-tete">
         <div>
-          <h1>{etat.titre}</h1>
-          <p className={etat.statut === "en_cours" || aLaMain ? "direct" : "muted"}>{STATUT[etat.statut] ?? etat.statut}</p>
+          <h1>{sansEmoji(etat.titre)}</h1>
+          <p className="page-sous actions-ligne">
+            {etat.statut === "en_cours" && <span className="point-actif" aria-hidden />}
+            <span className={`chip ${aLaMain ? "attention" : etat.statut === "terminee" ? "succes" : etat.statut === "echec" ? "danger" : ""}`}>{STATUT[etat.statut] ?? etat.statut}</span>
+          </p>
         </div>
-        <div className="row">
+        <div className="actions-ligne">
           {etat.statut === "en_cours" && (
-            <button className="secondary" disabled={envoi} onClick={() => commande("prendre")}>Reprendre la main</button>
+            <button className="btn primaire" disabled={envoi} onClick={() => commande("prendre")}><Hand size={18} strokeWidth={1.75} aria-hidden />Reprendre la main</button>
           )}
           {ACTIF.includes(etat.statut) && (
-            <button className="secondary" disabled={envoi}
-              onClick={() => { if (confirm("Arrêter cette mission ?")) commande("arreter"); }}>Arrêter</button>
+            <button className="btn secondaire" disabled={envoi}
+              onClick={() => { if (confirm("Arrêter cette mission ?")) commande("arreter"); }}><Square size={16} strokeWidth={1.75} aria-hidden />Arrêter</button>
           )}
-          {etat.dossierId && <Link href={`/espace/dossiers/${etat.dossierId}`} className="btn secondary">Dossier</Link>}
+          {etat.dossierId && <Link href={`/espace/dossiers/${etat.dossierId}`} className="btn fantome"><FolderOpen size={18} strokeWidth={1.75} aria-hidden />Dossier</Link>}
         </div>
-      </div>
+      </header>
 
       {etat.robotAbsent === "local" && (
-        <div className="bandeau-main stack">
+        <div className="notice attention bloc">
           <strong>Le robot du magasin n'est pas lancé sur votre PC.</strong>
           <span>La mission démarrera dès que le robot Miya sera allumé : vérifiez que le PC du magasin est allumé et
             que la fenêtre « Robot Miya » est ouverte dans la barre des tâches (elle se relance à chaque démarrage). S'il n'est pas encore installé, ou s'il apparaît hors ligne, ouvrez
@@ -84,26 +87,26 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
         </div>
       )}
       {etat.occupe && (
-        <div className="bandeau-main stack">
+        <div className="notice attention bloc">
           <strong>Cette mission attend son tour : Miya est sur « {etat.occupe.titre} ».</strong>
           {etat.occupe.attendVous
             ? <span>Elle vous y attend{etat.occupe.demande ? ` : ${etat.occupe.demande}` : "."}</span>
             : <span>Elle démarrera celle-ci dès qu'elle aura fini.</span>}
-          <Link href={`/espace/missions/${etat.occupe.id}`} className="btn">Voir la mission en cours</Link>
+          <Link href={`/espace/missions/${etat.occupe.id}`} className="btn secondaire">Voir la mission en cours</Link>
         </div>
       )}
       {etat.robotAbsent === "cloud" && (
-        <div className="bandeau-main"><strong>Le robot serveur ne répond pas pour le moment. La mission démarrera dès son retour.</strong></div>
+        <div className="notice attention"><strong>Le robot serveur ne répond pas pour le moment. La mission démarrera dès son retour.</strong></div>
       )}
 
       {aLaMain && (
-        <div className="bandeau-main stack">
+        <div className="notice attention bloc">
           <strong>Miya vous a passé la main{demande ? ` : ${demande}` : "."}</strong>
           <span>Cliquez directement sur l'écran ci-dessous et tapez comme d'habitude. Miya enregistre vos gestes
             pour savoir le faire seul la prochaine fois. Quand c'est bon, rendez-lui la main.</span>
-          <form className="row" onSubmit={(e) => { e.preventDefault(); if (texte) { commande("texte", { texte }); setTexte(""); } }}>
+          <form className="actions-ligne" onSubmit={(e) => { e.preventDefault(); if (texte) { commande("texte", { texte }); setTexte(""); } }}>
             <input value={texte} onChange={(e) => setTexte(e.target.value)} placeholder="Texte à taper dans le champ sélectionné…" style={{ flex: 1 }} />
-            <button disabled={envoi || !texte}>Taper</button>
+            <button className="btn secondaire" disabled={envoi || !texte}>Taper</button>
           </form>
           <div className="row">
             {[["Enter", "Entrée"], ["Tab", "Tab"], ["Backspace", "Effacer"], ["Escape", "Échap"]].map(([k, l]) => (
@@ -111,7 +114,7 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
             ))}
             <button className="secondary" disabled={envoi} onClick={() => commande("defiler", { dy: -400 })}><ArrowUp size={16} strokeWidth={1.75} aria-hidden />Monter</button>
             <button className="secondary" disabled={envoi} onClick={() => commande("defiler", { dy: 400 })}><ArrowDown size={16} strokeWidth={1.75} aria-hidden />Descendre</button>
-            <button disabled={envoi} onClick={() => commande("rendre")}>Rendre la main à Miya</button>
+            <button className="btn primaire" disabled={envoi} onClick={() => commande("rendre")}>Rendre la main à Miya</button>
           </div>
         </div>
       )}
@@ -122,7 +125,7 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
             ? <img src={etat.image} alt="Écran du robot" onClick={(e) => clic(e)} onDoubleClick={(e) => clic(e, true)} draggable={false} />
             : <p className="muted">{etat.statut === "en_attente" ? "Miya ouvre la plateforme…" : "Pas encore d'image."}</p>}
         </div>
-        <section className="card etapes">
+        <section className="carte etapes">
           <h2>Ce que fait Miya</h2>
           {ACTIF.includes(etat.statut) && (
             <form className="stack consigne" onSubmit={(e) => {
@@ -132,7 +135,7 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
               <textarea rows={2} value={consigne} onChange={(e) => setConsigne(e.target.value)}
                 placeholder="Dire quelque chose à Miya… ex. « le client est en CSS, prends le tiers payant intégral »"
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
-              <button disabled={envoi || !consigne.trim()}>Envoyer à Miya</button>
+              <button className="btn primaire" disabled={envoi || !consigne.trim()}>Envoyer à Miya</button>
               <span className="muted">Miya la lit avant sa prochaine action et la retient pour les fois suivantes.</span>
             </form>
           )}
@@ -146,7 +149,7 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
           </ol>
           {!etat.etapes.length && <p className="muted">En attente des premières actions…</p>}
           {(r.resume || r.raison || r.erreur) && (
-            <p className={etat.statut === "terminee" ? "info pre" : "warn pre"}>
+            <p className={`notice pre ${etat.statut === "terminee" ? "succes" : "attention"}`}>
               {r.resume ?? r.raison ?? r.erreur}{r.numero && `\nN° : ${r.numero}`}
             </p>
           )}

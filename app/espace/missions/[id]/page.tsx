@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 import { notFound } from "next/navigation";
 import { MissionDirect } from "@/components/MissionDirect";
 import { BoutonAide } from "@/components/BoutonAide";
@@ -11,13 +13,12 @@ export default async function MissionPage({ params }: { params: Promise<{ id: st
   const { supabase, user } = await requireUser();
   const { data: m } = await supabase.from("missions").select("dossier_id").eq("id", id).maybeSingle();
   return (
-    <>
-      {user.app_metadata?.role !== "admin" && (
-        <div className="row" style={{ justifyContent: "flex-end" }}>
-          <BoutonAide missionId={id} dossierId={(m?.dossier_id as string) ?? undefined} />
-        </div>
-      )}
+    <div className="page">
+      <div className="section-tete">
+        <Link href="/espace/missions" className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />Missions web</Link>
+        {user.app_metadata?.role !== "admin" && <BoutonAide missionId={id} dossierId={(m?.dossier_id as string) ?? undefined} />}
+      </div>
       <MissionDirect id={id} initial={etat} />
-    </>
+    </div>
   );
 }

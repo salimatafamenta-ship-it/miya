@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 import { IconeMetier } from "@/components/IconeMetier";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
@@ -21,11 +23,17 @@ export default async function AgentPage({ params }: { params: Promise<{ id: stri
   }
 
   return (
-    <div className="stack-lg narrow">
-      <div>
-        <h1 className="titre-icone"><IconeMetier nom={agent.icone} taille={24} />{agent.titre}</h1>
-        <p className="muted">{agent.description}</p>
-      </div>
+    <div className="page page-formulaire">
+      <Link href="/espace/tableau" className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />Tableau de bord</Link>
+      <header className="page-tete">
+        <div className="titre-icone">
+          <span className="tuile-icone"><IconeMetier nom={agent.icone} /></span>
+          <div>
+            <h1>{agent.titre}</h1>
+            <p className="page-sous">{agent.description}</p>
+          </div>
+        </div>
+      </header>
       <FormAgent agentId={agent.id} factures={factures} />
     </div>
   );

@@ -20,7 +20,7 @@ const PEC_STATUT: Record<string, string> = {
   annulation_demandee: "Annulation demandée", annulee: "Annulée",
 };
 const FACTURE_STATUT: Record<string, string> = {
-  brouillon: "Brouillon", emise: "À payer", payee_partiel: "Payée en partie", payee: "Payée", en_retard: "En retard", annulee: "Annulée",
+  brouillon: "Brouillon", emise: "À payer", envoyee: "Envoyée", payee_partiel: "Payée en partie", payee: "Payée", en_retard: "En retard", annulee: "Annulée",
 };
 const euro = (v: unknown) => Number.isFinite(Number(v)) ? Number(v).toLocaleString("fr-FR", { style: "currency", currency: "EUR" }) : String(v ?? "—");
 const MISSION_STATUT: Record<string, string> = {
