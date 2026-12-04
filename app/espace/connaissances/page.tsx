@@ -34,7 +34,7 @@ export default async function ConnaissancesPage() {
     : { t: "Demandé à la 1re fois", cl: "" };
 
   return (
-    <div className="page">
+    <div className="page connaissances-page">
       <header className="page-tete">
         <div>
           <h1>Ce que Miya sait de votre magasin</h1>
@@ -46,13 +46,18 @@ export default async function ConnaissancesPage() {
       </header>
       <section className="carte" aria-label="Avancement">
         <div className="section-tete">
-          <strong>Miya connaît votre magasin à {pourcent} %</strong>
+          <strong>Connaissances complétées à {pourcent} %</strong>
           <span className="muted">{connus.length} sujet{connus.length > 1 ? "s" : ""} sur {sujets.length}</span>
         </div>
-        <div className="jauge" role="progressbar" aria-valuenow={pourcent} aria-valuemin={0} aria-valuemax={100} aria-label="Connaissance du magasin"><span style={{ width: `${pourcent}%` }} /></div>
+        <div className="jauge" role="progressbar" aria-valuenow={pourcent} aria-valuemin={0} aria-valuemax={100} aria-label="Avancement des réponses aux sujets du magasin"><span style={{ width: `${pourcent}%` }} /></div>
       </section>
 
-      {([["Votre magasin", (s: Sujet) => !s.id.includes(":") || s.id.startsWith("tache:") || s.id.startsWith("magasin:") || s.id.startsWith("logiciel:")],
+      {([["Mon organisation", (s: Sujet) => ["magasin:organisation", "tache:personnel", "tache:priorites"].includes(s.id)],
+         ["Mes outils de travail", (s: Sujet) => ["logiciel:usage", "tache:technique"].includes(s.id)],
+         ["Mes pratiques optiques", (s: Sujet) => ["tache:pieces", "tache:ordonnance", "tache:devis", "tache:lentilles"].includes(s.id)],
+         ["Mes règles commerciales et financières", (s: Sujet) => ["tache:prix", "tache:facturation", "tache:paiements", "tache:compta"].includes(s.id)],
+         ["Mes procédures administratives", (s: Sujet) => ["tache:pec", "tache:commande", "tache:stock"].includes(s.id)],
+         ["Autonomie", (s: Sujet) => ["tache:relation_client", "tache:autonomie"].includes(s.id)],
          ["Plateformes de tiers payant", (s: Sujet) => s.id.startsWith("plateforme:")],
          ["Verriers", (s: Sujet) => s.id.startsWith("verrier:")]] as const).map(([titre, filtre]) => {
         const liste = sujets.filter(filtre);

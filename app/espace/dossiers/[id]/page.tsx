@@ -1,4 +1,5 @@
 import { sansEmoji } from "@/lib/affichage-texte";
+import { OngletsDossier } from "./OngletsDossier";
 import { ArrowLeft, Copy, CornerDownRight, CornerLeftUp, Download, FileText, FileWarning, MonitorPlay, Play, Plus } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -121,14 +122,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
         </div>
       </header>
 
-      <nav className="onglets-ancres" aria-label="Sections du dossier">
-        <a href="#vue-ensemble">Vue d&apos;ensemble</a>
-        <a href="#equipements">Équipements</a>
-        <a href="#conversation">Conversation</a>
-        <a href="#documents">Documents</a>
-        <a href="#prise-en-charge">Prise en charge</a>
-        <a href="#facturation">Facturation et paiements</a>
-      </nav>
+      <OngletsDossier />
 
       {d.etape === "attente_document" && d.attente && (
         <p className="notice attention" role="status">
@@ -141,15 +135,17 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
 
       <DirectDossier dossierId={d.id} initial={idDirect && etatDirect ? { id: idDirect, etat: etatDirect } : null} />
 
-      <section className="carte resume-dossier" id="vue-ensemble">
+      <section className="carte resume-dossier" id="vue-ensemble" data-section-dossier="vue-ensemble">
         <h2>Où en est le dossier</h2>
         <p className="pre">{d.resume || "Miya n'a encore rien fait sur ce dossier."}</p>
       </section>
 
       <div className="fiche-colonnes">
         <div className="fiche-principale">
-          <section className="carte" id="equipements">
-            <h2>Équipements et sous-dossiers · {sousDossiers?.length ?? 0}</h2>
+          <section className="carte" id="equipements" data-section-dossier="equipements">
+            <h2>Équipements</h2>
+            <p className="fiche-equipement-actuel"><strong>{d.type ?? "Lunettes"}</strong><span className="chip">Dossier affiché</span></p>
+            <h3>Sous-dossiers · {sousDossiers?.length ?? 0}</h3>
             <ul className="sous-dossiers">
               {(sousDossiers ?? []).map((s) => (
                 <li key={s.id} className="row between">
@@ -167,14 +163,15 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             </form>
           </section>
 
-          <section className="carte conversation" id="conversation">
+          <section className="carte conversation" id="conversation" data-section-dossier="conversation">
             <h2>Conversation avec Miya</h2>
             {/* Liste du plus récent au plus ancien, affichée à l'envers : on arrive en bas, sur le dernier message */}
             <ul className="bulles">
               {fil.map((e, i) => {
                 const heure = new Date(e.t).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
                 const mission = e.texte.match(/\/espace\/missions\/[0-9a-f-]{36}/)?.[0];
-                const texte = sansEmoji(mission ? e.texte.replace(mission, "").trim() : e.texte);
+                const texteBrut = mission ? e.texte.replace(mission, "").trim() : e.texte;
+                const texte = e.qui.startsWith("Miya") && e.genre !== "document" ? sansEmoji(texteBrut) : texteBrut;
                 const cote = e.genre === "commentaire" ? "moi" : e.qui.startsWith("Miya") && e.genre === "note" ? "miya" : "evenement";
                 return (
                   <li key={i} className={`bulle ${cote} fil-${e.genre}`}>
@@ -188,7 +185,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             </ul>
             <form action={ajouterCommentaire} className="saisie">
               <input type="hidden" name="dossier_id" value={d.id} />
-              <textarea name="texte" rows={2} placeholder="Écrivez à Miya (ex. « reprends le dossier sur MyEasy ») ou une note pour l'équipe…" required />
+              <textarea name="texte" rows={2} aria-label="Message ou note pour ce dossier" placeholder="Écrivez à Miya ou ajoutez une note…" required />
               <div className="row between">
                 <label className="row muted"><input type="checkbox" name="miya" defaultChecked /> Miya lit et répond</label>
                 <BoutonEnvoi attente="Miya réfléchit…">Envoyer</BoutonEnvoi>
@@ -198,7 +195,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
         </div>
 
         <aside className="fiche-panneau" aria-label="Informations administratives">
-          <section className="carte">
+          <section className="carte" data-section-dossier="vue-ensemble">
             <h2>Informations du dossier</h2>
             <p className="muted">Remplis par Miya. Si vous corrigez une valeur, elle en tire une leçon pour les prochains dossiers.</p>
             <form action={majChamps} className="champs-dossier">
@@ -219,7 +216,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             </form>
           </section>
 
-          <section className="carte">
+          <section className="carte" data-section-dossier="vue-ensemble">
             <h2>Demander à Miya</h2>
             {tachesMiya?.length ? (
               <form action={lancerTacheMiya} className="stack">
@@ -234,7 +231,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             ) : <p className="muted">Aucune tâche disponible pour l'instant.</p>}
           </section>
 
-          <section className="carte">
+          <section className="carte" data-section-dossier="vue-ensemble">
             <h2>À faire · {taches?.length ?? 0}</h2>
             {taches?.length ? <ul className="taches">{(taches as TacheRow[]).map((t) => <Tache key={t.id} t={t} />)}</ul>
               : <p className="muted">Aucune tâche en attente.</p>}
@@ -245,7 +242,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             </form>
           </section>
 
-          <section className="carte" id="prise-en-charge">
+          <section className="carte" id="prise-en-charge" data-section-dossier="prise-en-charge">
             <div className="section-tete">
               <h2>Prises en charge</h2>
               <Link href="/espace/agents/prise_en_charge" className="btn secondaire petit"><Plus size={16} strokeWidth={1.75} aria-hidden />Demande ou annulation</Link>
@@ -278,7 +275,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             {!pecs?.length && <p className="muted">Aucune prise en charge pour ce dossier.</p>}
           </section>
 
-          <section className="carte" id="documents">
+          <section className="carte" id="documents" data-section-dossier="documents">
             <h2>Documents · {docs?.length ?? 0}</h2>
             <p className="muted">L'ordonnance est rangée dans les scans de votre logiciel puis supprimée de Miya (5 jours au plus).</p>
             <form action={ajouterDocumentsDossier} className="stack">
@@ -322,7 +319,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             </ul>
           </section>
 
-          <section className="carte" id="facturation">
+          <section className="carte" id="facturation" data-section-dossier="facturation">
             <h2>Facturation et paiements</h2>
             {factures?.length ? (
               <ul className="lignes">{factures.map((f) => (

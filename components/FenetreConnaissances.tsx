@@ -1,7 +1,8 @@
 "use client";
 import { IconeMetier } from "@/components/IconeMetier";
+import { FenetreMiya } from "./FenetreMiya";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { Champ } from "./Questionnaire";
 import { demandeAPoser, ouvrirSujet, repondreSujet, type FenetreSujet } from "@/app/espace/actions";
 import { questionsUtiles } from "@/lib/connaissances-serveur";
@@ -35,6 +36,7 @@ export function FenetreConnaissances() {
     return () => { clearInterval(t); window.removeEventListener("miya:sujet", ouvrir); window.removeEventListener("focus", chercher); };
   }, [chercher]);
 
+  const titreId = useId();
   if (!f) return null;
   const questions = questionsUtiles(f.sujet as Sujet, rep);
   const finir = async (mode: "enregistrer" | "plus_tard" | "ignore") => {
@@ -43,10 +45,10 @@ export function FenetreConnaissances() {
   };
 
   return (
-    <div className="fenetre-fond" role="dialog" aria-modal="true" aria-labelledby="fenetre-titre">
-      <div className="fenetre card stack">
+    <FenetreMiya titreId={titreId} bloque={envoi}>
+      <div className="miya-dialogue-corps">
         <div>
-          <h2 id="fenetre-titre" className="titre-icone"><IconeMetier nom={f.sujet.icone} />{f.sujet.titre}</h2>
+          <h2 id={titreId} className="titre-icone"><IconeMetier nom={f.sujet.icone} />{f.sujet.titre}</h2>
           <p className="muted">{f.sujet.pourquoi} Miya ne vous le redemandera pas.</p>
         </div>
         <div className="fenetre-questions stack">
@@ -58,7 +60,7 @@ export function FenetreConnaissances() {
             </div>
           ))}
         </div>
-        <div className="row between">
+        <div className="miya-dialogue-actions">
           <span className="row">
             <button type="button" className="secondary" disabled={envoi} onClick={() => finir("plus_tard")}>Plus tard</button>
             <button type="button" className="secondary" disabled={envoi} onClick={() => finir("ignore")}
@@ -67,6 +69,6 @@ export function FenetreConnaissances() {
           <button type="button" disabled={envoi} onClick={() => finir("enregistrer")}>{envoi ? "Enregistrement…" : "Enregistrer"}</button>
         </div>
       </div>
-    </div>
+    </FenetreMiya>
   );
 }

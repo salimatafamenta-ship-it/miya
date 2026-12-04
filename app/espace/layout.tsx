@@ -69,7 +69,7 @@ export default async function EspaceLayout({ children }: { children: React.React
       { href: "/espace/emails", label: "E-mails", icone: "emails" },
     ] },
     { titre: "Mon activité", liens: [
-      { href: "/espace/factures", label: "Factures et paiements", icone: "factures" },
+      { href: "/espace/finance", label: "Miya Finance", icone: "factures" },
       { href: "/espace/tableau", label: "Tableau de bord", icone: "tableau" },
       { href: "/espace/stock", label: "Entrées en stock", icone: "stock" },
     ] },

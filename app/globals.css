@@ -1901,3 +1901,65 @@ main .vente-case { display:flex; align-items:center; gap:12px; flex-direction:ro
   .pieces .pieces-vignette { width:44px; height:44px; }
   .pieces .pieces-liste li > button { min-width:48px; min-height:48px; }
 }
+
+/* O04 / O08 / O12 / dialogues communs — surfaces et hiérarchie. */
+.fiche-dossier .onglets-dossier { scroll-margin-top:56px; }
+.fiche-dossier .onglets-dossier a[aria-current="location"] { color:var(--text); background:var(--card); border:1px solid var(--border); font-weight:600; }
+.fiche-dossier .fiche-equipement-actuel { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0; padding:12px; border:1px solid var(--border); border-radius:12px; background:var(--bg); }
+.fiche-dossier .conversation { gap:16px; }
+.fiche-dossier .bulles { gap:16px; padding:8px 0; overscroll-behavior:contain; }
+.fiche-dossier .bulle { padding:12px 16px; font-size:16px; line-height:1.55; overflow-wrap:anywhere; color:var(--text); }
+.fiche-dossier .bulle.miya { max-width:100%; background:transparent; border:0; padding:8px 0; line-height:1.65; }
+.fiche-dossier .bulle.evenement { font-size:13px; color:var(--muted); }
+.fiche-dossier .bulle .qui { font-size:12px; color:var(--muted); }
+.fiche-dossier .saisie { padding:12px; border:1px solid var(--border); background:var(--card); border-radius:20px; }
+.fiche-dossier .saisie textarea { border:0; background:transparent; box-shadow:none; width:100%; padding:4px; min-height:72px; }
+.fiche-dossier .saisie textarea:focus { box-shadow:none; }
+.fiche-dossier .saisie:focus-within { border-color:var(--focus); }
+.fiche-dossier .docs li { min-width:0; align-items:flex-start; }
+.fiche-dossier .docs .pieces-info { overflow-wrap:anywhere; }
+.fiche-dossier .pec { border-top:1px solid var(--border); padding-top:8px; }
+.fiche-dossier .pec form { padding:12px; border-radius:12px; background:var(--bg); }
+.factures-page .encaissement-detail { min-width:140px; }
+.encaissement-detail > summary { cursor:pointer; padding:10px 12px; border:1px solid var(--border); border-radius:12px; color:var(--text); background:var(--card); font-weight:600; }
+.encaissement-detail[open] > summary { background:var(--sidebar); margin-bottom:8px; }
+.encaissement-detail .encaisser { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; min-width:250px; }
+main .encaissement-detail .encaisser :is(input,select) { width:100%; min-width:0; }
+.stock-entree { display:flex; justify-content:space-between; align-items:center; gap:16px; }
+.stock-entree h2,.stock-entree p { margin:0; }
+.stock-entree p { margin-top:8px; }
+.stock-entree .btn { flex:none; }
+.connaissances-page .carte-sujet { gap:14px; }
+.connaissances-page .carte-sujet .section-tete { align-items:flex-start; gap:8px; flex-wrap:wrap; }
+.connaissances-page .carte-sujet h3 { color:var(--text); opacity:1; overflow-wrap:anywhere; }
+.connaissances-page .reponses-sujet { gap:12px; }
+.connaissances-page .reponses-sujet li { padding-bottom:8px; border-bottom:1px solid var(--border); }
+.connaissances-page .reponses-sujet li:last-child { border-bottom:0; }
+.miya-dialogue { position:fixed; inset:0; margin:auto; padding:0; width:min(640px,calc(100% - 32px)); max-width:640px; max-height:calc(100dvh - 32px); overflow:auto; border:1px solid var(--border); border-radius:20px; background:var(--card); color:var(--text); box-shadow:var(--shadow-lg); }
+.miya-dialogue[open] { animation:miya-confirmation-in var(--duree) var(--ease); }
+.miya-dialogue::backdrop { background:rgba(0,0,0,.45); animation:miya-confirmation-fade 180ms var(--ease); }
+.miya-dialogue-corps { padding:24px; display:flex; flex-direction:column; gap:16px; }
+.miya-dialogue-corps h2 { margin:0; color:var(--text); }
+.miya-dialogue-corps .fenetre-questions { overflow:visible; padding:0; }
+.miya-dialogue-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+@media(max-width:900px) {
+  .fiche-dossier[data-section-active] [data-section-dossier] { display:none; }
+  .fiche-dossier[data-section-active="vue-ensemble"] [data-section-dossier="vue-ensemble"],
+  .fiche-dossier[data-section-active="equipements"] [data-section-dossier="equipements"],
+  .fiche-dossier[data-section-active="conversation"] [data-section-dossier="conversation"],
+  .fiche-dossier[data-section-active="documents"] [data-section-dossier="documents"],
+  .fiche-dossier[data-section-active="prise-en-charge"] [data-section-dossier="prise-en-charge"],
+  .fiche-dossier[data-section-active="facturation"] [data-section-dossier="facturation"] { display:flex; flex-direction:column; }
+  .fiche-dossier .fiche-principale:not(:has(>[data-section-dossier]:not([hidden]))) { gap:0; }
+  .fiche-dossier .bulle.moi { max-width:90%; }
+  .fiche-dossier .bulle.evenement { max-width:100%; }
+  .fiche-dossier .saisie .row { flex-wrap:wrap; }
+  .stock-entree { flex-direction:column; align-items:stretch; }
+  .encaissement-detail .encaisser { min-width:0; }
+}
+@media(max-width:767px) {
+  .miya-dialogue { inset:auto 0 0; margin:0; width:100%; max-width:100%; max-height:calc(100dvh - 24px); border-radius:20px 20px 0 0; padding-bottom:env(safe-area-inset-bottom); }
+  .miya-dialogue[open] { animation:miya-confirmation-sheet var(--duree) var(--ease); }
+  .miya-dialogue-corps { padding:20px 16px; }
+  .miya-dialogue-actions > button { width:100%; }
+}

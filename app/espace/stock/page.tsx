@@ -20,12 +20,14 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
     <div className="page">
       <header className="page-tete">
         <div>
-          <h1>Stock montures</h1>
+          <h1>Entrées en stock</h1>
           <p className="page-sous">{liste.length >= 500 ? "500 premières références" : `${liste.length} référence${liste.length > 1 ? "s" : ""}`} · {pieces} pièce{pieces > 1 ? "s" : ""}{q ? " pour cette recherche" : " en stock"}</p>
         </div>
         <Link href="/espace/agents/stock" className="btn primaire"><ScanLine size={20} strokeWidth={1.75} aria-hidden />Scanner une livraison</Link>
       </header>
 
+      <section className="carte stock-entree"><div><h2>Ajouter une livraison</h2><p className="muted">Importez un bon de livraison pour extraire les montures. Le stock Miya actuel reste accessible ci-dessous ; la saisie directe dans votre logiciel n’est pas encore disponible.</p></div><Link href="/espace/agents/stock" className="btn secondaire"><ScanLine size={20} strokeWidth={1.75} aria-hidden />Importer un document</Link></section>
+      <h2>Stock actuellement enregistré</h2>
       <form className="recherche-ligne" action="/espace/stock">
         <label className="champ-recherche">
           <Search size={20} strokeWidth={1.75} aria-hidden />

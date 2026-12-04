@@ -1,7 +1,8 @@
 "use client";
-import { X } from "lucide-react";
+import { CircleHelp, X } from "lucide-react";
+import { FenetreMiya } from "./FenetreMiya";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useId, useState } from "react";
 import { usePathname } from "next/navigation";
 import { ouvrirTicket, type EtatTicket } from "@/app/espace/support/actions";
 import { CATEGORIES_TICKET } from "@/lib/tickets";
@@ -18,29 +19,25 @@ export function BoutonAide({ flottant = false, dossierId, missionId, categorie }
   const [etat, action, pending] = useActionState<EtatTicket, FormData>(ouvrirTicket, null);
   const page = usePathname();
 
-  useEffect(() => {
-    if (!ouvert) return;
-    const echap = (e: KeyboardEvent) => e.key === "Escape" && setOuvert(false);
-    window.addEventListener("keydown", echap);
-    return () => window.removeEventListener("keydown", echap);
-  }, [ouvert]);
+  const titreId = useId();
+
 
   return (
     <>
       {flottant ? (
         <button type="button" className="aide-flottant" onClick={() => setOuvert(true)} aria-label="Aide : écrire à l'équipe Miya">
-          <span aria-hidden>?</span> Aide
+          <CircleHelp size={20} strokeWidth={1.75} aria-hidden /> Aide
         </button>
       ) : (
         <button type="button" className="secondary petit" onClick={() => setOuvert(true)}>Signaler un problème</button>
       )}
 
       {ouvert && (
-        <div className="fenetre-fond" onClick={(e) => e.target === e.currentTarget && setOuvert(false)}>
-          <form action={action} className="card stack fenetre" role="dialog" aria-modal="true" aria-labelledby="titre-aide">
+        <FenetreMiya titreId={titreId} fermer={() => setOuvert(false)} bloque={pending}>
+          <form action={action} className="miya-dialogue-corps" aria-busy={pending || undefined}>
             <div className="row between">
-              <h2 id="titre-aide">Écrire à l'équipe Miya</h2>
-              <button type="button" className="secondary petit" onClick={() => setOuvert(false)} aria-label="Fermer"><X size={18} strokeWidth={1.75} aria-hidden /></button>
+              <h2 id={titreId}>Écrire à l'équipe Miya</h2>
+              <button type="button" className="secondary petit" disabled={pending} onClick={() => setOuvert(false)} aria-label="Fermer"><X size={18} strokeWidth={1.75} aria-hidden /></button>
             </div>
             <div className="fenetre-questions stack">
               <p className="muted">
@@ -70,7 +67,7 @@ export function BoutonAide({ flottant = false, dossierId, missionId, categorie }
             {etat?.erreur && <p className="error" role="alert">{etat.erreur}</p>}
             <button disabled={pending}>{pending ? "Envoi…" : "Envoyer à l'équipe Miya"}</button>
           </form>
-        </div>
+        </FenetreMiya>
       )}
     </>
   );
