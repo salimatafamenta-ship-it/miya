@@ -37,7 +37,7 @@ export default async function Pilotage() {
   const manquants = CHAMPS_EDITEUR.filter(([k]) => !params.emetteur[k]?.trim()).map(([, l]) => l);
 
   return (
-    <div className="page">
+    <div className="page pilotage-page">
       <header className="page-tete">
         <div>
           <h1>Pilotage</h1>
@@ -61,11 +61,11 @@ export default async function Pilotage() {
         <div className="kpi"><span>Activité 30 jours</span><strong>{clients.reduce((s, c) => s + c.dossiers_30j, 0)}</strong><span className="muted">dossiers · {clients.reduce((s, c) => s + c.missions_30j, 0)} missions · {tachesPubliees?.length ?? 0} tâches publiées</span></div>
       </div>
 
-      <div className="grid-2">
+      <div className="grid-2 pilotage-grille">
         <section className="card">
           <div className="row between"><h2>Essais à convertir</h2><Link href="/espace/admin/clients?statut=essai" className="btn fantome petit">Tous les essais<ChevronRight size={16} strokeWidth={1.75} aria-hidden /></Link></div>
           {essaisBientot.length ? (
-            <table><tbody>{essaisBientot.map((c) => {
+            <table><tbody>{essaisBientot.slice(0,6).map((c) => {
               const e = etatAcces(c.abonnement);
               return (
                 <tr key={c.owner_id}>
@@ -97,7 +97,7 @@ export default async function Pilotage() {
         </section>
       </div>
 
-      <div className="grid-2">
+      <div className="grid-2 pilotage-grille">
         <section className="card">
           <h2>Derniers inscrits</h2>
           <table><tbody>{clients.slice(0, 6).map((c) => {
@@ -117,10 +117,11 @@ export default async function Pilotage() {
           <h2>Abonnés à surveiller</h2>
           <p className="muted">Abonnés sans connexion depuis plus de 10 jours : risque de résiliation.</p>
           {inactifs.length ? (
-            <ul>{inactifs.map((c) => (
+            <ul>{inactifs.slice(0,6).map((c) => (
               <li key={c.owner_id}><Link href={`/espace/admin/clients/${c.owner_id}`}>{c.nom}</Link> — dernière connexion {c.derniere_connexion ? dateFr(c.derniere_connexion) : "jamais"}</li>
             ))}</ul>
           ) : <p className="muted">Tous les abonnés utilisent Miya.</p>}
+          {inactifs.length>6 && <Link href="/espace/admin/clients?statut=actif" className="btn secondaire petit">Voir tous les abonnés</Link>}
         </section>
       </div>
     </div>

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { AGENTS } from "@/lib/agents/definitions";
 import { Depot } from "@/components/Depot";
+import { ListePaginee } from "@/components/ListePaginee";
 import { Tache, type TacheRow } from "@/components/Tache";
 import { lancerTacheMiya, releverMaintenant, supprimerDoublons } from "../actions";
 
@@ -16,8 +17,8 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
   const { data: tachesMiya } = await supabase.from("savoir_faire").select("id, titre, site, description")
     .eq("publie", true).eq("declencheur", "manuel").order("titre");
 
-  const [{ data: taches }, { data: impayes }, { data: stock }, { count: emailsATraiter }, { data: boite }, { data: enCours }] = await Promise.all([
-    supabase.from("taches").select("id, titre, detail, type, lien, created_at").eq("statut", "a_faire").order("created_at", { ascending: false }).limit(30),
+  const [{ data: taches, count: totalTaches, error: erreurTaches }, { data: impayes }, { data: stock }, { count: emailsATraiter }, { data: boite }, { data: enCours }] = await Promise.all([
+    supabase.from("taches").select("id, titre, detail, type, lien, created_at", { count: "exact" }).eq("statut", "a_faire").order("created_at", { ascending: false }).limit(30),
     supabase.from("factures").select("montant_ttc, montant_paye, statut").in("statut", ["emise", "payee_partiel", "en_retard"]),
     supabase.from("montures").select("quantite"),
     supabase.from("emails").select("id", { count: "exact", head: true }).eq("statut", "a_traiter"),
@@ -31,7 +32,7 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
 
   const I = { size: 20, strokeWidth: 1.75, "aria-hidden": true } as const;
   return (
-    <div className="page">
+    <div className="page tableau-travail">
       <header className="page-tete">
         <div>
           <h1>Tableau de bord</h1>
@@ -51,14 +52,46 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
       ))}
 
       <section className="stats" aria-label="Chiffres du jour">
-        <Link href="/espace/tableau#a-faire" className="stat"><span className="stat-libelle"><ListTodo size={16} strokeWidth={1.75} aria-hidden />Tâches à faire</span><span className="stat-valeur">{taches?.length ?? 0}</span></Link>
+        <Link href="/espace/a-traiter" className="stat"><span className="stat-libelle"><ListTodo size={16} strokeWidth={1.75} aria-hidden />Tâches à faire</span><span className="stat-valeur">{erreurTaches ? "—" : totalTaches ?? taches?.length ?? 0}</span></Link>
         <Link href="/espace/factures" className="stat"><span className="stat-libelle"><Euro size={16} strokeWidth={1.75} aria-hidden />En attente de paiement</span><span className="stat-valeur">{euros(du)}</span></Link>
         <Link href="/espace/factures" className={`stat${retard.length ? " attention" : ""}`}><span className="stat-libelle"><AlarmClock size={16} strokeWidth={1.75} aria-hidden />Factures en retard</span><span className="stat-valeur">{retard.length}</span></Link>
         <Link href="/espace/emails" className="stat"><span className="stat-libelle"><Mail size={16} strokeWidth={1.75} aria-hidden />E-mails à traiter</span><span className="stat-valeur">{emailsATraiter ?? 0}</span></Link>
         <Link href="/espace/stock" className="stat"><span className="stat-libelle"><Glasses size={16} strokeWidth={1.75} aria-hidden />Montures en stock</span><span className="stat-valeur">{pieces}</span></Link>
       </section>
 
-      <section className="section" aria-labelledby="titre-taches-miya">
+      <div className="tableau-priorites">
+        <section className="carte tableau-demande" aria-labelledby="titre-depot">
+          <h2 id="titre-depot">Que puis-je faire pour vous ?</h2>
+          <p className="page-sous">Décrivez votre demande ou joignez un document.</p>
+          <Depot compact />
+        </section>
+
+        <section className="carte tableau-a-faire" id="a-faire" aria-labelledby="titre-a-faire">
+          <div className="section-tete">
+            <div><h2 id="titre-a-faire">À faire</h2><p className="page-sous">{erreurTaches ? "Chargement impossible" : `${totalTaches ?? taches?.length ?? 0} tâche(s) à traiter`}</p></div>
+            <span className="actions-ligne">
+              {boite && (
+                <form action={releverMaintenant}><button className="secondary petit"><RefreshCw size={16} strokeWidth={1.75} aria-hidden />Relever les emails</button></form>
+              )}
+              {!!taches?.length && (
+                <form action={supprimerDoublons}><button className="secondary petit">Supprimer les doublons</button></form>
+              )}
+            </span>
+          </div>
+          {!boite && (
+            <p className="notice"><Mail {...I} /><span className="notice-texte"><Link href="/espace/reglages">Connectez votre boîte mail</Link> pour que j&apos;en assure le suivi automatiquement.</span></p>
+          )}
+          {erreurTaches ? <p className="error" role="alert">Impossible de charger les tâches.</p> : taches?.length ? (
+            <ListePaginee taille={5} className="taches" libelle="Tâches à faire">{(taches as TacheRow[]).map((t) => <Tache key={t.id} t={t} />)}</ListePaginee>
+          ) : (
+            <p className="muted">Rien à faire pour l&apos;instant.</p>
+          )}
+          {totalTaches !== null && totalTaches > (taches?.length ?? 0) && <p className="muted">Les {taches?.length ?? 0} tâches les plus récentes sont affichées ici.</p>}
+          <Link href="/espace/a-traiter" className="btn secondaire tableau-tout">Voir l’espace À traiter <ChevronRight {...I}/></Link>
+        </section>
+      </div>
+
+      <section className="section tableau-taches-miya" aria-labelledby="titre-taches-miya">
         <div className="section-tete">
           <div>
             <h2 id="titre-taches-miya">Demander une tâche à Miya</h2>
@@ -80,35 +113,6 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
           </div>
         ) : <p className="muted">Aucune tâche disponible pour l&apos;instant. Pour un client, passez par <Link href="/espace/vente">Nouvelle vente</Link> ou sa fiche dossier.</p>}
       </section>
-
-      <div className="grille-2">
-        <section className="carte" aria-labelledby="titre-depot">
-          <h2 id="titre-depot">Que puis-je faire pour vous ?</h2>
-          <Depot />
-        </section>
-
-        <section className="carte" id="a-faire" aria-labelledby="titre-a-faire">
-          <div className="section-tete">
-            <h2 id="titre-a-faire">À faire</h2>
-            <span className="actions-ligne">
-              {boite && (
-                <form action={releverMaintenant}><button className="secondary petit"><RefreshCw size={16} strokeWidth={1.75} aria-hidden />Relever les emails</button></form>
-              )}
-              {!!taches?.length && (
-                <form action={supprimerDoublons}><button className="secondary petit">Supprimer les doublons</button></form>
-              )}
-            </span>
-          </div>
-          {!boite && (
-            <p className="notice"><Mail {...I} /><span className="notice-texte"><Link href="/espace/reglages">Connectez votre boîte mail</Link> pour que j&apos;en assure le suivi automatiquement.</span></p>
-          )}
-          {taches?.length ? (
-            <ul className="taches">{(taches as TacheRow[]).map((t) => <Tache key={t.id} t={t} />)}</ul>
-          ) : (
-            <p className="muted">Rien à faire pour l&apos;instant.</p>
-          )}
-        </section>
-      </div>
 
       <details className="depliable">
         <summary>Autres assistants : ordonnance, devis, dérogation, stock, courrier… <ChevronDown {...I} /></summary>

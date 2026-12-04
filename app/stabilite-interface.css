@@ -90,3 +90,110 @@ html, body { min-width:0; max-width:100%; overflow-x:clip; }
   .shell .assistant-espace .chat-note { margin:12px auto 0; }
 }
 @media print { .shell > .nav,.shell > .barre-haut,.shell > .raccourcis,.shell > .voile { display:none!important; } .shell { display:block; } .shell .content { padding:0; } }
+
+/* Organisation des écrans métier : priorité, largeur utile, listes courtes.
+   Les formulaires restent lisibles; les listes et tableaux utilisent toute la largeur. */
+.shell .content { width:100%; max-width:none; padding:24px 24px 48px; margin:0; container-type:inline-size; }
+.shell .content > .page { width:100%; max-width:none; }
+.shell .content > .page-formulaire { max-width:1100px; margin-inline:auto; }
+.shell .content > .accueil-opticien { max-width:1100px; margin-inline:auto; }
+.shell .page { min-width:0; gap:20px; }
+.shell .page-tete { align-items:flex-start; flex-wrap:wrap; gap:12px; }
+.shell .page-tete > div { flex:1 1 260px; min-width:0; }
+.shell .page-tete h1 { font-size:28px; }
+.shell .page-sous { font-size:14px; line-height:1.55; }
+.shell .section-tete > div { min-width:0; flex:1 1 200px; }
+.shell .section-tete .actions-ligne { flex-wrap:wrap; justify-content:flex-start; }
+.shell .section-tete h2 { overflow-wrap:anywhere; }
+.shell .grille-2,.shell .grid-2,.shell .grille-3,.shell .portail-grille { align-items:start; min-width:0; }
+.shell .grille-2 > *, .shell .grid-2 > *, .shell .grille-3 > * { min-width:0; max-width:100%; }
+.shell .grille-2,.shell .grid-2 { grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.shell .cartes-action { grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:16px; align-items:start; }
+.shell .stats { grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr)); gap:12px; }
+.shell .stats.quatre { grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); }
+.shell .stat { min-height:104px; padding:16px; justify-content:space-between; }
+.shell .stat-valeur { overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.shell .cadre-tableau,.shell .table-cadre,.shell .table-wrap { min-width:0; max-width:100%; width:100%; overflow-x:auto; }
+.shell .card table { width:100%; }
+.shell .card:has(> table) { overflow-x:auto; }
+.shell .fiche-colonnes { grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); gap:16px; }
+.shell .fiche-panneau,.shell .fiche-principale { min-width:0; }
+.shell .boite { grid-template-columns:minmax(220px,.8fr) minmax(0,1.5fr); }
+.shell .boite-liste { max-height:min(65dvh,680px); overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+.shell .boite-detail { min-width:0; }
+.shell .onglets-ancres { scroll-margin-top:64px; }
+.tableau-priorites { display:flex; flex-direction:column; gap:16px; }
+.tableau-demande,.tableau-a-faire { width:100%; }
+.tableau-demande .depot-compact { max-width:none; width:100%; }
+.tableau-demande .page-sous { margin:0; }
+.tableau-a-faire .tableau-tout { align-self:flex-end; }
+.tableau-taches-miya .cartes-action { grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); }
+.tableau-a-faire .taches { gap:0; }
+.liste-paginee { min-width:0; display:flex; flex-direction:column; gap:8px; }
+.liste-paginee-tete { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:40px; }
+.pagination-actions { display:flex; align-items:center; gap:8px; flex:none; }
+.pagination-actions .icone-btn { border:1px solid var(--border); border-radius:10px; }
+.pagination-actions .icone-btn:disabled { opacity:.45; }
+.liste-paginee-elements { list-style:none; margin:0; padding:0; }
+.liste-paginee-elements > .liste-page-element { display:block; padding:0; border:0; width:100%; }
+.liste-paginee-elements > .liste-page-element[hidden] { display:none !important; }
+.liste-page-interne { padding:0; margin:0; list-style:none; min-width:0; }
+.liste-page-interne > .tache { border-radius:0; border:0; border-bottom:1px solid var(--border); padding:8px 0; }
+.liste-page-interne > li:has(>.ligne-lien) { padding:0; border-bottom:1px solid var(--border); }
+.liste-page-interne .ligne-lien { padding:12px 4px; }
+.liste-paginee .tache-head { align-items:center; }
+.liste-paginee .tache-ouvrir { text-decoration:none; font-size:15px; font-weight:500; cursor:pointer; }
+.liste-paginee .tache-ouvrir:hover { background:var(--hover); }
+.liste-paginee .tache-ouvrir svg { flex:none; }
+.liste-paginee .tache-head > .row { flex:0 0 auto; gap:4px; }
+.liste-paginee .tache > .stack { padding:12px; background:var(--bg); border-radius:12px; margin:4px 0 8px; min-width:0; overflow-wrap:anywhere; }
+.a-traiter-sections { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; align-items:start; }
+.a-traiter-sections > .carte:last-child { grid-column:1/-1; }
+.acces-sections { display:flex; flex-wrap:wrap; align-self:stretch; gap:4px; width:100%; }
+.acces-sections a { flex:1 1 180px; min-height:44px; display:flex; justify-content:center; align-items:center; white-space:normal; text-align:center; }
+.acces-filtres { border:1px solid var(--border); border-radius:16px; background:var(--card); padding:16px; gap:12px; }
+.acces-filtres .recherche-ligne { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.acces-filtres .champ-recherche { flex:2 1 240px; min-width:0; }
+.acces-filtres select { flex:1 1 180px; min-width:0; }
+.acces-categories { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr)); gap:16px; align-items:start; }
+.acces-categories .carte-site { padding:20px; gap:12px; }
+.acces-categories .carte-site .section-tete { flex-wrap:nowrap; align-items:flex-start; }
+.acces-categories .titre-carte { min-width:0; font-size:16px; gap:8px; }
+.acces-site-identite { display:flex; flex:1; min-width:0; flex-direction:column; gap:6px; overflow-wrap:anywhere; }
+.acces-site-badges { display:flex; flex-wrap:wrap; gap:4px; }
+.acces-site-badges .chip { font-size:11px; white-space:normal; }
+.acces-modifier { display:grid; place-items:center; flex:none; }
+.acces-categories-vides .acces-categories-liens { display:flex; flex-wrap:wrap; gap:8px; }
+.acces-categories-liens .btn { flex:1 1 220px; justify-content:space-between; text-align:left; }
+.acces-formulaire,.acces-import,.acces-robot { width:100%; max-width:960px; align-self:flex-start; }
+.acces-formulaire .stack { gap:16px; }
+.acces-liste .ligne-site > .row { align-items:flex-start; flex-wrap:wrap; }
+.acces-liste .ligne-site > .row > label { flex:1 1 360px; min-width:0; overflow-wrap:anywhere; }
+.acces-liste .ligne-site .choix > span { min-width:0; }
+.acces-liste .ligne-site details > form { padding:16px; background:var(--bg); border-radius:12px; }
+.acces-liste .ligne-site details .row { flex-wrap:wrap; }
+.acces-liste .ligne-site details label { flex:1 1 200px; min-width:0; }
+@container (max-width:880px){
+ .shell .grille-2,.shell .grid-2,.shell .grille-3,.shell .fiche-colonnes,.shell .grille-editeur { grid-template-columns:minmax(0,1fr); }
+ .shell .grille-editeur .apercu-robot { position:static; max-height:none; }
+ .a-traiter-sections { grid-template-columns:minmax(0,1fr); }
+}
+@container (max-width:560px){
+ .shell .stats,.shell .stats.quatre { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .shell .stat { padding:12px; }
+ .shell .stat-valeur { font-size:22px; }
+ .acces-filtres { padding:12px; }
+ .acces-sections a { flex-basis:calc(50% - 8px); font-size:13px; }
+ .acces-filtres .recherche-ligne > * { flex-basis:100%; }
+ .liste-paginee .tache-head { flex-wrap:nowrap; }
+ .liste-paginee .tache-head > .row > .muted { display:none; }
+ .tableau-a-faire .tableau-tout { align-self:stretch; }
+}
+@media(max-width:900px){
+ .shell .content { padding:16px 16px calc(88px + env(safe-area-inset-bottom)); }
+ .shell .page-tete h1 { font-size:24px; }
+ .shell .boite { grid-template-columns:minmax(0,1fr); }
+ .shell .boite-liste { max-height:none; overflow:visible; }
+ .shell .content:has(.assistant-espace) { padding:12px 16px calc(88px + env(safe-area-inset-bottom)); }
+}
+@media print { .shell .content { padding:0; max-width:none; container-type:normal; } }
