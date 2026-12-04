@@ -1,0 +1,37 @@
+/* Site public : même design system, sans dégradés. */
+.site .site-entete { min-height:64px; padding:8px 32px; background:var(--bg); }
+.site-wordmark { font-family:var(--sans); font-size:29px; font-weight:700; color:var(--text); letter-spacing:-.05em; line-height:1.15; opacity:1; }
+.site .site-hero { padding:72px 32px; gap:48px; }
+.site .site-hero h1 { font-size:56px; line-height:1.12; font-weight:650; letter-spacing:-.035em; color:var(--text); }
+.site-hero-seconde { display:block; color:var(--text); }
+.site .site-intro { line-height:1.65; }
+.site .site-fenetre { border:1px solid var(--border); border-radius:20px; box-shadow:var(--shadow); background:var(--card); }
+.site-exemple { margin:0 0 12px; font-size:12px; color:var(--muted); }
+.site .site-section { padding-top:56px; padding-bottom:56px; scroll-margin-top:64px; }
+.site .site-carte { box-shadow:none; border-radius:16px; }
+.site .site-icone { background:var(--sidebar); color:var(--text); }
+.site .site-offres { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; align-items:stretch; }
+.site .site-prix { max-width:none; padding:24px; border-radius:16px; box-shadow:none; }
+.site .site-prix h3 { margin:0; font-size:20px; color:var(--text); }
+.site .site-prix-montant { flex-wrap:wrap; }
+.site .site-prix-montant strong { font-size:36px; font-weight:650; color:var(--text); }
+.site .site-prix-montant .site-prix-indisponible { font-size:22px; }
+.site .site-prix .btn { margin-top:auto; }
+.site .site-prix-a-venir > .chip { align-self:flex-start; }
+.site-menu-mobile { display:none; }
+.site .site-formulaire :is(input:not([type=checkbox]),textarea) { min-width:0; min-height:44px; border-radius:12px; font-size:15px; }
+@media(max-width:900px){
+  .site .site-entete { min-height:56px; padding:4px 16px; }
+  .site .site-nav,.site .site-entete-actions { display:none; }
+  .site-menu-mobile { display:block; }
+  .site-menu-mobile > button { width:48px; height:48px; }
+  .site-menu-panneau { position:absolute; top:100%; left:0; right:0; display:flex; flex-direction:column; padding:12px 16px; background:var(--card); border-bottom:1px solid var(--border); box-shadow:var(--shadow-lg); animation:apparait var(--duree) var(--ease); }
+  .site-menu-panneau a { display:flex; align-items:center; min-height:48px; padding:8px 12px; color:var(--text); border-radius:12px; }
+  .site-menu-panneau a:hover { background:var(--hover); }
+  .site .site-hero { grid-template-columns:minmax(0,1fr); padding:40px 16px; gap:24px; }
+  .site .site-hero h1 { font-size:36px; }
+  .site .site-section { padding:40px 16px; scroll-margin-top:56px; }
+  .site .site-offres { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .site .site-prix { padding:16px; }
+  .site .site-formulaire :is(input:not([type=checkbox]),textarea) { min-height:48px; font-size:16px; }
+}

@@ -1,11 +1,12 @@
 import Link from "next/link";
+import { MenuSite } from "./MenuSite";
 
 /** En-tête du site public. */
 export function EnTeteSite() {
   return (
     <header className="site-entete">
       <Link href="/" className="site-marque">
-        <span className="logo" aria-hidden>M</span><strong>Miya</strong>
+        <strong className="site-wordmark">miya</strong>
       </Link>
       <nav className="site-nav" aria-label="Site">
         <Link href="/#fonctions">Fonctionnalités</Link>
@@ -13,10 +14,11 @@ export function EnTeteSite() {
         <Link href="/#tarif">Tarif</Link>
         <Link href="/#faq">FAQ</Link>
       </nav>
-      <div className="row">
+      <div className="row site-entete-actions">
         <Link href="/login" className="site-connexion">Se connecter</Link>
         <Link href="/inscription" className="btn petit">Essai gratuit</Link>
       </div>
+      <MenuSite />
     </header>
   );
 }
@@ -25,7 +27,7 @@ export function EnTeteSite() {
 export function PiedSite() {
   return (
     <footer className="site-pied">
-      <div className="site-marque"><span className="logo" aria-hidden>M</span><strong>Miya</strong><span className="muted">par Sola Santé</span></div>
+      <div className="site-marque"><strong className="site-wordmark">miya</strong><span className="muted">par Sola Santé</span></div>
       <nav className="row">
         <Link href="/#rappel">Contact</Link>
         <Link href="/mentions-legales">Mentions légales</Link>

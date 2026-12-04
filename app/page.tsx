@@ -1,4 +1,5 @@
 import { IconeMetier } from "@/components/IconeMetier";
+import { createAdminClient } from "@/lib/supabase/admin";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { EnTeteSite, PiedSite } from "@/components/site/Cadre";
@@ -25,20 +26,28 @@ const FONCTIONS = [
 
 const ETAPES = [
   { n: "1", titre: "Vous vous inscrivez en ligne", texte: "Un questionnaire d'une dizaine de minutes : votre logiciel, vos plateformes, vos habitudes. Aucun rendez-vous nécessaire." },
-  { n: "2", titre: "Vous montrez, Miya apprend", texte: "Pendant 14 jours d'essai en mode démo, vous faites vos tâches habituelles et Miya les observe dans votre navigateur." },
+  { n: "2", titre: "Vous montrez, Miya apprend", texte: "Pendant l'essai en mode démo, vous faites vos tâches habituelles et Miya les observe dans votre navigateur." },
   { n: "3", titre: "Miya fait le travail", texte: "Une fois abonné, Miya fait ces tâches seule. Vous voyez tout, et vous validez quand vous le souhaitez." },
 ];
 
 const FAQ = [
   { q: "Avec quel logiciel Miya fonctionne-t-elle ?", r: "Avec les logiciels de gestion qui s'ouvrent dans un navigateur web, comme My Easy ou Optimum. Un logiciel installé uniquement sur l'ordinateur n'est pas pris en charge. Le questionnaire d'inscription vous le dit tout de suite." },
-  { q: "Comment Miya accède-t-elle à mon logiciel et aux plateformes ?", r: "Avec vos propres accès, dans votre navigateur Chrome. Vos mots de passe restent enregistrés dans Chrome : vous ne les donnez jamais à Miya." },
+  { q: "Comment Miya accède-t-elle à mon logiciel et aux plateformes ?", r: "Avec vos propres accès, dans votre navigateur Chrome. Selon la configuration, les accès restent dans Chrome ou sont enregistrés sous forme chiffrée. Les mots de passe ne sont pas transmis au modèle d’intelligence artificielle." },
   { q: "Est-ce que je garde le contrôle ?", r: "Oui. Vous voyez Miya travailler en direct, vous pouvez reprendre la main à tout moment, et chaque action est notée dans le dossier du client. Vous pouvez aussi choisir de valider chaque tâche avant qu'elle soit lancée." },
-  { q: "Que deviennent les ordonnances et les données de mes clients ?", r: "Miya travaille dans votre logiciel : l'ordonnance reste dans la fiche du client chez vous. Miya garde seulement ce qui est utile au suivi du dossier (étape, montants, accord de prise en charge, facture)." },
+  { q: "Que deviennent les ordonnances et les données de mes clients ?", r: "L’ordonnance peut être conservée temporairement le temps d’être classée dans votre logiciel. Consultez la politique de confidentialité pour les modalités de traitement des documents." },
   { q: "Que se passe-t-il après les 14 jours d'essai ?", r: "Rien n'est prélevé automatiquement. Si Miya vous convient, vous passez à l'abonnement et elle commence à travailler seule. Sinon, vous arrêtez simplement." },
   { q: "Y a-t-il un engagement ?", r: "Non. L'abonnement est mensuel et sans engagement." },
 ];
 
-export default function Accueil() {
+export const revalidate = 300;
+export default async function Accueil() {
+  const { data: offre } = process.env.SUPABASE_SECRET_KEY && process.env.NEXT_PUBLIC_SUPABASE_URL
+    ? await createAdminClient().from("plateforme_parametres").select("prix_mensuel_ht,duree_essai_jours").eq("id",1).maybeSingle()
+    : { data: null };
+  const tarif = offre?.prix_mensuel_ht == null ? null : Number(offre.prix_mensuel_ht);
+  const prix = tarif !== null && Number.isFinite(tarif) ? tarif.toLocaleString("fr-FR", { style:"currency",currency:"EUR",maximumFractionDigits:2 }) : null;
+  const jours = offre?.duree_essai_jours ?? null;
+  const essai = jours !== null && Number(jours)>0 ? `Essayer gratuitement ${jours} jours` : "Créer un compte";
   return (
     <div className="site">
       <EnTeteSite />
@@ -47,21 +56,21 @@ export default function Accueil() {
         <section className="site-hero">
           <div className="site-hero-texte">
             <p className="site-sur-titre">Pour les opticiens</p>
-            <h1>L'administratif de votre magasin, <span className="site-degrade">fait par Miya.</span></h1>
+            <h1>Retrouvez votre métier.<span className="site-hero-seconde">Miya s’occupe du reste.</span></h1>
             <p className="site-intro">
-              Prises en charge mutuelles, devis, facturation tiers payant, relances : Miya les fait directement dans votre
-              logiciel et sur les plateformes, pendant que vous vous occupez de vos clients.
+              Miya vous aide à préparer et suivre vos prises en charge, devis, factures et règlements, pour vous consacrer à vos clients. Les opérations dans le navigateur dépendent des accès et des procédures disponibles.
             </p>
             <div className="row site-cta">
-              <Link href="/inscription" className="btn site-btn-principal">Essayer 14 jours gratuitement</Link>
+              <Link href="/inscription" className="btn site-btn-principal">{essai}</Link>
               <a href="#rappel" className="btn secondary">Être rappelé</a>
             </div>
-            <p className="muted">Sans engagement · sans carte bancaire · installation en ligne</p>
+            <p className="muted">Sans carte bancaire à l’inscription · robot compatible Windows</p>
           </div>
 
-          <div className="site-fenetre" aria-hidden>
-            <div className="site-fenetre-barre"><span /><span /><span /><em>Miya — Dossiers clients</em></div>
+          <div className="site-fenetre" aria-label="Illustration fictive de l’interface Miya">
+            <div className="site-fenetre-barre"><span /><span /><span /><em>miya · Dossiers clients</em></div>
             <div className="site-fenetre-corps">
+              <p className="site-exemple">Aperçu de démonstration · données fictives</p>
               {[
                 ["DUPONT M.", "PEC à faire", "etape-pec_a_faire", "Demande envoyée sur Almerys"],
                 ["MARTIN C.", "Devis", "etape-devis", "Devis prêt à signer"],
@@ -74,7 +83,7 @@ export default function Accueil() {
                 </div>
               ))}
               <div className="site-direct">
-                <span className="point-direct" /> <strong>En direct</strong>
+                <span className="point-direct" /> <strong>Exemple de mission</strong>
                 <span className="muted">Miya remplit la demande de prise en charge…</span>
               </div>
             </div>
@@ -128,16 +137,27 @@ export default function Accueil() {
 
         <section id="tarif" className="site-section site-fond">
           <p className="site-sur-titre">Tarif</p>
-          <h2>Un seul prix, tout compris</h2>
-          <div className="site-prix">
-            <div className="site-prix-montant"><strong>990 €</strong><span>HT / mois</span></div>
-            <ul className="site-liste">
-              <li>Toutes les tâches de Miya, sans limite de logiciel ni de plateforme</li>
-              <li>Pour le titulaire et ses employés</li>
-              <li>14 jours d'essai gratuit en mode démo</li>
-              <li>Sans engagement, résiliable chaque mois</li>
-            </ul>
-            <Link href="/inscription" className="btn site-btn-principal">Commencer l'essai gratuit</Link>
+          <h2>Une assistante pour votre magasin</h2>
+          <div className="site-offres">
+            <article className="site-prix">
+              <h3>Miya Intégrale</h3>
+              <p className="muted">L’offre magasin actuelle.</p>
+              <div className="site-prix-montant">{prix ? <><strong>{prix}</strong><span>HT / mois</span></> : <strong className="site-prix-indisponible">Tarif sur demande</strong>}</div>
+              <ul className="site-liste">
+                <li>Les assistants et procédures disponibles pour votre magasin</li>
+                <li>Suivi des dossiers, factures et règlements</li>
+                <li>{jours !== null && Number(jours)>0 ? `${jours} jours d’essai gratuit en mode démo` : "Conditions d’essai à confirmer"}</li>
+                <li>Sans carte bancaire à l’inscription</li>
+              </ul>
+              <Link href="/inscription" className="btn site-btn-principal">{essai}</Link>
+            </article>
+            <article className="site-prix site-prix-a-venir">
+              <span className="chip">Offre à venir</span>
+              <h3>Miya Finance</h3>
+              <p>Un espace dédié à la gestion financière, aux rapprochements et au suivi des impayés.</p>
+              <p className="muted">L’offre Finance seule n’est pas encore ouverte à la souscription.</p>
+              <a href="#rappel" className="btn secondary">En savoir plus</a>
+            </article>
           </div>
         </section>
 
