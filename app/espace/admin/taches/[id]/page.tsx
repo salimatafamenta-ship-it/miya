@@ -8,7 +8,8 @@ import { briquesDe, parentsDe } from "@/lib/taches-graphe";
 import { montrerTacheMiya, publierTacheMiya, restaurerVersionTache, supprimerTacheMiya, testerTacheMiya } from "../../../actions";
 import { EditeurTache } from "./EditeurTache";
 import { OngletsTache } from "./OngletsTache";
-import { Planification, type Plan } from "./Planification";
+import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
+import { mettreAuPropre, lancerSavoirFaire } from "../../../actions";
 
 const ERREURS: Record<string, string> = {
   site: "Choisissez d'abord le site de la tâche (et enregistrez).",
@@ -53,8 +54,8 @@ export default async function TacheMiya({ params, searchParams }: {
           </p>
         </div>
         <div className="actions-ligne actions-editeur">
-          <form action={testerTacheMiya.bind(null, t.id)}><button className="btn primaire"><Play size={20} strokeWidth={1.75} aria-hidden />Tester dans le navigateur</button></form>
-          <form action={montrerTacheMiya.bind(null, t.id)}><button className="btn secondaire"><MonitorPlay size={20} strokeWidth={1.75} aria-hidden />Je lui montre</button></form>
+          <FormulaireActionProtegee action={testerTacheMiya.bind(null,t.id)} libelle="Tester dans le navigateur" attente="Création de l’essai…" icone={<Play size={18} aria-hidden/>}/>
+          <FormulaireActionProtegee action={montrerTacheMiya.bind(null,t.id)} libelle="Je lui montre" attente="Création de la démonstration…" bouton="btn secondaire" icone={<MonitorPlay size={18} aria-hidden/>}/>
           {!t.publie && (
             <BoutonConfirmer action={publierTacheMiya.bind(null, t.id, true)} className="btn secondaire" message="Publier cette tâche pour les opticiens autorisés ? Vérifiez que vous avez enregistré et testé la procédure.">Publier pour les opticiens</BoutonConfirmer>
           )}
@@ -108,7 +109,14 @@ export default async function TacheMiya({ params, searchParams }: {
         }}
       />
 
-      {t.declencheur !== "etape" && <div data-section-tache="general"><Planification tacheId={t.id} plans={(plans ?? []) as Plan[]} /></div>}
+      <section className="carte" data-section-tache="general">
+        <h2>Exécution</h2><p className="muted">Les déclenchements sont définis dans les informations générales. Les horaires sont gérés dans Automatiser Miya.</p>
+        <Link href="/espace/admin/automatisations" className="btn secondaire">Consulter les automatisations{plans?.length ? " ("+plans.length+")" : ""}</Link>
+        {!t.declencheur || t.declencheur === "manuel" ? <details className="depliable"><summary>Actions sur la procédure enregistrée</summary><div className="depliable-corps stack">
+          <FormulaireActionProtegee action={lancerSavoirFaire.bind(null,t.id)} libelle="Lancer maintenant" attente="Création de la mission…" bouton="btn secondaire"/>
+          {!Array.isArray(t.etapes)||!t.etapes.length ? <FormulaireActionProtegee action={mettreAuPropre.bind(null,t.id)} libelle="Mettre au propre avec Miya" attente="Reformulation…" bouton="btn secondaire"/> : <p className="muted">La reformulation automatique du texte est réservée aux anciennes procédures non structurées, afin de préserver les mini-tâches.</p>}
+        </div></details>:null}
+      </section>
 
       <section className="carte" id="essais" data-section-tache="essais">
           <h2>Derniers essais</h2>

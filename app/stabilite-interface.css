@@ -276,3 +276,12 @@ html:has(dialog[open]) { overflow:hidden; }
 .action-protegee-info { margin:0; font-size:13px; color:var(--muted); line-height:1.5; }
 .actions-ligne > .action-protegee { min-width:0; flex:1 1 190px; }
 .actions-ligne > .action-protegee .btn { width:100%; white-space:normal; }
+
+.bibliotheque-taches .entete-actions { align-items:center; }
+.bibliotheque-taches .portail-filtres { align-items:center; }
+.bibliotheque-taches .recherche-ligne .champ-recherche { flex:2 1 240px; min-width:0; }
+.automatisation-ligne { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:16px 0; border-bottom:1px solid var(--border); }
+.automatisation-ligne .ligne-texte { flex:1 1 200px; min-width:0; }
+.automatisation-ligne .ligne-texte small { display:block; }
+.automatisation-ligne .actions-ligne { flex-wrap:wrap; }
+@media(max-width:900px){.automatisation-ligne .actions-ligne{width:100%;}.bibliotheque-taches .entete-actions>.btn{flex:1 1 140px;}}

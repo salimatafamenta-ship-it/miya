@@ -2,6 +2,7 @@
 import { useRef, useState, useTransition, type FormEvent, type ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
 import { unstable_rethrow } from "next/navigation";
+import { useOccupationFenetre } from "./FenetreAction";
 
 export type RetourActionProtegee = { ok: boolean; message: string };
 /** Verrou immédiat avant tout appel serveur. Garde les champs en cas d'erreur. */
@@ -11,6 +12,7 @@ export function FormulaireActionProtegee({ action, children, libelle, attente, i
 }){
  const verrou=useRef(false);
  const [pending,start]=useTransition();
+ useOccupationFenetre(pending);
  const [retour,setRetour]=useState<RetourActionProtegee|null>(null);
  function soumettre(e:FormEvent<HTMLFormElement>){
   e.preventDefault();

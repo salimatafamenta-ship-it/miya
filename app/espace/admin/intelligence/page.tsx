@@ -14,8 +14,8 @@ const cartes: Record<string, Carte[]> = {
   former: [
     { titre: "Tâches principales", description: "Créer, modifier, assembler et publier des procédures complètes.", href: "/espace/admin/taches?type=principales", icone: ListChecks },
     { titre: "Mini-tâches", description: "Organiser les étapes réutilisables et consulter leurs dépendances.", href: "/espace/admin/taches?type=mini", icone: ListTree },
-    { titre: "Apprentissage par démonstration", description: "Montrer directement les gestes à effectuer sur un site.", href: "/espace/apprendre#demonstration", icone: MonitorPlay },
-    { titre: "Savoir-faire du robot", description: "Consulter, écrire et enrichir les procédures existantes.", href: "/espace/apprendre#savoir-faire", icone: BookOpen },
+    { titre: "Apprentissage par démonstration", description: "Montrer directement les gestes à effectuer sur un site.", href: "/espace/admin/taches?action=montrer", icone: MonitorPlay },
+    { titre: "Bibliothèque des tâches", description: "Toutes les procédures écrites ou montrées, dans un seul catalogue.", href: "/espace/admin/taches", icone: BookOpen },
     { titre: "Règles de base Miya", description: "Transmettre les connaissances métier communes à tous les magasins.", icone: Brain },
   ],
   tester: [
@@ -24,14 +24,14 @@ const cartes: Record<string, Carte[]> = {
     { titre: "Historique et rapports", description: "Retrouver les missions et ouvrir leurs rapports, captures et journaux.", href: "/espace/missions", icone: History },
   ],
   ameliorer: [
-    { titre: "Leçons de Miya", description: "Examiner, valider ou rejeter les leçons proposées.", href: "/espace/admin#lecons", icone: BookOpen },
-    { titre: "Propositions des opticiens", description: "Vérifier les savoir-faire proposés avant leur diffusion.", href: "/espace/admin#propositions", icone: ClipboardList },
-    { titre: "Règles actives", description: "Consulter et gérer les règles appliquées.", href: "/espace/admin#regles", icone: ShieldCheck },
-    { titre: "Historique des corrections", description: "Retrouver les corrections des opticiens.", href: "/espace/admin#corrections", icone: History },
+    { titre: "Leçons de Miya", description: "Examiner, valider ou rejeter les leçons proposées.", href: "/espace/admin?vue=lecons", icone: BookOpen },
+    { titre: "Propositions des opticiens", description: "Vérifier les savoir-faire proposés avant leur diffusion.", href: "/espace/admin?vue=propositions", icone: ClipboardList },
+    { titre: "Règles actives", description: "Consulter et gérer les règles appliquées.", href: "/espace/admin?vue=regles", icone: ShieldCheck },
+    { titre: "Historique des corrections", description: "Retrouver les corrections des opticiens.", href: "/espace/admin?vue=corrections", icone: History },
   ],
   automatiser: [
-    { titre: "Planifier une tâche", description: "Ouvrir une tâche et configurer son exécution récurrente.", href: "/espace/admin/taches?type=principales", icone: CalendarDays },
-    { titre: "Mes automatisations", description: "Consulter les planifications existantes dans les savoir-faire et les gérer.", href: "/espace/apprendre#savoir-faire", icone: Settings2 },
+    { titre: "Planifier une tâche", description: "Ouvrir une tâche et configurer son exécution récurrente.", href: "/espace/admin/automatisations?vue=planifier", icone: CalendarDays },
+    { titre: "Mes automatisations", description: "Consulter les planifications existantes dans les savoir-faire et les gérer.", href: "/espace/admin/automatisations", icone: Settings2 },
   ],
 };
 

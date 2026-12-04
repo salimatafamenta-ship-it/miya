@@ -46,8 +46,8 @@ export default async function EspaceLayout({ children }: { children: React.React
       { href: "/espace/admin/marketing", label: "Marketing", icone: "marketing" },
     ] },
     { titre: "Intelligence Miya", href: "/espace/admin/intelligence", liens: [
-      { href: "/espace/admin/taches", label: "Tâches de Miya", icone: "taches" },
-      { href: "/espace/apprendre", label: "Savoir-faire du robot", icone: "savoir" },
+      { href: "/espace/admin/taches", label: "Bibliothèque des tâches", icone: "taches" },
+      { href: "/espace/admin/automatisations", label: "Automatisations", icone: "missions" },
       { href: "/espace/admin", label: "Leçons et propositions", icone: "lecons", exact: true },
       { href: "/espace/missions", label: "Essais du robot", icone: "essais" },
       { href: "/espace/acces", label: "Sites et accès", icone: "acces" },

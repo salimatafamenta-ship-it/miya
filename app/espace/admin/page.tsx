@@ -1,11 +1,14 @@
 import { redirect } from "next/navigation";
+import Link from "next/link";
+import { FenetreAction } from "@/components/FenetreAction";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { AGENTS } from "@/lib/agents/definitions";
 import { ajouterLeconAdmin, statuerLecon, statuerSavoirFaire } from "../actions";
 
 /** Réservé à l'équipe de la plateforme (app_metadata.role = 'admin'). */
-export default async function AdminPage() {
+export default async function AdminPage({searchParams}:{searchParams:Promise<{vue?:string;action?:string}>}) {
+  const sp=await searchParams;const vue=["lecons","propositions","regles","corrections"].includes(sp.vue??"")?sp.vue:"lecons";
   const { user } = await requireUser();
   if (user.app_metadata?.role !== "admin") redirect("/espace");
   const admin = createAdminClient();
@@ -27,15 +30,12 @@ export default async function AdminPage() {
         </div>
       </header>
 
-      <nav className="onglets-ancres" aria-label="Sections">
-        <a href="#lecons">Leçons · {proposees?.length ?? 0}</a>
-        <a href="#propositions">Propositions · {savoirsProposes?.length ?? 0}</a>
-        <a href="#regles">Règles actives · {validees?.length ?? 0}</a>
-        <a href="#corrections">Corrections</a>
-        <a href="#ajouter-regle">Ajouter une règle</a>
+      <nav className="portail-filtres" aria-label="Sections">
+        {[["lecons","Leçons · "+(proposees?.length??0)],["propositions","Propositions · "+(savoirsProposes?.length??0)],["regles","Règles actives · "+(validees?.length??0)],["corrections","Corrections"]].map(([id,label])=><Link key={id} href={`/espace/admin?vue=${id}`} className={"btn "+(vue===id?"primaire":"secondaire")} aria-current={vue===id?"page":undefined}>{label}</Link>)}
       </nav>
 
-      <section className="card" id="lecons">
+
+      {vue==="lecons"&&<section className="card" id="lecons">
         <h2>Leçons proposées par Miya · {proposees?.length ?? 0}</h2>
         {!proposees?.length && <p className="muted">Aucune leçon en attente.</p>}
         {(proposees ?? []).map((l) => (
@@ -47,18 +47,13 @@ export default async function AdminPage() {
             </span>
           </div>
         ))}
-      </section>
+      </section>}
 
-      <section className="card" id="ajouter-regle">
-        <h2>Ajouter une règle (appliquée immédiatement partout)</h2>
-        <form action={ajouterLeconAdmin} className="stack">
-          <select name="agent_id">{AGENTS.map((a) => <option key={a.id} value={a.id}>{a.titre}</option>)}</select>
-          <textarea name="texte" rows={3} required placeholder="ex. Pour les demandes de prise en charge Viamedis, toujours indiquer le n° de dossier et le code LPP de chaque verre." />
-          <button className="btn primaire">Ajouter la règle</button>
-        </form>
-      </section>
+      {vue==="regles"&&<Link href="/espace/admin?vue=regles&action=ajouter" className="btn primaire" scroll={false} aria-haspopup="dialog">Ajouter une règle</Link>}
+      {sp.action==="ajouter"&&<FenetreAction titre="Ajouter une règle" retour="/espace/admin?vue=regles" action={ajouterLeconAdmin} bouton="Ajouter la règle"><p className="muted">La règle sera appliquée immédiatement à l’assistant sélectionné.</p><label>Assistant<select name="agent_id">{AGENTS.map(a=><option key={a.id} value={a.id}>{a.titre}</option>)}</select></label><label>Règle<textarea name="texte" rows={4} required/></label></FenetreAction>}
 
-      <section className="card" id="propositions">
+
+      {vue==="propositions"&&<section className="card" id="propositions">
         <h2>Savoir-faire proposés par les opticiens · {savoirsProposes?.length ?? 0}</h2>
         <p className="muted">Gestes faits par un opticien en mode démo. Validé, le savoir-faire sert à tous les magasins qui ont ce site.</p>
         {(savoirsProposes ?? []).map((s) => (
@@ -71,9 +66,9 @@ export default async function AdminPage() {
             </span>
           </details>
         ))}
-      </section>
+      </section>}
 
-      <section className="card" id="regles">
+      {vue==="regles"&&<section className="card" id="regles">
         <h2>Règles actives · {validees?.length ?? 0}</h2>
         {(validees ?? []).map((l) => (
           <div key={l.id} className="row between lecon">
@@ -81,14 +76,14 @@ export default async function AdminPage() {
             <form action={statuerLecon.bind(null, l.id, "rejetee")}><button className="btn fantome petit">Retirer</button></form>
           </div>
         ))}
-      </section>
+      </section>}
 
-      <section className="card" id="corrections">
+      {vue==="corrections"&&<section className="card" id="corrections">
         <h2>Dernières corrections des opticiens</h2>
         <ul>{(retours ?? []).map((r, i) => (
           <li key={i}><strong>{r.agent_id}</strong> — {r.commentaire}{r.correction && <> : <em>{r.correction}</em></>}</li>
         ))}</ul>
-      </section>
+      </section>}
     </div>
   );
 }

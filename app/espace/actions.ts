@@ -913,19 +913,19 @@ export async function planifierSavoirFaire(form: FormData) {
     jour_semaine: frequence === "hebdomadaire" ? Number(txt(form, "jour_semaine") || 1) : null,
     jour_mois: frequence === "mensuel" ? Number(txt(form, "jour_mois") || 1) : null,
   });
-  revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
+  revalidatePath("/espace/admin/automatisations"); revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
 }
 
 export async function basculerPlanification(id: string, actif: boolean) {
   const { supabase } = await requireCreateur();
   await supabase.from("planifications").update({ actif }).eq("id", id);
-  revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
+  revalidatePath("/espace/admin/automatisations"); revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
 }
 
 export async function supprimerPlanification(id: string) {
   const { supabase } = await requireCreateur();
   await supabase.from("planifications").delete().eq("id", id);
-  revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
+  revalidatePath("/espace/admin/automatisations"); revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
 }
 
 // ---------------------------------------------------------------- Historique
