@@ -81,5 +81,6 @@ jobs:
             faux-build.log
             next-build.log
             rapport-interactions.json
+            captures-stabilite/
           if-no-files-found: warn
           retention-days: 7

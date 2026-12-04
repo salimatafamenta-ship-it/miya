@@ -1,6 +1,7 @@
 // Test de navigation sur le faux Supabase local. Aucune action métier n'est déclenchée.
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+mkdirSync("captures-stabilite",{recursive:true});
 import { chromium } from "playwright";
 import { UTILISATEURS } from "./donnees.mjs";
 const BASE = "http://localhost:3100";
@@ -82,6 +83,60 @@ try {
     await d.waitFor();
     await d.getByRole("button",{name:"Annuler",exact:true}).click();
     await d.waitFor({state:"hidden"});
+  });
+  await scenario("Assistant créateur : géométrie, clics et historique unique","admin",1734,async p=>{
+    await ouvrir(p,"/espace/admin/assistant");
+    await p.getByRole("radio",{name:"Sombre",exact:true}).click();
+    const nav=p.locator("#menu-principal"),chat=p.locator(".assistant-espace .chat");
+    assert.equal(await p.locator(".assistant-liste").count(),0);
+    const n=await nav.boundingBox(),c=await chat.boundingBox();
+    assert.ok(n && c && Math.abs(n.x)<1 && Math.abs(n.width-260)<2 && c.x>=n.width-1);
+    assert.equal(await p.locator(".nav-defile").evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
+    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    const choix=p.getByRole("button",{name:"Essais cette semaine",exact:true});
+    await choix.click();
+    assert.equal(await p.getByRole("textbox",{name:"Message",exact:true}).inputValue(),"Où en sont les essais cette semaine ?");
+    await p.getByRole("textbox",{name:"Message",exact:true}).fill("");
+    await p.screenshot({path:"captures-stabilite/assistant-createur-sombre.png"});
+    await p.getByRole("radio",{name:"Clair",exact:true}).click();
+    await p.screenshot({path:"captures-stabilite/assistant-createur-clair.png"});
+    await nav.getByRole("link",{name:"Intelligence Miya",exact:true}).click();
+    await p.waitForURL("**/espace/admin/intelligence");
+    assert.equal(await p.getByRole("heading",{name:"Intelligence Miya",exact:true}).isVisible(),true);
+    await nav.getByRole("link",{name:"Assistant",exact:true}).click();
+    await p.waitForURL("**/espace/admin/assistant");
+    const suppression=nav.getByRole("button",{name:/Supprimer «/}).first();
+    await suppression.click();
+    const d=p.locator("dialog.miya-confirmation[open]");
+    await d.waitFor();
+    await d.getByRole("button",{name:"Annuler",exact:true}).click();
+    await d.waitFor({state:"hidden"});
+  });
+  await scenario("Formulaire stable pendant un clic réel","opticien",1440,async p=>{
+    await ouvrir(p,"/espace/vente");
+    const champ=p.locator('input[name="titre"]');
+    const carte=champ.locator("xpath=ancestor::fieldset[1]");
+    await champ.scrollIntoViewIfNeeded();
+    const a=await carte.boundingBox(), b=await champ.boundingBox();
+    assert.ok(a&&b);
+    await p.mouse.move(b.x+b.width/2,b.y+b.height/2);
+    await p.mouse.down();
+    await p.waitForTimeout(300);
+    const c=await carte.boundingBox();
+    assert.ok(c&&Math.abs(c.x-a.x)<1&&Math.abs(c.y-a.y)<1&&Math.abs(c.width-a.width)<1);
+    assert.equal(await carte.evaluate(e=>getComputedStyle(e).transform),"none");
+    await p.mouse.up();
+    assert.equal(await champ.evaluate(e=>document.activeElement===e),true);
+    await champ.fill("Exemple fictif");
+    assert.equal(await champ.inputValue(),"Exemple fictif");
+  });
+  await scenario("Assistant mobile : boutons réellement accessibles","admin",390,async p=>{
+    await ouvrir(p,"/espace/admin/assistant");
+    assert.equal(await p.locator(".assistant-liste").count(),0);
+    await p.getByRole("button",{name:"Essais cette semaine",exact:true}).click();
+    assert.equal(await p.getByRole("textbox",{name:"Message",exact:true}).inputValue(),"Où en sont les essais cette semaine ?");
+    await p.getByRole("textbox",{name:"Message",exact:true}).fill("");
+    await p.screenshot({path:"captures-stabilite/assistant-createur-mobile.png"});
   });
   await scenario("Connexion : mot de passe affichable",null,390,async p=>{
     await ouvrir(p,"/login");

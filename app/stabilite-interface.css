@@ -80,8 +80,8 @@ html, body { min-width:0; max-width:100%; overflow-x:clip; }
   .shell .nav .seulement-pc { display:none!important; }
   .shell .nav .nav-lien,.shell .nav .nav-bouton { min-height:48px; font-size:16px; }
   .shell .nav .nav-defile { scrollbar-gutter:auto; }
-  .shell .assistant-espace > .chat { min-height:calc(100dvh - 152px); height:auto; }
-  .shell .assistant-espace .chat-fil { flex:1 1 auto; padding:16px 0; overflow:visible; }
+  .shell .assistant-espace > .chat { flex:0 0 auto; height:calc(100dvh - 152px); min-height:360px; }
+  .shell .assistant-espace .chat-fil { flex:1 1 0; padding:16px 0; overflow-y:auto; overflow-x:hidden; }
   .shell .assistant-espace .chat-accueil { padding:24px 0; gap:12px; }
   .shell .assistant-espace .chat-accueil h1 { font-size:26px; }
   .shell .assistant-espace .chat-suggestions { grid-template-columns:minmax(0,1fr); gap:8px; }

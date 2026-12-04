@@ -95,6 +95,7 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
   useEffect(() => {
     if (!ouvert) return;
     const touche = (e: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]")) return; // Le dialogue natif possède son propre focus.
       if (e.key === "Escape") { fermer(); return; }
       if (e.key !== "Tab" || !tiroirRef.current) return;
       const focusables = Array.from(tiroirRef.current.querySelectorAll<HTMLElement>("a[href],button:not([disabled]),[tabindex='0']")).filter(el => el.getClientRects().length > 0);
