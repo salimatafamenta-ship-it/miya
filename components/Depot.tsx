@@ -22,7 +22,7 @@ export function Depot() {
               setNomFichier(f.length > 1 ? `${f.length} documents : ${f.map((x) => x.name).join(", ")}` : f[0]?.name ?? "");
             }}
           />
-          <span className="big">📷</span>
+          <span className="big"></span>
           <strong>{nomFichier || "Prendre en photo ou déposer un document"}</strong>
           <span className="muted">Un ou plusieurs documents d'un coup : ordonnance, carte mutuelle, devis, courrier…</span>
         </label>

@@ -1,3 +1,4 @@
+import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { FormulaireVente } from "./FormulaireVente";
@@ -10,7 +11,7 @@ export default async function NouvelleVente() {
   await requireUser();
   return (
     <div className="stack-lg vente">
-      <p><Link href="/espace/dossiers">← Dossiers</Link></p>
+      <p><Link href="/espace/dossiers" className="retour"><ArrowLeft size={18} strokeWidth={1.75} aria-hidden />Dossiers</Link></p>
       <h1>Nouvelle vente</h1>
       <FormulaireVente />
     </div>

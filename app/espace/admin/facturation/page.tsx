@@ -25,7 +25,7 @@ export default async function Facturation({ searchParams }: { searchParams: Prom
       <div className="row between">
         <header className="accueil">
           <h1>Abonnements et facturation</h1>
-          <p className="muted">Factures de l'abonnement Miya envoyées aux magasins. Le PDF s'obtient depuis chaque facture (Imprimer → PDF).</p>
+          <p className="muted">Factures de l'abonnement Miya envoyées aux magasins. Le PDF s'obtient depuis chaque facture (Imprimer, puis PDF).</p>
         </header>
         <div className="row">
           <form action={marquerRetards}><button className="secondary">Repérer les retards</button></form>
@@ -59,7 +59,7 @@ export default async function Facturation({ searchParams }: { searchParams: Prom
             <tr key={f.id}>
               <td><Link href={`/espace/admin/facturation/${f.id}`}><strong>{f.numero}</strong></Link></td>
               <td><Link href={`/espace/admin/clients/${f.owner_id}`}>{nomDe.get(f.owner_id) ?? "—"}</Link></td>
-              <td className="muted">{dateFr(f.periode_debut)} → {dateFr(f.periode_fin)}</td>
+              <td className="muted">{dateFr(f.periode_debut)} – {dateFr(f.periode_fin)}</td>
               <td>{euros(Number(f.montant_ht))}</td>
               <td>{euros(ttc(Number(f.montant_ht), Number(f.taux_tva)))}</td>
               <td><span className={`badge ${BADGE_FACTURE[f.statut as StatutFacture]}`}>{LIBELLE_FACTURE[f.statut as StatutFacture]}</span>

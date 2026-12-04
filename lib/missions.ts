@@ -64,7 +64,7 @@ export async function creerMission(db: SupabaseClient, ownerId: string, m: {
       const { data: cree } = await db.from("acces").insert({
         owner_id: ownerId, nom, type: s.acces,
         url: `https://www.google.com/search?q=${encodeURIComponent(`${nom} connexion espace professionnel opticien`)}`,
-        consignes: "🔎 Adresse à trouver par Miya au premier passage (Chrome connaît le mot de passe).",
+        consignes: "Adresse à trouver par Miya au premier passage (Chrome connaît le mot de passe).",
       }).select("id, nom").single();
       trouves[i] = cree ?? null;
     }
@@ -75,14 +75,14 @@ export async function creerMission(db: SupabaseClient, ownerId: string, m: {
     const quoi = { logiciel: "votre logiciel", portail_mutuelle: `la plateforme ${s.indice ?? "de tiers payant"}`, verrier: `le site du verrier ${s.indice ?? ""}` }[s.acces];
     await db.from("taches").insert({
       owner_id: ownerId, type: "acces", source: "agent", dossier_id: m.dossierId,
-      titre: `🔑 ${m.titre} : ajoutez l'accès à ${quoi}`,
+      titre: `${m.titre} : ajoutez l'accès à ${quoi}`,
       detail: `Je ne peux pas le faire seul : aucun site enregistré pour ${quoi}. Ajoutez-le dans Réglages > Accès, puis relancez la mission.\n\n${m.instructions}`,
     });
     // Dit aussi dans la conversation du dossier : c'est là que l'opticien regarde
     if (m.dossierId) {
       await db.from("observations").insert({
         owner_id: ownerId, dossier_id: m.dossierId, auteur: "ia", agent_id: "robot",
-        texte: `🔑 Je n'ai pas pu partir sur « ${m.titre} » : il me manque l'adresse de ${quoi}. Ajoutez-la dans Sites et accès (avec le robot du magasin, Chrome connaît déjà le mot de passe : l'adresse suffit), puis écrivez-moi « reprends ».`,
+        texte: `Je n'ai pas pu partir sur « ${m.titre} » : il me manque l'adresse de ${quoi}. Ajoutez-la dans Sites et accès (avec le robot du magasin, Chrome connaît déjà le mot de passe : l'adresse suffit), puis écrivez-moi « reprends ».`,
       });
     }
     return null;
@@ -160,7 +160,7 @@ export async function missionDemo(db: SupabaseClient, ownerId: string, agentId: 
   const c = cible[agentId];
   if (!c) return null;
   return creerMission(db, ownerId, {
-    type: c.type, titre: `🧪 Démo — ${titreAgent}${input.client ? ` — ${input.client}` : ""}`, acces: c.acces,
+    type: c.type, titre: `Démo — ${titreAgent}${input.client ? ` — ${input.client}` : ""}`, acces: c.acces,
     indiceAcces: c.indice ?? null, autonomie: "totale", dossierId: null, donnees: { demo: true, ...input },
     instructions: `MODE DÉMO : faites la tâche vous-même, l'assistant observe. Données saisies : ${JSON.stringify(input)}`,
   });

@@ -53,7 +53,7 @@ export function Connexion({ modeInitial = "login" }: { modeInitial?: Mode }) {
           <button className="link" onClick={() => setMode("oubli")}>Mot de passe oublié ?</button>
         )}
         <button className="link" onClick={() => setMode(mode === "login" ? "signup" : "login")}>
-          {mode === "login" ? "Pas encore de compte ? S'inscrire" : "← Retour à la connexion"}
+          {mode === "login" ? "Pas encore de compte ? S'inscrire" : "Retour à la connexion"}
         </button>
         <a href="/" className="muted retour-site">Découvrir Miya</a>
       </div>

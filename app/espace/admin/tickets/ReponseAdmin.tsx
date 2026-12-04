@@ -24,9 +24,9 @@ export function ReponseAdmin({ ticketId }: { ticketId: string }) {
     <form action={repondreTicketAdmin} className="card stack">
       <input type="hidden" name="ticket_id" value={ticketId} />
       <div className="row between">
-        <h2>{interne ? "📝 Note interne" : "💬 Répondre à l'opticien"}</h2>
+        <h2>{interne ? "Note interne" : "Répondre à l'opticien"}</h2>
         <button type="button" className="secondary petit" onClick={proposer} disabled={pending}>
-          {pending ? "⏳ Miya lit le ticket…" : "✨ Réponse proposée par Miya"}
+          {pending ? "Miya lit le ticket…" : "Réponse proposée par Miya"}
         </button>
       </div>
       {aide?.erreur && <p className="error">{aide.erreur}</p>}
@@ -34,7 +34,7 @@ export function ReponseAdmin({ ticketId }: { ticketId: string }) {
         <div className="bandeau-demo stack">
           <strong>Diagnostic de Miya (pour vous)</strong>
           <span>{aide.diagnostic}</span>
-          {aide.correction && <span>🧩 Correction proposée : {aide.correction}</span>}
+          {aide.correction && <span>Correction proposée : {aide.correction}</span>}
           <span className="muted">La réponse proposée est dans la zone ci-dessous : relisez-la avant d'envoyer.</span>
         </div>
       )}
@@ -48,7 +48,7 @@ export function ReponseAdmin({ ticketId }: { ticketId: string }) {
           {STATUTS_TICKET.map((s) => <option key={s.id} value={s.id}>{LIBELLE_STATUT_ADMIN[s.id]}</option>)}
         </select>
       </label>
-      <BoutonEnvoi attente="⏳ Envoi…">{interne ? "Enregistrer la note" : "Envoyer la réponse"}</BoutonEnvoi>
+      <BoutonEnvoi attente="Envoi…">{interne ? "Enregistrer la note" : "Envoyer la réponse"}</BoutonEnvoi>
     </form>
   );
 }

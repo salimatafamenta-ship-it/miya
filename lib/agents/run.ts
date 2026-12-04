@@ -31,7 +31,13 @@ const CHAMPS_COMMUNS = { client_dossier: z.string().nullable(), observation: z.s
 const SUPERVISEUR_SYSTEM = `Tu es le superviseur qualité des assistants d'un magasin d'optique.
 Vérifie le résultat produit par un assistant : exactitude par rapport au document et à la demande,
 calculs (totaux, répartition Sécu / mutuelle / reste à charge), cohérence de la correction optique,
-champs manquants, données inventées, ton des messages. Ne signale que de vrais problèmes.`;
+champs manquants, données inventées, ton des messages, présence d'emoji (interdits). Ne signale que de vrais problèmes.
+Style d'écriture (identité Miya) :
+- Aucun emoji ni pictogramme Unicode décoratif dans le texte que tu rédiges.
+- Vouvoiement, phrases courtes, ton professionnel et chaleureux, sans jargon inutile.
+- Tu parles à la première personne (« j'ai préparé », « je n'ai pas trouvé »).
+- N'affirme jamais qu'une action a été faite (envoi, enregistrement, paiement) si elle n'est pas confirmée.
+- Ne modifie jamais le contenu d'origine d'un document : signale plutôt ce qui doit être vérifié.`;
 const SUPERVISION_SCHEMA = z.object({ valide: z.boolean(), problemes: z.array(z.string()) });
 
 const IMAGES = ["image/jpeg", "image/png", "image/gif", "image/webp"] as const;
@@ -188,7 +194,7 @@ export async function executerAgent(
   if (agent.fichier === "requis" && fichiers.length === 0)
     return { ok: false, agentId, error: "Ajoutez une photo ou un PDF." };
 
-  // 🧪 Mode démo : aucun appel à Claude, aucun crédit consommé
+  // Mode démo : aucun appel à Claude, aucun crédit consommé
   const { data: demo } = await db.from("magasins").select("mode_demo").eq("owner_id", ownerId).maybeSingle();
   if (demo?.mode_demo) {
     if (!agent.directe) {
@@ -270,12 +276,12 @@ export async function executerAgent(
     await db.from("agent_runs").insert({ owner_id: ownerId, agent_id: agentId, input, statut: "erreur" });
     await db.from("taches").insert({
       owner_id: ownerId, type: "blocage", source: "agent", dossier_id: opts.dossierId ?? null,
-      titre: `⚠️ ${agent.titre} : je n'ai pas pu terminer`,
+      titre: `${agent.titre} : je n'ai pas pu terminer`,
       detail: `${e instanceof Error ? e.message : "Erreur inconnue"}\nDemande : ${JSON.stringify(input).slice(0, 500)}`,
     });
     // Panne de l'IA (crédits, clé) : message neutre pour l'opticien, vraie raison pour le créateur
     if ((e instanceof Anthropic.APIError && /credit balance/i.test(e.message)) || e instanceof Anthropic.AuthenticationError) {
-      await alerterCreateur("⚠️ IA indisponible : crédits épuisés ou clé invalide",
+      await alerterCreateur("IA indisponible : crédits épuisés ou clé invalide",
         `${e instanceof Error ? e.message : String(e)}\nRechargez les crédits sur console.anthropic.com (Billing) ou vérifiez ANTHROPIC_API_KEY sur Vercel.`);
     }
     const message =
@@ -304,7 +310,7 @@ async function tacheSiBesoin(
   if (!points.length && !incertain) return;
   await db.from("taches").insert({
     owner_id: ownerId, type: "verification", source: "agent", dossier_id: dossierId, facture_id: factureId || null,
-    titre: `🔎 ${titreAgent}${o.client_dossier ? ` (${o.client_dossier})` : ""} : ${points.length || 1} point(s) à vérifier`,
+    titre: `${titreAgent}${o.client_dossier ? ` (${o.client_dossier})` : ""} : ${points.length || 1} point(s) à vérifier`,
     detail: (incertain ? ["Résultat incertain : merci de relire avant d'utiliser."] : []).concat(points).join("\n"),
     lien: { run_id: runId },
   });

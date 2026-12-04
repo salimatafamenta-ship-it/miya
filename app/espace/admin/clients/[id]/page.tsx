@@ -1,3 +1,4 @@
+import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { adminDb, chargerParametres } from "@/lib/pilotage";
@@ -10,7 +11,7 @@ import {
 } from "../../actions";
 
 const ACTIONS_STATUT: Record<StatutAbonnement, { vers: StatutAbonnement; label: string; principal?: boolean }[]> = {
-  essai: [{ vers: "actif", label: "✅ Activer l'abonnement", principal: true }, { vers: "suspendu", label: "Suspendre" }],
+  essai: [{ vers: "actif", label: "Activer l'abonnement", principal: true }, { vers: "suspendu", label: "Suspendre" }],
   actif: [{ vers: "suspendu", label: "Suspendre (impayé)" }, { vers: "resilie", label: "Résilier" }],
   suspendu: [{ vers: "actif", label: "Réactiver", principal: true }, { vers: "resilie", label: "Résilier" }],
   resilie: [{ vers: "actif", label: "Réabonner", principal: true }, { vers: "essai", label: "Repasser en essai" }],
@@ -45,7 +46,7 @@ export default async function FicheClient({ params }: { params: Promise<{ id: st
 
   return (
     <div className="stack-lg">
-      <p><Link href="/espace/admin/clients" className="muted">← Clients</Link></p>
+      <p><Link href="/espace/admin/clients" className="muted"><ArrowLeft size={18} strokeWidth={1.75} aria-hidden />Clients</Link></p>
       <div className="row between">
         <div className="accueil">
           <h1>{m.nom || "(sans nom)"} <span className={`badge ${BADGE_ABONNEMENT[abo.statut]}`}>{LIBELLE_ABONNEMENT[abo.statut]}</span></h1>
@@ -127,7 +128,7 @@ export default async function FicheClient({ params }: { params: Promise<{ id: st
             {(factures ?? []).map((f) => (
               <tr key={f.id}>
                 <td><Link href={`/espace/admin/facturation/${f.id}`}>{f.numero}</Link></td>
-                <td>{dateFr(f.periode_debut)} → {dateFr(f.periode_fin)}</td>
+                <td>{dateFr(f.periode_debut)} – {dateFr(f.periode_fin)}</td>
                 <td>{euros(ttc(Number(f.montant_ht), Number(f.taux_tva)))}</td>
                 <td><span className={`badge ${BADGE_FACTURE[f.statut as StatutFacture]}`}>{LIBELLE_FACTURE[f.statut as StatutFacture]}</span>{f.payee_le && <div className="muted">le {dateFr(f.payee_le)} · {f.moyen}</div>}</td>
                 <td className="muted">{dateFr(f.echeance)}</td>

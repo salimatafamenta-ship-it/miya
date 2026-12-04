@@ -26,7 +26,13 @@ Règles :
 - Champ « champs_dossier » : liste des champs du dossier que tu connais (mutuelle, numero_pec, offre « A (100% Santé) »
   ou « B (libre) », montants en euros sans symbole, monture, prix_monture, verres, transition « Oui »/« Non »,
   couleur). N'y mets que ce que tu sais : n'invente jamais.
-- Un champ facultatif que tu ne connais pas : mets null, ou laisse-le de côté s'il n'accepte pas null.`;
+- Un champ facultatif que tu ne connais pas : mets null, ou laisse-le de côté s'il n'accepte pas null.
+Style d'écriture (identité Miya) :
+- Aucun emoji ni pictogramme Unicode décoratif dans le texte que tu rédiges.
+- Vouvoiement, phrases courtes, ton professionnel et chaleureux, sans jargon inutile.
+- Tu parles à la première personne (« j'ai préparé », « je n'ai pas trouvé »).
+- N'affirme jamais qu'une action a été faite (envoi, enregistrement, paiement) si elle n'est pas confirmée.
+- Ne modifie jamais le contenu d'origine d'un document : signale plutôt ce qui doit être vérifié.`;
 
 const nul = <T extends z.ZodType>(t: T) => t.nullable();
 
@@ -50,7 +56,7 @@ export const AGENTS: AgentDef[] = [
     id: "ordonnance",
     titre: "Lire une ordonnance",
     description: "Photographiez l'ordonnance, je recopie la correction et je vérifie qu'elle est valable.",
-    icone: "📄",
+    icone: "FileText",
     fichier: "requis",
     aideFichier: "Photo ou PDF de l'ordonnance (lue puis supprimée, jamais conservée)",
     conserverDocuments: false,
@@ -80,7 +86,7 @@ patient, à vérifier) et signale toute incohérence (axe sans cylindre, additio
     id: "devis",
     titre: "Préparer un devis",
     description: "Donnez la correction et la mutuelle, je propose une offre 100% Santé et une offre libre.",
-    icone: "🧾",
+    icone: "Receipt",
     fichier: "optionnel",
     aideFichier: "Ordonnance ou carte mutuelle (facultatif)",
     champs: [
@@ -116,7 +122,7 @@ dépendent du contrat du client : liste ce qu'il faut confirmer auprès de la mu
     directe: true,
     titre: "Faire une facture",
     description: "Décrivez la vente en une phrase : je fais la facture, je la saisis dans votre logiciel et je lance la télétransmission.",
-    icone: "💶",
+    icone: "Euro",
     fichier: "optionnel",
     aideFichier: "Devis signé, attestation CSS / carte mutuelle (facultatif)",
     champs: [
@@ -176,7 +182,7 @@ Ces règles évoluent : signale comme « à vérifier » tout montant de prise e
     id: "paiements",
     titre: "Où en sont les paiements ?",
     description: "Je regarde toutes les factures non soldées et je vous dis qui relancer en priorité.",
-    icone: "📊",
+    icone: "ChartNoAxesColumn",
     fichier: "aucun",
     champs: [{ name: "question", label: "Question (facultatif)", type: "text", placeholder: "ex. qu'est-ce que la MGEN nous doit ?" }],
     besoins: ["impayes"],
@@ -203,7 +209,7 @@ chacune (relancer le client, relancer la mutuelle, vérifier un rejet de tiers p
     id: "relance",
     titre: "Relancer un impayé",
     description: "Choisissez la facture, j'écris le SMS et l'email de relance, prêts à envoyer.",
-    icone: "🔔",
+    icone: "Bell",
     fichier: "aucun",
     champs: [
       { name: "facture_id", label: "Facture à relancer", type: "facture", requis: true },
@@ -227,7 +233,7 @@ demande l'état du dossier. La mise en demeure mentionne un délai et les suites
     id: "derogation",
     titre: "Dérogation / renouvellement anticipé",
     description: "Expliquez la situation, je vérifie si c'est possible et je rédige la demande justifiée.",
-    icone: "📝",
+    icone: "FilePen",
     fichier: "optionnel",
     aideFichier: "Ancienne et nouvelle ordonnance, refus de la mutuelle… (facultatif)",
     champs: [
@@ -255,7 +261,7 @@ t'appuies (à vérifier dans la LPP / le contrat) et les pièces à joindre.`,
     directe: true,
     titre: "Prise en charge mutuelle",
     description: "Demande ou annulation de prise en charge : je prépare tout ce qu'il faut saisir sur la plateforme de la mutuelle.",
-    icone: "🏥",
+    icone: "ShieldPlus",
     fichier: "optionnel",
     aideFichier: "Devis, carte mutuelle / attestation de tiers payant, ordonnance (facultatif)",
     champs: [
@@ -323,7 +329,7 @@ Dans les deux cas, décris dans etapes_portail les étapes concrètes à faire s
     directe: true,
     titre: "Renouvellement adapté (RA)",
     description: "Donnez les nouvelles corrections : j'ouvre l'ordonnance dans votre logiciel, je la lis et j'y reporte l'adaptation.",
-    icone: "👓",
+    icone: "Glasses",
     fichier: "aucun",
     champs: [
       { name: "client", label: "Client", type: "text", requis: true },
@@ -351,7 +357,7 @@ cylindre en notation négative ou positive selon l'écriture) et signale tout do
     directe: true,
     titre: "Commander des verres",
     description: "Donnez l'ordonnance et les mesures, je prépare le bon de commande verrier complet et je vérifie qu'il ne manque rien.",
-    icone: "🔬",
+    icone: "Microscope",
     fichier: "optionnel",
     aideFichier: "Ordonnance, fiche de mesures ou devis signé (facultatif)",
     champs: [
@@ -401,7 +407,7 @@ Ne choisis jamais un produit à la place de l'opticien.`,
     id: "stock",
     titre: "Entrer des montures en stock",
     description: "Scannez l'étiquette, le bon de livraison ou la facture fournisseur, j'ajoute les montures au stock.",
-    icone: "📦",
+    icone: "PackagePlus",
     fichier: "requis",
     aideFichier: "Photo d'étiquette(s), bon de livraison ou facture fournisseur",
     champs: [{ name: "prix", label: "Coefficient de vente (facultatif)", type: "text", placeholder: "ex. 2.8 × prix d'achat HT" }],
@@ -435,7 +441,7 @@ arrondi à l'euro supérieur se terminant par 9 ; sinon prix_vente_ttc = null.`,
     id: "courrier",
     titre: "Traiter un email ou un courrier",
     description: "Collez un email ou scannez un courrier, je le résume, je dis quoi faire et je prépare la réponse.",
-    icone: "✉️",
+    icone: "Mail",
     fichier: "optionnel",
     aideFichier: "Courrier scanné ou pièce jointe (facultatif)",
     champs: [{ name: "texte", label: "Texte de l'email / courrier", type: "textarea", placeholder: "Collez ici le contenu…" }],

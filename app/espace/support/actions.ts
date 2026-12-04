@@ -38,7 +38,7 @@ export async function ouvrirTicket(_: EtatTicket, form: FormData): Promise<EtatT
   if (dossierId) {
     await supabase.from("observations").insert({
       dossier_id: dossierId, auteur: "opticien", auteur_nom: auteurNom,
-      texte: `🎫 Ticket ${numeroTicket(t.numero)} envoyé à l'équipe Miya : ${titre}`,
+      texte: `Ticket ${numeroTicket(t.numero)} envoyé à l'équipe Miya : ${titre}`,
     });
   }
   redirect(`/espace/support/${t.id}?nouveau=1`);
@@ -63,7 +63,7 @@ export async function repondreTicket(form: FormData) {
   revalidatePath(`/espace/support/${id}`);
 }
 
-/** « C'est résolu ✓ » ou « Rouvrir ». */
+/** « C'est résolu » ou « Rouvrir ». */
 export async function changerStatutTicketOpticien(form: FormData) {
   const { supabase } = await requireUser();
   const id = txt(form, "ticket_id");

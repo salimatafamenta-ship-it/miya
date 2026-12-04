@@ -48,7 +48,7 @@ export const verrierDepuis = (libre: string) => trouver(VERRIERS, libre);
 function sujetPlateforme(nom: string): Sujet {
   const s = `plateforme-${slug(nom)}`;
   return {
-    id: `plateforme:${slug(nom)}`, titre: `Première fois avec ${nom}`, icone: "🏥",
+    id: `plateforme:${slug(nom)}`, titre: `Première fois avec ${nom}`, icone: "ShieldPlus",
     pourquoi: `Pour faire vos prises en charge ${nom} exactement comme vous.`,
     questions: [
       choix(`${s}.canal`, `Comment faites-vous une prise en charge ${nom} ?`, ["Sur son site (portail)", "Depuis mon logiciel (PEC électronique)", "Par email", "Je ne l'utilise pas"]),
@@ -65,7 +65,7 @@ function sujetPlateforme(nom: string): Sujet {
 function sujetVerrier(nom: string): Sujet {
   const s = `verrier-${slug(nom)}`;
   return {
-    id: `verrier:${slug(nom)}`, titre: `Première commande chez ${nom}`, icone: "🔬",
+    id: `verrier:${slug(nom)}`, titre: `Première commande chez ${nom}`, icone: "Microscope",
     pourquoi: `Pour commander chez ${nom} comme vous le faites.`,
     questions: [
       choix(`${s}.canal`, `Comment commandez-vous chez ${nom} ?`, ["Depuis mon logiciel (EDI)", "Sur leur site", "Par email", "Par téléphone / commercial", "Je ne commande pas chez eux"]),
@@ -80,7 +80,7 @@ function sujetVerrier(nom: string): Sujet {
 export const SUJETS: Sujet[] = [
   // ------------------------------------------------------------------------- Organisation du magasin
   {
-    id: "magasin:organisation", titre: "Votre magasin et votre équipe", icone: "🏪",
+    id: "magasin:organisation", titre: "Votre magasin et votre équipe", icone: "Store",
     pourquoi: "Pour connaître l'équipe, les horaires et le volume du magasin.",
     questions: [
       ligne("orga.societe", "Dénomination exacte de la société (celle des factures)"),
@@ -101,7 +101,7 @@ export const SUJETS: Sujet[] = [
   },
   // ------------------------------------------------------------------------- Logiciel
   {
-    id: "logiciel:usage", titre: "Votre logiciel au quotidien", icone: "💻",
+    id: "logiciel:usage", titre: "Votre logiciel au quotidien", icone: "Monitor",
     pourquoi: "Pour utiliser votre logiciel comme votre équipe.",
     questions: [
       ligne("logiciel.version", "Version ou offre du logiciel (si connue)"),
@@ -123,7 +123,7 @@ export const SUJETS: Sujet[] = [
   },
   // ------------------------------------------------------------------------- Pièces et dossiers
   {
-    id: "tache:pieces", titre: "Vos pièces et vos dossiers", icone: "📂",
+    id: "tache:pieces", titre: "Vos pièces et vos dossiers", icone: "FolderOpen",
     pourquoi: "Pour recevoir, nommer et ranger les documents comme vous.",
     questions: [
       multi("pieces.demandees", "Pièces demandées au client", ["Ordonnance", "Carte mutuelle", "Carte Vitale / attestation", "Pièce d'identité", "Tableau de garanties"]),
@@ -138,7 +138,7 @@ export const SUJETS: Sujet[] = [
   },
   // ------------------------------------------------------------------------- Ordonnance
   {
-    id: "tache:ordonnance", titre: "Contrôles de l'ordonnance", icone: "👁️",
+    id: "tache:ordonnance", titre: "Contrôles de l'ordonnance", icone: "Eye",
     pourquoi: "Pour vérifier les ordonnances avant tout dossier, comme vous.",
     questions: [
       multi("ordo.verifs", "Ce que vous vérifiez sur l'ordonnance", ["Date", "Signature / cachet du prescripteur", "RPPS / FINESS", "Mention « ne pas adapter »", "Âge du patient", "Nom et prénom identiques à la carte"]),
@@ -153,7 +153,7 @@ export const SUJETS: Sujet[] = [
   },
   // ------------------------------------------------------------------------- Devis : verres et montures
   {
-    id: "tache:devis", titre: "Vos devis : verres et montures", icone: "👓",
+    id: "tache:devis", titre: "Vos devis : verres et montures", icone: "Glasses",
     pourquoi: "Pour proposer les bons verres et les bonnes montures, comme vous.",
     questions: [
       texte("vente.verres_unifocal", "Verres par défaut : unifocal adulte", "Verrier, gamme, indice"),
@@ -184,7 +184,7 @@ export const SUJETS: Sujet[] = [
   },
   // ------------------------------------------------------------------------- Prix, remboursements, simulation
   {
-    id: "tache:prix", titre: "Vos prix et les remboursements", icone: "💶",
+    id: "tache:prix", titre: "Vos prix et les remboursements", icone: "Euro",
     pourquoi: "Pour fixer les prix et annoncer le bon reste à charge.",
     questions: [
       choix("prix.politique", "Comment fixez-vous vos prix de vente ?", ["Coefficient sur le prix d'achat", "Prix conseillés du verrier", "Grilles des réseaux / mutuelles", "Au cas par cas"]),
@@ -205,7 +205,7 @@ export const SUJETS: Sujet[] = [
   },
   // ------------------------------------------------------------------------- Prises en charge
   {
-    id: "tache:pec", titre: "Vos prises en charge", icone: "📝",
+    id: "tache:pec", titre: "Vos prises en charge", icone: "FilePen",
     pourquoi: "Pour demander, suivre et annoncer les prises en charge comme vous.",
     questions: [
       choix("pec.moment", "Quand faites-vous la demande de prise en charge ?", ["Dès le devis, avant que le client parte", "Après, quand j'ai le temps", "Seulement si le client accepte le devis"]),
@@ -225,7 +225,7 @@ export const SUJETS: Sujet[] = [
   },
   // ------------------------------------------------------------------------- Commandes
   {
-    id: "tache:commande", titre: "Vos commandes de verres et lentilles", icone: "📦",
+    id: "tache:commande", titre: "Vos commandes de verres et lentilles", icone: "Package",
     pourquoi: "Pour commander au bon moment, chez le bon fournisseur.",
     questions: [
       choix("commande.quand", "Quand commandez-vous les verres ?", ["Dès l'accord de prise en charge", "Dès la signature du devis", "Après acompte"]),
@@ -240,7 +240,7 @@ export const SUJETS: Sujet[] = [
   },
   // ------------------------------------------------------------------------- Facturation
   {
-    id: "tache:facturation", titre: "Votre facturation", icone: "🧾",
+    id: "tache:facturation", titre: "Votre facturation", icone: "Receipt",
     pourquoi: "Pour facturer et télétransmettre comme vous le faites.",
     questions: [
       choix("facture.moment", "Quand facturez-vous ?", ["À la livraison", "En fin de mois", "Dès la commande"]),
@@ -260,7 +260,7 @@ export const SUJETS: Sujet[] = [
   },
   // ------------------------------------------------------------------------- Paiements
   {
-    id: "tache:paiements", titre: "Paiements, lettrage et relances", icone: "💳",
+    id: "tache:paiements", titre: "Paiements, lettrage et relances", icone: "CreditCard",
     pourquoi: "Pour suivre ce que les mutuelles et la Sécu vous doivent.",
     questions: [
       multi("paiement.decomptes", "Vous recevez les décomptes", ["Par email", "Sur les portails", "Par courrier", "Retours Noémie dans le logiciel"]),
@@ -275,7 +275,7 @@ export const SUJETS: Sujet[] = [
   },
   // ------------------------------------------------------------------------- Banque et comptable
   {
-    id: "tache:compta", titre: "Banque et comptable", icone: "🏦",
+    id: "tache:compta", titre: "Banque et comptable", icone: "Landmark",
     pourquoi: "Pour préparer ce que votre comptable attend.",
     questions: [
       ligne("compta.banque", "Banque"),
@@ -290,7 +290,7 @@ export const SUJETS: Sujet[] = [
   },
   // ------------------------------------------------------------------------- Stock
   {
-    id: "tache:stock", titre: "Vos montures et votre stock", icone: "🗃️",
+    id: "tache:stock", titre: "Vos montures et votre stock", icone: "Archive",
     pourquoi: "Pour entrer les montures reçues et suivre le stock.",
     questions: [
       choix("stock.a_jour", "Le stock de montures est-il à jour dans le logiciel ?", ["Oui", "Pas vraiment"]),
@@ -305,7 +305,7 @@ export const SUJETS: Sujet[] = [
   },
   // ------------------------------------------------------------------------- Lentilles
   {
-    id: "tache:lentilles", titre: "Vos lentilles", icone: "🔵",
+    id: "tache:lentilles", titre: "Vos lentilles", icone: "Circle",
     pourquoi: "Pour les devis et commandes de lentilles.",
     questions: [
       texte("lentilles.journalieres", "Lentilles par défaut : journalières"),
@@ -319,7 +319,7 @@ export const SUJETS: Sujet[] = [
   },
   // ------------------------------------------------------------------------- Relation client
   {
-    id: "tache:relation_client", titre: "Messages à vos clients", icone: "💬",
+    id: "tache:relation_client", titre: "Messages à vos clients", icone: "MessageCircle",
     pourquoi: "Pour prévenir vos clients au bon moment, avec vos mots.",
     questions: [
       multi("client.messages", "Messages que Miya peut envoyer", ["Lunettes prêtes", "Suivi une semaine après", "Droits mutuelle de nouveau disponibles (1 an et 1 jour / 2 ans)", "Renouvellement des lentilles", "Rappel examen de vue", "Anniversaire"]),
@@ -336,7 +336,7 @@ export const SUJETS: Sujet[] = [
   },
   // ------------------------------------------------------------------------- Personnel
   {
-    id: "tache:personnel", titre: "Personnel et administratif", icone: "🗂️",
+    id: "tache:personnel", titre: "Personnel et administratif", icone: "FolderArchive",
     pourquoi: "Pour les tâches administratives que vous voulez confier.",
     questions: [
       choix("personnel.absences", "Suivi des absences et congés", ["Miya peut le tenir", "Je le fais ailleurs"]),
@@ -346,7 +346,7 @@ export const SUJETS: Sujet[] = [
   },
   // ------------------------------------------------------------------------- Autonomie
   {
-    id: "tache:autonomie", titre: "Ce que Miya fait seule", icone: "✅",
+    id: "tache:autonomie", titre: "Ce que Miya fait seule", icone: "CircleCheck",
     pourquoi: "Pour savoir quand Miya vous demande votre accord.",
     questions: [
       choix("auto.emails", "Lire et classer les emails", AUTONOMIE),
@@ -367,7 +367,7 @@ export const SUJETS: Sujet[] = [
   },
   // ------------------------------------------------------------------------- Technique
   {
-    id: "tache:technique", titre: "Postes et sécurité", icone: "🖥️",
+    id: "tache:technique", titre: "Postes et sécurité", icone: "MonitorCog",
     pourquoi: "Pour que Miya travaille sans gêner votre équipe.",
     questions: [
       nombre("tech.postes", "Nombre de postes informatiques"),
@@ -381,7 +381,7 @@ export const SUJETS: Sujet[] = [
   },
   // ------------------------------------------------------------------------- Priorités
   {
-    id: "tache:priorites", titre: "Vos priorités", icone: "⭐",
+    id: "tache:priorites", titre: "Vos priorités", icone: "Star",
     pourquoi: "Pour que Miya commence par ce qui vous fait gagner le plus de temps.",
     questions: [
       texte("priorite.top3", "Les 3 tâches qui vous prennent le plus de temps"),

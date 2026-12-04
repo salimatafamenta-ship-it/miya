@@ -117,18 +117,18 @@ export function ImportChrome({ existants }: { existants: SiteExistant[] }) {
         navigateur : seuls les sites que vous cochez sont envoyés, et les mots de passe sont chiffrés aussitôt.
       </p>
       <div className="row">
-        <label className="secondary btn">🔑 Fichier des mots de passe (CSV)
+        <label className="secondary btn">Fichier des mots de passe (CSV)
           <input type="file" accept=".csv,text/csv" hidden onChange={(e) => e.target.files?.[0] && lireMotsDePasse(e.target.files[0])} />
         </label>
-        <label className="secondary btn">⭐ Fichier des favoris (HTML)
+        <label className="secondary btn">Fichier des favoris (HTML)
           <input type="file" accept=".html,.htm,text/html" hidden onChange={(e) => e.target.files?.[0] && lireFavoris(e.target.files[0])} />
         </label>
       </div>
 
       {!!existants.length && (
         <div className="bascule" role="radiogroup" aria-label="Mode d'import">
-          <button type="button" className={mode === "completer" ? "actif" : ""} onClick={() => setMode("completer")}>🧩 Compléter les sites déjà enregistrés</button>
-          <button type="button" className={mode === "ajouter" ? "actif" : ""} onClick={() => setMode("ajouter")}>➕ Ajouter de nouveaux sites</button>
+          <button type="button" className={mode === "completer" ? "actif" : ""} onClick={() => setMode("completer")}>Compléter les sites déjà enregistrés</button>
+          <button type="button" className={mode === "ajouter" ? "actif" : ""} onClick={() => setMode("ajouter")}>Ajouter de nouveaux sites</button>
         </div>
       )}
       {mode === "completer" && (
@@ -138,7 +138,7 @@ export function ImportChrome({ existants }: { existants: SiteExistant[] }) {
 
       {mode === "completer" && !!lignes.length && (
         <>
-          <h3>🧩 À compléter — {complements.length} site(s)</h3>
+          <h3>À compléter — {complements.length} site(s)</h3>
           {complements.length ? (
             <div className="import-chrome">
               {complements.map((c) => (
@@ -167,7 +167,7 @@ export function ImportChrome({ existants }: { existants: SiteExistant[] }) {
             if (!groupe.length) return null;
             return (
               <div key={src} className="stack">
-                <h3>{src === "mdp" ? "🔑 Comptes (identifiant + mot de passe)" : "⭐ Favoris (adresses seules, sans mot de passe)"} — {groupe.length}</h3>
+                <h3>{src === "mdp" ? "Comptes (identifiant + mot de passe)" : "Favoris (adresses seules, sans mot de passe)"} — {groupe.length}</h3>
                 <div className="import-chrome">
                   {groupe.map((l) => (
                     <label key={l.cle} className={`row ligne-import${l.coche && !couvert(l) ? " cochee" : ""}`}>
@@ -185,7 +185,7 @@ export function ImportChrome({ existants }: { existants: SiteExistant[] }) {
                         </select>
                       )}
                       <span className="muted">
-                        {src === "mdp" ? `${l.identifiant || "—"} · ${l.aMotDePasse ? "🔒 mot de passe" : "pas de mot de passe"} · ` : ""}
+                        {src === "mdp" ? `${l.identifiant || "—"} · ${l.aMotDePasse ? "mot de passe" : "pas de mot de passe"} · ` : ""}
                         {hoteDe(l.url)}{couvert(l) ? " · déjà couvert par un compte" : ""}
                       </span>
                     </label>

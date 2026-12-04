@@ -1,3 +1,4 @@
+import { Search } from "lucide-react";
 import Link from "next/link";
 import { adminDb } from "@/lib/pilotage";
 import { BADGE_PROSPECT, LIBELLE_PROSPECT, STATUTS_PROSPECT, statistiquesMarketing, type StatutProspect } from "@/lib/marketing";
@@ -28,7 +29,7 @@ export default async function Marketing({ searchParams }: {
       <div className="row between">
         <header className="accueil">
           <h1>Marketing</h1>
-          <p className="muted">Demandes du site, listes importées et suivi jusqu'à l'abonnement. <Link href="/" target="_blank">Voir le site →</Link></p>
+          <p className="muted">Demandes du site, listes importées et suivi jusqu'à l'abonnement. <Link href="/" target="_blank">Voir le site</Link></p>
         </header>
         <a href="/api/admin/prospects" className="btn secondary">Exporter en CSV</a>
       </div>
@@ -67,11 +68,11 @@ export default async function Marketing({ searchParams }: {
 
       <form className="filtres" action="/espace/admin/marketing">
         <div className="composer">
-          <span aria-hidden className="composer-icone">⌕</span>
+          <span className="composer-icone"><Search size={20} strokeWidth={1.75} aria-hidden /></span>
           <input name="q" defaultValue={q} placeholder="Email, nom, magasin, ville, liste…" aria-label="Rechercher un prospect" />
           {statut && <input type="hidden" name="statut" value={statut} />}
           {source && <input type="hidden" name="source" value={source} />}
-          <button className="rond" aria-label="Rechercher">↑</button>
+          <button className="rond" aria-label="Rechercher"><Search size={18} strokeWidth={1.75} aria-hidden /></button>
         </div>
         <div className="row filtres-ligne">
           <Link href={lien({ statut: "" })} className={`puce${!statut ? " actif" : ""}`}>Tous · {s.total}</Link>
@@ -98,7 +99,7 @@ export default async function Marketing({ searchParams }: {
                 <td>{p.magasin || "—"}<div className="muted">{[p.ville, p.logiciel].filter(Boolean).join(" · ")}</div></td>
                 <td>{p.source === "site" ? "Site" : p.source === "import" ? `Liste ${p.liste ? `« ${p.liste} »` : ""}` : "Manuel"}
                   {utm.utm_campaign && <div className="muted">{utm.utm_source} · {utm.utm_campaign}</div>}
-                  {p.consentement && <div className="muted">✓ accepte les emails</div>}</td>
+                  {p.consentement && <div className="muted">accepte les emails</div>}</td>
                 <td>
                   <form action={statuerProspect.bind(null, p.id)} className="stack prospect-statut">
                     <span className={`badge ${BADGE_PROSPECT[st]}`}>{LIBELLE_PROSPECT[st]}</span>

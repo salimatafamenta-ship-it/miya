@@ -1,3 +1,5 @@
+import { Trash2 } from "lucide-react";
+import { IconeMetier } from "@/components/IconeMetier";
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { getAgent } from "@/lib/agents/definitions";
@@ -16,7 +18,7 @@ export default async function HistoriquePage() {
         <h1>Historique de l'assistant</h1>
         {!!runs?.length && (
           <BoutonConfirmer action={viderHistorique} message="Effacer tout l'historique ? Les dossiers, factures et documents ne sont pas touchés.">
-            🗑 Effacer tout l'historique
+            Effacer tout l'historique
           </BoutonConfirmer>
         )}
       </div>
@@ -30,13 +32,13 @@ export default async function HistoriquePage() {
               return (
                 <tr key={r.id}>
                   <td>{new Date(r.created_at).toLocaleString("fr-FR")}</td>
-                  <td>{a?.icone} {a?.titre ?? r.agent_id}</td>
+                  <td><span className="titre-icone"><IconeMetier nom={a?.icone} taille={16} />{a?.titre ?? r.agent_id}</span></td>
                   <td className="pre">{o.observation ?? "—"}</td>
-                  <td>{r.statut === "ok" ? "✅" : "⚠️ " + r.statut}</td>
-                  <td>{r.dossier_id && <Link href={`/espace/dossiers/${r.dossier_id}`}>Dossier →</Link>}</td>
+                  <td>{r.statut === "ok" ? "" : "" + r.statut}</td>
+                  <td>{r.dossier_id && <Link href={`/espace/dossiers/${r.dossier_id}`}>Dossier</Link>}</td>
                   <td>
                     <form action={supprimerHistorique.bind(null, r.id)}>
-                      <button className="link" title="Supprimer cette ligne">🗑</button>
+                      <button className="link" title="Supprimer cette ligne" aria-label="Supprimer cette ligne"><Trash2 size={18} strokeWidth={1.75} aria-hidden /></button>
                     </form>
                   </td>
                 </tr>

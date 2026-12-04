@@ -1,4 +1,5 @@
 "use client";
+import { IconeMetier } from "@/components/IconeMetier";
 
 import { useCallback, useEffect, useState } from "react";
 import { Champ } from "./Questionnaire";
@@ -45,7 +46,7 @@ export function FenetreConnaissances() {
     <div className="fenetre-fond" role="dialog" aria-modal="true" aria-labelledby="fenetre-titre">
       <div className="fenetre card stack">
         <div>
-          <h2 id="fenetre-titre">{f.sujet.icone} {f.sujet.titre}</h2>
+          <h2 id="fenetre-titre" className="titre-icone"><IconeMetier nom={f.sujet.icone} />{f.sujet.titre}</h2>
           <p className="muted">{f.sujet.pourquoi} Miya ne vous le redemandera pas.</p>
         </div>
         <div className="fenetre-questions stack">

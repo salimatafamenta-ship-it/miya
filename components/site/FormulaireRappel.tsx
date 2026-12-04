@@ -16,7 +16,7 @@ export function FormulaireRappel() {
   if (etat.ok) {
     return (
       <div className="site-carte site-merci" role="status">
-        <span className="site-icone" aria-hidden>✓</span>
+        <span className="site-icone" aria-hidden></span>
         <h3>Merci, c'est noté !</h3>
         <p>Nous vous rappelons très vite. En attendant, vous pouvez aussi <Link href="/inscription">commencer l'essai gratuit</Link>.</p>
       </div>

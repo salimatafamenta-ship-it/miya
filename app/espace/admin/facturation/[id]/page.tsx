@@ -1,3 +1,4 @@
+import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { adminDb, chargerParametres } from "@/lib/pilotage";
@@ -22,7 +23,7 @@ export default async function FactureAbonnement({ params }: { params: Promise<{ 
   return (
     <div className="stack-lg">
       <div className="row between pas-imprime">
-        <Link href="/espace/admin/facturation" className="muted">← Facturation</Link>
+        <Link href="/espace/admin/facturation" className="muted"><ArrowLeft size={18} strokeWidth={1.75} aria-hidden />Facturation</Link>
         <div className="row">
           <span className={`badge ${BADGE_FACTURE[statut]}`}>{LIBELLE_FACTURE[statut]}</span>
           {statut !== "annulee" && statut !== "payee" && (
@@ -59,7 +60,7 @@ export default async function FactureAbonnement({ params }: { params: Promise<{ 
         <table>
           <thead><tr><th>Désignation</th><th>Période</th><th>Montant HT</th></tr></thead>
           <tbody>
-            <tr><td>{f.libelle}</td><td>{dateFr(f.periode_debut)} → {dateFr(f.periode_fin)}</td><td>{euros(ht)}</td></tr>
+            <tr><td>{f.libelle}</td><td>{dateFr(f.periode_debut)} – {dateFr(f.periode_fin)}</td><td>{euros(ht)}</td></tr>
           </tbody>
         </table>
 

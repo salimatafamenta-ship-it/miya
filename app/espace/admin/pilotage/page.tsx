@@ -43,15 +43,15 @@ export default async function Pilotage() {
       </header>
       {!!manquants.length && (
         <p className="error" role="alert">
-          ⚠️ Mentions légales incomplètes sur le site public : il manque {manquants.join(", ")}.{" "}
-          <Link href="/espace/admin/parametres">Compléter l'émetteur dans Paramètres →</Link>
+          Mentions légales incomplètes sur le site public : il manque {manquants.join(", ")}.{" "}
+          <Link href="/espace/admin/parametres">Compléter l'émetteur dans Paramètres</Link>
         </p>
       )}
 
       <div className="kpis">
         <div className="kpi"><span>Revenu mensuel (HT)</span><strong>{euros(mrr)}</strong><span className="muted">{abonnes.length} magasin{abonnes.length > 1 ? "s" : ""} abonné{abonnes.length > 1 ? "s" : ""}</span></div>
         <div className="kpi"><span>En essai</span><strong>{essais.length}</strong><span className="muted">{essaisBientot.length} finissent sous 3 jours</span></div>
-        <div className="kpi"><span>Conversion essai → abonné</span><strong>{conversion} %</strong><span className="muted">{clients.length} magasins inscrits</span></div>
+        <div className="kpi"><span>Conversion essai en abonnement</span><strong>{conversion} %</strong><span className="muted">{clients.length} magasins inscrits</span></div>
         <div className="kpi"><span>Encaissé ce mois (TTC)</span><strong>{euros(encaisseMois)}</strong><span className="muted">{euros(aRelancer)} à encaisser</span></div>
         <div className={`kpi${enRetard.length ? " alerte" : ""}`}><span>Factures en retard</span><strong>{enRetard.length}</strong><span className="muted">sur {impayees.length} non payées</span></div>
         <div className="kpi"><span>Activité 30 jours</span><strong>{clients.reduce((s, c) => s + c.dossiers_30j, 0)}</strong><span className="muted">dossiers · {clients.reduce((s, c) => s + c.missions_30j, 0)} missions · {tachesPubliees?.length ?? 0} tâches publiées</span></div>
@@ -59,7 +59,7 @@ export default async function Pilotage() {
 
       <div className="grid-2">
         <section className="card">
-          <div className="row between"><h2>Essais à convertir</h2><Link href="/espace/admin/clients?statut=essai" className="muted">Tous les essais →</Link></div>
+          <div className="row between"><h2>Essais à convertir</h2><Link href="/espace/admin/clients?statut=essai" className="muted">Tous les essais</Link></div>
           {essaisBientot.length ? (
             <table><tbody>{essaisBientot.map((c) => {
               const e = etatAcces(c.abonnement);

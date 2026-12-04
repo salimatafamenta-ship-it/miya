@@ -66,9 +66,9 @@ export async function POST(req: NextRequest) {
           });
           else if (ev.t === "erreur") bulle.erreur = ev.v;
         }
-        if (arret.signal.aborted) bulle.erreur = "Réponse arrêtée. Les actions déjà marquées ✓ restent faites ; aucune mission n'a été arrêtée.";
+        if (arret.signal.aborted) bulle.erreur = "Réponse arrêtée. Les actions déjà marquées restent faites ; aucune mission n'a été arrêtée.";
       } catch (e) {
-        const v = arret.signal.aborted ? "Réponse arrêtée. Les actions déjà marquées ✓ restent faites ; aucune mission n'a été arrêtée."
+        const v = arret.signal.aborted ? "Réponse arrêtée. Les actions déjà marquées restent faites ; aucune mission n'a été arrêtée."
           : e instanceof Anthropic.RateLimitError ? "Claude est très sollicité : réessayez dans un instant."
           : e instanceof Anthropic.AuthenticationError ? "Clé Claude manquante ou invalide (ANTHROPIC_API_KEY)."
           : e instanceof Anthropic.PermissionDeniedError ? "Accès refusé par Claude : vérifiez la clé et l'espace de travail Anthropic."

@@ -5,7 +5,7 @@ import { ajouterPaiement } from "../actions";
 const euros = (n: number) => Number(n).toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
 const STATUTS: Record<string, string> = {
   brouillon: "Brouillon", emise: "À payer", payee_partiel: "Payée en partie",
-  payee: "✅ Payée", en_retard: "🔴 En retard", annulee: "Annulée",
+  payee: "Payée", en_retard: "En retard", annulee: "Annulée",
 };
 
 export default async function FacturesPage() {
@@ -19,9 +19,9 @@ export default async function FacturesPage() {
       <div className="row between">
         <h1>Factures & paiements</h1>
         <div className="row">
-          <Link href="/espace/agents/facturation" className="btn">💶 Nouvelle facture</Link>
-          <Link href="/espace/agents/paiements" className="btn secondary">📊 Analyser les impayés</Link>
-          <Link href="/espace/agents/relance" className="btn secondary">🔔 Relancer</Link>
+          <Link href="/espace/agents/facturation" className="btn">Nouvelle facture</Link>
+          <Link href="/espace/agents/paiements" className="btn secondary">Analyser les impayés</Link>
+          <Link href="/espace/agents/relance" className="btn secondary">Relancer</Link>
         </div>
       </div>
       <div className="card table-wrap">

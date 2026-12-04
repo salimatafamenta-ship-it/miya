@@ -50,7 +50,7 @@ export async function missionDepuisSavoir(
   const { data } = await db.from("missions").insert({
     owner_id: ownerId, acces_id: sf.acces_id, autres_acces_ids: autres, type: "executer_savoir_faire", dossier_id: dossierId,
     document_ids: documentIds,
-    titre: `${origine === "planifie" ? "⏰" : "▶️"} ${sf.titre}`,
+    titre: sf.titre,
     instructions: `Exécute la tâche « ${sf.titre} » en suivant exactement cette procédure apprise par le créateur de Miya :\n${complete?.procedure || sf.procedure}\n` +
       (contexte ? `\nInformations données par l'opticien pour ce dossier :\n${contexte}\n` : "") +
       `Si une étape ne correspond pas à ce que tu vois à l'écran, appelle demander_prise_en_main.`,

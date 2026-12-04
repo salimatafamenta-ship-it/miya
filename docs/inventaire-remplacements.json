@@ -1,3 +1,20 @@
 {
-  "boutons:Déconnexion": { "par": "Se déconnecter", "raison": "§3.1 : déconnexion dans le bloc compte en bas de la barre, bouton icône nommé « Se déconnecter »" }
+  "boutons:Déconnexion": {
+    "par": "Se déconnecter",
+    "raison": "§3.1 : déconnexion dans le bloc compte en bas de la barre, bouton icône nommé « Se déconnecter »"
+  },
+  "boutons:✕": {
+    "par": [
+      "Fermer"
+    ],
+    "raison": "Zéro emoji (design system) : le symbole est remplacé par une icône Lucide, le bouton garde un nom accessible"
+  },
+  "boutons:■": {
+    "par": "Arrêter la réponse",
+    "raison": "Zéro emoji (design system) : le symbole est remplacé par une icône Lucide, le bouton garde un nom accessible"
+  },
+  "boutons:✓ Marquer comme fait": {
+    "par": "Marquer comme fait",
+    "raison": "Zéro emoji (design system) : même bouton, sans le symbole"
+  }
 }

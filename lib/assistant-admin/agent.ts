@@ -32,7 +32,13 @@ Façon de travailler :
   d'attention quand il y a un piège. Crée-la en brouillon ; le créateur la teste dans le navigateur avant de publier.
 - Tu ne modifies ni le code ni le design de l'application, et tu ne vois pas les mots de passe ni l'IBAN :
   dis-le simplement si on te le demande (le code se modifie avec Claude Code).
-- Montants : précise HT ou TTC. Dates au format jour/mois/année dans tes réponses.`;
+- Montants : précise HT ou TTC. Dates au format jour/mois/année dans tes réponses.
+Style d'écriture (identité Miya) :
+- Aucun emoji ni pictogramme Unicode décoratif dans le texte que tu rédiges.
+- Vouvoiement, phrases courtes, ton professionnel et chaleureux, sans jargon inutile.
+- Tu parles à la première personne (« j'ai préparé », « je n'ai pas trouvé »).
+- N'affirme jamais qu'une action a été faite (envoi, enregistrement, paiement) si elle n'est pas confirmée.
+- Ne modifie jamais le contenu d'origine d'un document : signale plutôt ce qui doit être vérifié.`;
 
 export type Evenement =
   | { t: "texte"; v: string }

@@ -98,13 +98,13 @@ export async function reagirAuCommentaire(
     });
   } catch (e) {
     const panne = (e instanceof Anthropic.APIError && /credit balance/i.test(e.message)) || e instanceof Anthropic.AuthenticationError;
-    if (panne) await alerterCreateur("⚠️ IA indisponible : crédits épuisés ou clé invalide", `${e instanceof Error ? e.message : String(e)}\nRechargez les crédits sur console.anthropic.com (Billing).`);
+    if (panne) await alerterCreateur("IA indisponible : crédits épuisés ou clé invalide", `${e instanceof Error ? e.message : String(e)}\nRechargez les crédits sur console.anthropic.com (Billing).`);
     const msg = panne
       ? "Je suis momentanément indisponible : l'équipe Miya a été prévenue. Réécrivez votre message dans quelques minutes."
       : "Je n'ai pas pu lire votre message. Réessayez dans un instant.";
     // Le détail technique va au créateur, jamais à l'opticien
-    if (!panne) await alerterCreateur("⚠️ Miya n'a pas pu lire un message de dossier", `${e instanceof Error ? e.message : String(e)}`.slice(0, 1500));
-    await dire(`⚠️ ${msg}`);
+    if (!panne) await alerterCreateur("Miya n'a pas pu lire un message de dossier", `${e instanceof Error ? e.message : String(e)}`.slice(0, 1500));
+    await dire(`${msg}`);
     return { erreur: msg };
   }
 
@@ -146,7 +146,7 @@ export async function reagirAuCommentaire(
         const entrees = Object.fromEntries(r.agent_entrees.map((e) => [e.cle, e.valeur]));
         const fichiers = r.utiliser_documents || agent.fichier === "requis" ? await documentsDuDossier(db, docs ?? []) : [];
         const res = await executerAgent(db, ownerId, agent.id, { client: titreDossier, ...entrees }, fichiers, { dossierId, conserver: false });
-        if (!res.ok) { await dire(`⚠️ ${agent.titre} : ${res.error}`); return { erreur: res.error }; }
+        if (!res.ok) { await dire(`${agent.titre} : ${res.error}`); return { erreur: res.error }; }
         return { missionId: res.missionId ?? null };
       }
       case "tache_miya": {
@@ -154,7 +154,7 @@ export async function reagirAuCommentaire(
           .eq("id", r.tache_miya_id ?? "").eq("publie", true).maybeSingle();
         if (!sf) break;
         const { data: acces } = await db.from("acces").select("id").eq("nom", sf.site ?? "").limit(1).maybeSingle();
-        if (!acces) { await dire(`⚠️ Pour « ${sf.titre} », ajoutez d'abord votre accès « ${sf.site} » dans Accès.`); break; }
+        if (!acces) { await dire(`Pour « ${sf.titre} », ajoutez d'abord votre accès « ${sf.site} » dans Accès.`); break; }
         return { missionId: await missionDepuisSavoir(db, ownerId, { ...sf, acces_id: acces.id }, "manuel", dossierId) };
       }
     }

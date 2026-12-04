@@ -21,8 +21,8 @@ export async function reprendreSiDocument(db: SupabaseClient, dossierId: string,
   }
   if (!docs.length) return false;
   await db.from("dossiers").update({ etape: a.etape_avant ?? "pec_a_faire", attente: null, updated_at: new Date().toISOString() }).eq("id", dossierId);
-  await db.from("taches").update({ statut: "fait" }).eq("dossier_id", dossierId).eq("statut", "a_faire").like("titre", "📄 Document manquant%");
-  await db.from("taches").update({ statut: "fait" }).eq("dossier_id", dossierId).eq("statut", "a_faire").like("titre", "🔔 Relance%");
+  await db.from("taches").update({ statut: "fait" }).eq("dossier_id", dossierId).eq("statut", "a_faire").or("titre.like.📄 Document manquant%,titre.like.Document manquant%");
+  await db.from("taches").update({ statut: "fait" }).eq("dossier_id", dossierId).eq("statut", "a_faire").or("titre.like.🔔 Relance%,titre.like.Relance J+%");
   if (a.mission_id) {
     const { data: m } = await db.from("missions").select("document_ids, statut").eq("id", a.mission_id).maybeSingle();
     if (m && ["attente_document", "annulee"].includes(m.statut as string)) {
@@ -33,7 +33,7 @@ export async function reprendreSiDocument(db: SupabaseClient, dossierId: string,
     }
   }
   await db.from("observations").insert({ owner_id: d.owner_id, dossier_id: dossierId, auteur: "ia",
-    texte: `▶️ Document reçu : Miya reprend là où elle s'était arrêtée (${(a.documents ?? []).join(", ")}).` });
+    texte: `Document reçu : Miya reprend là où elle s'était arrêtée (${(a.documents ?? []).join(", ")}).` });
   return true;
 }
 
@@ -49,11 +49,11 @@ export async function suivreDocumentsManquants(admin: SupabaseClient) {
     const liste = (a.documents ?? []).join(", ");
     if (jours >= 15) {
       await admin.from("dossiers").update({ etape: "sans_suite", updated_at: new Date().toISOString() }).eq("id", d.id);
-      await admin.from("taches").update({ statut: "fait" }).eq("dossier_id", d.id).eq("statut", "a_faire").like("titre", "📄 Document manquant%");
-      await admin.from("taches").update({ statut: "fait" }).eq("dossier_id", d.id).eq("statut", "a_faire").like("titre", "🔔 Relance%");
+      await admin.from("taches").update({ statut: "fait" }).eq("dossier_id", d.id).eq("statut", "a_faire").or("titre.like.📄 Document manquant%,titre.like.Document manquant%");
+      await admin.from("taches").update({ statut: "fait" }).eq("dossier_id", d.id).eq("statut", "a_faire").or("titre.like.🔔 Relance%,titre.like.Relance J+%");
       if (a.mission_id) await admin.from("missions").update({ statut: "annulee", updated_at: new Date().toISOString() }).eq("id", a.mission_id).eq("statut", "attente_document");
       await admin.from("observations").insert({ owner_id: d.owner_id, dossier_id: d.id, auteur: "ia",
-        texte: `🗂️ Classé « Sans suite » : ${liste} toujours manquant(s) après 15 jours. Le dossier reste retrouvable ; ajoutez le document pour le relancer.` });
+        texte: `Classé « Sans suite » : ${liste} toujours manquant(s) après 15 jours. Le dossier reste retrouvable ; ajoutez le document pour le relancer.` });
       classes++;
       continue;
     }
@@ -64,7 +64,7 @@ export async function suivreDocumentsManquants(admin: SupabaseClient) {
     const client = /client/i.test(choix) && !/seulement/i.test(choix);
     await admin.from("taches").insert({
       owner_id: d.owner_id, dossier_id: d.id, type: "autre", source: "agent",
-      titre: `🔔 Relance J+${due} : document manquant pour ${d.titre}`,
+      titre: `Relance J+${due} : document manquant pour ${d.titre}`,
       detail: `Toujours en attente : ${liste}. Sans document, le dossier sera classé « Sans suite » dans ${due === 2 ? 13 : 10} jours.` +
         (client ? " Le message au client partira automatiquement quand l'envoi de messages sera branché ; en attendant, contactez-le." : " Pensez à contacter le client."),
     });

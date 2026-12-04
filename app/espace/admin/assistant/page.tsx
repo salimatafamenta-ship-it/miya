@@ -1,3 +1,4 @@
+import { Plus } from "lucide-react";
 import Link from "next/link";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -35,7 +36,7 @@ export default async function Assistant({ searchParams }: { searchParams: Promis
   return (
     <div className="assistant">
       <aside className="assistant-liste" aria-label="Conversations">
-        <Link href="/espace/admin/assistant" className="nouvelle-conv">＋ Nouvelle conversation</Link>
+        <Link href="/espace/admin/assistant" className="nouvelle-conv"><Plus size={18} strokeWidth={1.75} aria-hidden />Nouvelle conversation</Link>
         <ul>
           {(conversations ?? []).map((x) => (
             <li key={x.id} className={x.id === courante?.id ? "actif" : ""}>

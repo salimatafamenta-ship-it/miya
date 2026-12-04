@@ -97,7 +97,7 @@ export async function releverEmails(ownerId: string): Promise<number> {
     if (o.action_requise && email) {
       await admin.from("taches").insert({
         owner_id: ownerId, type: "email", source: "email",
-        titre: `${o.urgence === "haute" ? "🔴 " : ""}Email ${o.categorie} : ${mail.subject ?? ""}`.slice(0, 200),
+        titre: `${o.urgence === "haute" ? "" : ""}Email ${o.categorie} : ${mail.subject ?? ""}`.slice(0, 200),
         detail: `${o.resume}\n→ ${o.action}`, lien: { email_id: email.id }, dossier_id: res.dossierId,
       });
     }
@@ -109,7 +109,7 @@ export async function releverEmails(ownerId: string): Promise<number> {
         const nb = (stock.output.montures as unknown[]).length;
         await admin.from("taches").insert({
           owner_id: ownerId, type: "stock", source: "email",
-          titre: `📦 ${nb} monture(s) reçue(s) à ajouter au stock`,
+          titre: `${nb} monture(s) reçue(s) à ajouter au stock`,
           detail: `Bon de livraison reçu de ${expediteur}`, lien: { run_id: stock.runId, stock: stock.output },
         });
       }

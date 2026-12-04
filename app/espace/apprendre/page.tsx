@@ -1,3 +1,4 @@
+import { Play, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
@@ -35,7 +36,7 @@ export default async function ApprendrePage({ searchParams }: { searchParams: Pr
   return (
     <div className="stack-lg">
       <div>
-        <h1>🎓 Apprendre au robot</h1>
+        <h1>Apprendre au robot</h1>
         <p className="muted">Montrez une tâche une fois : Miya la refait seule ensuite, en suivant la procédure tirée de votre démonstration.</p>
       </div>
 
@@ -48,8 +49,8 @@ export default async function ApprendrePage({ searchParams }: { searchParams: Pr
       )}
 
       <p className="info">
-        Cette page est remplacée par <Link href="/espace/admin/taches">🧩 Tâches de Miya</Link> : on y écrit les étapes,
-        on lui montre (🎓 Je lui montre), on teste, on publie et on planifie (⏰). Elle reste ouverte pour consulter les anciens savoir-faire.
+        Cette page est remplacée par <Link href="/espace/admin/taches">Tâches de Miya</Link> : on y écrit les étapes,
+        on lui montre (Je lui montre), on teste, on publie et on planifie (). Elle reste ouverte pour consulter les anciens savoir-faire.
       </p>
 
       {!acces?.length ? (
@@ -57,7 +58,7 @@ export default async function ApprendrePage({ searchParams }: { searchParams: Pr
       ) : (
         <div className="grid-2">
           <section className="card stack">
-            <h2>▶️ Montrer une tâche</h2>
+            <h2>Montrer une tâche</h2>
             <p className="muted">Le robot ouvre le site et vous passe la main tout de suite. Faites la tâche comme d'habitude
               en commentant si vous voulez, puis rendez-lui la main : il rédige la procédure.</p>
             <form action={lancerApprentissage} className="stack">
@@ -68,12 +69,12 @@ export default async function ApprendrePage({ searchParams }: { searchParams: Pr
                 <input name="titre" list="exemples-taches" required placeholder="ex. Facturer un dossier CSS et télétransmettre" />
                 <datalist id="exemples-taches">{EXEMPLES.map((e) => <option key={e} value={e} />)}</datalist>
               </label>
-              <button className="big-btn">🎓 Commencer la démonstration</button>
+              <button className="big-btn">Commencer la démonstration</button>
             </form>
           </section>
 
           <section className="card stack">
-            <h2>✍️ Écrire une procédure</h2>
+            <h2>Écrire une procédure</h2>
             <form action={ecrireSavoirFaire} className="stack">
               <label>Site
                 <select name="acces_id">{acces.map((a) => <option key={a.id} value={a.id}>{a.nom}</option>)}</select>
@@ -94,31 +95,31 @@ export default async function ApprendrePage({ searchParams }: { searchParams: Pr
           <details key={s.id} className="card">
             <summary className="row between">
               <span><strong>{s.titre}</strong> <span className="muted">· {nomSite.get(s.acces_id ?? "") ?? "tous les sites"} ·
-                {s.origine === "demonstration" ? " 🎓 montré" : " ✍️ écrit"}</span></span>
+                {s.origine === "demonstration" ? " montré" : " écrit"}</span></span>
               <span className="muted">
-                {(plans ?? []).filter((p) => p.savoir_faire_id === s.id && p.actif).map((p) => `⏰ ${quand(p)}`).join(" · ")
+                {(plans ?? []).filter((p) => p.savoir_faire_id === s.id && p.actif).map((p) => `${quand(p)}`).join(" · ")
                   || new Date(s.updated_at).toLocaleDateString("fr-FR")}
               </span>
             </summary>
 
             <div className="row">
-              <form action={lancerSavoirFaire.bind(null, s.id)}><button>▶️ Lancer maintenant</button></form>
+              <form action={lancerSavoirFaire.bind(null, s.id)}><button><Play size={18} strokeWidth={1.75} aria-hidden />Lancer maintenant</button></form>
               <form action={mettreAuPropre.bind(null, s.id)}>
-                <button className="secondary" title="Miya reformule la procédure">✨ Mettre au propre avec Miya</button>
+                <button className="secondary" title="Miya reformule la procédure">Mettre au propre avec Miya</button>
               </form>
             </div>
 
             <div className="stack planif">
-              <strong>⏰ Planifier</strong>
+              <strong>Planifier</strong>
               {(plans ?? []).filter((p) => p.savoir_faire_id === s.id).map((p) => (
                 <div key={p.id} className="row between">
                   <span>{quand(p)}{!p.actif && " (en pause)"}
                     {p.derniere_execution && <span className="muted"> · dernière fois le {new Date(p.derniere_execution).toLocaleString("fr-FR")}</span>}</span>
                   <span className="row">
                     <form action={basculerPlanification.bind(null, p.id, !p.actif)}>
-                      <button className="secondary">{p.actif ? "⏸ Pause" : "▶️ Reprendre"}</button>
+                      <button className="secondary">{p.actif ? "Pause" : "Reprendre"}</button>
                     </form>
-                    <form action={supprimerPlanification.bind(null, p.id)}><button className="secondary">🗑</button></form>
+                    <form action={supprimerPlanification.bind(null, p.id)}><button className="secondary" aria-label="Supprimer ce planning"><Trash2 size={18} strokeWidth={1.75} aria-hidden /></button></form>
                   </span>
                 </div>
               ))}
@@ -150,7 +151,7 @@ export default async function ApprendrePage({ searchParams }: { searchParams: Pr
                 <button>Enregistrer les modifications</button>
               </div>
             </form>
-            <form action={supprimerSavoirFaire.bind(null, s.id)}><button className="secondary">🗑 Supprimer</button></form>
+            <form action={supprimerSavoirFaire.bind(null, s.id)}><button className="secondary">Supprimer</button></form>
           </details>
         ))}
         {!savoirs?.length && <p className="muted">Le robot n'a encore rien appris. Commencez par lui montrer une tâche.</p>}

@@ -117,8 +117,8 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
   const pieces = piecesDuFormulaire(form, "pieces");
   const docs = await rangerPieces(supabase, user.id, data.id, pieces);
   if (pieces.length) {
-    await noter(supabase, data.id, `📎 Documents joints : ${docs.noms.join(", ") || "aucun"}.` +
-      (docs.echecs ? ` ⚠️ ${docs.echecs} document(s) n'ont pas pu être enregistrés : ajoutez-les depuis le dossier.` : ""));
+    await noter(supabase, data.id, `Documents joints : ${docs.noms.join(", ") || "aucun"}.` +
+      (docs.echecs ? ` ${docs.echecs} document(s) n'ont pas pu être enregistrés : ajoutez-les depuis le dossier.` : ""));
   }
   if (form.get("avec_lentilles") === "on" && type !== "Lentilles") {
     await supabase.from("dossiers").insert({
@@ -139,12 +139,12 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
         docs.noms.length && `Documents joints à la mission (ouvrables depuis ton dossier de téléchargement) : ${docs.noms.join(" ; ")}`,
       ].filter(Boolean).join("\n");
       if (!regle.accesId) {
-        await noter(supabase, data.id, `⚠️ Règle « ${regle.titre} » : ajoutez d'abord votre accès « ${regle.site} » dans Réglages › Accès.`);
+        await noter(supabase, data.id, `Règle « ${regle.titre} » : ajoutez d'abord votre accès « ${regle.site} » dans Réglages › Accès.`);
         redirect(`/espace/dossiers/${data.id}`);
       }
       const missionId = await missionDepuisSavoir(supabase, user.id,
         { id: regle.id, titre: regle.titre, procedure: regle.procedure, acces_id: regle.accesId }, "vente", data.id, contexte, docs.ids);
-      await noter(supabase, data.id, `▶️ Règle Miya lancée : ${regle.titre}.`, "ia");
+      await noter(supabase, data.id, `Règle Miya lancée : ${regle.titre}.`, "ia");
       if (missionId) redirect(`/espace/missions/${missionId}`);
       redirect(`/espace/dossiers/${data.id}`);
     }
@@ -155,7 +155,7 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
       entreeAgentVente(depart.id, { ...v, client: titre, equipement: type }), fichiers, { dossierId: data.id, conserver: false });
     if (res.ok && res.missionId) redirect(`/espace/missions/${res.missionId}`);
     if (!res.ok) {
-      await supabase.from("observations").insert({ dossier_id: data.id, auteur: "opticien", texte: `⚠️ Miya n'a pas pu lancer la suite : ${res.error}` });
+      await supabase.from("observations").insert({ dossier_id: data.id, auteur: "opticien", texte: `Miya n'a pas pu lancer la suite : ${res.error}` });
     }
   }
   redirect(`/espace/dossiers/${data.id}`);
@@ -304,7 +304,7 @@ export async function ajouterDocumentsDossier(form: FormData) {
   const noms = docs.noms.join(", ");
   await supabase.from("observations").insert({
     dossier_id: id, auteur: "opticien", genre: "commentaire", auteur_nom: user.email?.split("@")[0] ?? null,
-    texte: `📎 Documents ajoutés : ${noms}`,
+    texte: `Documents ajoutés : ${noms}`,
   });
   await supabase.from("dossiers").update({ updated_at: new Date().toISOString() }).eq("id", id);
   // Dossier « En attente de document » : la mission bloquée repart toute seule
@@ -412,7 +412,7 @@ export async function enregistrerPec(runId: string) {
     });
     await supabase.from("taches").insert({
       type: "pec", source: "agent", dossier_id: dossierId,
-      titre: `🏥 Envoyer la demande de prise en charge — ${client} (${o.plateforme})`,
+      titre: `Envoyer la demande de prise en charge — ${client} (${o.plateforme})`,
       detail: `Montant demandé : ${o.montant_demande_mutuelle} €\n\nÀ faire sur ${o.plateforme} :\n${etapes}`,
       lien: { run_id: runId },
     });
@@ -428,10 +428,10 @@ export async function enregistrerPec(runId: string) {
     }
     await supabase.from("taches").insert({
       type: "pec", source: "agent", dossier_id: dossierId,
-      titre: `🏥 Annuler la prise en charge n° ${o.numero_pec ?? "?"} — ${client} (${o.plateforme})`,
+      titre: `Annuler la prise en charge n° ${o.numero_pec ?? "?"} — ${client} (${o.plateforme})`,
       detail: `Motif : ${o.motif_annulation ?? "—"}\n\nÀ faire sur ${o.plateforme} :\n${etapes}` +
         (o.message_mutuelle ? `\n\nMessage à envoyer si pas d'annulation en ligne :\n${o.message_mutuelle}` : "") +
-        (pec ? "" : "\n\n⚠️ PEC introuvable dans l'application : vérifier le numéro."),
+        (pec ? "" : "\n\nPEC introuvable dans l'application : vérifier le numéro."),
       lien: { run_id: runId },
     });
     await noter(supabase, dossierId, `Annulation de la PEC n° ${o.numero_pec ?? "?"} préparée (${o.plateforme}). Motif : ${o.motif_annulation ?? "—"}.`, "ia");
@@ -473,7 +473,7 @@ export async function majPec(form: FormData) {
     });
     await supabase.from("taches").insert({
       type: "pec", source: "agent", dossier_id: pec.dossier_id,
-      titre: `🔴 PEC refusée — ${pec.client_nom}`,
+      titre: `PEC refusée — ${pec.client_nom}`,
       detail: `Motif : ${motif || "non précisé"}\nCorriger et renvoyer la demande, ou préparer une dérogation.`,
     });
   }
@@ -712,7 +712,7 @@ export async function repondreSujet(sujetId: string, reponses: Record<string, st
   return { ok: true };
 }
 
-/** 👁 Mot de passe d'un site du magasin, affiché à la demande de l'opticien (jamais celui d'un autre magasin). */
+/** Mot de passe d'un site du magasin, affiché à la demande de l'opticien (jamais celui d'un autre magasin). */
 export async function revelerMotDePasse(id: string): Promise<{ ok: boolean; mot_de_passe?: string }> {
   const { user } = await requireUser();
   const { data: a } = await createAdminClient().from("acces").select("mot_de_passe_chiffre")
@@ -745,7 +745,7 @@ export async function completerAccesChrome(lignes: { cible_id: string; identifia
     }
   }
   revalidatePath("/espace/acces");
-  return { ok: true, message: `✅ Complété : ${mdp} mot(s) de passe et ${ident} identifiant(s) ajoutés. Aucun site ajouté. Pensez à supprimer le fichier CSV.` };
+  return { ok: true, message: `Complété : ${mdp} mot(s) de passe et ${ident} identifiant(s) ajoutés. Aucun site ajouté. Pensez à supprimer le fichier CSV.` };
 }
 
 export async function importerAccesChrome(lignes: LigneImport[]): Promise<{ ok: boolean; message: string }> {
@@ -783,7 +783,7 @@ export async function importerAccesChrome(lignes: LigneImport[]): Promise<{ ok: 
     }
   }
   revalidatePath("/espace/acces");
-  return { ok: true, message: `✅ ${crees} site(s) ajouté(s), ${mis} mis à jour. Pensez à supprimer le fichier CSV de l'ordinateur.` };
+  return { ok: true, message: `${crees} site(s) ajouté(s), ${mis} mis à jour. Pensez à supprimer le fichier CSV de l'ordinateur.` };
 }
 
 /** Où travaille l'assistant : Chrome du PC du magasin (mots de passe enregistrés) ou serveur. */
@@ -857,7 +857,7 @@ export async function modifierAcces(form: FormData) {
   retour(error ? "erreur=enregistrement" : `ok=${id}`);
 }
 
-// ---------------------------------------------------------------- 🎓 Apprendre au robot
+// ---------------------------------------------------------------- Apprendre au robot
 /** Démonstration : le robot ouvre le site et passe la main ; vos gestes deviennent une procédure. */
 export async function lancerApprentissage(form: FormData) {
   const { supabase } = await requireCreateur();
@@ -865,7 +865,7 @@ export async function lancerApprentissage(form: FormData) {
   const tache = txt(form, "titre");
   if (!accesId || !tache) return;
   const { data: m } = await supabase.from("missions").insert({
-    acces_id: accesId, type: "apprentissage", titre: `🎓 Apprendre : ${tache}`, donnees: { titre_tache: tache },
+    acces_id: accesId, type: "apprentissage", titre: `Apprendre : ${tache}`, donnees: { titre_tache: tache },
     instructions: `Démonstration par l'opticien : « ${tache} ».`, statut: "en_attente",
   }).select("id").single();
   if (m) redirect(`/espace/missions/${m.id}`);
@@ -902,7 +902,7 @@ export async function lancerSavoirFaire(id: string) {
   if (missionId) redirect(`/espace/missions/${missionId}`);
 }
 
-/** ⏰ Planifier un savoir-faire (tous les jours, chaque semaine ou chaque mois, à une heure donnée). */
+/** Planifier un savoir-faire (tous les jours, chaque semaine ou chaque mois, à une heure donnée). */
 export async function planifierSavoirFaire(form: FormData) {
   const { supabase } = await requireCreateur();
   const frequence = txt(form, "frequence");
@@ -939,7 +939,7 @@ export async function viderHistorique() {
   revalidatePath("/espace/historique");
 }
 
-/** ✨ Reformule des gestes bruts (mode démo) en procédure claire : un seul petit appel à Claude. */
+/** Reformule des gestes bruts (mode démo) en procédure claire : un seul petit appel à Claude. */
 export async function mettreAuPropre(id: string) {
   const { supabase } = await requireCreateur();
   const { data: sf } = await supabase.from("savoir_faire").select("titre, procedure").eq("id", id).maybeSingle();
@@ -957,7 +957,7 @@ par ce qu'elles représentent. Ne garde aucune donnée personnelle.`,
   revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
 }
 
-/** 🧪 Mode démo : aucun appel à Claude, aucun crédit consommé. */
+/** Mode démo : aucun appel à Claude, aucun crédit consommé. */
 export async function basculerModeDemo(actif: boolean) {
   const { supabase, user } = await requireUser();
   // Le mode réel (crédits Claude) est réservé aux magasins abonnés ; le créateur peut toujours basculer
@@ -984,7 +984,7 @@ async function noeudsTaches(supabase: Awaited<ReturnType<typeof requireUser>>["s
   return (data ?? []).map((r) => ({ id: r.id as string, titre: r.titre as string, etapes: etapesDe(r) }));
 }
 
-// ---------------------------------------------------------------- 🛠️ Admin : tâches de Miya
+// ---------------------------------------------------------------- Admin : tâches de Miya
 /** Nouvelle tâche (brouillon non publié), puis ouverture de l'éditeur étape par étape. */
 export async function creerTacheMiya(form: FormData) {
   const { supabase } = await requireCreateur();
@@ -1060,13 +1060,13 @@ export async function restaurerVersionTache(versionId: number) {
   redirect(`/espace/admin/taches/${id}?restauree=1`);
 }
 
-/** 🎓 Le robot ouvre le site et vous regarde faire : vos gestes remplacent les étapes de cette tâche. */
+/** Le robot ouvre le site et vous regarde faire : vos gestes remplacent les étapes de cette tâche. */
 export async function montrerTacheMiya(id: string) {
   const { supabase } = await requireCreateur();
   const { data: sf } = await supabase.from("savoir_faire").select("titre, acces_id").eq("id", id).maybeSingle();
   if (!sf?.acces_id) redirect(`/espace/admin/taches/${id}?erreur=site`);
   const { data: m } = await supabase.from("missions").insert({
-    acces_id: sf.acces_id, type: "apprentissage", titre: `🎓 Apprendre : ${sf.titre}`,
+    acces_id: sf.acces_id, type: "apprentissage", titre: `Apprendre : ${sf.titre}`,
     donnees: { titre_tache: sf.titre, savoir_faire_id: id },
     instructions: `Démonstration par le créateur de Miya : « ${sf.titre} ».`, statut: "en_attente",
   }).select("id").single();
@@ -1110,12 +1110,12 @@ export async function lancerTacheMiya(form: FormData) {
   const { data: acces } = await supabase.from("acces").select("id").eq("nom", sf.site ?? "").limit(1).maybeSingle();
   if (!acces) {
     if (!dossierId) redirect(`/espace/tableau?manque=${encodeURIComponent(sf.site ?? "")}`);
-    await noter(supabase, dossierId, `⚠️ Tâche « ${sf.titre} » : ajoutez d'abord votre accès « ${sf.site} » dans Accès.`);
+    await noter(supabase, dossierId, `Tâche « ${sf.titre} » : ajoutez d'abord votre accès « ${sf.site} » dans Accès.`);
     revalidatePath(`/espace/dossiers/${dossierId}`);
     return;
   }
   const missionId = await missionDepuisSavoir(supabase, user.id, { ...sf, acces_id: acces.id }, "manuel", dossierId);
-  if (dossierId) await noter(supabase, dossierId, `▶️ Tâche Miya lancée : ${sf.titre}.`);
+  if (dossierId) await noter(supabase, dossierId, `Tâche Miya lancée : ${sf.titre}.`);
   if (missionId) redirect(`/espace/missions/${missionId}`);
 }
 

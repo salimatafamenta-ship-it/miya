@@ -20,7 +20,7 @@ export default async function AdminPage() {
 
   return (
     <div className="stack-lg">
-      <h1>🛠️ Amélioration continue — tous les magasins</h1>
+      <h1>Amélioration continue — tous les magasins</h1>
 
       <section className="card">
         <h2>Ajouter une règle (appliquée immédiatement partout)</h2>
@@ -63,7 +63,7 @@ export default async function AdminPage() {
         <h2>Règles actives ({validees?.length ?? 0})</h2>
         {(validees ?? []).map((l) => (
           <div key={l.id} className="row between lecon">
-            <span><strong>{l.agent_id}</strong> {l.origine === "admin" ? "👤" : "🤖"} — {l.texte}</span>
+            <span><strong>{l.agent_id}</strong> {l.origine === "admin" ? "" : ""} — {l.texte}</span>
             <form action={statuerLecon.bind(null, l.id, "rejetee")}><button className="secondary">Retirer</button></form>
           </div>
         ))}
@@ -72,7 +72,7 @@ export default async function AdminPage() {
       <section className="card">
         <h2>Dernières corrections des opticiens</h2>
         <ul>{(retours ?? []).map((r, i) => (
-          <li key={i}><strong>{r.agent_id}</strong> — {r.commentaire}{r.correction && <> → <em>{r.correction}</em></>}</li>
+          <li key={i}><strong>{r.agent_id}</strong> — {r.commentaire}{r.correction && <> : <em>{r.correction}</em></>}</li>
         ))}</ul>
       </section>
     </div>

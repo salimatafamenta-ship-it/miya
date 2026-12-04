@@ -1,3 +1,5 @@
+import { IconeMetier } from "@/components/IconeMetier";
+import { Play } from "lucide-react";
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { AGENTS } from "@/lib/agents/definitions";
@@ -31,9 +33,9 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
     <div className="stack-lg">
       {(enCours ?? []).map((m) => (
         <Link key={m.id} href={`/espace/missions/${m.id}`} className="bandeau-direct">
-          <span className={m.statut === "en_attente" ? "" : "point-direct"}>{m.statut === "en_attente" ? "⏳" : ""}</span>
-          <strong>{m.statut === "prise_en_main" ? "🙋 Miya a besoin de vous :" : m.statut === "en_cours" ? "Miya travaille en ce moment :" : "Bientôt :"}</strong> {m.titre}
-          <span className="muted">— regarder en direct →</span>
+          <span className={m.statut === "en_attente" ? "" : "point-direct"}>{m.statut === "en_attente" ? "" : ""}</span>
+          <strong>{m.statut === "prise_en_main" ? "Miya a besoin de vous :" : m.statut === "en_cours" ? "Miya travaille en ce moment :" : "Bientôt :"}</strong> {m.titre}
+          <span className="muted">— regarder en direct</span>
         </Link>
       ))}
       <section className="kpis">
@@ -55,10 +57,10 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
             <h2>À faire</h2>
             <span className="row">
               {!!taches?.length && (
-                <form action={supprimerDoublons}><button className="secondary">🧹 Supprimer les doublons</button></form>
+                <form action={supprimerDoublons}><button className="secondary">Supprimer les doublons</button></form>
               )}
               {boite && (
-                <form action={releverMaintenant}><button className="secondary">📥 Relever les emails</button></form>
+                <form action={releverMaintenant}><button className="secondary">Relever les emails</button></form>
               )}
             </span>
           </div>
@@ -68,7 +70,7 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
           {taches?.length ? (
             <ul className="taches">{(taches as TacheRow[]).map((t) => <Tache key={t.id} t={t} />)}</ul>
           ) : (
-            <p className="muted">Rien à faire pour l'instant 🎉</p>
+            <p className="muted">Rien à faire pour l'instant </p>
           )}
         </section>
       </div>
@@ -81,20 +83,20 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
             {tachesMiya.map((t) => (
               <form key={t.id} action={lancerTacheMiya} className="tuile">
                 <input type="hidden" name="tache_id" value={t.id} />
-                <span className="big">🧩</span>
+                <span className="big"></span>
                 <strong>{t.titre}</strong>
                 <span className="muted">{t.description || (t.site ? `Sur ${t.site}` : "")}</span>
-                <button className="secondary petit">▶️ Lancer</button>
+                <button className="secondary petit"><Play size={16} strokeWidth={1.75} aria-hidden />Lancer</button>
               </form>
             ))}
           </div>
-        ) : <p className="muted">Aucune tâche disponible pour l'instant. Pour un client, passez par <Link href="/espace/vente">＋ Nouvelle vente</Link> ou sa fiche dossier.</p>}
+        ) : <p className="muted">Aucune tâche disponible pour l'instant. Pour un client, passez par <Link href="/espace/vente">Nouvelle vente</Link> ou sa fiche dossier.</p>}
         <details className="card">
           <summary>Autres assistants (ordonnance, devis, dérogation, stock, courrier…)</summary>
           <div className="tuiles">
             {AGENTS.map((a) => (
               <Link key={a.id} href={`/espace/agents/${a.id}`} className="tuile">
-                <span className="big">{a.icone}</span>
+                <span className="tuile-icone"><IconeMetier nom={a.icone} taille={24} /></span>
                 <strong>{a.titre}</strong>
                 <span className="muted">{a.description}</span>
               </Link>

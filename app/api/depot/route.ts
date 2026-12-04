@@ -72,7 +72,7 @@ export async function POST(req: NextRequest) {
     if (mag.mode_demo) {
       await admin.from("taches").insert({
         owner_id: ownerId, type: "depot", source: "agent",
-        titre: `📂 Nouveau scan dans « ${dossier} » (mode démo)`,
+        titre: `Nouveau scan dans « ${dossier} » (mode démo)`,
         detail: `${chemins.length} fichier(s) déposé(s). En mode réel, Miya aurait créé le dossier et lancé la suite.`,
       });
       return NextResponse.json({ ok: true, demo: true });

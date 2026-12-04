@@ -1,3 +1,4 @@
+import { Search } from "lucide-react";
 import Link from "next/link";
 import { adminDb, chargerClients, chargerParametres } from "@/lib/pilotage";
 import {
@@ -23,9 +24,9 @@ export default async function Clients({ searchParams }: { searchParams: Promise<
 
       <form className="filtres" action="/espace/admin/clients">
         <div className="composer">
-          <span aria-hidden className="composer-icone">⌕</span>
+          <span className="composer-icone"><Search size={20} strokeWidth={1.75} aria-hidden /></span>
           <input name="q" defaultValue={q} placeholder="Magasin, email, téléphone, ville, logiciel…" aria-label="Rechercher un client" />
-          <button className="rond" aria-label="Rechercher">↑</button>
+          <button className="rond" aria-label="Rechercher"><Search size={18} strokeWidth={1.75} aria-hidden /></button>
         </div>
         <div className="row filtres-ligne">
           <Link href={`/espace/admin/clients${q ? `?q=${encodeURIComponent(q)}` : ""}`} className={`puce${!statut ? " actif" : ""}`}>Tous · {tous.length}</Link>

@@ -1,4 +1,5 @@
 "use client";
+import { X } from "lucide-react";
 
 import { useEffect, useRef, useState } from "react";
 
@@ -108,7 +109,7 @@ export function PiecesJointes({ name, texte = "Ordonnance, carte mutuelle, devis
         onDrop={(e) => { e.preventDefault(); setSurvol(false); ajouter(e.dataTransfer.files); }}>
         <input type="file" multiple accept="image/*,application/pdf"
           onChange={(e) => { ajouter(e.target.files); e.target.value = ""; }} />
-        <strong>{prepa ? "⏳ Préparation des fichiers…" : pieces.length ? "➕ Ajouter d'autres documents" : `📎 ${texte}`}</strong>
+        <strong>{prepa ? "Préparation des fichiers…" : pieces.length ? "Ajouter d'autres documents" : `${texte}`}</strong>
         <span className="muted">Photo ou PDF, un ou plusieurs à la fois (cliquez ou glissez ici).</span>
       </label>
 
@@ -117,7 +118,7 @@ export function PiecesJointes({ name, texte = "Ordonnance, carte mutuelle, devis
           {pieces.map((p, i) => (
             <li key={p.id}>
               <a href={p.apercu} target="_blank" rel="noreferrer" className="pieces-vignette" title="Voir">
-                {p.fichier.type.startsWith("image/") ? <img src={p.apercu} alt={p.fichier.name} /> : <span>📄 PDF</span>}
+                {p.fichier.type.startsWith("image/") ? <img src={p.apercu} alt={p.fichier.name} /> : <span>PDF</span>}
               </a>
               <div className="stack pieces-info">
                 <span className="pieces-nom">{p.fichier.name}</span>
@@ -129,7 +130,7 @@ export function PiecesJointes({ name, texte = "Ordonnance, carte mutuelle, devis
                   </select>
                 )}
               </div>
-              <button type="button" className="secondary petit" onClick={() => retirer(p.id)} aria-label={`Retirer ${p.fichier.name}`}>✕</button>
+              <button type="button" className="secondary petit" onClick={() => retirer(p.id)} aria-label={`Retirer ${p.fichier.name}`}><X size={18} strokeWidth={1.75} aria-hidden /></button>
             </li>
           ))}
         </ul>

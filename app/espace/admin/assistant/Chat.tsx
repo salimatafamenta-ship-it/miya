@@ -1,5 +1,6 @@
 "use client";
 
+import { ArrowUp, Square } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -93,7 +94,7 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
         }
       }
     } catch {
-      majDerniere((b) => ({ ...b, erreur: arret.signal.aborted ? "Réponse arrêtée. Les actions déjà marquées ✓ restent faites ; aucune mission n'a été arrêtée." : "Connexion perdue. Réessayez." }));
+      majDerniere((b) => ({ ...b, erreur: arret.signal.aborted ? "Réponse arrêtée. Les actions déjà marquées restent faites ; aucune mission n'a été arrêtée." : "Connexion perdue. Réessayez." }));
     } finally {
       arretRef.current = null;
       setEnCours(false);
@@ -147,7 +148,7 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
                   {b.actions.map((a) => (
                     <li key={a.id} className={`action${a.ecriture ? " ecriture" : ""}${a.ok === false ? " echec" : ""}${a.confirmation?.etat === "attente" ? " a-confirmer" : ""}`}>
                       <span className="action-etat" aria-hidden>
-                        {a.confirmation?.etat === "attente" ? "?" : a.ok === undefined ? <span className="rond-attente" /> : a.ok ? (a.ecriture ? "✓" : "◦") : "!"}
+                        {a.confirmation?.etat === "attente" ? "?" : a.ok === undefined ? <span className="rond-attente" /> : a.ok ? (a.ecriture ? "" : "") : "!"}
                       </span>
                       <span>
                         {a.confirmation ? a.confirmation.texte : (LIBELLE_OUTIL[a.nom] ?? a.nom)}
@@ -157,11 +158,11 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
                       {a.confirmation?.etat === "attente" ? (
                         <span className="row action-boutons">
                           <button type="button" className="petit" disabled={enCours || !!confirmant} onClick={() => decider(a, true)}>
-                            {confirmant === a.id ? "⏳" : "Confirmer"}
+                            {confirmant === a.id ? "" : "Confirmer"}
                           </button>
                           <button type="button" className="secondary petit" disabled={enCours || !!confirmant} onClick={() => decider(a, false)}>Annuler</button>
                         </span>
-                      ) : a.lien && a.ok && a.ecriture && <Link href={a.lien} className="action-lien">Voir →</Link>}
+                      ) : a.lien && a.ok && a.ecriture && <Link href={a.lien} className="action-lien">Voir</Link>}
                     </li>
                   ))}
                 </ul>
@@ -181,8 +182,8 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); envoyer(saisie); } }}
             placeholder="Demandez à Miya… (Entrée pour envoyer, Maj+Entrée pour aller à la ligne)" aria-label="Message" />
           {enCours
-            ? <button type="button" className="rond stop" onClick={() => arretRef.current?.abort()} aria-label="Arrêter la réponse" title="Arrêter">■</button>
-            : <button className="rond" disabled={!saisie.trim()} aria-label="Envoyer">↑</button>}
+            ? <button type="button" className="rond stop" onClick={() => arretRef.current?.abort()} aria-label="Arrêter la réponse" title="Arrêter"><Square size={16} strokeWidth={1.75} aria-hidden /></button>
+            : <button className="rond" disabled={!saisie.trim()} aria-label="Envoyer"><ArrowUp size={20} strokeWidth={1.75} aria-hidden /></button>}
         </div>
         <p className="muted chat-note">Les actions faites apparaissent en cartes. Les plus lourdes (suspendre, résilier, publier, annuler une facture, changer le tarif) attendent votre clic sur « Confirmer ».</p>
       </form>

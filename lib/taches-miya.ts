@@ -23,7 +23,7 @@ export function procedureDepuisEtapes(etapes: Etape[], minis: Map<string, MiniTa
   return etapes.filter((e) => e.texte.trim() || e.brique).map((e, i) => {
     const n = `${prefixe}${i + 1}`;
     const retrait = "   ".repeat(prefixe.split(".").length - 1);
-    const attention = e.attention?.trim() ? `\n${retrait}   ⚠️ ${e.attention.trim()}` : "";
+    const attention = e.attention?.trim() ? `\n${retrait}   ${e.attention.trim()}` : "";
     const mini = e.brique ? minis.get(e.brique) : undefined;
     if (e.brique && mini && !vues.includes(mini.id) && vues.length < 6) {
       const sous = procedureDepuisEtapes(mini.etapes, minis, `${n}.`, [...vues, mini.id]);

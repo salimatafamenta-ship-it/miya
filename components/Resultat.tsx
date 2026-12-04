@@ -1,4 +1,5 @@
 "use client";
+import { IconeMetier } from "@/components/IconeMetier";
 
 import { useState, useTransition } from "react";
 import { getAgent } from "@/lib/agents/definitions";
@@ -45,7 +46,7 @@ function Champs({ o }: { o: Record<string, unknown> }) {
 export function Resultat({ res }: { res: R }) {
   const [pending, start] = useTransition();
   const [retour, setRetour] = useState<"aucun" | "ouvert" | "envoye">("aucun");
-  if (!res.ok) return <p className="error">⚠️ {res.error} — une tâche a été ajoutée à votre liste.</p>;
+  if (!res.ok) return <p className="error">{res.error} — une tâche a été ajoutée à votre liste.</p>;
 
   const agent = getAgent(res.agentId);
   const sup = res.output.supervision as { valide: boolean; problemes: string[] } | undefined;
@@ -56,10 +57,10 @@ export function Resultat({ res }: { res: R }) {
 
   return (
     <div className="card resultat">
-      <h2>{agent?.icone} {agent?.titre}</h2>
+      <h2 className="titre-icone"><IconeMetier nom={agent?.icone} />{agent?.titre}</h2>
       {sup && (
         <p className={sup.valide ? "info" : "warn"}>
-          {sup.valide ? "✅ Vérifié par le double contrôle de Miya" : "⚠️ Le superviseur a relevé des points à vérifier (voir ci-dessous)"}
+          {sup.valide ? "Vérifié par le double contrôle de Miya" : "Le superviseur a relevé des points à vérifier (voir ci-dessous)"}
         </p>
       )}
       <Champs o={res.output} />
@@ -70,7 +71,7 @@ export function Resultat({ res }: { res: R }) {
             {pending ? "…" : agent.action.label}
           </button>
         )}
-        {res.dossierId && <a href={`/espace/dossiers/${res.dossierId}`} className="btn secondary">📁 Voir le dossier</a>}
+        {res.dossierId && <a href={`/espace/dossiers/${res.dossierId}`} className="btn secondary">Voir le dossier</a>}
         <button className="secondary" onClick={() => navigator.clipboard.writeText(JSON.stringify(res.output, null, 2))}>
           Copier
         </button>
@@ -80,9 +81,9 @@ export function Resultat({ res }: { res: R }) {
               <input type="hidden" name="run_id" value={res.runId ?? ""} />
               <input type="hidden" name="agent_id" value={res.agentId} />
               <input type="hidden" name="correct" value="oui" />
-              <button className="secondary">👍 Correct</button>
+              <button className="secondary">Correct</button>
             </form>
-            <button className="secondary" onClick={() => setRetour("ouvert")}>✏️ Corriger</button>
+            <button className="secondary" onClick={() => setRetour("ouvert")}>Corriger</button>
           </>
         )}
         {retour === "envoye" && <span className="muted">Merci, l'assistant apprend de vos retours.</span>}

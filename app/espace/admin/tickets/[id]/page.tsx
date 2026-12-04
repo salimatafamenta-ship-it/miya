@@ -1,3 +1,4 @@
+import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -31,22 +32,22 @@ export default async function TicketAdminPage({ params }: { params: Promise<{ id
 
   return (
     <div className="stack-lg">
-      <Link href="/espace/admin/tickets" className="muted">← Tickets</Link>
+      <Link href="/espace/admin/tickets" className="muted"><ArrowLeft size={18} strokeWidth={1.75} aria-hidden />Tickets</Link>
       <header className="stack">
-        <span className="muted">{numeroTicket(t.numero)} · {LIBELLE_CATEGORIE[t.categorie]}{t.urgence === "urgente" ? " · 🔴 Urgent" : ""} · ouvert le {new Date(t.created_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" })}</span>
+        <span className="muted">{numeroTicket(t.numero)} · {LIBELLE_CATEGORIE[t.categorie]}{t.urgence === "urgente" ? " · Urgent" : ""} · ouvert le {new Date(t.created_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" })}</span>
         <h1>{t.titre}</h1>
         <div className="row">
           <span>{LIBELLE_STATUT_ADMIN[t.statut]}</span>
           {t.statut === "ouvert" && (
             <form action={prendreTicket}><input type="hidden" name="ticket_id" value={t.id} />
-              <BoutonEnvoi className="secondary petit" attente="⏳">🙋 Je m'en occupe</BoutonEnvoi></form>
+              <BoutonEnvoi className="secondary petit" attente="">Je m'en occupe</BoutonEnvoi></form>
           )}
           <form action={changerStatutTicketAdmin} className="row">
             <input type="hidden" name="ticket_id" value={t.id} />
             <select name="statut" defaultValue={t.statut} aria-label="Statut">
               {STATUTS_TICKET.map((s) => <option key={s.id} value={s.id}>{LIBELLE_STATUT_ADMIN[s.id]}</option>)}
             </select>
-            <BoutonEnvoi className="secondary petit" attente="⏳">Changer</BoutonEnvoi>
+            <BoutonEnvoi className="secondary petit" attente="">Changer</BoutonEnvoi>
           </form>
         </div>
       </header>
@@ -62,11 +63,11 @@ export default async function TicketAdminPage({ params }: { params: Promise<{ id
         <aside className="stack-lg">
           <section className="card stack">
             <h2>Contexte</h2>
-            <span>🏪 <Link href={`/espace/admin/clients/${t.owner_id}`}>{mag?.nom || c.magasin || "Magasin"}</Link>{t.auteur_nom ? ` · ${t.auteur_nom}` : ""}</span>
-            <span>💻 Logiciel : {c.logiciel || "non renseigné"}{c.mode_demo ? " · mode démo" : ""}</span>
-            {c.page && <span>📍 Page : <code>{c.page}</code></span>}
-            {c.dossier && <span>📁 Dossier : {c.dossier.titre} ({c.dossier.type}, {c.dossier.etape})</span>}
-            {c.mission && <span>🤖 Mission : {c.mission.titre} — {c.mission.statut}</span>}
+            <span><Link href={`/espace/admin/clients/${t.owner_id}`}>{mag?.nom || c.magasin || "Magasin"}</Link>{t.auteur_nom ? ` · ${t.auteur_nom}` : ""}</span>
+            <span>Logiciel : {c.logiciel || "non renseigné"}{c.mode_demo ? " · mode démo" : ""}</span>
+            {c.page && <span>Page : <code>{c.page}</code></span>}
+            {c.dossier && <span>Dossier : {c.dossier.titre} ({c.dossier.type}, {c.dossier.etape})</span>}
+            {c.mission && <span>Mission : {c.mission.titre} — {c.mission.statut}</span>}
             {c.mission?.resume && <p className="muted">Compte rendu : {c.mission.resume}</p>}
           </section>
 
@@ -83,7 +84,7 @@ export default async function TicketAdminPage({ params }: { params: Promise<{ id
 
           {(t.categorie === "erreur_miya" || sfId) && (
             <section className="card stack">
-              <h2>🧩 Transformer en correction</h2>
+              <h2>Transformer en correction</h2>
               <p className="muted">Corrigez l'étape de la tâche (ou de la mini-tâche) en cause : la correction vaut pour tous les magasins.</p>
               <Link className="btn secondary" href={sfId ? `/espace/admin/taches/${sfId}?ticket=${t.id}` : "/espace/admin/taches"}>
                 {sfId ? "Ouvrir la tâche concernée" : "Ouvrir les tâches de Miya"}

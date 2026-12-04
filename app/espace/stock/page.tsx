@@ -13,7 +13,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
     <div className="stack-lg">
       <div className="row between">
         <h1>Stock montures</h1>
-        <Link href="/espace/agents/stock" className="btn">📷 Scanner une livraison</Link>
+        <Link href="/espace/agents/stock" className="btn">Scanner une livraison</Link>
       </div>
       <form className="row">
         <input name="q" defaultValue={q} placeholder="Rechercher marque, modèle, référence ou code-barres…" />

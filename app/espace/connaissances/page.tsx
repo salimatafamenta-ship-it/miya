@@ -1,3 +1,4 @@
+import { IconeMetier } from "@/components/IconeMetier";
 import { requireUser } from "@/lib/supabase/server";
 import { PLATEFORMES, SUJETS, VERRIERS, slug, type Sujet } from "@/lib/connaissances";
 import { questionsUtiles, sujetConnu, type Connaissances } from "@/lib/connaissances-serveur";
@@ -27,15 +28,15 @@ export default async function ConnaissancesPage() {
   const pourcent = sujets.length ? Math.round((connus.length / sujets.length) * 100) : 0;
   const valeurs = Object.fromEntries(Object.entries(c).map(([k, v]) => [k, v.valeur]));
 
-  const etat = (s: Sujet) => sujetConnu(s, c) ? { t: "✅ Connu", cl: "etape-paye" }
-    : statut.get(s.id) === "ignore" ? { t: "❓ Je ne sais pas", cl: "etape-devis" }
-    : statut.has(s.id) ? { t: "⏳ À compléter", cl: "etape-pec_a_faire" }
-    : { t: "⏳ Demandé à la 1re fois", cl: "etape-commande" };
+  const etat = (s: Sujet) => sujetConnu(s, c) ? { t: "Connu", cl: "etape-paye" }
+    : statut.get(s.id) === "ignore" ? { t: "Je ne sais pas", cl: "etape-devis" }
+    : statut.has(s.id) ? { t: "À compléter", cl: "etape-pec_a_faire" }
+    : { t: "Demandé à la 1re fois", cl: "etape-commande" };
 
   return (
     <div className="stack-lg">
       <div>
-        <h1>🧠 Ce que Miya sait de votre magasin</h1>
+        <h1>Ce que Miya sait de votre magasin</h1>
         <p className="muted">
           Pas besoin de tout remplir : la première fois que Miya touche un sujet (une PEC Almerys, une commande, une facture…),
           elle vous pose ses questions. Vous pouvez aussi répondre en avance ou corriger ici.
@@ -64,7 +65,7 @@ export default async function ConnaissancesPage() {
                 return (
                   <div key={s.id} className="card carte-site stack">
                     <div className="row between">
-                      <h3>{s.icone} {s.titre.replace(/^Première (fois avec|commande chez) /, "")}</h3>
+                      <h3 className="titre-icone"><IconeMetier nom={s.icone} />{s.titre.replace(/^Première (fois avec|commande chez) /, "")}</h3>
                       <span className={`badge ${e.cl}`}>{e.t}</span>
                     </div>
                     <ul className="sites-carte">
@@ -77,7 +78,7 @@ export default async function ConnaissancesPage() {
                       {!repondues.length && <li className="muted">{s.pourquoi}</li>}
                       {repondues.length > 4 && <li className="muted">… et {repondues.length - 4} autre(s) réponse(s)</li>}
                     </ul>
-                    <BoutonSujet sujetId={s.id} libelle={repondues.length ? "✏️ Voir / modifier" : "Répondre maintenant"} />
+                    <BoutonSujet sujetId={s.id} libelle={repondues.length ? "Voir / modifier" : "Répondre maintenant"} />
                   </div>
                 );
               })}

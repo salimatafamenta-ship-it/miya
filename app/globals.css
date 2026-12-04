@@ -1244,3 +1244,11 @@ pre, .procedure { overflow-x: auto; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
 }
+
+/* ===== Icônes métier (Lucide) et liens retour ===== */
+.retour { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: var(--muted); font-size: 14px; font-weight: 500; }
+.retour:hover { color: var(--text); }
+.retour svg { flex: none; }
+.titre-icone { display: flex; align-items: center; gap: 12px; }
+.titre-icone svg { flex: none; color: var(--muted); }
+.tuile-icone { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 12px; background: var(--hover); color: var(--text); flex: none; }

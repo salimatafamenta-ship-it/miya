@@ -43,7 +43,7 @@ export async function repondreTicketAdmin(form: FormData) {
   if (!interne && texte && t.dossier_id) {
     await db.from("observations").insert({
       owner_id: t.owner_id, dossier_id: t.dossier_id, auteur: "ia",
-      texte: `💬 Réponse de l'équipe Miya sur le ticket ${numeroTicket(t.numero)} (voir Support).`,
+      texte: `Réponse de l'équipe Miya sur le ticket ${numeroTicket(t.numero)} (voir Support).`,
     });
   }
   revalidatePath(`/espace/admin/tickets/${id}`);

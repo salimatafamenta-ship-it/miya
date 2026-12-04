@@ -8,9 +8,9 @@ import {
 } from "@/lib/abonnements";
 
 const PLANIFS: Record<string, string> = {
-  tri_emails: "📥 Relever et trier les emails, préparer les réponses (toutes les heures)",
-  relances_impayes: "🔔 Préparer les relances des factures en retard (chaque jour)",
-  synthese_hebdo: "📊 Synthèse des paiements en attente (chaque semaine)",
+  tri_emails: "Relever et trier les emails, préparer les réponses (toutes les heures)",
+  relances_impayes: "Préparer les relances des factures en retard (chaque jour)",
+  synthese_hebdo: "Synthèse des paiements en attente (chaque semaine)",
 };
 
 export default async function ReglagesPage({ searchParams }: { searchParams: Promise<{ abonnement?: string }> }) {
@@ -36,7 +36,7 @@ export default async function ReglagesPage({ searchParams }: { searchParams: Pro
 
       {abo && (
         <section className="card stack">
-          <h2>💳 Mon abonnement <span className={`badge ${BADGE_ABONNEMENT[statutAbo]}`}>{LIBELLE_ABONNEMENT[statutAbo]}</span></h2>
+          <h2>Mon abonnement <span className={`badge ${BADGE_ABONNEMENT[statutAbo]}`}>{LIBELLE_ABONNEMENT[statutAbo]}</span></h2>
           <p className="muted">
             {statutAbo === "essai"
               ? `Essai gratuit jusqu'au ${dateFr(abo.essai_fin)}, puis ${euros(prixEffectif(abo, Number(plateforme?.prix_mensuel_ht ?? 990)))} HT par mois, sans engagement.`
@@ -61,20 +61,20 @@ export default async function ReglagesPage({ searchParams }: { searchParams: Pro
       )}
 
       <section className="card stack">
-        <h2>🧪 Mode démo (sans intelligence artificielle)</h2>
+        <h2>Mode démo (sans intelligence artificielle)</h2>
         <p className="muted">
           Pour configurer et tester sans dépenser de crédits : les tâches Facture, Prise en charge, RA et Commande ouvrent le site
           dans Chrome et vous passent directement la main. Ce que vous faites est enregistré comme savoir-faire du robot
-          (🎓 Apprendre au robot), avec vos consignes. Les assistants qui ont besoin de l'intelligence artificielle (ordonnance, devis…) et les
+          (Apprendre au robot), avec vos consignes. Les assistants qui ont besoin de l'intelligence artificielle (ordonnance, devis…) et les
           tâches automatiques sont en pause.
         </p>
         <form action={basculerModeDemo.bind(null, !demo)}>
-          <button className={demo ? "" : "secondary"}>{demo ? "🧪 Mode démo ACTIVÉ — cliquer pour repasser en réel" : "Activer le mode démo"}</button>
+          <button className={demo ? "" : "secondary"}>{demo ? "Mode démo ACTIVÉ — cliquer pour repasser en réel" : "Activer le mode démo"}</button>
         </form>
       </section>
 
       <section className="card stack">
-        <h2>📂 Dossiers du bureau</h2>
+        <h2>Dossiers du bureau</h2>
         <p className="muted">
           Sur le PC du magasin, le robot crée sur le bureau un dossier <strong>« Miya »</strong> avec quatre sous-dossiers :
           <strong> PEC A FAIRE</strong>, <strong>DEVIS</strong>, <strong>A FACTURER</strong> et <strong>RA</strong>.
@@ -91,9 +91,9 @@ export default async function ReglagesPage({ searchParams }: { searchParams: Pro
 
       <section className="card stack">
         <h2>Mon magasin</h2>
-        <Link href="/bienvenue">📋 Modifier mes réponses au questionnaire (reste à charge, verriers, plateformes, autonomie…) →</Link>
-        <Link href="/espace/acces">🔑 Accès de l'assistant (logiciel, plateformes, verriers) →</Link>
-        <Link href="/espace/magasin">Coordonnées, SIRET, ADELI, mentions de facture →</Link>
+        <Link href="/bienvenue">Modifier mes réponses au questionnaire (reste à charge, verriers, plateformes, autonomie…)</Link>
+        <Link href="/espace/acces">Accès de l'assistant (logiciel, plateformes, verriers)</Link>
+        <Link href="/espace/magasin">Coordonnées, SIRET, ADELI, mentions de facture</Link>
       </section>
 
       <section className="card">

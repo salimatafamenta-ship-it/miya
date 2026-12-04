@@ -6,7 +6,7 @@ export default async function BienvenuePage() {
   const { data: m } = await supabase.from("magasins").select("parametres").maybeSingle();
   return (
     <main className="content narrow" style={{ margin: "0 auto" }}>
-      <h1>Bienvenue 👋</h1>
+      <h1>Bienvenue </h1>
       <p className="muted">
         Quelques questions pour régler votre assistant sur les habitudes de votre magasin.
         Comptez 5 minutes ; vous pourrez tout modifier ensuite dans Réglages.

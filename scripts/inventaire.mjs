@@ -63,7 +63,7 @@ function extraire(src) {
     if (t && t !== "…") boutons.add(t.slice(0, 80));
   }
   // Boutons à icône seule : leur nom est dans aria-label
-  for (const m of src.matchAll(/<button\b[^>]*?aria-label="([^"]+)"/g)) boutons.add(propre(m[1]).slice(0, 80));
+  for (const m of src.matchAll(/<button\b(?:=>|[^>])*?aria-label="([^"]+)"/g)) boutons.add(propre(m[1]).slice(0, 80));
   return { liens, champs, actions, boutons };
 }
 
@@ -115,7 +115,7 @@ if (!verifier) {
       const ici = actuel[p]?.[k]?.includes(x);
       if (ici) continue;
       const r = remplacements[`${k}:${x}`];
-      if (r && partout[k].has(r.par)) { deplaces.push(`${p} · ${k} « ${x} » → « ${r.par} » (${r.raison})`); continue; }
+      if (r && [].concat(r.par).some((par) => partout[k].has(par))) { deplaces.push(`${p} · ${k} « ${x} » → « ${[].concat(r.par).join(" | ")} » (${r.raison})`); continue; }
       if (partout[k].has(x)) deplaces.push(`${p} · ${k} « ${x} » (présent ailleurs)`);
       else manquants.push(`${p} · ${k} « ${x} »`);
     }

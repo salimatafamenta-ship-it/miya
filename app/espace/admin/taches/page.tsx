@@ -25,7 +25,7 @@ export default async function TachesMiya({ searchParams }: { searchParams: Promi
   return (
     <div className="stack-lg">
       <div>
-        <h1>🧩 Tâches de Miya</h1>
+        <h1>Tâches de Miya</h1>
         <p className="muted">
           Écrivez chaque tâche étape par étape, testez-la dans le navigateur, puis publiez-la :
           elle devient une option pour tous les opticiens qui ont le même site.

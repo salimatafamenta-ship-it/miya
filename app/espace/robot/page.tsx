@@ -1,3 +1,4 @@
+import { Download } from "lucide-react";
 import { headers } from "next/headers";
 import { requireUser } from "@/lib/supabase/server";
 import { reconnecterGoogle, revoquerRobot } from "../actions";
@@ -17,7 +18,7 @@ export default async function RobotPage() {
 
   return (
     <div className="stack-lg narrow">
-      <h1>🤖 Robot du magasin</h1>
+      <h1>Robot du magasin</h1>
       <p className="muted">
         Le robot Miya travaille dans Google Chrome, sur un PC du magasin, avec le compte Google du magasin :
         il retrouve vos mots de passe enregistrés et se connecte depuis le magasin, comme vous.
@@ -28,7 +29,7 @@ export default async function RobotPage() {
         {(robots ?? []).map((r) => (
           <div key={r.id} className="row between lecon">
             <span>
-              {enLigne(r.id) ? "🟢" : "⚪"} <strong>{r.nom}</strong>
+              {enLigne(r.id) ? "" : ""} <strong>{r.nom}</strong>
               <br /><span className="muted">
                 {enLigne(r.id) ? "En ligne" : r.vu_le ? `Vu le ${new Date(r.vu_le).toLocaleString("fr-FR")}` : "Jamais connecté"}
                 {" · "}installé le {new Date(r.created_at).toLocaleDateString("fr-FR")}
@@ -47,7 +48,7 @@ export default async function RobotPage() {
         <h2>Installer le robot sur un PC du magasin</h2>
         <ol className="stack">
           <li>Sur le PC du magasin (Windows, avec Google Chrome), téléchargez le robot :
-            <p><a href="/robot/Installer-Robot-Miya.cmd" download className="btn">⬇️ Télécharger le robot Miya</a></p>
+            <p><a href="/robot/Installer-Robot-Miya.cmd" download className="btn"><Download size={18} strokeWidth={1.75} aria-hidden />Télécharger le robot Miya</a></p>
             <span className="muted">Ouvrez le fichier téléchargé. Si Windows affiche « Windows a protégé votre ordinateur »,
               cliquez sur <strong>Informations complémentaires</strong> puis <strong>Exécuter quand même</strong>.</span>
             <details><summary className="muted">Ou, à la place : installer en collant une ligne dans PowerShell</summary>

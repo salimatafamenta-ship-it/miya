@@ -1,3 +1,4 @@
+import { IconeMetier } from "@/components/IconeMetier";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { getAgent } from "@/lib/agents/definitions";
@@ -22,7 +23,7 @@ export default async function AgentPage({ params }: { params: Promise<{ id: stri
   return (
     <div className="stack-lg narrow">
       <div>
-        <h1>{agent.icone} {agent.titre}</h1>
+        <h1 className="titre-icone"><IconeMetier nom={agent.icone} taille={24} />{agent.titre}</h1>
         <p className="muted">{agent.description}</p>
       </div>
       <FormAgent agentId={agent.id} factures={factures} />

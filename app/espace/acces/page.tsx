@@ -1,3 +1,5 @@
+import { IconeMetier } from "@/components/IconeMetier";
+import { ArrowLeft, ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -58,46 +60,46 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
 
   const badges = (a: (typeof tous)[number]) => (
     <>
-      {estCompte(a) ? <span className="badge etape-paye">🔑{aMdp.has(a.id) ? " 🔒" : ""}</span> : <span className="badge etape-devis">⭐</span>}
+      {estCompte(a) ? <span className="badge etape-paye">{aMdp.has(a.id) ? " " : ""}</span> : <span className="badge etape-devis"></span>}
       {a.interface && <span className="badge etape-commande">{INTERFACES[a.interface]}</span>}
     </>
   );
 
   return (
     <div className="stack-lg">
-      <h1>🔑 Sites et accès</h1>
+      <h1>Sites et accès</h1>
 
       {!!attendus.length && <p className="warn">D'après votre questionnaire, il manque encore : {attendus.join(", ")}.</p>}
-      {sp.ok && <p className="info" role="status">✅ Modification enregistrée.</p>}
+      {sp.ok && <p className="info" role="status">Modification enregistrée.</p>}
       {sp.erreur && <p className="error" role="alert">{sp.erreur === "adresse" ? "L'adresse doit commencer par https://" : "La modification n'a pas pu être enregistrée, réessayez."}</p>}
 
       {/* Barre d'affichage : vue, mots de passe / favoris, recherche et filtres */}
       <section className="card stack barre-sites">
         <div className="row between">
           <div className="bascule" role="tablist" aria-label="Vue">
-            <Link href={lien({ vue: "cartes" })} className={vue === "cartes" ? "actif" : ""}>🗂️ Cartes</Link>
-            <Link href={lien({ vue: "liste" })} className={vue === "liste" ? "actif" : ""}>☰ Liste</Link>
+            <Link href={lien({ vue: "cartes" })} className={vue === "cartes" ? "actif" : ""}>Cartes</Link>
+            <Link href={lien({ vue: "liste" })} className={vue === "liste" ? "actif" : ""}>Liste</Link>
           </div>
           <div className="bascule" role="tablist" aria-label="Afficher">
             <Link href={lien({ affichage: "tout" })} className={affichage === "tout" ? "actif" : ""}>Tout ({tous.length})</Link>
-            <Link href={lien({ affichage: "comptes" })} className={affichage === "comptes" ? "actif" : ""}>🔑 Mots de passe ({nbComptes})</Link>
-            <Link href={lien({ affichage: "favoris" })} className={affichage === "favoris" ? "actif" : ""}>⭐ Favoris ({tous.length - nbComptes})</Link>
+            <Link href={lien({ affichage: "comptes" })} className={affichage === "comptes" ? "actif" : ""}>Mots de passe ({nbComptes})</Link>
+            <Link href={lien({ affichage: "favoris" })} className={affichage === "favoris" ? "actif" : ""}>Favoris ({tous.length - nbComptes})</Link>
           </div>
         </div>
         <form className="row" action="/espace/acces">
           <input type="hidden" name="vue" value={vue} />
           <input type="hidden" name="affichage" value={affichage} />
-          <input name="q" defaultValue={q} placeholder="🔍 Rechercher un site, une adresse, un identifiant…" style={{ flex: 1, minWidth: 200 }} aria-label="Rechercher" />
+          <input name="q" defaultValue={q} placeholder="Rechercher un site, une adresse, un identifiant…" style={{ flex: 1, minWidth: 200 }} aria-label="Rechercher" />
           <select name="type" defaultValue={filtreType} aria-label="Filtrer par catégorie">
             <option value="">Toutes les catégories</option>
-            {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.icone} {c.titre}</option>)}
+            {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.titre}</option>)}
           </select>
           <select name="etat" defaultValue={etat} aria-label="Filtrer par mot de passe">
             <option value="">Avec ou sans mot de passe</option>
-            <option value="avec_mdp">🔒 Avec mot de passe</option>
+            <option value="avec_mdp">Avec mot de passe</option>
             <option value="sans_mdp">Sans mot de passe</option>
           </select>
-          <button className="secondary">🔍 Filtrer</button>
+          <button className="secondary">Filtrer</button>
           {(q || filtreType || etat) && <Link href={`/espace/acces?vue=${vue}&affichage=${affichage}`} className="btn secondary">Tout afficher</Link>}
         </form>
         <p className="muted">{trouves.length} site(s){q ? ` pour « ${q} »` : ""}</p>
@@ -110,7 +112,7 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
             return (
               <section key={c.id} className="card carte-site stack">
                 <div className="row between">
-                  <h2>{c.icone} {c.titre}</h2>
+                  <h2 className="titre-icone"><IconeMetier nom={c.icone} />{c.titre}</h2>
                   <span className="badge">{sites.length}</span>
                 </div>
                 <p className="muted">{c.aide}</p>
@@ -118,14 +120,14 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
                   {sites.slice(0, PAR_CARTE).map((a) => (
                     <li key={a.id} className="row between">
                       <span><strong>{a.nom}</strong> {badges(a)}</span>
-                      <Link href={`${lien({ vue: "liste", type: c.id, q: a.nom })}#site-${a.id}`} className="link" aria-label={`Modifier ${a.nom}`}>✏️</Link>
+                      <Link href={`${lien({ vue: "liste", type: c.id, q: a.nom })}#site-${a.id}`} className="link" aria-label={`Modifier ${a.nom}`}></Link>
                     </li>
                   ))}
                   {!sites.length && <li className="muted">Aucun site.</li>}
                 </ul>
                 <div className="row between">
                   {sites.length > PAR_CARTE
-                    ? <Link href={lien({ vue: "liste", type: c.id })} className="link">Voir les {sites.length} →</Link>
+                    ? <Link href={lien({ vue: "liste", type: c.id })} className="link">Voir les {sites.length}</Link>
                     : <span />}
                   <Link href={`/espace/acces?ajouter=${c.id}#ajouter`} className="btn secondary">+ Ajouter</Link>
                 </div>
@@ -143,21 +145,21 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
                 <label className="row choix">
                   <input type="checkbox" name="ids" value={a.id} form="suppression-groupee" aria-label={`Sélectionner ${a.nom}`} />
                   <span>{LIBELLE_TYPE[a.type] ?? a.type} — <strong>{a.nom}</strong> {badges(a)}<br />
-                    <span className="muted">{a.url}{a.identifiant && ` · ${a.identifiant}`}{aMdp.has(a.id) ? " · 🔒 mot de passe enregistré " : ""}</span>
+                    <span className="muted">{a.url}{a.identifiant && ` · ${a.identifiant}`}{aMdp.has(a.id) ? " · mot de passe enregistré " : ""}</span>
                     {aMdp.has(a.id) && <VoirMotDePasse id={a.id} />}
-                    {a.consignes && !a.consignes.startsWith("⭐") && <><br /><span className="muted pre">📚 {a.consignes}</span></>}
+                    {a.consignes && !a.consignes.startsWith("⭐") && <><br /><span className="muted pre">{a.consignes}</span></>}
                   </span>
                 </label>
                 <form action={supprimerAcces.bind(null, a.id)}><button className="secondary">Supprimer</button></form>
               </div>
               <details open={!!q && liste.length === 1}>
-                <summary className="muted">✏️ Modifier</summary>
+                <summary className="muted">Modifier</summary>
                 <form action={modifierAcces} className="stack">
                   <input type="hidden" name="id" value={a.id} />
                   <input type="hidden" name="retour" value={ici} />
                   <div className="row">
                     <label>Nom<input name="nom" defaultValue={a.nom} required /></label>
-                    <label>Catégorie<select name="type" defaultValue={a.type}>{CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.icone} {c.titre}</option>)}</select></label>
+                    <label>Catégorie<select name="type" defaultValue={a.type}>{CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.titre}</option>)}</select></label>
                     <label>Catégorie de mot de passe<select name="interface" defaultValue={a.interface ? String(a.interface) : ""}>
                       <option value="">—</option>{Object.entries(INTERFACES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                     </select></label>
@@ -178,12 +180,12 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
           ))}
           {!liste.length && <p className="muted">Aucun site ne correspond.</p>}
           <div className="row between">
-            {!!liste.length && <button form="suppression-groupee" className="secondary">🗑️ Supprimer les sites cochés</button>}
+            {!!liste.length && <button form="suppression-groupee" className="secondary">Supprimer les sites cochés</button>}
             {pages > 1 && (
               <span className="row">
-                {page > 1 && <Link href={lien({ page: String(page - 1) })} className="btn secondary">← Précédents</Link>}
+                {page > 1 && <Link href={lien({ page: String(page - 1) })} className="btn secondary"><ArrowLeft size={18} strokeWidth={1.75} aria-hidden />Précédents</Link>}
                 <span className="muted">{page} / {pages}</span>
-                {page < pages && <Link href={lien({ page: String(page + 1) })} className="btn secondary">Suivants →</Link>}
+                {page < pages && <Link href={lien({ page: String(page + 1) })} className="btn secondary">Suivants<ArrowRight size={18} strokeWidth={1.75} aria-hidden /></Link>}
               </span>
             )}
           </div>
@@ -195,7 +197,7 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
           <h2>Ajouter un site</h2>
           <form action={ajouterAcces} className="stack">
             <label>Catégorie<select name="type" defaultValue={sp.ajouter ?? "logiciel"}>
-              {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.icone} {c.titre}</option>)}
+              {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.titre}</option>)}
             </select></label>
             <label>Nom (ex. MyEasy, Essilor, Almerys, Gmail)<input name="nom" required autoFocus={!!sp.ajouter} /></label>
             <label>Catégorie de mot de passe <span className="muted">(logiciel à deux connexions, comme MyEasy)</span>
@@ -225,10 +227,10 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
         <h2>Où travaille l'assistant ?</h2>
         <div className="row">
           <form action={choisirRobot.bind(null, "local")}>
-            <button className={local ? "" : "secondary"}>💻 Dans Chrome, sur le PC du magasin</button>
+            <button className={local ? "" : "secondary"}>Dans Chrome, sur le PC du magasin</button>
           </form>
           <form action={choisirRobot.bind(null, "cloud")}>
-            <button className={!local ? "" : "secondary"}>☁️ Sur le serveur</button>
+            <button className={!local ? "" : "secondary"}>Sur le serveur</button>
           </form>
         </div>
         <p className="muted">

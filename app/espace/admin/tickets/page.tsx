@@ -50,7 +50,7 @@ export default async function TicketsAdminPage({ searchParams }: { searchParams:
         </label>
         <label>Urgence
           <select name="urgence" defaultValue={f.urgence ?? ""}>
-            <option value="">Toutes</option><option value="urgente">🔴 Urgente</option><option value="normale">Normale</option>
+            <option value="">Toutes</option><option value="urgente">Urgente</option><option value="normale">Normale</option>
           </select>
         </label>
         <button className="secondary">Filtrer</button>
@@ -61,8 +61,8 @@ export default async function TicketsAdminPage({ searchParams }: { searchParams:
             {tries.map((t) => (
               <li key={t.id}>
                 <Link href={`/espace/admin/tickets/${t.id}`} className={t.non_lu_admin ? "non-lu" : ""}>
-                  <span className="muted">{numeroTicket(t.numero)} · 🏪 {nomMagasin.get(t.owner_id) ?? "Magasin"}{t.auteur_nom ? ` (${t.auteur_nom})` : ""}</span>
-                  <strong>{t.non_lu_admin && <span className="pastille-rouge" aria-label="Non lu" />}{t.urgence === "urgente" ? "🔴 " : ""}{t.titre}</strong>
+                  <span className="muted">{numeroTicket(t.numero)} · {nomMagasin.get(t.owner_id) ?? "Magasin"}{t.auteur_nom ? ` (${t.auteur_nom})` : ""}</span>
+                  <strong>{t.non_lu_admin && <span className="pastille-rouge" aria-label="Non lu" />}{t.urgence === "urgente" ? "" : ""}{t.titre}</strong>
                   <span className="muted">{LIBELLE_STATUT_ADMIN[t.statut]} · {LIBELLE_CATEGORIE[t.categorie]} · {new Date(t.updated_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" })}</span>
                 </Link>
               </li>

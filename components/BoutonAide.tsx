@@ -1,4 +1,5 @@
 "use client";
+import { X } from "lucide-react";
 
 import { useActionState, useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
@@ -31,7 +32,7 @@ export function BoutonAide({ flottant = false, dossierId, missionId, categorie }
           <span aria-hidden>?</span> Aide
         </button>
       ) : (
-        <button type="button" className="secondary petit" onClick={() => setOuvert(true)}>🎫 Signaler un problème</button>
+        <button type="button" className="secondary petit" onClick={() => setOuvert(true)}>Signaler un problème</button>
       )}
 
       {ouvert && (
@@ -39,7 +40,7 @@ export function BoutonAide({ flottant = false, dossierId, missionId, categorie }
           <form action={action} className="card stack fenetre" role="dialog" aria-modal="true" aria-labelledby="titre-aide">
             <div className="row between">
               <h2 id="titre-aide">Écrire à l'équipe Miya</h2>
-              <button type="button" className="secondary petit" onClick={() => setOuvert(false)} aria-label="Fermer">✕</button>
+              <button type="button" className="secondary petit" onClick={() => setOuvert(false)} aria-label="Fermer"><X size={18} strokeWidth={1.75} aria-hidden /></button>
             </div>
             <div className="fenetre-questions stack">
               <p className="muted">
@@ -58,7 +59,7 @@ export function BoutonAide({ flottant = false, dossierId, missionId, categorie }
               <fieldset className="row">
                 <legend>Urgence</legend>
                 <label className="row"><input type="radio" name="urgence" value="normale" defaultChecked /> Normale</label>
-                <label className="row"><input type="radio" name="urgence" value="urgente" /> 🔴 Urgente (une vente est bloquée)</label>
+                <label className="row"><input type="radio" name="urgence" value="urgente" /> Urgente (une vente est bloquée)</label>
               </fieldset>
               <label>Titre<input name="titre" maxLength={200} required placeholder="ex. La PEC de M. Dupont est restée bloquée" /></label>
               <label>Que se passe-t-il ?
@@ -67,7 +68,7 @@ export function BoutonAide({ flottant = false, dossierId, missionId, categorie }
               <PiecesJointes name="pieces" sansType texte="Captures d'écran, documents… (facultatif)" />
             </div>
             {etat?.erreur && <p className="error" role="alert">{etat.erreur}</p>}
-            <button disabled={pending}>{pending ? "⏳ Envoi…" : "Envoyer à l'équipe Miya"}</button>
+            <button disabled={pending}>{pending ? "Envoi…" : "Envoyer à l'équipe Miya"}</button>
           </form>
         </div>
       )}

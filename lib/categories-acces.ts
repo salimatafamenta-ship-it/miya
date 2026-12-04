@@ -2,18 +2,18 @@
 // les formulaires et l'affichage. L'ordre est celui des cartes.
 
 export const CATEGORIES = [
-  { id: "logiciel", titre: "Logiciel magasin", icone: "💻", aide: "MyEasy, Optimum, Winoptic…" },
-  { id: "verrier", titre: "Fournisseurs verres", icone: "🔬", aide: "Essilor, Zeiss, Hoya, BBGR, Mega Optic…" },
-  { id: "monture", titre: "Fournisseurs montures", icone: "👓", aide: "Marques et grossistes de montures" },
-  { id: "portail_mutuelle", titre: "Mutuelles et tiers payant", icone: "🏥", aide: "Almerys, Viamedis, Korelio, Santéclair…" },
-  { id: "administratif", titre: "Démarches administratives", icone: "🏛️", aide: "Ameli pro, URSSAF, impôts, banque…" },
-  { id: "email", titre: "Gmail et messagerie", icone: "✉️", aide: "Boîte mail du magasin" },
-  { id: "autre", titre: "Autres", icone: "🔗", aide: "Tout le reste" },
+  { id: "logiciel", titre: "Logiciel magasin", icone: "Monitor", aide: "MyEasy, Optimum, Winoptic…" },
+  { id: "verrier", titre: "Fournisseurs verres", icone: "Microscope", aide: "Essilor, Zeiss, Hoya, BBGR, Mega Optic…" },
+  { id: "monture", titre: "Fournisseurs montures", icone: "Glasses", aide: "Marques et grossistes de montures" },
+  { id: "portail_mutuelle", titre: "Mutuelles et tiers payant", icone: "ShieldPlus", aide: "Almerys, Viamedis, Korelio, Santéclair…" },
+  { id: "administratif", titre: "Démarches administratives", icone: "Landmark", aide: "Ameli pro, URSSAF, impôts, banque…" },
+  { id: "email", titre: "Gmail et messagerie", icone: "Mail", aide: "Boîte mail du magasin" },
+  { id: "autre", titre: "Autres", icone: "Link", aide: "Tout le reste" },
 ] as const;
 
 export type TypeAcces = (typeof CATEGORIES)[number]["id"];
 export const TYPES_ACCES = CATEGORIES.map((c) => c.id) as TypeAcces[];
-export const LIBELLE_TYPE: Record<string, string> = Object.fromEntries(CATEGORIES.map((c) => [c.id, `${c.icone} ${c.titre}`]));
+export const LIBELLE_TYPE: Record<string, string> = Object.fromEntries(CATEGORIES.map((c) => [c.id, c.titre]));
 export const estTypeAcces = (t: string): t is TypeAcces => (TYPES_ACCES as string[]).includes(t);
 
 // Reconnaissance automatique d'après l'adresse (import Chrome) : null = pas un site pro connu

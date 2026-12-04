@@ -1,3 +1,4 @@
+import { IconeMetier } from "@/components/IconeMetier";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { EnTeteSite, PiedSite } from "@/components/site/Cadre";
@@ -14,12 +15,12 @@ export const metadata: Metadata = {
 };
 
 const FONCTIONS = [
-  { icone: "🛡️", titre: "Prises en charge mutuelles", texte: "Miya fait la demande sur la bonne plateforme (Almerys, Viamedis, SP Santé, Actil, réseaux…), suit la réponse et range l'accord dans le dossier du client." },
-  { icone: "📝", titre: "Devis", texte: "À partir de la vente saisie, Miya prépare le devis avec les montants Sécu, mutuelle et reste à charge, prêt à faire signer." },
-  { icone: "🧾", titre: "Facturation tiers payant", texte: "Une fois l'équipement livré, Miya facture sur la plateforme de la mutuelle et dépose la facture dans votre logiciel." },
-  { icone: "🔔", titre: "Paiements et relances", texte: "Miya suit ce que les mutuelles vous doivent, repère les retards et prépare les relances." },
-  { icone: "🔁", titre: "Renouvellements adaptés", texte: "Pour un RA, Miya reprend la correction et prépare le dossier sans que vous ressaisissiez tout." },
-  { icone: "✉️", titre: "Emails et courriers", texte: "Miya trie les messages des mutuelles et des verriers et prépare les réponses." },
+  { icone: "ShieldPlus", titre: "Prises en charge mutuelles", texte: "Miya fait la demande sur la bonne plateforme (Almerys, Viamedis, SP Santé, Actil, réseaux…), suit la réponse et range l'accord dans le dossier du client." },
+  { icone: "FileText", titre: "Devis", texte: "À partir de la vente saisie, Miya prépare le devis avec les montants Sécu, mutuelle et reste à charge, prêt à faire signer." },
+  { icone: "Receipt", titre: "Facturation tiers payant", texte: "Une fois l'équipement livré, Miya facture sur la plateforme de la mutuelle et dépose la facture dans votre logiciel." },
+  { icone: "CreditCard", titre: "Paiements et relances", texte: "Miya suit ce que les mutuelles vous doivent, repère les retards et prépare les relances." },
+  { icone: "Glasses", titre: "Renouvellements adaptés", texte: "Pour un RA, Miya reprend la correction et prépare le dossier sans que vous ressaisissiez tout." },
+  { icone: "Mail", titre: "Emails et courriers", texte: "Miya trie les messages des mutuelles et des verriers et prépare les réponses." },
 ];
 
 const ETAPES = [
@@ -86,7 +87,7 @@ export default function Accueil() {
           <div className="site-cartes">
             {FONCTIONS.map((f) => (
               <article key={f.titre} className="site-carte">
-                <span className="site-icone" aria-hidden>{f.icone}</span>
+                <span className="site-icone"><IconeMetier nom={f.icone} taille={24} /></span>
                 <h3>{f.titre}</h3>
                 <p>{f.texte}</p>
               </article>

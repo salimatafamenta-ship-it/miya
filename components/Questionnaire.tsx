@@ -83,8 +83,8 @@ export function Questionnaire({ initial }: { initial: Reponses }) {
       ))}
       {erreur && <p className="error">{erreur}</p>}
       <div className="row between">
-        <button className="secondary" disabled={etape === 0} onClick={() => setEtape(etape - 1)}>← Précédent</button>
-        <button disabled={envoi} onClick={suivant}>{derniere ? (envoi ? "Enregistrement…" : "Terminer") : "Suivant →"}</button>
+        <button className="secondary" disabled={etape === 0} onClick={() => setEtape(etape - 1)}>Précédent</button>
+        <button disabled={envoi} onClick={suivant}>{derniere ? (envoi ? "Enregistrement…" : "Terminer") : "Suivant"}</button>
       </div>
     </div>
   );

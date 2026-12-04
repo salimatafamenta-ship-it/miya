@@ -1,14 +1,16 @@
 "use client";
+import { sansEmoji } from "@/lib/affichage-texte";
 
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { envoyerCommande, etatMission, type EtatMission } from "@/app/espace/actions";
 
 const STATUT: Record<string, string> = {
-  a_valider: "⏸️ À valider", en_attente: "⏳ Miya se prépare…", en_cours: "🔴 En direct — Miya travaille",
-  prise_en_main: "🙋 À vous : vous avez la main", terminee: "✅ Terminée", echec: "⚠️ Échec", annulee: "⏹ Arrêtée",
-  besoin_humain: "🙋 Miya a besoin de vous",
-  attente_document: "📄 En attente d'un document",
+  a_valider: "À valider", en_attente: "Miya se prépare…", en_cours: "En direct — Miya travaille",
+  prise_en_main: "À vous : vous avez la main", terminee: "Terminée", echec: "Échec", annulee: "Arrêtée",
+  besoin_humain: "Miya a besoin de vous",
+  attente_document: "En attente d'un document",
 };
 const ACTIF = ["en_attente", "en_cours", "prise_en_main"];
 const LARGEUR_ROBOT = 1280; // résolution de l'écran du robot
@@ -63,19 +65,19 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
         </div>
         <div className="row">
           {etat.statut === "en_cours" && (
-            <button className="secondary" disabled={envoi} onClick={() => commande("prendre")}>✋ Reprendre la main</button>
+            <button className="secondary" disabled={envoi} onClick={() => commande("prendre")}>Reprendre la main</button>
           )}
           {ACTIF.includes(etat.statut) && (
             <button className="secondary" disabled={envoi}
-              onClick={() => { if (confirm("Arrêter cette mission ?")) commande("arreter"); }}>⏹ Arrêter</button>
+              onClick={() => { if (confirm("Arrêter cette mission ?")) commande("arreter"); }}>Arrêter</button>
           )}
-          {etat.dossierId && <Link href={`/espace/dossiers/${etat.dossierId}`} className="btn secondary">📁 Dossier</Link>}
+          {etat.dossierId && <Link href={`/espace/dossiers/${etat.dossierId}`} className="btn secondary">Dossier</Link>}
         </div>
       </div>
 
       {etat.robotAbsent === "local" && (
         <div className="bandeau-main stack">
-          <strong>⚠️ Le robot du magasin n'est pas lancé sur votre PC.</strong>
+          <strong>Le robot du magasin n'est pas lancé sur votre PC.</strong>
           <span>La mission démarrera dès que le robot Miya sera allumé : vérifiez que le PC du magasin est allumé et
             que la fenêtre « Robot Miya » est ouverte dans la barre des tâches (elle se relance à chaque démarrage). S'il n'est pas encore installé, ou s'il apparaît hors ligne, ouvrez
             {" "}<Link href="/espace/robot">Robot du magasin</Link> (installation en 3 étapes).</span>
@@ -83,15 +85,15 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
       )}
       {etat.occupe && (
         <div className="bandeau-main stack">
-          <strong>⏳ Cette mission attend son tour : Miya est sur « {etat.occupe.titre} ».</strong>
+          <strong>Cette mission attend son tour : Miya est sur « {etat.occupe.titre} ».</strong>
           {etat.occupe.attendVous
-            ? <span>🙋 Elle vous y attend{etat.occupe.demande ? ` : ${etat.occupe.demande}` : "."}</span>
+            ? <span>Elle vous y attend{etat.occupe.demande ? ` : ${etat.occupe.demande}` : "."}</span>
             : <span>Elle démarrera celle-ci dès qu'elle aura fini.</span>}
           <Link href={`/espace/missions/${etat.occupe.id}`} className="btn">Voir la mission en cours</Link>
         </div>
       )}
       {etat.robotAbsent === "cloud" && (
-        <div className="bandeau-main"><strong>⚠️ Le robot serveur ne répond pas pour le moment. La mission démarrera dès son retour.</strong></div>
+        <div className="bandeau-main"><strong>Le robot serveur ne répond pas pour le moment. La mission démarrera dès son retour.</strong></div>
       )}
 
       {aLaMain && (
@@ -104,12 +106,12 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
             <button disabled={envoi || !texte}>Taper</button>
           </form>
           <div className="row">
-            {[["Enter", "↵ Entrée"], ["Tab", "⇥ Tab"], ["Backspace", "⌫ Effacer"], ["Escape", "Échap"]].map(([k, l]) => (
+            {[["Enter", "Entrée"], ["Tab", "Tab"], ["Backspace", "Effacer"], ["Escape", "Échap"]].map(([k, l]) => (
               <button key={k} className="secondary" disabled={envoi} onClick={() => commande("touche", { touche: k })}>{l}</button>
             ))}
-            <button className="secondary" disabled={envoi} onClick={() => commande("defiler", { dy: -400 })}>↑ Monter</button>
-            <button className="secondary" disabled={envoi} onClick={() => commande("defiler", { dy: 400 })}>↓ Descendre</button>
-            <button disabled={envoi} onClick={() => commande("rendre")}>✅ Rendre la main à Miya</button>
+            <button className="secondary" disabled={envoi} onClick={() => commande("defiler", { dy: -400 })}><ArrowUp size={16} strokeWidth={1.75} aria-hidden />Monter</button>
+            <button className="secondary" disabled={envoi} onClick={() => commande("defiler", { dy: 400 })}><ArrowDown size={16} strokeWidth={1.75} aria-hidden />Descendre</button>
+            <button disabled={envoi} onClick={() => commande("rendre")}>Rendre la main à Miya</button>
           </div>
         </div>
       )}
@@ -128,7 +130,7 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
               if (consigne.trim()) { commande("consigne", { texte: consigne.trim() }); setConsigne(""); }
             }}>
               <textarea rows={2} value={consigne} onChange={(e) => setConsigne(e.target.value)}
-                placeholder="💬 Dire quelque chose à Miya… ex. « le client est en CSS, prends le tiers payant intégral »"
+                placeholder="Dire quelque chose à Miya… ex. « le client est en CSS, prends le tiers payant intégral »"
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
               <button disabled={envoi || !consigne.trim()}>Envoyer à Miya</button>
               <span className="muted">Miya la lit avant sa prochaine action et la retient pour les fois suivantes.</span>
@@ -138,7 +140,7 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
             {etat.etapes.map((e, i) => (
               <li key={i} ref={i === etat.etapes.length - 1 ? fin : undefined}>
                 <span className="muted">{new Date(e.t).toLocaleTimeString("fr-FR")}</span>
-                <p className="pre">{e.texte}</p>
+                <p className="pre">{sansEmoji(e.texte)}</p>
               </li>
             ))}
           </ol>

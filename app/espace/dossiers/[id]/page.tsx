@@ -1,3 +1,5 @@
+import { sansEmoji } from "@/lib/affichage-texte";
+import { ArrowLeft, CornerDownRight, CornerLeftUp, Download, MonitorPlay, Play } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
@@ -14,12 +16,12 @@ import { DirectDossier } from "@/components/DirectDossier";
 import { ajouterCommentaire, ajouterDocumentsDossier, ajouterTacheDossier, etatMission, missionActiveDuDossier, changerEtape, creerSousDossier, dupliquerDossier, lancerTacheMiya, majChamps, majPec } from "../../actions";
 
 const PEC_STATUT: Record<string, string> = {
-  a_envoyer: "📝 À envoyer", envoyee: "📤 Envoyée", accordee: "✅ Accordée", refusee: "🔴 Refusée",
-  annulation_demandee: "↩️ Annulation demandée", annulee: "Annulée",
+  a_envoyer: "À envoyer", envoyee: "Envoyée", accordee: "Accordée", refusee: "Refusée",
+  annulation_demandee: "Annulation demandée", annulee: "Annulée",
 };
 const MISSION_STATUT: Record<string, string> = {
   a_valider: "à valider", en_attente: "en attente", en_cours: "en cours", prise_en_main: "prise en main",
-  terminee: "✅ terminée", echec: "🔴 échec", besoin_humain: "🙋 besoin de vous", attente_document: "📄 en attente de document", annulee: "annulée",
+  terminee: "terminée", echec: "échec", besoin_humain: "besoin de vous", attente_document: "en attente de document", annulee: "annulée",
 };
 
 type Evenement = { t: string; icone: string; qui: string; texte: string; genre: string; lien?: string };
@@ -62,20 +64,20 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const fil: Evenement[] = [
     ...(obs ?? []).map((o) => ({
       t: o.created_at, genre: o.genre ?? "note",
-      icone: o.genre === "commentaire" ? "💬" : o.genre === "correction" ? "✏️" : o.auteur === "ia" ? "🤖" : "👤",
+      icone: o.genre === "commentaire" ? "" : o.genre === "correction" ? "" : o.auteur === "ia" ? "" : "",
       qui: o.auteur === "ia" ? `Miya · ${o.agent_id ?? ""}` : (o.auteur_nom ?? "Opticien"), texte: o.texte,
     })),
     ...(missions ?? []).map((m) => ({
-      t: m.created_at, genre: "mission", icone: "🖥️", qui: "Miya · robot",
+      t: m.created_at, genre: "mission", icone: "", qui: "Miya · robot",
       texte: `${m.titre} — ${MISSION_STATUT[m.statut] ?? m.statut}`, lien: `/espace/missions/${m.id}`,
     })),
     // Le robot attend une réponse : sa question devient un message de Miya dans la conversation
     ...(missions ?? []).filter((m) => ["prise_en_main", "besoin_humain"].includes(m.statut) && questionDuRobot(m.journal)).map((m) => ({
-      t: m.updated_at ?? m.created_at, genre: "note", icone: "🙋", qui: "Miya · robot",
-      texte: `🙋 ${questionDuRobot(m.journal)}\n(Répondez ici ou sur la page de la mission.)\n/espace/missions/${m.id}`,
+      t: m.updated_at ?? m.created_at, genre: "note", icone: "", qui: "Miya · robot",
+      texte: `${questionDuRobot(m.journal)}\n(Répondez ici ou sur la page de la mission.)\n/espace/missions/${m.id}`,
     })),
     ...(docs ?? []).map((doc) => ({
-      t: doc.created_at, genre: "document", icone: "📎", qui: doc.source === "email" ? "Email" : "Scan",
+      t: doc.created_at, genre: "document", icone: "", qui: doc.source === "email" ? "Email" : "Scan",
       texte: `Document ajouté : ${doc.nom}`, lien: liens.get(doc.id),
     })),
   ].sort((a, b) => b.t.localeCompare(a.t));
@@ -88,11 +90,11 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   return (
     <div className="stack-lg">
       <p>
-        <Link href="/espace/dossiers">← Dossiers</Link>
-        {parent && <> · <Link href={`/espace/dossiers/${parent.id}`}>↑ Dossier principal : {parent.titre} ({parent.type})</Link></>}
+        <Link href="/espace/dossiers" className="retour"><ArrowLeft size={18} strokeWidth={1.75} aria-hidden />Dossiers</Link>
+        {parent && <> · <Link href={`/espace/dossiers/${parent.id}`}><CornerLeftUp size={16} strokeWidth={1.75} aria-hidden />Dossier principal : {parent.titre} ({parent.type})</Link></>}
       </p>
       <div className="row between">
-        <h1>📁 {d.titre} <span className="muted">· {d.type ?? "Lunettes"}</span></h1>
+        <h1>{d.titre} <span className="muted">· {d.type ?? "Lunettes"}</span></h1>
         <form action={dupliquerDossier.bind(null, d.id)}>
           <button className="secondary">⧉ Dupliquer</button>
         </form>
@@ -107,7 +109,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
       </div>
       {d.etape === "attente_document" && d.attente && (
         <p className="bandeau-demo alerte-essai" role="status">
-          <span className="pastille">📄 En attente</span>
+          <span className="pastille">En attente</span>
           Il manque : <strong>{((d.attente as { documents?: string[] }).documents ?? []).join(", ")}</strong>
           {" "}— depuis le {new Date((d.attente as { depuis: string }).depuis).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}.
           {" "}Ajoutez-le dans « Documents » : Miya reprend toute seule. Sans document, classé « Sans suite » à J+15.
@@ -128,7 +130,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             <ul className="sous-dossiers">
               {(sousDossiers ?? []).map((s) => (
                 <li key={s.id} className="row between">
-                  <Link href={`/espace/dossiers/${s.id}`}>↳ <strong>{s.type}</strong></Link>
+                  <Link href={`/espace/dossiers/${s.id}`}><CornerDownRight size={16} strokeWidth={1.75} aria-hidden /><strong>{s.type}</strong></Link>
                   <span className={`badge etape-${s.etape}`}>{ETAPE_LIBELLE[s.etape] ?? s.etape}</span>
                 </li>
               ))}
@@ -143,19 +145,19 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
           </section>
 
           <section className="card conversation">
-            <h2>💬 Conversation avec Miya</h2>
+            <h2>Conversation avec Miya</h2>
             {/* Liste du plus récent au plus ancien, affichée à l'envers : on arrive en bas, sur le dernier message */}
             <ul className="bulles">
               {fil.map((e, i) => {
                 const heure = new Date(e.t).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
                 const mission = e.texte.match(/\/espace\/missions\/[0-9a-f-]{36}/)?.[0];
-                const texte = mission ? e.texte.replace(mission, "").trim() : e.texte;
+                const texte = sansEmoji(mission ? e.texte.replace(mission, "").trim() : e.texte);
                 const cote = e.genre === "commentaire" ? "moi" : e.qui.startsWith("Miya") && e.genre === "note" ? "miya" : "evenement";
                 return (
                   <li key={i} className={`bulle ${cote} fil-${e.genre}`}>
-                    <span className="qui">{cote === "miya" ? "🤖 Miya" : cote === "moi" ? e.qui : e.icone} · {heure}</span>
+                    <span className="qui">{cote === "miya" ? "Miya" : cote === "moi" ? e.qui : e.qui} · {heure}</span>
                     {e.lien ? <a href={e.lien}>{texte}</a> : <p className="pre">{texte}</p>}
-                    {mission && <a href={mission} className="btn secondary">▶️ Suivre Miya en direct</a>}
+                    {mission && <a href={mission} className="btn secondary"><MonitorPlay size={18} strokeWidth={1.75} aria-hidden />Suivre Miya en direct</a>}
                   </li>
                 );
               })}
@@ -166,7 +168,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
               <textarea name="texte" rows={2} placeholder="Écrivez à Miya (ex. « reprends le dossier sur MyEasy ») ou une note pour l'équipe…" required />
               <div className="row between">
                 <label className="row muted"><input type="checkbox" name="miya" defaultChecked /> Miya lit et répond</label>
-                <BoutonEnvoi attente="⏳ Miya réfléchit…">Envoyer</BoutonEnvoi>
+                <BoutonEnvoi attente="Miya réfléchit…">Envoyer</BoutonEnvoi>
               </div>
             </form>
           </section>
@@ -203,7 +205,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
                   <option value="" disabled>Choisir une tâche…</option>
                   {tachesMiya.map((tm) => <option key={tm.id} value={tm.id}>{tm.titre}{tm.site ? ` — ${tm.site}` : ""}</option>)}
                 </select>
-                <button>▶️ Lancer</button>
+                <button><Play size={18} strokeWidth={1.75} aria-hidden />Lancer</button>
                 <p className="muted">Miya fait la tâche dans le navigateur ; vous la regardez en direct.</p>
               </form>
             ) : <p className="muted">Aucune tâche disponible pour l'instant.</p>}
@@ -261,7 +263,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
               <PiecesJointes name="fichier" texte="Ajouter des documents (photo ou PDF)" />
               <div className="row between">
                 <label className="row muted"><input type="checkbox" name="miya" defaultChecked /> Prévenir Miya</label>
-                <BoutonEnvoi className="secondary" attente="⏳ Envoi…">📎 Ajouter au dossier</BoutonEnvoi>
+                <BoutonEnvoi className="secondary" attente="Envoi…">Ajouter au dossier</BoutonEnvoi>
               </div>
             </form>
             <ul className="docs">
@@ -272,22 +274,22 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
                 return (
                   <li key={doc.id}>
                     <a href={lien} target="_blank" rel="noreferrer" className="pieces-vignette" title="Voir">
-                      {image && lien ? <img src={lien} alt={doc.nom} /> : <span>{pdf ? "📄 PDF" : "📎"}</span>}
+                      {image && lien ? <img src={lien} alt={doc.nom} /> : <span>{pdf ? "PDF" : ""}</span>}
                     </a>
                     <div className="stack pieces-info">
                       <span className="pieces-nom">{doc.nom}</span>
                       <span className="muted">
                         {{ email: "reçu par e-mail", portail: "récupéré sur la plateforme", genere: "créé par Miya" }[doc.source as string] ?? "ajouté"}
                         {" · "}{new Date(doc.created_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" })}
-                        {doc.envoye_logiciel ? " · ✅ dans le logiciel" : ""}
+                        {doc.envoye_logiciel ? " · dans le logiciel" : ""}
                         {doc.temporaire ? (doc.expire_le
-                          ? ` · ⏳ supprimé le ${new Date(doc.expire_le).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}`
-                          : " · ⏳ temporaire") : ""}
+                          ? ` · supprimé le ${new Date(doc.expire_le).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}`
+                          : " · temporaire") : ""}
                       </span>
                       {lien && (
                         <span className="row">
-                          <a className="btn secondary petit" href={lien} target="_blank" rel="noreferrer">👁️ Voir</a>
-                          <a className="btn secondary petit" href={lien} download={doc.nom}>⬇️ Télécharger</a>
+                          <a className="btn secondary petit" href={lien} target="_blank" rel="noreferrer">Voir</a>
+                          <a className="btn secondary petit" href={lien} download={doc.nom}><Download size={16} strokeWidth={1.75} aria-hidden />Télécharger</a>
                         </span>
                       )}
                     </div>

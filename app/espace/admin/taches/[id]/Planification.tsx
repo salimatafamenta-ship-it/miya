@@ -1,3 +1,4 @@
+import { Trash2 } from "lucide-react";
 import { basculerPlanification, planifierSavoirFaire, supprimerPlanification } from "../../../actions";
 
 const JOURS = ["", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
@@ -7,11 +8,11 @@ export const quand = (p: Omit<Plan, "id" | "actif" | "derniere_execution">) =>
   : p.frequence === "hebdomadaire" ? `Chaque ${JOURS[p.jour_semaine ?? 1]} à ${p.heure} h`
   : `Le ${p.jour_mois} de chaque mois à ${p.heure} h`;
 
-/** ⏰ Planifier une tâche de Miya (reprise de l'ancienne page « Savoir-faire du robot »). */
+/** Planifier une tâche de Miya (reprise de l'ancienne page « Savoir-faire du robot »). */
 export function Planification({ tacheId, plans }: { tacheId: string; plans: Plan[] }) {
   return (
     <section className="card stack planif">
-      <h2>⏰ Planifier</h2>
+      <h2>Planifier</h2>
       <p className="muted">Miya lance la tâche toute seule à l'heure dite (heure de Paris), avec votre robot.</p>
       {plans.map((p) => (
         <div key={p.id} className="row between">
@@ -19,9 +20,9 @@ export function Planification({ tacheId, plans }: { tacheId: string; plans: Plan
             {p.derniere_execution && <span className="muted"> · dernière fois le {new Date(p.derniere_execution).toLocaleString("fr-FR")}</span>}</span>
           <span className="row">
             <form action={basculerPlanification.bind(null, p.id, !p.actif)}>
-              <button className="secondary">{p.actif ? "⏸ Pause" : "▶️ Reprendre"}</button>
+              <button className="secondary">{p.actif ? "Pause" : "Reprendre"}</button>
             </form>
-            <form action={supprimerPlanification.bind(null, p.id)}><button className="secondary" aria-label="Supprimer ce planning">🗑</button></form>
+            <form action={supprimerPlanification.bind(null, p.id)}><button className="secondary" aria-label="Supprimer ce planning"><Trash2 size={18} strokeWidth={1.75} aria-hidden /></button></form>
           </span>
         </div>
       ))}

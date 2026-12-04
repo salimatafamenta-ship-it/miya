@@ -3,7 +3,7 @@ import { requireUser } from "@/lib/supabase/server";
 import { classerEmail, releverMaintenant, repondreEmail } from "../actions";
 
 const ICONES: Record<string, string> = {
-  mutuelle: "🏥", secu: "🏛️", fournisseur: "📦", client: "🙂", prescripteur: "👨‍⚕️", publicite: "📢", autre: "✉️",
+  mutuelle: "", secu: "", fournisseur: "", client: "", prescripteur: "", publicite: "", autre: "",
 };
 
 export default async function EmailsPage({ searchParams }: { searchParams: Promise<{ vue?: string }> }) {
@@ -15,14 +15,14 @@ export default async function EmailsPage({ searchParams }: { searchParams: Promi
     .eq("statut", vue).order("recu_le", { ascending: false }).limit(100);
 
   if (!boite) {
-    return <div className="card"><h1>Emails</h1><p>Aucune boîte mail connectée. <Link href="/espace/reglages">Connecter ma boîte mail →</Link></p></div>;
+    return <div className="card"><h1>Emails</h1><p>Aucune boîte mail connectée. <Link href="/espace/reglages">Connecter ma boîte mail</Link></p></div>;
   }
 
   return (
     <div className="stack-lg">
       <div className="row between">
         <h1>Emails — {boite.email}</h1>
-        <form action={releverMaintenant}><button className="secondary">📥 Relever maintenant</button></form>
+        <form action={releverMaintenant}><button className="secondary">Relever maintenant</button></form>
       </div>
       <div className="row">
         {[["a_traiter", "À traiter"], ["repondu", "Répondus"], ["classe", "Classés"]].map(([v, l]) => (
@@ -32,7 +32,7 @@ export default async function EmailsPage({ searchParams }: { searchParams: Promi
       {(emails ?? []).map((e) => (
         <details key={e.id} className="card email">
           <summary>
-            <span>{ICONES[e.categorie] ?? "✉️"} {e.urgence === "haute" && "🔴 "}<strong>{e.sujet || "(sans objet)"}</strong></span>
+            <span>{ICONES[e.categorie] ?? ""} {e.urgence === "haute" && ""}<strong>{e.sujet || "(sans objet)"}</strong></span>
             <span className="muted">{e.expediteur} · {e.recu_le ? new Date(e.recu_le).toLocaleString("fr-FR") : ""}</span>
             <span>{e.resume}</span>
           </summary>

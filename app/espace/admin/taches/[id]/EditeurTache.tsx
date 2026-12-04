@@ -1,5 +1,6 @@
 "use client";
 
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { useState, useTransition } from "react";
 import { DECLENCHEURS, procedureDepuisEtapes, type Etape, type MiniTache } from "@/lib/taches-miya";
 import { enregistrerTacheMiya, type TacheMiyaSaisie } from "../../../actions";
@@ -58,8 +59,8 @@ export function EditeurTache({ id, acces, minis, initial }: {
                     const m = parId.get(ev.target.value);
                     majEtape(i, m ? { brique: m.id, texte: m.titre } : { brique: undefined, texte: "" });
                   }}>
-                  <option value="">✍️ Action écrite</option>
-                  {minis.map((m) => <option key={m.id} value={m.id}>▶ Utiliser la mini-tâche : {m.titre}</option>)}
+                  <option value="">Action écrite</option>
+                  {minis.map((m) => <option key={m.id} value={m.id}>Utiliser la mini-tâche : {m.titre}</option>)}
                 </select>
               )}
               {e.brique
@@ -71,8 +72,8 @@ export function EditeurTache({ id, acces, minis, initial }: {
                 placeholder="Point d'attention (facultatif) : « si le bouton est grisé, vérifier la date de l'ordonnance »"
                 aria-label={`Point d'attention de l'étape ${i + 1}`} />
               <span className="row">
-                <button type="button" className="link" onClick={() => deplacer(i, -1)} aria-label="Monter">↑</button>
-                <button type="button" className="link" onClick={() => deplacer(i, 1)} aria-label="Descendre">↓</button>
+                <button type="button" className="link" onClick={() => deplacer(i, -1)} aria-label="Monter"><ArrowUp size={16} strokeWidth={1.75} aria-hidden /></button>
+                <button type="button" className="link" onClick={() => deplacer(i, 1)} aria-label="Descendre"><ArrowDown size={16} strokeWidth={1.75} aria-hidden /></button>
                 <button type="button" className="link" onClick={() => maj({ etapes: [...t.etapes.slice(0, i + 1), { texte: "" }, ...t.etapes.slice(i + 1)] })}>+ insérer après</button>
                 <button type="button" className="link" onClick={() => maj({ etapes: t.etapes.filter((_, k) => k !== i) })}>Supprimer</button>
               </span>

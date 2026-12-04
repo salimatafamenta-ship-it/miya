@@ -1,4 +1,6 @@
 "use client";
+import { Trash2 } from "lucide-react";
+import { sansEmoji } from "@/lib/affichage-texte";
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
@@ -17,11 +19,11 @@ export function Tache({ t }: { t: TacheRow }) {
   return (
     <li className="tache">
       <div className="tache-head">
-        <span onClick={() => setOuvert(!ouvert)} style={{ cursor: "pointer", flex: 1 }}>{t.titre}</span>
+        <span onClick={() => setOuvert(!ouvert)} style={{ cursor: "pointer", flex: 1 }}>{sansEmoji(t.titre)}</span>
         <span className="row inline">
           <span className="muted">{new Date(t.created_at).toLocaleDateString("fr-FR")}</span>
           <button className="link" title="Supprimer cette tâche" disabled={pending}
-            onClick={() => start(() => supprimerTache(t.id))}>🗑</button>
+            onClick={() => start(() => supprimerTache(t.id))}><Trash2 size={18} strokeWidth={1.75} aria-hidden /></button>
         </span>
       </div>
       {ouvert && (
@@ -40,11 +42,11 @@ export function Tache({ t }: { t: TacheRow }) {
           {t.type === "stock" && t.lien?.run_id && (
             <button disabled={pending} onClick={() => start(() => ajouterAuStock(t.lien?.run_id!))}>Ajouter au stock</button>
           )}
-          {t.lien?.email_id && <Link href="/espace/emails">Ouvrir l'email et répondre →</Link>}
-          {t.lien?.mission_id && <Link href={`/espace/missions/${t.lien?.mission_id}`}>👁 Voir l'écran du robot →</Link>}
+          {t.lien?.email_id && <Link href="/espace/emails">Ouvrir l'email et répondre</Link>}
+          {t.lien?.mission_id && <Link href={`/espace/missions/${t.lien?.mission_id}`}>Voir l'écran du robot</Link>}
 
           <button className="secondary" disabled={pending} onClick={() => start(() => terminerTache(t.id))}>
-            ✓ Marquer comme fait
+            Marquer comme fait
           </button>
         </div>
       )}

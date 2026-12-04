@@ -41,7 +41,7 @@ export function FormBoiteMail({ email }: { email?: string }) {
         <label>Port<input name="smtp_port" defaultValue="465" size={4} /></label>
       </div>
       {etat.error && <p className="error">{etat.error}</p>}
-      {etat.ok && <p className="info">✅ Boîte mail connectée. Les emails seront relevés toutes les heures.</p>}
+      {etat.ok && <p className="info">Boîte mail connectée. Les emails seront relevés toutes les heures.</p>}
       <button disabled={pending}>{pending ? "Test de connexion…" : "Connecter"}</button>
     </form>
   );

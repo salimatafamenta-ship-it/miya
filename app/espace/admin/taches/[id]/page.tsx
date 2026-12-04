@@ -1,3 +1,4 @@
+import { ArrowLeft, Play } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
@@ -40,22 +41,22 @@ export default async function TacheMiya({ params, searchParams }: {
 
   return (
     <div className="stack-lg">
-      <p><Link href="/espace/admin/taches">← Tâches de Miya</Link></p>
+      <p><Link href="/espace/admin/taches"><ArrowLeft size={18} strokeWidth={1.75} aria-hidden />Tâches de Miya</Link></p>
       <div className="row between">
-        <h1>🧩 {t.titre} {t.publie ? <span className="badge etape-paye">Publiée</span> : <span className="badge etape-devis">Brouillon</span>}</h1>
+        <h1>{t.titre} {t.publie ? <span className="badge etape-paye">Publiée</span> : <span className="badge etape-devis">Brouillon</span>}</h1>
         <div className="row">
-          <form action={testerTacheMiya.bind(null, t.id)}><button>▶️ Tester dans le navigateur</button></form>
-          <form action={montrerTacheMiya.bind(null, t.id)}><button className="secondary">🎓 Je lui montre</button></form>
+          <form action={testerTacheMiya.bind(null, t.id)}><button><Play size={20} strokeWidth={1.75} aria-hidden />Tester dans le navigateur</button></form>
+          <form action={montrerTacheMiya.bind(null, t.id)}><button className="secondary">Je lui montre</button></form>
           <form action={publierTacheMiya.bind(null, t.id, !t.publie)}>
-            <button className="secondary">{t.publie ? "Retirer des opticiens" : "✅ Publier pour les opticiens"}</button>
+            <button className="secondary">{t.publie ? "Retirer des opticiens" : "Publier pour les opticiens"}</button>
           </form>
         </div>
       </div>
       {erreur && ERREURS[erreur] && <p className="error" role="alert">{ERREURS[erreur]}{detail ? ` ${detail}` : ""}</p>}
       {restauree && <p className="info" role="status">Version restaurée. La version précédente est conservée dans l'historique ci-dessous.</p>}
       <p className="muted">
-        ▶️ Tester : le robot fait la tâche en suivant vos étapes, vous regardez en direct et pouvez reprendre la main.
-        🎓 Je lui montre : le robot ouvre le site et enregistre vos gestes, qui remplacent les étapes.
+        Tester : le robot fait la tâche en suivant vos étapes, vous regardez en direct et pouvez reprendre la main.
+        Je lui montre : le robot ouvre le site et enregistre vos gestes, qui remplacent les étapes.
         {nbBriques > 0 && ` Cette tâche utilise ${nbBriques} mini-tâche(s) : pour ne pas les écraser, vos gestes seront enregistrés dans une nouvelle tâche brouillon.`}
       </p>
 

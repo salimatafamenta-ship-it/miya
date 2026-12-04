@@ -19,7 +19,7 @@ export default async function SupportPage() {
             <span className="muted">{numeroTicket(t.numero)}</span>
             <strong>{t.non_lu_opticien && <span className="pastille-rouge" aria-label="Nouvelle réponse" />}{t.titre}</strong>
             <span className="muted">
-              {LIBELLE_STATUT_TICKET[t.statut]} · {LIBELLE_CATEGORIE[t.categorie]}{t.urgence === "urgente" ? " · 🔴 Urgent" : ""}
+              {LIBELLE_STATUT_TICKET[t.statut]} · {LIBELLE_CATEGORIE[t.categorie]}{t.urgence === "urgente" ? " · Urgent" : ""}
               {" · "}{new Date(t.updated_at).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}
             </span>
           </Link>
