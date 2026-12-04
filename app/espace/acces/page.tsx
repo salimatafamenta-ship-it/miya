@@ -8,6 +8,7 @@ import { CATEGORIES, LIBELLE_TYPE } from "@/lib/categories-acces";
 import { ajouterAcces, choisirRobot, modifierAcces, supprimerAcces, supprimerAccesCoches } from "../actions";
 import { ImportChrome } from "./ImportChrome";
 import { VoirMotDePasse } from "./VoirMotDePasse";
+import { FenetreAcces } from "./FenetreAcces";
 
 const INTERFACES: Record<string, string> = { "1": "Interface 1 · magasin", "2": "Interface 2 · utilisateur" };
 const PAR_PAGE = 20;
@@ -15,13 +16,13 @@ const PAR_CARTE = 4;
 
 type Params = {
   vue?: string; affichage?: string; q?: string; type?: string; etat?: string; page?: string;
-  ok?: string; erreur?: string; ajouter?: string; section?: string;
+  ok?: string; erreur?: string; ajouter?: string; section?: string; modifier?: string;
 };
 
 /** Sites et accès : rangés par cartes (catégories) ou en liste, avec recherche et filtres. */
 export default async function AccesPage({ searchParams }: { searchParams: Promise<Params> }) {
   const sp = await searchParams;
-  const section = sp.ajouter ? "ajouter" : ["ajouter","importer","robot"].includes(sp.section ?? "") ? sp.section : "sites";
+  const section = sp.modifier ? "modifier" : sp.ajouter ? "ajouter" : ["ajouter","importer","robot"].includes(sp.section ?? "") ? sp.section : "sites";
   const vue = sp.vue === "liste" ? "liste" : "cartes";
   const affichage = sp.affichage === "comptes" || sp.affichage === "favoris" ? sp.affichage : "tout";
   const q = sp.q ?? "", filtreType = sp.type ?? "", etat = sp.etat ?? "";
@@ -52,6 +53,8 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
   const page = Math.min(pages, Math.max(1, Number(sp.page) || 1));
   const liste = trouves.slice((page - 1) * PAR_PAGE, page * PAR_PAGE);
   const ici = lien(vue === "liste" ? { page: String(page) } : {});
+  const dialogue = (p:Record<string,string>) => lien({...p,...(vue==="liste"?{page:String(page)}:{})});
+  const siteModifie=tous.find(a=>a.id===sp.modifier);
 
   const p = (m?.parametres ?? {}) as Record<string, unknown>;
   const attendus = [
@@ -74,17 +77,20 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
           <h1>Sites et accès</h1>
           <p className="page-sous">Les sites où Miya travaille pour vous : logiciel, plateformes, verriers, messagerie. Les mots de passe sont chiffrés et jamais montrés à l&apos;IA.</p>
         </div>
-        <Link href="/espace/acces?section=ajouter#ajouter" className="btn primaire"><Plus size={20} strokeWidth={1.75} aria-hidden />Ajouter un site</Link>
+        <div className="actions-ligne acces-actions">
+          <Link href={dialogue({section:"importer"})} scroll={false} aria-haspopup="dialog" className="btn secondaire"><Download size={18} strokeWidth={1.75} aria-hidden/>Importer</Link>
+          <Link href={dialogue({section:"ajouter"})} scroll={false} aria-haspopup="dialog" className="btn primaire"><Plus size={20} strokeWidth={1.75} aria-hidden/>Ajouter un site</Link>
+        </div>
       </header>
 
       {!!attendus.length && <p className="notice attention"><TriangleAlert size={20} strokeWidth={1.75} aria-hidden /><span className="notice-texte">D&apos;après votre questionnaire, il manque encore : {attendus.join(", ")}.</span></p>}
       {sp.ok && <p className="notice succes" role="status"><CircleCheck size={20} strokeWidth={1.75} aria-hidden /><span className="notice-texte">Modification enregistrée.</span></p>}
       {sp.erreur && <p className="error" role="alert">{sp.erreur === "adresse" ? "L'adresse doit commencer par https://" : "La modification n'a pas pu être enregistrée, réessayez."}</p>}
 
-      <nav className="acces-sections segment" aria-label="Sections de Sites et accès">
-        {[["sites","Sites enregistrés"],["ajouter","Ajouter un site"],["importer","Importer depuis Chrome"],["robot","Configuration du robot"]].map(([id,label])=><Link key={id} href={id==="sites"?lien({}):`/espace/acces?section=${id}`} aria-current={section===id?"true":undefined}>{label}</Link>)}
-      </nav>
-      {section==="sites" && <>
+      <section className="carte acces-mode">
+        <div className="acces-mode-info"><Settings size={22} strokeWidth={1.75} aria-hidden/><div><strong>Lieu de travail de Miya</strong><p>{local?"Chrome · PC du magasin":"Serveur"}</p></div></div>
+        <Link href={dialogue({section:"robot"})} scroll={false} aria-haspopup="dialog" className="btn secondaire">Configurer</Link>
+      </section>
       <section className="filtres-sites acces-filtres">
         <div className="section-tete">
           <div className="segment" role="group" aria-label="Vue">
@@ -131,14 +137,14 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
                   {sites.slice(0, PAR_CARTE).map((a) => (
                     <li key={a.id} className="row between">
                       <span className="acces-site-identite"><strong>{a.nom}</strong><span className="acces-site-badges">{badges(a)}</span></span>
-                      <Link href={`${lien({ vue: "liste", type: c.id, q: a.nom })}#site-${a.id}`} className="icone-btn acces-modifier" aria-label={`Modifier ${a.nom}`}><Pencil size={16} strokeWidth={1.75} aria-hidden /></Link>
+                      <Link href={dialogue({modifier:a.id})} scroll={false} aria-haspopup="dialog" className="icone-btn acces-modifier" aria-label={`Modifier ${a.nom}`}><Pencil size={16} strokeWidth={1.75} aria-hidden /></Link>
                     </li>
                   ))}
                   {!sites.length && <li className="muted">Aucun site.</li>}
                 </ul>
                 <div className="row between">
                   {sites.length > 0 ? <Link href={lien({ vue: "liste", type: c.id })} className="btn fantome petit">Voir {sites.length} site{sites.length>1?"s":""}</Link> : <span />}
-                  <Link href={`/espace/acces?ajouter=${c.id}#ajouter`} className="btn secondaire petit"><Plus size={16} strokeWidth={1.75} aria-hidden />Ajouter</Link>
+                  <Link href={dialogue({ajouter:c.id})} scroll={false} aria-haspopup="dialog" className="btn secondaire petit"><Plus size={16} strokeWidth={1.75} aria-hidden />Ajouter</Link>
                 </div>
               </section>
             );
@@ -161,9 +167,26 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
                 </label>
                 <BoutonConfirmer action={supprimerAcces.bind(null, a.id)} className="btn fantome petit" message={`Supprimer « ${a.nom} » de vos accès ?`}>Supprimer</BoutonConfirmer>
               </div>
-              <details open={!!q && liste.length === 1}>
-                <summary className="muted">Modifier</summary>
-                <form action={modifierAcces} className="stack">
+              <Link href={dialogue({modifier:a.id})} scroll={false} aria-haspopup="dialog" className="btn secondaire petit"><Pencil size={16} strokeWidth={1.75} aria-hidden/>Modifier</Link>
+            </div>
+          ))}
+          {!liste.length && <p className="muted">Aucun site ne correspond.</p>}
+          <div className="row between">
+            {!!liste.length && <button form="suppression-groupee" className="btn secondaire">Supprimer les sites cochés</button>}
+            {pages > 1 && (
+              <span className="row">
+                {page > 1 && <Link href={lien({ page: String(page - 1) })} className="btn secondary"><ArrowLeft size={18} strokeWidth={1.75} aria-hidden />Précédents</Link>}
+                <span className="muted">{page} / {pages}</span>
+                {page < pages && <Link href={lien({ page: String(page + 1) })} className="btn secondary">Suivants<ArrowRight size={18} strokeWidth={1.75} aria-hidden /></Link>}
+              </span>
+            )}
+          </div>
+        </section>
+      )}
+
+      {vue==="cartes" && !q && !filtreType && !etat && affichage==="tout" && CATEGORIES.some(c=>!tous.some(a=>a.type===c.id)) && <section className="carte acces-categories-vides"><h2>Autres catégories</h2><div className="acces-categories-liens">{CATEGORIES.filter(c=>!tous.some(a=>a.type===c.id)).map(c=><Link key={c.id} href={dialogue({ajouter:c.id})} scroll={false} aria-haspopup="dialog" className="btn secondaire"><IconeMetier nom={c.icone}/>{c.titre}<Plus size={16} strokeWidth={1.75} aria-hidden/></Link>)}</div></section>}
+      {vue==="cartes" && !trouves.length && <p className="muted">Aucun site ne correspond à ces filtres.</p>}
+      {section==="modifier" && siteModifie && (()=>{const a=siteModifie;return <FenetreAcces key={a.id} titre={`Modifier ${a.nom}`} retour={ici} action={modifierAcces} bouton="Enregistrer les modifications">
                   <input type="hidden" name="id" value={a.id} />
                   <input type="hidden" name="retour" value={ici} />
                   <div className="row">
@@ -182,32 +205,9 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
                   </div>
                   {aMdp.has(a.id) && <label className="row choix muted"><input type="checkbox" name="effacer_mdp" /> Effacer le mot de passe enregistré</label>}
                   <label>Consignes pour l'assistant<textarea name="consignes" rows={2} defaultValue={a.consignes?.startsWith("⭐") ? "" : a.consignes ?? ""} /></label>
-                  <button className="btn primaire">Enregistrer les modifications</button>
-                </form>
-              </details>
-            </div>
-          ))}
-          {!liste.length && <p className="muted">Aucun site ne correspond.</p>}
-          <div className="row between">
-            {!!liste.length && <button form="suppression-groupee" className="btn secondaire">Supprimer les sites cochés</button>}
-            {pages > 1 && (
-              <span className="row">
-                {page > 1 && <Link href={lien({ page: String(page - 1) })} className="btn secondary"><ArrowLeft size={18} strokeWidth={1.75} aria-hidden />Précédents</Link>}
-                <span className="muted">{page} / {pages}</span>
-                {page < pages && <Link href={lien({ page: String(page + 1) })} className="btn secondary">Suivants<ArrowRight size={18} strokeWidth={1.75} aria-hidden /></Link>}
-              </span>
-            )}
-          </div>
-        </section>
-      )}
-
-      {vue==="cartes" && !q && !filtreType && !etat && affichage==="tout" && CATEGORIES.some(c=>!tous.some(a=>a.type===c.id)) && <section className="carte acces-categories-vides"><h2>Autres catégories</h2><div className="acces-categories-liens">{CATEGORIES.filter(c=>!tous.some(a=>a.type===c.id)).map(c=><Link key={c.id} href={`/espace/acces?ajouter=${c.id}#ajouter`} className="btn secondaire"><IconeMetier nom={c.icone}/>{c.titre}<Plus size={16} strokeWidth={1.75} aria-hidden/></Link>)}</div></section>}
-      {vue==="cartes" && !trouves.length && <p className="muted">Aucun site ne correspond à ces filtres.</p>}
-      </>}
-      {section==="ajouter" && <div className="acces-formulaire">
-        <section className="carte" id="ajouter">
-          <h2>Ajouter un site</h2>
-          <form action={ajouterAcces} className="stack">
+                  
+                </FenetreAcces>;})()}
+      {section==="ajouter" && <FenetreAcces key="ajouter" titre="Ajouter un site" retour={ici} action={ajouterAcces} bouton="Enregistrer le site">
             <label>Catégorie<select name="type" defaultValue={sp.ajouter ?? "logiciel"}>
               {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.titre}</option>)}
             </select></label>
@@ -225,18 +225,13 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
             <label>Consignes pour l'assistant (facultatif)
               <textarea name="consignes" rows={2} placeholder="ex. Menu « Facturation » > « Nouvelle facture tiers payant »" />
             </label>
-            <button className="btn primaire">Enregistrer le site</button>
-          </form>
-        </section>
-
-      </div>}
-      {section==="importer" && <div className="acces-import"><ImportChrome existants={tous.map((a) => ({
+      </FenetreAcces>}
+      {section==="importer" && <FenetreAcces key="importer" titre="Importer des sites" retour={ici}><ImportChrome existants={tous.map((a) => ({
           id: a.id, nom: a.nom, identifiant: a.identifiant ?? "", aMdp: aMdp.has(a.id),
           hote: (() => { try { return new URL(a.url).hostname.replace(/^www\./, ""); } catch { return a.url; } })(),
-        }))} /></div>}
+        }))} /></FenetreAcces>}
 
-      {section==="robot" && <section className="carte acces-robot" aria-labelledby="titre-ou">
-        <h2 id="titre-ou">Où travaille l&apos;assistant ?</h2>
+      {section==="robot" && <FenetreAcces key="robot" titre="Où travaille Miya ?" retour={ici}><div className="acces-robot stack">
         <div className="actions-ligne" role="group" aria-label="Lieu de travail de l'assistant">
           <form action={choisirRobot.bind(null, "local")}>
             <button className={`btn ${local ? "primaire" : "secondaire"}`} aria-pressed={local}>Dans Chrome, sur le PC du magasin</button>
@@ -248,9 +243,9 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
         <p className="muted">
           {local
             ? "Recommandé : l'assistant travaille dans Google Chrome sur le PC du magasin (réseau du magasin). Il utilise les identifiants enregistrés ici, ou ceux que Chrome connaît déjà."
-            : "L'assistant travaille sur un serveur, même PC éteint. Il a besoin de l'identifiant et du mot de passe de chaque site (chiffrés, jamais réaffichés ni montrés à l'IA)."}
+            : "L'assistant travaille sur un serveur, même PC éteint. Il a besoin de l'identifiant et du mot de passe de chaque site (chiffrés et jamais montrés à l'IA)."}
         </p>
-      </section>}
+      </div></FenetreAcces>}
     </div>
   );
 }

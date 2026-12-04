@@ -621,11 +621,12 @@ export async function ajouterAcces(form: FormData) {
   const url = txt(form, "url");
   if (!/^https:\/\//.test(url)) throw new Error("L'adresse doit commencer par https://");
   const mdp = txt(form, "mot_de_passe");
-  await supabase.from("acces").insert({
+  const { error } = await supabase.from("acces").insert({
     nom: txt(form, "nom"), type: estTypeAcces(txt(form, "type")) ? txt(form, "type") : "autre", url, identifiant: txt(form, "identifiant"), interface: interfaceDe(form),
     // Vide si Chrome connaît déjà le mot de passe (robot du magasin)
     mot_de_passe_chiffre: mdp ? chiffrer(mdp) : "", consignes: txt(form, "consignes"),
   });
+  if (error) throw new Error("Impossible d’enregistrer le site.");
   revalidatePath("/espace/acces");
 }
 

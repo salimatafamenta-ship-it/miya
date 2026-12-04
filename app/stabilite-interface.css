@@ -206,3 +206,33 @@ html, body { min-width:0; max-width:100%; overflow-x:clip; }
 .liste-paginee-elements .liste-page-element + .liste-page-element { border:0; }
 .shell .content:has(.assistant-espace) { container-type:normal; }
 @media(min-width:901px) { .shell .cadre-page:has(.assistant-espace) > .content { padding:0; } }
+
+/* Sites et accès : actions contextuelles en fenêtre, pas de formulaire permanent. */
+.acces-actions { flex:0 0 auto; justify-content:flex-end; flex-wrap:wrap; }
+.acces-mode { display:flex; flex-direction:row; align-items:center; justify-content:space-between; gap:16px; padding:16px 20px; }
+.acces-mode-info { min-width:0; display:flex; align-items:center; gap:12px; }
+.acces-mode-info>svg { flex:none; color:var(--muted); }
+.acces-mode-info strong { color:var(--text); font-size:15px; }
+.acces-mode-info p { margin:4px 0 0; color:var(--muted); font-size:14px; }
+.acces-mode>.btn { flex:none; }
+.acces-dialogue { gap:16px; }
+.acces-dialogue-tete { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.acces-dialogue-tete h2 { min-width:0; overflow-wrap:anywhere; }
+.acces-dialogue-tete .icone-btn { flex:none; }
+.acces-dialogue-form { gap:14px; }
+.acces-dialogue-form .row { flex-wrap:wrap; align-items:flex-start; }
+.acces-dialogue-form .row>label { flex:1 1 160px; min-width:0; }
+.acces-dialogue-form :is(input:not([type=checkbox]),select,textarea) { width:100%; min-width:0; }
+.acces-dialogue-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:8px; padding-top:12px; border-top:1px solid var(--border); }
+.acces-dialogue-actions .btn { flex:0 1 auto; }
+.acces-dialogue>.card { padding:0; border:0; box-shadow:none; background:transparent; }
+.acces-dialogue .acces-robot { gap:16px; }
+.acces-dialogue .acces-robot .actions-ligne { flex-wrap:wrap; }
+.acces-liste .ligne-site > .btn { align-self:flex-start; margin-top:8px; }
+@media(max-width:600px){
+ .acces-actions { width:100%; justify-content:stretch; }
+ .acces-actions .btn { flex:1; }
+ .acces-mode { flex-wrap:wrap; padding:12px; }
+ .acces-mode>.btn { width:100%; }
+ .acces-dialogue-actions .btn { flex:1 1 100%; }
+}
