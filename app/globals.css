@@ -361,13 +361,13 @@ tr.muted td { opacity: .55; }
 .liste-dossiers tbody td:first-child strong { transition: color .15s; }
 .liste-dossiers tbody tr:hover td:first-child strong { color: var(--accent); }
 .carte, .tuile, .kpi { transition: transform .2s var(--ease), box-shadow .2s var(--ease), border-color .2s; }
-.carte:hover, .tuile:hover, .kpi:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); border-color: var(--border); }
-.carte:active { cursor: grabbing; transform: rotate(1.5deg) scale(1.02); box-shadow: var(--shadow-lg); }
+.carte:hover, .tuile:hover, .kpi:hover { border-color: var(--border); }
+.colonne .carte[draggable="true"]:active { cursor: grabbing; }
 .colonne .carte { animation: apparait .35s var(--ease) both; }
 .badge { transition: transform .2s var(--ease); animation: apparait .3s var(--ease) both; }
 tr:hover .badge { transform: scale(1.05); }
 .composer { transition: border-color .2s, box-shadow .3s var(--ease), transform .3s var(--ease); }
-.composer:focus-within { transform: translateY(-1px); box-shadow: 0 0 0 4px var(--accent-soft), var(--shadow-lg); }
+.composer:focus-within { box-shadow: 0 0 0 2px var(--accent-soft); }
 button.rond { background: var(--accent); border-color: var(--accent); color: var(--sur-accent); transition: transform .25s var(--ease), box-shadow .2s; }
 button.rond:hover { transform: translateY(-1px) rotate(-8deg); }
 .bascule a, .onglets-admin a { transition: background .2s var(--ease), color .2s, box-shadow .2s; }

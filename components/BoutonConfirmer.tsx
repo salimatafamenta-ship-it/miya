@@ -1,5 +1,6 @@
 "use client";
 
+import { unstable_rethrow } from "next/navigation";
 import { useId, useRef, useState, useTransition, type ReactNode } from "react";
 
 /** Confirmation accessible : dialogue natif, présentation Miya, action inchangée. */
@@ -35,7 +36,8 @@ export function BoutonConfirmer({ action, message, children, className = "second
       try {
         await action();
         dialog.current?.close();
-      } catch {
+      } catch (e) {
+        unstable_rethrow(e);
         setErreur("L'action n'a pas pu être confirmée. Vérifiez son état avant de réessayer.");
       } finally {
         verrou.current = false;

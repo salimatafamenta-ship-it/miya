@@ -7,6 +7,8 @@
 //   barre de raccourcis en bas avec « Plus » qui ouvre le tiroir.
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { supprimerConversation } from "@/app/espace/admin/assistant/actions-conversations";
+import { SupprimerConversation } from "@/app/espace/admin/assistant/SupprimerConversation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BarChart3, BookOpen, Bot, Building2, ChevronDown, CreditCard, FlaskConical, FolderOpen, GraduationCap, History, KeyRound,
@@ -62,6 +64,8 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
   const [reduite, setReduite] = useState(false);
   const [theme, setTheme] = useState<Theme>("systeme");
   const [replies, setReplies] = useState<Record<string, boolean>>({});
+  const [toutHistorique, setToutHistorique] = useState(false);
+  const [historiqueOuvert,setHistoriqueOuvert] = useState(true);
   const tiroirRef = useRef<HTMLElement>(null);
   const declencheurRef = useRef<HTMLButtonElement | null>(null);
 
@@ -80,6 +84,12 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
 
   // Changement de page : le tiroir se referme
   useEffect(() => { setOuvert(false); }, [chemin]);
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 901px)");
+    const changer = () => { if (media.matches) setOuvert(false); };
+    media.addEventListener("change", changer);
+    return () => media.removeEventListener("change", changer);
+  }, []);
 
   // Tiroir ouvert : Échap ferme, le focus entre dans le menu, la page derrière ne défile pas
   useEffect(() => {
@@ -182,12 +192,14 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
           })}
           {!!conversations?.length && (
             <nav className="nav-groupe nav-conversations" aria-label="Conversations récentes">
-              <p className="nav-titre statique"><span className="nav-libelle">Conversations récentes</span></p>
-              {conversations.map((c) => (
-                <Link key={c.id} href={`/espace/admin/assistant?c=${c.id}`} onClick={fermerSurLien} className="nav-lien conversation" title={c.titre}>
-                  <span className="nav-libelle">{c.titre}</span>
-                </Link>
-              ))}
+              <button type="button" className="nav-titre" aria-expanded={historiqueOuvert} onClick={()=>setHistoriqueOuvert(v=>!v)}><span className="nav-libelle">Conversations récentes</span><ChevronDown size={14} strokeWidth={1.75} aria-hidden className="chevron"/></button>
+              {historiqueOuvert && <>
+                {(toutHistorique ? conversations : conversations.slice(0,5)).map(c => <div key={c.id} className="nav-conversation-ligne">
+                  <Link href={`/espace/admin/assistant?c=${c.id}`} onClick={fermerSurLien} className="nav-lien conversation" title={c.titre}><span className="nav-libelle">{c.titre}</span></Link>
+                  <SupprimerConversation action={supprimerConversation.bind(null,c.id)} titre={c.titre}/>
+                </div>)}
+                {conversations.length>5 && <button type="button" className="nav-historique-plus" aria-expanded={toutHistorique} onClick={()=>setToutHistorique(v=>!v)}>{toutHistorique?"Afficher moins":"Toutes les conversations"}</button>}
+              </>}
             </nav>
           )}
         </div>
@@ -195,7 +207,7 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
         <div className="nav-pied">
           <div className="theme" role="radiogroup" aria-label="Apparence">
             {([["clair", Sun, "Clair"], ["sombre", Moon, "Sombre"], ["systeme", Monitor, "Système"]] as const).map(([t, I, l]) => (
-              <button key={t} type="button" role="radio" aria-checked={theme === t} className={theme === t ? "choisi" : ""} onClick={() => choisirTheme(t)} title={l}>
+              <button key={t} type="button" role="radio" aria-label={l} aria-checked={theme === t} className={theme === t ? "choisi" : ""} onClick={() => choisirTheme(t)} title={l}>
                 <I size={15} strokeWidth={1.6} aria-hidden /><span className="nav-libelle">{l}</span>
               </button>
             ))}

@@ -30,7 +30,7 @@ export default async function EspaceLayout({ children }: { children: React.React
   // Conversations récentes de l'Assistant (créateur) : raccourcis dans la barre latérale
   const { data: conversations } = admin
     ? await createAdminClient().from("admin_conversations").select("id, titre").eq("owner_id", user.id)
-      .order("updated_at", { ascending: false }).limit(5)
+      .order("updated_at", { ascending: false }).limit(50)
     : { data: null };
   const badge = nonLus ?? 0;
 

@@ -1,17 +1,17 @@
 "use client";
 
-import { ArrowDown, ArrowUp, Check, Circle, CircleAlert, CircleHelp, Clock, Square, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Circle, CircleAlert, CircleHelp, Clock, ListChecks, Megaphone, Monitor, Receipt, Square, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { LIBELLE_OUTIL, type Action, type Bulle } from "@/lib/assistant-admin/affichage";
 
 const SUGGESTIONS = [
-  "Où en sont les essais cette semaine ?",
-  "Prolonge l'essai du magasin pilote de 14 jours",
-  "Crée une tâche « Demande de PEC Almerys » sur My Easy, étape par étape",
-  "Quelles factures sont en retard ?",
-  "Mets une annonce : « Nouveau : Miya facture maintenant sur Viamedis »",
+  { titre: "Essais cette semaine", message: "Où en sont les essais cette semaine ?", Icone: Monitor },
+  { titre: "Prolonge l’essai pilote de 14 jours", message: "Prolonge l'essai du magasin pilote de 14 jours", Icone: Clock },
+  { titre: "Crée une tâche PEC Almerys My Easy", message: "Crée une tâche « Demande de PEC Almerys » sur My Easy, étape par étape", Icone: ListChecks },
+  { titre: "Factures en retard", message: "Quelles factures sont en retard ?", Icone: Receipt },
+  { titre: "Prépare une annonce Miya", message: "Mets une annonce : « Nouveau : Miya facture maintenant sur Viamedis »", Icone: Megaphone },
 ];
 
 /** Gras **…**, listes « - » et paragraphes : de quoi lire une réponse sans injecter de HTML. */
@@ -163,15 +163,14 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
     changer_statut_prospect: "Changer le statut du prospect",
   };
   return (
-    <section className="chat">
+    <section className={`chat${vide?" chat-vide":""}`}>
       <div ref={filRef} className="chat-fil" onScroll={positionFil} role="log" aria-label="Conversation avec Miya" aria-live="polite">
         {vide ? (
           <div className="chat-accueil">
-            <span className="chat-marque" aria-hidden>miya</span>
             <h1>Que souhaitez-vous faire aujourd’hui ?</h1>
-            <p className="muted">Demandez en français : je consulte, je crée ou je modifie (clients, abonnements, factures, tâches de Miya, paramètres).</p>
+            <p className="muted">Je vous aide à piloter Miya et à enrichir ses compétences.</p>
             <div className="chat-suggestions">
-              {SUGGESTIONS.map((s) => <button key={s} type="button" className="puce" onClick={() => envoyer(s)}>{s}</button>)}
+              {SUGGESTIONS.map(({titre,message,Icone}) => <button key={titre} type="button" className="puce suggestion-miya" onClick={() => {setSaisie(message);zoneRef.current?.focus();}}><Icone size={18} strokeWidth={1.75} aria-hidden/><span>{titre}</span></button>)}
             </div>
           </div>
         ) : bulles.map((b, i) => (
@@ -221,12 +220,14 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
         <div className="composer">
           <textarea ref={zoneRef} rows={1} value={saisie} onChange={(e) => setSaisie(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); envoyer(saisie); } }}
-            placeholder="Demandez à Miya…" aria-label="Message" />
+            placeholder="Demandez quelque chose à Miya…" aria-label="Message" />
+          <div className="composer-outils"><span className="composer-role">Assistant créateur</span>
           {enCours
             ? <button type="button" className="rond stop" onClick={() => arretRef.current?.abort()} aria-label="Arrêter la réponse" title="Arrêter"><Square size={16} strokeWidth={1.75} aria-hidden /></button>
             : <button className="rond" disabled={!saisie.trim()} aria-label="Envoyer"><ArrowUp size={20} strokeWidth={1.75} aria-hidden /></button>}
+          </div>
         </div>
-        <p className="muted chat-note">Les actions sensibles nécessitent votre confirmation. Vérifiez les informations importantes.</p>
+        <p className="muted chat-note">Miya peut se tromper. Vérifiez les informations importantes. Les actions sensibles nécessitent votre confirmation.</p>
       </form>
     </section>
   );

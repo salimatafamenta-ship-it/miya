@@ -1,0 +1,92 @@
+/* Stabilisation structurelle : les conteneurs ne se déplacent plus au clic.
+   Une seule navigation, proportions de la maquette assistant créateur.
+   Aucune action métier modifiée. */
+html, body { min-width:0; max-width:100%; overflow-x:clip; }
+.shell { width:100%; min-width:0; grid-template-columns: minmax(0,var(--barre)) minmax(0,1fr); transition:none; align-items:start; }
+.shell > *, .cadre-page, .content { min-width:0; max-width:100%; }
+.shell .content { animation:none; transform:none; }
+.shell .nav { min-width:0; width:100%; height:100dvh; max-height:100dvh; overflow:hidden; }
+.nav-tete,.nav-pied { flex:0 0 auto; min-width:0; }
+.nav-defile { flex:1 1 0; min-height:0; min-width:0; width:100%; overflow-y:auto; overflow-x:hidden; scrollbar-width:thin; scrollbar-gutter:stable; }
+.nav-defile > * { flex:0 0 auto; min-width:0; max-width:100%; }
+.nav-groupe, .nav-groupe-tete, .nav-titre, .nav-lien, .nav-bouton { min-width:0; max-width:100%; }
+.nav .nav-lien, .nav .nav-bouton { white-space:normal; gap:10px; align-items:center; font-size:14px; line-height:1.35; padding:10px 12px; }
+.nav .nav-libelle { overflow:visible; text-overflow:clip; white-space:normal; overflow-wrap:anywhere; min-width:0; }
+.nav .nav-lien > svg,.nav .nav-bouton > svg,.nav .nav-titre > svg { flex:0 0 auto; }
+.nav .nav-lien .nav-libelle,.nav .nav-bouton .nav-libelle { flex:1; }
+.nav .brand { flex:1; min-width:0; }
+.nav .nav-badge { flex:none; }
+.nav .theme { min-width:0; width:100%; }
+.nav .theme button { min-width:0; flex:1 1 0; padding:8px 3px; white-space:normal; gap:4px; font-size:11px; }
+.nav .theme button svg { flex:none; }
+.nav .compte-texte { min-width:0; overflow:hidden; }
+.nav .compte-texte small,.nav .compte-texte strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.nav-conversation-ligne { display:flex; align-items:center; min-width:0; gap:2px; border-radius:10px; }
+.nav-conversation-ligne:hover { background:var(--nav-hover); }
+.nav-conversation-ligne .conversation { flex:1; min-width:0; }
+.nav-conversation-ligne .conversation .nav-libelle { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.nav-conversation-ligne > button.supprimer { flex:none; width:36px; height:40px; min-height:40px; padding:0; border:0; background:transparent; color:var(--muted); box-shadow:none; }
+.nav-conversation-ligne > button.supprimer:hover { color:var(--text); background:var(--hover); }
+.nav-historique-plus { padding:8px; min-height:44px; color:var(--muted); background:transparent; border:0; box-shadow:none; font-size:13px; white-space:normal; }
+.nav .nav-portail { min-height:44px; }
+.nav .nav-titre { font-size:12px; }
+.nav .nav-titre.nav-portail { font-size:14px; }
+.nav button:hover,.nav a:hover { box-shadow:none; }
+.nav button:active,.nav a:active { transform:none; }
+.shell main .carte,.shell main .card,.shell main .tuile,.shell main .kpi { transform:none; transition:background 180ms var(--ease),border-color 180ms var(--ease); }
+.shell main :is(.carte,.card,.tuile,.kpi):is(:hover,:active,:focus-within) { transform:none; box-shadow:none; }
+.shell main .composer:focus-within { transform:none; }
+.shell main details[open] > *:not(summary) { animation:none; }
+.shell main .carte-dossier:active,.shell main .portail-carte:active,.shell main .carte-action:active { transform:none; }
+.shell main button:not(.rond):active,.shell main .btn:active { transform:none; }
+.shell main button:disabled { cursor:not-allowed; }
+@media(min-width:901px){
+  .shell > .nav { grid-column:1; grid-row:1; position:sticky; top:0; align-self:start; }
+  .shell > .cadre-page { grid-column:2; grid-row:1; }
+  .shell > .barre-haut,.shell > .raccourcis,.shell > .voile,.nav .seulement-mobile { display:none !important; }
+  html[data-barre=reduite] .nav .nav-lien,html[data-barre=reduite] .nav .nav-bouton { padding:10px 0; }
+  html[data-barre=reduite] .nav .theme button { flex:0 0 auto; }
+  .cadre-page:has(.assistant-espace) { height:100dvh; min-height:0; overflow:hidden; }
+  .cadre-page:has(.assistant-espace) > .entete-page { flex:0 0 64px; }
+  .cadre-page:has(.assistant-espace) > .content { display:flex; flex:1 1 0; flex-direction:column; min-height:0; padding:0; width:100%; max-width:none; }
+}
+.shell .assistant-espace { display:flex; flex:1 1 auto; flex-direction:column; width:100%; max-width:100%; min-width:0; min-height:0; height:auto; gap:0; }
+.shell .assistant-espace > .chat { flex:1 1 0; display:flex; flex-direction:column; height:100%; min-height:0; min-width:0; border:0; border-radius:0; box-shadow:none; background:var(--bg); }
+.shell .assistant-espace .chat-fil { display:flex; flex:1 1 0; min-height:0; overflow:auto; overflow-x:hidden; padding:24px 24px 16px; }
+.shell .assistant-espace .chat-fil > * { width:100%; max-width:760px; min-width:0; }
+.shell .assistant-espace .chat-accueil { margin:auto; gap:12px; padding:12px 0; animation:none; transform:none; }
+.shell .assistant-espace .chat-accueil h1 { font-size:32px; font-weight:650; line-height:1.25; color:var(--text); margin:0; }
+.shell .assistant-espace .chat-accueil > p { font-size:14px; color:var(--muted); margin:0; }
+.shell .assistant-espace .chat-suggestions { width:100%; max-width:760px; gap:12px; margin:20px 0 0; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.shell .assistant-espace .chat-suggestions .suggestion-miya { min-height:44px; display:flex; justify-content:center; align-items:center; gap:8px; padding:10px 12px; font-size:14px; line-height:1.4; font-weight:600; color:var(--text); border:1px solid var(--border); border-radius:12px; background:var(--card); transition:background 180ms var(--ease),border-color 180ms var(--ease); }
+.shell .assistant-espace .chat-suggestions .suggestion-miya svg { flex:none; }
+.shell .assistant-espace .chat-suggestions .suggestion-miya span { min-width:0; overflow-wrap:anywhere; }
+.shell .assistant-espace .chat-suggestions .suggestion-miya:hover { background:var(--hover); transform:none; }
+.shell .assistant-espace .chat-saisie { flex:0 0 auto; width:100%; padding:16px 24px 20px; }
+.shell .assistant-espace .chat-saisie .composer { display:flex; flex-direction:column; align-items:stretch; max-width:760px; min-width:0; width:100%; gap:8px; padding:12px; border-radius:22px; background:var(--card); transform:none; }
+.shell .assistant-espace .chat-saisie textarea { width:100%; min-height:40px; max-height:220px; flex:none; padding:4px 8px; background:transparent; border:0; box-shadow:none; color:var(--text); font-size:16px; line-height:1.5; resize:none; }
+.shell .assistant-espace .chat-saisie textarea:focus { outline:none; box-shadow:none; }
+.shell .assistant-espace .composer-outils { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.shell .assistant-espace .composer-role { font-size:13px; color:var(--muted); padding-left:2px; }
+.shell .assistant-espace .chat-note { max-width:760px; margin:22px auto 0; line-height:1.45; font-size:12px; }
+.shell .assistant-espace .chat-saisie button.rond { flex:none; margin:0; transform:none; }
+@media(max-width:900px){
+  .shell { display:block; }
+  .shell > .nav { position:fixed; width:min(85vw,340px); max-width:85vw; }
+  .shell > .nav:not(.ouvert) { pointer-events:none; visibility:hidden; }
+  .shell > .nav.ouvert { pointer-events:auto; visibility:visible; }
+  .shell > .voile:not(.visible) { pointer-events:none; visibility:hidden; }
+  .shell > .voile.visible { pointer-events:auto; visibility:visible; }
+  .shell .nav .seulement-pc { display:none!important; }
+  .shell .nav .nav-lien,.shell .nav .nav-bouton { min-height:48px; font-size:16px; }
+  .shell .nav .nav-defile { scrollbar-gutter:auto; }
+  .shell .assistant-espace > .chat { min-height:calc(100dvh - 152px); height:auto; }
+  .shell .assistant-espace .chat-fil { flex:1 1 auto; padding:16px 0; overflow:visible; }
+  .shell .assistant-espace .chat-accueil { padding:24px 0; gap:12px; }
+  .shell .assistant-espace .chat-accueil h1 { font-size:26px; }
+  .shell .assistant-espace .chat-suggestions { grid-template-columns:minmax(0,1fr); gap:8px; }
+  .shell .assistant-espace .chat-suggestions .suggestion-miya { min-height:48px; justify-content:flex-start; }
+  .shell .assistant-espace .chat-saisie { padding:8px 0 12px; }
+  .shell .assistant-espace .chat-note { margin:12px auto 0; }
+}
+@media print { .shell > .nav,.shell > .barre-haut,.shell > .raccourcis,.shell > .voile { display:none!important; } .shell { display:block; } .shell .content { padding:0; } }
