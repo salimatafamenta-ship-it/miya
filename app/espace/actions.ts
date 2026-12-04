@@ -864,12 +864,13 @@ export async function lancerApprentissage(form: FormData) {
   const { supabase } = await requireCreateur();
   const accesId = txt(form, "acces_id");
   const tache = txt(form, "titre");
-  if (!accesId || !tache) return;
-  const { data: m } = await supabase.from("missions").insert({
+  if (!accesId || !tache) return { ok:false, message:"Choisissez un site et indiquez la tâche." };
+  const { data: m, error } = await supabase.from("missions").insert({
     acces_id: accesId, type: "apprentissage", titre: `Apprendre : ${tache}`, donnees: { titre_tache: tache },
     instructions: `Démonstration par l'opticien : « ${tache} ».`, statut: "en_attente",
   }).select("id").single();
-  if (m) redirect(`/espace/missions/${m.id}`);
+  if (error || !m) return { ok:false, message:"La démonstration n’a pas pu être créée. Vérifiez les missions avant de réessayer." };
+  redirect(`/espace/missions/${m.id}`);
 }
 
 export async function ecrireSavoirFaire(form: FormData) {
@@ -943,9 +944,11 @@ export async function viderHistorique() {
 /** Reformule des gestes bruts (mode démo) en procédure claire : un seul petit appel à Claude. */
 export async function mettreAuPropre(id: string) {
   const { supabase } = await requireCreateur();
-  const { data: sf } = await supabase.from("savoir_faire").select("titre, procedure").eq("id", id).maybeSingle();
-  if (!sf) return;
-  const { procedure } = await appelerClaude({
+  const { data: sf, error: lectureErreur } = await supabase.from("savoir_faire").select("titre, procedure").eq("id", id).maybeSingle();
+  if (lectureErreur || !sf) return { ok:false, message:"La procédure est introuvable ou inaccessible." };
+  let procedure:string;
+  try {
+  ({ procedure } = await appelerClaude({
     system: `Tu rédiges des procédures pour l'assistant d'un magasin d'optique. À partir de gestes bruts enregistrés
 (clics, saisies, commentaires de l'opticien), écris des étapes numérotées courtes, avec les noms exacts des menus,
 boutons et champs. Remplace les valeurs propres au cas (nom du client, numéros, montants, dates, coordonnées de clic)
@@ -953,9 +956,17 @@ par ce qu'elles représentent. Ne garde aucune donnée personnelle.`,
     schema: zod.object({ procedure: zod.string() }),
     effort: "low", fichiers: [],
     texte: `Tâche : « ${sf.titre} »\nGestes bruts :\n${sf.procedure}`,
-  });
-  await supabase.from("savoir_faire").update({ procedure, updated_at: new Date().toISOString() }).eq("id", id);
+  }));
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "";
+    return { ok:false, message: /credit balance is too low|insufficient.credit|credit balance/i.test(message)
+      ? "Miya ne peut pas reformuler la procédure : crédits de l’API Anthropic insuffisants. La procédure enregistrée n’a pas été modifiée."
+      : "La reformulation a échoué. La procédure enregistrée n’a pas été modifiée." };
+  }
+  const { error } = await supabase.from("savoir_faire").update({ procedure, updated_at: new Date().toISOString() }).eq("id", id);
+  if (error) return { ok:false, message:"La reformulation n’a pas pu être enregistrée." };
   revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
+  return { ok:true, message:"Procédure reformulée et enregistrée." };
 }
 
 /** Mode démo : aucun appel à Claude, aucun crédit consommé. */

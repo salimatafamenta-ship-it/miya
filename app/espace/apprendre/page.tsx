@@ -1,5 +1,6 @@
 import { Play, Trash2 } from "lucide-react";
 import { BoutonConfirmer } from "@/components/BoutonConfirmer";
+import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
@@ -64,7 +65,7 @@ export default async function ApprendrePage({ searchParams }: { searchParams: Pr
             <h2>Montrer une tâche</h2>
             <p className="muted">Le robot ouvre le site et vous passe la main tout de suite. Faites la tâche comme d'habitude
               en commentant si vous voulez, puis rendez-lui la main : il rédige la procédure.</p>
-            <form action={lancerApprentissage} className="stack">
+            <FormulaireActionProtegee action={lancerApprentissage} libelle="Commencer la démonstration" attente="Création de la démonstration…" icone={<Play size={18} strokeWidth={1.75} aria-hidden/>}>
               <label>Sur quel site ?
                 <select name="acces_id" required>{acces.map((a) => <option key={a.id} value={a.id}>{a.nom}</option>)}</select>
               </label>
@@ -72,8 +73,7 @@ export default async function ApprendrePage({ searchParams }: { searchParams: Pr
                 <input name="titre" list="exemples-taches" required placeholder="ex. Facturer un dossier CSS et télétransmettre" />
                 <datalist id="exemples-taches">{EXEMPLES.map((e) => <option key={e} value={e} />)}</datalist>
               </label>
-              <button className="btn primaire"><Play size={18} strokeWidth={1.75} aria-hidden />Commencer la démonstration</button>
-            </form>
+            </FormulaireActionProtegee>
           </section>
 
           <section className="carte" id="procedure">
@@ -107,10 +107,8 @@ export default async function ApprendrePage({ searchParams }: { searchParams: Pr
 
             <div className="depliable-corps stack">
             <div className="actions-ligne">
-              <form action={lancerSavoirFaire.bind(null, s.id)}><button className="btn primaire"><Play size={18} strokeWidth={1.75} aria-hidden />Lancer maintenant</button></form>
-              <form action={mettreAuPropre.bind(null, s.id)}>
-                <button className="btn secondaire" title="Miya reformule la procédure">Mettre au propre avec Miya</button>
-              </form>
+              <FormulaireActionProtegee action={lancerSavoirFaire.bind(null,s.id)} libelle="Lancer maintenant" attente="Création de la mission…" icone={<Play size={18} strokeWidth={1.75} aria-hidden/>}/>
+              <FormulaireActionProtegee action={mettreAuPropre.bind(null,s.id)} libelle="Mettre au propre avec Miya" attente="Reformulation en cours…" bouton="btn secondaire"/>
             </div>
 
             <div className="stack planif">

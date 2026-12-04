@@ -268,3 +268,11 @@ html:has(dialog[open]) { overflow:hidden; }
 .aide-entete { flex:none; }
 .acces-categories { grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr)); }
 @media(max-width:900px){.barre-haut-actions{margin-left:auto;}.barre-haut .aide-entete{min-width:44px;min-height:44px;}}
+
+/* Retour immédiat d'action : aucun mouvement de conteneur pendant le clic. */
+.action-protegee-champs { display:flex; flex-direction:column; gap:12px; min-width:0; border:0; margin:0; padding:0; }
+.action-protegee-champs:disabled { opacity:1; }
+.action-protegee .btn[disabled] { cursor:wait; transform:none; }
+.action-protegee-info { margin:0; font-size:13px; color:var(--muted); line-height:1.5; }
+.actions-ligne > .action-protegee { min-width:0; flex:1 1 190px; }
+.actions-ligne > .action-protegee .btn { width:100%; white-space:normal; }
