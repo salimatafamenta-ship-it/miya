@@ -67,7 +67,7 @@ export default async function TacheMiya({ params, searchParams }: {
                   message="Retirer cette tâche des opticiens ? Elle ne sera plus proposée dans leur espace.">Retirer des opticiens</BoutonConfirmer>
               )}
               <BoutonConfirmer action={supprimerTacheMiya.bind(null, t.id)} className="btn fantome danger-texte"
-                message="Supprimer cette tâche ? Elle restera restaurable depuis la liste des tâches.">Supprimer cette tâche</BoutonConfirmer>
+                message="Supprimer cette tâche ? Si elle est utilisée par une autre tâche, la suppression sera refusée. Une version est conservée pour restauration.">Supprimer cette tâche</BoutonConfirmer>
             </div>
           </details>
         </div>

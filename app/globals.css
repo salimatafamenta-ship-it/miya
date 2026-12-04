@@ -1606,3 +1606,62 @@ details.notice > summary::-webkit-details-marker { display: none; }
 /* Connexion / inscription : carte du design system (rayon 16, sans ombre portée) */
 .auth .card { border-radius: 16px; box-shadow: none; padding: 32px; gap: 16px; }
 @media (max-width: 600px) { .auth .card { padding: 24px 16px; border: none; background: transparent; } }
+
+
+/* Refonte UI — confirmation et éditeur de tâches.
+   Styles isolés : ne pas réutiliser .etape, qui désigne un statut de dossier. */
+.miya-confirmation {
+  position: fixed; inset: 0; margin: auto; padding: 0;
+  width: min(520px, calc(100% - 32px)); max-width: 520px;
+  max-height: calc(100dvh - 32px); overflow: auto;
+  border: 1px solid var(--border); border-radius: 20px;
+  background: var(--card); color: var(--text); box-shadow: var(--shadow-lg);
+  font-family: var(--sans); text-align: left;
+}
+.miya-confirmation[open] { animation: miya-confirmation-in var(--duree) var(--ease); }
+.miya-confirmation::backdrop { background: rgba(25,24,23,.42); animation: miya-confirmation-fade 180ms var(--ease); }
+:root[data-theme=dark] .miya-confirmation::backdrop { background: rgba(0,0,0,.60); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme=light]) .miya-confirmation::backdrop { background: rgba(0,0,0,.60); }
+}
+.miya-confirmation-corps { padding: 24px; display: flex; flex-direction: column; gap: 20px; }
+.miya-confirmation-texte { display: flex; flex-direction: column; gap: 8px; }
+.miya-confirmation-texte h2 { margin: 0; font-size: 20px; line-height: 1.3; color: var(--text); }
+.miya-confirmation-texte p { margin: 0; font-size: 15px; line-height: 1.55; color: var(--muted); overflow-wrap: anywhere; }
+.miya-confirmation-erreur { margin: 0; color: var(--err); font-size: 14px; padding: 12px; border-radius: 12px; background: var(--err-bg); }
+.miya-confirmation-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.miya-confirmation .btn { min-height: 44px; }
+@keyframes miya-confirmation-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes miya-confirmation-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes miya-confirmation-sheet { from { transform: translateY(100%); } to { transform: translateY(0); } }
+
+.editeur-tache .tache-etapes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.editeur-tache .tache-etape { display: flex; flex-direction: column; align-items: stretch; gap: 12px; min-width: 0; border: 1px solid var(--border); border-radius: 12px; padding: 16px; background: var(--bg); color: var(--text); white-space: normal; }
+.editeur-tache .tache-etape-brique { background: var(--sidebar); }
+.editeur-tache .tache-etape-tete { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.editeur-tache .tache-etape-tete svg { margin-left: auto; color: var(--muted); flex: none; }
+.editeur-tache .tache-numero { display: grid; place-items: center; flex: none; width: 28px; height: 28px; font-size: 13px; font-weight: 600; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); }
+.editeur-tache .tache-etape input, .editeur-tache .tache-etape select, .editeur-tache .tache-etape textarea { width: 100%; min-width: 0; max-width: 100%; }
+.editeur-tache .tache-etape .pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.editeur-tache .tache-etape-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.editeur-tache .tache-etape-actions .btn { flex: 0 0 auto; padding-inline: 8px; min-height: 44px; }
+.editeur-tache .tache-action-icone { width: 44px; justify-content: center; }
+.editeur-tache .tache-procedure { font-family: var(--sans); font-size: 14px; overflow-wrap: anywhere; }
+.editeur-page .menu-actions-liste { min-width: min(240px, calc(100vw - 32px)); max-width: calc(100vw - 32px); }
+@media (max-width: 900px) {
+  .editeur-tache .tache-etape { padding: 12px; }
+  .editeur-tache .tache-etape-actions .btn { min-height: 48px; }
+  .editeur-tache .tache-action-icone { width: 48px; }
+  .editeur-page .actions-editeur > .menu-actions { max-width: 100%; }
+}
+@media (max-width: 767px) {
+  .miya-confirmation { inset: auto 0 0; margin: 0; width: 100%; max-width: 100%; max-height: calc(100dvh - 24px); border-radius: 20px 20px 0 0; padding-bottom: env(safe-area-inset-bottom); }
+  .miya-confirmation[open] { animation: miya-confirmation-sheet var(--duree) var(--ease); }
+  .miya-confirmation-corps { padding: 20px 16px; gap: 16px; }
+  .miya-confirmation-texte h2 { font-size: 18px; }
+  .miya-confirmation-texte p { font-size: 16px; }
+  .miya-confirmation-actions .btn { flex: 1; min-height: 48px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .miya-confirmation[open], .miya-confirmation::backdrop { animation: none !important; }
+}
