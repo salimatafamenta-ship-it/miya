@@ -191,6 +191,32 @@ try {
     await d.getByRole("button",{name:"Annuler",exact:true}).click();
     await d.waitFor({state:"hidden"});
   });
+  await scenario("Marketing : actions contextuelles","admin",1440,async p=>{
+    await ouvrir(p,"/espace/admin/marketing");
+    assert.equal(await p.locator('input[name="nom_liste"]').count(),0);
+    await p.getByRole("link",{name:"Ajouter un prospect",exact:true}).click();
+    const d=p.getByRole("dialog",{name:"Ajouter un prospect",exact:true});
+    await d.waitFor();
+    await d.locator('input[name="email"]').fill("exemple@example.invalid");
+    await d.getByRole("button",{name:"Annuler",exact:true}).click();
+    await d.waitFor({state:"hidden"});
+    await p.getByRole("link",{name:"Importer",exact:true}).click();
+    const imp=p.getByRole("dialog",{name:"Importer une liste d’emails",exact:true});
+    await imp.waitFor();
+    await imp.getByRole("button",{name:"Annuler",exact:true}).click();
+    await imp.waitFor({state:"hidden"});
+  });
+  await scenario("Sites et accès mobile : fenêtre stable","opticien",390,async p=>{
+    await ouvrir(p,"/espace/acces");
+    await p.getByRole("link",{name:"Ajouter un site",exact:true}).click();
+    const d=p.getByRole("dialog",{name:"Ajouter un site",exact:true});
+    await d.waitFor();
+    await d.locator('input[name="nom"]').fill("Exemple fictif");
+    assert.equal(await d.evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
+    await p.screenshot({path:"captures-stabilite/sites-ajout-mobile.png"});
+    await d.getByRole("button",{name:"Annuler",exact:true}).click();
+    await d.waitFor({state:"hidden"});
+  });
   await scenario("Tableau mobile : liste courte et pas de débordement","opticien",390,async p=>{
     await ouvrir(p,"/espace/tableau");
     assert.equal(await p.locator(".tableau-a-faire .liste-page-element:not([hidden])").count(),5);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import { useOccupationFenetre } from "@/components/FenetreAction";
 import { connecterBoiteMail, type EtatBoite } from "@/app/espace/actions";
 
 const PRESETS: Record<string, { imap: string; smtp: string }> = {
@@ -13,6 +14,7 @@ const PRESETS: Record<string, { imap: string; smtp: string }> = {
 
 export function FormBoiteMail({ email }: { email?: string }) {
   const [etat, action, pending] = useActionState<EtatBoite, FormData>(connecterBoiteMail, {});
+  useOccupationFenetre(pending);
 
   return (
     <form action={action} className="stack">

@@ -12,7 +12,7 @@ import { FenetreAcces } from "./FenetreAcces";
 
 const INTERFACES: Record<string, string> = { "1": "Interface 1 · magasin", "2": "Interface 2 · utilisateur" };
 const PAR_PAGE = 20;
-const PAR_CARTE = 4;
+const PAR_CARTE = 8;
 
 type Params = {
   vue?: string; affichage?: string; q?: string; type?: string; etat?: string; page?: string;
@@ -192,7 +192,7 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
                   <div className="row">
                     <label>Nom<input name="nom" defaultValue={a.nom} required /></label>
                     <label>Catégorie<select name="type" defaultValue={a.type}>{CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.titre}</option>)}</select></label>
-                    <label>Catégorie de mot de passe<select name="interface" defaultValue={a.interface ? String(a.interface) : ""}>
+                    <label>Interface de connexion<select name="interface" defaultValue={a.interface ? String(a.interface) : ""}>
                       <option value="">—</option>{Object.entries(INTERFACES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                     </select></label>
                   </div>
@@ -211,8 +211,8 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
             <label>Catégorie<select name="type" defaultValue={sp.ajouter ?? "logiciel"}>
               {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.titre}</option>)}
             </select></label>
-            <label>Nom (ex. MyEasy, Essilor, Almerys, Gmail)<input name="nom" required /></label>
-            <label>Catégorie de mot de passe <span className="muted">(logiciel à deux connexions, comme MyEasy)</span>
+            <label>Nom du site<input name="nom" placeholder="MyEasy, Essilor, Almerys…" required /></label>
+            <label>Interface de connexion <span className="muted">(logiciel à deux connexions, comme MyEasy)</span>
               <select name="interface" defaultValue=""><option value="">—</option>{Object.entries(INTERFACES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
             </label>
             <label>Adresse du site<input name="url" type="url" placeholder="https://…" required /></label>
@@ -226,7 +226,7 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
               <textarea name="consignes" rows={2} placeholder="ex. Menu « Facturation » > « Nouvelle facture tiers payant »" />
             </label>
       </FenetreAcces>}
-      {section==="importer" && <FenetreAcces key="importer" titre="Importer des sites" retour={ici}><ImportChrome existants={tous.map((a) => ({
+      {section==="importer" && <FenetreAcces key="importer" titre="Importer des sites" retour={ici} large><ImportChrome existants={tous.map((a) => ({
           id: a.id, nom: a.nom, identifiant: a.identifiant ?? "", aMdp: aMdp.has(a.id),
           hote: (() => { try { return new URL(a.url).hostname.replace(/^www\./, ""); } catch { return a.url; } })(),
         }))} /></FenetreAcces>}

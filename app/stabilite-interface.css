@@ -236,3 +236,28 @@ html, body { min-width:0; max-width:100%; overflow-x:clip; }
  .acces-mode>.btn { width:100%; }
  .acces-dialogue-actions .btn { flex:1 1 100%; }
 }
+
+/* Une seule grammaire de fenêtres contextuelles, utilisée sur les écrans de consultation. */
+.miya-dialogue-large { width:min(940px,calc(100% - 32px)); max-width:940px; }
+html:has(dialog[open]) { overflow:hidden; }
+.entete-actions { flex:0 1 auto!important; justify-content:flex-end; flex-wrap:wrap; }
+.acces-dialogue-form .champs-2 > * { min-width:0; }
+.acces-dialogue .options-secondaires { border:1px solid var(--border); border-radius:12px; padding:12px; }
+.acces-dialogue .options-secondaires summary { cursor:pointer; font-weight:600; color:var(--text); }
+.acces-dialogue .options-secondaires[open] summary { margin-bottom:12px; }
+.acces-dialogue .import-chrome { max-height:46dvh; }
+.acces-dialogue .ligne-import { display:grid; grid-template-columns:24px minmax(0,1.2fr) minmax(0,1fr); align-items:center; gap:8px; padding:10px; opacity:1; border-bottom:1px solid var(--border); }
+.acces-dialogue .ligne-import > span { grid-column:2/-1; overflow-wrap:anywhere; }
+.acces-dialogue .ligne-import input:not([type=checkbox]),.acces-dialogue .ligne-import select { width:100%; min-width:0; }
+.acces-dialogue .ligne-import > select:nth-of-type(2) { grid-column:2/-1; }
+.reglage-mail-resume { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.reglage-mail-resume strong { min-width:0; overflow-wrap:anywhere; }
+.installation-repliee > summary { min-height:48px; }
+@media(max-width:767px){
+ .miya-dialogue-large { width:100%; max-width:100%; }
+ .entete-actions { width:100%; justify-content:flex-start; }
+ .entete-actions>.btn { flex:1 1 140px; min-height:48px; }
+ .acces-dialogue .ligne-import { grid-template-columns:24px minmax(0,1fr); }
+ .acces-dialogue .ligne-import > select { grid-column:2/-1; }
+ .reglage-mail-resume>.btn { width:100%; }
+}
