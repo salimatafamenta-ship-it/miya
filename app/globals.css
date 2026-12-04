@@ -1665,3 +1665,41 @@ details.notice > summary::-webkit-details-marker { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .miya-confirmation[open], .miya-confirmation::backdrop { animation: none !important; }
 }
+
+
+/* Assistant créateur : présentation, sans modifier les appels API. */
+.assistant > .chat { background:var(--bg); border:0; box-shadow:none; position:relative; }
+.assistant .chat-fil { min-height:0; padding:24px 24px 16px; overscroll-behavior:contain; }
+.assistant .chat-fil > * { max-width:760px; min-width:0; }
+.assistant .chat-marque { font-family:var(--sans); font-size:36px; font-weight:650; letter-spacing:-.06em; color:var(--text); }
+.assistant .chat-avatar { font-family:var(--sans); font-size:13px; font-weight:700; letter-spacing:-.06em; width:38px; flex:none; height:32px; display:grid; place-items:center; color:var(--text); }
+.assistant .chat-accueil h1 { font-size:28px; color:var(--text); opacity:1; }
+.assistant .chat-suggestions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; width:100%; max-width:640px; }
+.assistant .chat-suggestions .puce { white-space:normal; text-align:left; justify-content:flex-start; min-height:48px; border:1px solid var(--border); border-radius:12px; background:var(--card); padding:12px; color:var(--text); box-shadow:none; }
+.assistant .chat-suggestions .puce:hover { background:var(--hover); transform:none; }
+.assistant .message { gap:10px; animation:apparait var(--duree) var(--ease) both; }
+.assistant .message.user .message-corps { padding:12px 16px; border-radius:18px; max-width:85%; }
+.assistant .message-corps { overflow-wrap:anywhere; color:var(--text); }
+.assistant .action { padding:12px; border-radius:12px; background:var(--card); color:var(--text); }
+.assistant .action-etat { flex:none; width:20px; }
+.assistant .action > span:nth-child(2) { flex:1; min-width:0; }
+.assistant .chat-saisie { border:0; background:var(--bg); padding:8px 24px 16px; }
+.assistant .chat-saisie .composer { border-radius:24px; box-shadow:var(--shadow); flex-wrap:nowrap; padding:8px 8px 8px 16px; gap:8px; transition:border-color var(--duree) var(--ease),box-shadow var(--duree) var(--ease); }
+.assistant .chat-saisie .composer:focus-within { transform:none; }
+.assistant .chat-saisie textarea { min-width:0; width:0; font-size:16px; }
+.assistant .chat-saisie button.rond:hover { transform:none; }
+.assistant .chat-retour { display:flex; justify-content:center; padding:4px; background:var(--bg); }
+.assistant .assistant-liste .supprimer { opacity:1; flex:none; min-width:44px; min-height:44px; padding:8px; }
+@media(max-width:900px) {
+  .assistant { grid-template-columns:minmax(0,1fr); height:auto; min-height:0; gap:8px; }
+  .assistant .assistant-liste { max-height:136px; }
+  .assistant > .chat { height: min(660px, calc(100dvh - 156px)); min-height:320px; }
+  .assistant .chat-fil { padding:16px 0 12px; gap:16px; }
+  .assistant .chat-saisie { padding:8px 0; }
+  .assistant .chat-accueil h1 { font-size:24px; }
+  .assistant .chat-suggestions { grid-template-columns:minmax(0,1fr); }
+  .assistant .chat-avatar { width:32px; font-size:12px; }
+  .assistant .action { flex-wrap:wrap; }
+  .assistant .assistant-liste .supprimer { min-height:48px; min-width:48px; }
+}
+@media(prefers-reduced-motion:reduce) { .assistant .message { animation:none; } .assistant .chat-saisie .composer { transition:none; } }

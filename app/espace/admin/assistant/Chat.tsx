@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, Check, Circle, Square } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Circle, CircleAlert, CircleHelp, Square } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -41,11 +41,26 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
   const [enCours, setEnCours] = useState(false);
   const idRef = useRef<string | null>(conversationId);
   const finRef = useRef<HTMLDivElement>(null);
+  const filRef = useRef<HTMLDivElement>(null);
+  const suivreFil = useRef(true);
+  const [retourBas, setRetourBas] = useState(false);
   const zoneRef = useRef<HTMLTextAreaElement>(null);
   const arretRef = useRef<AbortController | null>(null);
   const [confirmant, setConfirmant] = useState<string | null>(null);
 
-  useEffect(() => { finRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [bulles]);
+  useEffect(() => { const fil = filRef.current; if (fil && suivreFil.current) fil.scrollTop = fil.scrollHeight; }, [bulles]);
+  function positionFil() {
+    const fil = filRef.current;
+    if (!fil) return;
+    suivreFil.current = fil.scrollHeight - fil.scrollTop - fil.clientHeight < 100;
+    setRetourBas(!suivreFil.current);
+  }
+  function revenirEnBas() {
+    suivreFil.current = true;
+    setRetourBas(false);
+    const fil = filRef.current;
+    if (fil) fil.scrollTo({ top: fil.scrollHeight, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }
   useEffect(() => {
     const z = zoneRef.current;
     if (z) { z.style.height = "auto"; z.style.height = `${Math.min(z.scrollHeight, 220)}px`; }
@@ -58,6 +73,8 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
     const message = texte.trim();
     if (!message || enCours) return;
     setSaisie("");
+    suivreFil.current = true;
+    setRetourBas(false);
     setEnCours(true);
     setBulles((l) => [...l, { role: "user", texte: message, actions: [] }, { role: "assistant", texte: "", actions: [] }]);
     let nouvelle = false;
@@ -129,11 +146,11 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
   const vide = bulles.length === 0;
   return (
     <section className="chat">
-      <div className="chat-fil" aria-live="polite">
+      <div ref={filRef} className="chat-fil" onScroll={positionFil} role="log" aria-label="Conversation avec Miya" aria-live="polite">
         {vide ? (
           <div className="chat-accueil">
-            <span className="logo logo-grand" aria-hidden>M</span>
-            <h1>Que voulez-vous faire ?</h1>
+            <span className="chat-marque" aria-hidden>miya</span>
+            <h1>Comment puis-je vous aider ?</h1>
             <p className="muted">Demandez en français : je consulte, je crée ou je modifie (clients, abonnements, factures, tâches de Miya, paramètres).</p>
             <div className="chat-suggestions">
               {SUGGESTIONS.map((s) => <button key={s} type="button" className="puce" onClick={() => envoyer(s)}>{s}</button>)}
@@ -141,14 +158,14 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
           </div>
         ) : bulles.map((b, i) => (
           <div key={i} className={`message ${b.role}`}>
-            {b.role === "assistant" && <span className="logo petit-logo" aria-hidden>M</span>}
+            {b.role === "assistant" && <span className="chat-avatar" aria-hidden>miya</span>}
             <div className="message-corps">
               {b.actions.length > 0 && (
                 <ul className="actions">
                   {b.actions.map((a) => (
                     <li key={a.id} className={`action${a.ecriture ? " ecriture" : ""}${a.ok === false ? " echec" : ""}${a.confirmation?.etat === "attente" ? " a-confirmer" : ""}`}>
                       <span className="action-etat" aria-hidden>
-                        {a.confirmation?.etat === "attente" ? "?" : a.ok === undefined ? <span className="rond-attente" /> : a.ok ? (a.ecriture ? <Check size={14} strokeWidth={1.75} aria-hidden /> : <Circle size={8} strokeWidth={1.75} aria-hidden />) : "!"}
+                        {a.confirmation?.etat === "attente" ? <CircleHelp size={18} strokeWidth={1.75} aria-hidden /> : a.ok === undefined ? <span className="rond-attente" /> : a.ok ? (a.ecriture ? <Check size={14} strokeWidth={1.75} aria-hidden /> : <Circle size={8} strokeWidth={1.75} aria-hidden />) : <CircleAlert size={18} strokeWidth={1.75} aria-hidden />}
                       </span>
                       <span>
                         {a.confirmation ? a.confirmation.texte : (LIBELLE_OUTIL[a.nom] ?? a.nom)}
@@ -176,16 +193,17 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
         <div ref={finRef} />
       </div>
 
+      {retourBas && <div className="chat-retour"><button type="button" className="btn secondaire" onClick={revenirEnBas}><ArrowDown size={18} strokeWidth={1.75} aria-hidden /> Dernier message</button></div>}
       <form className="chat-saisie" onSubmit={(e) => { e.preventDefault(); envoyer(saisie); }}>
         <div className="composer">
           <textarea ref={zoneRef} rows={1} value={saisie} onChange={(e) => setSaisie(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); envoyer(saisie); } }}
-            placeholder="Demandez à Miya… (Entrée pour envoyer, Maj+Entrée pour aller à la ligne)" aria-label="Message" />
+            placeholder="Demandez à Miya…" aria-label="Message" />
           {enCours
             ? <button type="button" className="rond stop" onClick={() => arretRef.current?.abort()} aria-label="Arrêter la réponse" title="Arrêter"><Square size={16} strokeWidth={1.75} aria-hidden /></button>
             : <button className="rond" disabled={!saisie.trim()} aria-label="Envoyer"><ArrowUp size={20} strokeWidth={1.75} aria-hidden /></button>}
         </div>
-        <p className="muted chat-note">Les actions faites apparaissent en cartes. Les plus lourdes (suspendre, résilier, publier, annuler une facture, changer le tarif) attendent votre clic sur « Confirmer ».</p>
+        <p className="muted chat-note">Les actions sensibles nécessitent votre confirmation. Vérifiez les informations importantes.</p>
       </form>
     </section>
   );

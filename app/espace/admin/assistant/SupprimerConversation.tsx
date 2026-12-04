@@ -1,11 +1,10 @@
 "use client";
-import { X } from "lucide-react";
+import { Trash2 } from "lucide-react";
+import { BoutonConfirmer } from "@/components/BoutonConfirmer";
 
-/** d'une conversation : supprimée seulement après confirmation (définitif). */
 export function SupprimerConversation({ action, titre }: { action: () => Promise<void>; titre: string }) {
-  return (
-    <form action={action} onSubmit={(e) => { if (!confirm(`Supprimer définitivement la conversation « ${titre} » ?`)) e.preventDefault(); }}>
-      <button className="link supprimer" aria-label={`Supprimer « ${titre} »`} title="Supprimer"><X size={18} strokeWidth={1.75} aria-hidden /></button>
-    </form>
-  );
+  return <BoutonConfirmer action={action} message={`Supprimer définitivement la conversation « ${titre} » ?`}
+    className="btn fantome supprimer" libelle={`Supprimer « ${titre} »`}>
+    <Trash2 size={18} strokeWidth={1.75} aria-hidden />
+  </BoutonConfirmer>;
 }
