@@ -7,6 +7,7 @@ import { etapesDe } from "@/lib/taches-miya";
 import { briquesDe, parentsDe } from "@/lib/taches-graphe";
 import { montrerTacheMiya, publierTacheMiya, restaurerVersionTache, supprimerTacheMiya, testerTacheMiya } from "../../../actions";
 import { EditeurTache } from "./EditeurTache";
+import { OngletsTache } from "./OngletsTache";
 import { Planification, type Plan } from "./Planification";
 
 const ERREURS: Record<string, string> = {
@@ -55,9 +56,7 @@ export default async function TacheMiya({ params, searchParams }: {
           <form action={testerTacheMiya.bind(null, t.id)}><button className="btn primaire"><Play size={20} strokeWidth={1.75} aria-hidden />Tester dans le navigateur</button></form>
           <form action={montrerTacheMiya.bind(null, t.id)}><button className="btn secondaire"><MonitorPlay size={20} strokeWidth={1.75} aria-hidden />Je lui montre</button></form>
           {!t.publie && (
-            <form action={publierTacheMiya.bind(null, t.id, true)}>
-              <button className="btn secondaire">Publier pour les opticiens</button>
-            </form>
+            <BoutonConfirmer action={publierTacheMiya.bind(null, t.id, true)} className="btn secondaire" message="Publier cette tâche pour les opticiens autorisés ? Vérifiez que vous avez enregistré et testé la procédure.">Publier pour les opticiens</BoutonConfirmer>
           )}
           <details className="menu-actions">
             <summary className="btn fantome" aria-label="Autres actions"><Ellipsis size={20} strokeWidth={1.75} aria-hidden />Autres actions</summary>
@@ -83,11 +82,7 @@ export default async function TacheMiya({ params, searchParams }: {
         </p>
       </details>
 
-      <nav className="onglets-ancres" aria-label="Sections de la tâche">
-        <a href="#general">Général</a>
-        <a href="#etapes">Étapes</a>
-        <a href="#essais">Essais</a>
-      </nav>
+      <OngletsTache />
 
       {parents.length > 0 && (
         <section className="card stack" aria-labelledby="titre-parents">
@@ -102,7 +97,7 @@ export default async function TacheMiya({ params, searchParams }: {
         </section>
       )}
 
-      <div id="general" />
+      
       <EditeurTache
         id={t.id}
         acces={acces ?? []}
@@ -113,20 +108,17 @@ export default async function TacheMiya({ params, searchParams }: {
         }}
       />
 
-      {t.declencheur !== "etape" && <Planification tacheId={t.id} plans={(plans ?? []) as Plan[]} />}
+      {t.declencheur !== "etape" && <div data-section-tache="general"><Planification tacheId={t.id} plans={(plans ?? []) as Plan[]} /></div>}
 
-      <div id="essais" />
-      {!!missions?.length && (
-        <section className="card">
+      <section className="carte" id="essais" data-section-tache="essais">
           <h2>Derniers essais</h2>
-          <ul>{missions.map((m) => (
+          {missions?.length ? <ul className="lignes">{missions.map((m) => (
             <li key={m.id}><Link href={`/espace/missions/${m.id}`}>{m.titre}</Link> — {m.statut} · {new Date(m.created_at).toLocaleString("fr-FR")}</li>
-          ))}</ul>
+          ))}</ul> : <p className="muted">Aucun essai enregistré.</p>}
         </section>
-      )}
 
       {!!versions?.length && (
-        <section className="card stack" aria-labelledby="titre-versions">
+        <section className="card stack" data-section-tache="essais" aria-labelledby="titre-versions">
           <h2 id="titre-versions">Versions précédentes</h2>
           <p className="muted">Une version est gardée avant chaque modification. Restaurer remet les étapes et réglages de cette version ; la version actuelle est gardée aussi.</p>
           <ul className="liste-versions">{versions.map((v) => (

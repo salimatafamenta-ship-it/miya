@@ -20,13 +20,13 @@ export default async function AssistantOpticien() {
   const suggestions = [
     { titre: "Faire une prise en charge", href: "/espace/agents/prise_en_charge", Icone: ShieldCheck },
     { titre: "Contrôler les règlements", href: "/espace/agents/paiements", Icone: Wallet },
-    { titre: "Consulter les dossiers à traiter", href: "/espace/tableau#a-faire", Icone: ListChecks },
+    { titre: "Consulter les dossiers à traiter", href: "/espace/a-traiter", Icone: ListChecks },
     { titre: "Saisir un bon de livraison", href: "/espace/stock", Icone: PackagePlus },
   ];
 
   return <div className="page accueil-opticien">
     <section className="accueil-indicateurs" aria-label="Situation du magasin">
-      <Link href="/espace/tableau#a-faire" className="accueil-indicateur">
+      <Link href="/espace/a-traiter" className="accueil-indicateur">
         <span>À traiter</span><strong>{nombre(aFaire.count, aFaire.error)}</strong><small>Tâches à faire</small>
       </Link>
       <Link href="/espace/factures" className="accueil-indicateur">

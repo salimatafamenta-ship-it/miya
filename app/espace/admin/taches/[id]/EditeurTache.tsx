@@ -27,7 +27,8 @@ export function EditeurTache({ id, acces, minis, initial }: {
 
   return (
     <div className="grille-editeur editeur-tache">
-      <section className="card stack">
+      <section className="card stack editeur-formulaire">
+        <div className="stack" id="general" data-section-tache="general">
         <h2>Informations générales</h2>
         <label>Titre<input value={t.titre} onChange={(e) => maj({ titre: e.target.value })} /></label>
         <label>Site où Miya la fait
@@ -46,7 +47,9 @@ export function EditeurTache({ id, acces, minis, initial }: {
             placeholder="Ce que fait la tâche et ce qu'il faut avoir avant (ex. carte mutuelle scannée, devis signé)." />
         </label>
 
-        <h2 id="etapes">Étapes · {t.etapes.filter((e) => e.texte.trim() || e.brique).length}</h2>
+        </div>
+        <div className="stack" id="etapes" data-section-tache="etapes">
+        <h2>Étapes · {t.etapes.filter((e) => e.texte.trim() || e.brique).length}</h2>
         {t.declencheur === "etape"
           ? <p className="muted">Cette mini-tâche peut servir d'étape dans les grandes tâches.</p>
           : !!minis.length && <p className="muted">Une étape peut être une mini-tâche déjà écrite : choisissez-la dans « Utiliser une mini-tâche ».</p>}
@@ -82,13 +85,14 @@ export function EditeurTache({ id, acces, minis, initial }: {
           ))}
         </ol>
         <button type="button" className="btn secondaire" onClick={() => maj({ etapes: [...t.etapes, { texte: "" }] })}><Plus size={20} strokeWidth={1.75} aria-hidden />Ajouter une étape</button>
-        <div className="row">
+        </div>
+        <div className="row editeur-enregistrer">
           <button type="button" className="btn primaire" onClick={enregistrer} disabled={enCours} aria-busy={enCours || undefined}>{enCours ? "Enregistrement…" : "Enregistrer"}</button>
           {message && <span className="muted" role="status">{message}</span>}
         </div>
       </section>
 
-      <section className="card stack apercu-robot">
+      <section className="card stack apercu-robot" data-section-tache="etapes">
         <h2>Ce que lira le robot</h2>
         <pre className="pre procedure tache-procedure">{procedureDepuisEtapes(t.etapes, parId) || "Écrivez les étapes pour afficher la procédure."}</pre>
         <p className="muted">Pensez à enregistrer avant de tester.</p>

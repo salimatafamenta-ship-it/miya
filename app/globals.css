@@ -1963,3 +1963,36 @@ main .encaissement-detail .encaisser :is(input,select) { width:100%; min-width:0
   .miya-dialogue-corps { padding:20px 16px; }
   .miya-dialogue-actions > button { width:100%; }
 }
+
+/* Navigation en onglets de l'éditeur et pages de travail O05/O07/O10. */
+.onglets-tache a[aria-current="location"] { color:var(--text); background:var(--card); border:1px solid var(--border); font-weight:600; }
+.editeur-page .onglets-tache { scroll-margin-top:56px; }
+.editeur-page .editeur-formulaire > .stack { gap:16px; }
+.editeur-page .editeur-enregistrer { padding-top:16px; border-top:1px solid var(--border); }
+.editeur-page #essais .lignes li { padding:12px 0; overflow-wrap:anywhere; }
+.editeur-page .apercu-robot { min-width:0; }
+.editeur-page .tache-etape { white-space:normal; }
+.a-traiter-page .carte { min-width:0; }
+.a-traiter-page .carte h2 { display:flex; align-items:center; gap:8px; }
+.tache .tache-ouvrir { display:flex; justify-content:space-between; align-items:center; gap:8px; flex:1; min-height:44px; min-width:0; text-align:left; color:var(--text); font-size:14px; padding:6px; border-radius:8px; }
+.tache-ouvrir span { overflow-wrap:anywhere; }
+.tache-ouvrir svg { flex:none; transition:transform var(--duree) var(--ease); }
+.tache-ouvrir[aria-expanded=true] svg { transform:rotate(180deg); }
+.tache .tache-head { gap:8px; }
+.tache .tache-head .icone-btn { flex:none; }
+.emails-page .boite-detail { min-width:0; overflow-wrap:anywhere; }
+.emails-page .email-reponse { border-top:1px solid var(--border); padding-top:16px; }
+.emails-page .email-destinataire { margin:0; }
+@media(max-width:900px) {
+  .editeur-page[data-section-active] [data-section-tache] { display:none; }
+  .editeur-page[data-section-active="general"] [data-section-tache="general"],
+  .editeur-page[data-section-active="etapes"] [data-section-tache="etapes"],
+  .editeur-page[data-section-active="essais"] [data-section-tache="essais"] { display:flex; flex-direction:column; }
+  .editeur-page[data-section-active="essais"] .grille-editeur { display:none; }
+  .editeur-page .actions-editeur > .btn { width:100%; }
+  .editeur-page .editeur-enregistrer button { width:100%; }
+  .editeur-page .apercu-robot { position:static; }
+  .tache .tache-head { align-items:flex-start; flex-wrap:wrap; }
+  .tache .tache-ouvrir { min-height:48px; }
+  .emails-page .boite-detail { padding:16px; }
+}

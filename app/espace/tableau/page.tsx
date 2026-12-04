@@ -113,6 +113,7 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
       <details className="depliable">
         <summary>Autres assistants : ordonnance, devis, dérogation, stock, courrier… <ChevronDown {...I} /></summary>
         <div className="depliable-corps">
+          <div className="section-tete"><h3>Compétences de Miya</h3><Link href="/espace/competences" className="btn secondaire">Voir par famille <ChevronRight {...I} /></Link></div>
           <div className="cartes-action">
             {AGENTS.map((a) => (
               <Link key={a.id} href={`/espace/agents/${a.id}`} className="carte-action">
