@@ -1771,3 +1771,64 @@ a.portail-carte:active { transform:scale(.985); }
   .assistant-espace .message.user .message-corps { max-width:90%; }
 }
 @media(prefers-reduced-motion:reduce) { .portail-carte:active { transform:none; } }
+
+/* O01 — Accueil opticien : référence assistant-opticien-mobile-dark.
+   Le compositeur réemploie le dépôt et les actions métier existantes. */
+.accueil-opticien { max-width:1100px; margin-inline:auto; gap:24px; }
+.accueil-indicateurs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+.accueil-indicateur { display:flex; flex-direction:column; gap:8px; padding:16px; border:1px solid var(--border); border-radius:16px; background:var(--card); color:var(--text); min-width:0; transition:background var(--duree) var(--ease),transform 120ms var(--ease); }
+.accueil-indicateur:hover { background:var(--hover); }
+.accueil-indicateur:active { transform:scale(.985); }
+.accueil-indicateur span,.accueil-indicateur small { font-size:13px; font-weight:400; color:var(--muted); line-height:1.45; }
+.accueil-indicateur strong { font-size:24px; font-weight:650; line-height:1.2; color:var(--text); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.accueil-missions > div { display:flex; flex-direction:column; gap:8px; }
+.accueil-miya { width:100%; max-width:760px; margin:0 auto; display:flex; flex-direction:column; gap:20px; min-width:0; }
+.accueil-miya-intro { text-align:center; }
+main .accueil-miya-intro h1 { font-size:32px; font-weight:650; line-height:1.25; color:var(--text); margin:0; }
+.accueil-miya-intro p { margin:12px 0 0; color:var(--muted); font-size:15px; line-height:1.55; }
+.accueil-suggestions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.accueil-suggestion { min-height:48px; display:flex; align-items:center; gap:12px; border:1px solid var(--border); border-radius:12px; padding:12px 16px; background:var(--card); color:var(--text); font-size:15px; font-weight:600; transition:background var(--duree) var(--ease),transform 120ms var(--ease); min-width:0; }
+.accueil-suggestion span { flex:1; min-width:0; overflow-wrap:anywhere; }
+.accueil-suggestion svg { flex:none; }
+.accueil-suggestion:hover { background:var(--hover); }
+.accueil-suggestion:active { transform:scale(.98); }
+.depot-compact { border:1px solid var(--border); background:var(--card); border-radius:22px; box-shadow:var(--shadow); padding:14px; display:flex; flex-direction:column; gap:8px; transition:border-color var(--duree) var(--ease),box-shadow var(--duree) var(--ease); }
+.depot-compact:focus-within { border-color:var(--focus); box-shadow:0 0 0 2px var(--accent-soft); }
+main .depot-compact textarea { border:0; background:transparent; color:var(--text); box-shadow:none; width:100%; min-height:40px; max-height:220px; padding:4px; font-family:var(--sans); font-size:16px; line-height:1.5; resize:none; }
+main .depot-compact textarea:focus { box-shadow:none; outline:none; }
+.depot-outils { display:flex; align-items:center; gap:8px; }
+.depot-indication { flex:1; min-width:0; font-size:13px; color:var(--muted); }
+.depot-fichier { display:flex; align-items:center; gap:8px; padding:4px 8px; border-radius:10px; background:var(--hover); color:var(--text); font-size:13px; }
+.depot-fichier span { flex:1; min-width:0; overflow-wrap:anywhere; }
+.depot-fichier svg { flex:none; }
+.depot-compact .rond:hover { transform:none; }
+.depot-compact .rond:disabled { background:var(--hover); color:var(--muted); border-color:var(--border); }
+.accueil-note { color:var(--muted); font-size:12px; text-align:center; margin:0; }
+.accueil-activite { display:flex; flex-direction:column; gap:12px; border-top:1px solid var(--border); padding-top:20px; }
+.accueil-activite h2 { margin:0; }
+.accueil-lien { display:inline-flex; align-items:center; gap:6px; color:var(--muted); font-size:13px; }
+.accueil-activite-liste { margin:0; padding:0; list-style:none; background:var(--card); border:1px solid var(--border); border-radius:16px; overflow:hidden; }
+.accueil-activite-liste li+li { border-top:1px solid var(--border); }
+.accueil-activite-liste a { min-height:60px; display:flex; align-items:center; gap:12px; padding:12px 16px; color:var(--text); }
+.accueil-activite-liste a:hover { background:var(--hover); }
+.accueil-activite-liste a>span { flex:1; min-width:0; overflow-wrap:anywhere; }
+.accueil-activite-liste small { display:block; font-size:13px; color:var(--muted); }
+.accueil-activite>.btn { align-self:flex-start; }
+@media(max-width:900px) {
+  .accueil-opticien { gap:24px; }
+  .accueil-indicateurs { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .accueil-missions { grid-column:1/-1; flex-direction:row; align-items:center; justify-content:space-between; }
+  .accueil-indicateur { padding:12px; }
+  .accueil-indicateur strong { font-size:22px; }
+  main .accueil-miya-intro h1 { font-size:26px; }
+  .accueil-miya-intro p { font-size:14px; }
+  .accueil-suggestions { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .accueil-suggestion { padding:12px; min-height:48px; }
+  .depot-compact { border-radius:20px; padding:12px; }
+  .accueil-activite>.btn { align-self:stretch; }
+  .raccourcis > a.actif { background:var(--sidebar); border-radius:12px; }
+  .raccourcis > a,.raccourcis > button { min-width:0; }
+  .raccourcis > a > span:last-child,.raccourcis > button > span:last-child { white-space:normal; text-align:center; line-height:1.2; }
+}
+@media(max-width:359px) { .accueil-indicateurs { grid-template-columns:minmax(0,1fr); } }
+@media(prefers-reduced-motion:reduce) { .accueil-suggestion:active,.accueil-indicateur:active { transform:none; } }

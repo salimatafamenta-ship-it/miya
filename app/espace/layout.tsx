@@ -62,6 +62,7 @@ export default async function EspaceLayout({ children }: { children: React.React
     ] },
     { liens: [{ href: "/espace/admin/parametres", label: "Paramètres", icone: "parametres" }] },
   ] : [
+    { liens: [{ href: "/espace/assistant", label: "Assistant", icone: "assistant", exact: true }] },
     { titre: "Mon quotidien", liens: [
       { href: "/espace/dossiers", label: "Dossiers", icone: "dossiers" },
       { href: "/espace/emails", label: "E-mails", icone: "emails" },
@@ -90,9 +91,10 @@ export default async function EspaceLayout({ children }: { children: React.React
     { href: "/espace/admin/tickets", label: "Support", icone: "tickets", badge },
     { href: "/espace/admin/taches", label: "Tâches", icone: "taches" },
   ] : [
+    { href: "/espace/assistant", label: "Assistant", icone: "assistant", exact: true },
     { href: "/espace/dossiers", label: "Dossiers", icone: "dossiers" },
-    { href: "/espace/vente", label: "Vente", icone: "vente" },
-    { href: "/espace/missions", label: "Missions", icone: "missions" },
+    { href: "/espace/vente", label: "Nouvelle vente", icone: "vente" },
+    { href: "/espace/tableau#a-faire", racine: "/espace/tableau", label: "À traiter", icone: "taches", exact: true },
   ];
 
   return (

@@ -13,6 +13,7 @@ const principales: Carte[] = [
   { titre: "Autres outils du magasin", description: "Retrouver les outils administratifs et les compétences.", href: "/espace/admin/magasin-pilote?vue=outils", icone: LayoutDashboard },
 ];
 const outils: Carte[] = [
+  { titre: "Assistant du magasin", description: "Accéder à l’accueil et au compositeur de l’opticien.", href: "/espace/assistant", icone: Bot },
   { titre: "E-mails", description: "Consulter et traiter les messages.", href: "/espace/emails", icone: Mail },
   { titre: "Factures et paiements", description: "Consulter les factures et règlements.", href: "/espace/factures", icone: Receipt },
   { titre: "Tableau de bord", description: "Voir les indicateurs, tâches et compétences existantes.", href: "/espace/tableau", icone: LayoutDashboard },

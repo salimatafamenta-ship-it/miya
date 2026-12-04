@@ -27,7 +27,7 @@ export type LienNav = { href: string; label: string; icone: string; badge?: numb
 export type GroupeNav = { titre?: string; href?: string; liens: LienNav[] };
 
 function estActif(chemin: string, l: LienNav) {
-  const racine = l.racine ?? l.href.split("?")[0];
+  const racine = l.racine ?? l.href.split(/[?#]/)[0];
   return chemin === racine || (!l.exact && chemin.startsWith(`${racine}/`));
 }
 
