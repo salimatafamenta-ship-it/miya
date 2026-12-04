@@ -23,10 +23,10 @@ mkdirSync(sortie, { recursive: true });
 const ID = (p, n) => `${p}0000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const PAGES = {
   public: ["/", "/login", "/inscription", "/mentions-legales", "/confidentialite"],
-  opticien: ["/espace/dossiers", `/espace/dossiers/${ID("d", 1)}`, "/espace/vente", "/espace/missions", `/espace/missions/${ID("f", 1)}`,
+  opticien: ["/espace/assistant", "/espace/a-traiter", "/espace/finance", "/espace/competences", "/espace/agents/ordonnance", "/espace/agents/prise_en_charge", "/espace/agents/facturation", "/bienvenue", "/espace/dossiers", `/espace/dossiers/${ID("d", 1)}`, "/espace/vente", "/espace/missions", `/espace/missions/${ID("f", 1)}`,
     "/espace/emails", "/espace/factures", "/espace/tableau", "/espace/stock", "/espace/historique", "/espace/robot",
     "/espace/connaissances", "/espace/support", "/espace/reglages", "/espace/acces", "/espace/magasin", "/espace"],
-  admin: ["/espace/admin/assistant", "/espace/admin/pilotage", "/espace/admin/tickets", `/espace/admin/tickets/${ID("7", 1)}`,
+  admin: ["/espace/admin/intelligence", "/espace/admin/intelligence?espace=former", "/espace/admin/intelligence?espace=tester", "/espace/admin/intelligence?espace=ameliorer", "/espace/admin/intelligence?espace=automatiser", "/espace/admin/magasin-pilote", "/espace/admin/magasin-pilote?vue=outils", "/espace/admin/assistant", "/espace/admin/pilotage", "/espace/admin/tickets", `/espace/admin/tickets/${ID("7", 1)}`,
     "/espace/admin/clients", `/espace/admin/clients/b0000000-0000-4000-8000-000000000002`, "/espace/admin/facturation",
     "/espace/admin/marketing", "/espace/admin/taches", `/espace/admin/taches/${ID("9", 10)}`, `/espace/admin/taches/${ID("9", 1)}`,
     "/espace/admin", "/espace/apprendre", "/espace/admin/parametres"],
@@ -65,11 +65,13 @@ for (const [qui, pages] of Object.entries(PAGES)) {
         statut = rep?.status() ?? 0;
       } catch (e) { erreurs.push("navigation : " + String(e).slice(0, 200)); }
       await page.waitForTimeout(300);
+      await page.evaluate(() => document.fonts.ready).catch(() => {});
       const debordement = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth).catch(() => -1);
       const final = page.url().replace(BASE, "");
       const fichier = `${qui}-${nomFichier(chemin)}-${largeur}-${theme}.png`;
       await page.screenshot({ path: join(sortie, fichier), fullPage: largeur === "mobile" ? false : true }).catch(() => {});
-      rapport.push({ qui, chemin, largeur, theme, statut, final, debordement, erreurs, fichier });
+      const police = await page.evaluate(() => getComputedStyle(document.body).fontFamily).catch(() => "");
+      rapport.push({ qui, chemin, largeur, theme, statut, final, debordement, erreurs, fichier, police });
       console.log(`${statut} ${qui} ${largeur} ${theme} ${chemin}${final !== chemin ? ` → ${final}` : ""}${debordement > 0 ? ` DÉBORDE ${debordement}px` : ""}${erreurs.length ? ` (${erreurs.length} erreur(s))` : ""}`);
     }
     await ctx.close();
@@ -77,5 +79,7 @@ for (const [qui, pages] of Object.entries(PAGES)) {
 }
 await navigateur.close();
 writeFileSync(join(sortie, "rapport.json"), JSON.stringify(rapport, null, 2));
-const ko = rapport.filter((r) => r.statut >= 400 || r.erreurs.length || r.debordement > 0);
+const ko = rapport.filter((r) => r.statut === 0 || r.statut >= 400 || r.erreurs.length || r.debordement > 0 || r.debordement < 0 || (r.qui !== "public" && /^\/login(?:[?]|$)/.test(r.final)) || !r.police.includes("DM Sans"));
 console.log(`\n${rapport.length} vues, ${ko.length} avec un problème (voir rapport.json).`);
+
+if (process.argv.includes("--strict") && ko.length) process.exitCode = 1;

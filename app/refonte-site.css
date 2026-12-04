@@ -59,3 +59,20 @@ main.auth .auth-password input { width:100%; padding-right:52px; }
   .questionnaire-miya .questionnaire-actions > button { flex:1; min-height:48px; }
   .auth .card h1 { font-size:24px; }
 }
+
+/* Dernières garanties communes : contrôles fantômes, police, impression. */
+main button.btn.fantome:hover, main button.btn.fantome:focus-visible { background:var(--hover); border-color:transparent; color:var(--text); }
+main .btn.fantome.danger-texte:hover { color:var(--err); background:var(--err-bg); }
+main .btn[aria-disabled=true], main button:disabled { cursor:not-allowed; }
+button,input,textarea,select { font-family:var(--sans); }
+main .code-jumelage strong { font-family:var(--sans); font-variant-numeric:tabular-nums; }
+main .procedure { font-family:var(--sans); }
+main .page-tete h1 { overflow-wrap:anywhere; color:var(--text); opacity:1; font-weight:650; }
+main .carte-action h3, main .carte-action strong, main .kpi strong { color:var(--text); opacity:1; }
+main .kpi.alerte strong { color:var(--warn); }
+@media(max-width:900px) { main label { font-size:15px; } main h2 { font-size:18px; } }
+@media print {
+ .nav,.barre-haut,.raccourcis,.entete-page,.aide-flottant,.pas-imprime,.voile,.site-menu-mobile { display:none !important; }
+ .shell,.cadre-page { display:block !important; background:white !important; }
+ .content { padding:0 !important; max-width:none !important; animation:none !important; }
+}
