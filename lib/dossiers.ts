@@ -12,7 +12,7 @@ export const ETAPE_LIBELLE: Record<string, string> = {
 /** Colonnes du tableau, avec les étapes qu'elles regroupent. */
 export const COLONNES: { id: string; titre: string; etapes: string[] }[] = [
   { id: "pec_a_faire", titre: "PEC à faire", etapes: ["pec_a_faire"] },
-  { id: "attente_document", titre: "📄 En attente de document", etapes: ["attente_document"] },
+  { id: "attente_document", titre: "En attente de document", etapes: ["attente_document"] },
   { id: "devis", titre: "Devis", etapes: ["devis"] },
   { id: "commande", titre: "Commandé", etapes: ["commande"] },
   { id: "a_facturer", titre: "À facturer", etapes: ["a_facturer", "facture"] },

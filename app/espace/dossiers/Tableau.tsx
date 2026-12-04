@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useOptimistic, useTransition } from "react";
+import { Bell, CornerDownRight } from "lucide-react";
 import { COLONNES } from "@/lib/dossiers";
 import { deplacerDossier } from "../actions";
 
@@ -39,15 +40,15 @@ export function Tableau({ dossiers }: { dossiers: CarteDossier[] }) {
               <Link key={d.id} href={`/espace/dossiers/${d.id}`} className="carte" draggable
                 onDragStart={(e) => e.dataTransfer.setData("text/plain", d.id)}>
                 <strong>{d.titre}</strong>
-                {(d.parent_id || (d.type && d.type !== "Lunettes")) && <span className="muted">{d.parent_id ? "↳ " : ""}{d.type}</span>}
-                {d.etape === "facture" && <span className="badge etape-facture">Facturé · attente paiement</span>}
+                {(d.parent_id || (d.type && d.type !== "Lunettes")) && <span className="muted carte-type">{d.parent_id && <CornerDownRight size={13} strokeWidth={1.6} aria-label="Sous-dossier" />}{d.type}</span>}
+                {d.etape === "facture" && <span className="etape etape-facture"><span className="etape-point" aria-hidden />Facturé · attente paiement</span>}
                 {(d.champs.mutuelle || d.champs.offre) && (
                   <span className="muted">{[d.champs.mutuelle, d.champs.offre && `offre ${d.champs.offre.slice(0, 1)}`].filter(Boolean).join(" · ")}</span>
                 )}
                 {d.resume && <span className="resume">{d.resume}</span>}
                 <span className="muted row between">
                   <span>{new Date(d.updated_at).toLocaleDateString("fr-FR")}</span>
-                  {d.taches > 0 && <span>🔔 {d.taches}</span>}
+                  {d.taches > 0 && <span className="a-faire"><Bell size={13} strokeWidth={1.8} aria-hidden />{d.taches}</span>}
                 </span>
               </Link>
             ))}
