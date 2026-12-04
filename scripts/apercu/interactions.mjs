@@ -138,6 +138,49 @@ try {
     await p.getByRole("textbox",{name:"Message",exact:true}).fill("");
     await p.screenshot({path:"captures-stabilite/assistant-createur-mobile.png"});
   });
+  await scenario("Tableau de bord : liste longue, largeur et navigation","opticien",1734,async p=>{
+    await ouvrir(p,"/espace/tableau");
+    const zone=p.locator(".tableau-demande"),liste=p.locator(".tableau-a-faire");
+    const z=await zone.boundingBox(), l=await liste.boundingBox();
+    assert.ok(z&&l&&Math.abs(z.x-l.x)<2&&Math.abs(z.width-l.width)<2);
+    assert.ok(z.width>1300,"Le contenu doit utiliser la largeur disponible.");
+    const entries=liste.locator(".liste-page-element:not([hidden])");
+    assert.equal(await entries.count(),5);
+    const premier=await entries.first().innerText();
+    await liste.getByRole("button",{name:"Page suivante : Tâches à faire"}).click();
+    assert.equal(await entries.count(),5);
+    assert.notEqual(await entries.first().innerText(),premier);
+    await liste.getByRole("button",{name:"Page précédente : Tâches à faire"}).click();
+    assert.equal(await entries.first().innerText(),premier);
+    await entries.first().getByRole("button",{name:/Rappeler le client/}).click();
+    assert.equal(await entries.first().getByRole("button",{name:"Marquer comme fait"}).isVisible(),true);
+    await entries.first().getByRole("button",{name:/Rappeler le client/}).click();
+    await p.screenshot({path:"captures-stabilite/tableau-large.png",fullPage:true});
+    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+  });
+  await scenario("Sites et accès : sections distinctes et retour à la liste","opticien",1440,async p=>{
+    await ouvrir(p,"/espace/acces");
+    const nav=p.getByRole("navigation",{name:"Sections de Sites et accès"});
+    assert.equal(await p.locator(".acces-categories").isVisible(),true);
+    assert.equal(await p.locator("#ajouter").count(),0);
+    await p.screenshot({path:"captures-stabilite/sites-acces.png",fullPage:true});
+    await nav.getByRole("link",{name:"Ajouter un site",exact:true}).click();
+    await p.locator("#ajouter").waitFor();
+    assert.equal(await p.locator(".acces-filtres").count(),0);
+    await nav.getByRole("link",{name:"Importer depuis Chrome",exact:true}).click();
+    await p.getByRole("heading",{name:"Importer depuis Google Chrome"}).waitFor();
+    assert.equal(await p.locator("#ajouter").count(),0);
+    await nav.getByRole("link",{name:"Configuration du robot",exact:true}).click();
+    await p.locator(".acces-robot").waitFor();
+    await nav.getByRole("link",{name:"Sites enregistrés",exact:true}).click();
+    await p.locator(".acces-categories").waitFor();
+  });
+  await scenario("Tableau mobile : liste courte et pas de débordement","opticien",390,async p=>{
+    await ouvrir(p,"/espace/tableau");
+    assert.equal(await p.locator(".tableau-a-faire .liste-page-element:not([hidden])").count(),5);
+    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    await p.screenshot({path:"captures-stabilite/tableau-mobile.png",fullPage:true});
+  });
   await scenario("Connexion : mot de passe affichable",null,390,async p=>{
     await ouvrir(p,"/login");
     const input=p.locator('input[name="password"]');

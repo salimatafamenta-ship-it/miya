@@ -1,3 +1,4 @@
+import { ListePaginee } from "@/components/ListePaginee";
 import { sansEmoji } from "@/lib/affichage-texte";
 import Link from "next/link";
 import { ChevronDown, FolderOpen, Hand, MonitorPlay, Play, Workflow } from "lucide-react";
@@ -52,7 +53,7 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
       {error ? <div className="etat erreur" role="alert"><h3>Impossible de charger les missions.</h3><Link className="btn secondaire" href="/espace/missions">Réessayer</Link></div> : !visibles.length ? (
         <div className="etat"><Workflow size={28} strokeWidth={1.75} aria-hidden /><h3>Aucune mission pour l&apos;instant.</h3></div>
       ) : (
-        <ul className="liste-missions">
+        <ListePaginee className="liste-missions" taille={8} libelle="Missions">
           {visibles.map((m) => {
             const r = (m.resultat ?? {}) as { resume?: string; numero?: string; raison?: string; erreur?: string };
             return (
@@ -95,7 +96,7 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
               </li>
             );
           })}
-        </ul>
+        </ListePaginee>
       )}
     </div>
   );

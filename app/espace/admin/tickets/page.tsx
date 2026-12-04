@@ -1,3 +1,4 @@
+import { ListePaginee } from "@/components/ListePaginee";
 import Link from "next/link";
 import { ChevronRight, Filter } from "lucide-react";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -60,7 +61,7 @@ export default async function TicketsAdminPage({ searchParams }: { searchParams:
       </form>
       <section className="carte">
         {tries.length ? (
-          <ul className="liste-tickets lignes">
+          <ListePaginee className="liste-tickets lignes" taille={8} libelle="Tickets">
             {tries.map((t) => (
               <li key={t.id}>
                 <Link href={`/espace/admin/tickets/${t.id}`} className={`ligne-lien${t.non_lu_admin ? " non-lu" : ""}`}>
@@ -76,7 +77,7 @@ export default async function TicketsAdminPage({ searchParams }: { searchParams:
                 </Link>
               </li>
             ))}
-          </ul>
+          </ListePaginee>
         ) : <p className="muted">Aucun ticket pour ces filtres.</p>}
       </section>
     </div>

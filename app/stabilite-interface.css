@@ -197,3 +197,12 @@ html, body { min-width:0; max-width:100%; overflow-x:clip; }
  .shell .content:has(.assistant-espace) { padding:12px 16px calc(88px + env(safe-area-inset-bottom)); }
 }
 @media print { .shell .content { padding:0; max-width:none; container-type:normal; } }
+
+/* Les listes paginées conservent leurs composants d'origine, y compris les détails. */
+.liste-page-interne { display:flex; flex-direction:column; gap:0; }
+.liste-missions > .liste-page-element { padding:0; }
+.liste-missions .liste-page-interne > li { min-width:0; }
+.liste-tickets .liste-page-interne > li { min-width:0; }
+.liste-paginee-elements .liste-page-element + .liste-page-element { border:0; }
+.shell .content:has(.assistant-espace) { container-type:normal; }
+@media(min-width:901px) { .shell .cadre-page:has(.assistant-espace) > .content { padding:0; } }
