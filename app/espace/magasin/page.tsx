@@ -2,35 +2,44 @@ import { requireUser } from "@/lib/supabase/server";
 import { majMagasin } from "../actions";
 
 const CHAMPS = [
-  ["nom", "Nom du magasin"],
-  ["adresse", "Adresse"],
-  ["siret", "SIRET"],
-  ["numero_adeli", "N° ADELI / RPPS"],
-  ["finess", "N° FINESS"],
-  ["telephone", "Téléphone"],
-  ["email", "Email"],
+  ["nom", "Nom du magasin", "organization"],
+  ["adresse", "Adresse", "street-address"],
+  ["siret", "SIRET", "off"],
+  ["numero_adeli", "N° ADELI / RPPS", "off"],
+  ["finess", "N° FINESS", "off"],
+  ["telephone", "Téléphone", "tel"],
+  ["email", "E-mail", "email"],
 ] as const;
 
+/** O15 — Mon magasin : identité reprise sur les factures, devis et courriers. */
 export default async function MagasinPage() {
   const { supabase } = await requireUser();
   const { data: m } = await supabase.from("magasins").select("*").maybeSingle();
 
   return (
-    <div className="card">
-      <h1>Mon magasin</h1>
-      <p className="muted">Ces informations apparaissent sur vos factures, devis et courriers.</p>
-      <form action={majMagasin} className="stack">
-        {CHAMPS.map(([name, label]) => (
-          <label key={name}>
-            {label}
-            <input name={name} defaultValue={(m?.[name] as string) ?? ""} />
-          </label>
-        ))}
+    <div className="page page-formulaire">
+      <header className="page-tete">
+        <div>
+          <h1>Mon magasin</h1>
+          <p className="page-sous">Ces informations apparaissent sur vos factures, devis et courriers.</p>
+        </div>
+      </header>
+      <form action={majMagasin} className="carte">
+        <h2>Identité du magasin</h2>
+        <div className="champs-2">
+          {CHAMPS.map(([name, label, auto]) => (
+            <label key={name} className={name === "adresse" ? "pleine" : ""}>
+              {label}
+              <input name={name} defaultValue={(m?.[name] as string) ?? ""} autoComplete={auto}
+                type={name === "email" ? "email" : name === "telephone" ? "tel" : "text"} />
+            </label>
+          ))}
+        </div>
         <label>
           Mentions sur les factures (IBAN, conditions de paiement…)
           <textarea name="mentions_facture" rows={3} defaultValue={m?.mentions_facture ?? ""} />
         </label>
-        <button>Enregistrer</button>
+        <div className="actions-ligne"><button className="btn primaire">Enregistrer</button></div>
       </form>
     </div>
   );

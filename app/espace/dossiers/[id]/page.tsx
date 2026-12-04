@@ -1,5 +1,5 @@
 import { sansEmoji } from "@/lib/affichage-texte";
-import { ArrowLeft, CornerDownRight, CornerLeftUp, Download, MonitorPlay, Play } from "lucide-react";
+import { ArrowLeft, Copy, CornerDownRight, CornerLeftUp, Download, FileText, FileWarning, MonitorPlay, Play, Plus } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
@@ -19,6 +19,10 @@ const PEC_STATUT: Record<string, string> = {
   a_envoyer: "À envoyer", envoyee: "Envoyée", accordee: "Accordée", refusee: "Refusée",
   annulation_demandee: "Annulation demandée", annulee: "Annulée",
 };
+const FACTURE_STATUT: Record<string, string> = {
+  brouillon: "Brouillon", emise: "À payer", payee_partiel: "Payée en partie", payee: "Payée", en_retard: "En retard", annulee: "Annulée",
+};
+const euro = (v: unknown) => Number.isFinite(Number(v)) ? Number(v).toLocaleString("fr-FR", { style: "currency", currency: "EUR" }) : String(v ?? "—");
 const MISSION_STATUT: Record<string, string> = {
   a_valider: "à valider", en_attente: "en attente", en_cours: "en cours", prise_en_main: "prise en main",
   terminee: "terminée", echec: "échec", besoin_humain: "besoin de vous", attente_document: "en attente de document", annulee: "annulée",
@@ -88,63 +92,82 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const etatDirect = idDirect ? await etatMission(idDirect) : null;
 
   return (
-    <div className="stack-lg">
-      <p>
-        <Link href="/espace/dossiers" className="retour"><ArrowLeft size={18} strokeWidth={1.75} aria-hidden />Dossiers</Link>
-        {parent && <> · <Link href={`/espace/dossiers/${parent.id}`}><CornerLeftUp size={16} strokeWidth={1.75} aria-hidden />Dossier principal : {parent.titre} ({parent.type})</Link></>}
-      </p>
-      <div className="row between">
-        <h1>{d.titre} <span className="muted">· {d.type ?? "Lunettes"}</span></h1>
-        <form action={dupliquerDossier.bind(null, d.id)}>
-          <button className="secondary">⧉ Dupliquer</button>
-        </form>
-        <BoutonAide dossierId={d.id} />
-        <form action={changerEtape} className="row">
-          <input type="hidden" name="dossier_id" value={d.id} />
-          <select name="etape" defaultValue={d.etape}>
-            {ETAPES.map((e) => <option key={e} value={e}>{ETAPE_LIBELLE[e]}</option>)}
-          </select>
-          <button className="secondary">Changer d'étape</button>
-        </form>
+    <div className="page fiche-dossier">
+      <div className="actions-ligne">
+        <Link href="/espace/dossiers" className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />Dossiers</Link>
+        {parent && <Link href={`/espace/dossiers/${parent.id}`} className="retour"><CornerLeftUp size={18} strokeWidth={1.75} aria-hidden />Dossier principal : {parent.titre} ({parent.type})</Link>}
       </div>
+      <header className="page-tete">
+        <div>
+          <h1>{d.titre}</h1>
+          <p className="page-sous actions-ligne">
+            <span>{d.type ?? "Lunettes"}</span>
+            <span className={`chip ${{ attente_document: "attention", paye: "succes" }[d.etape as string] ?? ""}`}>{ETAPE_LIBELLE[d.etape] ?? d.etape}</span>
+            {champs.mutuelle && <span>{champs.mutuelle}</span>}
+          </p>
+        </div>
+        <div className="actions-ligne">
+          <form action={changerEtape} className="actions-ligne">
+            <input type="hidden" name="dossier_id" value={d.id} />
+            <select name="etape" defaultValue={d.etape} aria-label="Étape du dossier">
+              {ETAPES.map((e) => <option key={e} value={e}>{ETAPE_LIBELLE[e]}</option>)}
+            </select>
+            <button className="btn secondaire">Changer d'étape</button>
+          </form>
+          <form action={dupliquerDossier.bind(null, d.id)}>
+            <button className="btn secondaire"><Copy size={18} strokeWidth={1.75} aria-hidden />Dupliquer</button>
+          </form>
+          <BoutonAide dossierId={d.id} />
+        </div>
+      </header>
+
+      <nav className="onglets-ancres" aria-label="Sections du dossier">
+        <a href="#vue-ensemble">Vue d&apos;ensemble</a>
+        <a href="#equipements">Équipements</a>
+        <a href="#conversation">Conversation</a>
+        <a href="#documents">Documents</a>
+        <a href="#prise-en-charge">Prise en charge</a>
+        <a href="#facturation">Facturation et paiements</a>
+      </nav>
+
       {d.etape === "attente_document" && d.attente && (
-        <p className="bandeau-demo alerte-essai" role="status">
-          <span className="pastille">En attente</span>
-          Il manque : <strong>{((d.attente as { documents?: string[] }).documents ?? []).join(", ")}</strong>
+        <p className="notice attention" role="status">
+          <FileWarning size={20} strokeWidth={1.75} aria-hidden />
+          <span className="notice-texte">Il manque : <strong>{((d.attente as { documents?: string[] }).documents ?? []).join(", ")}</strong>
           {" "}— depuis le {new Date((d.attente as { depuis: string }).depuis).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}.
-          {" "}Ajoutez-le dans « Documents » : Miya reprend toute seule. Sans document, classé « Sans suite » à J+15.
+          {" "}Ajoutez-le dans « Documents » : Miya reprend toute seule. Sans document, classé « Sans suite » à J+15.</span>
         </p>
       )}
 
       <DirectDossier dossierId={d.id} initial={idDirect && etatDirect ? { id: idDirect, etat: etatDirect } : null} />
 
-      <section className="card resume-dossier">
+      <section className="carte resume-dossier" id="vue-ensemble">
         <h2>Où en est le dossier</h2>
         <p className="pre">{d.resume || "Miya n'a encore rien fait sur ce dossier."}</p>
       </section>
 
-      <div className="grid-2">
-        <div className="stack-lg">
-          <section className="card">
-            <h2>Sous-dossiers ({sousDossiers?.length ?? 0})</h2>
+      <div className="fiche-colonnes">
+        <div className="fiche-principale">
+          <section className="carte" id="equipements">
+            <h2>Équipements et sous-dossiers · {sousDossiers?.length ?? 0}</h2>
             <ul className="sous-dossiers">
               {(sousDossiers ?? []).map((s) => (
                 <li key={s.id} className="row between">
                   <Link href={`/espace/dossiers/${s.id}`}><CornerDownRight size={16} strokeWidth={1.75} aria-hidden /><strong>{s.type}</strong></Link>
-                  <span className={`badge etape-${s.etape}`}>{ETAPE_LIBELLE[s.etape] ?? s.etape}</span>
+                  <span className={`chip ${{ attente_document: "attention", paye: "succes" }[s.etape as string] ?? ""}`}>{ETAPE_LIBELLE[s.etape] ?? s.etape}</span>
                 </li>
               ))}
             </ul>
-            <form action={creerSousDossier} className="row">
+            <form action={creerSousDossier} className="actions-ligne">
               <input type="hidden" name="parent_id" value={d.id} />
               <select name="type" defaultValue="Lentilles" aria-label="Type de sous-dossier">
                 {TYPES_DOSSIER.filter((t) => t !== "Lunettes").map((t) => <option key={t}>{t}</option>)}
               </select>
-              <button className="secondary">+ Sous-dossier</button>
+              <button className="btn secondaire"><Plus size={18} strokeWidth={1.75} aria-hidden />Sous-dossier</button>
             </form>
           </section>
 
-          <section className="card conversation">
+          <section className="carte conversation" id="conversation">
             <h2>Conversation avec Miya</h2>
             {/* Liste du plus récent au plus ancien, affichée à l'envers : on arrive en bas, sur le dernier message */}
             <ul className="bulles">
@@ -157,7 +180,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
                   <li key={i} className={`bulle ${cote} fil-${e.genre}`}>
                     <span className="qui">{cote === "miya" ? "Miya" : cote === "moi" ? e.qui : e.qui} · {heure}</span>
                     {e.lien ? <a href={e.lien}>{texte}</a> : <p className="pre">{texte}</p>}
-                    {mission && <a href={mission} className="btn secondary"><MonitorPlay size={18} strokeWidth={1.75} aria-hidden />Suivre Miya en direct</a>}
+                    {mission && <a href={mission} className="btn secondaire"><MonitorPlay size={18} strokeWidth={1.75} aria-hidden />Suivre Miya en direct</a>}
                   </li>
                 );
               })}
@@ -174,9 +197,9 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
           </section>
         </div>
 
-        <div className="stack-lg">
-          <section className="card">
-            <h2>Champs</h2>
+        <aside className="fiche-panneau" aria-label="Informations administratives">
+          <section className="carte">
+            <h2>Informations du dossier</h2>
             <p className="muted">Remplis par Miya. Si vous corrigez une valeur, elle en tire une leçon pour les prochains dossiers.</p>
             <form action={majChamps} className="champs-dossier">
               <input type="hidden" name="dossier_id" value={d.id} />
@@ -192,11 +215,11 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
                   )}
                 </label>
               ))}
-              <button>Enregistrer</button>
+              <button className="btn primaire">Enregistrer</button>
             </form>
           </section>
 
-          <section className="card">
+          <section className="carte">
             <h2>Demander à Miya</h2>
             {tachesMiya?.length ? (
               <form action={lancerTacheMiya} className="stack">
@@ -205,32 +228,32 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
                   <option value="" disabled>Choisir une tâche…</option>
                   {tachesMiya.map((tm) => <option key={tm.id} value={tm.id}>{tm.titre}{tm.site ? ` — ${tm.site}` : ""}</option>)}
                 </select>
-                <button><Play size={18} strokeWidth={1.75} aria-hidden />Lancer</button>
+                <button className="btn secondaire"><Play size={18} strokeWidth={1.75} aria-hidden />Lancer</button>
                 <p className="muted">Miya fait la tâche dans le navigateur ; vous la regardez en direct.</p>
               </form>
             ) : <p className="muted">Aucune tâche disponible pour l'instant.</p>}
           </section>
 
-          <section className="card">
-            <h2>À faire ({taches?.length ?? 0})</h2>
+          <section className="carte">
+            <h2>À faire · {taches?.length ?? 0}</h2>
             {taches?.length ? <ul className="taches">{(taches as TacheRow[]).map((t) => <Tache key={t.id} t={t} />)}</ul>
               : <p className="muted">Aucune tâche en attente.</p>}
-            <form action={ajouterTacheDossier} className="row">
+            <form action={ajouterTacheDossier} className="actions-ligne">
               <input type="hidden" name="dossier_id" value={d.id} />
               <input name="titre" placeholder="Nouvelle tâche (ex. rappeler le client)" required />
-              <button className="secondary">+ Tâche</button>
+              <button className="btn secondaire"><Plus size={18} strokeWidth={1.75} aria-hidden />Tâche</button>
             </form>
           </section>
 
-          <section className="card">
-            <div className="row between">
+          <section className="carte" id="prise-en-charge">
+            <div className="section-tete">
               <h2>Prises en charge</h2>
-              <Link href="/espace/agents/prise_en_charge" className="btn secondary">+ Demande / annulation</Link>
+              <Link href="/espace/agents/prise_en_charge" className="btn secondaire petit"><Plus size={16} strokeWidth={1.75} aria-hidden />Demande ou annulation</Link>
             </div>
             {(pecs ?? []).map((p) => (
               <details key={p.id} className="pec">
                 <summary>
-                  <strong>{PEC_STATUT[p.statut] ?? p.statut}</strong> · {p.organisme} ({p.plateforme})
+                  <span className={`chip ${{ accordee: "succes", refusee: "danger", a_envoyer: "attention" }[p.statut as string] ?? ""}`}>{PEC_STATUT[p.statut] ?? p.statut}</span> · {p.organisme} ({p.plateforme})
                   {p.numero_pec && <> · n° {p.numero_pec}</>} · demandé {p.montant_demande ?? "—"} €
                   {p.montant_accorde != null && <> · accordé {p.montant_accorde} €</>}
                   {p.motif && <span className="muted"> — {p.motif}</span>}
@@ -248,15 +271,15 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
                     <label>Valable jusqu'au<input name="date_validite" type="date" defaultValue={p.date_validite ?? ""} /></label>
                   </div>
                   <label>Motif (refus ou annulation)<input name="motif" defaultValue={p.motif} /></label>
-                  <button>Mettre à jour</button>
+                  <button className="btn primaire">Mettre à jour</button>
                 </form>
               </details>
             ))}
             {!pecs?.length && <p className="muted">Aucune prise en charge pour ce dossier.</p>}
           </section>
 
-          <section className="card">
-            <h2>Documents ({docs?.length ?? 0})</h2>
+          <section className="carte" id="documents">
+            <h2>Documents · {docs?.length ?? 0}</h2>
             <p className="muted">L'ordonnance est rangée dans les scans de votre logiciel puis supprimée de Miya (5 jours au plus).</p>
             <form action={ajouterDocumentsDossier} className="stack">
               <input type="hidden" name="dossier_id" value={d.id} />
@@ -274,7 +297,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
                 return (
                   <li key={doc.id}>
                     <a href={lien} target="_blank" rel="noreferrer" className="pieces-vignette" title="Voir">
-                      {image && lien ? <img src={lien} alt={doc.nom} /> : <span>{pdf ? "PDF" : ""}</span>}
+                      {image && lien ? <img src={lien} alt={doc.nom} /> : <span>{pdf ? "PDF" : <FileText size={20} strokeWidth={1.75} aria-hidden />}</span>}
                     </a>
                     <div className="stack pieces-info">
                       <span className="pieces-nom">{doc.nom}</span>
@@ -288,8 +311,8 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
                       </span>
                       {lien && (
                         <span className="row">
-                          <a className="btn secondary petit" href={lien} target="_blank" rel="noreferrer">Voir</a>
-                          <a className="btn secondary petit" href={lien} download={doc.nom}><Download size={16} strokeWidth={1.75} aria-hidden />Télécharger</a>
+                          <a className="btn secondaire petit" href={lien} target="_blank" rel="noreferrer">Voir</a>
+                          <a className="btn secondaire petit" href={lien} download={doc.nom}><Download size={16} strokeWidth={1.75} aria-hidden />Télécharger</a>
                         </span>
                       )}
                     </div>
@@ -299,13 +322,18 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             </ul>
           </section>
 
-          {!!factures?.length && (
-            <section className="card">
-              <h2>Factures</h2>
-              <ul>{factures.map((f) => <li key={f.numero}>{f.numero} — {f.montant_ttc} € — payé {f.montant_paye} € — {f.statut}</li>)}</ul>
-            </section>
-          )}
-        </div>
+          <section className="carte" id="facturation">
+            <h2>Facturation et paiements</h2>
+            {factures?.length ? (
+              <ul className="lignes">{factures.map((f) => (
+                <li key={f.numero}>
+                  <span className="ligne-texte"><strong>{f.numero}</strong><small>{euro(f.montant_ttc)} · payé {euro(f.montant_paye)}</small></span>
+                  <span className={`chip ${{ payee: "succes", en_retard: "attention", payee_partiel: "attention" }[f.statut as string] ?? ""}`}>{FACTURE_STATUT[f.statut] ?? f.statut}</span>
+                </li>
+              ))}</ul>
+            ) : <p className="muted">Aucune facture pour ce dossier.</p>}
+          </section>
+        </aside>
       </div>
     </div>
   );

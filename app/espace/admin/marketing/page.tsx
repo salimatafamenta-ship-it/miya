@@ -102,7 +102,7 @@ export default async function Marketing({ searchParams }: {
                   {p.consentement && <div className="muted">accepte les emails</div>}</td>
                 <td>
                   <form action={statuerProspect.bind(null, p.id)} className="stack prospect-statut">
-                    <span className={`badge ${BADGE_PROSPECT[st]}`}>{LIBELLE_PROSPECT[st]}</span>
+                    <span className={`chip ${BADGE_PROSPECT[st]}`}>{LIBELLE_PROSPECT[st]}</span>
                     <select name="statut" defaultValue={st} aria-label="Nouveau statut">
                       {STATUTS_PROSPECT.map((x) => <option key={x} value={x}>{LIBELLE_PROSPECT[x]}</option>)}
                     </select>

@@ -53,7 +53,7 @@ export default async function Clients({ searchParams }: { searchParams: Promise<
               <tr key={c.owner_id}>
                 <td><Link href={`/espace/admin/clients/${c.owner_id}`}><strong>{c.nom}</strong></Link><br /><span className="muted">{c.email}</span></td>
                 <td>
-                  <span className={`badge ${BADGE_ABONNEMENT[s]}`}>{LIBELLE_ABONNEMENT[s]}</span>
+                  <span className={`chip ${BADGE_ABONNEMENT[s]}`}>{LIBELLE_ABONNEMENT[s]}</span>
                   {s === "essai" && c.abonnement && (
                     <div className={e.essaiFini ? "error" : "muted"}>{e.essaiFini ? "terminé" : "jusqu'au"} {dateFr(c.abonnement.essai_fin)}</div>
                   )}

@@ -1,43 +1,72 @@
 import Link from "next/link";
+import { Glasses, Minus, Plus, ScanLine, Search } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { majQuantite } from "../actions";
 
+const euros = (v: number | string | null) => v == null || v === "" ? null
+  : Number.isFinite(Number(v)) ? Number(v).toLocaleString("fr-FR", { style: "currency", currency: "EUR" }) : String(v);
+
+/** O11 — Entrées en stock : scanner une livraison, rechercher une monture, ajuster la quantité. */
 export default async function StockPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
   const { q } = await searchParams;
   const { supabase } = await requireUser();
   let req = supabase.from("montures").select("*").order("marque").order("modele").limit(500);
   if (q) req = req.or(`marque.ilike.%${q.replace(/[%,()]/g, "")}%,modele.ilike.%${q.replace(/[%,()]/g, "")}%,reference.ilike.%${q.replace(/[%,()]/g, "")}%,ean.eq.${q.replace(/[%,()]/g, "")}`);
   const { data: montures } = await req;
+  const liste = montures ?? [];
+  const pieces = liste.reduce((s, m) => s + (m.quantite ?? 0), 0);
 
   return (
-    <div className="stack-lg">
-      <div className="row between">
-        <h1>Stock montures</h1>
-        <Link href="/espace/agents/stock" className="btn">Scanner une livraison</Link>
-      </div>
-      <form className="row">
-        <input name="q" defaultValue={q} placeholder="Rechercher marque, modèle, référence ou code-barres…" />
-        <button className="secondary">Rechercher</button>
+    <div className="page">
+      <header className="page-tete">
+        <div>
+          <h1>Stock montures</h1>
+          <p className="page-sous">{liste.length >= 500 ? "500 premières références" : `${liste.length} référence${liste.length > 1 ? "s" : ""}`} · {pieces} pièce{pieces > 1 ? "s" : ""}{q ? " pour cette recherche" : " en stock"}</p>
+        </div>
+        <Link href="/espace/agents/stock" className="btn primaire"><ScanLine size={20} strokeWidth={1.75} aria-hidden />Scanner une livraison</Link>
+      </header>
+
+      <form className="recherche-ligne" action="/espace/stock">
+        <label className="champ-recherche">
+          <Search size={20} strokeWidth={1.75} aria-hidden />
+          <input name="q" defaultValue={q} placeholder="Marque, modèle, référence ou code-barres" aria-label="Rechercher une monture" />
+        </label>
+        <button className="btn secondaire"><Search size={18} strokeWidth={1.75} aria-hidden />Rechercher</button>
+        {q && <Link href="/espace/stock" className="btn fantome">Réinitialiser</Link>}
       </form>
-      <div className="card table-wrap">
-        <table>
-          <thead><tr><th>Marque</th><th>Modèle</th><th>Réf.</th><th>Coloris</th><th>Calibre</th><th>Genre</th><th>Achat HT</th><th>Vente TTC</th><th>Qté</th></tr></thead>
-          <tbody>
-            {(montures ?? []).map((m) => (
-              <tr key={m.id} className={m.quantite === 0 ? "muted" : ""}>
-                <td>{m.marque}</td><td>{m.modele}</td><td>{m.reference}</td><td>{m.coloris}</td><td>{m.calibre}</td><td>{m.genre}</td>
-                <td>{m.prix_achat_ht ?? "—"}</td><td>{m.prix_vente_ttc ?? "—"}</td>
-                <td className="row inline">
-                  <form action={majQuantite.bind(null, m.id, -1)}><button className="secondary">−</button></form>
-                  <strong>{m.quantite}</strong>
-                  <form action={majQuantite.bind(null, m.id, 1)}><button className="secondary">+</button></form>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {!montures?.length && <p className="muted">Aucune monture. Scannez un bon de livraison pour commencer.</p>}
-      </div>
+
+      {!liste.length ? (
+        <div className="etat">
+          <Glasses size={28} strokeWidth={1.75} aria-hidden />
+          <h3>{q ? "Aucune monture ne correspond." : "Aucune monture."}</h3>
+          <p>{q ? "Essayez une autre recherche." : "Scannez un bon de livraison pour commencer."}</p>
+        </div>
+      ) : (
+        <div className="cadre-tableau">
+          <table>
+            <thead><tr>
+              <th scope="col">Monture</th><th scope="col">Réf.</th><th scope="col">Coloris</th><th scope="col">Calibre</th><th scope="col">Genre</th>
+              <th scope="col" className="montant">Achat HT</th><th scope="col" className="montant">Vente TTC</th><th scope="col">Quantité</th>
+            </tr></thead>
+            <tbody>
+              {liste.map((m) => (
+                <tr key={m.id} className={m.quantite === 0 ? "epuise" : ""}>
+                  <td><strong>{m.marque}</strong> {m.modele}</td><td>{m.reference || "—"}</td><td>{m.coloris || "—"}</td><td>{m.calibre || "—"}</td><td>{m.genre || "—"}</td>
+                  <td className="montant">{euros(m.prix_achat_ht) ?? "—"}</td><td className="montant">{euros(m.prix_vente_ttc) ?? "—"}</td>
+                  <td>
+                    <span className="quantite">
+                      <form action={majQuantite.bind(null, m.id, -1)}><button className="icone-btn" aria-label="Retirer une pièce" title={`${m.marque} ${m.modele}`} disabled={m.quantite <= 0}><Minus size={18} strokeWidth={1.75} aria-hidden /></button></form>
+                      <strong aria-label="Quantité">{m.quantite}</strong>
+                      <form action={majQuantite.bind(null, m.id, 1)}><button className="icone-btn" aria-label="Ajouter une pièce" title={`${m.marque} ${m.modele}`}><Plus size={18} strokeWidth={1.75} aria-hidden /></button></form>
+                      {m.quantite === 0 && <span className="chip">Épuisé</span>}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

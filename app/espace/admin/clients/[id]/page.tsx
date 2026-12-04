@@ -49,7 +49,7 @@ export default async function FicheClient({ params }: { params: Promise<{ id: st
       <p><Link href="/espace/admin/clients" className="muted"><ArrowLeft size={18} strokeWidth={1.75} aria-hidden />Clients</Link></p>
       <div className="row between">
         <div className="accueil">
-          <h1>{m.nom || "(sans nom)"} <span className={`badge ${BADGE_ABONNEMENT[abo.statut]}`}>{LIBELLE_ABONNEMENT[abo.statut]}</span></h1>
+          <h1>{m.nom || "(sans nom)"} <span className={`chip ${BADGE_ABONNEMENT[abo.statut]}`}>{LIBELLE_ABONNEMENT[abo.statut]}</span></h1>
           <p className="muted">{[m.adresse, m.telephone, m.email || user?.email].filter(Boolean).join(" · ") || "Coordonnées non renseignées"}</p>
         </div>
         <div className="row">
@@ -130,7 +130,7 @@ export default async function FicheClient({ params }: { params: Promise<{ id: st
                 <td><Link href={`/espace/admin/facturation/${f.id}`}>{f.numero}</Link></td>
                 <td>{dateFr(f.periode_debut)} – {dateFr(f.periode_fin)}</td>
                 <td>{euros(ttc(Number(f.montant_ht), Number(f.taux_tva)))}</td>
-                <td><span className={`badge ${BADGE_FACTURE[f.statut as StatutFacture]}`}>{LIBELLE_FACTURE[f.statut as StatutFacture]}</span>{f.payee_le && <div className="muted">le {dateFr(f.payee_le)} · {f.moyen}</div>}</td>
+                <td><span className={`chip ${BADGE_FACTURE[f.statut as StatutFacture]}`}>{LIBELLE_FACTURE[f.statut as StatutFacture]}</span>{f.payee_le && <div className="muted">le {dateFr(f.payee_le)} · {f.moyen}</div>}</td>
                 <td className="muted">{dateFr(f.echeance)}</td>
                 <td>{f.statut !== "payee" && f.statut !== "annulee" && (
                   <form action={statuerFacture.bind(null, f.id, "payee")}><button className="secondary petit">Marquer payée</button></form>

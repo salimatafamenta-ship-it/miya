@@ -1,5 +1,6 @@
 import { sansEmoji } from "@/lib/affichage-texte";
 import Link from "next/link";
+import { ChevronDown, FolderOpen, Hand, MonitorPlay, Play, Workflow } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { annulerMission, relancerMission } from "../actions";
 
@@ -8,7 +9,10 @@ const STATUT: Record<string, string> = {
   terminee: "Terminée", echec: "Échec", besoin_humain: "Besoin de vous", attente_document: "Attente document", annulee: "Arrêtée",
 };
 
-/** Ce que Claude fait seul sur le web : PEC, annulations, commandes, archivage. */
+const ATTENTION = ["a_valider", "prise_en_main", "besoin_humain", "attente_document"];
+const TON: Record<string, string> = { a_valider: "attention", prise_en_main: "attention", besoin_humain: "attention", attente_document: "attention", terminee: "succes", echec: "danger" };
+
+/** O05 — Ce que Miya fait seule sur le web : PEC, annulations, commandes, archivage. */
 export default async function MissionsPage() {
   const { supabase } = await requireUser();
   const { data: missions } = await supabase.from("missions")
@@ -22,48 +26,72 @@ export default async function MissionsPage() {
     data?.forEach((s, i) => s.signedUrl && captures.set(avec[i].id, s.signedUrl));
   }
 
+  const liste = missions ?? [];
+  const aVous = liste.filter((m) => ATTENTION.includes(m.statut)).length;
+  const quand = (iso: string) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" }).format(new Date(iso));
+
   return (
-    <div className="stack-lg">
-      <h1>Missions de l'assistant sur le web</h1>
-      <p className="muted">Demandes et annulations de prise en charge, commandes de verres et archivage dans votre logiciel,
-        faits par Miya dans un navigateur. Chaque mission garde son journal et une capture d'écran finale.</p>
-      {(missions ?? []).map((m) => {
-        const r = (m.resultat ?? {}) as { resume?: string; numero?: string; raison?: string; erreur?: string };
-        return (
-          <details key={m.id} className="card">
-            <summary className="row between">
-              <span><strong>{STATUT[m.statut] ?? m.statut}</strong> — {sansEmoji(m.titre)}</span>
-              <span className="muted">{new Date(m.updated_at).toLocaleString("fr-FR")}</span>
-            </summary>
-            <div className="stack">
-              {(r.resume || r.raison || r.erreur) && <p className="pre">{r.resume ?? r.raison ?? r.erreur}{r.numero && `\nN° : ${r.numero}`}</p>}
-              <div className="row">
-                {["a_valider", "echec", "besoin_humain", "attente_document"].includes(m.statut) && (
-                  <form action={relancerMission.bind(null, m.id)}>
-                    <button>{m.statut === "a_valider" ? "Valider et lancer" : "Relancer"}</button>
-                  </form>
-                )}
-                <form action={annulerMission.bind(null, m.id)}>
-                  <button className="secondary">
-                    {m.statut === "en_cours" || m.statut === "prise_en_main" ? "Arrêter" : "Supprimer"}
-                  </button>
-                </form>
-              </div>
-              <Link href={`/espace/missions/${m.id}`} className="btn secondary">
-                {m.statut === "en_cours" ? "Regarder en direct" : "Voir l'écran et les étapes"}
-              </Link>
-              {m.dossier_id && <Link href={`/espace/dossiers/${m.dossier_id}`}>Voir le dossier</Link>}
-              {captures.get(m.id) && <img src={captures.get(m.id)} alt="Capture finale" style={{ maxWidth: "100%", borderRadius: 8 }} />}
-              {Array.isArray(m.journal) && m.journal.length > 0 && (
-                <details><summary className="muted">Journal détaillé ({m.journal.length} étapes)</summary>
-                  <ol>{(m.journal as { texte: string }[]).map((j, i) => <li key={i} className="pre">{sansEmoji(j.texte)}</li>)}</ol>
+    <div className="page">
+      <header className="page-tete">
+        <div>
+          <h1>Missions web</h1>
+          <p className="page-sous">Demandes et annulations de prise en charge, commandes de verres et archivage dans votre logiciel, faites par Miya dans un navigateur. Chaque mission garde son journal et une capture d&apos;écran finale.</p>
+        </div>
+      </header>
+
+      {aVous > 0 && (
+        <p className="notice attention" role="status"><Hand size={20} strokeWidth={1.75} aria-hidden />
+          <span className="notice-texte"><strong>{aVous} mission{aVous > 1 ? "s" : ""}</strong> attend{aVous > 1 ? "ent" : ""} une action de votre part.</span></p>
+      )}
+
+      {!liste.length ? (
+        <div className="etat"><Workflow size={28} strokeWidth={1.75} aria-hidden /><h3>Aucune mission pour l&apos;instant.</h3></div>
+      ) : (
+        <ul className="liste-missions">
+          {liste.map((m) => {
+            const r = (m.resultat ?? {}) as { resume?: string; numero?: string; raison?: string; erreur?: string };
+            return (
+              <li key={m.id}>
+                <details className="depliable" open={ATTENTION.includes(m.statut) || undefined}>
+                  <summary>
+                    <span className="mission-tete">
+                      <span className={`chip ${TON[m.statut] ?? ""}`}>{STATUT[m.statut] ?? m.statut}</span>
+                      <span className="mission-titre">{sansEmoji(m.titre)}</span>
+                      <small className="muted">{quand(m.updated_at)}</small>
+                    </span>
+                    <ChevronDown size={20} strokeWidth={1.75} aria-hidden />
+                  </summary>
+                  <div className="depliable-corps stack">
+                    {(r.resume || r.raison || r.erreur) && <p className="pre">{r.resume ?? r.raison ?? r.erreur}{r.numero && `\nN° : ${r.numero}`}</p>}
+                    <div className="actions-ligne">
+                      <Link href={`/espace/missions/${m.id}`} className="btn primaire">
+                        <MonitorPlay size={18} strokeWidth={1.75} aria-hidden />{m.statut === "en_cours" ? "Regarder en direct" : "Voir l'écran et les étapes"}
+                      </Link>
+                      {["a_valider", "echec", "besoin_humain", "attente_document"].includes(m.statut) && (
+                        <form action={relancerMission.bind(null, m.id)}>
+                          <button className="btn secondaire"><Play size={18} strokeWidth={1.75} aria-hidden />{m.statut === "a_valider" ? "Valider et lancer" : "Relancer"}</button>
+                        </form>
+                      )}
+                      <form action={annulerMission.bind(null, m.id)}>
+                        <button className="btn fantome">
+                          {m.statut === "en_cours" || m.statut === "prise_en_main" ? "Arrêter" : "Supprimer"}
+                        </button>
+                      </form>
+                      {m.dossier_id && <Link href={`/espace/dossiers/${m.dossier_id}`} className="btn fantome"><FolderOpen size={18} strokeWidth={1.75} aria-hidden />Voir le dossier</Link>}
+                    </div>
+                    {captures.get(m.id) && <img src={captures.get(m.id)} alt="Capture finale de la mission" className="capture-mission" />}
+                    {Array.isArray(m.journal) && m.journal.length > 0 && (
+                      <details><summary className="muted">Journal détaillé ({m.journal.length} étapes)</summary>
+                        <ol className="journal">{(m.journal as { texte: string }[]).map((j, i) => <li key={i} className="pre">{sansEmoji(j.texte)}</li>)}</ol>
+                      </details>
+                    )}
+                  </div>
                 </details>
-              )}
-            </div>
-          </details>
-        );
-      })}
-      {!missions?.length && <p className="muted">Aucune mission pour l'instant.</p>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }

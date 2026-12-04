@@ -25,7 +25,7 @@ export default async function FactureAbonnement({ params }: { params: Promise<{ 
       <div className="row between pas-imprime">
         <Link href="/espace/admin/facturation" className="muted"><ArrowLeft size={18} strokeWidth={1.75} aria-hidden />Facturation</Link>
         <div className="row">
-          <span className={`badge ${BADGE_FACTURE[statut]}`}>{LIBELLE_FACTURE[statut]}</span>
+          <span className={`chip ${BADGE_FACTURE[statut]}`}>{LIBELLE_FACTURE[statut]}</span>
           {statut !== "annulee" && statut !== "payee" && (
             <form action={statuerFacture.bind(null, f.id, "annulee")}><button className="secondary">Annuler la facture</button></form>
           )}

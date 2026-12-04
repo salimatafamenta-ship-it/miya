@@ -13,10 +13,10 @@ export function FormulaireVente() {
   const avecCorrection = depart === "devis" || depart === "ra";
 
   return (
-    <form action={action} className="card stack formulaire-vente">
-      <fieldset>
+    <form action={action} className="formulaire-sections">
+      <fieldset className="carte">
         <legend>Client</legend>
-        <div className="grille-2">
+        <div className="champs-2">
           <label>Nom du client *<input name="titre" placeholder="NOM Prénom" required /></label>
           <label>Téléphone<input name="telephone" type="tel" placeholder="06…" /></label>
           <label>Mutuelle / n° adhérent<input name="mutuelle" placeholder="ex. MGEN 123456789" /></label>
@@ -26,9 +26,9 @@ export function FormulaireVente() {
         </div>
       </fieldset>
 
-      <fieldset>
+      <fieldset className="carte">
         <legend>La vente</legend>
-        <div className="grille-2">
+        <div className="champs-2">
           <label>Par quoi on commence
             <select name="depart" value={depart} onChange={(e) => setDepart(e.target.value)}>
               {DEPART_VENTE.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
@@ -52,20 +52,22 @@ export function FormulaireVente() {
             </label>
           )}
         </div>
-        <label className="row"><input type="checkbox" name="avec_lentilles" /> Ajouter un sous-dossier lentilles</label>
+        <label className="case"><input type="checkbox" name="avec_lentilles" /> Ajouter un sous-dossier lentilles</label>
         <label>Notes pour Miya<textarea name="notes" rows={2} placeholder="Monture choisie, budget, souhaits du client…" /></label>
       </fieldset>
 
-      <fieldset>
+      <fieldset className="carte">
         <legend>Pièces jointes</legend>
         <PiecesJointes name="pieces" />
         <p className="muted">L'ordonnance sert à Miya puis est rangée dans les scans de votre logiciel ; elle n'est pas gardée dans Miya
           (5 jours au plus si elle n'a pas pu être scannée).</p>
       </fieldset>
 
-      <label className="row"><input type="checkbox" name="lancer" defaultChecked /> Miya lance la suite tout de suite</label>
-      {etat?.erreur && <p className="error" role="alert">{etat.erreur}</p>}
-      <button disabled={pending} className="big-btn">{pending ? "Miya crée le dossier…" : "Créer le dossier"}</button>
+      <div className="barre-envoi">
+        <label className="case"><input type="checkbox" name="lancer" defaultChecked /> Miya lance la suite tout de suite</label>
+        {etat?.erreur && <p className="error" role="alert">{etat.erreur}</p>}
+        <button disabled={pending} aria-busy={pending || undefined} className="btn primaire big-btn">{pending ? "Miya crée le dossier…" : "Créer le dossier"}</button>
+      </div>
     </form>
   );
 }

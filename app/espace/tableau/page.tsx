@@ -1,5 +1,5 @@
 import { IconeMetier } from "@/components/IconeMetier";
-import { ListChecks, Play } from "lucide-react";
+import { AlarmClock, ChevronDown, ChevronRight, Clock, Euro, Glasses, Hand, ListChecks, ListTodo, Mail, Play, RefreshCw, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { AGENTS } from "@/lib/agents/definitions";
@@ -29,81 +29,101 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
   const retard = (impayes ?? []).filter((f) => f.statut === "en_retard");
   const pieces = (stock ?? []).reduce((s, m) => s + m.quantite, 0);
 
+  const I = { size: 20, strokeWidth: 1.75, "aria-hidden": true } as const;
   return (
-    <div className="stack-lg">
+    <div className="page">
+      <header className="page-tete">
+        <div>
+          <h1>Tableau de bord</h1>
+          <p className="page-sous">Ce qui demande votre attention aujourd&apos;hui, et ce que Miya peut faire pour vous.</p>
+        </div>
+      </header>
+
       {(enCours ?? []).map((m) => (
-        <Link key={m.id} href={`/espace/missions/${m.id}`} className="bandeau-direct">
-          <span className={m.statut === "en_attente" ? "" : "point-direct"}>{m.statut === "en_attente" ? "" : ""}</span>
-          <strong>{m.statut === "prise_en_main" ? "Miya a besoin de vous :" : m.statut === "en_cours" ? "Miya travaille en ce moment :" : "Bientôt :"}</strong> {m.titre}
-          <span className="muted">— regarder en direct</span>
+        <Link key={m.id} href={`/espace/missions/${m.id}`} className={`notice${m.statut === "prise_en_main" ? " attention" : ""}`}>
+          {m.statut === "en_cours" ? <span className="point-actif" aria-hidden /> : m.statut === "prise_en_main" ? <Hand {...I} /> : <Clock {...I} />}
+          <span className="notice-texte">
+            <strong>{m.statut === "prise_en_main" ? "Miya a besoin de vous" : m.statut === "en_cours" ? "Miya travaille en ce moment" : "Bientôt"}</strong> · {m.titre}
+          </span>
+          <span className="muted">Regarder en direct</span>
+          <ChevronRight {...I} />
         </Link>
       ))}
-      <section className="kpis">
-        <Link href="/espace/tableau" className="kpi"><strong>{taches?.length ?? 0}</strong><span>tâches à faire</span></Link>
-        <Link href="/espace/factures" className="kpi"><strong>{euros(du)}</strong><span>en attente de paiement</span></Link>
-        <Link href="/espace/factures" className={`kpi ${retard.length ? "alerte" : ""}`}><strong>{retard.length}</strong><span>factures en retard</span></Link>
-        <Link href="/espace/emails" className="kpi"><strong>{emailsATraiter ?? 0}</strong><span>emails à traiter</span></Link>
-        <Link href="/espace/stock" className="kpi"><strong>{pieces}</strong><span>montures en stock</span></Link>
+
+      <section className="stats" aria-label="Chiffres du jour">
+        <Link href="/espace/tableau#a-faire" className="stat"><span className="stat-libelle"><ListTodo size={16} strokeWidth={1.75} aria-hidden />Tâches à faire</span><span className="stat-valeur">{taches?.length ?? 0}</span></Link>
+        <Link href="/espace/factures" className="stat"><span className="stat-libelle"><Euro size={16} strokeWidth={1.75} aria-hidden />En attente de paiement</span><span className="stat-valeur">{euros(du)}</span></Link>
+        <Link href="/espace/factures" className={`stat${retard.length ? " attention" : ""}`}><span className="stat-libelle"><AlarmClock size={16} strokeWidth={1.75} aria-hidden />Factures en retard</span><span className="stat-valeur">{retard.length}</span></Link>
+        <Link href="/espace/emails" className="stat"><span className="stat-libelle"><Mail size={16} strokeWidth={1.75} aria-hidden />E-mails à traiter</span><span className="stat-valeur">{emailsATraiter ?? 0}</span></Link>
+        <Link href="/espace/stock" className="stat"><span className="stat-libelle"><Glasses size={16} strokeWidth={1.75} aria-hidden />Montures en stock</span><span className="stat-valeur">{pieces}</span></Link>
       </section>
 
-      <div className="grid-2">
-        <section className="card">
-          <h2>Que puis-je faire pour vous ?</h2>
+      <section className="section" aria-labelledby="titre-taches-miya">
+        <div className="section-tete">
+          <div>
+            <h2 id="titre-taches-miya">Demander une tâche à Miya</h2>
+            <p className="page-sous">Les tâches prêtes à lancer pour votre magasin.</p>
+          </div>
+        </div>
+        {manque && <p className="notice attention" role="alert"><TriangleAlert {...I} /><span className="notice-texte">Ajoutez d&apos;abord votre accès « {manque} » dans <Link href="/espace/acces">Sites et accès</Link>, puis relancez la tâche.</span></p>}
+        {tachesMiya?.length ? (
+          <div className="cartes-action">
+            {tachesMiya.map((t) => (
+              <form key={t.id} action={lancerTacheMiya} className="carte-action">
+                <input type="hidden" name="tache_id" value={t.id} />
+                <span className="tuile-icone"><ListChecks {...I} /></span>
+                <strong>{t.titre}</strong>
+                <span className="muted">{t.description || (t.site ? `Sur ${t.site}` : "")}</span>
+                <button className="secondary"><Play size={18} strokeWidth={1.75} aria-hidden />Lancer</button>
+              </form>
+            ))}
+          </div>
+        ) : <p className="muted">Aucune tâche disponible pour l&apos;instant. Pour un client, passez par <Link href="/espace/vente">Nouvelle vente</Link> ou sa fiche dossier.</p>}
+      </section>
+
+      <div className="grille-2">
+        <section className="carte" aria-labelledby="titre-depot">
+          <h2 id="titre-depot">Que puis-je faire pour vous ?</h2>
           <Depot />
         </section>
 
-        <section className="card">
-          <div className="row between">
-            <h2>À faire</h2>
-            <span className="row">
-              {!!taches?.length && (
-                <form action={supprimerDoublons}><button className="secondary">Supprimer les doublons</button></form>
-              )}
+        <section className="carte" id="a-faire" aria-labelledby="titre-a-faire">
+          <div className="section-tete">
+            <h2 id="titre-a-faire">À faire</h2>
+            <span className="actions-ligne">
               {boite && (
-                <form action={releverMaintenant}><button className="secondary">Relever les emails</button></form>
+                <form action={releverMaintenant}><button className="secondary petit"><RefreshCw size={16} strokeWidth={1.75} aria-hidden />Relever les emails</button></form>
+              )}
+              {!!taches?.length && (
+                <form action={supprimerDoublons}><button className="secondary petit">Supprimer les doublons</button></form>
               )}
             </span>
           </div>
           {!boite && (
-            <p className="info"><Link href="/espace/reglages">Connectez votre boîte mail</Link> pour que j'en assure le suivi automatiquement.</p>
+            <p className="notice"><Mail {...I} /><span className="notice-texte"><Link href="/espace/reglages">Connectez votre boîte mail</Link> pour que j&apos;en assure le suivi automatiquement.</span></p>
           )}
           {taches?.length ? (
             <ul className="taches">{(taches as TacheRow[]).map((t) => <Tache key={t.id} t={t} />)}</ul>
           ) : (
-            <p className="muted">Rien à faire pour l'instant </p>
+            <p className="muted">Rien à faire pour l&apos;instant.</p>
           )}
         </section>
       </div>
 
-      <section className="stack">
-        <h2>Ou demandez une tâche à Miya</h2>
-        {manque && <p className="warn" role="alert">Ajoutez d'abord votre accès « {manque} » dans <Link href="/espace/acces">Sites et accès</Link>, puis relancez la tâche.</p>}
-        {tachesMiya?.length ? (
-          <div className="tuiles">
-            {tachesMiya.map((t) => (
-              <form key={t.id} action={lancerTacheMiya} className="tuile">
-                <input type="hidden" name="tache_id" value={t.id} />
-                <span className="tuile-icone"><ListChecks size={20} strokeWidth={1.75} aria-hidden /></span>
-                <strong>{t.titre}</strong>
-                <span className="muted">{t.description || (t.site ? `Sur ${t.site}` : "")}</span>
-                <button className="secondary petit"><Play size={16} strokeWidth={1.75} aria-hidden />Lancer</button>
-              </form>
-            ))}
-          </div>
-        ) : <p className="muted">Aucune tâche disponible pour l'instant. Pour un client, passez par <Link href="/espace/vente">Nouvelle vente</Link> ou sa fiche dossier.</p>}
-        <details className="card">
-          <summary>Autres assistants (ordonnance, devis, dérogation, stock, courrier…)</summary>
-          <div className="tuiles">
+      <details className="depliable">
+        <summary>Autres assistants : ordonnance, devis, dérogation, stock, courrier… <ChevronDown {...I} /></summary>
+        <div className="depliable-corps">
+          <div className="cartes-action">
             {AGENTS.map((a) => (
-              <Link key={a.id} href={`/espace/agents/${a.id}`} className="tuile">
-                <span className="tuile-icone"><IconeMetier nom={a.icone} taille={24} /></span>
+              <Link key={a.id} href={`/espace/agents/${a.id}`} className="carte-action">
+                <span className="tuile-icone"><IconeMetier nom={a.icone} /></span>
                 <strong>{a.titre}</strong>
                 <span className="muted">{a.description}</span>
               </Link>
             ))}
           </div>
-        </details>
-      </section>
+        </div>
+      </details>
     </div>
   );
 }

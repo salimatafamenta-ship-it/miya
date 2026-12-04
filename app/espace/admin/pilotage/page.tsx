@@ -101,7 +101,7 @@ export default async function Pilotage() {
             return (
               <tr key={c.owner_id}>
                 <td><Link href={`/espace/admin/clients/${c.owner_id}`}><strong>{c.nom}</strong></Link></td>
-                <td><span className={`badge ${BADGE_ABONNEMENT[s]}`}>{LIBELLE_ABONNEMENT[s]}</span></td>
+                <td><span className={`chip ${BADGE_ABONNEMENT[s]}`}>{LIBELLE_ABONNEMENT[s]}</span></td>
                 <td className="muted">{c.onboarding_termine ? "Questionnaire fait" : "Questionnaire à finir"}</td>
                 <td className="muted">{dateFr(c.created_at)}</td>
               </tr>

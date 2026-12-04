@@ -28,26 +28,28 @@ export default async function ConnaissancesPage() {
   const pourcent = sujets.length ? Math.round((connus.length / sujets.length) * 100) : 0;
   const valeurs = Object.fromEntries(Object.entries(c).map(([k, v]) => [k, v.valeur]));
 
-  const etat = (s: Sujet) => sujetConnu(s, c) ? { t: "Connu", cl: "etape-paye" }
-    : statut.get(s.id) === "ignore" ? { t: "Je ne sais pas", cl: "etape-devis" }
-    : statut.has(s.id) ? { t: "À compléter", cl: "etape-pec_a_faire" }
-    : { t: "Demandé à la 1re fois", cl: "etape-commande" };
+  const etat = (s: Sujet) => sujetConnu(s, c) ? { t: "Connu", cl: "succes" }
+    : statut.get(s.id) === "ignore" ? { t: "Je ne sais pas", cl: "" }
+    : statut.has(s.id) ? { t: "À compléter", cl: "attention" }
+    : { t: "Demandé à la 1re fois", cl: "" };
 
   return (
-    <div className="stack-lg">
-      <div>
-        <h1>Ce que Miya sait de votre magasin</h1>
-        <p className="muted">
-          Pas besoin de tout remplir : la première fois que Miya touche un sujet (une PEC Almerys, une commande, une facture…),
-          elle vous pose ses questions. Vous pouvez aussi répondre en avance ou corriger ici.
-        </p>
-      </div>
-      <section className="card stack">
-        <div className="row between">
-          <strong>Miya connaît votre magasin à {pourcent} %</strong>
-          <span className="muted">{connus.length} sujet(s) sur {sujets.length}</span>
+    <div className="page">
+      <header className="page-tete">
+        <div>
+          <h1>Ce que Miya sait de votre magasin</h1>
+          <p className="page-sous">
+            Pas besoin de tout remplir : la première fois que Miya touche un sujet (une PEC Almerys, une commande, une facture…),
+            elle vous pose ses questions. Vous pouvez aussi répondre en avance ou corriger ici.
+          </p>
         </div>
-        <div className="jauge"><span style={{ width: `${pourcent}%` }} /></div>
+      </header>
+      <section className="carte" aria-label="Avancement">
+        <div className="section-tete">
+          <strong>Miya connaît votre magasin à {pourcent} %</strong>
+          <span className="muted">{connus.length} sujet{connus.length > 1 ? "s" : ""} sur {sujets.length}</span>
+        </div>
+        <div className="jauge" role="progressbar" aria-valuenow={pourcent} aria-valuemin={0} aria-valuemax={100} aria-label="Connaissance du magasin"><span style={{ width: `${pourcent}%` }} /></div>
       </section>
 
       {([["Votre magasin", (s: Sujet) => !s.id.includes(":") || s.id.startsWith("tache:") || s.id.startsWith("magasin:") || s.id.startsWith("logiciel:")],
@@ -56,21 +58,21 @@ export default async function ConnaissancesPage() {
         const liste = sujets.filter(filtre);
         if (!liste.length) return null;
         return (
-          <section key={titre} className="stack">
+          <section key={titre} className="section">
             <h2>{titre}</h2>
-            <div className="cartes-sites">
+            <div className="cartes-action">
               {liste.map((s) => {
                 const e = etat(s);
                 const repondues = questionsUtiles(s, valeurs).filter((q) => c[q.id]);
                 return (
-                  <div key={s.id} className="card carte-site stack">
-                    <div className="row between">
+                  <div key={s.id} className="carte-action carte-sujet">
+                    <div className="section-tete">
                       <h3 className="titre-icone"><IconeMetier nom={s.icone} />{s.titre.replace(/^Première (fois avec|commande chez) /, "")}</h3>
-                      <span className={`badge ${e.cl}`}>{e.t}</span>
+                      <span className={`chip ${e.cl}`}>{e.t}</span>
                     </div>
-                    <ul className="sites-carte">
+                    <ul className="reponses-sujet">
                       {repondues.slice(0, 4).map((q) => (
-                        <li key={q.id}><span className="muted">{q.label}</span><br />
+                        <li key={q.id}><small>{q.label}</small>
                           {(() => { const t = Array.isArray(c[q.id].valeur) ? (c[q.id].valeur as string[]).join(", ") : String(c[q.id].valeur); return t.length > 140 ? `${t.slice(0, 140)}…` : t; })()}
                           {c[q.id].source === "appris" && <span className="muted"> · appris en vous regardant</span>}
                         </li>
@@ -86,7 +88,7 @@ export default async function ConnaissancesPage() {
           </section>
         );
       })}
-      <p className="muted">Plateformes et verriers : seuls ceux de votre questionnaire ou déjà rencontrés sont affichés ({PLATEFORMES.length} plateformes et {VERRIERS.length} verriers connus de Miya).</p>
+      <p className="page-sous">Plateformes et verriers : seuls ceux de votre questionnaire ou déjà rencontrés sont affichés ({PLATEFORMES.length} plateformes et {VERRIERS.length} verriers connus de Miya).</p>
     </div>
   );
 }

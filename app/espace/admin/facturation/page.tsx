@@ -62,7 +62,7 @@ export default async function Facturation({ searchParams }: { searchParams: Prom
               <td className="muted">{dateFr(f.periode_debut)} – {dateFr(f.periode_fin)}</td>
               <td>{euros(Number(f.montant_ht))}</td>
               <td>{euros(ttc(Number(f.montant_ht), Number(f.taux_tva)))}</td>
-              <td><span className={`badge ${BADGE_FACTURE[f.statut as StatutFacture]}`}>{LIBELLE_FACTURE[f.statut as StatutFacture]}</span>
+              <td><span className={`chip ${BADGE_FACTURE[f.statut as StatutFacture]}`}>{LIBELLE_FACTURE[f.statut as StatutFacture]}</span>
                 {f.payee_le && <div className="muted">le {dateFr(f.payee_le)}</div>}</td>
               <td className={f.statut !== "payee" && f.echeance < jour ? "error" : "muted"}>{dateFr(f.echeance)}</td>
               <td>

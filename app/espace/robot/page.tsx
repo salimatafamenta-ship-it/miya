@@ -1,4 +1,4 @@
-import { Download } from "lucide-react";
+import { Bot, Download, Monitor, ShieldCheck } from "lucide-react";
 import { headers } from "next/headers";
 import { requireUser } from "@/lib/supabase/server";
 import { reconnecterGoogle, revoquerRobot } from "../actions";
@@ -16,56 +16,64 @@ export default async function RobotPage() {
   const site = process.env.NEXT_PUBLIC_SITE_URL ?? `https://${h.get("host")}`;
   const commande = `powershell -ExecutionPolicy Bypass -Command "irm ${site}/robot/installer.ps1 | iex"`;
 
-  return (
-    <div className="stack-lg narrow">
-      <h1>Robot du magasin</h1>
-      <p className="muted">
-        Le robot Miya travaille dans Google Chrome, sur un PC du magasin, avec le compte Google du magasin :
-        il retrouve vos mots de passe enregistrés et se connecte depuis le magasin, comme vous.
-      </p>
+  const quand = (iso: string) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" }).format(new Date(iso));
 
-      <section className="card stack">
-        <h2>Robots installés</h2>
-        {(robots ?? []).map((r) => (
-          <div key={r.id} className="row between lecon">
-            <span>
-              {enLigne(r.id) ? "" : ""} <strong>{r.nom}</strong>
-              <br /><span className="muted">
-                {enLigne(r.id) ? "En ligne" : r.vu_le ? `Vu le ${new Date(r.vu_le).toLocaleString("fr-FR")}` : "Jamais connecté"}
-                {" · "}installé le {new Date(r.created_at).toLocaleDateString("fr-FR")}
-              </span>
-            </span>
-            <span className="row">
-              <form action={reconnecterGoogle.bind(null, r.id)}><button className="secondary">Reconnecter le compte Google</button></form>
-              <form action={revoquerRobot.bind(null, r.id)}><button className="secondary">Déconnecter ce PC</button></form>
-            </span>
-          </div>
-        ))}
-        {!robots?.length && <p className="muted">Aucun robot installé pour l'instant.</p>}
+  return (
+    <div className="page page-formulaire">
+      <header className="page-tete">
+        <div>
+          <h1>Robot du magasin</h1>
+          <p className="page-sous">
+            Le robot Miya travaille dans Google Chrome, sur un PC du magasin, avec le compte Google du magasin :
+            il retrouve vos mots de passe enregistrés et se connecte depuis le magasin, comme vous.
+          </p>
+        </div>
+      </header>
+
+      <section className="section" aria-labelledby="titre-robots">
+        <h2 id="titre-robots">Robots installés</h2>
+        {robots?.length ? (
+          <ul className="groupe-reglages">
+            {robots.map((r) => (
+              <li key={r.id} className="reglage">
+                <span className="tuile-icone"><Monitor size={20} strokeWidth={1.75} aria-hidden /></span>
+                <span className="ligne-texte">
+                  <strong>{r.nom}</strong>
+                  <small>{enLigne(r.id) ? "En ligne" : r.vu_le ? `Vu le ${quand(r.vu_le)}` : "Jamais connecté"} · installé le {new Date(r.created_at).toLocaleDateString("fr-FR")}</small>
+                </span>
+                <span className={`chip${enLigne(r.id) ? " succes" : ""}`}>{enLigne(r.id) ? "En ligne" : "Hors ligne"}</span>
+                <span className="actions-ligne">
+                  <form action={reconnecterGoogle.bind(null, r.id)}><button className="btn secondaire petit">Reconnecter le compte Google</button></form>
+                  <form action={revoquerRobot.bind(null, r.id)}><button className="btn fantome petit">Déconnecter ce PC</button></form>
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : <div className="etat"><Bot size={28} strokeWidth={1.75} aria-hidden /><h3>Aucun robot installé pour l&apos;instant.</h3><p>Suivez les trois étapes ci-dessous sur un PC du magasin.</p></div>}
       </section>
 
-      <section className="card stack">
-        <h2>Installer le robot sur un PC du magasin</h2>
-        <ol className="stack">
-          <li>Sur le PC du magasin (Windows, avec Google Chrome), téléchargez le robot :
-            <p><a href="/robot/Installer-Robot-Miya.cmd" download className="btn"><Download size={18} strokeWidth={1.75} aria-hidden />Télécharger le robot Miya</a></p>
+      <section className="carte" aria-labelledby="titre-installer">
+        <h2 id="titre-installer">Installer le robot sur un PC du magasin</h2>
+        <ol className="etapes-installation">
+          <li>
+            <strong>Téléchargez le robot</strong> sur le PC du magasin (Windows, avec Google Chrome).
+            <p><a href="/robot/Installer-Robot-Miya.cmd" download className="btn primaire"><Download size={18} strokeWidth={1.75} aria-hidden />Télécharger le robot Miya</a></p>
             <span className="muted">Ouvrez le fichier téléchargé. Si Windows affiche « Windows a protégé votre ordinateur »,
               cliquez sur <strong>Informations complémentaires</strong> puis <strong>Exécuter quand même</strong>.</span>
             <details><summary className="muted">Ou, à la place : installer en collant une ligne dans PowerShell</summary>
               <pre className="commande">{commande}</pre>
             </details>
           </li>
-          <li>Quand l'installateur le demande, saisissez ce code :
+          <li><strong>Saisissez ce code</strong> quand l&apos;installateur le demande :
             <CodeJumelage />
           </li>
-          <li>Une fenêtre Chrome s'ouvre : connectez le <strong>compte Google du magasin</strong>, activez la
-            <strong> synchronisation</strong> (mots de passe compris), puis fermez Chrome.</li>
+          <li><strong>Connectez le compte Google du magasin</strong> dans la fenêtre Chrome qui s&apos;ouvre, activez la
+            synchronisation (mots de passe compris), puis fermez Chrome.</li>
         </ol>
-        <p className="muted">
+        <p className="notice"><ShieldCheck size={20} strokeWidth={1.75} aria-hidden /><span className="notice-texte">
           Le robot démarre ensuite tout seul à chaque allumage du PC. Il ne voit que les données de votre magasin
-          et s'arrête si l'abonnement est suspendu.
-        </p>
-        <p className="muted">Conseil : utilisez un compte Google dédié au magasin, qui ne contient que les mots de passe professionnels.</p>
+          et s&apos;arrête si l&apos;abonnement est suspendu. Conseil : utilisez un compte Google dédié au magasin, qui ne contient que les mots de passe professionnels.
+        </span></p>
       </section>
     </div>
   );

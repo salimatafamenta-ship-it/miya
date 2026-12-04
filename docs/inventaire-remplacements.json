@@ -16,5 +16,33 @@
   "boutons:✓ Marquer comme fait": {
     "par": "Marquer comme fait",
     "raison": "Zéro emoji (design system) : même bouton, sans le symbole"
+  },
+  "boutons:+": {
+    "par": "Encaisser",
+    "raison": "Factures : le bouton d'encaissement porte un libellé complet (design system : labels complets)"
+  },
+  "boutons:⧉ Dupliquer": {
+    "par": "Dupliquer",
+    "raison": "Zéro symbole décoratif : même bouton, icône Lucide et libellé complet"
+  },
+  "boutons:+ Sous-dossier": {
+    "par": "Sous-dossier",
+    "raison": "Zéro symbole décoratif : même bouton, icône Lucide et libellé complet"
+  },
+  "boutons:+ Tâche": {
+    "par": "Tâche",
+    "raison": "Zéro symbole décoratif : même bouton, icône Lucide et libellé complet"
+  },
+  "boutons:−": {
+    "par": "Retirer une pièce",
+    "raison": "Zéro symbole décoratif : même bouton, icône Lucide et libellé complet"
+  },
+  "boutons:+ Ajouter": {
+    "par": "Ajouter",
+    "raison": "Zéro symbole décoratif : même bouton, icône Lucide et libellé complet"
+  },
+  "liens:?vue=:var": {
+    "par": "/espace/emails?vue=:var",
+    "raison": "E-mails : les liens de vue gardent la vue et l'e-mail ouvert (liste + détail)"
   }
 }

@@ -114,7 +114,7 @@ export default async function EspaceLayout({ children }: { children: React.React
       <EntetePage liens={[...groupes.flatMap((g) => g.liens), ...raccourcis]} defaut={admin ? "Espace créateur" : nomMagasin} />
       <main className="content" id="contenu">
         {plateforme?.annonce_active && plateforme.annonce && (
-          <p className="bandeau-demo annonce" role="status"><span className="pastille">Nouveau</span> {plateforme.annonce}</p>
+          <p className="bandeau-demo annonce" role="status"><span className="pastille">Nouveau</span> {plateforme.annonce.replace(/^\s*nouveau\s*[:·—-]?\s*/i, "")}</p>
         )}
         {bloque ? (
           <section className="card stack narrow bloque">

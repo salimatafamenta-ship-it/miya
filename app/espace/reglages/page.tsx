@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ChevronDown, ChevronRight, TriangleAlert } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { FormBoiteMail } from "@/components/FormBoiteMail";
 import { basculerModeDemo, basculerPlanif } from "../actions";
@@ -27,97 +28,131 @@ export default async function ReglagesPage({ searchParams }: { searchParams: Pro
   const demo = mag?.mode_demo === true;
   const statutAbo = (abo?.statut ?? "essai") as StatutAbonnement;
 
+  const prix = euros(prixEffectif(abo, Number(plateforme?.prix_mensuel_ht ?? 990)));
+
   return (
-    <div className="stack-lg narrow">
-      <h1>Réglages</h1>
+    <div className="page page-formulaire">
+      <header className="page-tete">
+        <div>
+          <h1>Paramètres</h1>
+          <p className="page-sous">Abonnement, fonctionnement de Miya, boîte mail et tâches automatiques.</p>
+        </div>
+      </header>
       {alerteAbonnement === "requis" && (
-        <p className="error" role="alert">Le mode réel (Miya fait les tâches seule) est disponible une fois l'abonnement activé. Contactez Sola Santé.</p>
+        <p className="notice attention" role="alert"><TriangleAlert size={20} strokeWidth={1.75} aria-hidden /><span className="notice-texte">Le mode réel (Miya fait les tâches seule) est disponible une fois l&apos;abonnement activé. Contactez Sola Santé.</span></p>
       )}
 
       {abo && (
-        <section className="card stack">
-          <h2>Mon abonnement <span className={`badge ${BADGE_ABONNEMENT[statutAbo]}`}>{LIBELLE_ABONNEMENT[statutAbo]}</span></h2>
-          <p className="muted">
-            {statutAbo === "essai"
-              ? `Essai gratuit jusqu'au ${dateFr(abo.essai_fin)}, puis ${euros(prixEffectif(abo, Number(plateforme?.prix_mensuel_ht ?? 990)))} HT par mois, sans engagement.`
-              : statutAbo === "actif"
-                ? `${euros(prixEffectif(abo, Number(plateforme?.prix_mensuel_ht ?? 990)))} HT par mois, depuis le ${dateFr(abo.debut)}. Sans engagement.`
-                : "Abonnement arrêté. Contactez Sola Santé pour le réactiver."}
-          </p>
-          {!!facturesAbo?.length && (
-            <table>
-              <thead><tr><th>Facture</th><th>Mois</th><th>TTC</th><th>État</th></tr></thead>
-              <tbody>{facturesAbo.map((f) => (
-                <tr key={f.id}>
-                  <td>{f.numero}</td>
-                  <td>{new Date(`${f.periode_debut}T12:00:00`).toLocaleDateString("fr-FR", { month: "long", year: "numeric" })}</td>
-                  <td>{euros(ttc(Number(f.montant_ht), Number(f.taux_tva)))}</td>
-                  <td><span className={`badge ${BADGE_FACTURE[f.statut as StatutFacture]}`}>{LIBELLE_FACTURE[f.statut as StatutFacture]}</span></td>
-                </tr>
-              ))}</tbody>
-            </table>
-          )}
+        <section className="section" aria-labelledby="titre-abonnement">
+          <h2 id="titre-abonnement">Mon abonnement</h2>
+          <div className="carte">
+            <div className="section-tete">
+              <span className="ligne-texte">
+                <strong>Miya, offre magasin</strong>
+                <small className="muted">
+                  {statutAbo === "essai"
+                    ? `Essai gratuit jusqu'au ${dateFr(abo.essai_fin)}, puis ${prix} HT par mois, sans engagement.`
+                    : statutAbo === "actif"
+                      ? `${prix} HT par mois, depuis le ${dateFr(abo.debut)}. Sans engagement.`
+                      : "Abonnement arrêté. Contactez Sola Santé pour le réactiver."}
+                </small>
+              </span>
+              <span className={`chip ${BADGE_ABONNEMENT[statutAbo]}`}>{LIBELLE_ABONNEMENT[statutAbo]}</span>
+            </div>
+            {!!facturesAbo?.length && (
+              <div className="cadre-tableau">
+                <table>
+                  <thead><tr><th scope="col">Facture</th><th scope="col">Mois</th><th scope="col" className="montant">TTC</th><th scope="col">État</th></tr></thead>
+                  <tbody>{facturesAbo.map((f) => (
+                    <tr key={f.id}>
+                      <td>{f.numero}</td>
+                      <td>{new Date(`${f.periode_debut}T12:00:00`).toLocaleDateString("fr-FR", { month: "long", year: "numeric" })}</td>
+                      <td className="montant">{euros(ttc(Number(f.montant_ht), Number(f.taux_tva)))}</td>
+                      <td><span className={`chip ${BADGE_FACTURE[f.statut as StatutFacture]}`}>{LIBELLE_FACTURE[f.statut as StatutFacture]}</span></td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </section>
       )}
 
-      <section className="card stack">
-        <h2>Mode démo (sans intelligence artificielle)</h2>
-        <p className="muted">
-          Pour configurer et tester sans dépenser de crédits : les tâches Facture, Prise en charge, RA et Commande ouvrent le site
-          dans Chrome et vous passent directement la main. Ce que vous faites est enregistré comme savoir-faire du robot
-          (Apprendre au robot), avec vos consignes. Les assistants qui ont besoin de l'intelligence artificielle (ordonnance, devis…) et les
-          tâches automatiques sont en pause.
-        </p>
-        <form action={basculerModeDemo.bind(null, !demo)}>
-          <button className={demo ? "" : "secondary"}>{demo ? "Mode démo ACTIVÉ — cliquer pour repasser en réel" : "Activer le mode démo"}</button>
-        </form>
-      </section>
-
-      <section className="card stack">
-        <h2>Dossiers du bureau</h2>
-        <p className="muted">
-          Sur le PC du magasin, le robot crée sur le bureau un dossier <strong>« Miya »</strong> avec quatre sous-dossiers :
-          <strong> PEC A FAIRE</strong>, <strong>DEVIS</strong>, <strong>A FACTURER</strong> et <strong>RA</strong>.
-          Scannez-y l'ordonnance et la carte mutuelle du client (un sous-dossier par client, ou simplement les deux scans à la suite).
-          Toutes les 10 minutes, Miya les récupère, crée le dossier à la bonne étape et lance la suite.
-        </p>
-        <ul className="muted">
-          <li>Pour un <strong>RA</strong>, ajoutez un petit fichier texte avec la nouvelle correction (ex. <code>OD -2,25 (-0,50) 90° / OG -2,00</code>).</li>
-          <li>Les fichiers traités sont rangés dans <strong>Miya\Traités</strong> sur le PC : l'ordonnance garde sa trace chez vous, la plateforme ne la conserve pas.</li>
-          <li>Un scan illisible ou incomplet va dans <strong>Miya\Erreurs</strong> et une tâche vous prévient.</li>
-          <li>Le robot du magasin doit être lancé (mode « Chrome, sur le PC du magasin »).</li>
+      <section className="section" aria-labelledby="titre-fonctionnement">
+        <h2 id="titre-fonctionnement">Fonctionnement de Miya</h2>
+        <ul className="groupe-reglages">
+          <li className="reglage">
+            <span className="ligne-texte">
+              <strong>Mode démo (sans intelligence artificielle)</strong>
+              <small>
+                Pour configurer et tester sans dépenser de crédits : les tâches Facture, Prise en charge, RA et Commande ouvrent le site
+                dans Chrome et vous passent directement la main. Ce que vous faites est enregistré comme savoir-faire du robot
+                (Apprendre au robot), avec vos consignes. Les assistants qui ont besoin de l&apos;intelligence artificielle (ordonnance, devis…) et les
+                tâches automatiques sont en pause.
+              </small>
+            </span>
+            <span className={`chip${demo ? " attention" : ""}`}>{demo ? "Activé" : "Désactivé"}</span>
+            <form action={basculerModeDemo.bind(null, !demo)}>
+              <button className={`btn ${demo ? "primaire" : "secondaire"} petit`}>{demo ? "Mode démo ACTIVÉ — cliquer pour repasser en réel" : "Activer le mode démo"}</button>
+            </form>
+          </li>
         </ul>
       </section>
 
-      <section className="card stack">
-        <h2>Mon magasin</h2>
-        <Link href="/bienvenue">Modifier mes réponses au questionnaire (reste à charge, verriers, plateformes, autonomie…)</Link>
-        <Link href="/espace/acces">Accès de l'assistant (logiciel, plateformes, verriers)</Link>
-        <Link href="/espace/magasin">Coordonnées, SIRET, ADELI, mentions de facture</Link>
-      </section>
-
-      <section className="card">
-        <h2>Boîte mail</h2>
-        <p className="muted">L'assistant lit les emails reçus, les classe dans les dossiers, garde les pièces jointes
-          et prépare les réponses. Rien n'est envoyé sans votre clic.</p>
-        <FormBoiteMail email={boite?.email} />
-      </section>
-
-      <section className="card">
-        <h2>Tâches automatiques</h2>
-        <ul className="planifs">
-          {(planifs ?? []).map((p) => (
-            <li key={p.id} className="row between">
-              <span>{PLANIFS[p.type] ?? p.type}
-                <br /><span className="muted">Dernière exécution : {p.derniere_execution ? new Date(p.derniere_execution).toLocaleString("fr-FR") : "jamais"}</span>
-              </span>
-              <form action={basculerPlanif.bind(null, p.id, !p.actif)}>
-                <button className={p.actif ? "" : "secondary"}>{p.actif ? "Activée" : "Désactivée"}</button>
-              </form>
-            </li>
-          ))}
+      <section className="section" aria-labelledby="titre-magasin">
+        <h2 id="titre-magasin">Mon magasin</h2>
+        <ul className="groupe-reglages">
+          <li><Link href="/bienvenue" className="reglage"><span className="ligne-texte"><strong>Questionnaire du magasin</strong><small>Modifier mes réponses au questionnaire (reste à charge, verriers, plateformes, autonomie…)</small></span><ChevronRight size={20} strokeWidth={1.75} aria-hidden /></Link></li>
+          <li><Link href="/espace/acces" className="reglage"><span className="ligne-texte"><strong>Sites et accès</strong><small>Accès de l&apos;assistant (logiciel, plateformes, verriers)</small></span><ChevronRight size={20} strokeWidth={1.75} aria-hidden /></Link></li>
+          <li><Link href="/espace/magasin" className="reglage"><span className="ligne-texte"><strong>Identité du magasin</strong><small>Coordonnées, SIRET, ADELI, mentions de facture</small></span><ChevronRight size={20} strokeWidth={1.75} aria-hidden /></Link></li>
         </ul>
       </section>
+
+      <section className="section" aria-labelledby="titre-mail">
+        <h2 id="titre-mail">Boîte mail</h2>
+        <div className="carte">
+          <p className="muted">L&apos;assistant lit les e-mails reçus, les classe dans les dossiers, garde les pièces jointes
+            et prépare les réponses. Rien n&apos;est envoyé sans votre clic.</p>
+          <FormBoiteMail email={boite?.email} />
+        </div>
+      </section>
+
+      <section className="section" aria-labelledby="titre-planifs">
+        <h2 id="titre-planifs">Tâches automatiques</h2>
+        {planifs?.length ? (
+          <ul className="groupe-reglages">
+            {planifs.map((p) => (
+              <li key={p.id} className="reglage">
+                <span className="ligne-texte">
+                  <strong>{PLANIFS[p.type] ?? p.type}</strong>
+                  <small>Dernière exécution : {p.derniere_execution ? new Date(p.derniere_execution).toLocaleString("fr-FR") : "jamais"}</small>
+                </span>
+                <form action={basculerPlanif.bind(null, p.id, !p.actif)}>
+                  <button className={`btn ${p.actif ? "primaire" : "secondaire"} petit`} aria-pressed={p.actif}>{p.actif ? "Activée" : "Désactivée"}</button>
+                </form>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="muted">Aucune tâche automatique configurée.</p>}
+      </section>
+
+      <details className="depliable">
+        <summary>Dossiers du bureau (scans sur le PC du magasin) <ChevronDown size={20} strokeWidth={1.75} aria-hidden /></summary>
+        <div className="depliable-corps stack">
+          <p className="muted">
+            Sur le PC du magasin, le robot crée sur le bureau un dossier <strong>« Miya »</strong> avec quatre sous-dossiers :
+            <strong> PEC A FAIRE</strong>, <strong>DEVIS</strong>, <strong>A FACTURER</strong> et <strong>RA</strong>.
+            Scannez-y l&apos;ordonnance et la carte mutuelle du client (un sous-dossier par client, ou simplement les deux scans à la suite).
+            Toutes les 10 minutes, Miya les récupère, crée le dossier à la bonne étape et lance la suite.
+          </p>
+          <ul className="muted">
+            <li>Pour un <strong>RA</strong>, ajoutez un petit fichier texte avec la nouvelle correction (ex. <code>OD -2,25 (-0,50) 90° / OG -2,00</code>).</li>
+            <li>Les fichiers traités sont rangés dans <strong>Miya\Traités</strong> sur le PC : l&apos;ordonnance garde sa trace chez vous, la plateforme ne la conserve pas.</li>
+            <li>Un scan illisible ou incomplet va dans <strong>Miya\Erreurs</strong> et une tâche vous prévient.</li>
+            <li>Le robot du magasin doit être lancé (mode « Chrome, sur le PC du magasin »).</li>
+          </ul>
+        </div>
+      </details>
     </div>
   );
 }

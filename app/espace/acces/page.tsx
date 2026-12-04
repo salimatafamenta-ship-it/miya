@@ -1,5 +1,6 @@
+import { BoutonConfirmer } from "@/components/BoutonConfirmer";
 import { IconeMetier } from "@/components/IconeMetier";
-import { ArrowLeft, ArrowRight, Pencil } from "lucide-react";
+import { ArrowLeft, ArrowRight, CircleCheck, Pencil, Plus, Search, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -66,30 +67,36 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
   );
 
   return (
-    <div className="stack-lg">
-      <h1>Sites et accès</h1>
+    <div className="page">
+      <header className="page-tete">
+        <div>
+          <h1>Sites et accès</h1>
+          <p className="page-sous">Les sites où Miya travaille pour vous : logiciel, plateformes, verriers, messagerie. Les mots de passe sont chiffrés et jamais montrés à l&apos;IA.</p>
+        </div>
+        <Link href="/espace/acces#ajouter" className="btn primaire"><Plus size={20} strokeWidth={1.75} aria-hidden />Ajouter un site</Link>
+      </header>
 
-      {!!attendus.length && <p className="warn">D'après votre questionnaire, il manque encore : {attendus.join(", ")}.</p>}
-      {sp.ok && <p className="info" role="status">Modification enregistrée.</p>}
+      {!!attendus.length && <p className="notice attention"><TriangleAlert size={20} strokeWidth={1.75} aria-hidden /><span className="notice-texte">D&apos;après votre questionnaire, il manque encore : {attendus.join(", ")}.</span></p>}
+      {sp.ok && <p className="notice succes" role="status"><CircleCheck size={20} strokeWidth={1.75} aria-hidden /><span className="notice-texte">Modification enregistrée.</span></p>}
       {sp.erreur && <p className="error" role="alert">{sp.erreur === "adresse" ? "L'adresse doit commencer par https://" : "La modification n'a pas pu être enregistrée, réessayez."}</p>}
 
       {/* Barre d'affichage : vue, mots de passe / favoris, recherche et filtres */}
-      <section className="card stack barre-sites">
-        <div className="row between">
-          <div className="bascule" role="tablist" aria-label="Vue">
-            <Link href={lien({ vue: "cartes" })} className={vue === "cartes" ? "actif" : ""}>Cartes</Link>
-            <Link href={lien({ vue: "liste" })} className={vue === "liste" ? "actif" : ""}>Liste</Link>
+      <section className="filtres-sites">
+        <div className="section-tete">
+          <div className="segment" role="group" aria-label="Vue">
+            <Link href={lien({ vue: "cartes" })} aria-current={vue === "cartes" ? "true" : undefined}>Cartes</Link>
+            <Link href={lien({ vue: "liste" })} aria-current={vue === "liste" ? "true" : undefined}>Liste</Link>
           </div>
-          <div className="bascule" role="tablist" aria-label="Afficher">
-            <Link href={lien({ affichage: "tout" })} className={affichage === "tout" ? "actif" : ""}>Tout ({tous.length})</Link>
-            <Link href={lien({ affichage: "comptes" })} className={affichage === "comptes" ? "actif" : ""}>Mots de passe ({nbComptes})</Link>
-            <Link href={lien({ affichage: "favoris" })} className={affichage === "favoris" ? "actif" : ""}>Favoris ({tous.length - nbComptes})</Link>
+          <div className="segment" role="group" aria-label="Afficher">
+            <Link href={lien({ affichage: "tout" })} aria-current={affichage === "tout" ? "true" : undefined}>Tout ({tous.length})</Link>
+            <Link href={lien({ affichage: "comptes" })} aria-current={affichage === "comptes" ? "true" : undefined}>Mots de passe ({nbComptes})</Link>
+            <Link href={lien({ affichage: "favoris" })} aria-current={affichage === "favoris" ? "true" : undefined}>Favoris ({tous.length - nbComptes})</Link>
           </div>
         </div>
-        <form className="row" action="/espace/acces">
+        <form className="recherche-ligne" action="/espace/acces">
           <input type="hidden" name="vue" value={vue} />
           <input type="hidden" name="affichage" value={affichage} />
-          <input name="q" defaultValue={q} placeholder="Rechercher un site, une adresse, un identifiant…" style={{ flex: 1, minWidth: 200 }} aria-label="Rechercher" />
+          <label className="champ-recherche"><Search size={20} strokeWidth={1.75} aria-hidden /><input name="q" defaultValue={q} placeholder="Site, adresse ou identifiant" aria-label="Rechercher" /></label>
           <select name="type" defaultValue={filtreType} aria-label="Filtrer par catégorie">
             <option value="">Toutes les catégories</option>
             {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.titre}</option>)}
@@ -99,20 +106,20 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
             <option value="avec_mdp">Avec mot de passe</option>
             <option value="sans_mdp">Sans mot de passe</option>
           </select>
-          <button className="secondary">Filtrer</button>
-          {(q || filtreType || etat) && <Link href={`/espace/acces?vue=${vue}&affichage=${affichage}`} className="btn secondary">Tout afficher</Link>}
+          <button className="btn secondaire"><Search size={18} strokeWidth={1.75} aria-hidden />Filtrer</button>
+          {(q || filtreType || etat) && <Link href={`/espace/acces?vue=${vue}&affichage=${affichage}`} className="btn fantome">Tout afficher</Link>}
         </form>
-        <p className="muted">{trouves.length} site(s){q ? ` pour « ${q} »` : ""}</p>
+        <p className="page-sous">{trouves.length} site{trouves.length > 1 ? "s" : ""}{q ? ` pour « ${q} »` : ""}</p>
       </section>
 
       {vue === "cartes" ? (
-        <div className="cartes-sites">
+        <div className="cartes-action">
           {CATEGORIES.filter((c) => !filtreType || c.id === filtreType).map((c) => {
             const sites = trouves.filter((a) => a.type === c.id);
             return (
-              <section key={c.id} className="card carte-site stack">
-                <div className="row between">
-                  <h2 className="titre-icone"><IconeMetier nom={c.icone} />{c.titre}</h2>
+              <section key={c.id} className="carte-action carte-site">
+                <div className="section-tete">
+                  <h2 className="titre-icone titre-carte"><IconeMetier nom={c.icone} />{c.titre}</h2>
                   <span className="chip">{sites.length}</span>
                 </div>
                 <p className="muted">{c.aide}</p>
@@ -129,14 +136,14 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
                   {sites.length > PAR_CARTE
                     ? <Link href={lien({ vue: "liste", type: c.id })} className="link">Voir les {sites.length}</Link>
                     : <span />}
-                  <Link href={`/espace/acces?ajouter=${c.id}#ajouter`} className="btn secondary">+ Ajouter</Link>
+                  <Link href={`/espace/acces?ajouter=${c.id}#ajouter`} className="btn secondaire petit"><Plus size={16} strokeWidth={1.75} aria-hidden />Ajouter</Link>
                 </div>
               </section>
             );
           })}
         </div>
       ) : (
-        <section className="card stack">
+        <section className="carte">
           {/* Cases à cocher reliées au formulaire de suppression groupée (attribut form) */}
           <form id="suppression-groupee" action={supprimerAccesCoches} />
           {liste.map((a) => (
@@ -150,7 +157,7 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
                     {a.consignes && !a.consignes.startsWith("⭐") && <><br /><span className="muted pre">{a.consignes}</span></>}
                   </span>
                 </label>
-                <form action={supprimerAcces.bind(null, a.id)}><button className="secondary">Supprimer</button></form>
+                <BoutonConfirmer action={supprimerAcces.bind(null, a.id)} className="btn fantome petit" message={`Supprimer « ${a.nom} » de vos accès ?`}>Supprimer</BoutonConfirmer>
               </div>
               <details open={!!q && liste.length === 1}>
                 <summary className="muted">Modifier</summary>
@@ -173,14 +180,14 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
                   </div>
                   {aMdp.has(a.id) && <label className="row choix muted"><input type="checkbox" name="effacer_mdp" /> Effacer le mot de passe enregistré</label>}
                   <label>Consignes pour l'assistant<textarea name="consignes" rows={2} defaultValue={a.consignes?.startsWith("⭐") ? "" : a.consignes ?? ""} /></label>
-                  <button>Enregistrer les modifications</button>
+                  <button className="btn primaire">Enregistrer les modifications</button>
                 </form>
               </details>
             </div>
           ))}
           {!liste.length && <p className="muted">Aucun site ne correspond.</p>}
           <div className="row between">
-            {!!liste.length && <button form="suppression-groupee" className="secondary">Supprimer les sites cochés</button>}
+            {!!liste.length && <button form="suppression-groupee" className="btn secondaire">Supprimer les sites cochés</button>}
             {pages > 1 && (
               <span className="row">
                 {page > 1 && <Link href={lien({ page: String(page - 1) })} className="btn secondary"><ArrowLeft size={18} strokeWidth={1.75} aria-hidden />Précédents</Link>}
@@ -192,8 +199,8 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
         </section>
       )}
 
-      <div className="grid-2">
-        <section className="card" id="ajouter">
+      <div className="grille-2">
+        <section className="carte" id="ajouter">
           <h2>Ajouter un site</h2>
           <form action={ajouterAcces} className="stack">
             <label>Catégorie<select name="type" defaultValue={sp.ajouter ?? "logiciel"}>
@@ -213,7 +220,7 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
             <label>Consignes pour l'assistant (facultatif)
               <textarea name="consignes" rows={2} placeholder="ex. Menu « Facturation » > « Nouvelle facture tiers payant »" />
             </label>
-            <button>Enregistrer le site</button>
+            <button className="btn primaire">Enregistrer le site</button>
           </form>
         </section>
 
@@ -223,14 +230,14 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
         }))} />
       </div>
 
-      <section className="card stack">
-        <h2>Où travaille l'assistant ?</h2>
-        <div className="row">
+      <section className="carte" aria-labelledby="titre-ou">
+        <h2 id="titre-ou">Où travaille l&apos;assistant ?</h2>
+        <div className="actions-ligne" role="group" aria-label="Lieu de travail de l'assistant">
           <form action={choisirRobot.bind(null, "local")}>
-            <button className={local ? "" : "secondary"}>Dans Chrome, sur le PC du magasin</button>
+            <button className={`btn ${local ? "primaire" : "secondaire"}`} aria-pressed={local}>Dans Chrome, sur le PC du magasin</button>
           </form>
           <form action={choisirRobot.bind(null, "cloud")}>
-            <button className={!local ? "" : "secondary"}>Sur le serveur</button>
+            <button className={`btn ${!local ? "primaire" : "secondaire"}`} aria-pressed={!local}>Sur le serveur</button>
           </form>
         </div>
         <p className="muted">

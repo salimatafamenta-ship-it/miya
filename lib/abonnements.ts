@@ -7,7 +7,7 @@ export const LIBELLE_ABONNEMENT: Record<StatutAbonnement, string> = {
 };
 /** Classe de badge (couleurs déjà définies pour les étapes des dossiers). */
 export const BADGE_ABONNEMENT: Record<StatutAbonnement, string> = {
-  essai: "etape-commande", actif: "etape-paye", suspendu: "etape-pec_a_faire", resilie: "",
+  essai: "", actif: "succes", suspendu: "attention", resilie: "",
 };
 
 export const STATUTS_FACTURE = ["a_envoyer", "envoyee", "payee", "en_retard", "annulee"] as const;
@@ -16,7 +16,7 @@ export const LIBELLE_FACTURE: Record<StatutFacture, string> = {
   a_envoyer: "À envoyer", envoyee: "Envoyée", payee: "Payée", en_retard: "En retard", annulee: "Annulée",
 };
 export const BADGE_FACTURE: Record<StatutFacture, string> = {
-  a_envoyer: "etape-devis", envoyee: "etape-commande", payee: "etape-paye", en_retard: "etape-pec_a_faire", annulee: "",
+  a_envoyer: "", envoyee: "", payee: "succes", en_retard: "attention", annulee: "",
 };
 
 export type Abonnement = {
