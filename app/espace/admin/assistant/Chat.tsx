@@ -170,7 +170,7 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
             <h1>Que souhaitez-vous faire aujourd’hui ?</h1>
             <p className="muted">Je vous aide à piloter Miya et à enrichir ses compétences.</p>
             <div className="chat-suggestions">
-              {SUGGESTIONS.map(({titre,message,Icone}) => <button key={titre} type="button" className="puce suggestion-miya" onClick={() => {setSaisie(message);zoneRef.current?.focus();}}><Icone size={18} strokeWidth={1.75} aria-hidden/><span>{titre}</span></button>)}
+              {SUGGESTIONS.map(({titre,message,Icone}) => <button key={titre} type="button" className="puce secondary suggestion-miya" onClick={() => {setSaisie(message);zoneRef.current?.focus();}}><Icone size={18} strokeWidth={1.75} aria-hidden/><span>{titre}</span></button>)}
             </div>
           </div>
         ) : bulles.map((b, i) => (
@@ -212,7 +212,7 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
             </div>
           </div>
         ))}
-        <div ref={finRef} />
+        <div ref={finRef} className="chat-fin" aria-hidden />
       </div>
 
       {retourBas && <div className="chat-retour"><button type="button" className="btn secondaire" onClick={revenirEnBas}><ArrowDown size={18} strokeWidth={1.75} aria-hidden /> Dernier message</button></div>}

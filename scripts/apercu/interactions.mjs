@@ -93,6 +93,11 @@ try {
     assert.ok(n && c && Math.abs(n.x)<1 && Math.abs(n.width-260)<2 && c.x>=n.width-1);
     assert.equal(await p.locator(".nav-defile").evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
     assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    const composer=await p.locator(".chat-saisie .composer").boundingBox();
+    const accueil=await p.locator(".chat-accueil").boundingBox();
+    assert.ok(composer&&accueil&&c&&Math.abs(composer.x+composer.width/2-(c.x+c.width/2))<2);
+    assert.ok(composer&&composer.width<=760.5&&composer.y+composer.height>=810,"Le compositeur doit rester au bas de l’écran desktop.");
+    assert.ok(accueil&&c&&Math.abs(accueil.x+accueil.width/2-(c.x+c.width/2))<2);
     const choix=p.getByRole("button",{name:"Essais cette semaine",exact:true});
     await choix.click();
     assert.equal(await p.getByRole("textbox",{name:"Message",exact:true}).inputValue(),"Où en sont les essais cette semaine ?");
@@ -143,7 +148,8 @@ try {
     const zone=p.locator(".tableau-demande"),liste=p.locator(".tableau-a-faire");
     const z=await zone.boundingBox(), l=await liste.boundingBox();
     assert.ok(z&&l&&Math.abs(z.x-l.x)<2&&Math.abs(z.width-l.width)<2);
-    assert.ok(z.width>1300,"Le contenu doit utiliser la largeur disponible.");
+    assert.ok(z.width>=1000&&z.width<=1216.5,"Le contenu doit être centré, sans s’étirer sur tout l’écran.");
+    const cadre=await p.locator(".cadre-page").boundingBox();assert.ok(cadre&&Math.abs(z.x+z.width/2-(cadre.x+cadre.width/2))<2);
     const entries=liste.locator(".liste-page-element:not([hidden])");
     assert.equal(await entries.count(),5);
     const premier=await entries.first().innerText();
@@ -288,6 +294,19 @@ try {
     await p.getByRole("link",{name:"Planifier une tâche",exact:true}).click();
     await p.getByRole("heading",{name:"Choisir une tâche récurrente",exact:true}).waitFor();
     assert.equal(await p.locator('form select[name="frequence"]').count(),0);
+  });
+  await scenario("Pages centrées : grands écrans et formulaires","admin",1734,async p=>{
+    for(const url of ["/espace/admin/pilotage","/espace/admin/intelligence","/espace/acces","/espace/admin/taches","/espace/admin/marketing"]){
+      await ouvrir(p,url);
+      const page=await p.locator("main.content > .page").boundingBox(), cadre=await p.locator(".cadre-page").boundingBox();
+      assert.ok(page&&cadre&&Math.abs(page.x+page.width/2-(cadre.x+cadre.width/2))<2,"Page centrée : "+url);
+      assert.ok(page.width<=1216.5,"Largeur maximale : "+url);
+      assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    }
+    await ouvrir(p,"/espace/admin/intelligence");
+    await p.screenshot({path:"captures-stabilite/intelligence-centree.png"});
+    await ouvrir(p,"/espace/acces");
+    await p.screenshot({path:"captures-stabilite/acces-centres.png"});
   });
   await scenario("Connexion : mot de passe affichable",null,390,async p=>{
     await ouvrir(p,"/login");

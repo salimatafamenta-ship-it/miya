@@ -93,9 +93,10 @@ html, body { min-width:0; max-width:100%; overflow-x:clip; }
 
 /* Organisation des écrans métier : priorité, largeur utile, listes courtes.
    Les formulaires restent lisibles; les listes et tableaux utilisent toute la largeur. */
-.shell .content { width:100%; max-width:none; padding:24px 24px 48px; margin:0; container-type:inline-size; }
-.shell .content > .page { width:100%; max-width:none; }
-.shell .content > .page-formulaire { max-width:1100px; margin-inline:auto; }
+.shell .content { width:100%; max-width:1280px; padding:32px 32px 48px; margin-inline:auto; container-type:inline-size; }
+.shell .content > .page { width:100%; max-width:1216px; margin-inline:auto; }
+.shell .content > .page-formulaire { max-width:880px; margin-inline:auto; }
+.shell .content > .portail-page { max-width:1100px; margin-inline:auto; }
 .shell .content > .accueil-opticien { max-width:1100px; margin-inline:auto; }
 .shell .page { min-width:0; gap:20px; }
 .shell .page-tete { align-items:flex-start; flex-wrap:wrap; gap:12px; }
@@ -303,3 +304,42 @@ html:has(dialog[open]) { overflow:hidden; }
  .editeur-page[data-section-active="general"] .editeur-formulaire #general { grid-template-columns:minmax(0,1fr); }
  .editeur-page .editeur-enregistrer { position:static; }
 }
+
+/* Largeur utile centrée : même axe pour tous les écrans. L'assistant utilise
+   la hauteur disponible, et non une hauteur de carte fixe. */
+.shell .cadre-page { width:100%; min-width:0; }
+.shell .content > :is(.bandeau-demo,.bloque,.narrow) { margin-inline:auto; }
+.shell .content > .bandeau-demo { width:100%; max-width:1216px; }
+.shell .page > .page-tete { width:100%; }
+.shell .acces-categories { grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr)); }
+.shell .content > .accueil-opticien .accueil-miya { max-width:760px; margin-inline:auto; }
+.shell .accueil-miya-intro h1 { font-size:32px; font-weight:650; line-height:1.25; margin:0; color:var(--text); }
+.shell .accueil-miya .depot-compact { margin-inline:auto; width:100%; }
+.shell .assistant-espace .chat-fil > .chat-accueil { flex:0 0 auto; margin:auto; }
+.shell .assistant-espace .chat-fil > .message { margin-inline:auto; }
+.shell .assistant-espace .chat-fil > .chat-fin { height:0; min-height:0; flex:0 0 0; margin:0; padding:0; }
+.shell .assistant-espace .chat-vide .chat-fin { display:none; }
+.shell .assistant-espace .chat-saisie .composer { margin-inline:auto; box-shadow:none; }
+.shell .assistant-espace .chat-accueil h1 { text-align:center; font-size:32px; }
+.shell .assistant-espace .chat-suggestions .suggestion-miya { min-height:44px; font-weight:600; }
+.shell main .assistant-espace .chat-suggestions button.suggestion-miya:hover { background:var(--hover); border-color:var(--border); color:var(--text); opacity:1; box-shadow:none; }
+.shell .assistant-espace .chat-saisie .composer { padding:12px; }
+.shell .assistant-espace .chat-saisie .composer-outils { min-height:44px; }
+.shell .assistant-espace .chat-note { margin:22px auto 0; text-align:center; }
+@media(min-width:901px){
+ .shell .cadre-page:has(.assistant-espace) { height:100dvh; min-height:0; overflow:hidden; }
+ .shell .cadre-page:has(.assistant-espace) > .content { display:flex; flex:1 1 0; flex-direction:column; width:100%; max-width:none; min-height:0; padding:0; margin:0; overflow:hidden; }
+ .shell .content:has(.assistant-espace) > .bandeau-demo { flex:none; width:calc(100% - 64px); max-width:1216px; margin:12px auto 0; }
+ .shell .assistant-espace { display:flex; flex:1 1 0; min-height:0; height:auto; width:100%; max-width:none; margin:0; overflow:hidden; }
+ .shell .assistant-espace > .chat { flex:1 1 0; height:auto; min-height:0; }
+ .shell .assistant-espace .chat-fil { flex:1 1 0; min-height:0; }
+ .shell .assistant-espace .chat-saisie { flex:0 0 auto; padding:16px 32px 20px; }
+}
+@media(max-width:900px){
+ .shell .content { padding-inline:16px; }
+ .shell .content > .page { max-width:100%; }
+ .shell .assistant-espace .chat-accueil h1,.shell .accueil-miya-intro h1 { font-size:26px; }
+ .shell .assistant-espace .chat-saisie .composer { padding:10px; }
+ .shell .assistant-espace .chat-note { margin-top:12px; }
+}
+@media print{.shell .content,.shell .content > .page { max-width:none; padding:0; margin:0; }}
