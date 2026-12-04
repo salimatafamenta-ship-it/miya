@@ -1597,3 +1597,12 @@ details.notice > summary::-webkit-details-marker { display: none; }
   .menu-actions-liste { left: 0; right: auto; }
 }
 .carte .case, .stack > .case { align-self: flex-start; }
+
+/* La barre latérale colore toute la hauteur de la page (même quand la page est plus longue que l'écran) */
+@media (min-width: 901px) {
+  .shell { background: linear-gradient(to right, var(--sidebar) calc(var(--barre) - 1px), var(--border) calc(var(--barre) - 1px) var(--barre), var(--bg) var(--barre)); }
+}
+
+/* Connexion / inscription : carte du design system (rayon 16, sans ombre portée) */
+.auth .card { border-radius: 16px; box-shadow: none; padding: 32px; gap: 16px; }
+@media (max-width: 600px) { .auth .card { padding: 24px 16px; border: none; background: transparent; } }

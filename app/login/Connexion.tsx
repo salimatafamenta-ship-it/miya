@@ -25,9 +25,9 @@ function Formulaire({ mode }: { mode: Mode }) {
             autoComplete={mode === "login" ? "current-password" : "new-password"} />
         </label>
       )}
-      {state.error && <p className="error">{state.error}</p>}
-      {state.info && <p className="info">{state.info}</p>}
-      <button disabled={pending}>{BOUTON[mode]}</button>
+      {state.error && <p className="error" role="alert">{state.error}</p>}
+      {state.info && <p className="info" role="status">{state.info}</p>}
+      <button disabled={pending} aria-busy={pending || undefined} className="btn primaire">{BOUTON[mode]}</button>
     </form>
   );
 }
