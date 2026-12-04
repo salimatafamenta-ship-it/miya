@@ -31,7 +31,9 @@ export function procedureDepuisEtapes(etapes: Etape[], minis: Map<string, MiniTa
       const avant = e.texte.trim() ? `${e.texte.trim()} ` : "";
       return `${retrait}${n}. ${avant}▶ ${mini.titre} :${attention}\n${sous}`;
     }
-    const texte = e.brique ? `${e.texte.trim() || "Mini-tâche"} (mini-tâche introuvable)` : e.texte.trim();
+    // Raison exacte quand la mini-tâche n'est pas développée (introuvable, boucle ou trop de niveaux)
+    const raison = !mini ? "mini-tâche introuvable" : vues.includes(mini.id) ? "boucle de mini-tâches" : "trop de niveaux de mini-tâches";
+    const texte = e.brique ? `${e.texte.trim() || mini?.titre || "Mini-tâche"} (${raison})` : e.texte.trim();
     return `${retrait}${n}. ${texte}${attention}`;
   }).join("\n");
 }

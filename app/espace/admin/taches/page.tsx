@@ -1,16 +1,26 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { DECLENCHEURS, LIBELLE_DECLENCHEUR, etapesDe } from "@/lib/taches-miya";
-import { creerTacheMiya } from "../../actions";
+import { creerTacheMiya, restaurerVersionTache } from "../../actions";
 
 /** Catalogue des tâches de Miya : brouillons et tâches publiées pour les opticiens. */
-export default async function TachesMiya() {
+export default async function TachesMiya({ searchParams }: { searchParams: Promise<{ supprimee?: string; erreur?: string; detail?: string }> }) {
+  const { supprimee, erreur, detail } = await searchParams;
   const { supabase, user } = await requireUser();
-  const [{ data: taches }, { data: acces }] = await Promise.all([
+  const [{ data: taches }, { data: acces }, { data: suppressions }] = await Promise.all([
     supabase.from("savoir_faire").select("id, titre, site, declencheur, publie, etapes, procedure, updated_at")
       .eq("owner_id", user.id).order("updated_at", { ascending: false }),
     supabase.from("acces").select("id, nom").order("nom"),
+    supabase.from("savoir_faire_versions").select("id, savoir_faire_id, titre, cree_le")
+      .eq("motif", "Avant suppression").order("cree_le", { ascending: false }).limit(30),
   ]);
+  // Tâches supprimées (encore absentes) : la dernière version de chacune peut être restaurée
+  const presentes = new Set((taches ?? []).map((t) => t.id as string));
+  const vues = new Set<string>();
+  const supprimees = (suppressions ?? []).filter((v) => {
+    if (presentes.has(v.savoir_faire_id) || vues.has(v.savoir_faire_id)) return false;
+    vues.add(v.savoir_faire_id); return true;
+  }).slice(0, 10);
 
   return (
     <div className="stack-lg">
@@ -21,6 +31,9 @@ export default async function TachesMiya() {
           elle devient une option pour tous les opticiens qui ont le même site.
         </p>
       </div>
+
+      {supprimee && <p className="info" role="status">Tâche supprimée. Elle reste restaurable ci-dessous (« Tâches supprimées récemment »).</p>}
+      {erreur && <p className="error" role="alert">Action impossible.{detail ? ` ${detail}` : ""}</p>}
 
       <section className="card">
         <h2>Nouvelle tâche</h2>
@@ -54,6 +67,19 @@ export default async function TachesMiya() {
           {!taches?.length && <tr><td colSpan={6} className="muted">Aucune tâche pour l'instant.</td></tr>}
         </tbody>
       </table>
+
+      {supprimees.length > 0 && (
+        <section className="card stack" aria-labelledby="titre-supprimees">
+          <h2 id="titre-supprimees">Tâches supprimées récemment</h2>
+          <p className="muted">Restaurer remet la tâche en brouillon, avec ses étapes au moment de la suppression.</p>
+          <ul className="liste-versions">{supprimees.map((v) => (
+            <li key={v.id} className="row between">
+              <span>{v.titre} <span className="muted">· supprimée le {new Date(v.cree_le).toLocaleString("fr-FR")}</span></span>
+              <form action={restaurerVersionTache.bind(null, v.id)}><button className="secondary">Restaurer</button></form>
+            </li>
+          ))}</ul>
+        </section>
+      )}
     </div>
   );
 }

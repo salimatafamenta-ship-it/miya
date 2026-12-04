@@ -653,7 +653,20 @@ async function executerMission(m: Mission) {
       // Lancée depuis une tâche de l'espace Admin : les gestes deviennent les étapes de cette tâche.
       const tacheId = (m.donnees as { savoir_faire_id?: string }).savoir_faire_id;
       const etapes = procedure.split("\n").map((l) => l.replace(/^\s*\d+[.)]\s*/, "").trim()).filter(Boolean).map((texte) => ({ texte }));
-      if (tacheId) {
+      // Garde-fou : une tâche qui utilise des mini-tâches n'est jamais écrasée par des gestes en texte.
+      // Les gestes vont alors dans une nouvelle tâche brouillon (la tâche d'origine ne change pas).
+      const { data: cible } = tacheId
+        ? await db.from("savoir_faire").select("titre, etapes").eq("id", tacheId).eq("owner_id", m.owner_id).maybeSingle()
+        : { data: null };
+      const aDesMiniTaches = Array.isArray(cible?.etapes) && (cible.etapes as { brique?: string }[]).some((e) => !!e?.brique);
+      if (tacheId && aDesMiniTaches) {
+        await db.from("savoir_faire").insert({
+          owner_id: m.owner_id, acces_id: acces.id, titre: `${cible?.titre ?? tache} — démonstration du ${new Date().toLocaleDateString("fr-FR")}`,
+          procedure, etapes, origine: "demonstration", mission_id: m.id, site: acces.nom, partage: true, statut: "valide",
+          publie: false, declencheur: "manuel",
+        });
+        journal.push({ t: new Date().toISOString(), texte: "🧩 La tâche utilise des mini-tâches : vos gestes sont enregistrés dans une nouvelle tâche brouillon, l'originale n'est pas modifiée." });
+      } else if (tacheId) {
         await db.from("savoir_faire").update({
           procedure, etapes, origine: "demonstration", mission_id: m.id, updated_at: new Date().toISOString(),
         }).eq("id", tacheId).eq("owner_id", m.owner_id);

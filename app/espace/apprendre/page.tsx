@@ -21,7 +21,8 @@ const EXEMPLES = [
 ];
 
 /** Réservé au créateur de Miya : ce qu'il apprend ici sert à tous les magasins. */
-export default async function ApprendrePage() {
+export default async function ApprendrePage({ searchParams }: { searchParams: Promise<{ erreur?: string }> }) {
+  const { erreur } = await searchParams;
   const { supabase, user } = await requireUser();
   if (user.app_metadata?.role !== "admin") redirect("/espace");
   const [{ data: acces }, { data: savoirs }, { data: plans }] = await Promise.all([
@@ -37,6 +38,14 @@ export default async function ApprendrePage() {
         <h1>🎓 Apprendre au robot</h1>
         <p className="muted">Montrez une tâche une fois : Miya la refait seule ensuite, en suivant la procédure tirée de votre démonstration.</p>
       </div>
+
+      {erreur && (
+        <p className="error" role="alert">
+          {erreur === "utilisee"
+            ? "Cette procédure sert de mini-tâche dans d'autres tâches : retirez-la d'abord de ces tâches (Tâches de Miya). Rien n'a été supprimé."
+            : "Suppression impossible. Rien n'a été supprimé."}
+        </p>
+      )}
 
       <p className="info">
         Cette page est remplacée par <Link href="/espace/admin/taches">🧩 Tâches de Miya</Link> : on y écrit les étapes,

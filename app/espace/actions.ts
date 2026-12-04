@@ -21,6 +21,7 @@ import { SUJET_PAR_ID } from "@/lib/connaissances";
 import { depuisQuestionnaire, type Connaissances } from "@/lib/connaissances-serveur";
 import type { Question } from "@/lib/questionnaire";
 import { DECLENCHEURS, etapesDe, procedureDepuisEtapes, type Etape } from "@/lib/taches-miya";
+import { messageGardeFou, parentsDe, verifierEtapes, type Noeud } from "@/lib/taches-graphe";
 
 export type EtatAgent = Resultat | null;
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -970,8 +971,17 @@ export async function basculerModeDemo(actif: boolean) {
 
 export async function supprimerSavoirFaire(id: string) {
   const { supabase } = await requireCreateur();
-  await supabase.from("savoir_faire").delete().eq("id", id);
+  // Une mini-tâche encore utilisée ne se supprime pas (la base le refuse aussi)
+  if (parentsDe(await noeudsTaches(supabase), id).some((p) => p.direct)) redirect(`/espace/apprendre?erreur=utilisee`);
+  const { error } = await supabase.from("savoir_faire").delete().eq("id", id);
+  if (error) redirect(`/espace/apprendre?erreur=garde`);
   revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
+}
+
+/** Toutes les tâches visibles du créateur, pour vérifier les dépendances entre elles. */
+async function noeudsTaches(supabase: Awaited<ReturnType<typeof requireUser>>["supabase"]): Promise<Noeud[]> {
+  const { data } = await supabase.from("savoir_faire").select("id, titre, etapes, procedure");
+  return (data ?? []).map((r) => ({ id: r.id as string, titre: r.titre as string, etapes: etapesDe(r) }));
 }
 
 // ---------------------------------------------------------------- 🛠️ Admin : tâches de Miya
@@ -1002,17 +1012,52 @@ export async function enregistrerTacheMiya(id: string, t: TacheMiyaSaisie): Prom
     ...(e.brique && e.brique !== id ? { brique: String(e.brique) } : {}),
   })).filter((e) => e.texte.trim() || e.brique);
   if (!t.titre.trim()) return { ok: false, message: "Donnez un titre à la tâche." };
+  // Dépendances : références existantes, pas de boucle, 6 niveaux au plus (vérifié aussi par la base)
+  const problemes = verifierEtapes(await noeudsTaches(supabase), id, etapes);
+  if (problemes.length) return { ok: false, message: problemes.join(" ") };
   const { data: a } = t.acces_id ? await supabase.from("acces").select("nom").eq("id", t.acces_id).maybeSingle() : { data: null };
   const { error } = await supabase.from("savoir_faire").update({
     titre: t.titre.trim(), description: t.description.trim(), acces_id: t.acces_id || null, site: a?.nom ?? null,
     declencheur: DECLENCHEURS.some((d) => d.id === t.declencheur) ? t.declencheur : "manuel",
     etapes, updated_at: new Date().toISOString(),
   }).eq("id", id);
+  if (error) return { ok: false, message: messageGardeFou(error.message) ?? "Enregistrement impossible : " + error.message };
   // Procédure lisible, mini-tâches développées (recalculée aussi à chaque lancement)
   const complete = await procedureComplete(supabase, id);
   await supabase.from("savoir_faire").update({ procedure: complete?.procedure ?? procedureDepuisEtapes(etapes) }).eq("id", id);
   revalidatePath("/espace/admin/taches", "layout");
-  return error ? { ok: false, message: "Enregistrement impossible : " + error.message } : { ok: true, message: `Enregistré (${etapes.length} étape(s)).` };
+  const parents = parentsDe(await noeudsTaches(supabase), id);
+  return {
+    ok: true,
+    message: `Enregistré (${etapes.length} étape(s)).` + (parents.length
+      ? ` Cette mini-tâche est utilisée par ${parents.length} tâche(s) : pensez à les tester.` : ""),
+  };
+}
+
+/** Remet une tâche dans l'état d'une version enregistrée (la version actuelle est elle-même sauvegardée). */
+export async function restaurerVersionTache(versionId: number) {
+  const { supabase } = await requireCreateur();
+  const { data: v } = await supabase.from("savoir_faire_versions")
+    .select("savoir_faire_id, titre, description, procedure, etapes, declencheur, acces_id, site").eq("id", versionId).maybeSingle();
+  if (!v) redirect("/espace/admin/taches?erreur=version");
+  const id = v.savoir_faire_id as string;
+  const etapes = etapesDe(v);
+  const problemes = verifierEtapes(await noeudsTaches(supabase), id, etapes);
+  if (problemes.length) redirect(`/espace/admin/taches/${id}?erreur=restauration&detail=${encodeURIComponent(problemes.join(" "))}`);
+  const champs = {
+    titre: v.titre, description: v.description ?? "", procedure: v.procedure ?? "", etapes: v.etapes ?? [],
+    declencheur: v.declencheur ?? "manuel", acces_id: v.acces_id, site: v.site, updated_at: new Date().toISOString(),
+  };
+  const { data: existe } = await supabase.from("savoir_faire").select("id").eq("id", id).maybeSingle();
+  // Tâche supprimée : elle revient en brouillon (jamais republiée automatiquement)
+  const { error } = existe
+    ? await supabase.from("savoir_faire").update(champs).eq("id", id)
+    : await supabase.from("savoir_faire").insert({ id, ...champs, origine: "ecrit", partage: true, statut: "valide", publie: false });
+  if (error) redirect(`/espace/admin/taches${existe ? `/${id}` : ""}?erreur=restauration&detail=${encodeURIComponent(messageGardeFou(error.message) ?? error.message)}`);
+  const complete = await procedureComplete(supabase, id);
+  if (complete?.procedure) await supabase.from("savoir_faire").update({ procedure: complete.procedure }).eq("id", id);
+  revalidatePath("/espace/admin/taches", "layout");
+  redirect(`/espace/admin/taches/${id}?restauree=1`);
 }
 
 /** 🎓 Le robot ouvre le site et vous regarde faire : vos gestes remplacent les étapes de cette tâche. */
@@ -1047,8 +1092,12 @@ export async function publierTacheMiya(id: string, publie: boolean) {
 
 export async function supprimerTacheMiya(id: string) {
   const { supabase } = await requireCreateur();
-  await supabase.from("savoir_faire").delete().eq("id", id);
-  redirect("/espace/admin/taches");
+  // Une mini-tâche encore utilisée ne se supprime pas : on affiche les tâches concernées
+  if (parentsDe(await noeudsTaches(supabase), id).some((p) => p.direct)) redirect(`/espace/admin/taches/${id}?erreur=utilisee`);
+  const { error } = await supabase.from("savoir_faire").delete().eq("id", id);
+  if (error) redirect(`/espace/admin/taches/${id}?erreur=restauration&detail=${encodeURIComponent(messageGardeFou(error.message) ?? error.message)}`);
+  revalidatePath("/espace/admin/taches", "layout");
+  redirect("/espace/admin/taches?supprimee=1");
 }
 
 /** Opticien : lance une tâche publiée sur un dossier, avec son propre accès au site. */

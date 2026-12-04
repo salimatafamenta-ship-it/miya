@@ -11,6 +11,7 @@ import {
   opModifierParametres, opProlongerEssai, opStatuerFacture,
 } from "@/lib/pilotage-ops";
 import { DECLENCHEURS, etapesDe, procedureDepuisEtapes, type Etape } from "@/lib/taches-miya";
+import { briquesRetirees, messageGardeFou, verifierEtapes } from "@/lib/taches-graphe";
 import { procedureComplete } from "@/lib/savoirs";
 import { AGENTS } from "@/lib/agents/definitions";
 import { STATUTS_PROSPECT, changerStatutProspect, statistiquesMarketing } from "@/lib/marketing";
@@ -332,7 +333,7 @@ export const OUTILS: Outil<z.ZodType>[] = [
         declencheur: t.declencheur, description: t.description.trim(), origine: "ecrit",
         etapes, procedure: procedureDepuisEtapes(etapes), partage: true, statut: "valide", publie: false,
       }).select("id").single();
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(messageGardeFou(error.message) ?? error.message);
       if (etapes.some((e) => e.brique)) await majProcedure(ctx, data.id, etapes);
       return { donnees: { ok: true, id: data.id, publie: false }, lien: `/espace/admin/taches/${data.id}` };
     },
@@ -343,17 +344,28 @@ export const OUTILS: Outil<z.ZodType>[] = [
     schema: z.object({
       id: z.string().uuid(), titre: z.string().min(1).optional(), site_id: z.string().uuid().nullable().optional(),
       declencheur: declencheur.optional(), description: z.string().optional(), etapes: z.array(etape).min(1).optional(),
+      retirer_mini_taches: z.array(z.string().uuid()).optional()
+        .describe("Seulement si le créateur a demandé de retirer des mini-tâches : leurs id. Sinon, toute mini-tâche absente des nouvelles étapes fait refuser la modification."),
     }),
-    async executer(ctx, { id, ...t }) {
+    async executer(ctx, { id, retirer_mini_taches, ...t }) {
       const maj: Record<string, unknown> = { updated_at: new Date().toISOString() };
       if (t.titre) maj.titre = t.titre.trim();
       if (t.description !== undefined) maj.description = t.description.trim();
       if (t.declencheur) maj.declencheur = t.declencheur;
       if (t.site_id !== undefined) { const s = await siteDe(ctx, t.site_id); maj.acces_id = s?.id ?? null; maj.site = s?.nom ?? null; }
       const etapes = t.etapes ? await etapesPropres(ctx, t.etapes, id) : null;
-      if (etapes) { maj.etapes = etapes; maj.procedure = procedureDepuisEtapes(etapes); }
+      if (etapes) {
+        // Garde-fou : une réécriture ne fait jamais disparaître une mini-tâche sans demande explicite
+        const { data: avant } = await ctx.db.from("savoir_faire").select("etapes, procedure").eq("id", id).eq("owner_id", ctx.adminId).maybeSingle();
+        const perdues = briquesRetirees(avant ? etapesDe(avant) : [], etapes).filter((b) => !(retirer_mini_taches ?? []).includes(b));
+        if (perdues.length) throw new Error(`Modification refusée : ${perdues.length} mini-tâche(s) disparaîtraient (${perdues.join(", ")}). Recopiez leur champ « brique » dans les étapes, ou passez leurs id dans retirer_mini_taches si le créateur a demandé de les retirer.`);
+        const { data: toutes } = await ctx.db.from("savoir_faire").select("id, titre, etapes, procedure");
+        const problemes = verifierEtapes((toutes ?? []).map((r) => ({ id: r.id, titre: r.titre, etapes: etapesDe(r) })), id, etapes);
+        if (problemes.length) throw new Error(problemes.join(" "));
+        maj.etapes = etapes; maj.procedure = procedureDepuisEtapes(etapes);
+      }
       const { data, error } = await ctx.db.from("savoir_faire").update(maj).eq("id", id).eq("owner_id", ctx.adminId).select("id").maybeSingle();
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(messageGardeFou(error.message) ?? error.message);
       if (!data) throw new Error("Tâche introuvable.");
       if (etapes) await majProcedure(ctx, id, etapes);
       return { donnees: { ok: true }, lien: `/espace/admin/taches/${id}` };
