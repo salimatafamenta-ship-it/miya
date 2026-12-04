@@ -285,3 +285,21 @@ html:has(dialog[open]) { overflow:hidden; }
 .automatisation-ligne .ligne-texte small { display:block; }
 .automatisation-ligne .actions-ligne { flex-wrap:wrap; }
 @media(max-width:900px){.automatisation-ligne .actions-ligne{width:100%;}.bibliotheque-taches .entete-actions>.btn{flex:1 1 140px;}}
+
+/* De vrais onglets à toutes les tailles : les champs restent montés pour conserver la saisie. */
+.editeur-page[data-section-active] [data-section-tache] { display:none; }
+.editeur-page[data-section-active="general"] [data-section-tache="general"],
+.editeur-page[data-section-active="etapes"] [data-section-tache="etapes"],
+.editeur-page[data-section-active="essais"] [data-section-tache="essais"] { display:flex; flex-direction:column; }
+.editeur-page[data-section-active="essais"] .grille-editeur { display:none; }
+.editeur-page[data-section-active="general"] .grille-editeur { grid-template-columns:minmax(0,1fr); max-width:1100px; }
+.editeur-page[data-section-active="general"] .editeur-formulaire { width:100%; }
+.editeur-page[data-section-active="general"] .editeur-formulaire #general { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.editeur-page #general > h2,.editeur-page #general > label:first-of-type,.editeur-page #general > label:last-of-type { grid-column:1/-1; }
+.editeur-page .editeur-enregistrer { position:sticky; bottom:12px; background:var(--card); padding:12px 0 0; z-index:1; }
+.editeur-page .editeur-enregistrer button { min-height:44px; }
+.bibliotheque-taches .portail-filtres { gap:8px; }
+@media(max-width:900px){
+ .editeur-page[data-section-active="general"] .editeur-formulaire #general { grid-template-columns:minmax(0,1fr); }
+ .editeur-page .editeur-enregistrer { position:static; }
+}

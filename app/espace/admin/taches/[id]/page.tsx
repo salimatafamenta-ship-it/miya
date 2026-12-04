@@ -20,10 +20,10 @@ const ERREURS: Record<string, string> = {
 
 /** Éditeur d'une tâche de Miya : étapes, test dans le navigateur, publication. */
 export default async function TacheMiya({ params, searchParams }: {
-  params: Promise<{ id: string }>; searchParams: Promise<{ erreur?: string; detail?: string; restauree?: string }>;
+  params: Promise<{ id: string }>; searchParams: Promise<{ erreur?: string; detail?: string; restauree?: string; cree?: string }>;
 }) {
   const { id } = await params;
-  const { erreur, detail, restauree } = await searchParams;
+  const { erreur, detail, restauree, cree } = await searchParams;
   const { supabase, user } = await requireUser();
   const [{ data: t }, { data: acces }, { data: missions }, { data: minis }, { data: plans }, { data: toutes }, { data: versions }] = await Promise.all([
     supabase.from("savoir_faire").select("*").eq("id", id).eq("owner_id", user.id).maybeSingle(),
@@ -73,6 +73,7 @@ export default async function TacheMiya({ params, searchParams }: {
         </div>
       </header>
       {erreur && ERREURS[erreur] && <p className="error" role="alert">{ERREURS[erreur]}{detail ? ` ${detail}` : ""}</p>}
+      {cree && <p className="notice succes" role="status"><CircleCheck size={18} aria-hidden/><span>Procédure enregistrée. Vérifiez ses étapes avant de la tester.</span></p>}
       {restauree && <p className="notice succes" role="status"><CircleCheck size={20} strokeWidth={1.75} aria-hidden /><span className="notice-texte">Version restaurée. La version précédente est conservée dans l&apos;historique.</span></p>}
       <details className="notice bloc">
         <summary className="actions-ligne"><Info size={20} strokeWidth={1.75} aria-hidden /><span>Tester ou montrer : comment ça marche</span></summary>
@@ -86,7 +87,7 @@ export default async function TacheMiya({ params, searchParams }: {
       <OngletsTache />
 
       {parents.length > 0 && (
-        <section className="card stack" aria-labelledby="titre-parents">
+        <section className="card stack" data-section-tache="general" aria-labelledby="titre-parents">
           <h2 id="titre-parents">Utilisée par {parents.length} tâche{parents.length > 1 ? "s" : ""}</h2>
           <p className="muted">Toute modification de cette mini-tâche s'applique aussi à ces tâches. Testez-les après l'avoir modifiée.</p>
           <ul>{parents.map((p) => (

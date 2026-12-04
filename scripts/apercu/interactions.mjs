@@ -238,6 +238,57 @@ try {
     assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
     await p.screenshot({path:"captures-stabilite/tableau-mobile.png",fullPage:true});
   });
+  await scenario("Bibliothèque unique : création et démonstration à la demande","admin",1440,async p=>{
+    await ouvrir(p,"/espace/apprendre");
+    await p.waitForURL("**/espace/admin/taches");
+    await p.getByRole("heading",{name:"Bibliothèque des tâches",exact:true}).waitFor();
+    assert.equal(await p.locator('input[name="titre"]').count(),0);
+    await p.getByRole("link",{name:"Nouvelle tâche",exact:true}).click();
+    const d=p.getByRole("dialog",{name:"Nouvelle tâche",exact:true});await d.waitFor();
+    await d.locator('input[name="titre"]').fill("Tâche fictive");
+    await d.getByRole("button",{name:"Fermer",exact:true}).first().click();await d.waitFor({state:"hidden"});
+    await p.getByRole("link",{name:"Montrer une tâche",exact:true}).click();
+    const m=p.getByRole("dialog",{name:"Montrer une tâche à Miya",exact:true});await m.waitFor();
+    await m.locator('input[name="titre"]').fill("Démonstration fictive");
+    assert.equal(await m.getByRole("button",{name:"Commencer la démonstration",exact:true}).isEnabled(),true);
+    await p.screenshot({path:"captures-stabilite/bibliotheque-demonstration.png"});
+    await p.keyboard.press("Escape");await m.waitFor({state:"hidden"});
+    await p.getByRole("link",{name:"Mini-tâches",exact:true}).click();
+    await p.waitForURL("**/espace/admin/taches?type=mini");
+    assert.equal(await p.getByRole("link",{name:"Mini-tâches",exact:true}).getAttribute("aria-current"),"page");
+  });
+  await scenario("Éditeur desktop : vrais onglets, saisie conservée","admin",1440,async p=>{
+    await ouvrir(p,"/espace/admin/taches/90000000-0000-4000-8000-000000000010");
+    await p.locator(".editeur-page[data-section-active=general]").waitFor();
+    assert.equal(await p.locator("#general").isVisible(),true);
+    assert.equal(await p.locator("#etapes").isVisible(),false);
+    const titre=p.locator("#general").getByRole("textbox",{name:"Titre",exact:true});
+    await titre.fill("Titre de test non enregistré");
+    await p.locator(".onglets-tache").getByRole("link",{name:"Étapes",exact:true}).click();
+    assert.equal(await p.locator("#etapes").isVisible(),true);
+    assert.equal(await p.locator("#general").isVisible(),false);
+    await p.locator(".onglets-tache").getByRole("link",{name:"Essais",exact:true}).click();
+    assert.equal(await p.locator("#essais").isVisible(),true);
+    assert.equal(await p.locator(".editeur-formulaire").isVisible(),false);
+    await p.locator(".onglets-tache").getByRole("link",{name:"Général",exact:true}).click();
+    assert.equal(await titre.inputValue(),"Titre de test non enregistré");
+  });
+  await scenario("Améliorer et Automatiser : espaces distincts","admin",1440,async p=>{
+    await ouvrir(p,"/espace/admin?vue=lecons");
+    assert.equal(await p.locator("#lecons").isVisible(),true);
+    assert.equal(await p.locator("#regles").count(),0);
+    await p.getByRole("link",{name:/^Règles actives/}).click();
+    await p.locator("#regles").waitFor();
+    assert.equal(await p.locator("#lecons").count(),0);
+    await p.getByRole("link",{name:"Ajouter une règle",exact:true}).click();
+    const d=p.getByRole("dialog",{name:"Ajouter une règle",exact:true});await d.waitFor();
+    await d.getByRole("button",{name:"Annuler",exact:true}).click();await d.waitFor({state:"hidden"});
+    await ouvrir(p,"/espace/admin/automatisations");
+    await p.getByRole("heading",{name:"Mes automatisations",exact:true}).waitFor();
+    await p.getByRole("link",{name:"Planifier une tâche",exact:true}).click();
+    await p.getByRole("heading",{name:"Choisir une tâche récurrente",exact:true}).waitFor();
+    assert.equal(await p.locator('form select[name="frequence"]').count(),0);
+  });
   await scenario("Connexion : mot de passe affichable",null,390,async p=>{
     await ouvrir(p,"/login");
     const input=p.locator('input[name="password"]');

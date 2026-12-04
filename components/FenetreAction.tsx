@@ -1,5 +1,5 @@
 "use client";
-import { createContext, useContext, useEffect, useId, useState, useTransition, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter, unstable_rethrow } from "next/navigation";
 import { X, LoaderCircle } from "lucide-react";
 import { FenetreMiya } from "@/components/FenetreMiya";
@@ -14,16 +14,19 @@ export function FenetreAction({ titre, retour, children, action, bouton = "Enreg
   const id=useId();
   const router=useRouter();
   const [pending,start]=useTransition();
+  const verrou=useRef(false);
   const [erreur,setErreur]=useState("");
   const [occupation,setOccupation]=useState(false);
   const bloque=pending||occupation;
   const fermer=()=>{if(!bloque)router.replace(retour,{scroll:false});};
   function soumettre(form:FormData){
-    if(pending||!action)return;
+    if(verrou.current||pending||!action)return;
+    verrou.current=true;
     setErreur("");
     start(async()=>{
       try { await action(form); router.replace(retour,{scroll:false}); router.refresh(); }
       catch(e){ unstable_rethrow(e);setErreur("Impossible d’enregistrer. Vérifiez les informations et réessayez."); }
+      finally{verrou.current=false;}
     });
   }
   return <OccupationFenetre.Provider value={setOccupation}><FenetreMiya titreId={id} fermer={fermer} bloque={bloque} large={large}>

@@ -33,7 +33,7 @@ export function FormulaireActionProtegee({ action, children, libelle, attente, i
       {pending?attente:libelle}
     </button>
   </fieldset>
-  {pending&&<p className="action-protegee-info" role="status">Demande reçue. Ne cliquez pas une deuxième fois.</p>}
+  {pending&&<p className="action-protegee-info" role="status">Envoi de la demande… Ne cliquez pas une deuxième fois.</p>}
   {retour&&<p className={retour.ok?"action-protegee-info":"error"} role={retour.ok?"status":"alert"}>{retour.message}</p>}
  </form>;
 }

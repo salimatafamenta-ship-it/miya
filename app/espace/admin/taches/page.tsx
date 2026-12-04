@@ -38,7 +38,7 @@ export default async function TachesMiya({ searchParams }: { searchParams: Promi
         <div>
           <h1>Bibliothèque des tâches</h1>
           <p className="page-sous">
-            Toutes les procédures de Miya, qu’elles aient été écrites ou montrées.
+            Vos procédures, écrites ou montrées. Les propositions des opticiens sont à examiner dans Améliorer Miya.
           </p>
         </div>
         <div className="actions-ligne entete-actions">
@@ -50,7 +50,7 @@ export default async function TachesMiya({ searchParams }: { searchParams: Promi
       {supprimee && <p className="info" role="status">Tâche supprimée. Elle reste restaurable ci-dessous (« Tâches supprimées récemment »).</p>}
       {erreur && <p className="error" role="alert">Action impossible.{detail ? ` ${detail}` : ""}</p>}
 
-      {action==="creer"&&<FenetreAction titre="Nouvelle tâche" retour={retour}>
+      {action==="creer"&&<FenetreAction key="creer" titre="Nouvelle tâche" retour={retour}>
         <FormulaireActionProtegee action={creerTacheMiya} libelle="Créer et écrire les étapes" attente="Création…">
           <label>Nom de la tâche<input name="titre" required placeholder="ex. Faire une demande de PEC"/></label>
           <label>Site<select name="acces_id" defaultValue="">{optionsSites}</select></label>
@@ -58,14 +58,14 @@ export default async function TachesMiya({ searchParams }: { searchParams: Promi
         </FormulaireActionProtegee>
         <Link href={lien({action:"ecrire"})} scroll={false} className="btn secondaire"><FileText size={18} aria-hidden/>Saisir une procédure en texte libre</Link>
       </FenetreAction>}
-      {action==="montrer"&&<FenetreAction titre="Montrer une tâche à Miya" retour={retour}>
+      {action==="montrer"&&<FenetreAction key="montrer" titre="Montrer une tâche à Miya" retour={retour}>
         <p className="muted">Miya ouvre le site dans une mission de démonstration. Vous pourrez prendre la main et lui montrer vos gestes.</p>
         {!acces?.length?<Link href="/espace/acces" className="btn secondaire">Ajouter un site</Link>:<FormulaireActionProtegee action={lancerApprentissage} libelle="Commencer la démonstration" attente="Création de la démonstration…">
           <label>Site<select name="acces_id" required defaultValue="">{optionsSites}</select></label>
           <label>Tâche à montrer<input name="titre" required placeholder="ex. Annuler une prise en charge"/></label>
         </FormulaireActionProtegee>}
       </FenetreAction>}
-      {action==="ecrire"&&<FenetreAction titre="Écrire une procédure" retour={retour} large>
+      {action==="ecrire"&&<FenetreAction key="ecrire" titre="Écrire une procédure" retour={retour} large>
         <FormulaireActionProtegee action={ecrireSavoirFaire} libelle="Enregistrer la procédure" attente="Enregistrement…">
           <label>Site<select name="acces_id" defaultValue="">{optionsSites}</select></label>
           <label>Nom de la tâche<input name="titre" required/></label>
@@ -82,7 +82,7 @@ export default async function TachesMiya({ searchParams }: { searchParams: Promi
       </form>
       <nav className="portail-filtres" aria-label="Type de tâche">
         {[{ href: lien({type:""}), label: "Toutes", actif: type !== "mini" && type !== "principales" }, { href: lien({type:"principales"}), label: "Tâches principales", actif: type === "principales" }, { href: lien({type:"mini"}), label: "Mini-tâches", actif: type === "mini" }].map(f => <Link key={f.href} href={f.href} className={`btn ${f.actif ? "primaire" : "secondaire"}`} aria-current={f.actif ? "page" : undefined}>{f.label}</Link>)}
-        <span className="muted">{visibles.length} tâche{visibles.length === 1 ? "" : "s"}</span>
+        <span className="muted">{erreurTaches?"—":visibles.length} tâche{visibles.length === 1 ? "" : "s"}</span>
       </nav>
       <div className="cadre-tableau">
       <table className="liste-dossiers">
@@ -98,7 +98,7 @@ export default async function TachesMiya({ searchParams }: { searchParams: Promi
               <td className="muted">{new Date(t.updated_at).toLocaleDateString("fr-FR")}</td>
             </tr>
           ))}
-          {!visibles.length && <tr><td colSpan={6} className="muted">Aucune tâche pour l'instant.</td></tr>}
+          {!visibles.length && <tr><td colSpan={6} className="muted">{erreurTaches?"Chargement impossible.":q||site?"Aucune tâche ne correspond aux filtres.":"Aucune tâche pour l’instant."}</td></tr>}
         </tbody>
       </table>
       </div>

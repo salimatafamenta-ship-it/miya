@@ -877,14 +877,16 @@ export async function ecrireSavoirFaire(form: FormData) {
   const { supabase } = await requireCreateur();
   const titre = txt(form, "titre");
   const procedure = txt(form, "procedure");
-  if (!titre || !procedure) return;
+  if (!titre || !procedure) return {ok:false,message:"Indiquez le nom et les étapes de la procédure."};
   const accesId = txt(form, "acces_id") || null;
   const { data: a } = accesId ? await supabase.from("acces").select("nom").eq("id", accesId).maybeSingle() : { data: null };
   // Appris par le créateur : partagé à tous les magasins qui ont ce site
-  await supabase.from("savoir_faire").insert({
+  const { data, error } = await supabase.from("savoir_faire").insert({
     acces_id: accesId, titre, procedure, origine: "ecrit", site: a?.nom ?? null, partage: true, statut: "valide",
-  });
+  }).select("id").single();
+  if (error || !data) return {ok:false,message:"La procédure n’a pas pu être enregistrée. Vérifiez la bibliothèque avant de réessayer."};
   revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
+  redirect(`/espace/admin/taches/${data.id}?cree=1#etapes`);
 }
 
 export async function majSavoirFaire(form: FormData) {
@@ -1002,14 +1004,16 @@ export async function creerTacheMiya(form: FormData) {
   const { supabase } = await requireCreateur();
   const titre = txt(form, "titre");
   const accesId = txt(form, "acces_id") || null;
-  if (!titre) return;
+  if (!titre) return {ok:false,message:"Indiquez le nom de la tâche."};
   const { data: a } = accesId ? await supabase.from("acces").select("nom").eq("id", accesId).maybeSingle() : { data: null };
   const declencheur = DECLENCHEURS.some((d) => d.id === txt(form, "declencheur")) ? txt(form, "declencheur") : "manuel";
-  const { data } = await supabase.from("savoir_faire").insert({
+  const { data, error } = await supabase.from("savoir_faire").insert({
     titre, acces_id: accesId, site: a?.nom ?? null, declencheur, origine: "ecrit", procedure: "", etapes: [],
     partage: true, statut: "valide", publie: false,
   }).select("id").single();
-  if (data) redirect(`/espace/admin/taches/${data.id}`);
+  if (error || !data) return {ok:false,message:"La tâche n’a pas pu être créée. Vérifiez la bibliothèque avant de réessayer."};
+  revalidatePath("/espace/admin/taches");
+  redirect(`/espace/admin/taches/${data.id}#etapes`);
 }
 
 export type TacheMiyaSaisie = {

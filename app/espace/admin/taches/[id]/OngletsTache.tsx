@@ -19,7 +19,6 @@ export function OngletsTache() {
   },[]);
   return <nav ref={ref} className="onglets-ancres onglets-tache" aria-label="Sections de la tâche">
     {sections.map(([id,label])=><a key={id} href={`#${id}`} aria-current={actif===id?"location":undefined} onClick={e=>{
-      if(!window.matchMedia("(max-width: 900px)").matches)return;
       e.preventDefault();
       const page=ref.current?.closest<HTMLElement>(".editeur-page");
       if(page)page.dataset.sectionActive=id;
