@@ -15,9 +15,11 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.15.0",
+    "@fontsource-variable/dm-sans": "5.1.0",
     "@supabase/ssr": "0.12.7",
     "@supabase/supabase-js": "2.120.0",
     "imapflow": "2.12.2",
+    "lucide-react": "0.468.0",
     "mailparser": "3.15.1",
     "next": "15.5.29",
     "nodemailer": "10.6.2",
@@ -34,8 +36,8 @@
     "@types/nodemailer": "8.0.2",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
     "tsx": "4.23.15",
-    "typescript": "5.9.3",
-    "esbuild": "0.28.2"
+    "typescript": "5.9.3"
   }
 }
