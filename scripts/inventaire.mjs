@@ -58,8 +58,8 @@ function extraire(src) {
   for (const m of src.matchAll(/\bhref:\s*(?:"([^"]+)"|`([^`]+)`)/g)) liens.add((m[1] ?? m[2]).replace(/\$\{[^}]+\}/g, ":var"));
   for (const m of src.matchAll(/\bname=(?:"([^"]+)"|\{"([^"]+)"\})/g)) champs.add(m[1] ?? m[2]);
   for (const m of src.matchAll(/\b(?:action|formAction|deconnexion)=\{\s*([A-Za-z_][\w]*)/g)) actions.add(m[1]);
-  for (const m of src.matchAll(/<button\b(?:[^>{]|\{(?:[^{}]|\{[^{}]*\})*\})*>([\s\S]*?)<\/button>/g)) {
-    const t = propre(m[1]);
+  for (const m of src.matchAll(/<(button|BoutonConfirmer)\b(?:[^>{]|\{(?:[^{}]|\{[^{}]*\})*\})*>([\s\S]*?)<\/\1>/g)) {
+    const t = propre(m[2]);
     if (t && t !== "…") boutons.add(t.slice(0, 80));
   }
   // Boutons à icône seule : leur nom est dans aria-label

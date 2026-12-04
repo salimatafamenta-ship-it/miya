@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ChevronRight, TriangleAlert } from "lucide-react";
 import { adminDb, chargerClients, chargerParametres } from "@/lib/pilotage";
 import {
   BADGE_ABONNEMENT, LIBELLE_ABONNEMENT, aujourdhui, ajouterJours, dateFr, etatAcces, euros, prixEffectif, ttc,
@@ -36,15 +37,18 @@ export default async function Pilotage() {
   const manquants = CHAMPS_EDITEUR.filter(([k]) => !params.emetteur[k]?.trim()).map(([, l]) => l);
 
   return (
-    <div className="stack-lg">
-      <header className="accueil">
-        <h1>Pilotage</h1>
-        <p className="muted">Abonnements, clients, facturation et activité de Miya, tous magasins confondus.</p>
+    <div className="page">
+      <header className="page-tete">
+        <div>
+          <h1>Pilotage</h1>
+          <p className="page-sous">Abonnements, clients, facturation et activité de Miya, tous magasins confondus.</p>
+        </div>
       </header>
       {!!manquants.length && (
-        <p className="error" role="alert">
-          Mentions légales incomplètes sur le site public : il manque {manquants.join(", ")}.{" "}
-          <Link href="/espace/admin/parametres">Compléter l'émetteur dans Paramètres</Link>
+        <p className="notice attention" role="alert">
+          <TriangleAlert size={20} strokeWidth={1.75} aria-hidden />
+          <span className="notice-texte">Mentions légales incomplètes sur le site public : il manque {manquants.join(", ")}.{" "}
+          <Link href="/espace/admin/parametres">Compléter l'émetteur dans Paramètres</Link></span>
         </p>
       )}
 
@@ -59,7 +63,7 @@ export default async function Pilotage() {
 
       <div className="grid-2">
         <section className="card">
-          <div className="row between"><h2>Essais à convertir</h2><Link href="/espace/admin/clients?statut=essai" className="muted">Tous les essais</Link></div>
+          <div className="row between"><h2>Essais à convertir</h2><Link href="/espace/admin/clients?statut=essai" className="btn fantome petit">Tous les essais<ChevronRight size={16} strokeWidth={1.75} aria-hidden /></Link></div>
           {essaisBientot.length ? (
             <table><tbody>{essaisBientot.map((c) => {
               const e = etatAcces(c.abonnement);
@@ -78,15 +82,15 @@ export default async function Pilotage() {
         <section className="card">
           <div className="row between">
             <h2>Factures à suivre</h2>
-            <form action={marquerRetards}><button className="secondary petit">Repérer les retards</button></form>
+            <form action={marquerRetards}><button className="btn secondaire petit">Repérer les retards</button></form>
           </div>
           {impayees.length ? (
             <table><tbody>{impayees.slice(0, 8).map((f) => (
               <tr key={f.id}>
                 <td><Link href={`/espace/admin/facturation/${f.id}`}>{f.numero}</Link></td>
                 <td>{nomDe.get(f.owner_id) ?? "—"}</td>
-                <td>{euros(ttc(Number(f.montant_ht), Number(f.taux_tva)))}</td>
-                <td className={f.echeance < jour ? "error" : "muted"}>échéance {dateFr(f.echeance)}</td>
+                <td className="montant">{euros(ttc(Number(f.montant_ht), Number(f.taux_tva)))}</td>
+                <td>{f.echeance < jour ? <span className="chip attention">Échue le {dateFr(f.echeance)}</span> : <span className="muted">échéance {dateFr(f.echeance)}</span>}</td>
               </tr>
             ))}</tbody></table>
           ) : <p className="muted">Toutes les factures sont payées.</p>}

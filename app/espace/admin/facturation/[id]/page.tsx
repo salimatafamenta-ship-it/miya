@@ -1,3 +1,4 @@
+import { BoutonConfirmer } from "@/components/BoutonConfirmer";
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -21,19 +22,19 @@ export default async function FactureAbonnement({ params }: { params: Promise<{ 
   const statut = f.statut as StatutFacture;
 
   return (
-    <div className="stack-lg">
-      <div className="row between pas-imprime">
-        <Link href="/espace/admin/facturation" className="muted"><ArrowLeft size={18} strokeWidth={1.75} aria-hidden />Facturation</Link>
-        <div className="row">
+    <div className="page">
+      <div className="section-tete pas-imprime">
+        <Link href="/espace/admin/facturation" className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />Facturation</Link>
+        <div className="actions-ligne">
           <span className={`chip ${BADGE_FACTURE[statut]}`}>{LIBELLE_FACTURE[statut]}</span>
           {statut !== "annulee" && statut !== "payee" && (
-            <form action={statuerFacture.bind(null, f.id, "annulee")}><button className="secondary">Annuler la facture</button></form>
+            <BoutonConfirmer action={statuerFacture.bind(null, f.id, "annulee")} className="btn fantome" message={`Annuler la facture ${f.numero} ? Elle reste conservée, marquée annulée.`}>Annuler la facture</BoutonConfirmer>
           )}
           <BoutonImprimer />
         </div>
       </div>
       {!em.raison_sociale && (
-        <p className="error pas-imprime" role="alert">
+        <p className="notice attention pas-imprime" role="alert">
           Renseignez vos informations d'émetteur (raison sociale, SIRET, TVA, IBAN) dans <Link href="/espace/admin/parametres">Paramètres</Link> avant d'envoyer la facture.
         </p>
       )}

@@ -10,7 +10,7 @@ export const LIBELLE_PROSPECT: Record<StatutProspect, string> = {
   nouveau: "Nouveau", contacte: "Contacté", rdv: "Rendez-vous", essai: "En essai", client: "Client", perdu: "Perdu", desinscrit: "Désinscrit",
 };
 export const BADGE_PROSPECT: Record<StatutProspect, string> = {
-  nouveau: "etape-devis", contacte: "etape-commande", rdv: "etape-a_facturer", essai: "etape-commande", client: "etape-paye", perdu: "", desinscrit: "etape-pec_a_faire",
+  nouveau: "attention", contacte: "", rdv: "", essai: "", client: "succes", perdu: "", desinscrit: "",
 };
 
 const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;

@@ -26,7 +26,7 @@ export function EditeurTache({ id, acces, minis, initial }: {
   const enregistrer = () => demarrer(async () => setMessage((await enregistrerTacheMiya(id, t)).message));
 
   return (
-    <div className="grid-2 editeur-tache">
+    <div className="grille-editeur editeur-tache">
       <section className="card stack">
         <h2>La tâche</h2>
         <label>Titre<input value={t.titre} onChange={(e) => maj({ titre: e.target.value })} /></label>
@@ -46,7 +46,7 @@ export function EditeurTache({ id, acces, minis, initial }: {
             placeholder="Ce que fait la tâche et ce qu'il faut avoir avant (ex. carte mutuelle scannée, devis signé)." />
         </label>
 
-        <h2>Étapes ({t.etapes.filter((e) => e.texte.trim() || e.brique).length})</h2>
+        <h2 id="etapes">Étapes · {t.etapes.filter((e) => e.texte.trim() || e.brique).length}</h2>
         {t.declencheur === "etape"
           ? <p className="muted">Cette mini-tâche peut servir d'étape dans les grandes tâches.</p>
           : !!minis.length && <p className="muted">Une étape peut être une mini-tâche déjà écrite : choisissez-la dans « Utiliser une mini-tâche ».</p>}
@@ -82,12 +82,12 @@ export function EditeurTache({ id, acces, minis, initial }: {
         </ol>
         <button type="button" className="secondary" onClick={() => maj({ etapes: [...t.etapes, { texte: "" }] })}>+ Ajouter une étape</button>
         <div className="row">
-          <button type="button" onClick={enregistrer} disabled={enCours}>{enCours ? "Enregistrement…" : "Enregistrer"}</button>
+          <button type="button" className="btn primaire" onClick={enregistrer} disabled={enCours} aria-busy={enCours || undefined}>{enCours ? "Enregistrement…" : "Enregistrer"}</button>
           {message && <span className="muted" role="status">{message}</span>}
         </div>
       </section>
 
-      <section className="card stack">
+      <section className="card stack apercu-robot">
         <h2>Ce que lira le robot</h2>
         <pre className="pre procedure">{procedureDepuisEtapes(t.etapes, parId) || "Écrivez les étapes à gauche."}</pre>
         <p className="muted">Pensez à enregistrer avant de tester.</p>

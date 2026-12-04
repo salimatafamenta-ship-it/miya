@@ -1,3 +1,4 @@
+import { Plus } from "lucide-react";
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { DECLENCHEURS, LIBELLE_DECLENCHEUR, etapesDe } from "@/lib/taches-miya";
@@ -23,21 +24,23 @@ export default async function TachesMiya({ searchParams }: { searchParams: Promi
   }).slice(0, 10);
 
   return (
-    <div className="stack-lg">
-      <div>
-        <h1>Tâches de Miya</h1>
-        <p className="muted">
-          Écrivez chaque tâche étape par étape, testez-la dans le navigateur, puis publiez-la :
-          elle devient une option pour tous les opticiens qui ont le même site.
-        </p>
-      </div>
+    <div className="page">
+      <header className="page-tete">
+        <div>
+          <h1>Tâches de Miya</h1>
+          <p className="page-sous">
+            Écrivez chaque tâche étape par étape, testez-la dans le navigateur, puis publiez-la :
+            elle devient une option pour tous les opticiens qui ont le même site.
+          </p>
+        </div>
+      </header>
 
       {supprimee && <p className="info" role="status">Tâche supprimée. Elle reste restaurable ci-dessous (« Tâches supprimées récemment »).</p>}
       {erreur && <p className="error" role="alert">Action impossible.{detail ? ` ${detail}` : ""}</p>}
 
       <section className="card">
         <h2>Nouvelle tâche</h2>
-        <form action={creerTacheMiya} className="row filtres">
+        <form action={creerTacheMiya} className="recherche-ligne">
           <input name="titre" placeholder="ex. Faire une demande de PEC sur Almerys" required style={{ flex: "2 1 280px" }} />
           <select name="acces_id" defaultValue="" aria-label="Site">
             <option value="">Site…</option>
@@ -46,11 +49,12 @@ export default async function TachesMiya({ searchParams }: { searchParams: Promi
           <select name="declencheur" defaultValue="manuel" aria-label="Quand Miya la fait">
             {DECLENCHEURS.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
           </select>
-          <button>Créer et écrire les étapes</button>
+          <button className="btn primaire"><Plus size={18} strokeWidth={1.75} aria-hidden />Créer et écrire les étapes</button>
         </form>
         {!acces?.length && <p className="muted">Ajoutez d'abord vos sites (logiciel, plateformes) dans <Link href="/espace/acces">Accès</Link>.</p>}
       </section>
 
+      <div className="cadre-tableau">
       <table className="liste-dossiers">
         <thead><tr><th>Tâche</th><th>Site</th><th>Quand</th><th>Étapes</th><th>État</th><th>Modifiée</th></tr></thead>
         <tbody>
@@ -67,6 +71,7 @@ export default async function TachesMiya({ searchParams }: { searchParams: Promi
           {!taches?.length && <tr><td colSpan={6} className="muted">Aucune tâche pour l'instant.</td></tr>}
         </tbody>
       </table>
+      </div>
 
       {supprimees.length > 0 && (
         <section className="card stack" aria-labelledby="titre-supprimees">
@@ -75,7 +80,7 @@ export default async function TachesMiya({ searchParams }: { searchParams: Promi
           <ul className="liste-versions">{supprimees.map((v) => (
             <li key={v.id} className="row between">
               <span>{v.titre} <span className="muted">· supprimée le {new Date(v.cree_le).toLocaleString("fr-FR")}</span></span>
-              <form action={restaurerVersionTache.bind(null, v.id)}><button className="secondary">Restaurer</button></form>
+              <form action={restaurerVersionTache.bind(null, v.id)}><button className="btn secondaire petit">Restaurer</button></form>
             </li>
           ))}</ul>
         </section>

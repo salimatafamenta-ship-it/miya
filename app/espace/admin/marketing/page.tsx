@@ -1,4 +1,4 @@
-import { Search } from "lucide-react";
+import { Download, Search } from "lucide-react";
 import Link from "next/link";
 import { adminDb } from "@/lib/pilotage";
 import { BADGE_PROSPECT, LIBELLE_PROSPECT, STATUTS_PROSPECT, statistiquesMarketing, type StatutProspect } from "@/lib/marketing";
@@ -25,18 +25,18 @@ export default async function Marketing({ searchParams }: {
   };
 
   return (
-    <div className="stack-lg">
-      <div className="row between">
-        <header className="accueil">
+    <div className="page">
+      <header className="page-tete">
+        <div>
           <h1>Marketing</h1>
-          <p className="muted">Demandes du site, listes importées et suivi jusqu'à l'abonnement. <Link href="/" target="_blank">Voir le site</Link></p>
-        </header>
-        <a href="/api/admin/prospects" className="btn secondary">Exporter en CSV</a>
-      </div>
+          <p className="page-sous">Demandes du site, listes importées et suivi jusqu'à l'abonnement. <Link href="/" target="_blank">Voir le site</Link></p>
+        </div>
+        <a href="/api/admin/prospects" className="btn secondaire"><Download size={18} strokeWidth={1.75} aria-hidden />Exporter en CSV</a>
+      </header>
       {ajoutes != null && <p className="info" role="status">{ajoutes} prospect(s) ajouté(s){deja && deja !== "0" ? `, ${deja} déjà présent(s) (non modifiés)` : ""}.</p>}
       {erreur && ERREURS[erreur] && <p className="error" role="alert">{ERREURS[erreur]}</p>}
 
-      <div className="kpis">
+      <div className="kpis quatre">
         <div className="kpi"><span>Prospects</span><strong>{s.total}</strong><span className="muted">{s.nouveaux_7j} nouveaux cette semaine</span></div>
         <div className="kpi"><span>Demandes de rappel (30 j)</span><strong>{s.demandes_site_30j}</strong><span className="muted">via le formulaire du site</span></div>
         <div className="kpi"><span>Inscriptions (30 j)</span><strong>{s.inscriptions_30j}</strong><span className="muted">comptes créés sur Miya</span></div>
@@ -60,21 +60,23 @@ export default async function Marketing({ searchParams }: {
             <input name="nom_liste" placeholder="Nom de la liste (ex. Salon Silmo 2026)" />
             <textarea name="liste" rows={5} required
               placeholder={"Un email par ligne, ou un tableau copié depuis Excel avec une ligne d'en-tête :\nemail;nom;magasin;telephone;ville"} />
-            <div><button>Importer</button></div>
+            <div><button className="btn primaire">Importer</button></div>
           </form>
           <p className="muted">Les emails déjà présents ne sont pas modifiés, et un désinscrit n'est jamais réinscrit.</p>
         </section>
       </div>
 
-      <form className="filtres" action="/espace/admin/marketing">
-        <div className="composer">
-          <span className="composer-icone"><Search size={20} strokeWidth={1.75} aria-hidden /></span>
+      <form className="filtres-sites" action="/espace/admin/marketing">
+        <div className="recherche-ligne">
+          <label className="champ-recherche">
+          <Search size={20} strokeWidth={1.75} aria-hidden />
           <input name="q" defaultValue={q} placeholder="Email, nom, magasin, ville, liste…" aria-label="Rechercher un prospect" />
+          </label>
           {statut && <input type="hidden" name="statut" value={statut} />}
           {source && <input type="hidden" name="source" value={source} />}
-          <button className="rond" aria-label="Rechercher"><Search size={18} strokeWidth={1.75} aria-hidden /></button>
+          <button className="btn secondaire" aria-label="Rechercher"><Search size={18} strokeWidth={1.75} aria-hidden />Rechercher</button>
         </div>
-        <div className="row filtres-ligne">
+        <div className="actions-ligne filtres-ligne">
           <Link href={lien({ statut: "" })} className={`puce${!statut ? " actif" : ""}`}>Tous · {s.total}</Link>
           {STATUTS_PROSPECT.map((x) => (
             <Link key={x} href={lien({ statut: x })} className={`puce${statut === x ? " actif" : ""}`}>{LIBELLE_PROSPECT[x]} · {s.par_statut[x]}</Link>
@@ -87,6 +89,7 @@ export default async function Marketing({ searchParams }: {
         </div>
       </form>
 
+      <div className="cadre-tableau">
       <table className="liste-dossiers">
         <thead><tr><th>Prospect</th><th>Magasin</th><th>Source</th><th>Statut</th><th>Notes</th><th>Arrivé le</th></tr></thead>
         <tbody>
@@ -107,7 +110,7 @@ export default async function Marketing({ searchParams }: {
                       {STATUTS_PROSPECT.map((x) => <option key={x} value={x}>{LIBELLE_PROSPECT[x]}</option>)}
                     </select>
                     <input name="note" placeholder="Note (appel, rdv…)" aria-label="Note" />
-                    <button className="secondary petit">Enregistrer</button>
+                    <button className="btn secondaire petit">Enregistrer</button>
                   </form>
                 </td>
                 <td className="muted resume pre">{p.notes || "—"}</td>
@@ -118,16 +121,17 @@ export default async function Marketing({ searchParams }: {
           {!prospects?.length && <tr><td colSpan={6} className="muted">Aucun prospect. Importez une liste ou attendez les premières demandes du site.</td></tr>}
         </tbody>
       </table>
+      </div>
 
-      <section className="card stack narrow">
+      <section className="card stack page-formulaire">
         <h2>Ajouter un prospect à la main</h2>
-        <form action={ajouterProspect} className="grille-2">
+        <form action={ajouterProspect} className="champs-2">
           <label>Email<input name="email" type="email" required /></label>
           <label>Nom<input name="nom" /></label>
           <label>Magasin<input name="magasin" /></label>
           <label>Téléphone<input name="telephone" /></label>
           <label>Ville<input name="ville" /></label>
-          <div style={{ alignSelf: "end" }}><button>Ajouter</button></div>
+          <div style={{ alignSelf: "end" }}><button className="btn primaire">Ajouter</button></div>
         </form>
       </section>
     </div>

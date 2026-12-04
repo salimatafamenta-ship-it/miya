@@ -44,5 +44,9 @@
   "liens:?vue=:var": {
     "par": "/espace/emails?vue=:var",
     "raison": "E-mails : les liens de vue gardent la vue et l'e-mail ouvert (liste + détail)"
+  },
+  "boutons:+ Facture du mois": {
+    "par": "Facture du mois",
+    "raison": "Zéro symbole décoratif : même bouton, icône Lucide"
   }
 }

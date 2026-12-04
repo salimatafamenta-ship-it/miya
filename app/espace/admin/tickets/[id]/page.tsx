@@ -1,4 +1,4 @@
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, ChevronDown } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -31,18 +31,23 @@ export default async function TicketAdminPage({ params }: { params: Promise<{ id
   const sfId = c.mission?.savoir_faire_id;
 
   return (
-    <div className="stack-lg">
-      <Link href="/espace/admin/tickets" className="muted"><ArrowLeft size={18} strokeWidth={1.75} aria-hidden />Tickets</Link>
-      <header className="stack">
-        <span className="muted">{numeroTicket(t.numero)} · {LIBELLE_CATEGORIE[t.categorie]}{t.urgence === "urgente" ? " · Urgent" : ""} · ouvert le {new Date(t.created_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" })}</span>
-        <h1>{t.titre}</h1>
-        <div className="row">
-          <span>{LIBELLE_STATUT_ADMIN[t.statut]}</span>
+    <div className="page">
+      <Link href="/espace/admin/tickets" className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />Tickets</Link>
+      <header className="page-tete">
+        <div>
+          <h1>{t.titre}</h1>
+          <p className="page-sous actions-ligne">
+            <span>{numeroTicket(t.numero)} · {LIBELLE_CATEGORIE[t.categorie]} · ouvert le {new Date(t.created_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" })}</span>
+            {t.urgence === "urgente" && <span className="chip attention">Urgent</span>}
+            <span className={`chip${t.statut === "resolu" ? " succes" : ""}`}>{LIBELLE_STATUT_ADMIN[t.statut]}</span>
+          </p>
+        </div>
+        <div className="actions-ligne">
           {t.statut === "ouvert" && (
             <form action={prendreTicket}><input type="hidden" name="ticket_id" value={t.id} />
               <BoutonEnvoi className="secondary petit" attente="">Je m'en occupe</BoutonEnvoi></form>
           )}
-          <form action={changerStatutTicketAdmin} className="row">
+          <form action={changerStatutTicketAdmin} className="actions-ligne">
             <input type="hidden" name="ticket_id" value={t.id} />
             <select name="statut" defaultValue={t.statut} aria-label="Statut">
               {STATUTS_TICKET.map((s) => <option key={s.id} value={s.id}>{LIBELLE_STATUT_ADMIN[s.id]}</option>)}
@@ -52,16 +57,16 @@ export default async function TicketAdminPage({ params }: { params: Promise<{ id
         </div>
       </header>
 
-      <div className="grille-ticket">
-        <div className="stack-lg">
-          <section className="card stack">
+      <div className="fiche-colonnes">
+        <div className="fiche-principale">
+          <section className="carte">
             <FilTicket messages={(messages ?? []) as MessageTicket[]} liens={liens} cote="equipe" />
           </section>
           <ReponseAdmin ticketId={t.id} />
         </div>
 
-        <aside className="stack-lg">
-          <section className="card stack">
+        <aside className="fiche-panneau" aria-label="Contexte du ticket">
+          <section className="carte">
             <h2>Contexte</h2>
             <span><Link href={`/espace/admin/clients/${t.owner_id}`}>{mag?.nom || c.magasin || "Magasin"}</Link>{t.auteur_nom ? ` · ${t.auteur_nom}` : ""}</span>
             <span>Logiciel : {c.logiciel || "non renseigné"}{c.mode_demo ? " · mode démo" : ""}</span>
@@ -72,9 +77,9 @@ export default async function TicketAdminPage({ params }: { params: Promise<{ id
           </section>
 
           {!!c.mission?.journal?.length && (
-            <details className="card">
-              <summary><strong>Journal du robot ({c.mission.journal.length} dernières lignes)</strong></summary>
-              <ol className="journal-ticket">
+            <details className="depliable">
+              <summary>Journal du robot · {c.mission.journal.length} dernières lignes <ChevronDown size={20} strokeWidth={1.75} aria-hidden /></summary>
+              <ol className="journal-ticket depliable-corps">
                 {c.mission.journal.map((l, i) => (
                   <li key={i}><span className="muted">{new Date(l.t).toLocaleTimeString("fr-FR", { timeZone: "Europe/Paris" })}</span> {l.texte}</li>
                 ))}
@@ -83,10 +88,10 @@ export default async function TicketAdminPage({ params }: { params: Promise<{ id
           )}
 
           {(t.categorie === "erreur_miya" || sfId) && (
-            <section className="card stack">
+            <section className="carte">
               <h2>Transformer en correction</h2>
               <p className="muted">Corrigez l'étape de la tâche (ou de la mini-tâche) en cause : la correction vaut pour tous les magasins.</p>
-              <Link className="btn secondary" href={sfId ? `/espace/admin/taches/${sfId}?ticket=${t.id}` : "/espace/admin/taches"}>
+              <Link className="btn secondaire" href={sfId ? `/espace/admin/taches/${sfId}?ticket=${t.id}` : "/espace/admin/taches"}>
                 {sfId ? "Ouvrir la tâche concernée" : "Ouvrir les tâches de Miya"}
               </Link>
             </section>

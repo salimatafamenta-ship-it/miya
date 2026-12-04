@@ -1543,3 +1543,57 @@ main .direct { color: var(--ok); }
 main label:has(> input[type=checkbox]), main label:has(> input[type=radio]) { flex-direction: row; align-items: center; gap: 8px; }
 .ligne-texte { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .ligne-texte small { color: var(--muted); font-size: 13px; }
+
+/* =====================================================================
+   Anciennes classes communes alignées sur le design system (pages créateur, lot 2)
+   ===================================================================== */
+main .stack-lg { gap: 24px; }
+main .stack-lg > * { animation: none; }
+main .grid-2 { gap: 16px; }
+main header.accueil h1 { margin: 0; }
+main header.accueil p { margin: 4px 0 0; font-size: 14px; }
+main .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+main .kpi { box-shadow: none; border-radius: 16px; padding: 20px; gap: 6px; }
+main .kpi > span:first-child { font-size: 13px; font-weight: 500; color: var(--muted); }
+main .kpi strong { font-family: var(--sans); font-weight: 700; font-size: 26px; letter-spacing: -.02em; line-height: 1.15; font-variant-numeric: tabular-nums; }
+main .kpi .muted { font-size: 13px; }
+main .kpi.alerte { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+main .kpi.alerte strong { color: var(--warn); }
+main a.kpi:hover { background: var(--hover); }
+main .tuiles { gap: 16px; }
+main .tuile { box-shadow: none; border-radius: 16px; padding: 20px; gap: 8px; }
+main .puce { min-height: 36px; padding: 6px 14px; font-size: 13px; font-weight: 500; }
+main .puce:hover { background: var(--hover); }
+main .puce.actif:hover { background: var(--primary-hover); }
+main .bascule a, main .bascule button { min-height: 36px; display: inline-flex; align-items: center; font-size: 14px; }
+main .bascule a.actif { box-shadow: none; animation: none; }
+main .card > .row.between:first-child, main .card > div.row.between:first-child { margin-bottom: 12px; }
+main .card > .row.between h2 { margin: 0; }
+main .card table td, main .card table th { font-size: 14px; }
+main .card ul:not([class]) { padding-left: 18px; margin: 0; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+@media (max-width: 1100px) { main .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 900px) { main .grid-2 { grid-template-columns: minmax(0, 1fr); } main .kpi { padding: 16px; } main .kpi strong { font-size: 22px; } }
+@media (max-width: 359px) { main .kpis { grid-template-columns: minmax(0, 1fr); } }
+main .kpis.quatre { grid-template-columns: repeat(4, minmax(0, 1fr)); } @media (max-width: 1100px) { main .kpis.quatre { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.filtres-tickets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 12px; align-items: end; }
+@media (max-width: 900px) { .filtres-tickets { grid-template-columns: repeat(2, minmax(0, 1fr)); } .filtres-tickets > button { grid-column: 1 / -1; } }
+/* A08 — Éditeur de tâche */
+.grille-editeur { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
+.grille-editeur .apercu-robot { position: sticky; top: 128px; max-height: calc(100vh - 150px); overflow: auto; }
+.editeur-page [id] { scroll-margin-top: 136px; }
+.menu-actions { position: relative; }
+.menu-actions > summary { list-style: none; cursor: pointer; }
+.menu-actions > summary::-webkit-details-marker { display: none; }
+.menu-actions-liste { position: absolute; right: 0; top: calc(100% + 6px); z-index: 25; min-width: 240px; display: flex; flex-direction: column; gap: 2px; padding: 6px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-lg); animation: apparait 180ms var(--ease); }
+.menu-actions-liste .btn { justify-content: flex-start; width: 100%; }
+main .btn.danger-texte { color: var(--err); }
+details.notice > summary { list-style: none; cursor: pointer; font-weight: 500; }
+details.notice > summary::-webkit-details-marker { display: none; }
+@media (max-width: 1100px) { .grille-editeur { grid-template-columns: minmax(0, 1fr); } .grille-editeur .apercu-robot { position: static; max-height: none; } }
+@media (max-width: 900px) {
+  .actions-editeur { width: 100%; }
+  .actions-editeur > form, .actions-editeur > form .btn { width: 100%; }
+  .menu-actions-liste { left: 0; right: auto; }
+}
+.carte .case, .stack > .case { align-self: flex-start; }

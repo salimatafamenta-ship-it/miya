@@ -16,19 +16,23 @@ export default async function Clients({ searchParams }: { searchParams: Promise<
     (!m || [c.nom, c.email, c.telephone, c.adresse, c.logiciel].some((v) => v.toLowerCase().includes(m))));
 
   return (
-    <div className="stack-lg">
-      <header className="accueil">
+    <div className="page">
+      <header className="page-tete">
+        <div>
         <h1>Clients</h1>
-        <p className="muted">{tous.length} magasin{tous.length > 1 ? "s" : ""} inscrit{tous.length > 1 ? "s" : ""}. Cliquez sur un magasin pour gérer son abonnement.</p>
+        <p className="page-sous">{tous.length} magasin{tous.length > 1 ? "s" : ""} inscrit{tous.length > 1 ? "s" : ""}. Cliquez sur un magasin pour gérer son abonnement.</p>
+        </div>
       </header>
 
-      <form className="filtres" action="/espace/admin/clients">
-        <div className="composer">
-          <span className="composer-icone"><Search size={20} strokeWidth={1.75} aria-hidden /></span>
+      <form className="filtres-sites" action="/espace/admin/clients">
+        <div className="recherche-ligne">
+          <label className="champ-recherche">
+          <Search size={20} strokeWidth={1.75} aria-hidden />
           <input name="q" defaultValue={q} placeholder="Magasin, email, téléphone, ville, logiciel…" aria-label="Rechercher un client" />
-          <button className="rond" aria-label="Rechercher"><Search size={18} strokeWidth={1.75} aria-hidden /></button>
+          </label>
+          <button className="btn secondaire" aria-label="Rechercher"><Search size={18} strokeWidth={1.75} aria-hidden />Rechercher</button>
         </div>
-        <div className="row filtres-ligne">
+        <div className="actions-ligne filtres-ligne">
           <Link href={`/espace/admin/clients${q ? `?q=${encodeURIComponent(q)}` : ""}`} className={`puce${!statut ? " actif" : ""}`}>Tous · {tous.length}</Link>
           {STATUTS_ABONNEMENT.map((s) => {
             const n = tous.filter((c) => (c.abonnement?.statut ?? "essai") === s).length;
@@ -41,6 +45,7 @@ export default async function Clients({ searchParams }: { searchParams: Promise<
         </div>
       </form>
 
+      <div className="cadre-tableau">
       <table className="liste-dossiers">
         <thead>
           <tr><th>Magasin</th><th>Abonnement</th><th>Prix HT/mois</th><th>Mode</th><th>Logiciel</th><th>Activité 30 j</th><th>Dernière connexion</th><th>Inscrit le</th></tr>
@@ -55,7 +60,7 @@ export default async function Clients({ searchParams }: { searchParams: Promise<
                 <td>
                   <span className={`chip ${BADGE_ABONNEMENT[s]}`}>{LIBELLE_ABONNEMENT[s]}</span>
                   {s === "essai" && c.abonnement && (
-                    <div className={e.essaiFini ? "error" : "muted"}>{e.essaiFini ? "terminé" : "jusqu'au"} {dateFr(c.abonnement.essai_fin)}</div>
+                    <div className="muted">{e.essaiFini ? "terminé" : "jusqu'au"} {dateFr(c.abonnement.essai_fin)}</div>
                   )}
                 </td>
                 <td>{euros(prixEffectif(c.abonnement, params.prix_mensuel_ht))}{c.abonnement?.prix_mensuel_ht != null && <div className="muted">négocié</div>}</td>
@@ -70,6 +75,7 @@ export default async function Clients({ searchParams }: { searchParams: Promise<
           {!clients.length && <tr><td colSpan={8} className="muted">Aucun magasin ne correspond.</td></tr>}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }

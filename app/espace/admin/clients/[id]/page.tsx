@@ -1,4 +1,5 @@
-import { ArrowLeft } from "lucide-react";
+import { BoutonConfirmer } from "@/components/BoutonConfirmer";
+import { ArrowLeft, Plus } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { adminDb, chargerParametres } from "@/lib/pilotage";
@@ -45,26 +46,28 @@ export default async function FicheClient({ params }: { params: Promise<{ id: st
     .reduce((s, f) => s + ttc(Number(f.montant_ht), Number(f.taux_tva)), 0);
 
   return (
-    <div className="stack-lg">
-      <p><Link href="/espace/admin/clients" className="muted"><ArrowLeft size={18} strokeWidth={1.75} aria-hidden />Clients</Link></p>
-      <div className="row between">
-        <div className="accueil">
-          <h1>{m.nom || "(sans nom)"} <span className={`chip ${BADGE_ABONNEMENT[abo.statut]}`}>{LIBELLE_ABONNEMENT[abo.statut]}</span></h1>
-          <p className="muted">{[m.adresse, m.telephone, m.email || user?.email].filter(Boolean).join(" · ") || "Coordonnées non renseignées"}</p>
+    <div className="page">
+      <Link href="/espace/admin/clients" className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />Clients</Link>
+      <header className="page-tete">
+        <div>
+          <h1>{m.nom || "(sans nom)"}</h1>
+          <p className="page-sous actions-ligne">
+            <span className={`chip ${BADGE_ABONNEMENT[abo.statut]}`}>{LIBELLE_ABONNEMENT[abo.statut]}</span>
+            <span>{[m.adresse, m.telephone, m.email || user?.email].filter(Boolean).join(" · ") || "Coordonnées non renseignées"}</span>
+          </p>
         </div>
-        <div className="row">
+        <div className="actions-ligne">
           {ACTIONS_STATUT[abo.statut].map((x) => (
-            <form key={x.vers} action={changerStatut.bind(null, id, x.vers)}>
-              <button className={x.principal ? "" : "secondary"}>{x.label}</button>
-            </form>
+            <BoutonConfirmer key={x.vers} action={changerStatut.bind(null, id, x.vers)} className={`btn ${x.principal ? "primaire" : "secondaire"}`}
+              message={`${x.label} pour « ${m.nom || "ce magasin"} » ?`}>{x.label}</BoutonConfirmer>
           ))}
         </div>
-      </div>
+      </header>
 
       {e.bloque && <p className="error" role="alert">Accès bloqué : le magasin voit une page « abonnement {abo.statut === "suspendu" ? "suspendu" : "résilié"} » et Miya ne travaille plus pour lui.</p>}
       {e.essaiFini && <p className="error" role="alert">Essai terminé le {dateFr(abo.essai_fin)} : le magasin voit un bandeau l'invitant à s'abonner. Activez l'abonnement ou prolongez l'essai.</p>}
 
-      <div className="kpis">
+      <div className="kpis quatre">
         <div className="kpi"><span>Prix HT / mois</span><strong>{euros(prix)}</strong><span className="muted">{abo.prix_mensuel_ht != null ? "prix négocié" : "tarif standard"}</span></div>
         <div className="kpi"><span>{abo.statut === "essai" ? "Fin de l'essai" : "Abonné depuis"}</span><strong>{dateFr(abo.statut === "essai" ? abo.essai_fin : abo.debut)}</strong>
           <span className="muted">{e.joursRestants != null ? (e.joursRestants >= 0 ? `${e.joursRestants} jour(s) restant(s)` : "dépassé") : abo.fin ? `fin le ${dateFr(abo.fin)}` : " "}</span></div>
@@ -79,12 +82,12 @@ export default async function FicheClient({ params }: { params: Promise<{ id: st
             <div className="row">
               <span className="muted">Prolonger l'essai :</span>
               {[7, 14, 30].map((j) => (
-                <form key={j} action={prolongerEssai.bind(null, id, j)}><button className="secondary petit">+{j} jours</button></form>
+                <form key={j} action={prolongerEssai.bind(null, id, j)}><button className="btn secondaire petit">+{j} jours</button></form>
               ))}
             </div>
           )}
           <form action={majAbonnement.bind(null, id)} className="stack">
-            <div className="grille-2">
+            <div className="champs-2">
               <label>Prix HT / mois (vide = tarif standard {euros(plateforme.prix_mensuel_ht)})
                 <input name="prix_mensuel_ht" inputMode="decimal" defaultValue={abo.prix_mensuel_ht ?? ""} placeholder={String(plateforme.prix_mensuel_ht)} />
               </label>
@@ -93,7 +96,7 @@ export default async function FicheClient({ params }: { params: Promise<{ id: st
             <label>Notes internes (jamais vues par le magasin)
               <textarea name="note_admin" rows={4} defaultValue={abo.note_admin} placeholder="Contact, négociation, remarques de la démo, prochain rendez-vous…" />
             </label>
-            <div><button>Enregistrer</button></div>
+            <div><button className="btn primaire">Enregistrer</button></div>
           </form>
         </section>
 
@@ -104,9 +107,12 @@ export default async function FicheClient({ params }: { params: Promise<{ id: st
               ? "Démo : aucun crédit Claude, l'opticien fait les tâches lui-même et Miya apprend."
               : "Réel : Miya fait les tâches seule, avec les crédits Claude."}
           </p>
-          <form action={basculerDemoMagasin.bind(null, id, !m.mode_demo)}>
-            <button className="secondary">{m.mode_demo ? "Passer en réel" : "Repasser en démo"}</button>
-          </form>
+          <div>
+            <BoutonConfirmer action={basculerDemoMagasin.bind(null, id, !m.mode_demo)} className="btn secondaire"
+              message={m.mode_demo ? "Passer ce magasin en réel ? Miya fera les tâches seule, avec les crédits." : "Repasser ce magasin en démo ?"}>
+              {m.mode_demo ? "Passer en réel" : "Repasser en démo"}
+            </BoutonConfirmer>
+          </div>
           <h2>Installation</h2>
           <ul className="muted">
             <li>Questionnaire d'accueil : {m.onboarding_termine ? "terminé" : "pas terminé"}</li>
@@ -120,8 +126,9 @@ export default async function FicheClient({ params }: { params: Promise<{ id: st
       <section className="card">
         <div className="row between">
           <h2>Factures</h2>
-          <form action={creerFactureClient.bind(null, id)}><button className="secondary petit">+ Facture du mois</button></form>
+          <form action={creerFactureClient.bind(null, id)}><button className="btn secondaire petit"><Plus size={16} strokeWidth={1.75} aria-hidden />Facture du mois</button></form>
         </div>
+        <div className="cadre-tableau">
         <table>
           <thead><tr><th>N°</th><th>Période</th><th>Montant TTC</th><th>État</th><th>Échéance</th><th></th></tr></thead>
           <tbody>
@@ -133,13 +140,14 @@ export default async function FicheClient({ params }: { params: Promise<{ id: st
                 <td><span className={`chip ${BADGE_FACTURE[f.statut as StatutFacture]}`}>{LIBELLE_FACTURE[f.statut as StatutFacture]}</span>{f.payee_le && <div className="muted">le {dateFr(f.payee_le)} · {f.moyen}</div>}</td>
                 <td className="muted">{dateFr(f.echeance)}</td>
                 <td>{f.statut !== "payee" && f.statut !== "annulee" && (
-                  <form action={statuerFacture.bind(null, f.id, "payee")}><button className="secondary petit">Marquer payée</button></form>
+                  <form action={statuerFacture.bind(null, f.id, "payee")}><button className="btn secondaire petit">Marquer payée</button></form>
                 )}</td>
               </tr>
             ))}
             {!factures?.length && <tr><td colSpan={6} className="muted">Aucune facture pour ce magasin.</td></tr>}
           </tbody>
         </table>
+        </div>
       </section>
     </div>
   );

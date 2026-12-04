@@ -1,4 +1,5 @@
-import { ArrowLeft, Play } from "lucide-react";
+import { ArrowLeft, CircleCheck, Ellipsis, Info, MonitorPlay, Play } from "lucide-react";
+import { BoutonConfirmer } from "@/components/BoutonConfirmer";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
@@ -40,25 +41,53 @@ export default async function TacheMiya({ params, searchParams }: {
   const nbBriques = briquesDe(etapesDe(t)).length;
 
   return (
-    <div className="stack-lg">
-      <p><Link href="/espace/admin/taches"><ArrowLeft size={18} strokeWidth={1.75} aria-hidden />Tâches de Miya</Link></p>
-      <div className="row between">
-        <h1>{t.titre} {t.publie ? <span className="chip succes">Publiée</span> : <span className="chip">Brouillon</span>}</h1>
-        <div className="row">
-          <form action={testerTacheMiya.bind(null, t.id)}><button><Play size={20} strokeWidth={1.75} aria-hidden />Tester dans le navigateur</button></form>
-          <form action={montrerTacheMiya.bind(null, t.id)}><button className="secondary">Je lui montre</button></form>
-          <form action={publierTacheMiya.bind(null, t.id, !t.publie)}>
-            <button className="secondary">{t.publie ? "Retirer des opticiens" : "Publier pour les opticiens"}</button>
-          </form>
+    <div className="page editeur-page">
+      <Link href="/espace/admin/taches" className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />Tâches de Miya</Link>
+      <header className="page-tete">
+        <div>
+          <h1>{t.titre}</h1>
+          <p className="page-sous actions-ligne">
+            {t.publie ? <span className="chip succes">Publiée</span> : <span className="chip">Brouillon</span>}
+            <span>{etapesDe(t).length} étape{etapesDe(t).length > 1 ? "s" : ""}{nbBriques > 0 ? ` · ${nbBriques} mini-tâche${nbBriques > 1 ? "s" : ""}` : ""}</span>
+          </p>
         </div>
-      </div>
+        <div className="actions-ligne actions-editeur">
+          <form action={testerTacheMiya.bind(null, t.id)}><button className="btn primaire"><Play size={20} strokeWidth={1.75} aria-hidden />Tester dans le navigateur</button></form>
+          <form action={montrerTacheMiya.bind(null, t.id)}><button className="btn secondaire"><MonitorPlay size={20} strokeWidth={1.75} aria-hidden />Je lui montre</button></form>
+          {!t.publie && (
+            <form action={publierTacheMiya.bind(null, t.id, true)}>
+              <button className="btn secondaire">Publier pour les opticiens</button>
+            </form>
+          )}
+          <details className="menu-actions">
+            <summary className="btn fantome" aria-label="Autres actions"><Ellipsis size={20} strokeWidth={1.75} aria-hidden />Autres actions</summary>
+            <div className="menu-actions-liste">
+              {t.publie && (
+                <BoutonConfirmer action={publierTacheMiya.bind(null, t.id, false)} className="btn fantome"
+                  message="Retirer cette tâche des opticiens ? Elle ne sera plus proposée dans leur espace.">Retirer des opticiens</BoutonConfirmer>
+              )}
+              <BoutonConfirmer action={supprimerTacheMiya.bind(null, t.id)} className="btn fantome danger-texte"
+                message="Supprimer cette tâche ? Elle restera restaurable depuis la liste des tâches.">Supprimer cette tâche</BoutonConfirmer>
+            </div>
+          </details>
+        </div>
+      </header>
       {erreur && ERREURS[erreur] && <p className="error" role="alert">{ERREURS[erreur]}{detail ? ` ${detail}` : ""}</p>}
-      {restauree && <p className="info" role="status">Version restaurée. La version précédente est conservée dans l'historique ci-dessous.</p>}
-      <p className="muted">
-        Tester : le robot fait la tâche en suivant vos étapes, vous regardez en direct et pouvez reprendre la main.
-        Je lui montre : le robot ouvre le site et enregistre vos gestes, qui remplacent les étapes.
-        {nbBriques > 0 && ` Cette tâche utilise ${nbBriques} mini-tâche(s) : pour ne pas les écraser, vos gestes seront enregistrés dans une nouvelle tâche brouillon.`}
-      </p>
+      {restauree && <p className="notice succes" role="status"><CircleCheck size={20} strokeWidth={1.75} aria-hidden /><span className="notice-texte">Version restaurée. La version précédente est conservée dans l&apos;historique.</span></p>}
+      <details className="notice bloc">
+        <summary className="actions-ligne"><Info size={20} strokeWidth={1.75} aria-hidden /><span>Tester ou montrer : comment ça marche</span></summary>
+        <p className="muted">
+          Tester : le robot fait la tâche en suivant vos étapes, vous regardez en direct et pouvez reprendre la main.
+          Je lui montre : le robot ouvre le site et enregistre vos gestes, qui remplacent les étapes.
+          {nbBriques > 0 && ` Cette tâche utilise ${nbBriques} mini-tâche(s) : pour ne pas les écraser, vos gestes seront enregistrés dans une nouvelle tâche brouillon.`}
+        </p>
+      </details>
+
+      <nav className="onglets-ancres" aria-label="Sections de la tâche">
+        <a href="#general">Général</a>
+        <a href="#etapes">Étapes</a>
+        <a href="#essais">Essais</a>
+      </nav>
 
       {parents.length > 0 && (
         <section className="card stack" aria-labelledby="titre-parents">
@@ -73,6 +102,7 @@ export default async function TacheMiya({ params, searchParams }: {
         </section>
       )}
 
+      <div id="general" />
       <EditeurTache
         id={t.id}
         acces={acces ?? []}
@@ -85,6 +115,7 @@ export default async function TacheMiya({ params, searchParams }: {
 
       {t.declencheur !== "etape" && <Planification tacheId={t.id} plans={(plans ?? []) as Plan[]} />}
 
+      <div id="essais" />
       {!!missions?.length && (
         <section className="card">
           <h2>Derniers essais</h2>
@@ -101,15 +132,12 @@ export default async function TacheMiya({ params, searchParams }: {
           <ul className="liste-versions">{versions.map((v) => (
             <li key={v.id} className="row between">
               <span>{new Date(v.cree_le).toLocaleString("fr-FR")} · {v.motif} · {etapesDe(v).length} étape(s){v.titre !== t.titre ? ` · « ${v.titre} »` : ""}</span>
-              <form action={restaurerVersionTache.bind(null, v.id)}><button className="secondary">Restaurer</button></form>
+              <form action={restaurerVersionTache.bind(null, v.id)}><button className="btn secondaire petit">Restaurer</button></form>
             </li>
           ))}</ul>
         </section>
       )}
 
-      <form action={supprimerTacheMiya.bind(null, t.id)}>
-        <button className="link">Supprimer cette tâche</button>
-      </form>
     </div>
   );
 }
