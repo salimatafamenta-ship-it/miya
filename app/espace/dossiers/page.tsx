@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Bell, CornerDownRight, FolderOpen, Kanban, List, Plus, RotateCcw, Search, SlidersHorizontal } from "lucide-react";
+import { Bell, ChevronRight, CornerDownRight, FolderOpen, Plus, Search } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
 import { Tableau, type CarteDossier } from "./Tableau";
@@ -7,23 +7,17 @@ import { Tableau, type CarteDossier } from "./Tableau";
 const nettoyer = (s: string) => s.replace(/[%_,()*"\\]/g, "").trim();
 const LIMITE = 500;
 
-const dateCourte = (iso: string) => {
-  const d = new Date(iso);
-  const jours = Math.floor((Date.now() - d.getTime()) / 86_400_000);
-  if (jours <= 0) return "Aujourd'hui";
-  if (jours === 1) return "Hier";
-  if (jours < 7) return `Il y a ${jours} j`;
-  return d.toLocaleDateString("fr-FR", { day: "numeric", month: "short" });
-};
+const date = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(iso));
 const euros = (v?: string) => {
-  if (!v) return null;
+  if (v == null || v === "") return null;
   const n = Number(String(v).replace(",", "."));
-  return Number.isFinite(n) ? n.toLocaleString("fr-FR", { style: "currency", currency: "EUR" }) : `${v} €`;
+  return Number.isFinite(n) ? new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(n) : String(v);
 };
 
-/** Étape : point de couleur sémantique + libellé (aucune couleur décorative). */
-function Etape({ etape }: { etape: string }) {
-  return <span className={`etape etape-${etape}`}><span className="etape-point" aria-hidden />{ETAPE_LIBELLE[etape] ?? etape}</span>;
+/** Étape : libellé sobre ; seule l'attente de document (attention) et le payé (succès) sont colorés. */
+const TON: Record<string, string> = { attente_document: "attention", paye: "succes" };
+function EtapeChip({ etape }: { etape: string }) {
+  return <span className={`chip ${TON[etape] ?? ""}`}>{ETAPE_LIBELLE[etape] ?? etape}</span>;
 }
 
 /** O02 — Dossiers clients : liste (cartes sur téléphone) ou Kanban, recherche, filtres, sous-dossiers. */
@@ -67,127 +61,126 @@ export default async function DossiersPage({ searchParams }: {
     for (const [k, v] of Object.entries({ vue, nom, q, etape, clos, ...p })) if (v) s.set(k, v);
     return `/espace/dossiers?${s}`;
   };
-  const compteur = error ? "Impossible de charger les dossiers"
-    : `${tronque ? `${LIMITE} premiers dossiers affichés` : `${dossiers.length} dossier${dossiers.length > 1 ? "s" : ""}`}${clos || etape ? "" : " en cours"}${filtre ? " · filtrés" : ""}`;
+  const nombre = tronque ? `${LIMITE} premiers dossiers affichés` : `${dossiers.length} dossier${dossiers.length > 1 ? "s" : ""}${clos || etape ? "" : " en cours"}`;
+  const vide = <span className="vide">—</span>;
 
   return (
-    <div className="page-dossiers">
-      <header className="entete-page">
+    <div className="page">
+      <header className="page-tete">
         <div>
           <h1>Dossiers clients</h1>
-          <p className="entete-sous">{compteur}</p>
+          <p className="page-sous">{error ? "Chargement impossible" : `${nombre} · Suivez chaque étape, de la PEC au paiement.`}</p>
         </div>
-        <Link href="/espace/vente" className="btn btn-principal"><Plus size={18} strokeWidth={1.8} aria-hidden />Nouvelle vente</Link>
+        <Link href="/espace/vente" className="btn primaire"><Plus size={20} strokeWidth={1.75} aria-hidden />Nouvelle vente</Link>
       </header>
 
-      <form className="barre-filtres" action="/espace/dossiers">
+      <form className="filtres-dossiers" action="/espace/dossiers">
         <input type="hidden" name="vue" value={vue} />
-        <div className="recherche">
-          <label className="champ-icone">
-            <Search size={17} strokeWidth={1.6} aria-hidden />
+        <div className="recherches">
+          <label className="champ-recherche">
+            <Search size={20} strokeWidth={1.75} aria-hidden />
             <input name="nom" defaultValue={nom} placeholder="Nom du client" aria-label="Nom du client" />
           </label>
-          <label className="champ-icone">
-            <SlidersHorizontal size={17} strokeWidth={1.6} aria-hidden />
-            <input name="q" defaultValue={q} placeholder="Mutuelle, n° PEC, type, résumé" aria-label="Recherche libre" />
+          <label className="champ-recherche">
+            <Search size={20} strokeWidth={1.75} aria-hidden />
+            <input name="q" defaultValue={q} placeholder="Mutuelle, n° PEC, type…" aria-label="Recherche libre : mutuelle, n° PEC, type, résumé" />
           </label>
         </div>
-        <div className="filtres-actions">
-          <select name="etape" defaultValue={etape} aria-label="Étape">
-            <option value="">Toutes les étapes</option>
-            {ETAPES.map((e) => <option key={e} value={e}>{ETAPE_LIBELLE[e]}</option>)}
-          </select>
-          <label className="interrupteur">
-            <input type="checkbox" name="clos" value="1" defaultChecked={!!clos} />
-            <span className="interrupteur-piste" aria-hidden />
-            Clos et sans suite
+        <div className="filtres-ligne2">
+          <label className="champ">
+            <span className="libelle">Étape</span>
+            <select name="etape" defaultValue={etape}>
+              <option value="">Toutes les étapes</option>
+              {ETAPES.map((e) => <option key={e} value={e}>{ETAPE_LIBELLE[e]}</option>)}
+            </select>
           </label>
-          <button className="btn secondary">Appliquer</button>
-          {filtre && (
-            <Link href={`/espace/dossiers?vue=${vue}`} className="btn btn-texte"><RotateCcw size={15} strokeWidth={1.8} aria-hidden />Réinitialiser</Link>
-          )}
-          <span className="segmente" role="group" aria-label="Affichage">
-            <Link href={lien({ vue: "liste" })} className={vue === "liste" ? "actif" : ""} aria-current={vue === "liste" ? "true" : undefined}>
-              <List size={16} strokeWidth={1.8} aria-hidden />Liste
-            </Link>
-            <Link href={lien({ vue: "tableau" })} className={vue === "tableau" ? "actif" : ""} aria-current={vue === "tableau" ? "true" : undefined}>
-              <Kanban size={16} strokeWidth={1.8} aria-hidden />Kanban
-            </Link>
-          </span>
+          <label className="case">
+            <input type="checkbox" name="clos" value="1" defaultChecked={!!clos} />
+            Afficher les clos et sans suite
+          </label>
+          <button className="btn secondaire"><Search size={18} strokeWidth={1.75} aria-hidden />Appliquer</button>
+          <Link href={`/espace/dossiers?vue=${vue}`} className="btn fantome" aria-disabled={!filtre}>Réinitialiser</Link>
         </div>
       </form>
 
+      <div className="segment" role="group" aria-label="Affichage">
+        <Link href={lien({ vue: "liste" })} aria-current={vue === "liste" ? "true" : undefined}>Liste</Link>
+        <Link href={lien({ vue: "tableau" })} aria-current={vue === "tableau" ? "true" : undefined}>Kanban</Link>
+      </div>
+
       {error ? (
-        <div className="etat-vide erreur" role="alert">
-          <p><strong>Les dossiers n&apos;ont pas pu être chargés.</strong></p>
-          <p>Ce n&apos;est pas une liste vide : réessayez dans un instant.</p>
-          <Link href={lien({})} className="btn secondary">Réessayer</Link>
+        <div className="etat erreur" role="alert">
+          <h3>Les dossiers n&apos;ont pas pu être chargés.</h3>
+          <p>Ce n&apos;est pas une liste vide. Réessayez dans un instant.</p>
+          <Link href={lien({})} className="btn secondaire">Réessayer</Link>
         </div>
       ) : !lignes.length ? (
-        <div className="etat-vide">
-          <FolderOpen size={28} strokeWidth={1.4} aria-hidden />
-          <p><strong>{filtre ? "Aucun dossier ne correspond à ces filtres." : "Aucun dossier en cours."}</strong></p>
+        <div className="etat">
+          <FolderOpen size={28} strokeWidth={1.75} aria-hidden />
+          <h3>{filtre ? "Aucun dossier ne correspond à ces filtres." : "Aucun dossier en cours."}</h3>
           {filtre
-            ? <Link href={`/espace/dossiers?vue=${vue}`} className="btn secondary">Réinitialiser les filtres</Link>
-            : <Link href="/espace/vente" className="btn btn-principal"><Plus size={18} strokeWidth={1.8} aria-hidden />Nouvelle vente</Link>}
+            ? <Link href={`/espace/dossiers?vue=${vue}`} className="btn secondaire">Réinitialiser les filtres</Link>
+            : <Link href="/espace/vente" className="btn primaire"><Plus size={20} strokeWidth={1.75} aria-hidden />Nouvelle vente</Link>}
         </div>
       ) : vue === "tableau" ? (
         <Tableau dossiers={dossiers} />
       ) : (
         <>
-          {/* Ordinateur : tableau aéré, toute la ligne est cliquable */}
-          <div className="tableau-dossiers">
-            <table className="liste-dossiers">
+          {/* Ordinateur : tableau complet, 9 colonnes */}
+          <div className="table-cadre">
+            <table className="table-dossiers">
               <thead>
-                <tr><th>Client</th><th>Étape</th><th>Mutuelle</th><th>Offre</th><th className="nombre">Reste à charge</th><th>Où en est-on</th><th>À faire</th><th>Mis à jour</th></tr>
+                <tr>
+                  <th scope="col">Client</th><th scope="col">Type</th><th scope="col">Étape</th><th scope="col">Mutuelle</th>
+                  <th scope="col">Offre</th><th scope="col" className="montant">RAC</th><th scope="col">Où en est-on</th>
+                  <th scope="col">À faire</th><th scope="col">Mis à jour</th>
+                </tr>
               </thead>
               <tbody>
                 {lignes.map(({ d, sous }) => (
                   <tr key={d.id} className={sous ? "sous-dossier" : ""}>
                     <td>
                       <Link href={`/espace/dossiers/${d.id}`} className="lien-ligne">
-                        {sous && <CornerDownRight size={15} strokeWidth={1.6} aria-label="Sous-dossier" />}
-                        <span className="client">
-                          <strong>{d.titre}</strong>
-                          <small>{d.type}</small>
-                        </span>
+                        {sous && <CornerDownRight size={16} strokeWidth={1.75} aria-label="Sous-dossier de" />}
+                        {d.titre}
                       </Link>
                     </td>
-                    <td><Etape etape={d.etape} /></td>
-                    <td>{d.champs.mutuelle || <span className="vide">—</span>}</td>
-                    <td>{d.champs.offre || <span className="vide">—</span>}</td>
-                    <td className="nombre">{euros(d.champs.reste_a_charge) ?? <span className="vide">—</span>}</td>
-                    <td className="resume">{d.resume || <span className="vide">—</span>}</td>
-                    <td>{d.taches > 0 ? <span className="a-faire"><Bell size={14} strokeWidth={1.8} aria-hidden />{d.taches}</span> : <span className="vide">—</span>}</td>
-                    <td className="date">{dateCourte(d.updated_at)}</td>
+                    <td>{d.type}</td>
+                    <td><EtapeChip etape={d.etape} /></td>
+                    <td>{d.champs.mutuelle || vide}</td>
+                    <td>{d.champs.offre || vide}</td>
+                    <td className="montant">{euros(d.champs.reste_a_charge) ?? vide}</td>
+                    <td className="resume">{d.resume || vide}</td>
+                    <td>{d.taches > 0 ? <span className="a-faire"><Bell size={16} strokeWidth={1.75} aria-hidden />{d.taches} tâche{d.taches > 1 ? "s" : ""}</span> : vide}</td>
+                    <td className="date">{date(d.updated_at)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
 
-          {/* Téléphone : une carte par dossier, toutes les informations restent visibles */}
+          {/* Téléphone : une carte par dossier, toutes les colonnes restent lisibles */}
           <ul className="cartes-dossiers">
             {lignes.map(({ d, sous }) => (
-              <li key={d.id} className={sous ? "sous-dossier" : ""}>
-                <Link href={`/espace/dossiers/${d.id}`} className="carte-dossier">
-                  <span className="carte-tete">
-                    <span className="client">
+              <li key={d.id}>
+                <Link href={`/espace/dossiers/${d.id}`} className={`carte-dossier${sous ? " sous-dossier" : ""}`}>
+                  <span className="carte-titre">
+                    <span>
                       <strong>{d.titre}</strong>
-                      <small>{sous && <><CornerDownRight size={13} strokeWidth={1.6} aria-hidden /> Sous-dossier de {titres.get(d.parent_id ?? "")} · </>}{d.type}</small>
+                      {sous && <small><CornerDownRight size={14} strokeWidth={1.75} aria-hidden />Sous-dossier de {titres.get(d.parent_id ?? "")}</small>}
                     </span>
-                    <Etape etape={d.etape} />
+                    <ChevronRight size={20} strokeWidth={1.75} aria-hidden />
                   </span>
-                  {d.resume && <span className="resume">{d.resume}</span>}
-                  <span className="carte-infos">
-                    <span><small>Mutuelle</small>{d.champs.mutuelle || "—"}</span>
-                    <span><small>Offre</small>{d.champs.offre || "—"}</span>
-                    <span><small>Reste à charge</small>{euros(d.champs.reste_a_charge) ?? "—"}</span>
-                  </span>
-                  <span className="carte-pied">
-                    <span>{dateCourte(d.updated_at)}</span>
-                    {d.taches > 0 && <span className="a-faire"><Bell size={14} strokeWidth={1.8} aria-hidden />{d.taches} à faire</span>}
-                  </span>
+                  <dl>
+                    <div><dt>Type</dt><dd>{d.type}</dd></div>
+                    <div><dt>Étape</dt><dd><EtapeChip etape={d.etape} /></dd></div>
+                    <div><dt>Mutuelle</dt><dd>{d.champs.mutuelle || "—"}</dd></div>
+                    <div><dt>Offre</dt><dd>{d.champs.offre || "—"}</dd></div>
+                    <div><dt>RAC</dt><dd className="montant">{euros(d.champs.reste_a_charge) ?? "—"}</dd></div>
+                    {d.resume && <div className="pleine"><dt>Où en est-on</dt><dd>{d.resume}</dd></div>}
+                    <div><dt>À faire</dt><dd>{d.taches > 0 ? `${d.taches} tâche${d.taches > 1 ? "s" : ""}` : "—"}</dd></div>
+                    <div><dt>Mis à jour</dt><dd>{date(d.updated_at)}</dd></div>
+                  </dl>
                 </Link>
               </li>
             ))}

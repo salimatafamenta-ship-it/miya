@@ -41,7 +41,7 @@ export function Tableau({ dossiers }: { dossiers: CarteDossier[] }) {
                 onDragStart={(e) => e.dataTransfer.setData("text/plain", d.id)}>
                 <strong>{d.titre}</strong>
                 {(d.parent_id || (d.type && d.type !== "Lunettes")) && <span className="muted carte-type">{d.parent_id && <CornerDownRight size={13} strokeWidth={1.6} aria-label="Sous-dossier" />}{d.type}</span>}
-                {d.etape === "facture" && <span className="etape etape-facture"><span className="etape-point" aria-hidden />Facturé · attente paiement</span>}
+                {d.etape === "facture" && <span className="chip">Facturé · attente paiement</span>}
                 {(d.champs.mutuelle || d.champs.offre) && (
                   <span className="muted">{[d.champs.mutuelle, d.champs.offre && `offre ${d.champs.offre.slice(0, 1)}`].filter(Boolean).join(" · ")}</span>
                 )}
