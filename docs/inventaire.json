@@ -1,0 +1,1134 @@
+{
+  "/bienvenue (page)": {
+    "liens": [],
+    "champs": [],
+    "actions": [],
+    "boutons": [
+      "Précédent"
+    ],
+    "fichiers": [
+      "app/bienvenue/page.tsx",
+      "components/Questionnaire.tsx"
+    ]
+  },
+  "/confidentialite (page)": {
+    "liens": [
+      "/",
+      "/#faq",
+      "/#fonctionnement",
+      "/#fonctions",
+      "/#rappel",
+      "/#tarif",
+      "/confidentialite",
+      "/inscription",
+      "/login",
+      "/mentions-legales"
+    ],
+    "champs": [],
+    "actions": [],
+    "boutons": [],
+    "fichiers": [
+      "app/confidentialite/page.tsx",
+      "components/site/Cadre.tsx"
+    ]
+  },
+  "/desinscription (page)": {
+    "liens": [
+      "/",
+      "/#faq",
+      "/#fonctionnement",
+      "/#fonctions",
+      "/#rappel",
+      "/#tarif",
+      "/confidentialite",
+      "/inscription",
+      "/login",
+      "/mentions-legales"
+    ],
+    "champs": [
+      "j"
+    ],
+    "actions": [
+      "seDesinscrire"
+    ],
+    "boutons": [
+      "Me désinscrire"
+    ],
+    "fichiers": [
+      "app/desinscription/page.tsx",
+      "components/site/Cadre.tsx"
+    ]
+  },
+  "/espace/acces (page)": {
+    "liens": [
+      "/espace/acces?ajouter=:var#ajouter",
+      "/espace/acces?vue=:var&affichage=:var",
+      ":var)}#site-:var"
+    ],
+    "champs": [
+      "affichage",
+      "consignes",
+      "effacer_mdp",
+      "etat",
+      "id",
+      "identifiant",
+      "ids",
+      "interface",
+      "mot_de_passe",
+      "nom",
+      "q",
+      "retour",
+      "type",
+      "url",
+      "vue"
+    ],
+    "actions": [
+      "ajouterAcces",
+      "choisirRobot",
+      "modifierAcces",
+      "supprimerAcces",
+      "supprimerAccesCoches"
+    ],
+    "boutons": [
+      "Afficher",
+      "Ajouter de nouveaux sites",
+      "Annuler",
+      "Compléter les sites déjà enregistrés",
+      "Dans Chrome, sur le PC du magasin",
+      "Enregistrer le site",
+      "Enregistrer les modifications",
+      "Filtrer",
+      "Masquer",
+      "Supprimer",
+      "Supprimer les sites cochés",
+      "Sur le serveur",
+      "… site(s)`}"
+    ],
+    "fichiers": [
+      "app/espace/acces/ImportChrome.tsx",
+      "app/espace/acces/VoirMotDePasse.tsx",
+      "app/espace/acces/page.tsx"
+    ]
+  },
+  "/espace/admin/assistant (page)": {
+    "liens": [
+      "/espace/admin/assistant",
+      "/espace/admin/assistant?c=:var"
+    ],
+    "champs": [],
+    "actions": [
+      "action",
+      "supprimerConversation"
+    ],
+    "boutons": [
+      "Annuler",
+      "■",
+      "✕"
+    ],
+    "fichiers": [
+      "app/espace/admin/assistant/Chat.tsx",
+      "app/espace/admin/assistant/SupprimerConversation.tsx",
+      "app/espace/admin/assistant/page.tsx"
+    ]
+  },
+  "/espace/admin/clients/[id] (page)": {
+    "liens": [
+      "/espace/admin/clients",
+      "/espace/admin/facturation/:var"
+    ],
+    "champs": [
+      "essai_fin",
+      "note_admin",
+      "prix_mensuel_ht"
+    ],
+    "actions": [
+      "basculerDemoMagasin",
+      "changerStatut",
+      "creerFactureClient",
+      "majAbonnement",
+      "prolongerEssai",
+      "statuerFacture"
+    ],
+    "boutons": [
+      "+ Facture du mois",
+      "+… jours",
+      "Enregistrer",
+      "Marquer payée"
+    ],
+    "fichiers": [
+      "app/espace/admin/clients/[id]/page.tsx"
+    ]
+  },
+  "/espace/admin/clients (page)": {
+    "liens": [
+      "/espace/admin/clients/:var"
+    ],
+    "champs": [
+      "q"
+    ],
+    "actions": [],
+    "boutons": [],
+    "fichiers": [
+      "app/espace/admin/clients/page.tsx"
+    ]
+  },
+  "/espace/admin/facturation/[id] (page)": {
+    "liens": [
+      "/espace/admin/facturation",
+      "/espace/admin/parametres"
+    ],
+    "champs": [],
+    "actions": [
+      "statuerFacture"
+    ],
+    "boutons": [
+      "Annuler la facture",
+      "Imprimer / PDF"
+    ],
+    "fichiers": [
+      "app/espace/admin/facturation/[id]/BoutonImprimer.tsx",
+      "app/espace/admin/facturation/[id]/page.tsx"
+    ]
+  },
+  "/espace/admin/facturation (page)": {
+    "liens": [
+      "/espace/admin/clients/:var",
+      "/espace/admin/facturation",
+      "/espace/admin/facturation/:var",
+      "/espace/admin/facturation?statut=:var"
+    ],
+    "champs": [
+      "moyen"
+    ],
+    "actions": [
+      "genererFacturesDuMois",
+      "marquerRetards",
+      "statuerFacture"
+    ],
+    "boutons": [
+      "Envoyée",
+      "Générer les factures de …",
+      "Payée",
+      "Repérer les retards"
+    ],
+    "fichiers": [
+      "app/espace/admin/facturation/page.tsx"
+    ]
+  },
+  "/espace/admin (layout)": {
+    "liens": [],
+    "champs": [],
+    "actions": [],
+    "boutons": [],
+    "fichiers": [
+      "app/espace/admin/layout.tsx"
+    ]
+  },
+  "/espace/admin/marketing (page)": {
+    "liens": [
+      "/",
+      "/api/admin/prospects"
+    ],
+    "champs": [
+      "email",
+      "liste",
+      "magasin",
+      "nom",
+      "nom_liste",
+      "note",
+      "q",
+      "source",
+      "statut",
+      "telephone",
+      "ville"
+    ],
+    "actions": [
+      "ajouterProspect",
+      "importerListe",
+      "statuerProspect"
+    ],
+    "boutons": [
+      "Ajouter",
+      "Enregistrer",
+      "Importer"
+    ],
+    "fichiers": [
+      "app/espace/admin/marketing/page.tsx"
+    ]
+  },
+  "/espace/admin (page)": {
+    "liens": [],
+    "champs": [
+      "agent_id",
+      "texte"
+    ],
+    "actions": [
+      "ajouterLeconAdmin",
+      "statuerLecon",
+      "statuerSavoirFaire"
+    ],
+    "boutons": [
+      "Ajouter la règle",
+      "Rejeter",
+      "Retirer",
+      "Valider",
+      "Valider pour tous"
+    ],
+    "fichiers": [
+      "app/espace/admin/page.tsx"
+    ]
+  },
+  "/espace/admin/parametres (page)": {
+    "liens": [],
+    "champs": [
+      "adresse",
+      "annonce",
+      "annonce_active",
+      "duree_essai_jours",
+      "email",
+      "iban",
+      "prix_mensuel_ht",
+      "raison_sociale",
+      "siret",
+      "tva"
+    ],
+    "actions": [
+      "enregistrerParametres"
+    ],
+    "boutons": [
+      "Enregistrer les paramètres"
+    ],
+    "fichiers": [
+      "app/espace/admin/parametres/page.tsx"
+    ]
+  },
+  "/espace/admin/pilotage (page)": {
+    "liens": [
+      "/espace/admin/clients/:var",
+      "/espace/admin/clients?statut=essai",
+      "/espace/admin/facturation/:var",
+      "/espace/admin/parametres"
+    ],
+    "champs": [],
+    "actions": [
+      "marquerRetards"
+    ],
+    "boutons": [
+      "Repérer les retards"
+    ],
+    "fichiers": [
+      "app/espace/admin/pilotage/page.tsx"
+    ]
+  },
+  "/espace/admin/taches/[id] (page)": {
+    "liens": [
+      "/espace/admin/taches",
+      "/espace/missions/:var"
+    ],
+    "champs": [
+      "frequence",
+      "heure",
+      "jour_mois",
+      "jour_semaine",
+      "savoir_faire_id"
+    ],
+    "actions": [
+      "basculerPlanification",
+      "montrerTacheMiya",
+      "planifierSavoirFaire",
+      "publierTacheMiya",
+      "supprimerPlanification",
+      "supprimerTacheMiya",
+      "testerTacheMiya"
+    ],
+    "boutons": [
+      "Ajouter",
+      "Je lui montre",
+      "Supprimer",
+      "Supprimer cette tâche",
+      "Tester dans le navigateur"
+    ],
+    "fichiers": [
+      "app/espace/admin/taches/[id]/EditeurTache.tsx",
+      "app/espace/admin/taches/[id]/Planification.tsx",
+      "app/espace/admin/taches/[id]/page.tsx"
+    ]
+  },
+  "/espace/admin/taches (page)": {
+    "liens": [
+      "/espace/acces",
+      "/espace/admin/taches/:var"
+    ],
+    "champs": [
+      "acces_id",
+      "declencheur",
+      "titre"
+    ],
+    "actions": [
+      "creerTacheMiya"
+    ],
+    "boutons": [
+      "Créer et écrire les étapes"
+    ],
+    "fichiers": [
+      "app/espace/admin/taches/page.tsx"
+    ]
+  },
+  "/espace/admin/tickets/[id] (page)": {
+    "liens": [
+      "/espace/admin/clients/:var",
+      "/espace/admin/tickets"
+    ],
+    "champs": [
+      "interne",
+      "pieces",
+      "statut",
+      "texte",
+      "ticket_id"
+    ],
+    "actions": [
+      "changerStatutTicketAdmin",
+      "prendreTicket",
+      "repondreTicketAdmin"
+    ],
+    "boutons": [
+      "✕"
+    ],
+    "fichiers": [
+      "app/espace/admin/tickets/ReponseAdmin.tsx",
+      "app/espace/admin/tickets/[id]/page.tsx",
+      "components/BoutonEnvoi.tsx",
+      "components/FilTicket.tsx",
+      "components/PiecesJointes.tsx"
+    ]
+  },
+  "/espace/admin/tickets (page)": {
+    "liens": [
+      "/espace/admin/tickets/:var"
+    ],
+    "champs": [
+      "categorie",
+      "magasin",
+      "statut",
+      "urgence"
+    ],
+    "actions": [],
+    "boutons": [
+      "Filtrer"
+    ],
+    "fichiers": [
+      "app/espace/admin/tickets/page.tsx"
+    ]
+  },
+  "/espace/agents/[id] (page)": {
+    "liens": [
+      "/espace/dossiers/:var"
+    ],
+    "champs": [
+      "agent_id",
+      "commentaire",
+      "correct",
+      "correction",
+      "fichier",
+      "run_id"
+    ],
+    "actions": [
+      "action",
+      "donnerRetour"
+    ],
+    "boutons": [
+      "Copier",
+      "Correct",
+      "Corriger",
+      "Envoyer la correction"
+    ],
+    "fichiers": [
+      "app/espace/agents/[id]/page.tsx",
+      "components/FormAgent.tsx",
+      "components/Resultat.tsx",
+      "components/VersDirect.tsx"
+    ]
+  },
+  "/espace/apprendre (page)": {
+    "liens": [
+      "/espace/acces",
+      "/espace/admin/taches"
+    ],
+    "champs": [
+      "acces_id",
+      "frequence",
+      "heure",
+      "id",
+      "jour_mois",
+      "jour_semaine",
+      "procedure",
+      "savoir_faire_id",
+      "titre"
+    ],
+    "actions": [
+      "basculerPlanification",
+      "ecrireSavoirFaire",
+      "lancerApprentissage",
+      "lancerSavoirFaire",
+      "majSavoirFaire",
+      "mettreAuPropre",
+      "planifierSavoirFaire",
+      "supprimerPlanification",
+      "supprimerSavoirFaire"
+    ],
+    "boutons": [
+      "Ajouter",
+      "Commencer la démonstration",
+      "Enregistrer",
+      "Enregistrer les modifications",
+      "Lancer maintenant",
+      "Mettre au propre avec Miya",
+      "Supprimer"
+    ],
+    "fichiers": [
+      "app/espace/apprendre/page.tsx"
+    ]
+  },
+  "/espace/connaissances (page)": {
+    "liens": [],
+    "champs": [],
+    "actions": [],
+    "boutons": [
+      "Je ne sais pas",
+      "Plus tard",
+      "Précédent"
+    ],
+    "fichiers": [
+      "app/espace/connaissances/BoutonSujet.tsx",
+      "app/espace/connaissances/page.tsx",
+      "components/FenetreConnaissances.tsx",
+      "components/Questionnaire.tsx"
+    ]
+  },
+  "/espace/dossiers/[id] (page)": {
+    "liens": [
+      "/espace/agents/prise_en_charge",
+      "/espace/dossiers",
+      "/espace/dossiers/:var",
+      "/espace/emails",
+      "/espace/missions/:var",
+      "/espace/robot"
+    ],
+    "champs": [
+      "categorie",
+      "date_validite",
+      "description",
+      "dossier_id",
+      "etape",
+      "fichier",
+      "mission_id",
+      "miya",
+      "montant_accorde",
+      "motif",
+      "numero_pec",
+      "page",
+      "parent_id",
+      "pec_id",
+      "pieces",
+      "statut",
+      "subject",
+      "tache_id",
+      "text",
+      "texte",
+      "titre",
+      "to",
+      "type",
+      "urgence"
+    ],
+    "actions": [
+      "action",
+      "ajouterCommentaire",
+      "ajouterDocumentsDossier",
+      "ajouterTacheDossier",
+      "changerEtape",
+      "creerSousDossier",
+      "dupliquerDossier",
+      "envoyerBrouillon",
+      "lancerTacheMiya",
+      "majChamps",
+      "majPec"
+    ],
+    "boutons": [
+      "+ Sous-dossier",
+      "+ Tâche",
+      "? Aide",
+      "Ajouter au stock",
+      "Arrêter",
+      "Changer d'étape",
+      "Descendre",
+      "Enregistrer",
+      "Envoyer l'email",
+      "Envoyer à Miya",
+      "Lancer",
+      "Mettre à jour",
+      "Monter",
+      "Rendre la main à Miya",
+      "Reprendre la main",
+      "Signaler un problème",
+      "Taper",
+      "✓ Marquer comme fait",
+      "✕",
+      "⧉ Dupliquer"
+    ],
+    "fichiers": [
+      "app/espace/dossiers/[id]/page.tsx",
+      "components/BoutonAide.tsx",
+      "components/BoutonEnvoi.tsx",
+      "components/DirectDossier.tsx",
+      "components/MissionDirect.tsx",
+      "components/PiecesJointes.tsx",
+      "components/Tache.tsx"
+    ]
+  },
+  "/espace/dossiers (page)": {
+    "liens": [
+      "/espace/dossiers/:var",
+      "/espace/dossiers?vue=:var",
+      "/espace/vente"
+    ],
+    "champs": [
+      "clos",
+      "etape",
+      "nom",
+      "q",
+      "vue"
+    ],
+    "actions": [],
+    "boutons": [
+      "Appliquer"
+    ],
+    "fichiers": [
+      "app/espace/dossiers/Tableau.tsx",
+      "app/espace/dossiers/page.tsx"
+    ]
+  },
+  "/espace/emails (page)": {
+    "liens": [
+      "/espace/reglages",
+      "?vue=:var"
+    ],
+    "champs": [
+      "email_id",
+      "subject",
+      "text"
+    ],
+    "actions": [
+      "classerEmail",
+      "releverMaintenant",
+      "repondreEmail"
+    ],
+    "boutons": [
+      "Classer sans répondre",
+      "Envoyer la réponse",
+      "Relever maintenant"
+    ],
+    "fichiers": [
+      "app/espace/emails/page.tsx"
+    ]
+  },
+  "/espace/factures (page)": {
+    "liens": [
+      "/espace/agents/facturation",
+      "/espace/agents/paiements",
+      "/espace/agents/relance"
+    ],
+    "champs": [
+      "facture_id",
+      "mode",
+      "montant",
+      "payeur"
+    ],
+    "actions": [
+      "ajouterPaiement"
+    ],
+    "boutons": [
+      "+"
+    ],
+    "fichiers": [
+      "app/espace/factures/page.tsx"
+    ]
+  },
+  "/espace/historique (page)": {
+    "liens": [
+      "/espace/dossiers/:var"
+    ],
+    "champs": [],
+    "actions": [
+      "supprimerHistorique",
+      "viderHistorique"
+    ],
+    "boutons": [],
+    "fichiers": [
+      "app/espace/historique/page.tsx",
+      "components/BoutonConfirmer.tsx"
+    ]
+  },
+  "/espace (layout)": {
+    "liens": [
+      "/espace/acces",
+      "/espace/admin",
+      "/espace/admin/assistant",
+      "/espace/admin/clients",
+      "/espace/admin/facturation",
+      "/espace/admin/marketing",
+      "/espace/admin/parametres",
+      "/espace/admin/pilotage",
+      "/espace/admin/taches",
+      "/espace/admin/tickets",
+      "/espace/connaissances",
+      "/espace/dossiers",
+      "/espace/emails",
+      "/espace/factures",
+      "/espace/historique",
+      "/espace/missions",
+      "/espace/reglages",
+      "/espace/robot",
+      "/espace/stock",
+      "/espace/support",
+      "/espace/tableau",
+      "/espace/vente"
+    ],
+    "champs": [
+      "categorie",
+      "description",
+      "dossier_id",
+      "mission_id",
+      "page",
+      "pieces",
+      "titre",
+      "urgence"
+    ],
+    "actions": [
+      "action",
+      "seDeconnecter"
+    ],
+    "boutons": [
+      "? Aide",
+      "Déconnexion",
+      "Je ne sais pas",
+      "Plus tard",
+      "Précédent",
+      "Signaler un problème",
+      "✕"
+    ],
+    "fichiers": [
+      "app/espace/NavLien.tsx",
+      "app/espace/layout.tsx",
+      "components/BoutonAide.tsx",
+      "components/FenetreConnaissances.tsx",
+      "components/PiecesJointes.tsx",
+      "components/Questionnaire.tsx"
+    ]
+  },
+  "/espace/magasin (page)": {
+    "liens": [],
+    "champs": [
+      "mentions_facture"
+    ],
+    "actions": [
+      "majMagasin"
+    ],
+    "boutons": [
+      "Enregistrer"
+    ],
+    "fichiers": [
+      "app/espace/magasin/page.tsx"
+    ]
+  },
+  "/espace/missions/[id] (page)": {
+    "liens": [
+      "/espace/dossiers/:var",
+      "/espace/missions/:var",
+      "/espace/robot"
+    ],
+    "champs": [
+      "categorie",
+      "description",
+      "dossier_id",
+      "mission_id",
+      "page",
+      "pieces",
+      "titre",
+      "urgence"
+    ],
+    "actions": [
+      "action"
+    ],
+    "boutons": [
+      "? Aide",
+      "Arrêter",
+      "Descendre",
+      "Envoyer à Miya",
+      "Monter",
+      "Rendre la main à Miya",
+      "Reprendre la main",
+      "Signaler un problème",
+      "Taper",
+      "✕"
+    ],
+    "fichiers": [
+      "app/espace/missions/[id]/page.tsx",
+      "components/BoutonAide.tsx",
+      "components/MissionDirect.tsx",
+      "components/PiecesJointes.tsx"
+    ]
+  },
+  "/espace/missions (page)": {
+    "liens": [
+      "/espace/dossiers/:var",
+      "/espace/missions/:var"
+    ],
+    "champs": [],
+    "actions": [
+      "annulerMission",
+      "relancerMission"
+    ],
+    "boutons": [],
+    "fichiers": [
+      "app/espace/missions/page.tsx"
+    ]
+  },
+  "/espace (page)": {
+    "liens": [],
+    "champs": [],
+    "actions": [],
+    "boutons": [],
+    "fichiers": [
+      "app/espace/page.tsx"
+    ]
+  },
+  "/espace/reglages (page)": {
+    "liens": [
+      "/bienvenue",
+      "/espace/acces",
+      "/espace/magasin"
+    ],
+    "champs": [
+      "email",
+      "imap_host",
+      "imap_port",
+      "mot_de_passe",
+      "smtp_host",
+      "smtp_port"
+    ],
+    "actions": [
+      "action",
+      "basculerModeDemo",
+      "basculerPlanif"
+    ],
+    "boutons": [],
+    "fichiers": [
+      "app/espace/reglages/page.tsx",
+      "components/FormBoiteMail.tsx"
+    ]
+  },
+  "/espace/robot (page)": {
+    "liens": [
+      "/robot/Installer-Robot-Miya.cmd"
+    ],
+    "champs": [],
+    "actions": [
+      "action",
+      "reconnecterGoogle",
+      "revoquerRobot"
+    ],
+    "boutons": [
+      "Déconnecter ce PC",
+      "Reconnecter le compte Google"
+    ],
+    "fichiers": [
+      "app/espace/robot/CodeJumelage.tsx",
+      "app/espace/robot/page.tsx"
+    ]
+  },
+  "/espace/stock (page)": {
+    "liens": [
+      "/espace/agents/stock"
+    ],
+    "champs": [
+      "q"
+    ],
+    "actions": [
+      "majQuantite"
+    ],
+    "boutons": [
+      "+",
+      "Rechercher",
+      "−"
+    ],
+    "fichiers": [
+      "app/espace/stock/page.tsx"
+    ]
+  },
+  "/espace/support/[id] (page)": {
+    "liens": [
+      "/espace/dossiers/:var",
+      "/espace/missions/:var",
+      "/espace/support"
+    ],
+    "champs": [
+      "action",
+      "pieces",
+      "texte",
+      "ticket_id"
+    ],
+    "actions": [
+      "changerStatutTicketOpticien",
+      "repondreTicket"
+    ],
+    "boutons": [
+      "✕"
+    ],
+    "fichiers": [
+      "app/espace/support/[id]/page.tsx",
+      "components/BoutonEnvoi.tsx",
+      "components/FilTicket.tsx",
+      "components/PiecesJointes.tsx"
+    ]
+  },
+  "/espace/support (page)": {
+    "liens": [
+      "/espace/support/:var"
+    ],
+    "champs": [
+      "categorie",
+      "description",
+      "dossier_id",
+      "mission_id",
+      "page",
+      "pieces",
+      "titre",
+      "urgence"
+    ],
+    "actions": [
+      "action"
+    ],
+    "boutons": [
+      "? Aide",
+      "Signaler un problème",
+      "✕"
+    ],
+    "fichiers": [
+      "app/espace/support/page.tsx",
+      "components/BoutonAide.tsx",
+      "components/PiecesJointes.tsx"
+    ]
+  },
+  "/espace/tableau (page)": {
+    "liens": [
+      "/espace/acces",
+      "/espace/agents/:var",
+      "/espace/dossiers/:var",
+      "/espace/emails",
+      "/espace/factures",
+      "/espace/missions/:var",
+      "/espace/reglages",
+      "/espace/stock",
+      "/espace/tableau",
+      "/espace/vente"
+    ],
+    "champs": [
+      "agent_id",
+      "commentaire",
+      "correct",
+      "correction",
+      "fichier",
+      "run_id",
+      "subject",
+      "tache_id",
+      "text",
+      "texte",
+      "to"
+    ],
+    "actions": [
+      "action",
+      "donnerRetour",
+      "envoyerBrouillon",
+      "lancerTacheMiya",
+      "releverMaintenant",
+      "supprimerDoublons"
+    ],
+    "boutons": [
+      "Ajouter au stock",
+      "Copier",
+      "Correct",
+      "Corriger",
+      "Envoyer l'email",
+      "Envoyer la correction",
+      "Lancer",
+      "Relever les emails",
+      "Supprimer les doublons",
+      "✓ Marquer comme fait"
+    ],
+    "fichiers": [
+      "app/espace/tableau/page.tsx",
+      "components/Depot.tsx",
+      "components/Resultat.tsx",
+      "components/Tache.tsx",
+      "components/VersDirect.tsx"
+    ]
+  },
+  "/espace/vente (page)": {
+    "liens": [
+      "/espace/dossiers"
+    ],
+    "champs": [
+      "avec_lentilles",
+      "couleur",
+      "depart",
+      "lancer",
+      "mutuelle",
+      "notes",
+      "od",
+      "og",
+      "pieces",
+      "plateforme",
+      "telephone",
+      "titre",
+      "transition",
+      "type"
+    ],
+    "actions": [
+      "action"
+    ],
+    "boutons": [
+      "✕"
+    ],
+    "fichiers": [
+      "app/espace/vente/FormulaireVente.tsx",
+      "app/espace/vente/page.tsx",
+      "components/PiecesJointes.tsx"
+    ]
+  },
+  "/inscription (page)": {
+    "liens": [
+      "/"
+    ],
+    "champs": [
+      "email",
+      "password"
+    ],
+    "actions": [
+      "action"
+    ],
+    "boutons": [
+      "Mot de passe oublié ?"
+    ],
+    "fichiers": [
+      "app/inscription/page.tsx",
+      "app/login/Connexion.tsx"
+    ]
+  },
+  "/ (layout)": {
+    "liens": [
+      "/confidentialite"
+    ],
+    "champs": [],
+    "actions": [],
+    "boutons": [
+      "Accepter",
+      "Refuser"
+    ],
+    "fichiers": [
+      "app/layout.tsx",
+      "components/site/Mesure.tsx"
+    ]
+  },
+  "/login (page)": {
+    "liens": [
+      "/"
+    ],
+    "champs": [
+      "email",
+      "password"
+    ],
+    "actions": [
+      "action"
+    ],
+    "boutons": [
+      "Mot de passe oublié ?"
+    ],
+    "fichiers": [
+      "app/login/Connexion.tsx",
+      "app/login/page.tsx"
+    ]
+  },
+  "/mentions-legales (page)": {
+    "liens": [
+      "/",
+      "/#faq",
+      "/#fonctionnement",
+      "/#fonctions",
+      "/#rappel",
+      "/#tarif",
+      "/confidentialite",
+      "/inscription",
+      "/login",
+      "/mentions-legales"
+    ],
+    "champs": [],
+    "actions": [],
+    "boutons": [],
+    "fichiers": [
+      "app/mentions-legales/page.tsx",
+      "components/site/Cadre.tsx"
+    ]
+  },
+  "/ (page)": {
+    "liens": [
+      "#rappel",
+      "/",
+      "/#faq",
+      "/#fonctionnement",
+      "/#fonctions",
+      "/#rappel",
+      "/#tarif",
+      "/confidentialite",
+      "/inscription",
+      "/login",
+      "/mentions-legales"
+    ],
+    "champs": [
+      "consentement",
+      "email",
+      "logiciel",
+      "magasin",
+      "message",
+      "nom",
+      "site_web",
+      "telephone",
+      "utm",
+      "ville"
+    ],
+    "actions": [
+      "action"
+    ],
+    "boutons": [],
+    "fichiers": [
+      "app/page.tsx",
+      "components/site/Cadre.tsx",
+      "components/site/FormulaireRappel.tsx"
+    ]
+  },
+  "/reinitialiser (page)": {
+    "liens": [],
+    "champs": [
+      "confirmation",
+      "password"
+    ],
+    "actions": [
+      "action"
+    ],
+    "boutons": [
+      "Enregistrer et me connecter"
+    ],
+    "fichiers": [
+      "app/reinitialiser/page.tsx"
+    ]
+  }
+}
