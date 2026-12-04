@@ -35,3 +35,27 @@
   .site .site-prix { padding:16px; }
   .site .site-formulaire :is(input:not([type=checkbox]),textarea) { min-height:48px; font-size:16px; }
 }
+
+/* Authentification et formulaires communs. */
+.auth .site-wordmark { font-size:36px; text-align:center; }
+.auth .card { max-width:440px; width:100%; }
+.auth-password { display:flex; position:relative; align-items:center; }
+main.auth .auth-password input { width:100%; padding-right:52px; }
+.auth-password .icone-btn { position:absolute; right:2px; top:50%; transform:translateY(-50%); }
+.auth .card h1 { color:var(--text); font-size:28px; }
+.bienvenue-page { max-width:880px; padding:32px 32px 64px; display:flex; flex-direction:column; gap:16px; }
+.bienvenue-page > p { margin:0; }
+.questionnaire-compteur { color:var(--muted); font-size:13px; font-weight:600; margin:0; }
+.questionnaire-miya .questionnaire-question { padding:16px 0; border-top:1px solid var(--border); }
+.questionnaire-miya .questionnaire-actions { padding-top:16px; border-top:1px solid var(--border); }
+.formulaire-agent .dropzone { display:flex; flex-direction:column; gap:10px; padding:20px; border-width:1px; border-radius:12px; }
+.formulaire-agent .dropzone:focus-within { outline:2px solid var(--focus); outline-offset:2px; }
+.formulaire-agent .dropzone input[type=file] { display:block; width:100%; min-width:0; font:inherit; font-size:13px; }
+.formulaire-agent .dropzone input::file-selector-button { font:inherit; border:1px solid var(--border); border-radius:10px; background:var(--card); color:var(--text); padding:10px 12px; margin-right:8px; cursor:pointer; }
+.agent-fichiers { display:flex; align-items:center; gap:8px; min-width:0; max-width:100%; overflow-wrap:anywhere; font-size:13px; }
+.agent-fichiers svg { flex:none; }
+@media(max-width:900px){
+  .bienvenue-page { padding:16px; }
+  .questionnaire-miya .questionnaire-actions > button { flex:1; min-height:48px; }
+  .auth .card h1 { font-size:24px; }
+}
