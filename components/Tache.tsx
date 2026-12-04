@@ -12,7 +12,7 @@ export type TacheRow = {
 export function Tache({ t }: { t: TacheRow }) {
   const [ouvert, setOuvert] = useState(false);
   const [pending, start] = useTransition();
-  const b = t.lien.brouillon;
+  const b = t.lien?.brouillon;
 
   return (
     <li className="tache">
@@ -37,11 +37,11 @@ export function Tache({ t }: { t: TacheRow }) {
               <button>Envoyer l'email</button>
             </form>
           )}
-          {t.type === "stock" && t.lien.run_id && (
-            <button disabled={pending} onClick={() => start(() => ajouterAuStock(t.lien.run_id!))}>Ajouter au stock</button>
+          {t.type === "stock" && t.lien?.run_id && (
+            <button disabled={pending} onClick={() => start(() => ajouterAuStock(t.lien?.run_id!))}>Ajouter au stock</button>
           )}
-          {t.lien.email_id && <Link href="/espace/emails">Ouvrir l'email et répondre →</Link>}
-          {t.lien.mission_id && <Link href={`/espace/missions/${t.lien.mission_id}`}>👁 Voir l'écran du robot →</Link>}
+          {t.lien?.email_id && <Link href="/espace/emails">Ouvrir l'email et répondre →</Link>}
+          {t.lien?.mission_id && <Link href={`/espace/missions/${t.lien?.mission_id}`}>👁 Voir l'écran du robot →</Link>}
 
           <button className="secondary" disabled={pending} onClick={() => start(() => terminerTache(t.id))}>
             ✓ Marquer comme fait

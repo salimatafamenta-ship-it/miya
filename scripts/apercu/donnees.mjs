@@ -32,7 +32,7 @@ const clients = [
 ].map(([nom, prenom, mutuelle], i) => ({ id: id("c", i + 1), owner_id: i < 5 ? OPT : ADMIN, nom, prenom, date_naissance: "1980-01-01", telephone: "06 00 00 00 0" + i, email: `${prenom.toLowerCase()}@exemple.test`, mutuelle, notes: "", created_at: il(10 - i) }));
 const etapes = ["pec_a_faire", "attente_document", "devis", "commande", "a_facturer", "facture", "paye", "clos", "sans_suite"];
 const dossiers = clients.flatMap((c, i) => [0, 1].map((k) => ({
-  id: id("d", i * 2 + k + 1), owner_id: c.owner_id, client_id: c.id, titre: k ? "Lentilles" : "Lunettes", type: k ? "Lentilles" : "Lunettes",
+  id: id("d", i * 2 + k + 1), owner_id: c.owner_id, client_id: c.id, titre: `${c.prenom} ${c.nom}`, type: k ? "Lentilles" : "Lunettes",
   etape: etapes[(i * 2 + k) % etapes.length], created_at: il(12 - i), updated_at: il(i), parent_id: null, attente: null,
   champs: { mutuelle: c.mutuelle, montant_total: 420 + i * 35, part_secu: 0.09, part_mutuelle: 300, reste_a_charge: 119.91, monture: "Monture exemple", verres: "Progressifs" },
   resume: "Dossier d'exemple, données fictives.", clients: { nom: c.nom, prenom: c.prenom, telephone: c.telephone, email: c.email, mutuelle: c.mutuelle },

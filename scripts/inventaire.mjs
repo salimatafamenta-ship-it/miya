@@ -54,12 +54,16 @@ const propre = (s) => s.replace(/\{[^}]*\}/g, "…").replace(/<[^>]+>/g, "")
 function extraire(src) {
   const liens = new Set(), champs = new Set(), actions = new Set(), boutons = new Set();
   for (const m of src.matchAll(/href=(?:"([^"]+)"|\{`([^`]+)`\}|\{"([^"]+)"\})/g)) liens.add((m[1] ?? m[2] ?? m[3]).replace(/\$\{[^}]+\}/g, ":var"));
+  // Liens passés en données à un composant de navigation : { href: "/…", label: "…" }
+  for (const m of src.matchAll(/\bhref:\s*(?:"([^"]+)"|`([^`]+)`)/g)) liens.add((m[1] ?? m[2]).replace(/\$\{[^}]+\}/g, ":var"));
   for (const m of src.matchAll(/\bname=(?:"([^"]+)"|\{"([^"]+)"\})/g)) champs.add(m[1] ?? m[2]);
-  for (const m of src.matchAll(/\b(?:action|formAction)=\{\s*([A-Za-z_][\w]*)/g)) actions.add(m[1]);
+  for (const m of src.matchAll(/\b(?:action|formAction|deconnexion)=\{\s*([A-Za-z_][\w]*)/g)) actions.add(m[1]);
   for (const m of src.matchAll(/<button\b(?:[^>{]|\{(?:[^{}]|\{[^{}]*\})*\})*>([\s\S]*?)<\/button>/g)) {
     const t = propre(m[1]);
     if (t && t !== "…") boutons.add(t.slice(0, 80));
   }
+  // Boutons à icône seule : leur nom est dans aria-label
+  for (const m of src.matchAll(/<button\b[^>]*?aria-label="([^"]+)"/g)) boutons.add(propre(m[1]).slice(0, 80));
   return { liens, champs, actions, boutons };
 }
 

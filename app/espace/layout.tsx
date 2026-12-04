@@ -1,9 +1,9 @@
 import { FenetreConnaissances } from "@/components/FenetreConnaissances";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { EtiquettesTableaux, Navigation, type GroupeNav, type LienNav } from "@/components/Navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { seDeconnecter } from "@/app/login/actions";
-import { NavLien } from "./NavLien";
 import { dateFr, etatAcces, type Abonnement } from "@/lib/abonnements";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { BoutonAide } from "@/components/BoutonAide";
@@ -27,83 +27,90 @@ export default async function EspaceLayout({ children }: { children: React.React
   // Le créateur garde toujours l'accès, pour aider les magasins et piloter
   const bloque = acces.bloque && !admin;
 
+  // Conversations récentes de l'Assistant (créateur) : raccourcis dans la barre latérale
+  const { data: conversations } = admin
+    ? await createAdminClient().from("admin_conversations").select("id, titre").eq("owner_id", user.id)
+      .order("updated_at", { ascending: false }).limit(5)
+    : { data: null };
+  const badge = nonLus ?? 0;
+
+  // Uniquement des pages qui existent : les entrées prévues par le cahier des charges et pas encore
+  // construites (À traiter, À imprimer, Miya Finance, Miya Live…) arriveront avec leur lot.
+  const groupes: GroupeNav[] = admin ? [
+    { liens: [{ href: "/espace/admin/assistant", label: "Assistant", icone: "assistant" }] },
+    { titre: "Entreprise", liens: [
+      { href: "/espace/admin/pilotage", label: "Pilotage", icone: "pilotage" },
+      { href: "/espace/admin/tickets", label: "Tickets", icone: "tickets", badge },
+      { href: "/espace/admin/clients", label: "Clients", icone: "clients" },
+      { href: "/espace/admin/facturation", label: "Abonnements et facturation", icone: "facturation" },
+      { href: "/espace/admin/marketing", label: "Marketing", icone: "marketing" },
+    ] },
+    { titre: "Intelligence Miya", liens: [
+      { href: "/espace/admin/taches", label: "Tâches de Miya", icone: "taches" },
+      { href: "/espace/apprendre", label: "Savoir-faire du robot", icone: "savoir" },
+      { href: "/espace/admin", label: "Leçons et propositions", icone: "lecons", exact: true },
+      { href: "/espace/missions", label: "Essais du robot", icone: "essais" },
+      { href: "/espace/acces", label: "Sites et accès", icone: "acces" },
+    ] },
+    { titre: "Magasin pilote", liens: [
+      // Le magasin du compte créateur (accès aux pages de l'opticien)
+      { href: "/espace/dossiers", label: "Dossiers du magasin", icone: "dossiers" },
+      { href: "/espace/vente", label: "Nouvelle vente", icone: "vente" },
+      { href: "/espace/reglages", label: "Réglages du magasin", icone: "reglages" },
+      { href: "/espace/robot", label: "Robot du magasin", icone: "robot" },
+      { href: "/espace/connaissances", label: "Ce que Miya sait", icone: "connaissances" },
+    ] },
+    { liens: [{ href: "/espace/admin/parametres", label: "Paramètres", icone: "parametres" }] },
+  ] : [
+    { titre: "Mon quotidien", liens: [
+      { href: "/espace/dossiers", label: "Dossiers", icone: "dossiers" },
+      { href: "/espace/emails", label: "E-mails", icone: "emails" },
+    ] },
+    { titre: "Mon activité", liens: [
+      { href: "/espace/factures", label: "Factures et paiements", icone: "factures" },
+      { href: "/espace/tableau", label: "Tableau de bord", icone: "tableau" },
+      { href: "/espace/stock", label: "Entrées en stock", icone: "stock" },
+    ] },
+    { titre: "Mon assistante", liens: [
+      { href: "/espace/missions", label: "Missions web", icone: "missions" },
+      { href: "/espace/connaissances", label: "Ce que Miya sait", icone: "connaissances" },
+      { href: "/espace/historique", label: "Historique", icone: "historique" },
+    ] },
+    { titre: "Configuration", liens: [
+      { href: "/espace/acces", label: "Sites et accès", icone: "acces" },
+      { href: "/espace/magasin", label: "Mon magasin", icone: "magasin" },
+      { href: "/espace/robot", label: "Robot du magasin", icone: "robot" },
+      { href: "/espace/reglages", label: "Paramètres", icone: "parametres" },
+      { href: "/espace/support", label: "Support", icone: "support", badge },
+    ] },
+  ];
+  const raccourcis: LienNav[] = admin ? [
+    { href: "/espace/admin/assistant", label: "Assistant", icone: "assistant" },
+    { href: "/espace/admin/pilotage", label: "Pilotage", icone: "pilotage" },
+    { href: "/espace/admin/tickets", label: "Support", icone: "tickets", badge },
+    { href: "/espace/admin/taches", label: "Tâches", icone: "taches" },
+  ] : [
+    { href: "/espace/dossiers", label: "Dossiers", icone: "dossiers" },
+    { href: "/espace/vente", label: "Vente", icone: "vente" },
+    { href: "/espace/missions", label: "Missions", icone: "missions" },
+  ];
+
   return (
     <div className="shell">
-      <aside className="nav" aria-label="Navigation">
-        <Link href={admin ? "/espace/admin/assistant" : "/espace/dossiers"} className="brand">
-          <span className="logo" aria-hidden>M</span>
-          <span className="brand-texte"><strong>Miya</strong><small>{admin ? "Espace créateur" : nomMagasin}</small></span>
-        </Link>
+      <Navigation
+        sousTitre={admin ? "Espace créateur" : nomMagasin}
+        bouton={admin
+          ? { href: "/espace/admin/assistant", label: "Nouvelle conversation", icone: "nouvelle" }
+          : { href: "/espace/vente", label: "Nouvelle vente", icone: "vente" }}
+        groupes={groupes}
+        raccourcis={raccourcis}
+        conversations={(conversations ?? []).map((c) => ({ id: c.id as string, titre: (c.titre as string) || "Conversation" }))}
+        compte={{ nom: admin ? "Sola Santé" : nomMagasin, detail: user.email ?? undefined, initiale: (admin ? "S" : nomMagasin.charAt(0)).toUpperCase() }}
+        deconnexion={seDeconnecter}
+      />
+      <EtiquettesTableaux />
 
-        {admin ? (
-          // Créateur de Miya : uniquement le pilotage de la plateforme, pas l'espace d'un magasin
-          <>
-            <Link href="/espace/admin/assistant" className="nouvelle-vente">
-              <span aria-hidden>＋</span> Demander à l'assistant
-            </Link>
-            <nav className="nav-groupe">
-              <NavLien href="/espace/admin/assistant" icone="💬">Assistant</NavLien>
-              <NavLien href="/espace/admin/pilotage" icone="📊">Pilotage</NavLien>
-              <NavLien href="/espace/admin/tickets" icone="🎫" badge={nonLus ?? 0}>Tickets</NavLien>
-              <NavLien href="/espace/admin/clients" icone="🏪">Clients</NavLien>
-              <NavLien href="/espace/admin/facturation" icone="💳">Abonnements et facturation</NavLien>
-              <NavLien href="/espace/admin/marketing" icone="📣">Marketing</NavLien>
-            </nav>
-            <nav className="nav-groupe">
-              <p className="nav-titre">Miya</p>
-              <NavLien href="/espace/admin/taches" icone="🧩">Tâches de Miya</NavLien>
-              <NavLien href="/espace/admin" exact icone="📚">Leçons et propositions</NavLien>
-              <NavLien href="/espace/missions" icone="🤖">Essais du robot</NavLien>
-              <NavLien href="/espace/acces" icone="🔑">Sites et accès</NavLien>
-            </nav>
-            <nav className="nav-groupe">
-              <p className="nav-titre">Magasin de test</p>
-              {/* Le magasin du compte créateur : tester ce que voit l'opticien (Demander à Miya, ventes…) */}
-              <NavLien href="/espace/dossiers" icone="📁">Dossiers de test</NavLien>
-              <NavLien href="/espace/vente" icone="＋">Nouvelle vente de test</NavLien>
-              <NavLien href="/espace/reglages" icone="🧪">Réglages du magasin test</NavLien>
-              <NavLien href="/espace/robot" icone="🤖">Robot du magasin test</NavLien>
-              <NavLien href="/espace/connaissances" icone="🧠">Ce que Miya sait</NavLien>
-            </nav>
-            <nav className="nav-groupe">
-              <p className="nav-titre">Plateforme</p>
-              <NavLien href="/espace/admin/parametres" icone="⚙️">Paramètres</NavLien>
-            </nav>
-          </>
-        ) : (
-          <>
-            <Link href="/espace/vente" className="nouvelle-vente">
-              <span aria-hidden>＋</span> Nouvelle vente
-            </Link>
-            <nav className="nav-groupe">
-              <NavLien href="/espace/dossiers" icone="📁">Dossiers</NavLien>
-              <NavLien href="/espace/missions" icone="🤖">Missions web</NavLien>
-              <NavLien href="/espace/emails" icone="✉️">Emails</NavLien>
-              <NavLien href="/espace/factures" icone="🧾">Factures & paiements</NavLien>
-            </nav>
-            <nav className="nav-groupe">
-              <p className="nav-titre">Magasin</p>
-              <NavLien href="/espace/tableau" icone="📊">Tableau de bord</NavLien>
-              <NavLien href="/espace/stock" icone="👓">Stock</NavLien>
-              <NavLien href="/espace/historique" icone="🕘">Historique</NavLien>
-              <NavLien href="/espace/robot" icone="🤖">Robot du magasin</NavLien>
-              <NavLien href="/espace/connaissances" icone="🧠">Ce que Miya sait</NavLien>
-              <NavLien href="/espace/support" icone="🎫" badge={nonLus ?? 0}>Support</NavLien>
-              <NavLien href="/espace/reglages" icone="⚙️">Réglages</NavLien>
-            </nav>
-          </>
-        )}
-
-        <div className="nav-pied">
-          <span className="avatar" aria-hidden>{(admin ? "S" : nomMagasin.charAt(0)).toUpperCase()}</span>
-          <span className="nav-compte">{admin ? user.email : nomMagasin}</span>
-          <form action={seDeconnecter}>
-            <button className="link" title="Se déconnecter">Déconnexion</button>
-          </form>
-        </div>
-      </aside>
-
-      <main className="content">
+      <main className="content" id="contenu">
         {plateforme?.annonce_active && plateforme.annonce && (
           <p className="bandeau-demo annonce" role="status"><span className="pastille">Nouveau</span> {plateforme.annonce}</p>
         )}

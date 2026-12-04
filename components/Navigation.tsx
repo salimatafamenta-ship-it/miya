@@ -1,0 +1,230 @@
+"use client";
+
+// Navigation de l'espace (cahier des charges §3.1) :
+// - PC : barre latérale de 260 px ouverte par défaut, réductible à 64 px seulement sur choix
+//   de l'utilisateur (préférence gardée), groupes repliables, défilement indépendant, compte en bas.
+// - Téléphone : pas de rail ; tiroir (~85 %) caché par défaut, voile, fermeture hors menu ou Échap,
+//   barre de raccourcis en bas avec « Plus » qui ouvre le tiroir.
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  BarChart3, BookOpen, Bot, Building2, ChevronDown, CreditCard, FlaskConical, FolderOpen, GraduationCap, History, KeyRound,
+  LayoutDashboard, Lightbulb, LifeBuoy, ListChecks, LogOut, Mail, Megaphone, Menu, MessageSquare, Monitor, Moon,
+  MoreHorizontal, PackagePlus, PanelLeftClose, PanelLeftOpen, Plus, Receipt, Settings, SlidersHorizontal, SquarePen, Store,
+  Sun, Workflow, X, type LucideIcon,
+} from "lucide-react";
+
+const ICONES: Record<string, LucideIcon> = {
+  assistant: MessageSquare, nouvelle: SquarePen, pilotage: BarChart3, tickets: LifeBuoy, clients: Store, facturation: CreditCard,
+  marketing: Megaphone, taches: ListChecks, savoir: GraduationCap, lecons: Lightbulb, essais: FlaskConical, acces: KeyRound,
+  dossiers: FolderOpen, vente: Plus, reglages: SlidersHorizontal, robot: Bot, connaissances: BookOpen, parametres: Settings,
+  emails: Mail, factures: Receipt, tableau: LayoutDashboard, stock: PackagePlus, historique: History, magasin: Building2,
+  missions: Workflow, support: LifeBuoy, plus: MoreHorizontal,
+};
+
+export type LienNav = { href: string; label: string; icone: string; badge?: number; exact?: boolean; racine?: string };
+export type GroupeNav = { titre?: string; liens: LienNav[] };
+
+function estActif(chemin: string, l: LienNav) {
+  const racine = l.racine ?? l.href.split("?")[0];
+  return chemin === racine || (!l.exact && chemin.startsWith(`${racine}/`));
+}
+
+function Icone({ nom, taille = 18 }: { nom: string; taille?: number }) {
+  const I = ICONES[nom] ?? MoreHorizontal;
+  return <I size={taille} strokeWidth={1.6} aria-hidden />;
+}
+
+type Theme = "clair" | "sombre" | "systeme";
+function lireTheme(): Theme {
+  try { const t = localStorage.getItem("miya-theme"); return t === "clair" || t === "sombre" ? t : "systeme"; } catch { return "systeme"; }
+}
+function appliquerTheme(t: Theme) {
+  const r = document.documentElement;
+  if (t === "systeme") r.removeAttribute("data-theme"); else r.setAttribute("data-theme", t === "sombre" ? "dark" : "light");
+  try { if (t === "systeme") localStorage.removeItem("miya-theme"); else localStorage.setItem("miya-theme", t); } catch { /* navigation privée */ }
+}
+
+export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversations, compte, deconnexion }: {
+  sousTitre: string;
+  bouton?: { href: string; label: string; icone: string };
+  groupes: GroupeNav[];
+  /** Barre du bas sur téléphone (le dernier bouton « Plus » ouvre le menu) */
+  raccourcis: LienNav[];
+  conversations?: { id: string; titre: string }[];
+  compte: { nom: string; detail?: string; initiale: string };
+  deconnexion: () => Promise<void>;
+}) {
+  const chemin = usePathname();
+  const [ouvert, setOuvert] = useState(false);
+  const [reduite, setReduite] = useState(false);
+  const [theme, setTheme] = useState<Theme>("systeme");
+  const [replies, setReplies] = useState<Record<string, boolean>>({});
+  const tiroirRef = useRef<HTMLElement>(null);
+  const declencheurRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    setTheme(lireTheme());
+    setReduite(document.documentElement.dataset.barre === "reduite");
+  }, []);
+
+  const fermer = useCallback(() => {
+    setOuvert(false);
+    declencheurRef.current?.focus();
+  }, []);
+
+  // Changement de page : le tiroir se referme
+  useEffect(() => { setOuvert(false); }, [chemin]);
+
+  // Tiroir ouvert : Échap ferme, le focus entre dans le menu, la page derrière ne défile pas
+  useEffect(() => {
+    if (!ouvert) return;
+    const touche = (e: KeyboardEvent) => { if (e.key === "Escape") fermer(); };
+    document.addEventListener("keydown", touche);
+    document.body.classList.add("tiroir-ouvert");
+    tiroirRef.current?.querySelector<HTMLElement>("a, button")?.focus();
+    return () => { document.removeEventListener("keydown", touche); document.body.classList.remove("tiroir-ouvert"); };
+  }, [ouvert, fermer]);
+
+  function basculerBarre() {
+    const v = !reduite;
+    setReduite(v);
+    if (v) document.documentElement.dataset.barre = "reduite"; else delete document.documentElement.dataset.barre;
+    try { localStorage.setItem("miya-barre", v ? "reduite" : "ouverte"); } catch { /* navigation privée */ }
+  }
+
+  function choisirTheme(t: Theme) { setTheme(t); appliquerTheme(t); }
+
+  const ouvrir = (e: React.MouseEvent<HTMLButtonElement>) => { declencheurRef.current = e.currentTarget; setOuvert(true); };
+
+  const lien = (l: LienNav) => {
+    const actif = estActif(chemin, l);
+    return (
+      <Link key={l.href + l.label} href={l.href} className={`nav-lien${actif ? " actif" : ""}`} aria-current={actif ? "page" : undefined} title={reduite ? l.label : undefined}>
+        <Icone nom={l.icone} />
+        <span className="nav-libelle">{l.label}</span>
+        {!!l.badge && <span className="nav-badge" aria-label={`${l.badge} non lu(s)`}>{l.badge}</span>}
+      </Link>
+    );
+  };
+
+  return (
+    <>
+      {/* Téléphone : barre du haut */}
+      <header className="barre-haut">
+        <button type="button" className="icone-btn" onClick={ouvrir} aria-label="Ouvrir le menu" aria-expanded={ouvert} aria-controls="menu-principal">
+          <Menu size={22} strokeWidth={1.6} aria-hidden />
+        </button>
+        <span className="logo-miya" aria-label="miya">miya</span>
+        <span className="barre-haut-sous">{sousTitre}</span>
+      </header>
+
+      <div className={`voile${ouvert ? " visible" : ""}`} onClick={fermer} aria-hidden />
+
+      <aside id="menu-principal" ref={tiroirRef} className={`nav${ouvert ? " ouvert" : ""}`} aria-label="Navigation principale">
+        <div className="nav-tete">
+          <Link href={raccourcis[0]?.href ?? "/espace"} className="brand" aria-label="miya, accueil">
+            <span className="logo-miya">miya</span>
+            <small className="nav-libelle">{sousTitre}</small>
+          </Link>
+          <button type="button" className="icone-btn seulement-pc" onClick={basculerBarre}
+            aria-label={reduite ? "Agrandir la barre latérale" : "Réduire la barre latérale"} title={reduite ? "Agrandir" : "Réduire"}>
+            {reduite ? <PanelLeftOpen size={18} strokeWidth={1.6} aria-hidden /> : <PanelLeftClose size={18} strokeWidth={1.6} aria-hidden />}
+          </button>
+          <button type="button" className="icone-btn seulement-mobile" onClick={fermer} aria-label="Fermer le menu">
+            <X size={22} strokeWidth={1.6} aria-hidden />
+          </button>
+        </div>
+
+        <div className="nav-defile">
+          {bouton && (
+            <Link href={bouton.href} className="nav-bouton" title={reduite ? bouton.label : undefined}>
+              <Icone nom={bouton.icone} /><span className="nav-libelle">{bouton.label}</span>
+            </Link>
+          )}
+          {groupes.map((g, i) => {
+            const cle = g.titre ?? `g${i}`;
+            const replie = !!replies[cle];
+            return (
+              <nav key={cle} className="nav-groupe" aria-label={g.titre ?? "Principal"}>
+                {g.titre && (
+                  <button type="button" className="nav-titre" aria-expanded={!replie} onClick={() => setReplies((r) => ({ ...r, [cle]: !replie }))}>
+                    <span className="nav-libelle">{g.titre}</span>
+                    <ChevronDown size={14} strokeWidth={1.8} aria-hidden className="chevron" />
+                  </button>
+                )}
+                {!replie && g.liens.map(lien)}
+              </nav>
+            );
+          })}
+          {!!conversations?.length && (
+            <nav className="nav-groupe nav-conversations" aria-label="Conversations récentes">
+              <p className="nav-titre statique"><span className="nav-libelle">Conversations récentes</span></p>
+              {conversations.map((c) => (
+                <Link key={c.id} href={`/espace/admin/assistant?c=${c.id}`} className="nav-lien conversation" title={c.titre}>
+                  <span className="nav-libelle">{c.titre}</span>
+                </Link>
+              ))}
+            </nav>
+          )}
+        </div>
+
+        <div className="nav-pied">
+          <div className="theme" role="radiogroup" aria-label="Apparence">
+            {([["clair", Sun, "Clair"], ["sombre", Moon, "Sombre"], ["systeme", Monitor, "Système"]] as const).map(([t, I, l]) => (
+              <button key={t} type="button" role="radio" aria-checked={theme === t} className={theme === t ? "choisi" : ""} onClick={() => choisirTheme(t)} title={l}>
+                <I size={15} strokeWidth={1.6} aria-hidden /><span className="nav-libelle">{l}</span>
+              </button>
+            ))}
+          </div>
+          <div className="compte">
+            <span className="avatar" aria-hidden>{compte.initiale}</span>
+            <span className="compte-texte nav-libelle"><strong>{compte.nom}</strong>{compte.detail && <small>{compte.detail}</small>}</span>
+            <form action={deconnexion}>
+              <button className="icone-btn" title="Se déconnecter" aria-label="Se déconnecter"><LogOut size={18} strokeWidth={1.6} aria-hidden /></button>
+            </form>
+          </div>
+        </div>
+      </aside>
+
+      {/* Téléphone : raccourcis en bas */}
+      <nav className="raccourcis" aria-label="Raccourcis">
+        {raccourcis.map((l) => {
+          const actif = estActif(chemin, l);
+          return (
+            <Link key={l.href} href={l.href} className={actif ? "actif" : ""} aria-current={actif ? "page" : undefined}>
+              <span className="raccourci-icone"><Icone nom={l.icone} taille={22} />{!!l.badge && <span className="nav-badge point" aria-label={`${l.badge} non lu(s)`} />}</span>
+              <span>{l.label}</span>
+            </Link>
+          );
+        })}
+        <button type="button" onClick={ouvrir} aria-label="Plus : ouvrir le menu complet" aria-expanded={ouvert} aria-controls="menu-principal">
+          <span className="raccourci-icone"><MoreHorizontal size={22} strokeWidth={1.6} aria-hidden /></span>
+          <span>Plus</span>
+        </button>
+      </nav>
+    </>
+  );
+}
+
+/** Téléphone : chaque cellule de tableau reçoit le titre de sa colonne (les tableaux deviennent des cartes). */
+export function EtiquettesTableaux() {
+  const chemin = usePathname();
+  useEffect(() => {
+    const etiqueter = () => document.querySelectorAll("main table").forEach((t) => {
+      const titres = [...t.querySelectorAll("thead th")].map((th) => th.textContent?.trim() ?? "");
+      if (!titres.length) return;
+      t.classList.add("cartes-mobile");
+      t.querySelectorAll("tbody tr").forEach((tr) => [...tr.children].forEach((td, i) => {
+        if (titres[i] && !td.hasAttribute("data-label")) td.setAttribute("data-label", titres[i]);
+      }));
+    });
+    etiqueter();
+    const obs = new MutationObserver(etiqueter);
+    const main = document.querySelector("main");
+    if (main) obs.observe(main, { childList: true, subtree: true });
+    return () => obs.disconnect();
+  }, [chemin]);
+  return null;
+}
