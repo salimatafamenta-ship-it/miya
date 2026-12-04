@@ -64,6 +64,7 @@ export default async function EspaceLayout({ children }: { children: React.React
   ] : [
     { liens: [{ href: "/espace/assistant", label: "Assistant", icone: "assistant", exact: true }] },
     { titre: "Mon quotidien", liens: [
+      { href: "/espace/tableau#a-faire", label: "À traiter", icone: "taches", exact: true },
       { href: "/espace/dossiers", label: "Dossiers", icone: "dossiers" },
       { href: "/espace/emails", label: "E-mails", icone: "emails" },
     ] },

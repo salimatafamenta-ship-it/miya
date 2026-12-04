@@ -1,5 +1,5 @@
 "use client";
-import { X } from "lucide-react";
+import { FileText, Upload, X } from "lucide-react";
 
 import { useEffect, useRef, useState } from "react";
 
@@ -51,6 +51,7 @@ export function PiecesJointes({ name, texte = "Ordonnance, carte mutuelle, devis
   const [survol, setSurvol] = useState(false);
   const [prepa, setPrepa] = useState(false);
   const champ = useRef<HTMLInputElement>(null);
+  const selection = useRef<HTMLInputElement>(null);
 
   // Le vrai champ du formulaire reflète la liste affichée
   useEffect(() => {
@@ -103,22 +104,26 @@ export function PiecesJointes({ name, texte = "Ordonnance, carte mutuelle, devis
   return (
     <div className="stack pieces">
       <input ref={champ} type="file" name={name} multiple hidden tabIndex={-1} aria-hidden />
-      <label className={`dropzone${survol ? " survol" : ""}`}
+      <div className={`dropzone pieces-depot${survol ? " survol" : ""}`}
         onDragOver={(e) => { e.preventDefault(); setSurvol(true); }}
         onDragLeave={() => setSurvol(false)}
         onDrop={(e) => { e.preventDefault(); setSurvol(false); ajouter(e.dataTransfer.files); }}>
-        <input type="file" multiple accept="image/*,application/pdf"
+        <input ref={selection} type="file" multiple accept="image/*,application/pdf" hidden tabIndex={-1}
           onChange={(e) => { ajouter(e.target.files); e.target.value = ""; }} />
-        <strong>{prepa ? "Préparation des fichiers…" : pieces.length ? "Ajouter d'autres documents" : `${texte}`}</strong>
-        <span className="muted">Photo ou PDF, un ou plusieurs à la fois (cliquez ou glissez ici).</span>
-      </label>
+        <span className="pieces-depot-icone"><Upload size={24} strokeWidth={1.75} aria-hidden /></span>
+        <strong>{prepa ? "Préparation des fichiers…" : pieces.length ? "Ajouter d’autres documents" : texte}</strong>
+        <span className="muted">Photo ou PDF, un ou plusieurs à la fois.</span>
+        <button type="button" className="btn secondaire" onClick={() => selection.current?.click()} disabled={prepa}>Choisir des fichiers</button>
+        <span className="muted pieces-glisser">Vous pouvez également les glisser ici.</span>
+        {prepa && <span className="sr-only" role="status">Préparation des fichiers.</span>}
+      </div>
 
       {!!pieces.length && (
         <ul className="pieces-liste">
           {pieces.map((p, i) => (
             <li key={p.id}>
               <a href={p.apercu} target="_blank" rel="noreferrer" className="pieces-vignette" title="Voir">
-                {p.fichier.type.startsWith("image/") ? <img src={p.apercu} alt={p.fichier.name} /> : <span>PDF</span>}
+                {p.fichier.type.startsWith("image/") ? <img src={p.apercu} alt={p.fichier.name} /> : <span className="pieces-pdf"><FileText size={22} strokeWidth={1.75} aria-hidden />PDF</span>}
               </a>
               <div className="stack pieces-info">
                 <span className="pieces-nom">{p.fichier.name}</span>

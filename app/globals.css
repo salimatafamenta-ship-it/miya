@@ -1832,3 +1832,72 @@ main .depot-compact textarea:focus { box-shadow:none; outline:none; }
 }
 @media(max-width:359px) { .accueil-indicateurs { grid-template-columns:minmax(0,1fr); } }
 @media(prefers-reduced-motion:reduce) { .accueil-suggestion:active,.accueil-indicateur:active { transform:none; } }
+
+/* O02–O03 : fiches de dossiers, choix de vente, pièces jointes. */
+.dossiers-page .dossiers-vue { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.dossiers-compteur { font-size:13px; color:var(--muted); }
+.dossiers-page .filtres-dossiers { padding:16px; background:var(--card); border:1px solid var(--border); border-radius:16px; }
+.dossiers-page .filtres-ligne2 { align-items:center; }
+.dossiers-page .filtres-ligne2 .champ { min-width:180px; flex:1 1 200px; }
+.dossiers-page .filtres-ligne2 .case { min-height:44px; }
+.dossiers-page .filtre-inactif { color:var(--muted); opacity:.65; cursor:default; }
+.dossiers-page .table-dossiers td { overflow-wrap:anywhere; }
+.dossiers-page .table-dossiers th { white-space:normal; }
+.dossiers-page .table-dossiers td.resume { min-width:140px; }
+.dossiers-page .carte-dossier dl { gap:8px; }
+.dossiers-page .carte-dossier dl > div { padding:5px 0; border-top:1px solid var(--border); align-items:center; gap:12px; }
+.dossiers-page .carte-dossier .carte-titre strong { color:var(--text); font-size:16px; opacity:1; }
+.dossiers-page .carte-dossier .chip { max-width:100%; white-space:normal; text-align:right; }
+.vente-form { gap:16px; }
+main .vente-section { display:flex; flex-direction:column; gap:16px; border:1px solid var(--border); background:var(--card); border-radius:16px; box-shadow:none; padding:24px; min-width:0; }
+.vente-form fieldset.vente-section legend { float:left; display:block; padding:0; margin:0; font-size:20px; font-weight:600; color:var(--text); }
+.vente-section h2,.vente-section h3 { margin:0; }
+.vente-section > label { display:flex; flex-direction:column; gap:8px; }
+.vente-section .champs-2 label { min-width:0; display:flex; flex-direction:column; gap:6px; }
+.vente-section .champs-2 :is(input,select) { width:100%; min-width:0; }
+.vente-aide { font-size:14px; color:var(--muted); line-height:1.55; margin:0; }
+.vente-choix { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+main .vente-option { position:relative; min-width:0; min-height:56px; padding:12px 14px; border:1px solid var(--border); border-radius:12px; display:flex; flex-direction:row; align-items:center; gap:10px; background:var(--card); color:var(--text); cursor:pointer; transition:background 180ms var(--ease),border-color 180ms var(--ease); }
+main .vente-option.selectionnee { border-color:var(--focus); background:var(--sidebar); font-weight:600; }
+.vente-option span { flex:1; min-width:0; overflow-wrap:anywhere; }
+.vente-option svg,.vente-option input { flex:none; }
+.vente-option:focus-within { outline:2px solid var(--focus); outline-offset:2px; }
+@media(hover:hover) { .vente-option:hover { background:var(--hover); } }
+main .vente-case { display:flex; align-items:center; gap:12px; flex-direction:row; min-height:48px; }
+.vente-case input { flex:none; accent-color:var(--primary); }
+.vente-case span { flex:1; min-width:0; display:flex; flex-direction:column; gap:4px; }
+.vente-case small { font-size:13px; color:var(--muted); font-weight:400; }
+.vente-envoi { display:flex; flex-direction:column; gap:12px; border:1px solid var(--border); border-radius:16px; background:var(--card); padding:16px 24px; }
+.vente-envoi .btn { align-self:flex-end; min-width:200px; justify-content:center; }
+.vente-envoi .error { margin:0; }
+.vente-spinner { animation:tourne 800ms linear infinite; }
+.pieces .pieces-depot { display:flex; flex-direction:column; align-items:center; gap:8px; padding:20px 16px; border:1px dashed var(--border); border-radius:12px; cursor:default; background:var(--bg); }
+.pieces .pieces-depot.survol { border-color:var(--focus); background:var(--hover); }
+.pieces-depot-icone { width:44px; height:44px; border-radius:12px; display:grid; place-items:center; background:var(--sidebar); color:var(--text); }
+.pieces .pieces-depot strong { font-size:15px; color:var(--text); }
+.pieces .pieces-depot .btn { margin-top:4px; }
+.pieces .pieces-glisser { font-size:12px; }
+.pieces .pieces-liste li { min-width:0; align-items:flex-start; padding:12px; border-radius:12px; }
+.pieces .pieces-vignette { width:56px; height:56px; border-radius:10px; }
+.pieces .pieces-info { min-width:0; gap:4px; }
+.pieces .pieces-nom { color:var(--text); overflow-wrap:anywhere; }
+.pieces .pieces-info select { max-width:100%; width:100%; }
+.pieces .pieces-liste li > button { flex:none; min-width:44px; min-height:44px; padding:8px; }
+.pieces-pdf { display:flex; flex-direction:column; align-items:center; gap:2px; font-size:11px; }
+@media(max-width:900px) {
+  .dossiers-page .filtres-dossiers { padding:12px; }
+  .dossiers-page .filtres-ligne2 { gap:8px; }
+  .dossiers-page .filtres-ligne2 .champ { flex-basis:100%; }
+  .dossiers-page .dossiers-vue { gap:8px; }
+  main .vente-section { padding:16px; gap:12px; }
+  .vente-form fieldset.vente-section legend { font-size:18px; }
+  .vente-choix { grid-template-columns:minmax(0,1fr); }
+  main .vente-option { min-height:48px; padding:10px 12px; }
+  .vente-envoi { padding:16px; }
+  .vente-envoi .btn { align-self:stretch; min-width:0; }
+  .pieces .pieces-depot { padding:16px; }
+  .pieces .pieces-glisser { display:none; }
+  .pieces .pieces-liste li { gap:8px; padding:8px; }
+  .pieces .pieces-vignette { width:44px; height:44px; }
+  .pieces .pieces-liste li > button { min-width:48px; min-height:48px; }
+}
