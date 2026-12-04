@@ -52,7 +52,7 @@ export function FenetreConnaissances() {
         <div className="fenetre-questions stack">
           {questions.map((q) => (
             <div key={q.id} className="stack">
-              <strong>{q.label}{f.preremplies.includes(q.id) && <span className="badge etape-commande">{q.id.startsWith("mail.") || q.id.endsWith(".facturation") || q.id === "docs.relance" ? " proposé par Miya" : " repris de votre questionnaire"}</span>}</strong>
+              <strong>{q.label}{f.preremplies.includes(q.id) && <span className="chip">{q.id.startsWith("mail.") || q.id.endsWith(".facturation") || q.id === "docs.relance" ? " proposé par Miya" : " repris de votre questionnaire"}</span>}</strong>
               {q.aide && <span className="muted">{q.aide}</span>}
               <Champ q={q} valeur={rep[q.id]} maj={(v) => setRep({ ...rep, [q.id]: v })} />
             </div>

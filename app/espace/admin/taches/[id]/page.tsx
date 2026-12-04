@@ -43,7 +43,7 @@ export default async function TacheMiya({ params, searchParams }: {
     <div className="stack-lg">
       <p><Link href="/espace/admin/taches"><ArrowLeft size={18} strokeWidth={1.75} aria-hidden />Tâches de Miya</Link></p>
       <div className="row between">
-        <h1>{t.titre} {t.publie ? <span className="badge etape-paye">Publiée</span> : <span className="badge etape-devis">Brouillon</span>}</h1>
+        <h1>{t.titre} {t.publie ? <span className="chip succes">Publiée</span> : <span className="chip">Brouillon</span>}</h1>
         <div className="row">
           <form action={testerTacheMiya.bind(null, t.id)}><button><Play size={20} strokeWidth={1.75} aria-hidden />Tester dans le navigateur</button></form>
           <form action={montrerTacheMiya.bind(null, t.id)}><button className="secondary">Je lui montre</button></form>

@@ -44,6 +44,7 @@ function appliquerTheme(t: Theme) {
   const r = document.documentElement;
   if (t === "systeme") r.removeAttribute("data-theme"); else r.setAttribute("data-theme", t === "sombre" ? "dark" : "light");
   try { if (t === "systeme") localStorage.removeItem("miya-theme"); else localStorage.setItem("miya-theme", t); } catch { /* navigation privée */ }
+  window.dispatchEvent(new CustomEvent("miya-theme", { detail: t }));
 }
 
 export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversations, compte, deconnexion }: {
@@ -67,6 +68,9 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
   useEffect(() => {
     setTheme(lireTheme());
     setReduite(document.documentElement.dataset.barre === "reduite");
+    const suivre = (e: Event) => setTheme((e as CustomEvent<Theme>).detail);
+    window.addEventListener("miya-theme", suivre);
+    return () => window.removeEventListener("miya-theme", suivre);
   }, []);
 
   const fermer = useCallback(() => {
@@ -227,4 +231,44 @@ export function EtiquettesTableaux() {
     return () => obs.disconnect();
   }, [chemin]);
   return null;
+}
+
+/** Pages hors menu : nom affiché dans la barre haute (le lien du menu le plus proche sert sinon). */
+const TITRES_HORS_MENU: [RegExp, string][] = [
+  [/^\/espace\/dossiers\/[^/]+/, "Dossier client"],
+  [/^\/espace\/agents\/[^/]+/, "Assistant métier"],
+  [/^\/espace\/support\/[^/]+/, "Demande d'aide"],
+  [/^\/espace\/admin\/tickets\/[^/]+/, "Ticket"],
+  [/^\/espace\/admin\/clients\/[^/]+/, "Fiche client"],
+  [/^\/espace\/admin\/taches\/[^/]+/, "Éditeur de tâche"],
+  [/^\/espace\/missions\/[^/]+/, "Mission web"],
+  [/^\/espace\/vente/, "Nouvelle vente"],
+];
+
+/** PC : barre haute collante de 64 px avec le nom de la page et le choix clair / sombre (§4). */
+export function EntetePage({ liens, defaut }: { liens: LienNav[]; defaut: string }) {
+  const chemin = usePathname();
+  const [theme, setTheme] = useState<Theme>("systeme");
+  const [systemeSombre, setSystemeSombre] = useState(false);
+  useEffect(() => {
+    setTheme(lireTheme());
+    setSystemeSombre(!!window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+    const suivre = (e: Event) => setTheme((e as CustomEvent<Theme>).detail);
+    window.addEventListener("miya-theme", suivre);
+    return () => window.removeEventListener("miya-theme", suivre);
+  }, []);
+  const horsMenu = TITRES_HORS_MENU.find(([r]) => r.test(chemin))?.[1];
+  // Le lien actif le plus précis (racine la plus longue) donne le nom de la page
+  const actif = liens.filter((l) => estActif(chemin, l)).sort((a, b) => b.href.length - a.href.length)[0];
+  const titre = horsMenu ?? actif?.label ?? defaut;
+  const sombre = theme === "sombre" || (theme === "systeme" && systemeSombre);
+  return (
+    <header className="entete-page">
+      <p className="entete-titre">{titre}</p>
+      <button type="button" className="icone-btn" onClick={() => appliquerTheme(sombre ? "clair" : "sombre")}
+        aria-label={sombre ? "Passer en thème clair" : "Passer en thème sombre"} title={sombre ? "Thème clair" : "Thème sombre"}>
+        {sombre ? <Sun size={20} strokeWidth={1.75} aria-hidden /> : <Moon size={20} strokeWidth={1.75} aria-hidden />}
+      </button>
+    </header>
+  );
 }

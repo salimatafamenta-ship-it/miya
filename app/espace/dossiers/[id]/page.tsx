@@ -64,11 +64,11 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const fil: Evenement[] = [
     ...(obs ?? []).map((o) => ({
       t: o.created_at, genre: o.genre ?? "note",
-      icone: o.genre === "commentaire" ? "" : o.genre === "correction" ? "" : o.auteur === "ia" ? "" : "",
+      icone: o.genre === "commentaire" ? "MessageCircle" : o.genre === "correction" ? "Pencil" : o.auteur === "ia" ? "Sparkles" : "User",
       qui: o.auteur === "ia" ? `Miya · ${o.agent_id ?? ""}` : (o.auteur_nom ?? "Opticien"), texte: o.texte,
     })),
     ...(missions ?? []).map((m) => ({
-      t: m.created_at, genre: "mission", icone: "", qui: "Miya · robot",
+      t: m.created_at, genre: "mission", icone: "Workflow", qui: "Miya · robot",
       texte: `${m.titre} — ${MISSION_STATUT[m.statut] ?? m.statut}`, lien: `/espace/missions/${m.id}`,
     })),
     // Le robot attend une réponse : sa question devient un message de Miya dans la conversation

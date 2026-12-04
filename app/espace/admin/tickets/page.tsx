@@ -62,7 +62,7 @@ export default async function TicketsAdminPage({ searchParams }: { searchParams:
               <li key={t.id}>
                 <Link href={`/espace/admin/tickets/${t.id}`} className={t.non_lu_admin ? "non-lu" : ""}>
                   <span className="muted">{numeroTicket(t.numero)} · {nomMagasin.get(t.owner_id) ?? "Magasin"}{t.auteur_nom ? ` (${t.auteur_nom})` : ""}</span>
-                  <strong>{t.non_lu_admin && <span className="pastille-rouge" aria-label="Non lu" />}{t.urgence === "urgente" ? "" : ""}{t.titre}</strong>
+                  <strong>{t.non_lu_admin && <span className="pastille-rouge" aria-label="Non lu" />}{t.urgence === "urgente" && <span className="chip danger">Urgent</span>} {t.titre}</strong>
                   <span className="muted">{LIBELLE_STATUT_ADMIN[t.statut]} · {LIBELLE_CATEGORIE[t.categorie]} · {new Date(t.updated_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" })}</span>
                 </Link>
               </li>

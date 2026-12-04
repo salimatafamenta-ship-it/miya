@@ -60,7 +60,7 @@ export default async function TachesMiya({ searchParams }: { searchParams: Promi
               <td>{t.site ?? "—"}</td>
               <td className="muted">{LIBELLE_DECLENCHEUR[t.declencheur] ?? t.declencheur}</td>
               <td>{etapesDe(t).length}</td>
-              <td>{t.publie ? <span className="badge etape-paye">Publiée</span> : <span className="badge etape-devis">Brouillon</span>}</td>
+              <td>{t.publie ? <span className="chip succes">Publiée</span> : <span className="chip">Brouillon</span>}</td>
               <td className="muted">{new Date(t.updated_at).toLocaleDateString("fr-FR")}</td>
             </tr>
           ))}

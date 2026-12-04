@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, Square } from "lucide-react";
+import { ArrowUp, Check, Circle, Square } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -148,7 +148,7 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
                   {b.actions.map((a) => (
                     <li key={a.id} className={`action${a.ecriture ? " ecriture" : ""}${a.ok === false ? " echec" : ""}${a.confirmation?.etat === "attente" ? " a-confirmer" : ""}`}>
                       <span className="action-etat" aria-hidden>
-                        {a.confirmation?.etat === "attente" ? "?" : a.ok === undefined ? <span className="rond-attente" /> : a.ok ? (a.ecriture ? "" : "") : "!"}
+                        {a.confirmation?.etat === "attente" ? "?" : a.ok === undefined ? <span className="rond-attente" /> : a.ok ? (a.ecriture ? <Check size={14} strokeWidth={1.75} aria-hidden /> : <Circle size={8} strokeWidth={1.75} aria-hidden />) : "!"}
                       </span>
                       <span>
                         {a.confirmation ? a.confirmation.texte : (LIBELLE_OUTIL[a.nom] ?? a.nom)}
@@ -158,7 +158,7 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
                       {a.confirmation?.etat === "attente" ? (
                         <span className="row action-boutons">
                           <button type="button" className="petit" disabled={enCours || !!confirmant} onClick={() => decider(a, true)}>
-                            {confirmant === a.id ? "" : "Confirmer"}
+                            {confirmant === a.id ? "Confirmation…" : "Confirmer"}
                           </button>
                           <button type="button" className="secondary petit" disabled={enCours || !!confirmant} onClick={() => decider(a, false)}>Annuler</button>
                         </span>

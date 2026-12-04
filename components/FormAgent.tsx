@@ -1,4 +1,5 @@
 "use client";
+import { Camera } from "lucide-react";
 
 import { useActionState } from "react";
 import { getAgent } from "@/lib/agents/definitions";
@@ -18,7 +19,7 @@ export function FormAgent({ agentId, factures }: { agentId: string; factures: { 
         {agent.fichier !== "aucun" && (
           <label className="dropzone">
             <input type="file" name="fichier" accept="image/*,application/pdf" multiple required={agent.fichier === "requis"} />
-            <span className="big"></span>
+            <span className="tuile-icone"><Camera size={20} strokeWidth={1.75} aria-hidden /></span>
             <strong>{agent.aideFichier}</strong>
             <span className="muted">Vous pouvez en choisir plusieurs d'un coup.</span>
           </label>

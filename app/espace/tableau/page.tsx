@@ -1,5 +1,5 @@
 import { IconeMetier } from "@/components/IconeMetier";
-import { Play } from "lucide-react";
+import { ListChecks, Play } from "lucide-react";
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { AGENTS } from "@/lib/agents/definitions";
@@ -83,7 +83,7 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
             {tachesMiya.map((t) => (
               <form key={t.id} action={lancerTacheMiya} className="tuile">
                 <input type="hidden" name="tache_id" value={t.id} />
-                <span className="big"></span>
+                <span className="tuile-icone"><ListChecks size={20} strokeWidth={1.75} aria-hidden /></span>
                 <strong>{t.titre}</strong>
                 <span className="muted">{t.description || (t.site ? `Sur ${t.site}` : "")}</span>
                 <button className="secondary petit"><Play size={16} strokeWidth={1.75} aria-hidden />Lancer</button>

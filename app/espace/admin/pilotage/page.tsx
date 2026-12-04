@@ -67,8 +67,8 @@ export default async function Pilotage() {
                 <tr key={c.owner_id}>
                   <td><Link href={`/espace/admin/clients/${c.owner_id}`}><strong>{c.nom}</strong></Link></td>
                   <td className="muted">{c.logiciel}</td>
-                  <td>{e.essaiFini ? <span className="badge etape-pec_a_faire">Terminé le {dateFr(c.abonnement!.essai_fin)}</span>
-                    : <span className="badge etape-devis">{e.joursRestants === 0 ? "Finit aujourd'hui" : `J-${e.joursRestants}`}</span>}</td>
+                  <td>{e.essaiFini ? <span className="chip danger">Terminé le {dateFr(c.abonnement!.essai_fin)}</span>
+                    : <span className="chip attention">{e.joursRestants === 0 ? "Finit aujourd'hui" : `J-${e.joursRestants}`}</span>}</td>
                 </tr>
               );
             })}</tbody></table>

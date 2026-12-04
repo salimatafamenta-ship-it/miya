@@ -63,7 +63,7 @@ export default async function AdminPage() {
         <h2>Règles actives ({validees?.length ?? 0})</h2>
         {(validees ?? []).map((l) => (
           <div key={l.id} className="row between lecon">
-            <span><strong>{l.agent_id}</strong> {l.origine === "admin" ? "" : ""} — {l.texte}</span>
+            <span><strong>{l.agent_id}</strong> · {l.origine === "admin" ? "vous" : "Miya"} — {l.texte}</span>
             <form action={statuerLecon.bind(null, l.id, "rejetee")}><button className="secondary">Retirer</button></form>
           </div>
         ))}

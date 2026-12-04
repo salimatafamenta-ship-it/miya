@@ -1,5 +1,5 @@
 import { IconeMetier } from "@/components/IconeMetier";
-import { ArrowLeft, ArrowRight } from "lucide-react";
+import { ArrowLeft, ArrowRight, Pencil } from "lucide-react";
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -60,8 +60,8 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
 
   const badges = (a: (typeof tous)[number]) => (
     <>
-      {estCompte(a) ? <span className="badge etape-paye">{aMdp.has(a.id) ? " " : ""}</span> : <span className="badge etape-devis"></span>}
-      {a.interface && <span className="badge etape-commande">{INTERFACES[a.interface]}</span>}
+      {estCompte(a) ? <span className="chip succes">{aMdp.has(a.id) ? "Compte · mot de passe" : "Compte"}</span> : <span className="chip">Favori</span>}
+      {a.interface && <span className="chip">{INTERFACES[a.interface]}</span>}
     </>
   );
 
@@ -113,14 +113,14 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
               <section key={c.id} className="card carte-site stack">
                 <div className="row between">
                   <h2 className="titre-icone"><IconeMetier nom={c.icone} />{c.titre}</h2>
-                  <span className="badge">{sites.length}</span>
+                  <span className="chip">{sites.length}</span>
                 </div>
                 <p className="muted">{c.aide}</p>
                 <ul className="sites-carte">
                   {sites.slice(0, PAR_CARTE).map((a) => (
                     <li key={a.id} className="row between">
                       <span><strong>{a.nom}</strong> {badges(a)}</span>
-                      <Link href={`${lien({ vue: "liste", type: c.id, q: a.nom })}#site-${a.id}`} className="link" aria-label={`Modifier ${a.nom}`}></Link>
+                      <Link href={`${lien({ vue: "liste", type: c.id, q: a.nom })}#site-${a.id}`} className="link" aria-label={`Modifier ${a.nom}`}><Pencil size={16} strokeWidth={1.75} aria-hidden /></Link>
                     </li>
                   ))}
                   {!sites.length && <li className="muted">Aucun site.</li>}

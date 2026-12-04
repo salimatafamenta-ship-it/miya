@@ -1,4 +1,5 @@
 "use client";
+import { Camera } from "lucide-react";
 
 import { useActionState, useState } from "react";
 import { deposer, type EtatAgent } from "@/app/espace/actions";
@@ -22,7 +23,7 @@ export function Depot() {
               setNomFichier(f.length > 1 ? `${f.length} documents : ${f.map((x) => x.name).join(", ")}` : f[0]?.name ?? "");
             }}
           />
-          <span className="big"></span>
+          <span className="tuile-icone"><Camera size={20} strokeWidth={1.75} aria-hidden /></span>
           <strong>{nomFichier || "Prendre en photo ou déposer un document"}</strong>
           <span className="muted">Un ou plusieurs documents d'un coup : ordonnance, carte mutuelle, devis, courrier…</span>
         </label>

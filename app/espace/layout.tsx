@@ -1,7 +1,7 @@
 import { FenetreConnaissances } from "@/components/FenetreConnaissances";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { EtiquettesTableaux, Navigation, type GroupeNav, type LienNav } from "@/components/Navigation";
+import { EntetePage, EtiquettesTableaux, Navigation, type GroupeNav, type LienNav } from "@/components/Navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { seDeconnecter } from "@/app/login/actions";
 import { dateFr, etatAcces, type Abonnement } from "@/lib/abonnements";
@@ -110,6 +110,8 @@ export default async function EspaceLayout({ children }: { children: React.React
       />
       <EtiquettesTableaux />
 
+      <div className="cadre-page">
+      <EntetePage liens={[...groupes.flatMap((g) => g.liens), ...raccourcis]} defaut={admin ? "Espace créateur" : nomMagasin} />
       <main className="content" id="contenu">
         {plateforme?.annonce_active && plateforme.annonce && (
           <p className="bandeau-demo annonce" role="status"><span className="pastille">Nouveau</span> {plateforme.annonce}</p>
@@ -143,6 +145,7 @@ export default async function EspaceLayout({ children }: { children: React.React
         {/* Aide accessible partout, même abonnement suspendu */}
         {!admin && <BoutonAide flottant />}
       </main>
+      </div>
     </div>
   );
 }
