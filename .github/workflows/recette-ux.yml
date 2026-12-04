@@ -45,3 +45,41 @@ jobs:
             next-apercu.log
           if-no-files-found: warn
           retention-days: 7
+  build-et-interactions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: http://localhost:54321
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: faux-public
+      SUPABASE_SECRET_KEY: faux-secret
+      NEXT_PUBLIC_SITE_URL: http://localhost:3100
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Compilation de production et interactions sans écriture
+        run: |
+          node scripts/apercu/faux-supabase.mjs > faux-build.log 2>&1 &
+          npm run build
+          npm run start -- -p 3100 > next-build.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:3100/login >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://localhost:3100/login >/dev/null
+          node scripts/apercu/interactions.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: interactions-ux
+          path: |
+            faux-build.log
+            next-build.log
+            rapport-interactions.json
+          if-no-files-found: warn
+          retention-days: 7

@@ -28,7 +28,7 @@ export function Depot({ compact = false }: { compact?: boolean }) {
   return (
     <>
       {compact ? <form action={action} className="depot-compact" aria-label="Demander une opération à Miya">
-        <textarea ref={texteRef} name="texte" rows={1} value={texte} onChange={e => setTexte(e.target.value)}
+        <textarea ref={texteRef} name="texte" rows={1} readOnly={pending} value={texte} onChange={e => setTexte(e.target.value)}
           placeholder="Demandez quelque chose à Miya…" aria-label="Votre demande"
           onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !pending && (texte.trim() || nomFichier)) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
         {nomFichier && <div className="depot-fichier"><Paperclip size={16} strokeWidth={1.75} aria-hidden /><span>{nomFichier}</span><button type="button" className="icone-btn" aria-label="Retirer les documents" disabled={pending} onClick={() => { if (fichierRef.current) fichierRef.current.value = ""; setNomFichier(""); }}><X size={18} strokeWidth={1.75} aria-hidden /></button></div>}

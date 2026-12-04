@@ -109,11 +109,12 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
   function choisirTheme(t: Theme) { setTheme(t); appliquerTheme(t); }
 
   const ouvrir = (e: React.MouseEvent<HTMLButtonElement>) => { declencheurRef.current = e.currentTarget; setOuvert(true); };
+  const fermerSurLien = () => { if (ouvert) fermer(); };
 
   const lien = (l: LienNav) => {
     const actif = estActif(chemin, l);
     return (
-      <Link key={l.href + l.label} href={l.href} className={`nav-lien${actif ? " actif" : ""}`} aria-current={actif ? "page" : undefined} title={reduite ? l.label : undefined}>
+      <Link key={l.href + l.label} href={l.href} onClick={fermerSurLien} className={`nav-lien${actif ? " actif" : ""}`} aria-current={actif ? "page" : undefined} title={reduite ? l.label : undefined}>
         <Icone nom={l.icone} />
         <span className="nav-libelle">{l.label}</span>
         {!!l.badge && <span className="nav-badge" aria-label={`${l.badge} non lu(s)`}>{l.badge}</span>}
@@ -136,7 +137,7 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
 
       <aside id="menu-principal" ref={tiroirRef} className={`nav${ouvert ? " ouvert" : ""}`} aria-label="Navigation principale">
         <div className="nav-tete">
-          <Link href={raccourcis[0]?.href ?? "/espace"} className="brand" aria-label="miya, accueil">
+          <Link href={raccourcis[0]?.href ?? "/espace"} onClick={fermerSurLien} className="brand" aria-label="miya, accueil">
             <span className="logo-miya">miya</span>
             <small className="nav-libelle">{sousTitre}</small>
           </Link>
@@ -151,7 +152,7 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
 
         <div className="nav-defile">
           {bouton && (
-            <Link href={bouton.href} className="nav-bouton" title={reduite ? bouton.label : undefined}>
+            <Link href={bouton.href} onClick={fermerSurLien} className="nav-bouton" title={reduite ? bouton.label : undefined}>
               <Icone nom={bouton.icone} /><span className="nav-libelle">{bouton.label}</span>
             </Link>
           )}
@@ -162,7 +163,7 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
               <nav key={cle} className="nav-groupe" aria-label={g.titre ?? "Principal"}>
                 {g.titre && (g.href ? (
                   <div className="nav-groupe-tete">
-                    <Link href={g.href} className={`nav-titre nav-portail${chemin === g.href ? " actif" : ""}`} title={g.titre} aria-current={chemin === g.href ? "page" : undefined}>
+                    <Link href={g.href} onClick={fermerSurLien} className={`nav-titre nav-portail${chemin === g.href ? " actif" : ""}`} title={g.titre} aria-current={chemin === g.href ? "page" : undefined}>
                       <Icone nom={g.titre === "Magasin pilote" ? "magasin" : "savoir"} /><span className="nav-libelle">{g.titre}</span>
                     </Link>
                     <button type="button" className="icone-btn nav-groupe-toggle" aria-label={`${replie ? "Déplier" : "Replier"} ${g.titre}`} aria-expanded={!replie} onClick={() => setReplies((r) => ({ ...r, [cle]: !replie }))}>
@@ -183,7 +184,7 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
             <nav className="nav-groupe nav-conversations" aria-label="Conversations récentes">
               <p className="nav-titre statique"><span className="nav-libelle">Conversations récentes</span></p>
               {conversations.map((c) => (
-                <Link key={c.id} href={`/espace/admin/assistant?c=${c.id}`} className="nav-lien conversation" title={c.titre}>
+                <Link key={c.id} href={`/espace/admin/assistant?c=${c.id}`} onClick={fermerSurLien} className="nav-lien conversation" title={c.titre}>
                   <span className="nav-libelle">{c.titre}</span>
                 </Link>
               ))}
