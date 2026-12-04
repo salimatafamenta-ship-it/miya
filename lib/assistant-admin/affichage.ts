@@ -3,7 +3,8 @@
 export type Action = {
   id: string; nom: string; ecriture: boolean; ok?: boolean; lien?: string; erreur?: string;
   /** Action lourde : attend le bouton du créateur (l'entrée reste côté serveur jusqu'au clic). */
-  confirmation?: { texte: string; etat: "attente" | "confirmee" | "annulee"; input?: unknown };
+  /** `cree` : moment de la demande (une demande trop ancienne expire, voir DUREE_CONFIRMATION_MS). */
+  confirmation?: { texte: string; etat: "attente" | "confirmee" | "annulee" | "expiree"; input?: unknown; cree?: string };
 };
 export type Bulle = { role: "user" | "assistant"; texte: string; actions: Action[]; erreur?: string };
 
@@ -36,3 +37,6 @@ export const LIBELLE_OUTIL: Record<string, string> = {
   lister_prospects: "Prospects",
   changer_statut_prospect: "Statut de prospect modifié",
 };
+
+/** Une demande de confirmation reste valable 30 minutes : au-delà, il faut redemander à l'assistant. */
+export const DUREE_CONFIRMATION_MS = 30 * 60_000;

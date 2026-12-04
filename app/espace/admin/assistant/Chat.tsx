@@ -93,7 +93,7 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
         }
       }
     } catch {
-      majDerniere((b) => ({ ...b, erreur: arret.signal.aborted ? "⏹ Arrêté." : "Connexion perdue. Réessayez." }));
+      majDerniere((b) => ({ ...b, erreur: arret.signal.aborted ? "Réponse arrêtée. Les actions déjà marquées ✓ restent faites ; aucune mission n'a été arrêtée." : "Connexion perdue. Réessayez." }));
     } finally {
       arretRef.current = null;
       setEnCours(false);
@@ -116,7 +116,8 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
       const r = await rep.json().catch(() => ({}));
       const maj: Action = rep.ok && r.action ? r.action : { ...a, erreur: r.error ?? `Erreur ${rep.status}` };
       setBulles((l) => l.map((b) => ({ ...b, actions: b.actions.map((x) => (x.id === a.id ? maj : x)) })));
-      if (rep.ok) router.refresh();
+      // 409 : déjà traitée ailleurs (autre onglet, double clic) → on recharge l'état réel
+        if (rep.ok || rep.status === 409) router.refresh();
     } catch {
       setBulles((l) => l.map((b) => ({ ...b, actions: b.actions.map((x) => (x.id === a.id ? { ...x, erreur: "Connexion perdue. Réessayez." } : x)) })));
     } finally {

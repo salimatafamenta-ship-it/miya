@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { executerConfirme, reparerApresArret, tourDeConversation } from "@/lib/assistant-admin/agent";
-import { LIBELLE_OUTIL, type Bulle } from "@/lib/assistant-admin/affichage";
+import { DUREE_CONFIRMATION_MS, LIBELLE_OUTIL, type Bulle } from "@/lib/assistant-admin/affichage";
 
 export const maxDuration = 300;
 
@@ -62,13 +62,13 @@ export async function POST(req: NextRequest) {
           else if (ev.t === "outil") bulle.actions.push({ id: ev.id, nom: ev.nom, ecriture: ev.ecriture });
           else if (ev.t === "resultat") Object.assign(bulle.actions.find((a) => a.id === ev.id) ?? {}, { ok: ev.ok, lien: ev.lien, erreur: ev.erreur });
           else if (ev.t === "confirmation") Object.assign(bulle.actions.find((a) => a.id === ev.id) ?? {}, {
-            confirmation: { texte: ev.texte, etat: "attente", input: entrees.get(ev.id) },
+            confirmation: { texte: ev.texte, etat: "attente", input: entrees.get(ev.id), cree: new Date().toISOString() },
           });
           else if (ev.t === "erreur") bulle.erreur = ev.v;
         }
-        if (arret.signal.aborted) bulle.erreur = "⏹ Arrêté.";
+        if (arret.signal.aborted) bulle.erreur = "Réponse arrêtée. Les actions déjà marquées ✓ restent faites ; aucune mission n'a été arrêtée.";
       } catch (e) {
-        const v = arret.signal.aborted ? "⏹ Arrêté."
+        const v = arret.signal.aborted ? "Réponse arrêtée. Les actions déjà marquées ✓ restent faites ; aucune mission n'a été arrêtée."
           : e instanceof Anthropic.RateLimitError ? "Claude est très sollicité : réessayez dans un instant."
           : e instanceof Anthropic.AuthenticationError ? "Clé Claude manquante ou invalide (ANTHROPIC_API_KEY)."
           : e instanceof Anthropic.PermissionDeniedError ? "Accès refusé par Claude : vérifiez la clé et l'espace de travail Anthropic."
@@ -103,10 +103,30 @@ async function confirmer(db: Db, ownerId: string, convId: string, actionId: stri
   if (!action?.confirmation) return Response.json({ error: "Action introuvable." }, { status: 404 });
   if (action.confirmation.etat !== "attente") return Response.json({ action: { ...action, confirmation: { ...action.confirmation, input: undefined } } });
 
-  const { texte, input } = action.confirmation;
+  const { texte, input, cree } = action.confirmation;
+  const sansEntree = () => ({ ...action, confirmation: { ...action.confirmation!, input: undefined } });
+
+  // Demande trop ancienne (ou d'avant la protection) : on ne l'exécute pas, il faut redemander
+  if (accepte && (!cree || Date.now() - new Date(cree).getTime() > DUREE_CONFIRMATION_MS)) {
+    action.confirmation = { texte, etat: "expiree", cree };
+    Object.assign(action, { ok: false, erreur: "Demande expirée : redemandez à l'assistant. Rien n'a été fait." });
+    messages.push({ role: "user", content: `[Bouton] La demande « ${texte} » a expiré avant d'être confirmée. Rien n'a été fait.` });
+    await db.from("admin_conversations").update({ messages, affichage, updated_at: new Date().toISOString() }).eq("id", data.id);
+    return Response.json({ action: sansEntree() });
+  }
+
+  // Un seul clic compte : la première décision enregistrée gagne (double clic, deux onglets, rejeu)
+  const { error: dejaPris } = await db.from("assistant_confirmations")
+    .insert({ action_id: actionId, conversation_id: data.id, owner_id: ownerId, decision: accepte ? "confirmee" : "annulee" });
+  if (dejaPris) {
+    if (dejaPris.code === "23505") return Response.json({ error: "Cette demande a déjà été traitée." }, { status: 409 });
+    console.error("assistant admin : protection des confirmations indisponible", dejaPris.message);
+    return Response.json({ error: "Protection contre le double clic indisponible : rien n'a été fait. Réessayez plus tard." }, { status: 503 });
+  }
+
   let note: string;
   if (!accepte) {
-    action.confirmation = { texte, etat: "annulee" };
+    action.confirmation = { texte, etat: "annulee", cree };
     action.ok = false; action.erreur = "Annulé";
     note = `[Bouton] Le créateur a annulé : « ${texte} ». Rien n'a été fait.`;
   } else {
@@ -119,7 +139,7 @@ async function confirmer(db: Db, ownerId: string, convId: string, actionId: stri
       Object.assign(action, { ok: false, erreur: msg });
       note = `[Bouton] Le créateur a confirmé « ${texte} », mais l'action a échoué : ${msg}`;
     }
-    action.confirmation = { texte, etat: "confirmee" };
+    action.confirmation = { texte, etat: "confirmee", cree };
   }
   // Le modèle le saura au prochain message (deux messages « user » qui se suivent sont fusionnés par l'API)
   messages.push({ role: "user", content: note });
