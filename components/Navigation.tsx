@@ -24,16 +24,16 @@ const ICONES: Record<string, LucideIcon> = {
 };
 
 export type LienNav = { href: string; label: string; icone: string; badge?: number; exact?: boolean; racine?: string };
-export type GroupeNav = { titre?: string; liens: LienNav[] };
+export type GroupeNav = { titre?: string; href?: string; liens: LienNav[] };
 
 function estActif(chemin: string, l: LienNav) {
   const racine = l.racine ?? l.href.split("?")[0];
   return chemin === racine || (!l.exact && chemin.startsWith(`${racine}/`));
 }
 
-function Icone({ nom, taille = 18 }: { nom: string; taille?: number }) {
+function Icone({ nom, taille = 20 }: { nom: string; taille?: number }) {
   const I = ICONES[nom] ?? MoreHorizontal;
-  return <I size={taille} strokeWidth={1.6} aria-hidden />;
+  return <I size={taille} strokeWidth={1.75} aria-hidden />;
 }
 
 type Theme = "clair" | "sombre" | "systeme";
@@ -84,7 +84,15 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
   // Tiroir ouvert : Échap ferme, le focus entre dans le menu, la page derrière ne défile pas
   useEffect(() => {
     if (!ouvert) return;
-    const touche = (e: KeyboardEvent) => { if (e.key === "Escape") fermer(); };
+    const touche = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { fermer(); return; }
+      if (e.key !== "Tab" || !tiroirRef.current) return;
+      const focusables = Array.from(tiroirRef.current.querySelectorAll<HTMLElement>("a[href],button:not([disabled]),[tabindex='0']")).filter(el => el.getClientRects().length > 0);
+      const premier = focusables[0], dernier = focusables[focusables.length - 1];
+      if (!premier || !dernier) return;
+      if (e.shiftKey && (document.activeElement === premier || !tiroirRef.current.contains(document.activeElement))) { e.preventDefault(); dernier.focus(); }
+      else if (!e.shiftKey && (document.activeElement === dernier || !tiroirRef.current.contains(document.activeElement))) { e.preventDefault(); premier.focus(); }
+    };
     document.addEventListener("keydown", touche);
     document.body.classList.add("tiroir-ouvert");
     tiroirRef.current?.querySelector<HTMLElement>("a, button")?.focus();
@@ -152,12 +160,21 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
             const replie = !!replies[cle];
             return (
               <nav key={cle} className="nav-groupe" aria-label={g.titre ?? "Principal"}>
-                {g.titre && (
+                {g.titre && (g.href ? (
+                  <div className="nav-groupe-tete">
+                    <Link href={g.href} className={`nav-titre nav-portail${chemin === g.href ? " actif" : ""}`} title={g.titre} aria-current={chemin === g.href ? "page" : undefined}>
+                      <Icone nom={g.titre === "Magasin pilote" ? "magasin" : "savoir"} /><span className="nav-libelle">{g.titre}</span>
+                    </Link>
+                    <button type="button" className="icone-btn nav-groupe-toggle" aria-label={`${replie ? "Déplier" : "Replier"} ${g.titre}`} aria-expanded={!replie} onClick={() => setReplies((r) => ({ ...r, [cle]: !replie }))}>
+                      <ChevronDown size={16} strokeWidth={1.75} aria-hidden className="chevron" />
+                    </button>
+                  </div>
+                ) : (
                   <button type="button" className="nav-titre" aria-expanded={!replie} onClick={() => setReplies((r) => ({ ...r, [cle]: !replie }))}>
                     <span className="nav-libelle">{g.titre}</span>
-                    <ChevronDown size={14} strokeWidth={1.8} aria-hidden className="chevron" />
+                    <ChevronDown size={14} strokeWidth={1.75} aria-hidden className="chevron" />
                   </button>
-                )}
+                ))}
                 {!replie && g.liens.map(lien)}
               </nav>
             );
@@ -254,8 +271,11 @@ export function EntetePage({ liens, defaut }: { liens: LienNav[]; defaut: string
     setTheme(lireTheme());
     setSystemeSombre(!!window.matchMedia?.("(prefers-color-scheme: dark)").matches);
     const suivre = (e: Event) => setTheme((e as CustomEvent<Theme>).detail);
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const suivreSysteme = (event: MediaQueryListEvent) => setSystemeSombre(event.matches);
+    media.addEventListener("change", suivreSysteme);
     window.addEventListener("miya-theme", suivre);
-    return () => window.removeEventListener("miya-theme", suivre);
+    return () => { window.removeEventListener("miya-theme", suivre); media.removeEventListener("change", suivreSysteme); };
   }, []);
   const horsMenu = TITRES_HORS_MENU.find(([r]) => r.test(chemin))?.[1];
   // Le lien actif le plus précis (racine la plus longue) donne le nom de la page

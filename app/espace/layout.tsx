@@ -45,14 +45,14 @@ export default async function EspaceLayout({ children }: { children: React.React
       { href: "/espace/admin/facturation", label: "Abonnements et facturation", icone: "facturation" },
       { href: "/espace/admin/marketing", label: "Marketing", icone: "marketing" },
     ] },
-    { titre: "Intelligence Miya", liens: [
+    { titre: "Intelligence Miya", href: "/espace/admin/intelligence", liens: [
       { href: "/espace/admin/taches", label: "Tâches de Miya", icone: "taches" },
       { href: "/espace/apprendre", label: "Savoir-faire du robot", icone: "savoir" },
       { href: "/espace/admin", label: "Leçons et propositions", icone: "lecons", exact: true },
       { href: "/espace/missions", label: "Essais du robot", icone: "essais" },
       { href: "/espace/acces", label: "Sites et accès", icone: "acces" },
     ] },
-    { titre: "Magasin pilote", liens: [
+    { titre: "Magasin pilote", href: "/espace/admin/magasin-pilote", liens: [
       // Le magasin du compte créateur (accès aux pages de l'opticien)
       { href: "/espace/dossiers", label: "Dossiers du magasin", icone: "dossiers" },
       { href: "/espace/vente", label: "Nouvelle vente", icone: "vente" },
@@ -111,7 +111,7 @@ export default async function EspaceLayout({ children }: { children: React.React
       <EtiquettesTableaux />
 
       <div className="cadre-page">
-      <EntetePage liens={[...groupes.flatMap((g) => g.liens), ...raccourcis]} defaut={admin ? "Espace créateur" : nomMagasin} />
+      <EntetePage liens={[...groupes.flatMap((g) => [...(g.href && g.titre ? [{ href: g.href, label: g.titre, icone: "savoir", exact: true }] : []), ...g.liens]), ...raccourcis]} defaut={admin ? "Espace créateur" : nomMagasin} />
       <main className="content" id="contenu">
         {plateforme?.annonce_active && plateforme.annonce && (
           <p className="bandeau-demo annonce" role="status"><span className="pastille">Nouveau</span> {plateforme.annonce.replace(/^\s*nouveau\s*[:·—-]?\s*/i, "")}</p>

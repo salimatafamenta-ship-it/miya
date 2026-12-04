@@ -60,7 +60,7 @@ export default async function ApprendrePage({ searchParams }: { searchParams: Pr
         <p className="notice attention" role="note">Ajoutez d'abord un site (MyEasy, plateforme…) dans <Link href="/espace/acces">Sites et accès</Link>.</p>
       ) : (
         <div className="grille-2">
-          <section className="carte">
+          <section className="carte" id="demonstration">
             <h2>Montrer une tâche</h2>
             <p className="muted">Le robot ouvre le site et vous passe la main tout de suite. Faites la tâche comme d'habitude
               en commentant si vous voulez, puis rendez-lui la main : il rédige la procédure.</p>
@@ -76,7 +76,7 @@ export default async function ApprendrePage({ searchParams }: { searchParams: Pr
             </form>
           </section>
 
-          <section className="carte">
+          <section className="carte" id="procedure">
             <h2>Écrire une procédure</h2>
             <form action={ecrireSavoirFaire} className="stack">
               <label>Site
@@ -92,7 +92,7 @@ export default async function ApprendrePage({ searchParams }: { searchParams: Pr
         </div>
       )}
 
-      <section className="section">
+      <section className="section" id="savoir-faire">
         <h2>Ce que le robot sait faire ({savoirs?.length ?? 0})</h2>
         {(savoirs ?? []).map((s) => (
           <details key={s.id} className="depliable">

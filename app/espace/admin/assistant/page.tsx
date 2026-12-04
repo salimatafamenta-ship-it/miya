@@ -7,6 +7,7 @@ import { requireUser } from "@/lib/supabase/server";
 import type { Bulle } from "@/lib/assistant-admin/affichage";
 import { Chat } from "./Chat";
 import { SupprimerConversation } from "./SupprimerConversation";
+import { HistoriqueConversations } from "./HistoriqueConversations";
 
 async function supprimerConversation(id: string) {
   "use server";
@@ -34,8 +35,8 @@ export default async function Assistant({ searchParams }: { searchParams: Promis
   ]);
 
   return (
-    <div className="assistant">
-      <aside className="assistant-liste" aria-label="Conversations">
+    <div className="assistant-espace">
+      <HistoriqueConversations>
         <Link href="/espace/admin/assistant" className="nouvelle-conv"><Plus size={18} strokeWidth={1.75} aria-hidden />Nouvelle conversation</Link>
         <ul>
           {(conversations ?? []).map((x) => (
@@ -45,7 +46,7 @@ export default async function Assistant({ searchParams }: { searchParams: Promis
             </li>
           ))}
         </ul>
-      </aside>
+      </HistoriqueConversations>
       <Chat key={courante?.id ?? "nouvelle"} conversationId={courante?.id ?? null} initial={sansEntrees((courante?.affichage ?? []) as Bulle[])} />
     </div>
   );

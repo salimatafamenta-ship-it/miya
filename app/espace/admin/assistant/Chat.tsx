@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowUp, Check, Circle, CircleAlert, CircleHelp, Square } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Circle, CircleAlert, CircleHelp, Clock, Square, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -144,13 +144,31 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
   }
 
   const vide = bulles.length === 0;
+  // Libellés de présentation neutres : aucune réussite annoncée avant le résultat serveur.
+  const nomsActions: Record<string, string> = {
+    changer_statut_abonnement: "Changer le statut d'abonnement",
+    prolonger_essai: "Prolonger l'essai",
+    modifier_abonnement: "Modifier l'abonnement",
+    changer_mode_demo: "Changer le mode démonstration / réel",
+    creer_facture: "Créer une facture",
+    generer_factures_du_mois: "Générer les factures du mois",
+    changer_statut_facture: "Changer le statut de facture",
+    reperer_retards: "Repérer les retards",
+    creer_tache_miya: "Créer une tâche",
+    modifier_tache_miya: "Modifier une tâche",
+    publier_tache_miya: "Publication de tâche",
+    modifier_parametres: "Modifier les paramètres",
+    ajouter_regle_agent: "Ajouter une règle",
+    statuer_lecon: "Traiter une leçon",
+    changer_statut_prospect: "Changer le statut du prospect",
+  };
   return (
     <section className="chat">
       <div ref={filRef} className="chat-fil" onScroll={positionFil} role="log" aria-label="Conversation avec Miya" aria-live="polite">
         {vide ? (
           <div className="chat-accueil">
             <span className="chat-marque" aria-hidden>miya</span>
-            <h1>Comment puis-je vous aider ?</h1>
+            <h1>Que souhaitez-vous faire aujourd’hui ?</h1>
             <p className="muted">Demandez en français : je consulte, je crée ou je modifie (clients, abonnements, factures, tâches de Miya, paramètres).</p>
             <div className="chat-suggestions">
               {SUGGESTIONS.map((s) => <button key={s} type="button" className="puce" onClick={() => envoyer(s)}>{s}</button>)}
@@ -158,19 +176,24 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
           </div>
         ) : bulles.map((b, i) => (
           <div key={i} className={`message ${b.role}`}>
-            {b.role === "assistant" && <span className="chat-avatar" aria-hidden>miya</span>}
+            {b.role === "assistant" && <span className="chat-avatar">Miya</span>}
             <div className="message-corps">
               {b.actions.length > 0 && (
                 <ul className="actions">
-                  {b.actions.map((a) => (
-                    <li key={a.id} className={`action${a.ecriture ? " ecriture" : ""}${a.ok === false ? " echec" : ""}${a.confirmation?.etat === "attente" ? " a-confirmer" : ""}`}>
+                  {b.actions.map((a) => {
+                    const confirmation = a.confirmation?.etat;
+                    const actif = enCours && i === bulles.length - 1;
+                    const statut = confirmation === "attente" ? "À confirmer" : confirmation === "annulee" ? "Annulée" : confirmation === "expiree" ? "Expirée" : a.ok === false ? "Échec" : a.ok === true ? (a.ecriture ? "Effectuée" : "Consultée") : actif ? "En cours" : "Résultat non confirmé";
+                    const succes = a.ok === true && !["attente", "annulee", "expiree"].includes(confirmation ?? "");
+                    return (
+                    <li key={a.id} className={`action${succes && a.ecriture ? " ecriture" : ""}${a.ok === false ? " echec" : ""}${confirmation === "attente" ? " a-confirmer" : ""}`}>
                       <span className="action-etat" aria-hidden>
-                        {a.confirmation?.etat === "attente" ? <CircleHelp size={18} strokeWidth={1.75} aria-hidden /> : a.ok === undefined ? <span className="rond-attente" /> : a.ok ? (a.ecriture ? <Check size={14} strokeWidth={1.75} aria-hidden /> : <Circle size={8} strokeWidth={1.75} aria-hidden />) : <CircleAlert size={18} strokeWidth={1.75} aria-hidden />}
+                        {confirmation === "attente" ? <CircleHelp size={18} strokeWidth={1.75} aria-hidden /> : confirmation === "annulee" ? <X size={18} strokeWidth={1.75} aria-hidden /> : confirmation === "expiree" ? <Clock size={18} strokeWidth={1.75} aria-hidden /> : a.ok === false ? <CircleAlert size={18} strokeWidth={1.75} aria-hidden /> : succes ? (a.ecriture ? <Check size={18} strokeWidth={1.75} aria-hidden /> : <Circle size={10} strokeWidth={1.75} aria-hidden />) : actif ? <span className="rond-attente" /> : <CircleHelp size={18} strokeWidth={1.75} aria-hidden />}
                       </span>
                       <span>
-                        {a.confirmation ? a.confirmation.texte : (LIBELLE_OUTIL[a.nom] ?? a.nom)}
-                        {a.confirmation?.etat === "annulee" ? <span className="muted"> — annulé</span>
-                          : a.erreur && <span className="error"> — {a.erreur}</span>}
+                        <span className="action-titre">{a.confirmation ? a.confirmation.texte : (nomsActions[a.nom] ?? LIBELLE_OUTIL[a.nom] ?? a.nom)}</span>
+                        <small className="action-statut">{statut}</small>
+                        {a.erreur && <span className="error"> — {a.erreur}</span>}
                       </span>
                       {a.confirmation?.etat === "attente" ? (
                         <span className="row action-boutons">
@@ -179,9 +202,9 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
                           </button>
                           <button type="button" className="secondary petit" disabled={enCours || !!confirmant} onClick={() => decider(a, false)}>Annuler</button>
                         </span>
-                      ) : a.lien && a.ok && a.ecriture && <Link href={a.lien} className="action-lien">Voir</Link>}
+                      ) : a.lien && succes && a.ecriture && <Link href={a.lien} className="action-lien">Voir</Link>}
                     </li>
-                  ))}
+                  ); })}
                 </ul>
               )}
               {b.texte ? <div className="message-texte"><Texte v={b.texte} /></div>
