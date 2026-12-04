@@ -217,6 +217,21 @@ try {
     await d.getByRole("button",{name:"Annuler",exact:true}).click();
     await d.waitFor({state:"hidden"});
   });
+  await scenario("Aide intégrée : aucune superposition des commandes","opticien",1440,async p=>{
+    await ouvrir(p,"/espace/acces");
+    assert.equal(await p.locator(".aide-flottant").count(),0);
+    const aide=p.locator(".entete-page").getByRole("button",{name:"Aide : écrire à l’équipe Miya"});
+    await aide.click();
+    const d=p.getByRole("dialog",{name:"Écrire à l'équipe Miya"});
+    await d.waitFor();
+    await d.getByRole("button",{name:"Fermer",exact:true}).click();
+    await d.waitFor({state:"hidden"});
+    await p.locator(".acces-modifier").first().click();
+    const modifier=p.getByRole("dialog",{name:/^Modifier /});
+    await modifier.waitFor();
+    await modifier.getByRole("button",{name:"Annuler",exact:true}).click();
+    await modifier.waitFor({state:"hidden"});
+  });
   await scenario("Tableau mobile : liste courte et pas de débordement","opticien",390,async p=>{
     await ouvrir(p,"/espace/tableau");
     assert.equal(await p.locator(".tableau-a-faire .liste-page-element:not([hidden])").count(),5);

@@ -12,7 +12,8 @@ import { PiecesJointes } from "@/components/PiecesJointes";
  * Ouvre un ticket vers l'équipe Miya. `flottant` : bouton « ? Aide » en bas à droite de toutes les pages ;
  * sinon bouton « Signaler un problème » relié au dossier ou à la mission affichés.
  */
-export function BoutonAide({ flottant = false, dossierId, missionId, categorie }: {
+export function BoutonAide({ flottant = false, entete = false, dossierId, missionId, categorie }: {
+  entete?: boolean;
   flottant?: boolean; dossierId?: string; missionId?: string; categorie?: string;
 }) {
   const [ouvert, setOuvert] = useState(false);
@@ -24,7 +25,7 @@ export function BoutonAide({ flottant = false, dossierId, missionId, categorie }
 
   return (
     <>
-      {flottant ? (
+      {entete ? <button type="button" className="icone-btn aide-entete" onClick={()=>setOuvert(true)} aria-label="Aide : écrire à l’équipe Miya" title="Aide" aria-haspopup="dialog"><CircleHelp size={20} strokeWidth={1.75} aria-hidden/></button> : flottant ? (
         <button type="button" className="aide-flottant" onClick={() => setOuvert(true)} aria-label="Aide : écrire à l'équipe Miya">
           <CircleHelp size={20} strokeWidth={1.75} aria-hidden /> Aide
         </button>

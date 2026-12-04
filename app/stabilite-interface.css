@@ -261,3 +261,10 @@ html:has(dialog[open]) { overflow:hidden; }
  .acces-dialogue .ligne-import > select { grid-column:2/-1; }
  .reglage-mail-resume>.btn { width:100%; }
 }
+
+/* L'aide ne recouvre plus les commandes des pages : accès permanent dans les en-têtes. */
+.entete-page-actions,.barre-haut-actions { display:flex; flex:0 0 auto; align-items:center; gap:4px; }
+.entete-page .entete-titre,.barre-haut-sous { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.aide-entete { flex:none; }
+.acces-categories { grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr)); }
+@media(max-width:900px){.barre-haut-actions{margin-left:auto;}.barre-haut .aide-entete{min-width:44px;min-height:44px;}}

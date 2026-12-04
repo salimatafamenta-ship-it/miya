@@ -9,7 +9,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { supprimerConversation } from "@/app/espace/admin/assistant/actions-conversations";
 import { SupprimerConversation } from "@/app/espace/admin/assistant/SupprimerConversation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   BarChart3, BookOpen, Bot, Building2, ChevronDown, CreditCard, FlaskConical, FolderOpen, GraduationCap, History, KeyRound,
   LayoutDashboard, Lightbulb, LifeBuoy, ListChecks, LogOut, Mail, Megaphone, Menu, MessageSquare, Monitor, Moon,
@@ -49,7 +49,8 @@ function appliquerTheme(t: Theme) {
   window.dispatchEvent(new CustomEvent("miya-theme", { detail: t }));
 }
 
-export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversations, compte, deconnexion }: {
+export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversations, compte, deconnexion, aide }: {
+  aide?: ReactNode;
   sousTitre: string;
   bouton?: { href: string; label: string; icone: string };
   groupes: GroupeNav[];
@@ -142,6 +143,7 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
         </button>
         <span className="logo-miya" aria-label="miya">miya</span>
         <span className="barre-haut-sous">{sousTitre}</span>
+        {aide&&<div className="barre-haut-actions">{aide}</div>}
       </header>
 
       <div className={`voile${ouvert ? " visible" : ""}`} onClick={fermer} aria-hidden />
@@ -277,7 +279,7 @@ const TITRES_HORS_MENU: [RegExp, string][] = [
 ];
 
 /** PC : barre haute collante de 64 px avec le nom de la page et le choix clair / sombre (§4). */
-export function EntetePage({ liens, defaut }: { liens: LienNav[]; defaut: string }) {
+export function EntetePage({ liens, defaut, aide }: { liens: LienNav[]; defaut: string; aide?: ReactNode }) {
   const chemin = usePathname();
   const [theme, setTheme] = useState<Theme>("systeme");
   const [systemeSombre, setSystemeSombre] = useState(false);
@@ -299,10 +301,11 @@ export function EntetePage({ liens, defaut }: { liens: LienNav[]; defaut: string
   return (
     <header className="entete-page">
       <p className="entete-titre">{titre}</p>
+      <div className="entete-page-actions">{aide}
       <button type="button" className="icone-btn" onClick={() => appliquerTheme(sombre ? "clair" : "sombre")}
         aria-label={sombre ? "Passer en thème clair" : "Passer en thème sombre"} title={sombre ? "Thème clair" : "Thème sombre"}>
         {sombre ? <Sun size={20} strokeWidth={1.75} aria-hidden /> : <Moon size={20} strokeWidth={1.75} aria-hidden />}
-      </button>
+      </button></div>
     </header>
   );
 }

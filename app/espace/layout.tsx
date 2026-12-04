@@ -110,11 +110,12 @@ export default async function EspaceLayout({ children }: { children: React.React
         conversations={(conversations ?? []).map((c) => ({ id: c.id as string, titre: (c.titre as string) || "Conversation" }))}
         compte={{ nom: admin ? "Sola Santé" : nomMagasin, detail: user.email ?? undefined, initiale: (admin ? "S" : nomMagasin.charAt(0)).toUpperCase() }}
         deconnexion={seDeconnecter}
+        aide={!admin?<BoutonAide entete/>:undefined}
       />
       <EtiquettesTableaux />
 
       <div className="cadre-page">
-      <EntetePage liens={[...groupes.flatMap((g) => [...(g.href && g.titre ? [{ href: g.href, label: g.titre, icone: "savoir", exact: true }] : []), ...g.liens]), ...raccourcis]} defaut={admin ? "Espace créateur" : nomMagasin} />
+      <EntetePage liens={[...groupes.flatMap((g) => [...(g.href && g.titre ? [{ href: g.href, label: g.titre, icone: "savoir", exact: true }] : []), ...g.liens]), ...raccourcis]} defaut={admin ? "Espace créateur" : nomMagasin} aide={!admin?<BoutonAide entete/>:undefined} />
       <main className="content" id="contenu">
         {plateforme?.annonce_active && plateforme.annonce && (
           <p className="bandeau-demo annonce" role="status"><span className="pastille">Nouveau</span> {plateforme.annonce.replace(/^\s*nouveau\s*[:·—-]?\s*/i, "")}</p>
@@ -145,8 +146,6 @@ export default async function EspaceLayout({ children }: { children: React.React
         {/* Fenêtres « première fois » : questions de Miya au moment où un sujet arrive */}
         <FenetreConnaissances />
         </>}
-        {/* Aide accessible partout, même abonnement suspendu */}
-        {!admin && <BoutonAide flottant />}
       </main>
       </div>
     </div>
