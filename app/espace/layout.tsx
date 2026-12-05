@@ -49,6 +49,7 @@ export default async function EspaceLayout({ children }: { children: React.React
       { href: "/espace/admin/taches", label: "Bibliothèque des tâches", icone: "taches" },
       { href: "/espace/admin/automatisations", label: "Automatisations", icone: "missions" },
       { href: "/espace/admin/consommation", label: "Consommation IA", icone: "consommation" },
+      { href: "/espace/admin/robots", label: "Robots et versions", icone: "robot" },
       { href: "/espace/admin", label: "Leçons et propositions", icone: "lecons", exact: true },
       { href: "/espace/missions", label: "Essais du robot", icone: "essais" },
       { href: "/espace/acces", label: "Sites et accès", icone: "acces" },

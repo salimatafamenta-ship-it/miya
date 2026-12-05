@@ -84,7 +84,7 @@ export const DONNEES = {
   robots_magasin: [], documents: [], observations: [], prises_en_charge: [], paiements: [], montures: [], connaissances_demandes: [],
   ticket_messages: [], retours: [], agent_runs: [], taches_planifiees: [], savoir_faire_versions: [], codes_jumelage: [], commandes_mission: [],
   // Budget IA (exemple fictif : compteurs seulement)
-  ia_config: [{ id: true, campagne_nom: "Première campagne de tests", campagne_budget_usd: 5, campagne_debut: il(3), marge: 1, plafond_magasin_usd: 2, plafonds_magasins: {},
+  ia_config: [{ id: true, campagne_nom: "Première campagne de tests", campagne_budget_usd: 5, campagne_debut: il(3), marge: 1, plafond_magasin_usd: 2, plafonds_magasins: {}, routage: {},
     plafonds: { simple: 0.25, standard: 1, complexe: 2, decouverte: 3 }, alertes: [50, 80, 100], alertes_envoyees: [50],
     categories: { "mission:envoyer_pec": "standard", "mission:annuler_pec": "simple", "mission:dossier_pec_complet": "complexe", "mission:apprentissage": "decouverte", agent: "standard", commentaire: "simple", ticket: "simple", job: "simple", assistant_createur: "standard", banc: "simple" } }],
   ia_consommation: Array.from({ length: 24 }, (_, i) => ({

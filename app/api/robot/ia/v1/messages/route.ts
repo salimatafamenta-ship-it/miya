@@ -4,7 +4,8 @@ import { alerterCreateur } from "@/lib/alerte-createur";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { borneRequete, estimerRequete } from "@/lib/ia/estimation";
 import { categorieMission, estBudgetAtteint, finaliser, reserver, type Suivi } from "@/lib/ia/budget";
-import { ROUTES_RELAIS, verifierRequeteRelais } from "@/lib/ia/relais";
+import { ROUTES_RELAIS, requeteRoutable, verifierRequeteRelais } from "@/lib/ia/relais";
+import { adapterParams, chaine, lireRoutage, verdictTexte, type Niveau } from "@/lib/ia/routeur";
 
 /**
  * Relais IA du Robot Miya : le robot du magasin n'a jamais la clé de l'IA. Il présente son jeton,
@@ -65,6 +66,36 @@ export async function POST(req: Request) {
     route: ROUTES_RELAIS.has(route) ? route : "robot:tour",
     categorie: (op?.categorie as string | undefined) ?? await categorieServeur(db, m as Parameters<typeof categorieServeur>[1]),
   };
+  const entetes: Record<string, string> = {
+    "content-type": "application/json",
+    "x-api-key": process.env.ANTHROPIC_API_KEY ?? "",
+    "anthropic-version": req.headers.get("anthropic-version") ?? "2023-06-01",
+  };
+  if (beta) entetes["anthropic-beta"] = beta;
+
+  // Routeur (phase 2) : pour une rédaction en texte simple, le SERVEUR choisit le modèle selon le réglage de la
+  // créatrice (Opus par défaut) et passe au modèle suivant si la réponse est vide ou tronquée. Jamais sur un refus.
+  // Le robot n'a rien à changer : il demande toujours Opus.
+  const niveaux: (Niveau | null)[] = requeteRoutable(suivi.route, params, beta)
+    ? chaine(suivi.route, await lireRoutage(db as unknown as Parameters<typeof lireRoutage>[0]))
+    : [null];
+  let derniere: NextResponse | null = null;
+  for (let i = 0; i < niveaux.length; i++) {
+    const p = niveaux[i] ? adapterParams(params, niveaux[i]!) : params;
+    const essai = await envoyer(db, robot.robotId, { ...suivi, escalade: i }, p, niveaux[i] ? JSON.stringify(p) : corps, entetes);
+    if ("erreur" in essai) return essai.erreur;
+    derniere = new NextResponse(essai.texte, { status: 200, headers: { "content-type": "application/json" } });
+    if (verdictTexte(essai.reponse) !== "escalader") break;
+  }
+  return derniere!;
+}
+
+/** UN appel facturable : réservation de la borne haute, envoi unique, enregistrement du coût réel. */
+async function envoyer(
+  db: Db, robotId: string, suivi: Suivi,
+  params: Record<string, unknown> & { model: string; max_tokens: number; output_config?: { effort?: string } },
+  corps: string, entetes: Record<string, string>,
+): Promise<{ erreur: NextResponse } | { texte: string; reponse: { model?: string; usage?: Record<string, unknown>; stop_reason?: string; content?: { type: string; text?: string }[] } }> {
   const borne = borneRequete(params).usd;
   const estimation = Math.min(borne, estimerRequete(params, suivi.route).usd);
   let reservation;
@@ -74,15 +105,8 @@ export async function POST(req: Request) {
     if (!estBudgetAtteint(e)) throw e;
     // 402 : jamais réessayé automatiquement par le robot (contrairement à 429 et 5xx)
     const code = e.raison === "operation" ? "budget_operation" : e.raison === "magasin" ? "budget_magasin" : "budget_campagne";
-    return FORMAT(e.raison === "operation" ? e.message : "Service Miya momentanément indisponible : l'équipe Miya a été prévenue.", 402, code);
+    return { erreur: FORMAT(e.raison === "operation" ? e.message : "Service Miya momentanément indisponible : l'équipe Miya a été prévenue.", 402, code) };
   }
-
-  const entetes: Record<string, string> = {
-    "content-type": "application/json",
-    "x-api-key": process.env.ANTHROPIC_API_KEY ?? "",
-    "anthropic-version": req.headers.get("anthropic-version") ?? "2023-06-01",
-  };
-  if (beta) entetes["anthropic-beta"] = beta;
 
   const effort = params.output_config?.effort ?? null;
   const debut = Date.now();
@@ -93,14 +117,14 @@ export async function POST(req: Request) {
   } catch {
     // Coupure réseau : l'appel a pu être facturé, on retient la borne haute
     await finaliser(db, reservation, suivi, { modele: params.model, effort, usage: null, dureeMs: Date.now() - debut, succes: false, erreur: "reseau" });
-    return FORMAT("Service Miya indisponible (réseau).", 503);
+    return { erreur: FORMAT("Service Miya indisponible (réseau).", 503) };
   }
   if (!rep.ok) {
     const detail = await rep.text();
     await finaliser(db, reservation, suivi, {
       modele: params.model, effort, usage: null, dureeMs: Date.now() - debut, succes: false, erreur: `http_${rep.status}`, coutSiInconnu: 0,
     });
-    console.error(`Relais IA robot ${robot.robotId} : ${rep.status} ${detail.slice(0, 500)}`);
+    console.error(`Relais IA robot ${robotId} : ${rep.status} ${detail.slice(0, 500)}`);
     if (/credit balance/i.test(detail) || rep.status === 401) {
       await alerterCreateur("IA indisponible : crédits épuisés ou clé invalide", `Robot Miya : ${detail.slice(0, 300)}\nRechargez les crédits sur console.anthropic.com (Billing).`);
     }
@@ -108,14 +132,15 @@ export async function POST(req: Request) {
     const message = /credit balance/i.test(detail)
       ? "Service Miya momentanément indisponible : l'équipe Miya a été prévenue."
       : rep.status === 429 ? "Miya est très sollicitée, nouvel essai dans un instant." : `Service Miya indisponible (${rep.status}).`;
-    return FORMAT(message, rep.status === 429 ? 429 : rep.status >= 500 ? 503 : 400);
+    return { erreur: FORMAT(message, rep.status === 429 ? 429 : rep.status >= 500 ? 503 : 400) };
   }
   const texte = await rep.text();
-  let reponse: { model?: string; usage?: Record<string, unknown>; stop_reason?: string } = {};
+  let reponse: { model?: string; usage?: Record<string, unknown>; stop_reason?: string; content?: { type: string; text?: string }[] } = {};
   try { reponse = JSON.parse(texte); } catch { /* usage inconnu : borne haute retenue */ }
   await finaliser(db, reservation, suivi, {
     modele: reponse.model ?? params.model, effort, usage: reponse.usage ?? null,
     dureeMs: Date.now() - debut, succes: reponse.stop_reason !== "refusal", arret: reponse.stop_reason ?? null,
   });
-  return new NextResponse(texte, { status: 200, headers: { "content-type": "application/json" } });
+  // Réponse illisible : rendue telle quelle (on n'escalade pas à l'aveugle)
+  return { texte, reponse: reponse.content ? reponse : { ...reponse, content: [{ type: "text", text: "?" }] } };
 }

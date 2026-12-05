@@ -48,5 +48,36 @@
   "boutons:+ Facture du mois": {
     "par": "Facture du mois",
     "raison": "Zéro symbole décoratif : même bouton, icône Lucide"
+  },
+  "liens:/espace/acces?ajouter=:var#ajouter": {
+    "par": "/espace/acces",
+    "raison": "Sites et accès : « Ajouter » ouvre désormais une fenêtre (lien calculé dialogue({ajouter}) sur la même page) ; même formulaire, bouton « Enregistrer le site »"
+  },
+  "liens::var)}#site-:var": {
+    "par": "/espace/acces",
+    "raison": "Ancre vers un site : chaque ligne garde id=\"site-…\" sur la page Sites et accès ; la modification passe par la fenêtre « Modifier »"
+  },
+  "actions:majSavoirFaire": {
+    "par": "enregistrerTacheMiya",
+    "raison": "Ancienne page Savoir-faire fusionnée dans la Bibliothèque des tâches : titre, description et étapes se modifient dans l'éditeur de la tâche (même table savoir_faire), avec historique des versions"
+  },
+  "actions:supprimerSavoirFaire": {
+    "par": "supprimerTacheMiya",
+    "raison": "Suppression depuis la fiche de la tâche (menu « Autres actions »), avec le même refus si la mini-tâche est utilisée et une version conservée"
+  },
+  "boutons:Enregistrer les modifications": {
+    "par": [
+      "Enregistrer les modifications",
+      "Enregistrer"
+    ],
+    "raison": "Bouton des fenêtres de modification (Sites et accès) et de l'éditeur de tâche"
+  },
+  "boutons:? Aide": {
+    "par": [
+      "Aide : écrire à l’équipe Miya",
+      "Aide : écrire à l'équipe Miya",
+      "Signaler un problème"
+    ],
+    "raison": "Aide : bouton icône « Aide » dans l'en-tête de toutes les pages opticien, et « Signaler un problème » sur dossiers, missions et support"
   }
 }

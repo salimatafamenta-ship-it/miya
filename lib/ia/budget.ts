@@ -25,6 +25,8 @@ export type Suivi = {
   categorie?: Categorie | string | null;
   /** Étiquette d'essai du banc de tests. */
   banc?: string | null;
+  /** Rang de l'essai dans l'escalade du routeur (0 = premier modèle essayé). */
+  escalade?: number;
 };
 
 /** Ce dont le module a besoin d'un client Supabase. */
@@ -114,6 +116,7 @@ export async function finaliser(db: ClientRpc, r: Reservation, suivi: Suivi, b: 
     tokens_entree: c.entree, tokens_cache_ecriture: c.cacheEcriture, tokens_cache_lecture: c.cacheLecture, tokens_sortie: c.sortie,
     cout_usd: Number(cout.toFixed(6)), estimation_usd: Number(r.estimationUsd.toFixed(6)), duree_ms: b.dureeMs ?? null,
     succes: b.succes, arret: b.arret ?? null, erreur: b.erreur ? codeErreur(b.erreur) : null, banc: suivi.banc ?? null,
+    escalade: suivi.escalade ?? 0,
   };
   for (let i = 0; i < essais; i++) {
     try {

@@ -30,6 +30,8 @@ import { GUIDE_MYEASY, estMyEasy } from "../lib/guides/myeasy";
 import { connaissancesEnTexte, sansConnaissances } from "../lib/connaissances-serveur";
 import { BudgetAtteint, categorieMission, estBudgetAtteint, suivreAppel, type Suivi } from "../lib/ia/budget";
 import { compteurs } from "../lib/ia/modeles";
+import { requeteRoutable } from "../lib/ia/relais";
+import { adapterParams, chaine, lireRoutage, parEscalade, verdictTexte } from "../lib/ia/routeur";
 import { elaguerParLots, oublierAnciennesCaptures } from "../lib/ia/elagage";
 import { controleReprise, dejaAppliquee, estActionSensible, type ActionSensible, type Reprise } from "../lib/ia/reprise";
 
@@ -53,6 +55,14 @@ const JETON = process.env.MIYA_JETON ?? CONFIG.jeton ?? "";
 const JUMELE = !!JETON;
 const APP = (process.env.APP_URL ?? CONFIG.app ?? "https://optique-agents.vercel.app").replace(/\/$/, "");
 
+// Version du robot, visible à distance dans l'espace créateur (Robots et versions) :
+// robot du magasin → gravée à la construction (commit du déploiement) ; robot cloud (Railway) → commit déployé.
+declare const __VERSION_ROBOT__: string | undefined;
+declare const __CONSTRUIT_LE__: string | undefined;
+const VERSION_ROBOT = (typeof __VERSION_ROBOT__ !== "undefined" ? __VERSION_ROBOT__ : undefined)
+  ?? process.env.RAILWAY_GIT_COMMIT_SHA ?? process.env.VERSION_ROBOT ?? "inconnue";
+const CONSTRUIT_LE = typeof __CONSTRUIT_LE__ !== "undefined" ? __CONSTRUIT_LE__ : null;
+const DEMARRE_LE = new Date().toISOString();
 const MODE: "cloud" | "local" = JUMELE || process.env.ROBOT_MODE === "local" ? "local" : "cloud";
 const PROFIL_CHROME = process.env.CHROME_PROFIL
   ?? (JUMELE ? path.join(DOSSIER_MIYA, "chrome-profil") : path.join(homedir(), "OptiqueAgents", "chrome-profil"));
@@ -125,7 +135,16 @@ async function appelIA(
   };
   const suivi: Suivi = { ownerId: b.ownerId, missionId: b.missionId, operationId: b.missionId, route, categorie: b.categorie };
   try {
-    return JUMELE ? await envoyer(corps) : await suivreAppel(db, suivi, corps, envoyer, { prefixeEnCache: opts.prefixe });
+    if (JUMELE) return await envoyer(corps); // jumelé : le relais du serveur applique lui-même le routeur
+    // Robot cloud : routeur (phase 2) pour les rédactions en texte simple ; la boucle du robot reste sur Opus.
+    // Escalade vers le haut seulement si la réponse est vide ou tronquée, jamais sur un refus.
+    if (requeteRoutable(route, corps as Record<string, unknown>, null)) {
+      const niveaux = chaine(route, await lireRoutage(db as unknown as Parameters<typeof lireRoutage>[0]));
+      return (await parEscalade(niveaux,
+        (_m, niv, i) => suivreAppel(db, { ...suivi, escalade: i }, adapterParams(corps, niv), envoyer),
+        (r) => verdictTexte(r as { stop_reason?: string | null; content?: { type: string; text?: string }[] }))).resultat;
+    }
+    return await suivreAppel(db, suivi, corps, envoyer, { prefixeEnCache: opts.prefixe });
   } catch (e) {
     if (avecLiaison && e instanceof Anthropic.BadRequestError && /block_binding|thinking-binding|prefix_mismatch/i.test(e.message)) {
       console.warn("Option drop_block refusée par l'API : retour à l'élagage tour par tour.");
@@ -1443,12 +1462,14 @@ async function nouvelleVersion(): Promise<boolean> {
 }
 
 async function boucle() {
-  console.log(`Robot navigateur démarré (mode ${MODE === "local" ? "PC du magasin, Google Chrome" : "cloud"}).`);
+  console.log(`Robot navigateur démarré (mode ${MODE === "local" ? "PC du magasin, Google Chrome" : "cloud"}, version ${VERSION_ROBOT.slice(0, 7)}).`);
   for (;;) {
     if (JUMELE) {
       // Robot Miya : signal de vie, abonnement et demandes de l'opticien passent par le serveur
       try {
-        const b = await serveur<{ abonnement_actif: boolean; reconnecter_google: boolean }>("battement");
+        const b = await serveur<{ abonnement_actif: boolean; reconnecter_google: boolean }>("battement", {
+          version: VERSION_ROBOT, construit_le: CONSTRUIT_LE, demarre_le: DEMARRE_LE,
+        });
         if (b.reconnecter_google) ouvrirChromeGoogle();
         if (!b.abonnement_actif) {
           console.log("Abonnement Miya inactif : le robot est en pause.");
@@ -1464,6 +1485,13 @@ async function boucle() {
       await db.from("robots_actifs").upsert({
         cle: MODE === "local" ? `local:${process.env.ROBOT_MAGASIN ?? "tous"}` : "cloud",
         mode: MODE, owner_id: process.env.ROBOT_MAGASIN ?? null, vu_le: new Date().toISOString(),
+        version: VERSION_ROBOT, demarre_le: DEMARRE_LE,
+      }).then(({ error }) => {
+        // Base pas encore à jour (colonnes de version absentes) : signal de vie sans la version
+        if (error) return db.from("robots_actifs").upsert({
+          cle: MODE === "local" ? `local:${process.env.ROBOT_MAGASIN ?? "tous"}` : "cloud",
+          mode: MODE, owner_id: process.env.ROBOT_MAGASIN ?? null, vu_le: new Date().toISOString(),
+        });
       }).then(() => {}, () => {});
     }
     await declencherCron();

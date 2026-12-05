@@ -29,7 +29,7 @@ const PAGES = {
   admin: ["/espace/admin/intelligence", "/espace/admin/intelligence?espace=former", "/espace/admin/intelligence?espace=tester", "/espace/admin/intelligence?espace=ameliorer", "/espace/admin/intelligence?espace=automatiser", "/espace/admin/magasin-pilote", "/espace/admin/magasin-pilote?vue=outils", "/espace/admin/assistant", "/espace/admin/pilotage", "/espace/admin/tickets", `/espace/admin/tickets/${ID("7", 1)}`,
     "/espace/admin/clients", `/espace/admin/clients/b0000000-0000-4000-8000-000000000002`, "/espace/admin/facturation",
     "/espace/admin/marketing", "/espace/admin/taches", `/espace/admin/taches/${ID("9", 10)}`, `/espace/admin/taches/${ID("9", 1)}`,
-    "/espace/admin", "/espace/admin?vue=propositions", "/espace/admin?vue=regles", "/espace/admin?vue=corrections", "/espace/admin/automatisations", "/espace/admin/automatisations?vue=planifier", "/espace/admin/taches?action=montrer", "/espace/admin/taches?action=creer", "/espace/apprendre", "/espace/admin/parametres", "/espace/admin/consommation"],
+    "/espace/admin", "/espace/admin?vue=propositions", "/espace/admin?vue=regles", "/espace/admin?vue=corrections", "/espace/admin/automatisations", "/espace/admin/automatisations?vue=planifier", "/espace/admin/taches?action=montrer", "/espace/admin/taches?action=creer", "/espace/apprendre", "/espace/admin/parametres", "/espace/admin/consommation", "/espace/admin/robots"],
 };
 
 function cookieSession(qui) {

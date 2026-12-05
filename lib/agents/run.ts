@@ -13,6 +13,7 @@ import { connaissancesEnTexte, demanderSiNouveau, sansConnaissances } from "@/li
 import { sujetsDe } from "@/lib/connaissances";
 import { estBudgetAtteint, suivreAppel, type Suivi } from "@/lib/ia/budget";
 import { dbBudget } from "@/lib/ia/serveur";
+import { adapterParams, chaine, lireRoutage, niveauSuivant, parEscalade, verdictStructure, type Niveau } from "@/lib/ia/routeur";
 
 // Créé au premier appel (lit ANTHROPIC_API_KEY) : l'interface fonctionne même sans clé configurée
 let client: Anthropic | null = null;
@@ -93,7 +94,11 @@ function remettreNull(s: z.ZodType, v: unknown): unknown {
   return v;
 }
 
-/** Appel Claude avec sortie structurée validée par le schéma Zod. */
+/**
+ * Appel Claude avec sortie structurée validée par le schéma Zod.
+ * Modèle choisi par le routeur (réglage de la créatrice, Opus par défaut) ; escalade vers le haut seulement si la
+ * sortie est inutilisable ; un refus de sécurité n'est jamais escaladé.
+ */
 export async function appelerClaude<S extends z.ZodType>(opts: {
   system: string;
   schema: S;
@@ -102,8 +107,14 @@ export async function appelerClaude<S extends z.ZodType>(opts: {
   fichiers: Fichier[];
   /** Rattachement au budget IA (route, opération, magasin). Tout appel est compté, même sans précision. */
   suivi?: Suivi;
+  /** Niveau minimal (escalade décidée par le superviseur) : jamais plus bas que le réglage. */
+  aPartirDe?: Niveau;
+  /** Rempli avec le niveau de modèle qui a produit le résultat. */
+  infos?: { niveau?: Niveau };
 }): Promise<z.infer<S>> {
-  const response = await suivreAppel(dbBudget(), opts.suivi ?? { route: "autre", categorie: "standard" }, {
+  const suivi: Suivi = opts.suivi ?? { route: "autre", categorie: "standard" };
+  const niveaux = chaine(suivi.route, await lireRoutage(dbBudget() as unknown as Parameters<typeof lireRoutage>[0]), opts.aPartirDe);
+  const params = {
     model: MODELE,
     max_tokens: 16000,
     // Partie stable en premier pour profiter du cache de prompt
@@ -113,7 +124,21 @@ export async function appelerClaude<S extends z.ZodType>(opts: {
     ] as Anthropic.TextBlockParam[],
     output_config: { effort: opts.effort, format: zodOutputFormat(adapterSchema(opts.schema, { reste: MAX_UNIONS - 1 })) },
     messages: [{ role: "user", content: [...blocsFichiers(opts.fichiers), { type: "text", text: opts.texte }] }] as Anthropic.MessageParam[],
-  }, (p) => anthropic().messages.parse(p, { maxRetries: 0 }));
+  };
+  type Reponse = Awaited<ReturnType<ReturnType<typeof anthropic>["messages"]["parse"]>>;
+  const { resultat: response, niveau } = await parEscalade<Reponse | { stop_reason: null; parsed_output: null }>(niveaux,
+    async (_modele, niv, i) => {
+      try {
+        return await suivreAppel(dbBudget(), { ...suivi, escalade: (suivi.escalade ?? 0) + i }, adapterParams(params, niv),
+          (p) => anthropic().messages.parse(p as Parameters<ReturnType<typeof anthropic>["messages"]["parse"]>[0], { maxRetries: 0 }));
+      } catch (e) {
+        // Sortie illisible (le SDK n'a pas pu la lire) : résultat inutilisable → modèle suivant. Toute autre erreur remonte.
+        if (niv !== "opus" && e instanceof Error && !estBudgetAtteint(e) && !(e instanceof Anthropic.APIError)) return { stop_reason: null, parsed_output: null };
+        throw e;
+      }
+    },
+    (r) => verdictStructure(r, (v) => opts.schema.safeParse(remettreNull(opts.schema, structuredClone(v))).success));
+  if (opts.infos) opts.infos.niveau = niveau;
 
   if (response.stop_reason === "refusal") throw new Error("La demande n'a pas pu être traitée par l'assistant.");
   if (response.stop_reason === "max_tokens") throw new Error("Document trop long : réponse incomplète.");
@@ -223,20 +248,28 @@ export async function executerAgent(
 
     const regles = (ctx.magasin?.parametres ?? {}) as Record<string, unknown>;
     const texte = `Règles du magasin (questionnaire d'accueil) : ${JSON.stringify(sansConnaissances(regles))}\n${connaissancesEnTexte(regles)}\n\n${agent.prompt(input, ctx)}`;
-    const output = (await appelerClaude({
+    const infos: { niveau?: Niveau } = {};
+    const produire = async (aPartirDe?: Niveau, rang = 0) => (await appelerClaude({
       // Actions directes : préparation rapide, le robot vérifie de toute façon sur la plateforme
       system, schema: agent.schema.extend(CHAMPS_COMMUNS), effort: agent.directe ? "low" : agent.effort, texte, fichiers,
-      suivi: { ownerId, operationId, route: `agent:${agentId}`, categorie: "agent" },
+      suivi: { ownerId, operationId, route: `agent:${agentId}`, categorie: "agent", escalade: rang }, aPartirDe, infos,
     })) as Record<string, unknown>;
+    let output = await produire();
 
     // Supervision : un second passage de Claude contrôle le résultat.
     // Pas pour les actions directes : le robot part tout de suite et vérifie sur la plateforme.
     if (agent.id !== "courrier" && !agent.directe) {
-      const controle = await appelerClaude({
+      const superviser = () => appelerClaude({
         system: SUPERVISEUR_SYSTEM, schema: SUPERVISION_SCHEMA, effort: "medium", fichiers,
         suivi: { ownerId, operationId, route: `superviseur:${agentId}`, categorie: "agent" },
         texte: `Tâche de l'assistant « ${agent.titre} » :\n${agent.system}\n\nDemande :\n${texte}\n\nRésultat :\n${JSON.stringify(output)}`,
       });
+      let controle = await superviser();
+      // Résultat d'un modèle moins cher rejeté par le superviseur : refait sur le modèle suivant (vers le haut seulement)
+      for (let rang = 1; !controle.valide && infos.niveau && niveauSuivant(infos.niveau); rang++) {
+        output = await produire(niveauSuivant(infos.niveau)!, rang);
+        controle = await superviser();
+      }
       output.supervision = controle;
       if (!controle.valide) {
         output.points_a_verifier = [

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { adminDb } from "@/lib/pilotage";
 import { requireUser } from "@/lib/supabase/server";
+import { routageValide } from "@/lib/ia/routeur";
 
 const CATEGORIES = ["simple", "standard", "complexe", "decouverte"] as const;
 const montant = (v: FormDataEntryValue | null, min = 0, max = 10_000) => {
@@ -76,4 +77,19 @@ export async function accorderSupplementIA(form: FormData) {
   if (error) redirect("/espace/admin/consommation?erreur=supplement");
   revalidatePath("/espace/admin/consommation");
   redirect("/espace/admin/consommation?ok=supplement");
+}
+
+/**
+ * Routeur multi-modèles (phase 2) : modèle choisi par la créatrice pour chaque route.
+ * Seules les routes connues et non verrouillées sont retenues ; « Opus » n'est pas stocké (valeur par défaut).
+ */
+export async function enregistrerRoutage(form: FormData) {
+  const db = await adminDb(); // réservé à la créatrice (rôle admin)
+  const brut: Record<string, unknown> = {};
+  for (const [k, v] of form.entries()) if (k.startsWith("route_")) brut[k.slice("route_".length)] = String(v);
+  const routage = Object.fromEntries(Object.entries(routageValide(brut)).filter(([, n]) => n !== "opus"));
+  const { error } = await db.from("ia_config").update({ routage, updated_at: new Date().toISOString() }).eq("id", true);
+  if (error) redirect("/espace/admin/consommation?erreur=routeur");
+  revalidatePath("/espace/admin/consommation");
+  redirect("/espace/admin/consommation?ok=routeur");
 }

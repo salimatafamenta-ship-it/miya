@@ -1,6 +1,7 @@
 import { adminDb } from "@/lib/pilotage";
 import { MODELES, estModeleConnu, tauxCache, type Compteurs } from "@/lib/ia/modeles";
-import { accorderSupplementIA, enregistrerBudgetIA } from "./actions";
+import { NOM_NIVEAU, NIVEAUX, ROUTES_ROUTABLES, VERROUILLEES, chaine, type Niveau } from "@/lib/ia/routeur";
+import { accorderSupplementIA, enregistrerBudgetIA, enregistrerRoutage } from "./actions";
 
 const usd = (n: number) => `${n.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 4 : 2 })} $`;
 const entier = (n: number) => n.toLocaleString("fr-FR");
@@ -99,6 +100,21 @@ export default async function Consommation({ searchParams }: { searchParams: Pro
   const plafonds = c.plafonds as Record<string, number>;
   const categories = c.categories as Record<string, string>;
 
+  // Routeur multi-modèles : installé quand la migration 20261219 a ajouté ia_config.routage et ia_consommation.escalade
+  const routeurInstalle = c.routage !== undefined;
+  const routage = (c.routage ?? {}) as Record<string, unknown>;
+  const { data: brutEsc } = routeurInstalle
+    ? await db.from("ia_consommation").select("route, modele, escalade, cout_usd").gte("created_at", c.campagne_debut).limit(20_000)
+    : { data: [] };
+  const statsRoute = new Map<string, { appels: number; escalades: number; cout: number; modeles: Map<string, number> }>();
+  for (const l of (brutEsc ?? []) as { route: string; modele: string; escalade: number; cout_usd: number }[]) {
+    const g = statsRoute.get(l.route) ?? { appels: 0, escalades: 0, cout: 0, modeles: new Map() };
+    g.appels++; g.cout += Number(l.cout_usd); if (l.escalade > 0) g.escalades++;
+    const nom = estModeleConnu(l.modele) ? MODELES[l.modele].nom : l.modele;
+    g.modeles.set(nom, (g.modeles.get(nom) ?? 0) + 1);
+    statsRoute.set(l.route, g);
+  }
+
   return (
     <div className="page">
       <header className="page-tete">
@@ -107,8 +123,8 @@ export default async function Consommation({ searchParams }: { searchParams: Pro
           <p className="page-sous">Campagne « {c.campagne_nom} » depuis le {new Date(c.campagne_debut).toLocaleDateString("fr-FR")}. Compteurs uniquement : aucun contenu de demande, document ni identifiant n'est enregistré.</p>
         </div>
       </header>
-      {ok && <p className="notice succes" role="status"><span className="notice-texte">{ok === "supplement" ? "Supplément accordé : la mission peut être reprise." : "Réglages du budget enregistrés."}</span></p>}
-      {erreur && <p className="notice erreur" role="alert"><span className="notice-texte">{erreur === "supplement" ? "Supplément non accordé : montant invalide (0,01 à 100 $) ou opération inconnue." : "Réglages introuvables : la migration n'est pas appliquée."}</span></p>}
+      {ok && <p className="notice succes" role="status"><span className="notice-texte">{ok === "supplement" ? "Supplément accordé : la mission peut être reprise." : ok === "routeur" ? "Choix des modèles enregistrés (appliqués d'ici une minute)." : "Réglages du budget enregistrés."}</span></p>}
+      {erreur && <p className="notice erreur" role="alert"><span className="notice-texte">{erreur === "supplement" ? "Supplément non accordé : montant invalide (0,01 à 100 $) ou opération inconnue." : erreur === "routeur" ? "Choix des modèles non enregistré : la migration « 20261219_routeur.sql » n'est pas appliquée." : "Réglages introuvables : la migration n'est pas appliquée."}</span></p>}
       {nonRegularises.length > 0 && (
         <p className="notice attention" role="status"><span className="notice-texte">
           {nonRegularises.length} appel{nonRegularises.length > 1 ? "s" : ""} dont le coût réel n&apos;a pas pu être enregistré : compté{nonRegularises.length > 1 ? "s" : ""} au montant maximal réservé ({usd(nonRegularises.reduce((x, l) => x + Number(l.cout_usd), 0))}). Le coût réel le remplacera s&apos;il arrive plus tard.
@@ -262,6 +278,47 @@ export default async function Consommation({ searchParams }: { searchParams: Pro
           </div>
         </section>
         <div className="barre-envoi"><button className="btn primaire">Enregistrer les réglages du budget</button></div>
+      </form>
+      <form action={enregistrerRoutage} className="page-formulaire stack">
+        <section className="section">
+          <div className="section-tete"><div><h2>Routeur multi-modèles</h2>
+            <p className="page-sous">Modèle utilisé pour chaque nature d&apos;appel. Par défaut tout reste sur Opus, le modèle de référence : rien ne change tant que vous ne choisissez pas.
+              Si le résultat d&apos;un modèle moins cher est inutilisable (réponse vide, tronquée ou hors format) ou rejeté par le superviseur, l&apos;appel est refait sur le modèle suivant (Haiku → Sonnet → Opus), chaque essai étant compté sur le budget.
+              Un refus de sécurité n&apos;est jamais refait sur un autre modèle.</p></div></div>
+          {!routeurInstalle ? (
+            <p className="notice attention" role="status"><span className="notice-texte">
+              Le routeur n&apos;est pas encore installé : la migration « 20261219_routeur.sql » doit être appliquée à la base (avec votre accord). En attendant, tout reste sur Opus.
+            </span></p>
+          ) : (
+            <div className="carte stack">
+              <p className="muted">Proposition du plan validé : Haiku pour les cinq premières lignes. À confirmer par une mesure de qualité avant de basculer (appels payants, sur votre autorisation).
+                Attention : au-delà de 100 000 tokens d&apos;entrée, le tarif d&apos;un appel est majoré.</p>
+              <div className="cadre-tableau"><table className="cartes-mobile">
+                <thead><tr><th>Appel</th><th>Modèle</th><th>Proposition</th><th>Appels (campagne)</th><th>Escalades</th><th>Coût</th></tr></thead>
+                <tbody>{ROUTES_ROUTABLES.map((r) => {
+                  const actuel = chaine(r.cle, routage)[0] as Niveau;
+                  const g = statsRoute.get(r.cle);
+                  return (
+                    <tr key={r.cle}>
+                      <td data-label="">{r.libelle}{r.note ? <span className="muted"> ({r.note})</span> : null}</td>
+                      <td data-label="Modèle">
+                        <select name={`route_${r.cle}`} defaultValue={actuel} aria-label={`Modèle pour : ${r.libelle}`}>
+                          {NIVEAUX.map((n) => <option key={n} value={n}>{NOM_NIVEAU[n]}{n === "opus" ? " (référence)" : ""}</option>)}
+                        </select>
+                      </td>
+                      <td data-label="Proposition">{NOM_NIVEAU[r.proposition]}</td>
+                      <td data-label="Appels">{g ? `${entier(g.appels)} (${[...g.modeles].map(([m, n]) => `${m} : ${n}`).join(", ")})` : "0"}</td>
+                      <td data-label="Escalades">{g ? `${entier(g.escalades)}${g.appels ? ` (${pct(g.escalades / g.appels)})` : ""}` : "0"}</td>
+                      <td data-label="Coût">{usd(g?.cout ?? 0)}</td>
+                    </tr>
+                  );
+                })}</tbody>
+              </table></div>
+              <p className="muted">Toujours sur Opus (imposé, non modifiable ici) : {VERROUILLEES.map((v) => v.libelle).join(", ")}.</p>
+            </div>
+          )}
+        </section>
+        {routeurInstalle && <div className="barre-envoi"><button className="btn primaire">Enregistrer le choix des modèles</button></div>}
       </form>
     </div>
   );

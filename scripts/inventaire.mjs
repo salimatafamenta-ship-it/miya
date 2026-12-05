@@ -62,6 +62,13 @@ function extraire(src) {
     const t = propre(m[2]);
     if (t && t !== "…") boutons.add(t.slice(0, 80));
   }
+  // Boutons portés par un composant (libellé passé en propriété) : FormulaireActionProtegee libelle="…",
+  // FenetreAcces / FenetreAction bouton="…" (une valeur « btn … » est une classe CSS, pas un libellé)
+  for (const m of src.matchAll(/\blibelle="([^"]+)"/g)) boutons.add(propre(m[1]).slice(0, 80));
+  for (const m of src.matchAll(/\bbouton="([^"]+)"/g)) if (!/^btn\b/.test(m[1])) boutons.add(propre(m[1]).slice(0, 80));
+  // Actions serveur importées et appelées par le composant (ex. startTransition(() => enregistrer(...)))
+  for (const m of src.matchAll(/import\s*\{([^}]+)\}\s*from\s*["'][^"']*\/actions["']/g))
+    for (const n of m[1].split(",")) { const id = n.replace(/\btype\s+\w+/, "").trim().split(/\s+as\s+/).pop(); if (id && /^[a-z]\w*$/.test(id)) actions.add(id); }
   // Boutons à icône seule : leur nom est dans aria-label
   for (const m of src.matchAll(/<button\b(?:=>|[^>])*?aria-label="([^"]+)"/g)) boutons.add(propre(m[1]).slice(0, 80));
   return { liens, champs, actions, boutons };

@@ -35,3 +35,15 @@ export function verifierRequeteRelais(corps: unknown, betas: string | null): Ver
   }
   return { ok: true };
 }
+
+/** Routes du robot dont le modèle peut être choisi par le routeur (texte simple, sans outils ni réflexion). */
+export const ROUTES_RELAIS_ROUTABLES = new Set(["robot:rediger", "robot:apprendre"]);
+
+/**
+ * Le serveur peut-il remplacer le modèle de cette requête ? Seulement une rédaction en texte simple :
+ * ni outils, ni réflexion, ni option bêta (la boucle du robot reste sur Opus, phase 3).
+ */
+export function requeteRoutable(route: string, corps: Record<string, unknown>, betas: string | null): boolean {
+  return ROUTES_RELAIS_ROUTABLES.has(route) && corps.tools === undefined && corps.thinking === undefined
+    && corps.tool_choice === undefined && !(betas ?? "").trim();
+}
