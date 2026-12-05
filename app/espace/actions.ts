@@ -1193,22 +1193,43 @@ export async function etatMission(id: string): Promise<EtatMission | null> {
   };
 }
 /** Reprises de missions en pause de budget autorisées à l'opticien ; au-delà, seul le créateur décide. */
-const REPRISES_BUDGET_OPTICIEN = 2;
+/** Reste minimal sur le plafond de la mission pour qu'une reprise ait un sens (un tour du robot). */
+const RESTE_MIN_REPRISE_USD = 0.5;
 
+/**
+ * Relance une mission. Une reprise après pause budget NE remet PAS le compteur à zéro : le plafond de la mission est
+ * cumulé (toutes reprises comprises) et seule la créatrice peut l'augmenter (supplément, page Consommation IA).
+ */
 export async function relancerMission(id: string) {
   const { supabase, user } = await requireUser();
-  const { data: m } = await supabase.from("missions").select("statut, donnees").eq("id", id).maybeSingle();
+  const { data: m } = await supabase.from("missions").select("id, statut").eq("id", id).maybeSingle();
   if (!m) return;
-  // Relance humaine = nouvelle enveloppe de dépense (les réessais automatiques du robot gardent la même)
-  const donnees = { ...((m.donnees ?? {}) as Record<string, unknown>) };
-  delete donnees.ia_operation;
   if (m.statut === "pause_budget") {
-    const reprises = Number(donnees.reprises_budget ?? 0);
-    if (reprises >= REPRISES_BUDGET_OPTICIEN && user.app_metadata?.role !== "admin") return;
-    donnees.reprises_budget = reprises + 1;
+    const { data: dispo, error } = await createAdminClient().rpc("ia_disponible", { p_owner: user.id, p_operation: m.id });
+    const d = (dispo ?? {}) as { installe?: boolean; reste?: number | null };
+    if (error || !d.installe || (d.reste !== null && d.reste !== undefined && Number(d.reste) < RESTE_MIN_REPRISE_USD)) {
+      redirect("/espace/missions?info=budget");
+    }
   }
-  await supabase.from("missions").update({ statut: "en_attente", tentatives: 0, donnees, updated_at: new Date().toISOString() })
+  await supabase.from("missions").update({ statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString() })
     .eq("id", id).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget"]);
+  revalidatePath("/espace/missions");
+}
+
+/**
+ * Après une pause, le robot a bloqué la reprise (action sensible déjà faite, document déjà récupéré…).
+ * L'opticien confirme avoir vérifié sur la plateforme : la reprise est autorisée, l'historique est gardé.
+ */
+export async function verifierEtReprendreMission(id: string) {
+  const { supabase, user } = await requireUser();
+  const { data: m } = await supabase.from("missions").select("statut, donnees").eq("id", id).maybeSingle();
+  if (!m || m.statut !== "besoin_humain") return;
+  const donnees = { ...((m.donnees ?? {}) as Record<string, unknown>) };
+  const reprise = donnees.reprise as Record<string, unknown> | undefined;
+  if (!reprise?.attente_verification) return;
+  donnees.reprise = { ...reprise, attente_verification: false, verifiee: true, verifiee_par: user.id, verifiee_le: new Date().toISOString() };
+  await supabase.from("missions").update({ statut: "en_attente", tentatives: 0, donnees, updated_at: new Date().toISOString() })
+    .eq("id", id).eq("statut", "besoin_humain");
   revalidatePath("/espace/missions");
 }
 

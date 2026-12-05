@@ -1,6 +1,6 @@
 import { adminDb } from "@/lib/pilotage";
 import { MODELES, estModeleConnu, tauxCache, type Compteurs } from "@/lib/ia/modeles";
-import { enregistrerBudgetIA } from "./actions";
+import { accorderSupplementIA, enregistrerBudgetIA } from "./actions";
 
 const usd = (n: number) => `${n.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 4 : 2 })} $`;
 const entier = (n: number) => n.toLocaleString("fr-FR");
@@ -17,11 +17,12 @@ const LIBELLE_CLE: Record<string, string> = {
 };
 
 type Ligne = {
-  created_at: string; route: string; modele: string; operation_id: string | null; mission_id: string | null;
+  created_at: string; route: string; modele: string; owner_id: string | null; operation_id: string | null; mission_id: string | null;
   tokens_entree: number; tokens_cache_ecriture: number; tokens_cache_lecture: number; tokens_sortie: number;
   cout_usd: number; estimation_usd: number | null; duree_ms: number | null; succes: boolean; arret: string | null; erreur: string | null; banc: string | null;
 };
 type Groupe = Compteurs & { appels: number; cout: number; reussis: number; duree: number };
+const lignes0 = (brut: unknown) => (brut ?? []) as Ligne[];
 const vide = (): Groupe => ({ appels: 0, cout: 0, reussis: 0, duree: 0, entree: 0, cacheEcriture: 0, cacheLecture: 0, sortie: 0 });
 const ajouter = (g: Groupe, l: Ligne) => {
   g.appels++; g.cout += Number(l.cout_usd); g.reussis += l.succes ? 1 : 0; g.duree += l.duree_ms ?? 0;
@@ -30,6 +31,7 @@ const ajouter = (g: Groupe, l: Ligne) => {
 
 /** Consommation IA : budget de la campagne, coût par nature d'appel, taux de cache, réglages des plafonds. */
 export default async function Consommation({ searchParams }: { searchParams: Promise<{ ok?: string; erreur?: string }> }) {
+  // Sans les réglages, aucun appel payant n'est autorisé (contrôle obligatoire) : la page le dit clairement
   const { ok, erreur } = await searchParams;
   const db = await adminDb();
   const { data: c, error } = await db.from("ia_config").select("*").eq("id", true).maybeSingle();
@@ -41,18 +43,41 @@ export default async function Consommation({ searchParams }: { searchParams: Pro
           <p className="page-sous">Suivi des dépenses d'intelligence artificielle et budget de la campagne.</p></div></header>
         <p className="notice attention" role="status"><span className="notice-texte">
           Le suivi n'est pas encore installé : la migration « 20261217_ia_budget.sql » doit être appliquée à la base (avec votre accord).
-          En attendant, les appels fonctionnent comme avant, sans plafond.
+          En attendant, aucun appel à l'IA n'est autorisé (sauf si le contrôle a été volontairement désactivé par la variable IA_BUDGET=desactive).
         </span></p>
       </div>
     );
   }
 
-  const [{ data: brut }, { data: reservations }] = await Promise.all([
-    db.from("ia_consommation").select("created_at, route, modele, operation_id, mission_id, tokens_entree, tokens_cache_ecriture, tokens_cache_lecture, tokens_sortie, cout_usd, estimation_usd, duree_ms, succes, arret, erreur, banc")
+  const [{ data: brut }, { data: reservations }, { data: ops }, { data: pauses }, { data: magasins }] = await Promise.all([
+    db.from("ia_consommation").select("created_at, route, modele, owner_id, operation_id, mission_id, tokens_entree, tokens_cache_ecriture, tokens_cache_lecture, tokens_sortie, cout_usd, estimation_usd, duree_ms, succes, arret, erreur, banc")
       .gte("created_at", c.campagne_debut).order("created_at", { ascending: false }).limit(5000),
     db.from("ia_reservations").select("montant_usd").gt("expire_le", new Date().toISOString()),
+    db.from("ia_operations").select("operation_id, owner_id, mission_id, categorie, plafond_base_usd, created_at").order("created_at", { ascending: false }).limit(200),
+    db.from("missions").select("id, titre, owner_id").eq("statut", "pause_budget").limit(100),
+    db.from("magasins").select("owner_id, nom").order("nom").limit(500),
   ]);
-  const lignes = (brut ?? []) as Ligne[];
+  // Plafond cumulé de chaque opération récente : base + suppléments, dépense toutes campagnes confondues
+  const idsOps = (ops ?? []).map((o) => o.operation_id as string);
+  const [{ data: supp }, { data: depOps }] = idsOps.length ? await Promise.all([
+    db.from("ia_supplements").select("operation_id, montant_usd").in("operation_id", idsOps),
+    db.from("ia_consommation").select("operation_id, cout_usd").in("operation_id", idsOps).limit(100_000),
+  ]) : [{ data: [] }, { data: [] }];
+  const somme = (rows: { operation_id: string; v: number }[]) => rows.reduce((m, r) => m.set(r.operation_id, (m.get(r.operation_id) ?? 0) + r.v), new Map<string, number>());
+  const suppParOp = somme((supp ?? []).map((r) => ({ operation_id: r.operation_id as string, v: Number(r.montant_usd) })));
+  const depParOp = somme((depOps ?? []).map((r) => ({ operation_id: r.operation_id as string, v: Number(r.cout_usd) })));
+  const enPause = new Map((pauses ?? []).map((p) => [p.id as string, p.titre as string]));
+  const nomMagasin = new Map((magasins ?? []).map((x) => [x.owner_id as string, x.nom as string]));
+  const plafondsOps = (ops ?? []).map((o) => {
+    const plafond = Number(o.plafond_base_usd) + (suppParOp.get(o.operation_id) ?? 0);
+    const depense = depParOp.get(o.operation_id) ?? 0;
+    return { ...o, plafond, depense, supplements: suppParOp.get(o.operation_id) ?? 0, pause: o.mission_id ? enPause.get(o.mission_id) : undefined };
+  }).filter((o) => o.pause || (o.plafond > 0 && o.depense / o.plafond >= 0.8));
+  const nonRegularises = lignes0(brut).filter((l) => l.erreur === "non_regularise");
+  const depMagasin = new Map<string, number>();
+  for (const l of lignes0(brut)) if (l.owner_id) depMagasin.set(l.owner_id, (depMagasin.get(l.owner_id) ?? 0) + Number(l.cout_usd));
+  const exceptions = (c.plafonds_magasins ?? {}) as Record<string, number>;
+  const lignes = lignes0(brut);
   const budget = Number(c.campagne_budget_usd);
   const total = vide(); lignes.forEach((l) => ajouter(total, l));
   const reserve = (reservations ?? []).reduce((s, r) => s + Number(r.montant_usd), 0);
@@ -82,8 +107,13 @@ export default async function Consommation({ searchParams }: { searchParams: Pro
           <p className="page-sous">Campagne « {c.campagne_nom} » depuis le {new Date(c.campagne_debut).toLocaleDateString("fr-FR")}. Compteurs uniquement : aucun contenu de demande, document ni identifiant n'est enregistré.</p>
         </div>
       </header>
-      {ok && <p className="notice succes" role="status"><span className="notice-texte">Réglages du budget enregistrés.</span></p>}
-      {erreur && <p className="notice erreur" role="alert"><span className="notice-texte">Réglages introuvables : la migration n'est pas appliquée.</span></p>}
+      {ok && <p className="notice succes" role="status"><span className="notice-texte">{ok === "supplement" ? "Supplément accordé : la mission peut être reprise." : "Réglages du budget enregistrés."}</span></p>}
+      {erreur && <p className="notice erreur" role="alert"><span className="notice-texte">{erreur === "supplement" ? "Supplément non accordé : montant invalide (0,01 à 100 $) ou opération inconnue." : "Réglages introuvables : la migration n'est pas appliquée."}</span></p>}
+      {nonRegularises.length > 0 && (
+        <p className="notice attention" role="status"><span className="notice-texte">
+          {nonRegularises.length} appel{nonRegularises.length > 1 ? "s" : ""} dont le coût réel n&apos;a pas pu être enregistré : compté{nonRegularises.length > 1 ? "s" : ""} au montant maximal réservé ({usd(nonRegularises.reduce((x, l) => x + Number(l.cout_usd), 0))}). Le coût réel le remplacera s&apos;il arrive plus tard.
+        </span></p>
+      )}
 
       <div className="kpis">
         <div className={`kpi${part >= 1 ? " alerte" : ""}`}><span>Dépensé</span><strong>{usd(total.cout)}</strong><span className="muted">sur {usd(budget)} ({pct(part)})</span></div>
@@ -93,6 +123,33 @@ export default async function Consommation({ searchParams }: { searchParams: Pro
       </div>
       <div className="progression" aria-hidden><span className={part > 0 ? "fait" : ""} style={{ flex: Math.max(part, 0.001) }} /><span style={{ flex: Math.max(1 - part, 0.001) }} /></div>
       {part >= 1 && <p className="notice erreur" role="alert"><span className="notice-texte">Budget atteint : les appels à l'IA sont bloqués. Augmentez le budget ou démarrez une nouvelle campagne ci-dessous pour les autoriser.</span></p>}
+
+      <section className="section">
+        <div className="section-tete"><div><h2>Missions au plafond</h2>
+          <p className="page-sous">Plafond cumulé de chaque mission, reprises comprises. Seul un supplément accordé ici l&apos;augmente ; une reprise ne remet jamais le compteur à zéro.</p></div></div>
+        {plafondsOps.length ? (
+          <div className="cadre-tableau"><table className="cartes-mobile">
+            <thead><tr><th>Opération</th><th>Magasin</th><th>Catégorie</th><th>Dépensé</th><th>Plafond</th><th>Accorder un supplément</th></tr></thead>
+            <tbody>{plafondsOps.map((o) => (
+              <tr key={o.operation_id as string}>
+                <td data-label="">{o.pause ? `${o.pause} (en pause)` : o.mission_id ? "Mission" : "Opération"}{o.mission_id && <> · <a href={`/espace/missions/${o.mission_id}`}>voir</a></>}</td>
+                <td data-label="Magasin">{nomMagasin.get(o.owner_id as string) ?? "—"}</td>
+                <td data-label="Catégorie">{LIBELLE_CAT[o.categorie as string] ?? o.categorie}</td>
+                <td data-label="Dépensé">{usd(o.depense)}</td>
+                <td data-label="Plafond">{usd(o.plafond)}{o.supplements > 0 && <span className="muted"> (dont {usd(o.supplements)} accordés)</span>}</td>
+                <td data-label="Supplément">
+                  <form action={accorderSupplementIA} className="actions-ligne">
+                    <input type="hidden" name="operation_id" value={o.operation_id as string} />
+                    <input name="montant_usd" inputMode="decimal" placeholder="Montant ($)" aria-label="Montant du supplément en dollars" required style={{ maxWidth: "8rem" }} />
+                    <input name="motif" placeholder="Motif (facultatif)" aria-label="Motif" maxLength={200} style={{ maxWidth: "12rem" }} />
+                    <button className="btn secondaire">Accorder</button>
+                  </form>
+                </td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        ) : <p className="muted">Aucune mission en pause ni proche de son plafond.</p>}
+      </section>
 
       <section className="section">
         <div className="section-tete"><div><h2>Par nature d'appel</h2>
@@ -157,7 +214,7 @@ export default async function Consommation({ searchParams }: { searchParams: Pro
             <div className="champs-2">
               <label>Nom de la campagne<input name="campagne_nom" defaultValue={c.campagne_nom} maxLength={120} /></label>
               <label>Budget de la campagne ($)<input name="campagne_budget_usd" inputMode="decimal" defaultValue={Number(c.campagne_budget_usd)} /></label>
-              <label>Marge de sécurité sur l'estimation<input name="marge" inputMode="decimal" defaultValue={Number(c.marge)} /></label>
+              <label>Multiplicateur de sécurité sur la borne haute (1 = borne seule)<input name="marge" inputMode="decimal" defaultValue={Number(c.marge)} /></label>
             </div>
             <label className="case"><input type="checkbox" name="nouvelle_campagne" /> Démarrer une nouvelle campagne (compteur et alertes remis à zéro, l'historique est conservé)</label>
           </div>
@@ -165,11 +222,29 @@ export default async function Consommation({ searchParams }: { searchParams: Pro
 
         <section className="section">
           <div className="section-tete"><div><h2>Plafonds par opération ($)</h2>
-            <p className="page-sous">Au plafond, l'opération s'arrête proprement. Une mission relancée repart avec une nouvelle enveloppe.</p></div></div>
+            <p className="page-sous">Au plafond, l&apos;opération s&apos;arrête proprement. Le plafond d&apos;une mission est cumulé sur toutes ses reprises ; seul un supplément accordé dans « Missions au plafond » l&apos;augmente.
+              Chaque appel réserve d&apos;abord son coût maximal possible (sortie maximale, entrée au tarif d&apos;écriture du cache) : un plafond trop bas met une mission en pause plus tôt.</p></div></div>
           <div className="carte champs-2">
             {(["simple", "standard", "complexe", "decouverte"] as const).map((k) => (
               <label key={k}>{LIBELLE_CAT[k]}<input name={`plafond_${k}`} inputMode="decimal" defaultValue={plafonds[k] ?? ""} /></label>
             ))}
+          </div>
+        </section>
+
+        <section className="section">
+          <div className="section-tete"><div><h2>Plafond par magasin ($ par campagne)</h2>
+            <p className="page-sous">En plus du budget global et des plafonds par opération. Laissez un magasin vide pour lui appliquer la valeur commune.</p></div></div>
+          <div className="carte stack">
+            <label>Valeur commune<input name="plafond_magasin_usd" inputMode="decimal" defaultValue={Number(c.plafond_magasin_usd ?? 2)} /></label>
+            {(magasins ?? []).length > 0 && (
+              <div className="champs-2">
+                {(magasins ?? []).map((x) => (
+                  <label key={x.owner_id as string}>{(x.nom as string) || "Magasin sans nom"} <span className="muted">(dépensé : {usd(depMagasin.get(x.owner_id as string) ?? 0)})</span>
+                    <input name={`magasin_${x.owner_id}`} inputMode="decimal" placeholder={`commune (${Number(c.plafond_magasin_usd ?? 2)})`} defaultValue={exceptions[x.owner_id as string] ?? ""} />
+                  </label>
+                ))}
+              </div>
+            )}
           </div>
         </section>
 

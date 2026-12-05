@@ -74,3 +74,49 @@ export function estimerRequete(params: {
   const usd = (neuf * t.cache5m + lu * t.lecture + sortie * t.sortie) / 1_000_000;
   return { tokensEntree: entree, tokensSortie: sortie, usd };
 }
+
+// ---------------------------------------------------------------------------
+// BORNE HAUTE (montant réservé avant l'appel) : le coût réel ne peut pas la dépasser.
+//  - entrée comptée à 1 token pour 2 caractères de la requête entière (clés JSON comprises ; le français
+//    tourne autour de 3,5 à 4 caractères par token), images et pages de PDF à leur maximum ;
+//  - toute l'entrée au tarif d'ÉCRITURE du cache (cas où le cache échoue : plus cher que l'entrée simple),
+//    au tarif 1 h si la requête en demande ;
+//  - sortie = max_tokens entier (réflexion comprise), au tarif sortie ;
+//  - forfait pour les instructions d'outils ajoutées par l'API (ordinateur, etc.) ;
+//  - aucun réessai inclus : chaque tentative est réservée séparément (réessais du SDK désactivés).
+// ---------------------------------------------------------------------------
+export const BORNE_TOKENS_IMAGE = 3_000;   // capture 1280×800 ≈ 1 400 tokens
+export const BORNE_TOKENS_PAGE_PDF = 5_000;
+export const FORFAIT_OUTILS = 3_000;
+
+/** Pages d'un PDF, borne haute : si le PDF compresse ses objets, on compte aussi une page par 50 ko. */
+export function pagesPdfBorne(base64: string): number {
+  const octets = Math.floor(base64.length * 0.75);
+  const brut = Buffer.from(base64, "base64").toString("latin1");
+  const compte = pagesPdf(base64);
+  return /\/ObjStm/.test(brut) ? Math.max(compte, Math.ceil(octets / 50_000)) : compte;
+}
+
+export type Borne = { tokensEntree: number; tokensSortie: number; usd: number };
+
+export function borneRequete(params: { model: string; max_tokens?: number; [k: string]: unknown }): Borne {
+  let medias = 0;
+  // Requête sans le contenu des images / PDF (comptés à part), clés comprises
+  const texte = JSON.stringify(params, (k, v) => {
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      const o = v as { type?: string; source?: { type?: string; data?: string } };
+      if (o.type === "image") { medias += BORNE_TOKENS_IMAGE; return { type: "image" }; }
+      if (o.type === "document" && o.source?.type === "base64" && typeof o.source.data === "string") {
+        medias += pagesPdfBorne(o.source.data) * BORNE_TOKENS_PAGE_PDF; return { type: "document" };
+      }
+    }
+    return v;
+  });
+  const entree = Math.ceil(texte.length / 2) + medias + (params.tools ? FORFAIT_OUTILS : 0);
+  const sortie = Math.max(0, Number(params.max_tokens ?? 0)) || 64_000;
+  const fiche = estModeleConnu(params.model) ? MODELES[params.model] : MODELES[MODELE_REFERENCE];
+  // Haiku : au-delà du seuil, tout passe au tarif long ; on prend le plus cher des deux tarifs possibles
+  const t = fiche.tarifLong && fiche.seuilLong && entree > fiche.seuilLong ? fiche.tarifLong : fiche.tarif;
+  const prixEntree = Math.max(t.entree, t.cache5m, /"ttl":"1h"/.test(texte) ? t.cache1h : 0);
+  return { tokensEntree: entree, tokensSortie: sortie, usd: (entree * prixEntree + sortie * t.sortie) / 1_000_000 };
+}

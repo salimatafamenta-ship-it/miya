@@ -2,57 +2,79 @@ import { NextResponse } from "next/server";
 import { estRefus, robotDepuisRequete } from "@/lib/robot-miya";
 import { alerterCreateur } from "@/lib/alerte-createur";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { estimerRequete } from "@/lib/ia/estimation";
-import { estBudgetAtteint, finaliser, reserver, type Suivi } from "@/lib/ia/budget";
+import { borneRequete, estimerRequete } from "@/lib/ia/estimation";
+import { categorieMission, estBudgetAtteint, finaliser, reserver, type Suivi } from "@/lib/ia/budget";
+import { ROUTES_RELAIS, verifierRequeteRelais } from "@/lib/ia/relais";
 
 /**
  * Relais IA du Robot Miya : le robot du magasin n'a jamais la clé de l'IA. Il présente son jeton,
- * le serveur vérifie le robot et l'abonnement, réserve la dépense sur le budget IA, puis transmet
- * la requête avec la clé du serveur et enregistre le coût réel (compteurs seulement, jamais le contenu).
+ * le serveur vérifie le robot, l'abonnement, la requête (modèle, options, taille de sortie) et la mission,
+ * réserve la borne haute du coût sur le budget IA, transmet la requête avec la clé du serveur
+ * puis enregistre le coût réel (compteurs seulement, jamais le contenu).
+ *
+ * Ce que le robot ne décide pas : l'opération (= la mission, plafond cumulé), la catégorie (déduite ici),
+ * le montant réservé (calculé ici sur la requête réelle).
  */
 export const maxDuration = 300;
 
-const MODELES = new Set(["claude-opus-5-5"]);
 const FORMAT = (message: string, statut: number, code?: string) =>
   NextResponse.json({ type: "error", error: { type: "miya_error", message, ...(code ? { code } : {}) } }, { status: statut });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ROUTES = new Set(["robot:tour", "robot:rediger", "robot:apprendre"]);
-const nettoyer = (v: string | null, motif: RegExp) => (v && motif.test(v) ? v : null);
+type Db = ReturnType<typeof createAdminClient>;
+
+/** Catégorie décidée par le serveur : « découverte » si aucune procédure, consigne ni leçon n'existe pour les sites. */
+async function categorieServeur(db: Db, m: { type: string; owner_id: string; acces_id: string | null; autres_acces_ids: string[] | null }) {
+  if (m.type === "apprentissage") return "decouverte";
+  const ids = [m.acces_id, ...(m.autres_acces_ids ?? [])].filter(Boolean) as string[];
+  if (!ids.length) return categorieMission(m.type, false);
+  const { data: sites } = await db.from("acces").select("id, nom, consignes").in("id", ids).eq("owner_id", m.owner_id);
+  const noms = (sites ?? []).map((s) => s.nom as string);
+  const [{ count: propres }, { count: partages }, { count: lecons }] = await Promise.all([
+    db.from("savoir_faire").select("id", { count: "exact", head: true }).eq("statut", "valide").eq("owner_id", m.owner_id).in("acces_id", ids),
+    db.from("savoir_faire").select("id", { count: "exact", head: true }).eq("statut", "valide").eq("partage", true).in("site", noms.length ? noms : [""]),
+    db.from("lecons").select("id", { count: "exact", head: true }).eq("statut", "validee").in("agent_id", noms.map((n) => `robot:${n}`)),
+  ]);
+  const principal = (sites ?? []).find((s) => s.id === m.acces_id);
+  const connu = !!(propres || partages || lecons || principal?.consignes);
+  return categorieMission(m.type, !connu);
+}
 
 export async function POST(req: Request) {
   const robot = await robotDepuisRequete(req);
   if (estRefus(robot)) return FORMAT(robot.erreur, robot.statut);
   const corps = await req.text();
-  let params: { model?: string; max_tokens?: number; system?: unknown; messages?: unknown; tools?: unknown; output_config?: { effort?: string } };
+  let params: Record<string, unknown> & { model: string; max_tokens: number; output_config?: { effort?: string } };
   try { params = JSON.parse(corps); } catch { return FORMAT("Requête illisible.", 400); }
-  const modele = params.model ?? "";
-  if (!MODELES.has(modele)) return FORMAT("Modèle non autorisé.", 400);
+  const beta = req.headers.get("anthropic-beta");
+  const verdict = verifierRequeteRelais(params, beta);
+  if (!verdict.ok) return FORMAT(verdict.erreur, 400);
 
-  // Rattachement au budget : en-têtes envoyés par les robots à jour (les anciens n'ont que le budget de campagne)
+  // Chaque appel est rattaché à une mission EN COURS de ce magasin : opération = mission (plafond cumulé, reprises comprises)
   const db = createAdminClient();
-  let missionId = nettoyer(req.headers.get("x-miya-mission"), UUID);
-  if (missionId) {
-    const { data: m } = await db.from("missions").select("id").eq("id", missionId).eq("owner_id", robot.ownerId).maybeSingle();
-    if (!m) missionId = null;
-  }
+  const missionId = req.headers.get("x-miya-mission") ?? "";
+  if (!UUID.test(missionId)) return FORMAT("Robot Miya à mettre à jour : redémarrez-le pour installer la dernière version.", 400, "robot_ancien");
+  const { data: m } = await db.from("missions").select("id, owner_id, type, statut, acces_id, autres_acces_ids")
+    .eq("id", missionId).eq("owner_id", robot.ownerId).maybeSingle();
+  if (!m || !["en_cours", "prise_en_main"].includes(m.statut as string)) return FORMAT("Mission inconnue ou terminée.", 400, "mission");
+
+  const { data: op } = await db.from("ia_operations").select("categorie").eq("operation_id", m.id).maybeSingle();
+  const route = req.headers.get("x-miya-route") ?? "";
   const suivi: Suivi = {
-    ownerId: robot.ownerId,
-    missionId,
-    operationId: missionId ? nettoyer(req.headers.get("x-miya-operation"), UUID) : null,
-    route: ROUTES.has(req.headers.get("x-miya-route") ?? "") ? req.headers.get("x-miya-route")! : "robot:ancien",
-    categorie: nettoyer(req.headers.get("x-miya-categorie"), /^(decouverte|mission:[a-z_]{1,40})$/),
+    ownerId: robot.ownerId, missionId: m.id, operationId: m.id,
+    route: ROUTES_RELAIS.has(route) ? route : "robot:tour",
+    categorie: (op?.categorie as string | undefined) ?? await categorieServeur(db, m as Parameters<typeof categorieServeur>[1]),
   };
-  const prefixe = Number(req.headers.get("x-miya-prefixe") ?? 0);
-  const estimation = estimerRequete({ ...params, model: modele }, suivi.route, Number.isFinite(prefixe) ? prefixe : 0);
+  const borne = borneRequete(params).usd;
+  const estimation = Math.min(borne, estimerRequete(params, suivi.route).usd);
   let reservation;
   try {
-    reservation = await reserver(db, suivi, estimation.usd);
+    reservation = await reserver(db, suivi, borne, estimation);
   } catch (e) {
     if (!estBudgetAtteint(e)) throw e;
     // 402 : jamais réessayé automatiquement par le robot (contrairement à 429 et 5xx)
-    return FORMAT(e.raison === "operation" ? e.message : "Service Miya momentanément indisponible : l'équipe Miya a été prévenue.",
-      402, e.raison === "operation" ? "budget_operation" : "budget_campagne");
+    const code = e.raison === "operation" ? "budget_operation" : e.raison === "magasin" ? "budget_magasin" : "budget_campagne";
+    return FORMAT(e.raison === "operation" ? e.message : "Service Miya momentanément indisponible : l'équipe Miya a été prévenue.", 402, code);
   }
 
   const entetes: Record<string, string> = {
@@ -60,23 +82,23 @@ export async function POST(req: Request) {
     "x-api-key": process.env.ANTHROPIC_API_KEY ?? "",
     "anthropic-version": req.headers.get("anthropic-version") ?? "2023-06-01",
   };
-  const beta = req.headers.get("anthropic-beta");
   if (beta) entetes["anthropic-beta"] = beta;
 
+  const effort = params.output_config?.effort ?? null;
   const debut = Date.now();
   let rep: Response;
   try {
+    // Un seul envoi : un nouvel essai du robot repasse par une nouvelle réservation
     rep = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: entetes, body: corps });
   } catch {
-    // Coupure réseau : l'appel a pu être facturé, on retient l'estimation
-    await finaliser(db, reservation, suivi, { modele, effort: params.output_config?.effort, usage: null, dureeMs: Date.now() - debut, succes: false, erreur: "reseau" });
+    // Coupure réseau : l'appel a pu être facturé, on retient la borne haute
+    await finaliser(db, reservation, suivi, { modele: params.model, effort, usage: null, dureeMs: Date.now() - debut, succes: false, erreur: "reseau" });
     return FORMAT("Service Miya indisponible (réseau).", 503);
   }
   if (!rep.ok) {
     const detail = await rep.text();
     await finaliser(db, reservation, suivi, {
-      modele, effort: params.output_config?.effort, usage: null, dureeMs: Date.now() - debut, succes: false,
-      erreur: `http_${rep.status}`, coutSiInconnu: 0,
+      modele: params.model, effort, usage: null, dureeMs: Date.now() - debut, succes: false, erreur: `http_${rep.status}`, coutSiInconnu: 0,
     });
     console.error(`Relais IA robot ${robot.robotId} : ${rep.status} ${detail.slice(0, 500)}`);
     if (/credit balance/i.test(detail) || rep.status === 401) {
@@ -90,9 +112,9 @@ export async function POST(req: Request) {
   }
   const texte = await rep.text();
   let reponse: { model?: string; usage?: Record<string, unknown>; stop_reason?: string } = {};
-  try { reponse = JSON.parse(texte); } catch { /* compté à l'estimation */ }
+  try { reponse = JSON.parse(texte); } catch { /* usage inconnu : borne haute retenue */ }
   await finaliser(db, reservation, suivi, {
-    modele: reponse.model ?? modele, effort: params.output_config?.effort, usage: reponse.usage ?? null,
+    modele: reponse.model ?? params.model, effort, usage: reponse.usage ?? null,
     dureeMs: Date.now() - debut, succes: reponse.stop_reason !== "refusal", arret: reponse.stop_reason ?? null,
   });
   return new NextResponse(texte, { status: 200, headers: { "content-type": "application/json" } });

@@ -31,6 +31,7 @@ import { connaissancesEnTexte, sansConnaissances } from "../lib/connaissances-se
 import { BudgetAtteint, categorieMission, estBudgetAtteint, suivreAppel, type Suivi } from "../lib/ia/budget";
 import { compteurs } from "../lib/ia/modeles";
 import { elaguerParLots, oublierAnciennesCaptures } from "../lib/ia/elagage";
+import { controleReprise, dejaAppliquee, estActionSensible, type ActionSensible, type Reprise } from "../lib/ia/reprise";
 
 const MODELE = "claude-opus-5-5";
 const LARGEUR = 1280;
@@ -80,12 +81,15 @@ let magasinJumele: string | null = null;
 
 // ---------------------------------------------------------------------------
 // Budget IA : chaque appel est estimé et réservé avant d'être fait, puis son coût réel est enregistré.
-//  - robot jumelé : le relais du serveur Miya s'en charge (en-têtes x-miya-*) ;
+//  - robot jumelé : le relais du serveur Miya s'en charge (il décide lui-même de l'opération = la mission,
+//    de la catégorie et du montant réservé ; le robot ne transmet que l'identifiant de mission) ;
 //  - mode cloud : directement en base avec la clé serveur.
 // Un refus (budget de campagne ou plafond de la mission) lève BudgetAtteint : la mission se met en pause
 // proprement, son état est sauvegardé pour une reprise sans perte ni opération refaite.
 // ---------------------------------------------------------------------------
-type BudgetMission = { missionId: string; ownerId: string; operationId: string; categorie: string };
+// Opération = la mission elle-même : plafond CUMULÉ, reprises comprises (seule la créatrice peut l'augmenter).
+type BudgetMission = { missionId: string; ownerId: string; categorie: string };
+const REFUS_MODELE = "Mission refusée par le modèle.";
 // Option officielle « drop_block » : si d'anciennes captures sont retirées, les blocs de réflexion devenus invalides
 // sont ignorés au lieu de faire échouer l'appel. Refusée par l'API : on revient à l'ancien élagage, tour par tour.
 const BETA_LIAISON = "thinking-binding-controls-2026-08-01";
@@ -100,10 +104,11 @@ async function appelIA(
     ? { ...params, thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } }, betas: [BETA_LIAISON] }
     : params;
   const envoyer = async (p: typeof corps): Promise<Anthropic.Message> => {
-    const options = JUMELE ? { headers: {
-      "x-miya-mission": b.missionId, "x-miya-operation": b.operationId, "x-miya-route": route,
-      "x-miya-categorie": b.categorie, "x-miya-prefixe": String(Math.round(opts.prefixe ?? 0)),
-    } } : undefined;
+    // Robot jumelé : chaque essai du SDK repasse par le relais, qui réserve à nouveau. Mode cloud : réessais du SDK
+    // désactivés, suivreAppel réessaie lui-même avec une nouvelle réservation.
+    const options = JUMELE
+      ? { headers: { "x-miya-mission": b.missionId, "x-miya-route": route } }
+      : { maxRetries: 0 };
     try {
       return avecLiaison
         ? (await anthropic.beta.messages.create(p as Anthropic.Beta.MessageCreateParamsNonStreaming, options)) as unknown as Anthropic.Message
@@ -113,11 +118,12 @@ async function appelIA(
       const code = e instanceof Anthropic.APIError && e.status === 402
         ? (e.error as { error?: { code?: string } } | undefined)?.error?.code : undefined;
       if (code === "budget_operation") throw new BudgetAtteint("operation");
+      if (code === "budget_magasin") throw new BudgetAtteint("magasin");
       if (code === "budget_campagne") throw new BudgetAtteint("campagne");
       throw e;
     }
   };
-  const suivi: Suivi = { ownerId: b.ownerId, missionId: b.missionId, operationId: b.operationId, route, categorie: b.categorie };
+  const suivi: Suivi = { ownerId: b.ownerId, missionId: b.missionId, operationId: b.missionId, route, categorie: b.categorie };
   try {
     return JUMELE ? await envoyer(corps) : await suivreAppel(db, suivi, corps, envoyer, { prefixeEnCache: opts.prefixe });
   } catch (e) {
@@ -423,16 +429,33 @@ async function executerMission(m: Mission) {
   if (!acces) throw new Error("Accès introuvable");
   const { data: magasin } = await db.from("magasins").select("nom, parametres, mode_demo").eq("owner_id", m.owner_id).single();
   const demo = magasin?.mode_demo === true; // aucun appel à Claude : l'opticien fait, le robot observe
-  // Enveloppe de dépense de la mission : gardée pendant les réessais automatiques, renouvelée par une relance humaine
-  const donnees = (m.donnees ?? {}) as Record<string, unknown> & { ia_operation?: string; reprise?: Reprise };
-  if (!demo && !donnees.ia_operation) {
-    donnees.ia_operation = randomUUID();
-    await db.from("missions").update({ donnees }).eq("id", m.id);
-  }
-  const budget: BudgetMission = {
-    missionId: m.id, ownerId: m.owner_id, operationId: donnees.ia_operation ?? m.id, categorie: categorieMission(m.type, m.type === "apprentissage"),
-  };
+  // Plafond de dépense : l'opération est la mission elle-même (cumulé sur toutes ses reprises)
+  const donnees = (m.donnees ?? {}) as Record<string, unknown> & { reprise?: Reprise };
+  const budget: BudgetMission = { missionId: m.id, ownerId: m.owner_id, categorie: categorieMission(m.type, m.type === "apprentissage") };
   const reprise = donnees.reprise ?? null;
+  const pecAvecDocument = ["envoyer_pec", "annuler_pec", "dossier_pec_complet"].includes(m.type);
+
+  // Reprise après une pause : contrôle par le code AVANT de relancer l'IA. Si une action sensible a déjà été faite
+  // (envoi, validation, commande…) ou si la plateforme a déjà rendu un document, un humain doit vérifier d'abord.
+  if (reprise && !demo) {
+    let pecDejaTraitee = false;
+    if (m.pec_id && (m.type === "envoyer_pec" || m.type === "dossier_pec_complet")) {
+      const { data: pec } = await db.from("prises_en_charge").select("numero_pec, statut").eq("id", m.pec_id).maybeSingle();
+      pecDejaTraitee = !!pec?.numero_pec || ["envoyee", "accordee", "refusee"].includes(String(pec?.statut ?? ""));
+    }
+    const controle = controleReprise(reprise, { pecAvecDocument, pecDejaTraitee });
+    if (controle.bloquer) {
+      await db.from("missions").update({
+        statut: "besoin_humain", donnees: { ...donnees, reprise: { ...reprise, attente_verification: true } },
+        resultat: { raison: `Vérification nécessaire avant de reprendre :\n- ${controle.raisons.join("\n- ")}` },
+        updated_at: new Date().toISOString(),
+      }).eq("id", m.id);
+      await tache(m, `${m.titre} : vérifiez avant de reprendre`,
+        `Avant la pause, une opération a peut-être déjà été validée :\n- ${controle.raisons.join("\n- ")}\n` +
+        "Vérifiez sur la plateforme, puis cliquez sur « J'ai vérifié, reprendre » dans la page Missions. Miya ne refera rien sans votre confirmation.");
+      return;
+    }
+  }
   // Vide quand Chrome connaît déjà le mot de passe (mode local) : rien dans le coffre-fort
   // Une mission peut utiliser plusieurs sites (ex. logiciel du magasin puis plateforme de tiers payant)
   const { data: autres } = m.autres_acces_ids?.length
@@ -541,8 +564,9 @@ async function executerMission(m: Mission) {
   };
   brancher(page);
   contexte.on("page", brancher);
-  const pecAvecDocument = ["envoyer_pec", "annuler_pec", "dossier_pec_complet"].includes(m.type);
   let rappelDocument = false;
+  // Actions sensibles relevées par le code (clic ou Entrée sur « Envoyer », « Valider », « Commander »…)
+  const sensibles: ActionSensible[] = [];
   let arrete = false;               // l'opticien a demandé l'arrêt de la mission
   const consignes: string[] = [];   // consignes données en direct (apprises en fin de mission)
 
@@ -883,7 +907,8 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
       messages.push({ role: "assistant", content: rep.content });
 
       for (const b of rep.content) if (b.type === "text" && b.text.trim()) journal.push({ t: new Date().toISOString(), texte: b.text });
-      if (rep.stop_reason === "refusal") throw new Error("Mission refusée par le modèle.");
+      // Refus de sécurité : arrêt définitif, jamais de nouvel essai automatique ni d'autre modèle
+      if (rep.stop_reason === "refusal") throw new Error(REFUS_MODELE);
 
       const appels = rep.content.filter((b) => b.type === "tool_use") as unknown as
         { id: string; name: string; input: Record<string, unknown>; toolset_name?: string }[];
@@ -902,6 +927,15 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
           try {
             const etape = decrire(a.name, a.input);
             if (etape) journal.push({ t: new Date().toISOString(), texte: etape });
+            // Relevé AVANT l'action : ce qui se trouve sous le curseur (clic) ou l'élément actif (touche Entrée)
+            const clic = /click|mouse_up/.test(a.name);
+            const entree = a.name === "key" && /^(return|enter|kp_enter)$/i.test(String(a.input.text ?? ""));
+            if (clic || entree) {
+              const [x, y] = (a.input.coordinate as [number, number] | undefined) ?? ecran.souris;
+              const libelle = clic ? await sousLeCurseur(x, y)
+                : await page.evaluate(() => { const el = document.activeElement as HTMLElement | null; return (el?.innerText || el?.getAttribute("aria-label") || (el as HTMLInputElement | null)?.value || "").trim().slice(0, 60); }).catch(() => "");
+              if (libelle && estActionSensible(libelle)) sensibles.push({ t: new Date().toISOString(), texte: `${clic ? "clic" : "Entrée"} sur « ${libelle} » (${site.nom})` });
+            }
             resultats.push({ type: "tool_result", tool_use_id: a.id, toolset_name: "computer", content: await ecran.executer(a.name, a.input) });
             if (etape) await diffuser();
           } catch (e) {
@@ -925,6 +959,10 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
           case "choisir": {
             const ref = String(a.input.ref ?? "").replace(/^ref=/, "");
             const el = page.locator(`aria-ref=${ref}`);
+            if (a.name === "cliquer") {
+              const libelle = await el.evaluate((n) => ((n as HTMLElement).innerText || n.getAttribute("aria-label") || (n as HTMLInputElement).value || "").trim().slice(0, 60), undefined, { timeout: 3000 }).catch(() => "");
+              if (libelle && estActionSensible(libelle)) sensibles.push({ t: new Date().toISOString(), texte: `clic sur « ${libelle} » (${site.nom})` });
+            }
             try {
               if (a.name === "cliquer") { await el.click({ timeout: 8000 }); journal.push({ t: new Date().toISOString(), texte: "🖱️ Clic" }); }
               else if (a.name === "remplir") {
@@ -1075,7 +1113,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
     }
 
     if (pause) {
-      await mettreEnPauseBudget(m, donnees, pause, { journal, telecharges, consignes, tours: (reprise?.tours ?? 0) + toursFaits }, capture);
+      await mettreEnPauseBudget(m, donnees, pause, { journal, telecharges, consignes, sensibles, tours: (reprise?.tours ?? 0) + toursFaits }, capture);
       return;
     }
     // Terminée après une reprise : l'état de reprise n'a plus lieu d'être
@@ -1101,8 +1139,6 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
   }
 }
 
-type Reprise = { le: string; raison: string; tours: number; journal: { t: string; texte: string }[]; telecharges: string[]; consignes: string[] };
-
 /** Consigne de reprise : vérifier l'écran, ne jamais refaire une opération déjà validée. */
 function texteReprise(r: Reprise): string {
   const fait = r.journal.slice(-40).map((j) => `- ${j.texte.slice(0, 300)}`).join("\n");
@@ -1117,17 +1153,21 @@ function texteReprise(r: Reprise): string {
 /** Plafond de dépense atteint : la mission s'arrête proprement, son état est gardé pour la reprendre plus tard. */
 async function mettreEnPauseBudget(
   m: Mission, donnees: Record<string, unknown>, e: BudgetAtteint,
-  etat: { journal: { t: string; texte: string }[]; telecharges: string[]; consignes: string[]; tours: number }, capture: string,
+  etat: { journal: { t: string; texte: string }[]; telecharges: string[]; consignes: string[]; sensibles: ActionSensible[]; tours: number }, capture: string,
 ) {
-  const raison = e.raison === "operation" ? "plafond de dépense de la mission atteint" : "budget IA de la campagne atteint";
+  const raison = e.raison === "operation" ? "plafond de dépense de la mission atteint"
+    : e.raison === "magasin" ? "plafond de dépense du magasin atteint" : "budget IA indisponible ou atteint";
   etat.journal.push({ t: new Date().toISOString(), texte: `Pause : ${raison}. L'état est sauvegardé, la mission pourra reprendre sans refaire ce qui est déjà fait.` });
-  const reprise: Reprise = { le: new Date().toISOString(), raison, tours: etat.tours, journal: etat.journal.slice(-60), telecharges: etat.telecharges, consignes: etat.consignes };
+  const reprise: Reprise = {
+    le: new Date().toISOString(), raison, tours: etat.tours, journal: etat.journal.slice(-60),
+    telecharges: etat.telecharges, consignes: etat.consignes, sensibles: etat.sensibles,
+  };
   await db.from("missions").update({
     statut: "pause_budget", donnees: { ...donnees, reprise }, journal: etat.journal, capture,
     resultat: { raison: `Pause : ${raison}.` }, updated_at: new Date().toISOString(),
   }).eq("id", m.id);
   await tache(m, `${m.titre} : en pause`, e.raison === "operation"
-    ? "Cette mission a atteint son plafond de dépense. Rien n'est perdu : relancez-la depuis la page Missions (bouton « Reprendre ») pour qu'elle continue là où elle s'est arrêtée."
+    ? "Cette mission a atteint son plafond de dépense. Rien n'est perdu : l'équipe Miya a été prévenue et peut accorder un supplément ; la mission reprendra alors là où elle s'est arrêtée (bouton « Reprendre » de la page Missions)."
     : "Miya est momentanément indisponible : l'équipe Miya a été prévenue. La mission reprendra là où elle s'est arrêtée (bouton « Reprendre » de la page Missions).");
   await noter(m, `Mission « ${m.titre} » en pause : ${raison}.`);
 }
@@ -1152,8 +1192,21 @@ async function mettreEnAttente(m: Mission, manquant: { documents: string[]; rais
   await noter(m, `📄 En attente de document : ${liste}. ${manquant.raison}`);
 }
 
-/** Conséquences d'une mission sur les PEC, documents, dossier et tâches. */
+/**
+ * Conséquences d'une mission terminée, UNE seule fois : une mission déjà appliquée (PEC mise à jour, archivage
+ * demandé…) ne l'est jamais une seconde fois, même si elle est relancée ou reprise.
+ */
 async function appliquerResultat(m: Mission, statut: string, fin: Fin | null, humain: string | null, telecharges: string[]) {
+  if (statut !== "terminee") return appliquerResultatBrut(m, statut, fin, humain, telecharges);
+  const { data } = await db.from("missions").select("donnees").eq("id", m.id).maybeSingle();
+  const d = (data?.donnees ?? {}) as Record<string, unknown>;
+  if (dejaAppliquee(d)) { await noter(m, `Mission « ${m.titre} » : résultat déjà appliqué, rien n'est refait.`); return; }
+  await db.from("missions").update({ donnees: { ...d, resultat_applique: new Date().toISOString() } }).eq("id", m.id);
+  await appliquerResultatBrut(m, statut, fin, humain, telecharges);
+}
+
+/** Conséquences d'une mission sur les PEC, documents, dossier et tâches. */
+async function appliquerResultatBrut(m: Mission, statut: string, fin: Fin | null, humain: string | null, telecharges: string[]) {
   if (statut === "besoin_humain") {
     await tache(m, `🙋 ${m.titre} : j'ai besoin de vous`, `${humain}\nAprès votre intervention, relancez la mission depuis la page Missions.`);
     await noter(m, `Mission « ${m.titre} » en pause : ${humain}`);
@@ -1430,7 +1483,13 @@ async function boucle() {
         await db.from("missions").update({
           statut: "pause_budget", resultat: { raison: `Pause : ${e.message}` }, updated_at: new Date().toISOString(),
         }).eq("id", m.id);
-        await tache(m, `${m.titre} : en pause`, "Plafond de dépense atteint. Relancez la mission depuis la page Missions (bouton « Reprendre »).");
+        await tache(m, `${m.titre} : en pause`, "Plafond de dépense atteint ou contrôle du budget indisponible. L'équipe Miya a été prévenue ; reprenez ensuite la mission depuis la page Missions.");
+        continue;
+      }
+      if (e instanceof Error && e.message === REFUS_MODELE) {
+        // Refus de sécurité : aucune nouvelle tentative automatique, un humain décide
+        await db.from("missions").update({ statut: "echec", resultat: { erreur: "Demande refusée pour raison de sécurité : aucune nouvelle tentative automatique." }, updated_at: new Date().toISOString() }).eq("id", m.id);
+        await tache(m, `${m.titre} : refusée`, "Miya a refusé cette mission pour une raison de sécurité. Elle ne sera pas relancée automatiquement ; vérifiez la demande.");
         continue;
       }
       // Crédits Claude épuisés : inutile de réessayer, on prévient clairement l'opticien

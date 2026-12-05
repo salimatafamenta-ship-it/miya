@@ -3,8 +3,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { DEFINITIONS_OUTILS, OUTILS_PAR_NOM, type Contexte } from "./outils";
 import { aujourdhui } from "@/lib/abonnements";
 import { randomUUID } from "node:crypto";
-import { estimerRequete, tokensEntree } from "@/lib/ia/estimation";
-import { finaliser, nonFacture, codeErreur, reserver, type Suivi } from "@/lib/ia/budget";
+import { borneRequete, estimerRequete, tokensEntree } from "@/lib/ia/estimation";
+import { finaliser, nonFacture, codeErreur, reessayable, reserver, REESSAIS_MAX, type Suivi } from "@/lib/ia/budget";
 import { compteurs } from "@/lib/ia/modeles";
 import { dbBudget } from "@/lib/ia/serveur";
 
@@ -68,21 +68,22 @@ export async function* tourDeConversation(
   let prefixeEnCache = tokensEntree(messages.slice(0, -1));
   for (let tour = 0; tour < MAX_TOURS; tour++) {
     if (signal?.aborted) return;
+    // Aucun repli vers un autre modèle : un refus de sécurité reste un refus (pas de « fallbacks »)
     const params = {
       model: MODELE,
       max_tokens: 32000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default" as const,
       output_config: { effort: "medium" as const },
       cache_control: { type: "ephemeral" as const },
       system: `${SYSTEM}\n\nAujourd'hui : ${aujourdhui()}.`,
       tools: DEFINITIONS_OUTILS,
       messages,
     };
-    // Réserve avant l'appel : lève BudgetAtteint si le budget ou le plafond serait dépassé
-    const reservation = await reserver(dbBudget(), suivi, estimerRequete(params, suivi.route, prefixeEnCache).usd);
+    // Réserve la borne haute avant l'appel : lève BudgetAtteint si un plafond serait dépassé
+    const borne = borneRequete(params).usd;
+    const reservation = await reserver(dbBudget(), suivi, borne, Math.min(borne, estimerRequete(params, suivi.route, prefixeEnCache).usd));
     const debut = Date.now();
-    const flux = anthropic().beta.messages.stream(params, { signal });
+    // Réessais du SDK désactivés : chaque nouvel essai passe par une nouvelle réservation (ci-dessous)
+    const flux = anthropic().beta.messages.stream(params, { signal, maxRetries: 0 });
 
     let message: Anthropic.Beta.BetaMessage;
     try {
@@ -98,13 +99,15 @@ export async function* tourDeConversation(
       const c = compteurs(message.usage);
       prefixeEnCache = c.entree + c.cacheEcriture + c.cacheLecture;
     } catch (err) {
-      // Coût inconnu (arrêt, coupure) : on retient l'estimation par prudence ; erreur de l'API : rien de facturé
+      // Coût inconnu (arrêt, coupure) : on retient la borne haute ; erreur de l'API : rien de facturé
       await finaliser(dbBudget(), reservation, suivi, {
         modele: MODELE, effort: "medium", usage: null, dureeMs: Date.now() - debut, succes: false,
         erreur: codeErreur(err), coutSiInconnu: nonFacture(err) ? 0 : undefined,
       });
-      // Entrée d'outil illisible ou connexion coupée : on relance le tour ; les erreurs de l'API remontent
-      if (signal?.aborted || err instanceof Anthropic.APIError || reessais++ >= 2) throw err;
+      // Entrée d'outil illisible, connexion coupée ou surcharge passagère : on relance le tour (nouvelle réservation).
+      // Les autres erreurs de l'API remontent ; un refus du modèle n'arrive jamais ici (réponse normale).
+      if (signal?.aborted || (err instanceof Anthropic.APIError && !reessayable(err)) || reessais++ >= REESSAIS_MAX) throw err;
+      await new Promise((r) => setTimeout(r, 1000 * 2 ** (reessais - 1)));
       continue;
     }
 

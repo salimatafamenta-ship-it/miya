@@ -14,7 +14,7 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { createClient } from "@supabase/supabase-js";
 import { getAgent, SYSTEM_COMMUN } from "../../lib/agents/definitions";
 import { coutUsage, compteurs, tauxCache, MODELES, type IdModele, type Usage } from "../../lib/ia/modeles";
-import { estimerRequete } from "../../lib/ia/estimation";
+import { borneRequete, estimerRequete } from "../../lib/ia/estimation";
 import { reserver, finaliser, type ClientRpc } from "../../lib/ia/budget";
 import { CAS } from "./cas";
 
@@ -71,13 +71,16 @@ async function main() {
       ({ sortie, usage } = simuler(modele, cas, params, r));
       problemes.push("(simulé : exactitude non mesurée)");
     } else {
-      const estimation = estimerRequete(params, "banc").usd;
-      if (depense + estimation > BUDGET) { console.log(`Plafond du banc atteint (${depense.toFixed(4)} $) : arrêt.`); break; }
+      // Borne haute (sortie maximale, entrée au tarif d'écriture du cache) : jamais au-delà du plafond du banc
+      const borne = borneRequete(params).usd;
+      const estimation = Math.min(borne, estimerRequete(params, "banc").usd);
+      if (depense + borne > BUDGET) { console.log(`Plafond du banc atteint (${depense.toFixed(4)} $) : arrêt.`); break; }
       const suivi = { route: `banc:${cas.agent}`, categorie: "banc", banc: ETIQUETTE };
-      const res = await reserver(db!, suivi, estimation); // lève BudgetAtteint si le budget de campagne est atteint
-      if (!res.id) { console.error("Suivi du budget non installé : le mode payant est refusé tant que la migration n'est pas appliquée."); process.exit(1); }
+      // Lève BudgetAtteint si le budget est atteint OU si le suivi n'est pas installé (contrôle obligatoire)
+      const res = await reserver(db!, suivi, borne, estimation);
+      if (!res.id) { console.error("Contrôle du budget désactivé : le mode payant du banc est refusé."); process.exit(1); }
       try {
-        const rep = await anthropic!.messages.parse({ ...params, output_config: { ...(params.output_config ?? {}), format: zodOutputFormat(agent.schema) } });
+        const rep = await anthropic!.messages.parse({ ...params, output_config: { ...(params.output_config ?? {}), format: zodOutputFormat(agent.schema) } }, { maxRetries: 0 });
         usage = rep.usage;
         if (rep.stop_reason === "refusal") problemes.push("refus du modèle (aucune escalade)");
         else if (!rep.parsed_output) problemes.push("sortie illisible");

@@ -1,8 +1,8 @@
 import { sansEmoji } from "@/lib/affichage-texte";
 import Link from "next/link";
-import { ChevronDown, FolderOpen, Hand, MonitorPlay, Play, Workflow } from "lucide-react";
+import { CheckCheck, ChevronDown, FolderOpen, Hand, Info, MonitorPlay, Play, Workflow } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
-import { annulerMission, relancerMission } from "../actions";
+import { annulerMission, relancerMission, verifierEtReprendreMission } from "../actions";
 
 const STATUT: Record<string, string> = {
   a_valider: "À valider", en_attente: "En file", en_cours: "En cours", prise_en_main: "À vous la main",
@@ -14,10 +14,11 @@ const ATTENTION = ["a_valider", "prise_en_main", "besoin_humain", "attente_docum
 const TON: Record<string, string> = { pause_budget: "attention", a_valider: "attention", prise_en_main: "attention", besoin_humain: "attention", attente_document: "attention", terminee: "succes", echec: "danger" };
 
 /** O05 — Ce que Miya fait seule sur le web : PEC, annulations, commandes, archivage. */
-export default async function MissionsPage() {
+export default async function MissionsPage({ searchParams }: { searchParams: Promise<{ info?: string }> }) {
+  const { info } = await searchParams;
   const { supabase } = await requireUser();
   const { data: missions } = await supabase.from("missions")
-    .select("id, titre, type, statut, resultat, journal, capture, dossier_id, created_at, updated_at")
+    .select("id, titre, type, statut, resultat, journal, capture, dossier_id, donnees, created_at, updated_at")
     .order("created_at", { ascending: false }).limit(100);
 
   const captures = new Map<string, string>();
@@ -40,6 +41,11 @@ export default async function MissionsPage() {
         </div>
       </header>
 
+      {info === "budget" && (
+        <p className="notice attention" role="status"><Info size={20} strokeWidth={1.75} aria-hidden />
+          <span className="notice-texte">Cette mission a atteint son plafond de dépense : elle reprendra dès que l&apos;équipe Miya aura accordé un supplément. Rien n&apos;est perdu.</span></p>
+      )}
+
       {aVous > 0 && (
         <p className="notice attention" role="status"><Hand size={20} strokeWidth={1.75} aria-hidden />
           <span className="notice-texte"><strong>{aVous} mission{aVous > 1 ? "s" : ""}</strong> attend{aVous > 1 ? "ent" : ""} une action de votre part.</span></p>
@@ -51,6 +57,7 @@ export default async function MissionsPage() {
         <ul className="liste-missions">
           {liste.map((m) => {
             const r = (m.resultat ?? {}) as { resume?: string; numero?: string; raison?: string; erreur?: string };
+            const aVerifier = m.statut === "besoin_humain" && !!(m.donnees as { reprise?: { attente_verification?: boolean } } | null)?.reprise?.attente_verification;
             return (
               <li key={m.id}>
                 <details className="depliable" open={ATTENTION.includes(m.statut) || undefined}>
@@ -68,7 +75,12 @@ export default async function MissionsPage() {
                       <Link href={`/espace/missions/${m.id}`} className="btn primaire">
                         <MonitorPlay size={18} strokeWidth={1.75} aria-hidden />{m.statut === "en_cours" ? "Regarder en direct" : "Voir l'écran et les étapes"}
                       </Link>
-                      {["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget"].includes(m.statut) && (
+                      {aVerifier && (
+                        <form action={verifierEtReprendreMission.bind(null, m.id)}>
+                          <button className="btn primaire"><CheckCheck size={18} strokeWidth={1.75} aria-hidden />J&apos;ai vérifié, reprendre</button>
+                        </form>
+                      )}
+                      {!aVerifier && ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget"].includes(m.statut) && (
                         <form action={relancerMission.bind(null, m.id)}>
                           <button className="btn secondaire"><Play size={18} strokeWidth={1.75} aria-hidden />{m.statut === "a_valider" ? "Valider et lancer" : m.statut === "pause_budget" ? "Reprendre" : "Relancer"}</button>
                         </form>

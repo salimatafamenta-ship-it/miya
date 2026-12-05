@@ -113,7 +113,7 @@ export async function appelerClaude<S extends z.ZodType>(opts: {
     ] as Anthropic.TextBlockParam[],
     output_config: { effort: opts.effort, format: zodOutputFormat(adapterSchema(opts.schema, { reste: MAX_UNIONS - 1 })) },
     messages: [{ role: "user", content: [...blocsFichiers(opts.fichiers), { type: "text", text: opts.texte }] }] as Anthropic.MessageParam[],
-  }, (p) => anthropic().messages.parse(p));
+  }, (p) => anthropic().messages.parse(p, { maxRetries: 0 }));
 
   if (response.stop_reason === "refusal") throw new Error("La demande n'a pas pu être traitée par l'assistant.");
   if (response.stop_reason === "max_tokens") throw new Error("Document trop long : réponse incomplète.");
