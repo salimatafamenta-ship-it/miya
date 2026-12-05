@@ -1,7 +1,7 @@
 "use client";
-import { Camera } from "lucide-react";
+import { Camera, FileText } from "lucide-react";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { getAgent } from "@/lib/agents/definitions";
 import { lancerAgent, type EtatAgent } from "@/app/espace/actions";
 import { Resultat } from "./Resultat";
@@ -11,17 +11,19 @@ export function FormAgent({ agentId, factures }: { agentId: string; factures: { 
   const agent = getAgent(agentId)!;
   const [etat, action, pending] = useActionState<EtatAgent, FormData>(lancerAgent, null);
   useVersDirect(etat);
+  const [fichiers,setFichiers]=useState<string[]>([]);
 
   return (
     <>
-      <form action={action} className="card stack">
+      <form action={action} className="card stack formulaire-agent" aria-busy={pending || undefined}>
         <input type="hidden" name="agent_id" value={agent.id} />
         {agent.fichier !== "aucun" && (
           <label className="dropzone">
-            <input type="file" name="fichier" accept="image/*,application/pdf" multiple required={agent.fichier === "requis"} />
+            <input type="file" name="fichier" accept="image/*,application/pdf" multiple required={agent.fichier === "requis"} onChange={e=>setFichiers(Array.from(e.target.files??[]).map(f=>f.name))} />
             <span className="tuile-icone"><Camera size={20} strokeWidth={1.75} aria-hidden /></span>
             <strong>{agent.aideFichier}</strong>
             <span className="muted">Vous pouvez en choisir plusieurs d'un coup.</span>
+            {fichiers.length>0&&<span className="agent-fichiers"><FileText size={18} strokeWidth={1.75} aria-hidden/>{fichiers.join(", ")}</span>}
           </label>
         )}
         {agent.champs.map((c) => (

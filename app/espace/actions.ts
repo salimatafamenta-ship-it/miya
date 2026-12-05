@@ -621,11 +621,12 @@ export async function ajouterAcces(form: FormData) {
   const url = txt(form, "url");
   if (!/^https:\/\//.test(url)) throw new Error("L'adresse doit commencer par https://");
   const mdp = txt(form, "mot_de_passe");
-  await supabase.from("acces").insert({
+  const { error } = await supabase.from("acces").insert({
     nom: txt(form, "nom"), type: estTypeAcces(txt(form, "type")) ? txt(form, "type") : "autre", url, identifiant: txt(form, "identifiant"), interface: interfaceDe(form),
     // Vide si Chrome connaît déjà le mot de passe (robot du magasin)
     mot_de_passe_chiffre: mdp ? chiffrer(mdp) : "", consignes: txt(form, "consignes"),
   });
+  if (error) throw new Error("Impossible d’enregistrer le site.");
   revalidatePath("/espace/acces");
 }
 
@@ -863,26 +864,29 @@ export async function lancerApprentissage(form: FormData) {
   const { supabase } = await requireCreateur();
   const accesId = txt(form, "acces_id");
   const tache = txt(form, "titre");
-  if (!accesId || !tache) return;
-  const { data: m } = await supabase.from("missions").insert({
+  if (!accesId || !tache) return { ok:false, message:"Choisissez un site et indiquez la tâche." };
+  const { data: m, error } = await supabase.from("missions").insert({
     acces_id: accesId, type: "apprentissage", titre: `Apprendre : ${tache}`, donnees: { titre_tache: tache },
     instructions: `Démonstration par l'opticien : « ${tache} ».`, statut: "en_attente",
   }).select("id").single();
-  if (m) redirect(`/espace/missions/${m.id}`);
+  if (error || !m) return { ok:false, message:"La démonstration n’a pas pu être créée. Vérifiez les missions avant de réessayer." };
+  redirect(`/espace/missions/${m.id}`);
 }
 
 export async function ecrireSavoirFaire(form: FormData) {
   const { supabase } = await requireCreateur();
   const titre = txt(form, "titre");
   const procedure = txt(form, "procedure");
-  if (!titre || !procedure) return;
+  if (!titre || !procedure) return {ok:false,message:"Indiquez le nom et les étapes de la procédure."};
   const accesId = txt(form, "acces_id") || null;
   const { data: a } = accesId ? await supabase.from("acces").select("nom").eq("id", accesId).maybeSingle() : { data: null };
   // Appris par le créateur : partagé à tous les magasins qui ont ce site
-  await supabase.from("savoir_faire").insert({
+  const { data, error } = await supabase.from("savoir_faire").insert({
     acces_id: accesId, titre, procedure, origine: "ecrit", site: a?.nom ?? null, partage: true, statut: "valide",
-  });
+  }).select("id").single();
+  if (error || !data) return {ok:false,message:"La procédure n’a pas pu être enregistrée. Vérifiez la bibliothèque avant de réessayer."};
   revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
+  redirect(`/espace/admin/taches/${data.id}?cree=1#etapes`);
 }
 
 export async function majSavoirFaire(form: FormData) {
@@ -911,19 +915,19 @@ export async function planifierSavoirFaire(form: FormData) {
     jour_semaine: frequence === "hebdomadaire" ? Number(txt(form, "jour_semaine") || 1) : null,
     jour_mois: frequence === "mensuel" ? Number(txt(form, "jour_mois") || 1) : null,
   });
-  revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
+  revalidatePath("/espace/admin/automatisations"); revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
 }
 
 export async function basculerPlanification(id: string, actif: boolean) {
   const { supabase } = await requireCreateur();
   await supabase.from("planifications").update({ actif }).eq("id", id);
-  revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
+  revalidatePath("/espace/admin/automatisations"); revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
 }
 
 export async function supprimerPlanification(id: string) {
   const { supabase } = await requireCreateur();
   await supabase.from("planifications").delete().eq("id", id);
-  revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
+  revalidatePath("/espace/admin/automatisations"); revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
 }
 
 // ---------------------------------------------------------------- Historique
@@ -942,9 +946,11 @@ export async function viderHistorique() {
 /** Reformule des gestes bruts (mode démo) en procédure claire : un seul petit appel à Claude. */
 export async function mettreAuPropre(id: string) {
   const { supabase } = await requireCreateur();
-  const { data: sf } = await supabase.from("savoir_faire").select("titre, procedure").eq("id", id).maybeSingle();
-  if (!sf) return;
-  const { procedure } = await appelerClaude({
+  const { data: sf, error: lectureErreur } = await supabase.from("savoir_faire").select("titre, procedure").eq("id", id).maybeSingle();
+  if (lectureErreur || !sf) return { ok:false, message:"La procédure est introuvable ou inaccessible." };
+  let procedure:string;
+  try {
+  ({ procedure } = await appelerClaude({
     system: `Tu rédiges des procédures pour l'assistant d'un magasin d'optique. À partir de gestes bruts enregistrés
 (clics, saisies, commentaires de l'opticien), écris des étapes numérotées courtes, avec les noms exacts des menus,
 boutons et champs. Remplace les valeurs propres au cas (nom du client, numéros, montants, dates, coordonnées de clic)
@@ -953,9 +959,17 @@ par ce qu'elles représentent. Ne garde aucune donnée personnelle.`,
     effort: "low", fichiers: [],
     suivi: { route: "mise_au_propre", categorie: "simple" },
     texte: `Tâche : « ${sf.titre} »\nGestes bruts :\n${sf.procedure}`,
-  });
-  await supabase.from("savoir_faire").update({ procedure, updated_at: new Date().toISOString() }).eq("id", id);
+  }));
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "";
+    return { ok:false, message: /credit balance is too low|insufficient.credit|credit balance/i.test(message)
+      ? "Miya ne peut pas reformuler la procédure : crédits de l’API Anthropic insuffisants. La procédure enregistrée n’a pas été modifiée."
+      : "La reformulation a échoué. La procédure enregistrée n’a pas été modifiée." };
+  }
+  const { error } = await supabase.from("savoir_faire").update({ procedure, updated_at: new Date().toISOString() }).eq("id", id);
+  if (error) return { ok:false, message:"La reformulation n’a pas pu être enregistrée." };
   revalidatePath("/espace/apprendre"); revalidatePath("/espace/admin/taches", "layout");
+  return { ok:true, message:"Procédure reformulée et enregistrée." };
 }
 
 /** Mode démo : aucun appel à Claude, aucun crédit consommé. */
@@ -991,14 +1005,16 @@ export async function creerTacheMiya(form: FormData) {
   const { supabase } = await requireCreateur();
   const titre = txt(form, "titre");
   const accesId = txt(form, "acces_id") || null;
-  if (!titre) return;
+  if (!titre) return {ok:false,message:"Indiquez le nom de la tâche."};
   const { data: a } = accesId ? await supabase.from("acces").select("nom").eq("id", accesId).maybeSingle() : { data: null };
   const declencheur = DECLENCHEURS.some((d) => d.id === txt(form, "declencheur")) ? txt(form, "declencheur") : "manuel";
-  const { data } = await supabase.from("savoir_faire").insert({
+  const { data, error } = await supabase.from("savoir_faire").insert({
     titre, acces_id: accesId, site: a?.nom ?? null, declencheur, origine: "ecrit", procedure: "", etapes: [],
     partage: true, statut: "valide", publie: false,
   }).select("id").single();
-  if (data) redirect(`/espace/admin/taches/${data.id}`);
+  if (error || !data) return {ok:false,message:"La tâche n’a pas pu être créée. Vérifiez la bibliothèque avant de réessayer."};
+  revalidatePath("/espace/admin/taches");
+  redirect(`/espace/admin/taches/${data.id}#etapes`);
 }
 
 export type TacheMiyaSaisie = {

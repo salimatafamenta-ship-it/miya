@@ -30,7 +30,7 @@ export default async function EspaceLayout({ children }: { children: React.React
   // Conversations récentes de l'Assistant (créateur) : raccourcis dans la barre latérale
   const { data: conversations } = admin
     ? await createAdminClient().from("admin_conversations").select("id, titre").eq("owner_id", user.id)
-      .order("updated_at", { ascending: false }).limit(5)
+      .order("updated_at", { ascending: false }).limit(50)
     : { data: null };
   const badge = nonLus ?? 0;
 
@@ -45,15 +45,15 @@ export default async function EspaceLayout({ children }: { children: React.React
       { href: "/espace/admin/facturation", label: "Abonnements et facturation", icone: "facturation" },
       { href: "/espace/admin/marketing", label: "Marketing", icone: "marketing" },
     ] },
-    { titre: "Intelligence Miya", liens: [
-      { href: "/espace/admin/taches", label: "Tâches de Miya", icone: "taches" },
+    { titre: "Intelligence Miya", href: "/espace/admin/intelligence", liens: [
+      { href: "/espace/admin/taches", label: "Bibliothèque des tâches", icone: "taches" },
+      { href: "/espace/admin/automatisations", label: "Automatisations", icone: "missions" },
       { href: "/espace/admin/consommation", label: "Consommation IA", icone: "consommation" },
-      { href: "/espace/apprendre", label: "Savoir-faire du robot", icone: "savoir" },
       { href: "/espace/admin", label: "Leçons et propositions", icone: "lecons", exact: true },
       { href: "/espace/missions", label: "Essais du robot", icone: "essais" },
       { href: "/espace/acces", label: "Sites et accès", icone: "acces" },
     ] },
-    { titre: "Magasin pilote", liens: [
+    { titre: "Magasin pilote", href: "/espace/admin/magasin-pilote", liens: [
       // Le magasin du compte créateur (accès aux pages de l'opticien)
       { href: "/espace/dossiers", label: "Dossiers du magasin", icone: "dossiers" },
       { href: "/espace/vente", label: "Nouvelle vente", icone: "vente" },
@@ -63,12 +63,14 @@ export default async function EspaceLayout({ children }: { children: React.React
     ] },
     { liens: [{ href: "/espace/admin/parametres", label: "Paramètres", icone: "parametres" }] },
   ] : [
+    { liens: [{ href: "/espace/assistant", label: "Assistant", icone: "assistant", exact: true }] },
     { titre: "Mon quotidien", liens: [
+      { href: "/espace/a-traiter", label: "À traiter", icone: "taches", exact: true },
       { href: "/espace/dossiers", label: "Dossiers", icone: "dossiers" },
       { href: "/espace/emails", label: "E-mails", icone: "emails" },
     ] },
     { titre: "Mon activité", liens: [
-      { href: "/espace/factures", label: "Factures et paiements", icone: "factures" },
+      { href: "/espace/finance", label: "Miya Finance", icone: "factures" },
       { href: "/espace/tableau", label: "Tableau de bord", icone: "tableau" },
       { href: "/espace/stock", label: "Entrées en stock", icone: "stock" },
     ] },
@@ -91,9 +93,10 @@ export default async function EspaceLayout({ children }: { children: React.React
     { href: "/espace/admin/tickets", label: "Support", icone: "tickets", badge },
     { href: "/espace/admin/taches", label: "Tâches", icone: "taches" },
   ] : [
+    { href: "/espace/assistant", label: "Assistant", icone: "assistant", exact: true },
     { href: "/espace/dossiers", label: "Dossiers", icone: "dossiers" },
-    { href: "/espace/vente", label: "Vente", icone: "vente" },
-    { href: "/espace/missions", label: "Missions", icone: "missions" },
+    { href: "/espace/vente", label: "Nouvelle vente", icone: "vente" },
+    { href: "/espace/a-traiter", label: "À traiter", icone: "taches", exact: true },
   ];
 
   return (
@@ -108,11 +111,12 @@ export default async function EspaceLayout({ children }: { children: React.React
         conversations={(conversations ?? []).map((c) => ({ id: c.id as string, titre: (c.titre as string) || "Conversation" }))}
         compte={{ nom: admin ? "Sola Santé" : nomMagasin, detail: user.email ?? undefined, initiale: (admin ? "S" : nomMagasin.charAt(0)).toUpperCase() }}
         deconnexion={seDeconnecter}
+        aide={!admin?<BoutonAide entete/>:undefined}
       />
       <EtiquettesTableaux />
 
       <div className="cadre-page">
-      <EntetePage liens={[...groupes.flatMap((g) => g.liens), ...raccourcis]} defaut={admin ? "Espace créateur" : nomMagasin} />
+      <EntetePage liens={[...groupes.flatMap((g) => [...(g.href && g.titre ? [{ href: g.href, label: g.titre, icone: "savoir", exact: true }] : []), ...g.liens]), ...raccourcis]} defaut={admin ? "Espace créateur" : nomMagasin} aide={!admin?<BoutonAide entete/>:undefined} />
       <main className="content" id="contenu">
         {plateforme?.annonce_active && plateforme.annonce && (
           <p className="bandeau-demo annonce" role="status"><span className="pastille">Nouveau</span> {plateforme.annonce.replace(/^\s*nouveau\s*[:·—-]?\s*/i, "")}</p>
@@ -143,8 +147,6 @@ export default async function EspaceLayout({ children }: { children: React.React
         {/* Fenêtres « première fois » : questions de Miya au moment où un sujet arrive */}
         <FenetreConnaissances />
         </>}
-        {/* Aide accessible partout, même abonnement suspendu */}
-        {!admin && <BoutonAide flottant />}
       </main>
       </div>
     </div>

@@ -16,10 +16,12 @@ const quand = (iso?: string | null) => iso
 export default async function EmailsPage({ searchParams }: { searchParams: Promise<{ vue?: string; id?: string }> }) {
   const { vue = "a_traiter", id } = await searchParams;
   const { supabase } = await requireUser();
-  const { data: boite } = await supabase.from("boites_mail").select("email").maybeSingle();
-  const { data: emails } = await supabase.from("emails")
+  const { data: boite, error: erreurBoite } = await supabase.from("boites_mail").select("email").maybeSingle();
+  const { data: emails, error: erreurEmails } = await supabase.from("emails")
     .select("id, expediteur, sujet, recu_le, categorie, resume, action, urgence, contenu, reponse_objet, reponse, statut")
     .eq("statut", vue).order("recu_le", { ascending: false }).limit(100);
+
+  if (erreurBoite || erreurEmails) return <div className="page"><header className="page-tete"><div><h1>E-mails</h1></div></header><div className="etat erreur" role="alert"><h3>Impossible de charger la boîte mail.</h3><Link href="/espace/emails" className="btn secondaire">Réessayer</Link></div></div>;
 
   if (!boite) {
     return (
@@ -44,7 +46,7 @@ export default async function EmailsPage({ searchParams }: { searchParams: Promi
   };
 
   return (
-    <div className="page">
+    <div className="page emails-page">
       <header className="page-tete">
         <div>
           <h1>E-mails</h1>
@@ -105,8 +107,9 @@ export default async function EmailsPage({ searchParams }: { searchParams: Promi
                 </details>
                 {choisi.statut === "a_traiter" && (
                   <>
-                    <form action={repondreEmail} className="stack">
+                    <form action={repondreEmail} className="stack email-reponse">
                       <input type="hidden" name="email_id" value={choisi.id} />
+                      <p className="muted email-destinataire">Réponse à : {choisi.expediteur}</p>
                       <label>Objet<input name="subject" defaultValue={choisi.reponse_objet} /></label>
                       <label>Réponse préparée par Miya (modifiable)<textarea name="text" rows={8} defaultValue={choisi.reponse} required /></label>
                       <button className="btn primaire"><Send size={18} strokeWidth={1.75} aria-hidden />Envoyer la réponse</button>

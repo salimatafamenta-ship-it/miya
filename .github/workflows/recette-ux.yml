@@ -1,0 +1,86 @@
+name: Recette UX Miya
+on:
+  push:
+    branches: [refonte-ui-miya]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  recette:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: http://localhost:54321
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: faux-public
+      SUPABASE_SECRET_KEY: faux-secret
+      NEXT_PUBLIC_SITE_URL: http://localhost:3100
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - name: Captures sur données fictives
+        run: |
+          node scripts/apercu/faux-supabase.mjs > faux-supabase.log 2>&1 &
+          npx next dev -p 3100 > next-apercu.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:3100/login >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://localhost:3100/login >/dev/null
+          node scripts/apercu/captures.mjs captures-refonte --theme=clair,sombre --strict
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recette-ux-miya
+          path: |
+            captures-refonte/
+            faux-supabase.log
+            next-apercu.log
+          if-no-files-found: warn
+          retention-days: 7
+  build-et-interactions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: http://localhost:54321
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: faux-public
+      SUPABASE_SECRET_KEY: faux-secret
+      NEXT_PUBLIC_SITE_URL: http://localhost:3100
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Compilation de production et interactions sans écriture
+        run: |
+          node scripts/apercu/faux-supabase.mjs > faux-build.log 2>&1 &
+          npm run build
+          npm run start -- -p 3100 > next-build.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:3100/login >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://localhost:3100/login >/dev/null
+          node scripts/apercu/interactions.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: interactions-ux
+          path: |
+            faux-build.log
+            next-build.log
+            rapport-interactions.json
+            captures-stabilite/
+          if-no-files-found: warn
+          retention-days: 7

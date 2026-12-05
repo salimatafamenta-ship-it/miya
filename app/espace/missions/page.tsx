@@ -1,3 +1,4 @@
+import { ListePaginee } from "@/components/ListePaginee";
 import { sansEmoji } from "@/lib/affichage-texte";
 import Link from "next/link";
 import { CheckCheck, ChevronDown, FolderOpen, Hand, Info, MonitorPlay, Play, Workflow } from "lucide-react";
@@ -14,10 +15,10 @@ const ATTENTION = ["a_valider", "prise_en_main", "besoin_humain", "attente_docum
 const TON: Record<string, string> = { pause_budget: "attention", a_valider: "attention", prise_en_main: "attention", besoin_humain: "attention", attente_document: "attention", terminee: "succes", echec: "danger" };
 
 /** O05 — Ce que Miya fait seule sur le web : PEC, annulations, commandes, archivage. */
-export default async function MissionsPage({ searchParams }: { searchParams: Promise<{ info?: string }> }) {
-  const { info } = await searchParams;
+export default async function MissionsPage({ searchParams }: { searchParams: Promise<{ vue?: string; info?: string }> }) {
+  const { vue = "toutes", info } = await searchParams;
   const { supabase } = await requireUser();
-  const { data: missions } = await supabase.from("missions")
+  const { data: missions, error } = await supabase.from("missions")
     .select("id, titre, type, statut, resultat, journal, capture, dossier_id, donnees, created_at, updated_at")
     .order("created_at", { ascending: false }).limit(100);
 
@@ -30,6 +31,9 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
 
   const liste = missions ?? [];
   const aVous = liste.filter((m) => ATTENTION.includes(m.statut)).length;
+  const vues = [{id:"toutes",label:"Toutes",test:(_:string)=>true},{id:"intervention",label:"À vous",test:(s:string)=>ATTENTION.includes(s)},{id:"actives",label:"En cours",test:(s:string)=>["en_attente","en_cours"].includes(s)},{id:"finies",label:"Terminées",test:(s:string)=>s==="terminee"},{id:"echecs",label:"Échecs / arrêtées",test:(s:string)=>["echec","annulee"].includes(s)}];
+  const filtre = vues.find(v=>v.id===vue) ?? vues[0];
+  const visibles = liste.filter(m=>filtre.test(m.statut));
   const quand = (iso: string) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" }).format(new Date(iso));
 
   return (
@@ -51,11 +55,12 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
           <span className="notice-texte"><strong>{aVous} mission{aVous > 1 ? "s" : ""}</strong> attend{aVous > 1 ? "ent" : ""} une action de votre part.</span></p>
       )}
 
-      {!liste.length ? (
+      {!error && <nav className="portail-filtres" aria-label="Filtrer les missions">{vues.map(v=><Link key={v.id} href={`/espace/missions?vue=${v.id}`} className={`btn ${v.id===filtre.id?"primaire":"secondaire"}`} aria-current={v.id===filtre.id?"page":undefined}>{v.label} · {liste.filter(m=>v.test(m.statut)).length}</Link>)}</nav>}
+      {error ? <div className="etat erreur" role="alert"><h3>Impossible de charger les missions.</h3><Link className="btn secondaire" href="/espace/missions">Réessayer</Link></div> : !visibles.length ? (
         <div className="etat"><Workflow size={28} strokeWidth={1.75} aria-hidden /><h3>Aucune mission pour l&apos;instant.</h3></div>
       ) : (
-        <ul className="liste-missions">
-          {liste.map((m) => {
+        <ListePaginee className="liste-missions" taille={8} libelle="Missions">
+          {visibles.map((m) => {
             const r = (m.resultat ?? {}) as { resume?: string; numero?: string; raison?: string; erreur?: string };
             const aVerifier = m.statut === "besoin_humain" && !!(m.donnees as { reprise?: { attente_verification?: boolean } } | null)?.reprise?.attente_verification;
             return (
@@ -103,7 +108,7 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
               </li>
             );
           })}
-        </ul>
+        </ListePaginee>
       )}
     </div>
   );

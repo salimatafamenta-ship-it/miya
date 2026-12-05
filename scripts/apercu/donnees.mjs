@@ -77,7 +77,7 @@ export const DONNEES = {
   magasins, abonnements, clients, dossiers, acces, missions, savoir_faire, tickets, factures_abonnement, factures, prospects, emails,
   plateforme_parametres: [{ id: 1, prix_mensuel_ht: 990, duree_essai_jours: 14, annonce: "Nouveau : exemple d'annonce Miya.", annonce_active: true, emetteur: { raison_sociale: "Sola Santé (exemple)" }, updated_at: il(5) }],
   lecons: [{ id: id("2", 1), agent_id: "prise_en_charge", texte: "Leçon d'exemple : vérifier la date de validité.", occurrences: 3, origine: "retours", statut: "proposee", created_at: il(2) }],
-  taches: [{ id: id("1", 1), owner_id: OPT, titre: "Rappeler le client (exemple)", detail: "", type: "relance", statut: "a_faire", facture_id: null, lien: null, source: "agent", created_at: il(1), dossier_id: dossiers[0].id }],
+  taches: Array.from({length:24},(_,i)=>({ id: id("1", i+1), owner_id: OPT, titre: `Rappeler le client ${i+1} (exemple)`, detail: "Information fictive pour tester la liste et les actions.", type: "relance", statut: "a_faire", facture_id: null, lien: null, source: "agent", created_at: il(i+1), dossier_id: dossiers[0].id })),
   planifications: [{ id: id("8", 1), owner_id: ADMIN, savoir_faire_id: id("9", 11), frequence: "hebdomadaire", heure: 9, jour_semaine: 1, jour_mois: null, actif: false, derniere_execution: null, created_at: il(10) }],
   admin_conversations: [{ id: id("0", 1), owner_id: ADMIN, titre: "Essais de cette semaine (exemple)", messages: [], affichage: [], created_at: il(1), updated_at: il(1) }],
   robots_actifs: [{ cle: "serveur", mode: "serveur", owner_id: null, vu_le: il(0) }],

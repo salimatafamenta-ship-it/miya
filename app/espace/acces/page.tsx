@@ -1,6 +1,6 @@
 import { BoutonConfirmer } from "@/components/BoutonConfirmer";
 import { IconeMetier } from "@/components/IconeMetier";
-import { ArrowLeft, ArrowRight, CircleCheck, Pencil, Plus, Search, TriangleAlert } from "lucide-react";
+import { ArrowLeft, ArrowRight, CircleCheck, Download, Pencil, Plus, Search, Settings, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -8,6 +8,7 @@ import { CATEGORIES, LIBELLE_TYPE } from "@/lib/categories-acces";
 import { ajouterAcces, choisirRobot, modifierAcces, supprimerAcces, supprimerAccesCoches } from "../actions";
 import { ImportChrome } from "./ImportChrome";
 import { VoirMotDePasse } from "./VoirMotDePasse";
+import { FenetreAcces } from "./FenetreAcces";
 
 const INTERFACES: Record<string, string> = { "1": "Interface 1 · magasin", "2": "Interface 2 · utilisateur" };
 const PAR_PAGE = 20;
@@ -15,12 +16,13 @@ const PAR_CARTE = 8;
 
 type Params = {
   vue?: string; affichage?: string; q?: string; type?: string; etat?: string; page?: string;
-  ok?: string; erreur?: string; ajouter?: string;
+  ok?: string; erreur?: string; ajouter?: string; section?: string; modifier?: string;
 };
 
 /** Sites et accès : rangés par cartes (catégories) ou en liste, avec recherche et filtres. */
 export default async function AccesPage({ searchParams }: { searchParams: Promise<Params> }) {
   const sp = await searchParams;
+  const section = sp.modifier ? "modifier" : sp.ajouter ? "ajouter" : ["ajouter","importer","robot"].includes(sp.section ?? "") ? sp.section : "sites";
   const vue = sp.vue === "liste" ? "liste" : "cartes";
   const affichage = sp.affichage === "comptes" || sp.affichage === "favoris" ? sp.affichage : "tout";
   const q = sp.q ?? "", filtreType = sp.type ?? "", etat = sp.etat ?? "";
@@ -51,6 +53,8 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
   const page = Math.min(pages, Math.max(1, Number(sp.page) || 1));
   const liste = trouves.slice((page - 1) * PAR_PAGE, page * PAR_PAGE);
   const ici = lien(vue === "liste" ? { page: String(page) } : {});
+  const dialogue = (p:Record<string,string>) => lien({...p,...(vue==="liste"?{page:String(page)}:{})});
+  const siteModifie=tous.find(a=>a.id===sp.modifier);
 
   const p = (m?.parametres ?? {}) as Record<string, unknown>;
   const attendus = [
@@ -67,21 +71,27 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
   );
 
   return (
-    <div className="page">
+    <div className="page acces-page">
       <header className="page-tete">
         <div>
           <h1>Sites et accès</h1>
           <p className="page-sous">Les sites où Miya travaille pour vous : logiciel, plateformes, verriers, messagerie. Les mots de passe sont chiffrés et jamais montrés à l&apos;IA.</p>
         </div>
-        <Link href="/espace/acces#ajouter" className="btn primaire"><Plus size={20} strokeWidth={1.75} aria-hidden />Ajouter un site</Link>
+        <div className="actions-ligne acces-actions">
+          <Link href={dialogue({section:"importer"})} scroll={false} aria-haspopup="dialog" className="btn secondaire"><Download size={18} strokeWidth={1.75} aria-hidden/>Importer</Link>
+          <Link href={dialogue({section:"ajouter"})} scroll={false} aria-haspopup="dialog" className="btn primaire"><Plus size={20} strokeWidth={1.75} aria-hidden/>Ajouter un site</Link>
+        </div>
       </header>
 
       {!!attendus.length && <p className="notice attention"><TriangleAlert size={20} strokeWidth={1.75} aria-hidden /><span className="notice-texte">D&apos;après votre questionnaire, il manque encore : {attendus.join(", ")}.</span></p>}
       {sp.ok && <p className="notice succes" role="status"><CircleCheck size={20} strokeWidth={1.75} aria-hidden /><span className="notice-texte">Modification enregistrée.</span></p>}
       {sp.erreur && <p className="error" role="alert">{sp.erreur === "adresse" ? "L'adresse doit commencer par https://" : "La modification n'a pas pu être enregistrée, réessayez."}</p>}
 
-      {/* Barre d'affichage : vue, mots de passe / favoris, recherche et filtres */}
-      <section className="filtres-sites">
+      <section className="carte acces-mode">
+        <div className="acces-mode-info"><Settings size={22} strokeWidth={1.75} aria-hidden/><div><strong>Lieu de travail de Miya</strong><p>{local?"Chrome · PC du magasin":"Serveur"}</p></div></div>
+        <Link href={dialogue({section:"robot"})} scroll={false} aria-haspopup="dialog" className="btn secondaire">Configurer</Link>
+      </section>
+      <section className="filtres-sites acces-filtres">
         <div className="section-tete">
           <div className="segment" role="group" aria-label="Vue">
             <Link href={lien({ vue: "cartes" })} aria-current={vue === "cartes" ? "true" : undefined}>Cartes</Link>
@@ -89,7 +99,7 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
           </div>
           <div className="segment" role="group" aria-label="Afficher">
             <Link href={lien({ affichage: "tout" })} aria-current={affichage === "tout" ? "true" : undefined}>Tout ({tous.length})</Link>
-            <Link href={lien({ affichage: "comptes" })} aria-current={affichage === "comptes" ? "true" : undefined}>Mots de passe ({nbComptes})</Link>
+            <Link href={lien({ affichage: "comptes" })} aria-current={affichage === "comptes" ? "true" : undefined}>Comptes ({nbComptes})</Link>
             <Link href={lien({ affichage: "favoris" })} aria-current={affichage === "favoris" ? "true" : undefined}>Favoris ({tous.length - nbComptes})</Link>
           </div>
         </div>
@@ -113,8 +123,8 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
       </section>
 
       {vue === "cartes" ? (
-        <div className="cartes-action">
-          {CATEGORIES.filter((c) => !filtreType || c.id === filtreType).map((c) => {
+        <div className="acces-categories">
+          {CATEGORIES.filter((c) => (!filtreType || c.id === filtreType) && (filtreType || trouves.some(a=>a.type===c.id))).map((c) => {
             const sites = trouves.filter((a) => a.type === c.id);
             return (
               <section key={c.id} className="carte-action carte-site">
@@ -126,24 +136,22 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
                 <ul className="sites-carte">
                   {sites.slice(0, PAR_CARTE).map((a) => (
                     <li key={a.id} className="row between">
-                      <span><strong>{a.nom}</strong> {badges(a)}</span>
-                      <Link href={`${lien({ vue: "liste", type: c.id, q: a.nom })}#site-${a.id}`} className="link" aria-label={`Modifier ${a.nom}`}><Pencil size={16} strokeWidth={1.75} aria-hidden /></Link>
+                      <span className="acces-site-identite"><strong>{a.nom}</strong><span className="acces-site-badges">{badges(a)}</span></span>
+                      <Link href={dialogue({modifier:a.id})} scroll={false} aria-haspopup="dialog" className="icone-btn acces-modifier" aria-label={`Modifier ${a.nom}`}><Pencil size={16} strokeWidth={1.75} aria-hidden /></Link>
                     </li>
                   ))}
                   {!sites.length && <li className="muted">Aucun site.</li>}
                 </ul>
                 <div className="row between">
-                  {sites.length > PAR_CARTE
-                    ? <Link href={lien({ vue: "liste", type: c.id })} className="link">Voir les {sites.length}</Link>
-                    : <span />}
-                  <Link href={`/espace/acces?ajouter=${c.id}#ajouter`} className="btn secondaire petit"><Plus size={16} strokeWidth={1.75} aria-hidden />Ajouter</Link>
+                  {sites.length > 0 ? <Link href={lien({ vue: "liste", type: c.id })} className="btn fantome petit">Voir {sites.length} site{sites.length>1?"s":""}</Link> : <span />}
+                  <Link href={dialogue({ajouter:c.id})} scroll={false} aria-haspopup="dialog" className="btn secondaire petit"><Plus size={16} strokeWidth={1.75} aria-hidden />Ajouter</Link>
                 </div>
               </section>
             );
           })}
         </div>
       ) : (
-        <section className="carte">
+        <section className="carte acces-liste">
           {/* Cases à cocher reliées au formulaire de suppression groupée (attribut form) */}
           <form id="suppression-groupee" action={supprimerAccesCoches} />
           {liste.map((a) => (
@@ -159,30 +167,7 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
                 </label>
                 <BoutonConfirmer action={supprimerAcces.bind(null, a.id)} className="btn fantome petit" message={`Supprimer « ${a.nom} » de vos accès ?`}>Supprimer</BoutonConfirmer>
               </div>
-              <details open={!!q && liste.length === 1}>
-                <summary className="muted">Modifier</summary>
-                <form action={modifierAcces} className="stack">
-                  <input type="hidden" name="id" value={a.id} />
-                  <input type="hidden" name="retour" value={ici} />
-                  <div className="row">
-                    <label>Nom<input name="nom" defaultValue={a.nom} required /></label>
-                    <label>Catégorie<select name="type" defaultValue={a.type}>{CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.titre}</option>)}</select></label>
-                    <label>Catégorie de mot de passe<select name="interface" defaultValue={a.interface ? String(a.interface) : ""}>
-                      <option value="">—</option>{Object.entries(INTERFACES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-                    </select></label>
-                  </div>
-                  <label>Adresse du site<input name="url" type="url" defaultValue={a.url} required /></label>
-                  <div className="row">
-                    <label>Identifiant<input name="identifiant" defaultValue={a.identifiant ?? ""} autoComplete="off" /></label>
-                    <label>Nouveau mot de passe <span className="muted">(vide = inchangé)</span>
-                      <input name="mot_de_passe" type="password" autoComplete="new-password" />
-                    </label>
-                  </div>
-                  {aMdp.has(a.id) && <label className="row choix muted"><input type="checkbox" name="effacer_mdp" /> Effacer le mot de passe enregistré</label>}
-                  <label>Consignes pour l'assistant<textarea name="consignes" rows={2} defaultValue={a.consignes?.startsWith("⭐") ? "" : a.consignes ?? ""} /></label>
-                  <button className="btn primaire">Enregistrer les modifications</button>
-                </form>
-              </details>
+              <Link href={dialogue({modifier:a.id})} scroll={false} aria-haspopup="dialog" className="btn secondaire petit"><Pencil size={16} strokeWidth={1.75} aria-hidden/>Modifier</Link>
             </div>
           ))}
           {!liste.length && <p className="muted">Aucun site ne correspond.</p>}
@@ -199,15 +184,35 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
         </section>
       )}
 
-      <div className="grille-2">
-        <section className="carte" id="ajouter">
-          <h2>Ajouter un site</h2>
-          <form action={ajouterAcces} className="stack">
+      {vue==="cartes" && !q && !filtreType && !etat && affichage==="tout" && CATEGORIES.some(c=>!tous.some(a=>a.type===c.id)) && <section className="carte acces-categories-vides"><h2>Autres catégories</h2><div className="acces-categories-liens">{CATEGORIES.filter(c=>!tous.some(a=>a.type===c.id)).map(c=><Link key={c.id} href={dialogue({ajouter:c.id})} scroll={false} aria-haspopup="dialog" className="btn secondaire"><IconeMetier nom={c.icone}/>{c.titre}<Plus size={16} strokeWidth={1.75} aria-hidden/></Link>)}</div></section>}
+      {vue==="cartes" && !trouves.length && <p className="muted">Aucun site ne correspond à ces filtres.</p>}
+      {section==="modifier" && siteModifie && (()=>{const a=siteModifie;return <FenetreAcces key={a.id} titre={`Modifier ${a.nom}`} retour={ici} action={modifierAcces} bouton="Enregistrer les modifications">
+                  <input type="hidden" name="id" value={a.id} />
+                  <input type="hidden" name="retour" value={ici} />
+                  <div className="row">
+                    <label>Nom<input name="nom" defaultValue={a.nom} required /></label>
+                    <label>Catégorie<select name="type" defaultValue={a.type}>{CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.titre}</option>)}</select></label>
+                    <label>Interface de connexion<select name="interface" defaultValue={a.interface ? String(a.interface) : ""}>
+                      <option value="">—</option>{Object.entries(INTERFACES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                    </select></label>
+                  </div>
+                  <label>Adresse du site<input name="url" type="url" defaultValue={a.url} required /></label>
+                  <div className="row">
+                    <label>Identifiant<input name="identifiant" defaultValue={a.identifiant ?? ""} autoComplete="off" /></label>
+                    <label>Nouveau mot de passe <span className="muted">(vide = inchangé)</span>
+                      <input name="mot_de_passe" type="password" autoComplete="new-password" />
+                    </label>
+                  </div>
+                  {aMdp.has(a.id) && <label className="row choix muted"><input type="checkbox" name="effacer_mdp" /> Effacer le mot de passe enregistré</label>}
+                  <label>Consignes pour l'assistant<textarea name="consignes" rows={2} defaultValue={a.consignes?.startsWith("⭐") ? "" : a.consignes ?? ""} /></label>
+                  
+                </FenetreAcces>;})()}
+      {section==="ajouter" && <FenetreAcces key="ajouter" titre="Ajouter un site" retour={ici} action={ajouterAcces} bouton="Enregistrer le site">
             <label>Catégorie<select name="type" defaultValue={sp.ajouter ?? "logiciel"}>
               {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.titre}</option>)}
             </select></label>
-            <label>Nom (ex. MyEasy, Essilor, Almerys, Gmail)<input name="nom" required autoFocus={!!sp.ajouter} /></label>
-            <label>Catégorie de mot de passe <span className="muted">(logiciel à deux connexions, comme MyEasy)</span>
+            <label>Nom du site<input name="nom" placeholder="MyEasy, Essilor, Almerys…" required /></label>
+            <label>Interface de connexion <span className="muted">(logiciel à deux connexions, comme MyEasy)</span>
               <select name="interface" defaultValue=""><option value="">—</option>{Object.entries(INTERFACES).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
             </label>
             <label>Adresse du site<input name="url" type="url" placeholder="https://…" required /></label>
@@ -220,18 +225,13 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
             <label>Consignes pour l'assistant (facultatif)
               <textarea name="consignes" rows={2} placeholder="ex. Menu « Facturation » > « Nouvelle facture tiers payant »" />
             </label>
-            <button className="btn primaire">Enregistrer le site</button>
-          </form>
-        </section>
-
-        <ImportChrome existants={tous.map((a) => ({
+      </FenetreAcces>}
+      {section==="importer" && <FenetreAcces key="importer" titre="Importer des sites" retour={ici} large><ImportChrome existants={tous.map((a) => ({
           id: a.id, nom: a.nom, identifiant: a.identifiant ?? "", aMdp: aMdp.has(a.id),
           hote: (() => { try { return new URL(a.url).hostname.replace(/^www\./, ""); } catch { return a.url; } })(),
-        }))} />
-      </div>
+        }))} /></FenetreAcces>}
 
-      <section className="carte" aria-labelledby="titre-ou">
-        <h2 id="titre-ou">Où travaille l&apos;assistant ?</h2>
+      {section==="robot" && <FenetreAcces key="robot" titre="Où travaille Miya ?" retour={ici}><div className="acces-robot stack">
         <div className="actions-ligne" role="group" aria-label="Lieu de travail de l'assistant">
           <form action={choisirRobot.bind(null, "local")}>
             <button className={`btn ${local ? "primaire" : "secondaire"}`} aria-pressed={local}>Dans Chrome, sur le PC du magasin</button>
@@ -243,9 +243,9 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
         <p className="muted">
           {local
             ? "Recommandé : l'assistant travaille dans Google Chrome sur le PC du magasin (réseau du magasin). Il utilise les identifiants enregistrés ici, ou ceux que Chrome connaît déjà."
-            : "L'assistant travaille sur un serveur, même PC éteint. Il a besoin de l'identifiant et du mot de passe de chaque site (chiffrés, jamais réaffichés ni montrés à l'IA)."}
+            : "L'assistant travaille sur un serveur, même PC éteint. Il a besoin de l'identifiant et du mot de passe de chaque site (chiffrés et jamais montrés à l'IA)."}
         </p>
-      </section>
+      </div></FenetreAcces>}
     </div>
   );
 }

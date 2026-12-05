@@ -65,7 +65,7 @@ export default async function DossiersPage({ searchParams }: {
   const vide = <span className="vide">—</span>;
 
   return (
-    <div className="page">
+    <div className="page dossiers-page">
       <header className="page-tete">
         <div>
           <h1>Dossiers clients</h1>
@@ -99,14 +99,14 @@ export default async function DossiersPage({ searchParams }: {
             Afficher les clos et sans suite
           </label>
           <button className="btn secondaire"><Search size={18} strokeWidth={1.75} aria-hidden />Appliquer</button>
-          <Link href={`/espace/dossiers?vue=${vue}`} className="btn fantome" aria-disabled={!filtre}>Réinitialiser</Link>
+          {filtre ? <Link href={`/espace/dossiers?vue=${vue}`} className="btn fantome">Réinitialiser</Link> : <span className="btn fantome filtre-inactif" aria-disabled="true">Réinitialiser</span>}
         </div>
       </form>
 
-      <div className="segment" role="group" aria-label="Affichage">
+      <div className="dossiers-vue"><div className="segment" role="group" aria-label="Affichage">
         <Link href={lien({ vue: "liste" })} aria-current={vue === "liste" ? "true" : undefined}>Liste</Link>
         <Link href={lien({ vue: "tableau" })} aria-current={vue === "tableau" ? "true" : undefined}>Kanban</Link>
-      </div>
+      </div><span className="dossiers-compteur">{error ? "Chargement impossible" : nombre}</span></div>
 
       {error ? (
         <div className="etat erreur" role="alert">
@@ -177,7 +177,7 @@ export default async function DossiersPage({ searchParams }: {
                     <div><dt>Mutuelle</dt><dd>{d.champs.mutuelle || "—"}</dd></div>
                     <div><dt>Offre</dt><dd>{d.champs.offre || "—"}</dd></div>
                     <div><dt>RAC</dt><dd className="montant">{euros(d.champs.reste_a_charge) ?? "—"}</dd></div>
-                    {d.resume && <div className="pleine"><dt>Où en est-on</dt><dd>{d.resume}</dd></div>}
+                    <div className="pleine"><dt>Où en est-on</dt><dd>{d.resume || "—"}</dd></div>
                     <div><dt>À faire</dt><dd>{d.taches > 0 ? `${d.taches} tâche${d.taches > 1 ? "s" : ""}` : "—"}</dd></div>
                     <div><dt>Mis à jour</dt><dd>{date(d.updated_at)}</dd></div>
                   </dl>

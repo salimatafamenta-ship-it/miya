@@ -52,8 +52,8 @@ export default async function RobotPage() {
         ) : <div className="etat"><Bot size={28} strokeWidth={1.75} aria-hidden /><h3>Aucun robot installé pour l&apos;instant.</h3><p>Suivez les trois étapes ci-dessous sur un PC du magasin.</p></div>}
       </section>
 
-      <section className="carte" aria-labelledby="titre-installer">
-        <h2 id="titre-installer">Installer le robot sur un PC du magasin</h2>
+      <details className="depliable installation-repliee" open={!robots?.length}>
+        <summary id="titre-installer">Installer le robot sur un PC du magasin</summary><div className="depliable-corps">
         <ol className="etapes-installation">
           <li>
             <strong>Téléchargez le robot</strong> sur le PC du magasin (Windows, avec Google Chrome).
@@ -74,7 +74,7 @@ export default async function RobotPage() {
           Le robot démarre ensuite tout seul à chaque allumage du PC. Il ne voit que les données de votre magasin
           et s&apos;arrête si l&apos;abonnement est suspendu. Conseil : utilisez un compte Google dédié au magasin, qui ne contient que les mots de passe professionnels.
         </span></p>
-      </section>
+        </div></details>
     </div>
   );
 }

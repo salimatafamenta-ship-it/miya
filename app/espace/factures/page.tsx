@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Bell, ChartNoAxesColumn, Plus, Receipt } from "lucide-react";
+import { ArrowLeft, Bell, ChartNoAxesColumn, Plus, Receipt } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { ajouterPaiement } from "../actions";
 
@@ -14,7 +14,7 @@ const TON: Record<string, string> = { payee: "succes", en_retard: "attention", p
 /** Factures et paiements : chiffres, tableau des factures et encaissement en ligne. */
 export default async function FacturesPage() {
   const { supabase } = await requireUser();
-  const { data: factures } = await supabase.from("factures")
+  const { data: factures, error } = await supabase.from("factures")
     .select("id, numero, client_nom, date_emission, echeance, montant_ttc, part_secu, part_mutuelle, reste_a_charge, montant_paye, statut")
     .order("date_emission", { ascending: false }).limit(200);
   const liste = factures ?? [];
@@ -23,11 +23,12 @@ export default async function FacturesPage() {
   const retard = liste.filter((f) => f.statut === "en_retard").length;
 
   return (
-    <div className="page">
+    <div className="page factures-page">
+      <Link href="/espace/finance" className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />Miya Finance</Link>
       <header className="page-tete">
         <div>
           <h1>Factures et paiements</h1>
-          <p className="page-sous">{liste.length >= 200 ? "200 dernières factures" : `${liste.length} facture${liste.length > 1 ? "s" : ""}`} · Encaissez un paiement directement sur la ligne.</p>
+          <p className="page-sous">{error ? "Chargement impossible" : liste.length >= 200 ? "200 dernières factures" : `${liste.length} facture${liste.length > 1 ? "s" : ""}`} · Encaissez un paiement directement sur la ligne.</p>
         </div>
         <div className="actions-ligne">
           <Link href="/espace/agents/paiements" className="btn secondaire"><ChartNoAxesColumn size={18} strokeWidth={1.75} aria-hidden />Analyser les impayés</Link>
@@ -36,14 +37,14 @@ export default async function FacturesPage() {
         </div>
       </header>
 
-      <section className="stats quatre" aria-label="Chiffres">
+      {!error && <section className="stats quatre" aria-label="Chiffres des factures affichées">
         <div className="stat"><span className="stat-libelle">Factures affichées</span><span className="stat-valeur">{liste.length}</span></div>
         <div className="stat"><span className="stat-libelle">Non soldées</span><span className="stat-valeur">{ouvertes.length}</span></div>
         <div className="stat"><span className="stat-libelle">Reste à encaisser</span><span className="stat-valeur">{euros(du)}</span></div>
         <div className={`stat${retard ? " attention" : ""}`}><span className="stat-libelle">En retard</span><span className="stat-valeur">{retard}</span></div>
-      </section>
+      </section>}
 
-      {!liste.length ? (
+      {error ? <div className="etat erreur" role="alert"><h3>Impossible de charger les factures.</h3><Link href="/espace/factures" className="btn secondaire">Réessayer</Link></div> : !liste.length ? (
         <div className="etat">
           <Receipt size={28} strokeWidth={1.75} aria-hidden />
           <h3>Aucune facture.</h3>
@@ -71,13 +72,13 @@ export default async function FacturesPage() {
                   <td><span className={`chip ${TON[f.statut] ?? ""}`}>{STATUTS[f.statut] ?? f.statut}</span></td>
                   <td>
                     {f.statut !== "payee" && f.statut !== "annulee" ? (
-                      <form action={ajouterPaiement} className="encaisser">
+                      <details className="encaissement-detail"><summary>Encaisser</summary><form action={ajouterPaiement} className="encaisser">
                         <input type="hidden" name="facture_id" value={f.id} />
                         <input name="montant" placeholder="Montant €" inputMode="decimal" required aria-label={`Montant encaissé, facture ${f.numero}`} />
                         <select name="payeur" aria-label="Payeur"><option value="client">Client</option><option value="secu">Sécu</option><option value="mutuelle">Mutuelle</option></select>
                         <input name="mode" placeholder="CB, chèque…" aria-label="Mode de paiement" />
                         <button className="btn secondaire petit"><Plus size={16} strokeWidth={1.75} aria-hidden />Encaisser</button>
-                      </form>
+                      </form></details>
                     ) : <span className="vide">—</span>}
                   </td>
                 </tr>

@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { completerAccesChrome, importerAccesChrome, type LigneImport } from "../actions";
 import { LIBELLE_TYPE, typeDepuisAdresse } from "@/lib/categories-acces";
+import { useOccupationFenetre } from "@/components/FenetreAction";
 
 /** Site déjà enregistré (sans mot de passe en clair : seulement s'il en a un). */
 export type SiteExistant = { id: string; nom: string; hote: string; identifiant: string; aMdp: boolean };
@@ -50,6 +51,7 @@ export function ImportChrome({ existants }: { existants: SiteExistant[] }) {
   const [mode, setMode] = useState<"completer" | "ajouter">("ajouter");
   const [message, setMessage] = useState("");
   const [enCours, demarrer] = useTransition();
+  useOccupationFenetre(enCours);
 
   const ajouter = (nouvelles: Ligne[]) => setLignes((l) => {
     const vues = new Set(l.map((x) => x.cle));
@@ -111,11 +113,11 @@ export function ImportChrome({ existants }: { existants: SiteExistant[] }) {
   return (
     <section className="card stack">
       <h2>Importer depuis Google Chrome</h2>
-      <p className="muted">
+      <details className="options-secondaires"><summary>Comment exporter mes fichiers depuis Chrome ?</summary><p className="muted">
         Dans Chrome : <strong>Gestionnaire de mots de passe › Paramètres › Exporter</strong> (fichier CSV) et/ou
         <strong> Favoris › Gestionnaire de favoris › ⋮ › Exporter</strong> (fichier HTML). Les fichiers sont lus ici, dans votre
         navigateur : seuls les sites que vous cochez sont envoyés, et les mots de passe sont chiffrés aussitôt.
-      </p>
+      </p></details>
       <div className="row">
         <label className="secondary btn">Fichier des mots de passe (CSV)
           <input type="file" accept=".csv,text/csv" hidden onChange={(e) => e.target.files?.[0] && lireMotsDePasse(e.target.files[0])} />

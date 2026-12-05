@@ -1,4 +1,5 @@
 "use client";
+import { Eye, EyeOff, LoaderCircle } from "lucide-react";
 
 import { useActionState, useEffect, useState } from "react";
 import { suivre } from "@/lib/site/mesure";
@@ -10,6 +11,7 @@ const BOUTON = { login: "Se connecter", signup: "Créer mon compte", oubli: "Rec
 
 function Formulaire({ mode }: { mode: Mode }) {
   const [state, action, pending] = useActionState<AuthState, FormData>(ACTIONS[mode], {});
+  const [visible,setVisible]=useState(false);
   // Inscription réussie : conversion signalée aux outils de pub (si le visiteur les a acceptés)
   useEffect(() => { if (mode === "signup" && state.info) suivre("CompleteRegistration"); }, [mode, state.info]);
   return (
@@ -21,13 +23,13 @@ function Formulaire({ mode }: { mode: Mode }) {
       {mode !== "oubli" && (
         <label>
           Mot de passe
-          <input name="password" type="password" required minLength={8}
-            autoComplete={mode === "login" ? "current-password" : "new-password"} />
+          <span className="auth-password"><input name="password" type={visible?"text":"password"} required minLength={8}
+            autoComplete={mode === "login" ? "current-password" : "new-password"} /><button type="button" className="icone-btn" onClick={()=>setVisible(v=>!v)} aria-label={visible?"Masquer le mot de passe":"Afficher le mot de passe"}>{visible?<EyeOff size={20} strokeWidth={1.75} aria-hidden/>:<Eye size={20} strokeWidth={1.75} aria-hidden/>}</button></span>
         </label>
       )}
       {state.error && <p className="error" role="alert">{state.error}</p>}
       {state.info && <p className="info" role="status">{state.info}</p>}
-      <button disabled={pending} aria-busy={pending || undefined} className="btn primaire">{BOUTON[mode]}</button>
+      <button disabled={pending} aria-busy={pending || undefined} className="btn primaire">{pending?<><LoaderCircle size={20} strokeWidth={1.75} className="vente-spinner" aria-hidden/> En cours…</>:BOUTON[mode]}</button>
     </form>
   );
 }
@@ -38,13 +40,13 @@ export function Connexion({ modeInitial = "login" }: { modeInitial?: Mode }) {
   return (
     <main className="auth">
       <div className="card stack">
-        <span className="logo logo-grand" aria-hidden>M</span>
-        <h1>Miya</h1>
+        <span className="site-wordmark" aria-label="Miya">miya</span>
+        <h1>{mode==="signup"?"Créer votre compte":mode==="oubli"?"Mot de passe oublié":"Bienvenue"}</h1>
         <p className="muted">
           {mode === "oubli"
             ? "Entrez votre email : vous recevrez un lien pour choisir un nouveau mot de passe."
             : mode === "signup"
-              ? "Créez votre compte : 14 jours d’essai gratuit, sans engagement ni carte bancaire."
+              ? "Créez votre compte sans carte bancaire."
               : "L’assistante administrative de votre magasin d’optique."}
         </p>
         {/* key : réinitialise le formulaire et ses messages à chaque changement de mode */}

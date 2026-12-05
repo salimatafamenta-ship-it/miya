@@ -66,8 +66,9 @@ export function Questionnaire({ initial }: { initial: Reponses }) {
   }
 
   return (
-    <div className="card stack-lg">
-      <div className="progression">
+    <div className="card stack-lg questionnaire-miya">
+      <p className="questionnaire-compteur">Étape {etape+1} sur {QUESTIONNAIRE.length}</p>
+      <div className="progression" role="progressbar" aria-label="Progression du questionnaire" aria-valuemin={0} aria-valuemax={QUESTIONNAIRE.length} aria-valuenow={etape+1}>
         {QUESTIONNAIRE.map((x, i) => <span key={x.titre} className={i <= etape ? "fait" : ""} />)}
       </div>
       <div>
@@ -75,15 +76,15 @@ export function Questionnaire({ initial }: { initial: Reponses }) {
         <p className="muted">{e.intro}</p>
       </div>
       {e.questions.map((q) => (
-        <div key={q.id} className="stack">
+        <div key={q.id} className="stack questionnaire-question">
           <strong>{q.label}{q.requis && " *"}</strong>
           {q.aide && <span className="muted">{q.aide}</span>}
           <Champ q={q} valeur={rep[q.id]} maj={(v) => setRep({ ...rep, [q.id]: v })} />
         </div>
       ))}
-      {erreur && <p className="error">{erreur}</p>}
-      <div className="row between">
-        <button className="secondary" disabled={etape === 0} onClick={() => setEtape(etape - 1)}>Précédent</button>
+      {erreur && <p className="error" role="alert">{erreur}</p>}
+      <div className="row between questionnaire-actions">
+        <button className="secondary" disabled={etape === 0 || envoi} onClick={() => setEtape(etape - 1)}>Précédent</button>
         <button disabled={envoi} onClick={suivant}>{derniere ? (envoi ? "Enregistrement…" : "Terminer") : "Suivant"}</button>
       </div>
     </div>

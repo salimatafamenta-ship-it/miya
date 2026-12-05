@@ -9,27 +9,32 @@ import { BoutonConfirmer } from "@/components/BoutonConfirmer";
 const quand = (iso: string) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" }).format(new Date(iso));
 
 /** O16 — Historique : ce que les assistants ont fait, du plus récent au plus ancien. */
-export default async function HistoriquePage() {
+export default async function HistoriquePage({ searchParams }: { searchParams: Promise<{ famille?: string }> }) {
+  const { famille } = await searchParams;
+  const finance = famille === "finance";
   const { supabase } = await requireUser();
-  const { data: runs } = await supabase.from("agent_runs")
+  let req = supabase.from("agent_runs")
     .select("id, agent_id, dossier_id, statut, created_at, output")
     .order("created_at", { ascending: false }).limit(100);
+  if (finance) req = req.in("agent_id", ["facturation", "paiements", "relance"]);
+  const { data: runs, error } = await req;
 
   return (
     <div className="page">
       <header className="page-tete">
         <div>
-          <h1>Historique de l&apos;assistant</h1>
+          <h1>{finance ? "Historique financier" : "Historique de l’assistant"}</h1>
           <p className="page-sous">{runs?.length ? `${runs.length >= 100 ? "100 dernières actions" : `${runs.length} action${runs.length > 1 ? "s" : ""}`} de Miya.` : "Ce que Miya a fait pour vous."} Les dossiers, factures et documents ne sont jamais touchés par l&apos;effacement.</p>
         </div>
-        {!!runs?.length && (
+        {!!runs?.length && !finance && (
           <BoutonConfirmer action={viderHistorique} className="btn secondaire" message="Effacer tout l'historique ? Les dossiers, factures et documents ne sont pas touchés.">
             <Trash2 size={18} strokeWidth={1.75} aria-hidden />Effacer tout l&apos;historique
           </BoutonConfirmer>
         )}
       </header>
 
-      {!runs?.length ? (
+      <nav className="portail-filtres" aria-label="Historique"><Link href="/espace/historique" className={`btn ${!finance ? "primaire" : "secondaire"}`}>Tout</Link><Link href="/espace/historique?famille=finance" className={`btn ${finance ? "primaire" : "secondaire"}`}>Finance</Link></nav>
+      {error ? <p className="error" role="alert">Impossible de charger l’historique.</p> : !runs?.length ? (
         <div className="etat"><History size={28} strokeWidth={1.75} aria-hidden /><h3>Historique vide.</h3></div>
       ) : (
         <div className="cadre-tableau">

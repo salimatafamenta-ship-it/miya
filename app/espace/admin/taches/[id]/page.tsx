@@ -7,7 +7,9 @@ import { etapesDe } from "@/lib/taches-miya";
 import { briquesDe, parentsDe } from "@/lib/taches-graphe";
 import { montrerTacheMiya, publierTacheMiya, restaurerVersionTache, supprimerTacheMiya, testerTacheMiya } from "../../../actions";
 import { EditeurTache } from "./EditeurTache";
-import { Planification, type Plan } from "./Planification";
+import { OngletsTache } from "./OngletsTache";
+import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
+import { mettreAuPropre, lancerSavoirFaire } from "../../../actions";
 
 const ERREURS: Record<string, string> = {
   site: "Choisissez d'abord le site de la tâche (et enregistrez).",
@@ -18,10 +20,10 @@ const ERREURS: Record<string, string> = {
 
 /** Éditeur d'une tâche de Miya : étapes, test dans le navigateur, publication. */
 export default async function TacheMiya({ params, searchParams }: {
-  params: Promise<{ id: string }>; searchParams: Promise<{ erreur?: string; detail?: string; restauree?: string }>;
+  params: Promise<{ id: string }>; searchParams: Promise<{ erreur?: string; detail?: string; restauree?: string; cree?: string }>;
 }) {
   const { id } = await params;
-  const { erreur, detail, restauree } = await searchParams;
+  const { erreur, detail, restauree, cree } = await searchParams;
   const { supabase, user } = await requireUser();
   const [{ data: t }, { data: acces }, { data: missions }, { data: minis }, { data: plans }, { data: toutes }, { data: versions }] = await Promise.all([
     supabase.from("savoir_faire").select("*").eq("id", id).eq("owner_id", user.id).maybeSingle(),
@@ -52,12 +54,10 @@ export default async function TacheMiya({ params, searchParams }: {
           </p>
         </div>
         <div className="actions-ligne actions-editeur">
-          <form action={testerTacheMiya.bind(null, t.id)}><button className="btn primaire"><Play size={20} strokeWidth={1.75} aria-hidden />Tester dans le navigateur</button></form>
-          <form action={montrerTacheMiya.bind(null, t.id)}><button className="btn secondaire"><MonitorPlay size={20} strokeWidth={1.75} aria-hidden />Je lui montre</button></form>
+          <FormulaireActionProtegee action={testerTacheMiya.bind(null,t.id)} libelle="Tester dans le navigateur" attente="Création de l’essai…" icone={<Play size={18} aria-hidden/>}/>
+          <FormulaireActionProtegee action={montrerTacheMiya.bind(null,t.id)} libelle="Je lui montre" attente="Création de la démonstration…" bouton="btn secondaire" icone={<MonitorPlay size={18} aria-hidden/>}/>
           {!t.publie && (
-            <form action={publierTacheMiya.bind(null, t.id, true)}>
-              <button className="btn secondaire">Publier pour les opticiens</button>
-            </form>
+            <BoutonConfirmer action={publierTacheMiya.bind(null, t.id, true)} className="btn secondaire" message="Publier cette tâche pour les opticiens autorisés ? Vérifiez que vous avez enregistré et testé la procédure.">Publier pour les opticiens</BoutonConfirmer>
           )}
           <details className="menu-actions">
             <summary className="btn fantome" aria-label="Autres actions"><Ellipsis size={20} strokeWidth={1.75} aria-hidden />Autres actions</summary>
@@ -67,12 +67,13 @@ export default async function TacheMiya({ params, searchParams }: {
                   message="Retirer cette tâche des opticiens ? Elle ne sera plus proposée dans leur espace.">Retirer des opticiens</BoutonConfirmer>
               )}
               <BoutonConfirmer action={supprimerTacheMiya.bind(null, t.id)} className="btn fantome danger-texte"
-                message="Supprimer cette tâche ? Elle restera restaurable depuis la liste des tâches.">Supprimer cette tâche</BoutonConfirmer>
+                message="Supprimer cette tâche ? Si elle est utilisée par une autre tâche, la suppression sera refusée. Une version est conservée pour restauration.">Supprimer cette tâche</BoutonConfirmer>
             </div>
           </details>
         </div>
       </header>
       {erreur && ERREURS[erreur] && <p className="error" role="alert">{ERREURS[erreur]}{detail ? ` ${detail}` : ""}</p>}
+      {cree && <p className="notice succes" role="status"><CircleCheck size={18} aria-hidden/><span>Procédure enregistrée. Vérifiez ses étapes avant de la tester.</span></p>}
       {restauree && <p className="notice succes" role="status"><CircleCheck size={20} strokeWidth={1.75} aria-hidden /><span className="notice-texte">Version restaurée. La version précédente est conservée dans l&apos;historique.</span></p>}
       <details className="notice bloc">
         <summary className="actions-ligne"><Info size={20} strokeWidth={1.75} aria-hidden /><span>Tester ou montrer : comment ça marche</span></summary>
@@ -83,14 +84,10 @@ export default async function TacheMiya({ params, searchParams }: {
         </p>
       </details>
 
-      <nav className="onglets-ancres" aria-label="Sections de la tâche">
-        <a href="#general">Général</a>
-        <a href="#etapes">Étapes</a>
-        <a href="#essais">Essais</a>
-      </nav>
+      <OngletsTache />
 
       {parents.length > 0 && (
-        <section className="card stack" aria-labelledby="titre-parents">
+        <section className="card stack" data-section-tache="general" aria-labelledby="titre-parents">
           <h2 id="titre-parents">Utilisée par {parents.length} tâche{parents.length > 1 ? "s" : ""}</h2>
           <p className="muted">Toute modification de cette mini-tâche s'applique aussi à ces tâches. Testez-les après l'avoir modifiée.</p>
           <ul>{parents.map((p) => (
@@ -102,7 +99,7 @@ export default async function TacheMiya({ params, searchParams }: {
         </section>
       )}
 
-      <div id="general" />
+      
       <EditeurTache
         id={t.id}
         acces={acces ?? []}
@@ -113,20 +110,24 @@ export default async function TacheMiya({ params, searchParams }: {
         }}
       />
 
-      {t.declencheur !== "etape" && <Planification tacheId={t.id} plans={(plans ?? []) as Plan[]} />}
+      <section className="carte" data-section-tache="general">
+        <h2>Exécution</h2><p className="muted">Les déclenchements sont définis dans les informations générales. Les horaires sont gérés dans Automatiser Miya.</p>
+        <Link href="/espace/admin/automatisations" className="btn secondaire">Consulter les automatisations{plans?.length ? " ("+plans.length+")" : ""}</Link>
+        {!t.declencheur || t.declencheur === "manuel" ? <details className="depliable"><summary>Actions sur la procédure enregistrée</summary><div className="depliable-corps stack">
+          <FormulaireActionProtegee action={lancerSavoirFaire.bind(null,t.id)} libelle="Lancer maintenant" attente="Création de la mission…" bouton="btn secondaire"/>
+          {!Array.isArray(t.etapes)||!t.etapes.length ? <FormulaireActionProtegee action={mettreAuPropre.bind(null,t.id)} libelle="Mettre au propre avec Miya" attente="Reformulation…" bouton="btn secondaire"/> : <p className="muted">La reformulation automatique du texte est réservée aux anciennes procédures non structurées, afin de préserver les mini-tâches.</p>}
+        </div></details>:null}
+      </section>
 
-      <div id="essais" />
-      {!!missions?.length && (
-        <section className="card">
+      <section className="carte" id="essais" data-section-tache="essais">
           <h2>Derniers essais</h2>
-          <ul>{missions.map((m) => (
+          {missions?.length ? <ul className="lignes">{missions.map((m) => (
             <li key={m.id}><Link href={`/espace/missions/${m.id}`}>{m.titre}</Link> — {m.statut} · {new Date(m.created_at).toLocaleString("fr-FR")}</li>
-          ))}</ul>
+          ))}</ul> : <p className="muted">Aucun essai enregistré.</p>}
         </section>
-      )}
 
       {!!versions?.length && (
-        <section className="card stack" aria-labelledby="titre-versions">
+        <section className="card stack" data-section-tache="essais" aria-labelledby="titre-versions">
           <h2 id="titre-versions">Versions précédentes</h2>
           <p className="muted">Une version est gardée avant chaque modification. Restaurer remet les étapes et réglages de cette version ; la version actuelle est gardée aussi.</p>
           <ul className="liste-versions">{versions.map((v) => (

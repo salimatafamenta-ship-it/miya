@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { ArrowDown, ArrowUp, ListTree, Plus, Trash2 } from "lucide-react";
 import { useState, useTransition } from "react";
 import { DECLENCHEURS, procedureDepuisEtapes, type Etape, type MiniTache } from "@/lib/taches-miya";
 import { enregistrerTacheMiya, type TacheMiyaSaisie } from "../../../actions";
@@ -27,8 +27,9 @@ export function EditeurTache({ id, acces, minis, initial }: {
 
   return (
     <div className="grille-editeur editeur-tache">
-      <section className="card stack">
-        <h2>La tâche</h2>
+      <section className="card stack editeur-formulaire">
+        <div className="stack" id="general" data-section-tache="general">
+        <h2>Informations générales</h2>
         <label>Titre<input value={t.titre} onChange={(e) => maj({ titre: e.target.value })} /></label>
         <label>Site où Miya la fait
           <select value={t.acces_id ?? ""} onChange={(e) => maj({ acces_id: e.target.value || null })}>
@@ -46,13 +47,16 @@ export function EditeurTache({ id, acces, minis, initial }: {
             placeholder="Ce que fait la tâche et ce qu'il faut avoir avant (ex. carte mutuelle scannée, devis signé)." />
         </label>
 
-        <h2 id="etapes">Étapes · {t.etapes.filter((e) => e.texte.trim() || e.brique).length}</h2>
+        </div>
+        <div className="stack" id="etapes" data-section-tache="etapes">
+        <h2>Étapes · {t.etapes.filter((e) => e.texte.trim() || e.brique).length}</h2>
         {t.declencheur === "etape"
           ? <p className="muted">Cette mini-tâche peut servir d'étape dans les grandes tâches.</p>
           : !!minis.length && <p className="muted">Une étape peut être une mini-tâche déjà écrite : choisissez-la dans « Utiliser une mini-tâche ».</p>}
-        <ol className="etapes">
+        <ol className="tache-etapes">
           {t.etapes.map((e, i) => (
-            <li key={i} className={`etape${e.brique ? " etape-brique" : ""}`}>
+            <li key={i} className={`tache-etape${e.brique ? " tache-etape-brique" : ""}`}>
+              <div className="tache-etape-tete"><span className="tache-numero">{i + 1}</span><strong>{e.brique ? "Mini-tâche" : "Action"}</strong>{e.brique && <ListTree size={20} strokeWidth={1.75} aria-hidden />}</div>
               {!!minis.length && (
                 <select value={e.brique ?? ""} aria-label={`Mini-tâche de l'étape ${i + 1}`}
                   onChange={(ev) => {
@@ -71,25 +75,26 @@ export function EditeurTache({ id, acces, minis, initial }: {
               <input value={e.attention ?? ""} onChange={(ev) => majEtape(i, { attention: ev.target.value })}
                 placeholder="Point d'attention (facultatif) : « si le bouton est grisé, vérifier la date de l'ordonnance »"
                 aria-label={`Point d'attention de l'étape ${i + 1}`} />
-              <span className="row">
-                <button type="button" className="link" onClick={() => deplacer(i, -1)} aria-label="Monter"><ArrowUp size={16} strokeWidth={1.75} aria-hidden /></button>
-                <button type="button" className="link" onClick={() => deplacer(i, 1)} aria-label="Descendre"><ArrowDown size={16} strokeWidth={1.75} aria-hidden /></button>
-                <button type="button" className="link" onClick={() => maj({ etapes: [...t.etapes.slice(0, i + 1), { texte: "" }, ...t.etapes.slice(i + 1)] })}>+ insérer après</button>
-                <button type="button" className="link" onClick={() => maj({ etapes: t.etapes.filter((_, k) => k !== i) })}>Supprimer</button>
-              </span>
+              <div className="tache-etape-actions">
+                <button type="button" className="btn fantome tache-action-icone" disabled={i === 0} onClick={() => deplacer(i, -1)} aria-label={`Monter l'étape ${i + 1}`} title="Monter"><ArrowUp size={20} strokeWidth={1.75} aria-hidden /></button>
+                <button type="button" className="btn fantome tache-action-icone" disabled={i === t.etapes.length - 1} onClick={() => deplacer(i, 1)} aria-label={`Descendre l'étape ${i + 1}`} title="Descendre"><ArrowDown size={20} strokeWidth={1.75} aria-hidden /></button>
+                <button type="button" className="btn fantome" onClick={() => maj({ etapes: [...t.etapes.slice(0, i + 1), { texte: "" }, ...t.etapes.slice(i + 1)] })}><Plus size={20} strokeWidth={1.75} aria-hidden />Insérer après</button>
+                <button type="button" className="btn fantome danger-texte tache-action-icone" onClick={() => maj({ etapes: t.etapes.filter((_, k) => k !== i) })} aria-label={`Supprimer l'étape ${i + 1}`} title="Supprimer"><Trash2 size={20} strokeWidth={1.75} aria-hidden /></button>
+              </div>
             </li>
           ))}
         </ol>
-        <button type="button" className="secondary" onClick={() => maj({ etapes: [...t.etapes, { texte: "" }] })}>+ Ajouter une étape</button>
-        <div className="row">
+        <button type="button" className="btn secondaire" onClick={() => maj({ etapes: [...t.etapes, { texte: "" }] })}><Plus size={20} strokeWidth={1.75} aria-hidden />Ajouter une étape</button>
+        </div>
+        <div className="row editeur-enregistrer">
           <button type="button" className="btn primaire" onClick={enregistrer} disabled={enCours} aria-busy={enCours || undefined}>{enCours ? "Enregistrement…" : "Enregistrer"}</button>
           {message && <span className="muted" role="status">{message}</span>}
         </div>
       </section>
 
-      <section className="card stack apercu-robot">
+      <section className="card stack apercu-robot" data-section-tache="etapes">
         <h2>Ce que lira le robot</h2>
-        <pre className="pre procedure">{procedureDepuisEtapes(t.etapes, parId) || "Écrivez les étapes à gauche."}</pre>
+        <pre className="pre procedure tache-procedure">{procedureDepuisEtapes(t.etapes, parId) || "Écrivez les étapes pour afficher la procédure."}</pre>
         <p className="muted">Pensez à enregistrer avant de tester.</p>
       </section>
     </div>

@@ -1,5 +1,6 @@
 "use client";
-import { Trash2 } from "lucide-react";
+import { ChevronDown, Trash2 } from "lucide-react";
+import { BoutonConfirmer } from "./BoutonConfirmer";
 import { sansEmoji } from "@/lib/affichage-texte";
 
 import { useState, useTransition } from "react";
@@ -19,11 +20,10 @@ export function Tache({ t }: { t: TacheRow }) {
   return (
     <li className="tache">
       <div className="tache-head">
-        <span onClick={() => setOuvert(!ouvert)} style={{ cursor: "pointer", flex: 1 }}>{sansEmoji(t.titre)}</span>
+        <button type="button" className="tache-ouvrir link" aria-expanded={ouvert} onClick={() => setOuvert(!ouvert)}><span>{sansEmoji(t.titre)}</span><ChevronDown size={18} strokeWidth={1.75} aria-hidden /></button>
         <span className="row inline">
           <span className="muted">{new Date(t.created_at).toLocaleDateString("fr-FR")}</span>
-          <button className="link" title="Supprimer cette tâche" disabled={pending}
-            onClick={() => start(() => supprimerTache(t.id))}><Trash2 size={18} strokeWidth={1.75} aria-hidden /></button>
+          <BoutonConfirmer action={async () => { await supprimerTache(t.id); }} className="icone-btn" libelle="Supprimer cette tâche" message="Supprimer cette tâche de la liste à faire ?"><Trash2 size={18} strokeWidth={1.75} aria-hidden /></BoutonConfirmer>
         </span>
       </div>
       {ouvert && (

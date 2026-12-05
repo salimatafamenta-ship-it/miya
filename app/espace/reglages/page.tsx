@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ChevronDown, ChevronRight, TriangleAlert } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { FormBoiteMail } from "@/components/FormBoiteMail";
+import { FenetreAction } from "@/components/FenetreAction";
 import { basculerModeDemo, basculerPlanif } from "../actions";
 import {
   BADGE_ABONNEMENT, BADGE_FACTURE, LIBELLE_ABONNEMENT, LIBELLE_FACTURE, dateFr, euros, prixEffectif, ttc,
@@ -14,8 +15,8 @@ const PLANIFS: Record<string, string> = {
   synthese_hebdo: "Synthèse des paiements en attente (chaque semaine)",
 };
 
-export default async function ReglagesPage({ searchParams }: { searchParams: Promise<{ abonnement?: string }> }) {
-  const { abonnement: alerteAbonnement } = await searchParams;
+export default async function ReglagesPage({ searchParams }: { searchParams: Promise<{ abonnement?: string; action?: string }> }) {
+  const { abonnement: alerteAbonnement, action } = await searchParams;
   const { supabase } = await requireUser();
   const [{ data: boite }, { data: planifs }, { data: mag }, { data: abo }, { data: facturesAbo }, { data: plateforme }] = await Promise.all([
     supabase.from("boites_mail").select("email").maybeSingle(),
@@ -113,7 +114,8 @@ export default async function ReglagesPage({ searchParams }: { searchParams: Pro
         <div className="carte">
           <p className="muted">L&apos;assistant lit les e-mails reçus, les classe dans les dossiers, garde les pièces jointes
             et prépare les réponses. Rien n&apos;est envoyé sans votre clic.</p>
-          <FormBoiteMail email={boite?.email} />
+          <div className="reglage-mail-resume"><strong>{boite?.email||"Aucune boîte mail configurée"}</strong><Link href="/espace/reglages?action=mail" scroll={false} aria-haspopup="dialog" className="btn secondaire">{boite?.email?"Modifier la configuration":"Connecter une boîte mail"}</Link></div>
+          {action==="mail"&&<FenetreAction titre="Configuration de la messagerie" retour="/espace/reglages"><FormBoiteMail email={boite?.email}/></FenetreAction>}
         </div>
       </section>
 

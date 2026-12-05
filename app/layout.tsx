@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Mesure } from "@/components/site/Mesure";
 import "@fontsource-variable/dm-sans";
 import "./globals.css";
+import "./refonte-site.css";
+import "./stabilite-interface.css";
 
 // Avant l'affichage : thème choisi (clair/sombre, sinon celui du système) et barre latérale réduite
 const PREFERENCES = `try{var d=document.documentElement,t=localStorage.getItem("miya-theme");if(t==="sombre")d.dataset.theme="dark";else if(t==="clair")d.dataset.theme="light";if(localStorage.getItem("miya-barre")==="reduite")d.dataset.barre="reduite"}catch(e){}`;

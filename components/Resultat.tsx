@@ -46,7 +46,7 @@ function Champs({ o }: { o: Record<string, unknown> }) {
 export function Resultat({ res }: { res: R }) {
   const [pending, start] = useTransition();
   const [retour, setRetour] = useState<"aucun" | "ouvert" | "envoye">("aucun");
-  if (!res.ok) return <p className="error">{res.error} — une tâche a été ajoutée à votre liste.</p>;
+  if (!res.ok) return <p className="error" role="alert">{res.error}</p>;
 
   const agent = getAgent(res.agentId);
   const sup = res.output.supervision as { valide: boolean; problemes: string[] } | undefined;
