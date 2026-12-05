@@ -11,6 +11,8 @@ import { missionDemo, missionsApresAgent } from "@/lib/missions";
 import { SERVICE_INDISPONIBLE, alerterCreateur } from "@/lib/alerte-createur";
 import { connaissancesEnTexte, demanderSiNouveau, sansConnaissances } from "@/lib/connaissances-serveur";
 import { sujetsDe } from "@/lib/connaissances";
+import { estBudgetAtteint, suivreAppel, type Suivi } from "@/lib/ia/budget";
+import { dbBudget } from "@/lib/ia/serveur";
 
 // Créé au premier appel (lit ANTHROPIC_API_KEY) : l'interface fonctionne même sans clé configurée
 let client: Anthropic | null = null;
@@ -98,18 +100,20 @@ export async function appelerClaude<S extends z.ZodType>(opts: {
   effort: "low" | "medium" | "high";
   texte: string;
   fichiers: Fichier[];
+  /** Rattachement au budget IA (route, opération, magasin). Tout appel est compté, même sans précision. */
+  suivi?: Suivi;
 }): Promise<z.infer<S>> {
-  const response = await anthropic().messages.parse({
+  const response = await suivreAppel(dbBudget(), opts.suivi ?? { route: "autre", categorie: "standard" }, {
     model: MODELE,
     max_tokens: 16000,
     // Partie stable en premier pour profiter du cache de prompt
     system: [
       { type: "text", text: SYSTEM_COMMUN },
       { type: "text", text: opts.system, cache_control: { type: "ephemeral" } },
-    ],
+    ] as Anthropic.TextBlockParam[],
     output_config: { effort: opts.effort, format: zodOutputFormat(adapterSchema(opts.schema, { reste: MAX_UNIONS - 1 })) },
-    messages: [{ role: "user", content: [...blocsFichiers(opts.fichiers), { type: "text", text: opts.texte }] }],
-  });
+    messages: [{ role: "user", content: [...blocsFichiers(opts.fichiers), { type: "text", text: opts.texte }] }] as Anthropic.MessageParam[],
+  }, (p) => anthropic().messages.parse(p));
 
   if (response.stop_reason === "refusal") throw new Error("La demande n'a pas pu être traitée par l'assistant.");
   if (response.stop_reason === "max_tokens") throw new Error("Document trop long : réponse incomplète.");
@@ -183,8 +187,10 @@ export async function executerAgent(
   agentId: string,
   input: Record<string, string>,
   fichiers: Fichier[] = [],
-  opts: { dossierId?: string; source?: "scan" | "email"; conserver?: boolean } = {},
+  opts: { dossierId?: string; source?: "scan" | "email"; conserver?: boolean; operationId?: string } = {},
 ): Promise<Resultat> {
+  // Un passage (routeur + assistant + superviseur) = une opération pour le plafond de dépense
+  const operationId = opts.operationId ?? randomUUID();
   const agent = getAgent(agentId);
   if (!agent) return { ok: false, agentId, error: "Assistant inconnu." };
   // Première fois sur ce sujet (ex. première PEC Almerys) : la fenêtre de questions s'ouvrira pour l'opticien
@@ -220,6 +226,7 @@ export async function executerAgent(
     const output = (await appelerClaude({
       // Actions directes : préparation rapide, le robot vérifie de toute façon sur la plateforme
       system, schema: agent.schema.extend(CHAMPS_COMMUNS), effort: agent.directe ? "low" : agent.effort, texte, fichiers,
+      suivi: { ownerId, operationId, route: `agent:${agentId}`, categorie: "agent" },
     })) as Record<string, unknown>;
 
     // Supervision : un second passage de Claude contrôle le résultat.
@@ -227,6 +234,7 @@ export async function executerAgent(
     if (agent.id !== "courrier" && !agent.directe) {
       const controle = await appelerClaude({
         system: SUPERVISEUR_SYSTEM, schema: SUPERVISION_SCHEMA, effort: "medium", fichiers,
+        suivi: { ownerId, operationId, route: `superviseur:${agentId}`, categorie: "agent" },
         texte: `Tâche de l'assistant « ${agent.titre} » :\n${agent.system}\n\nDemande :\n${texte}\n\nRésultat :\n${JSON.stringify(output)}`,
       });
       output.supervision = controle;
@@ -285,7 +293,11 @@ export async function executerAgent(
         `${e instanceof Error ? e.message : String(e)}\nRechargez les crédits sur console.anthropic.com (Billing) ou vérifiez ANTHROPIC_API_KEY sur Vercel.`);
     }
     const message =
-      e instanceof Anthropic.APIError && /credit balance/i.test(e.message)
+      estBudgetAtteint(e)
+        ? (e.raison === "operation"
+          ? "Cette demande a atteint son plafond de dépense : je me suis arrêtée proprement. Rien n'a été envoyé ; vous pouvez la relancer."
+          : SERVICE_INDISPONIBLE)
+      : e instanceof Anthropic.APIError && /credit balance/i.test(e.message)
         ? SERVICE_INDISPONIBLE
       : e instanceof Anthropic.RateLimitError ? "Trop de demandes en même temps, réessayez dans une minute."
       : e instanceof Anthropic.AuthenticationError ? SERVICE_INDISPONIBLE
@@ -324,15 +336,18 @@ export async function traiterDepot(
   if (demo?.mode_demo) {
     return { ok: false, agentId: "", error: "Mode démo actif : la zone de dépôt a besoin de l'intelligence artificielle. Utilisez les tuiles Facture, Prise en charge, RA ou Commande, ou désactivez le mode démo dans Réglages." };
   }
+  const operationId = randomUUID();
   try {
     const route = await appelerClaude({
       system: ROUTEUR_SYSTEM, schema: ROUTEUR_SCHEMA, effort: "low", fichiers,
+      suivi: { ownerId, operationId, route: "routeur", categorie: "agent" },
       texte: `Demande de l'opticien : ${texte || "(aucun texte, voir document joint)"}`,
     });
     const input = Object.fromEntries(route.champs.map((c) => [c.nom, c.valeur]));
     if (route.agent === "courrier" && !input.texte) input.texte = texte;
-    return executerAgent(db, ownerId, route.agent, input, fichiers);
+    return executerAgent(db, ownerId, route.agent, input, fichiers, { operationId });
   } catch (e) {
+    if (estBudgetAtteint(e)) return { ok: false, agentId: "", error: SERVICE_INDISPONIBLE };
     return { ok: false, agentId: "", error: e instanceof Error ? e.message : "Erreur inconnue." };
   }
 }

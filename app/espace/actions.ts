@@ -951,6 +951,7 @@ boutons et champs. Remplace les valeurs propres au cas (nom du client, numéros,
 par ce qu'elles représentent. Ne garde aucune donnée personnelle.`,
     schema: zod.object({ procedure: zod.string() }),
     effort: "low", fichiers: [],
+    suivi: { route: "mise_au_propre", categorie: "simple" },
     texte: `Tâche : « ${sf.titre} »\nGestes bruts :\n${sf.procedure}`,
   });
   await supabase.from("savoir_faire").update({ procedure, updated_at: new Date().toISOString() }).eq("id", id);
@@ -1191,10 +1192,23 @@ export async function etatMission(id: string): Promise<EtatMission | null> {
     resultat: (m.resultat ?? {}) as Record<string, unknown>,
   };
 }
+/** Reprises de missions en pause de budget autorisées à l'opticien ; au-delà, seul le créateur décide. */
+const REPRISES_BUDGET_OPTICIEN = 2;
+
 export async function relancerMission(id: string) {
-  const { supabase } = await requireUser();
-  await supabase.from("missions").update({ statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString() })
-    .eq("id", id).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document"]);
+  const { supabase, user } = await requireUser();
+  const { data: m } = await supabase.from("missions").select("statut, donnees").eq("id", id).maybeSingle();
+  if (!m) return;
+  // Relance humaine = nouvelle enveloppe de dépense (les réessais automatiques du robot gardent la même)
+  const donnees = { ...((m.donnees ?? {}) as Record<string, unknown>) };
+  delete donnees.ia_operation;
+  if (m.statut === "pause_budget") {
+    const reprises = Number(donnees.reprises_budget ?? 0);
+    if (reprises >= REPRISES_BUDGET_OPTICIEN && user.app_metadata?.role !== "admin") return;
+    donnees.reprises_budget = reprises + 1;
+  }
+  await supabase.from("missions").update({ statut: "en_attente", tentatives: 0, donnees, updated_at: new Date().toISOString() })
+    .eq("id", id).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget"]);
   revalidatePath("/espace/missions");
 }
 

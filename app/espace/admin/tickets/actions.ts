@@ -88,6 +88,7 @@ export async function brouillonMiya(ticketId: string): Promise<{ erreur?: string
         "(page, logiciel, dossier, journal du robot), puis tu proposes un diagnostic pour l'équipe et une réponse pour l'opticien. " +
         "Ne jamais inventer un fait absent du contexte : si une information manque, la réponse la demande.",
       schema: BROUILLON, effort: "medium", fichiers: [],
+      suivi: { route: "ticket", categorie: "ticket" },
       texte: `Ticket : ${t.titre}\nCatégorie : ${LIBELLE_CATEGORIE[t.categorie]}\nUrgence : ${t.urgence}\n\n` +
         `Contexte :\n${JSON.stringify(t.contexte, null, 2)}\n\nFil :\n${fil}`,
     });

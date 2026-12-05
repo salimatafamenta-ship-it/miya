@@ -25,7 +25,7 @@ const FACTURE_STATUT: Record<string, string> = {
 const euro = (v: unknown) => Number.isFinite(Number(v)) ? Number(v).toLocaleString("fr-FR", { style: "currency", currency: "EUR" }) : String(v ?? "—");
 const MISSION_STATUT: Record<string, string> = {
   a_valider: "à valider", en_attente: "en attente", en_cours: "en cours", prise_en_main: "prise en main",
-  terminee: "terminée", echec: "échec", besoin_humain: "besoin de vous", attente_document: "en attente de document", annulee: "annulée",
+  terminee: "terminée", echec: "échec", besoin_humain: "besoin de vous", attente_document: "en attente de document", annulee: "annulée", pause_budget: "en pause (budget)",
 };
 
 type Evenement = { t: string; icone: string; qui: string; texte: string; genre: string; lien?: string };

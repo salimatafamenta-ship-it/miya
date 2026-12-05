@@ -102,6 +102,7 @@ donnée personnelle ni identifiante (nom de patient, de client, de magasin, num�
 de naissance, montant d'un cas précis). Ne répète pas une leçon déjà existante.`,
     schema: LECONS_SCHEMA,
     effort: "high",
+    suivi: { route: "job:lecons", categorie: "job" },
     texte: `Leçons existantes :\n${JSON.stringify(existantes ?? [])}\n\nRetours à analyser :\n${JSON.stringify(
       retours.map((r) => ({ agent_id: r.agent_id, probleme: r.commentaire, ce_qu_il_fallait_faire: r.correction })),
     )}`,

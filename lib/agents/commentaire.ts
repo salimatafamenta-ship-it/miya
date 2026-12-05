@@ -1,4 +1,5 @@
 import "server-only";
+import { estBudgetAtteint } from "@/lib/ia/budget";
 import Anthropic from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
@@ -94,12 +95,13 @@ export async function reagirAuCommentaire(
   try {
     r = await appelerClaude({
       system: SYSTEM, schema: SCHEMA, effort: "medium", fichiers: [],
+      suivi: { ownerId, route: "commentaire", categorie: "commentaire" },
       texte: `${contexte}\n\nNOUVEAU COMMENTAIRE DE L'OPTICIEN :\n${commentaire}`,
     });
   } catch (e) {
     const panne = (e instanceof Anthropic.APIError && /credit balance/i.test(e.message)) || e instanceof Anthropic.AuthenticationError;
     if (panne) await alerterCreateur("IA indisponible : crédits épuisés ou clé invalide", `${e instanceof Error ? e.message : String(e)}\nRechargez les crédits sur console.anthropic.com (Billing).`);
-    const msg = panne
+    const msg = panne || estBudgetAtteint(e)
       ? "Je suis momentanément indisponible : l'équipe Miya a été prévenue. Réécrivez votre message dans quelques minutes."
       : "Je n'ai pas pu lire votre message. Réessayez dans un instant.";
     // Le détail technique va au créateur, jamais à l'opticien

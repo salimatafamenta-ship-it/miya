@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { estBudgetAtteint } from "@/lib/ia/budget";
 import { executerConfirme, reparerApresArret, tourDeConversation } from "@/lib/assistant-admin/agent";
 import { DUREE_CONFIRMATION_MS, LIBELLE_OUTIL, type Bulle } from "@/lib/assistant-admin/affichage";
 
@@ -69,6 +70,7 @@ export async function POST(req: NextRequest) {
         if (arret.signal.aborted) bulle.erreur = "Réponse arrêtée. Les actions déjà marquées restent faites ; aucune mission n'a été arrêtée.";
       } catch (e) {
         const v = arret.signal.aborted ? "Réponse arrêtée. Les actions déjà marquées restent faites ; aucune mission n'a été arrêtée."
+          : estBudgetAtteint(e) ? `${e.message} (réglages : Pilotage › Consommation IA)`
           : e instanceof Anthropic.RateLimitError ? "Claude est très sollicité : réessayez dans un instant."
           : e instanceof Anthropic.AuthenticationError ? "Clé Claude manquante ou invalide (ANTHROPIC_API_KEY)."
           : e instanceof Anthropic.PermissionDeniedError ? "Accès refusé par Claude : vérifiez la clé et l'espace de travail Anthropic."

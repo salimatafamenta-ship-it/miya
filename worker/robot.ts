@@ -28,6 +28,9 @@ import { chromium, type BrowserContext, type Page } from "playwright";
 import { dechiffrer } from "../lib/crypto-core";
 import { GUIDE_MYEASY, estMyEasy } from "../lib/guides/myeasy";
 import { connaissancesEnTexte, sansConnaissances } from "../lib/connaissances-serveur";
+import { BudgetAtteint, categorieMission, estBudgetAtteint, suivreAppel, type Suivi } from "../lib/ia/budget";
+import { compteurs } from "../lib/ia/modeles";
+import { elaguerParLots, oublierAnciennesCaptures } from "../lib/ia/elagage";
 
 const MODELE = "claude-opus-5-5";
 const LARGEUR = 1280;
@@ -74,6 +77,58 @@ let db: SupabaseClient = JUMELE
     auth: { persistSession: false, autoRefreshToken: false },
   });
 let magasinJumele: string | null = null;
+
+// ---------------------------------------------------------------------------
+// Budget IA : chaque appel est estimé et réservé avant d'être fait, puis son coût réel est enregistré.
+//  - robot jumelé : le relais du serveur Miya s'en charge (en-têtes x-miya-*) ;
+//  - mode cloud : directement en base avec la clé serveur.
+// Un refus (budget de campagne ou plafond de la mission) lève BudgetAtteint : la mission se met en pause
+// proprement, son état est sauvegardé pour une reprise sans perte ni opération refaite.
+// ---------------------------------------------------------------------------
+type BudgetMission = { missionId: string; ownerId: string; operationId: string; categorie: string };
+// Option officielle « drop_block » : si d'anciennes captures sont retirées, les blocs de réflexion devenus invalides
+// sont ignorés au lieu de faire échouer l'appel. Refusée par l'API : on revient à l'ancien élagage, tour par tour.
+const BETA_LIAISON = "thinking-binding-controls-2026-08-01";
+let liaisonRefusee = false;
+
+async function appelIA(
+  b: BudgetMission, route: "robot:tour" | "robot:rediger" | "robot:apprendre",
+  params: Anthropic.MessageCreateParamsNonStreaming, opts: { prefixe?: number; liaison?: boolean } = {},
+): Promise<Anthropic.Message> {
+  const avecLiaison = !!opts.liaison && !liaisonRefusee;
+  const corps = avecLiaison
+    ? { ...params, thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } }, betas: [BETA_LIAISON] }
+    : params;
+  const envoyer = async (p: typeof corps): Promise<Anthropic.Message> => {
+    const options = JUMELE ? { headers: {
+      "x-miya-mission": b.missionId, "x-miya-operation": b.operationId, "x-miya-route": route,
+      "x-miya-categorie": b.categorie, "x-miya-prefixe": String(Math.round(opts.prefixe ?? 0)),
+    } } : undefined;
+    try {
+      return avecLiaison
+        ? (await anthropic.beta.messages.create(p as Anthropic.Beta.MessageCreateParamsNonStreaming, options)) as unknown as Anthropic.Message
+        : await anthropic.messages.create(p as Anthropic.MessageCreateParamsNonStreaming, options);
+    } catch (e) {
+      // Refus du budget par le relais (402, jamais réessayé)
+      const code = e instanceof Anthropic.APIError && e.status === 402
+        ? (e.error as { error?: { code?: string } } | undefined)?.error?.code : undefined;
+      if (code === "budget_operation") throw new BudgetAtteint("operation");
+      if (code === "budget_campagne") throw new BudgetAtteint("campagne");
+      throw e;
+    }
+  };
+  const suivi: Suivi = { ownerId: b.ownerId, missionId: b.missionId, operationId: b.operationId, route, categorie: b.categorie };
+  try {
+    return JUMELE ? await envoyer(corps) : await suivreAppel(db, suivi, corps, envoyer, { prefixeEnCache: opts.prefixe });
+  } catch (e) {
+    if (avecLiaison && e instanceof Anthropic.BadRequestError && /block_binding|thinking-binding|prefix_mismatch/i.test(e.message)) {
+      console.warn("Option drop_block refusée par l'API : retour à l'élagage tour par tour.");
+      liaisonRefusee = true;
+      return appelIA(b, route, params, { ...opts, liaison: false });
+    }
+    throw e;
+  }
+}
 let sessionOuverteLe = 0;
 
 /** Appel au serveur Miya avec le jeton du robot. */
@@ -253,27 +308,6 @@ type Contenu = Anthropic.ToolResultBlockParam["content"];
 const ok: Contenu = [{ type: "text", text: "OK" }];
 // Captures en JPEG (≈ 5 fois plus légères que le PNG) : les envois à l'IA restent petits
 const image = (jpeg: Buffer): Contenu => [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: jpeg.toString("base64") } }];
-const CAPTURES_GARDEES = 3;
-
-/**
- * N'envoie à l'IA que les dernières captures d'écran : les plus anciennes sont remplacées par une
- * mention (le texte de la conversation reste). Sans ça, chaque envoi grossit jusqu'à dépasser la limite
- * de taille du serveur et le robot reste bloqué ; c'est aussi bien moins coûteux.
- */
-function oublierAnciennesCaptures(messages: Anthropic.MessageParam[]) {
-  let vues = 0;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const contenu = messages[i].content;
-    if (typeof contenu === "string") continue;
-    for (const bloc of contenu) {
-      if (bloc.type !== "tool_result" || !Array.isArray(bloc.content)) continue;
-      if (!bloc.content.some((c) => c.type === "image")) continue;
-      vues++;
-      if (vues > CAPTURES_GARDEES) bloc.content = [{ type: "text", text: "[capture d'écran plus ancienne retirée]" }];
-    }
-  }
-}
-
 class Ecran {
   souris: [number, number] = [0, 0];
   constructor(public page: Page) {}
@@ -389,6 +423,16 @@ async function executerMission(m: Mission) {
   if (!acces) throw new Error("Accès introuvable");
   const { data: magasin } = await db.from("magasins").select("nom, parametres, mode_demo").eq("owner_id", m.owner_id).single();
   const demo = magasin?.mode_demo === true; // aucun appel à Claude : l'opticien fait, le robot observe
+  // Enveloppe de dépense de la mission : gardée pendant les réessais automatiques, renouvelée par une relance humaine
+  const donnees = (m.donnees ?? {}) as Record<string, unknown> & { ia_operation?: string; reprise?: Reprise };
+  if (!demo && !donnees.ia_operation) {
+    donnees.ia_operation = randomUUID();
+    await db.from("missions").update({ donnees }).eq("id", m.id);
+  }
+  const budget: BudgetMission = {
+    missionId: m.id, ownerId: m.owner_id, operationId: donnees.ia_operation ?? m.id, categorie: categorieMission(m.type, m.type === "apprentissage"),
+  };
+  const reprise = donnees.reprise ?? null;
   // Vide quand Chrome connaît déjà le mot de passe (mode local) : rien dans le coffre-fort
   // Une mission peut utiliser plusieurs sites (ex. logiciel du magasin puis plateforme de tiers payant)
   const { data: autres } = m.autres_acces_ids?.length
@@ -454,8 +498,9 @@ async function executerMission(m: Mission) {
   const navigateur = { close: () => contexte.close() };
   const page = contexte.pages()[0] ?? await contexte.newPage();
   const ecran = new Ecran(page);
-  const telecharges: string[] = [];
-  const journal: { t: string; texte: string }[] = [];
+  // Reprise après une pause de budget : les documents déjà récupérés et le journal sont repris tels quels
+  const telecharges: string[] = [...(reprise?.telecharges ?? [])];
+  const journal: { t: string; texte: string }[] = [...(reprise?.journal ?? [])];
 
   const dejaVus = new Set<string>();
   // Dernier PDF vu (ouvert dans un onglet ou téléchargé) : lisible en entier par Claude via lire_document
@@ -592,7 +637,7 @@ async function executerMission(m: Mission) {
 
   /** Démonstration → procédure pas à pas, réutilisable (sans donnée personnelle). */
   const rediger = async (tache: string, gestes: string[]): Promise<string> => {
-    const rep = await anthropic.messages.create({
+    const rep = await appelIA(budget, "robot:rediger", {
       model: MODELE, max_tokens: 4000, output_config: { effort: "medium" },
       messages: [{ role: "user", content:
         `Sur le site « ${site.nom} », l'opticien a montré comment faire : « ${tache} ».\n` +
@@ -608,7 +653,7 @@ async function executerMission(m: Mission) {
   /** Transforme les gestes de l'opticien en consigne réutilisable pour ce site (et pour les autres magasins). */
   const apprendre = async (raison: string, gestes: string[]) => {
     try {
-      const rep = await anthropic.messages.create({
+      const rep = await appelIA(budget, "robot:apprendre", {
         model: MODELE, max_tokens: 2000, output_config: { effort: "low" },
         messages: [{ role: "user", content:
           `Sur le site « ${site.nom} », pendant la mission « ${m.titre} », l'assistant était bloqué : ${raison}.\n` +
@@ -648,7 +693,13 @@ async function executerMission(m: Mission) {
         return;
       }
       // Mode démo : les gestes bruts servent de procédure (pas de reformulation par Claude, aucun crédit)
-      const procedure = demo ? derniersGestes.map((g, i) => `${i + 1}. ${g}`).join("\n") : await rediger(tache, derniersGestes);
+      const gestesBruts = derniersGestes.map((g, i) => `${i + 1}. ${g}`).join("\n");
+      // Budget atteint : les gestes bruts sont gardés tels quels (rien n'est perdu, reformulation possible plus tard)
+      const procedure = demo ? gestesBruts : await rediger(tache, derniersGestes).catch((e: unknown) => {
+        if (!estBudgetAtteint(e)) throw e;
+        journal.push({ t: new Date().toISOString(), texte: "Budget IA atteint : vos gestes sont enregistrés tels quels, sans reformulation." });
+        return gestesBruts;
+      });
       // Démonstration (lancée par le créateur de Miya) : partagée à tous les magasins qui ont ce site.
       // Lancée depuis une tâche de l'espace Admin : les gestes deviennent les étapes de cette tâche.
       const tacheId = (m.donnees as { savoir_faire_id?: string }).savoir_faire_id;
@@ -722,6 +773,8 @@ async function executerMission(m: Mission) {
     // Consignes apprises sur ce site par d'autres magasins (validées par l'administrateur)
     const { data: leconsSite } = await db.from("lecons").select("texte")
       .in("agent_id", sites.map((s) => `robot:${s.nom}`)).eq("statut", "validee");
+    // Plateforme encore inconnue (aucune procédure, consigne ni leçon) : plafond « découverte »
+    budget.categorie = categorieMission(m.type, !savoirs.length && !acces.consignes && !leconsSite?.length);
 
     const connexion = MODE === "local"
       ? `- Connexion : tu es dans le Google Chrome du magasin, qui a déjà les identifiants enregistrés. Clique dans le champ
@@ -774,11 +827,15 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
 
     const messages: Anthropic.MessageParam[] = [{
       role: "user",
-      content: `Mission : ${m.titre}\n\n${m.instructions}\n\nDocuments fournis pour dépôt : ${(docs ?? []).map((d) => d.nom).join(", ") || "aucun"}.\nCommence par une capture d'écran.`,
+      content: `Mission : ${m.titre}\n\n${m.instructions}\n\nDocuments fournis pour dépôt : ${(docs ?? []).map((d) => d.nom).join(", ") || "aucun"}.\n` +
+        (reprise ? texteReprise(reprise) : "") + "Commence par une capture d'écran.",
     }];
     const tools = [{ type: "computer_toolset_20260801" }, ...OUTILS_ROBOT] as unknown as Anthropic.ToolUnion[];
 
     const maxTours = m.type === "dossier_pec_complet" ? 160 : MAX_TOURS;
+    let pause: BudgetAtteint | null = null;
+    let prefixe = 0;   // entrée du tour précédent, relue depuis le cache (estimation seulement)
+    let toursFaits = 0;
     for (let tour = 0; tour < maxTours && !fin && !humain && !manquant; tour++) {
       // Ce que l'opticien a dit ou demandé pendant que Claude travaillait
       const { data: ordres } = await db.from("commandes_mission").select("id, type, donnees")
@@ -803,13 +860,26 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
         messages.push({ role: "user", content: recit });
         if (arrete) break;
       }
-      oublierAnciennesCaptures(messages);
-      const rep = await anthropic.messages.create({
-        // « medium » : nettement plus rapide à chaque étape à l'écran, l'opticien guide en cas de doute
-        model: MODELE, max_tokens: 16000, output_config: { effort: "medium" },
-        system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-        tools, messages,
-      });
+      // Élagage par lots (cache préservé) ; si l'option drop_block est refusée, ancien élagage à chaque tour
+      const elague = liaisonRefusee ? (oublierAnciennesCaptures(messages), true) : elaguerParLots(messages);
+      let rep: Anthropic.Message;
+      try {
+        rep = await appelIA(budget, "robot:tour", {
+          // « medium » : nettement plus rapide à chaque étape à l'écran, l'opticien guide en cas de doute
+          model: MODELE, max_tokens: 16000, output_config: { effort: "medium" },
+          system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+          // Cache automatique de toute la conversation : chaque tour relit le précédent au tarif réduit
+          cache_control: { type: "ephemeral" },
+          tools, messages,
+        }, { prefixe: elague ? 0 : prefixe, liaison: true });
+      } catch (e) {
+        if (!estBudgetAtteint(e)) throw e;
+        pause = e;
+        break;
+      }
+      const u = compteurs(rep.usage);
+      prefixe = u.entree + u.cacheEcriture + u.cacheLecture;
+      toursFaits++;
       messages.push({ role: "assistant", content: rep.content });
 
       for (const b of rep.content) if (b.type === "text" && b.text.trim()) journal.push({ t: new Date().toISOString(), texte: b.text });
@@ -993,7 +1063,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
     await diffuser();
 
     // Les consignes données en direct deviennent des consignes durables pour ce site
-    if (consignes.length) await apprendre("consignes données par l'opticien pendant la mission", consignes.map((c) => `Consigne : ${c}`));
+    if (consignes.length && !pause) await apprendre("consignes données par l'opticien pendant la mission", consignes.map((c) => `Consigne : ${c}`));
 
     if (arrete) {
       journal.push({ t: new Date().toISOString(), texte: "⏹ Mission arrêtée à votre demande." });
@@ -1003,6 +1073,13 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
       await noter(m, `Mission « ${m.titre} » arrêtée par l'opticien.`);
       return;
     }
+
+    if (pause) {
+      await mettreEnPauseBudget(m, donnees, pause, { journal, telecharges, consignes, tours: (reprise?.tours ?? 0) + toursFaits }, capture);
+      return;
+    }
+    // Terminée après une reprise : l'état de reprise n'a plus lieu d'être
+    if (reprise) { delete donnees.reprise; await db.from("missions").update({ donnees }).eq("id", m.id); }
 
     if (manquant) {
       await db.from("missions").update({
@@ -1022,6 +1099,37 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
     await navigateur.close();
     await rm(dossierTmp, { recursive: true, force: true });
   }
+}
+
+type Reprise = { le: string; raison: string; tours: number; journal: { t: string; texte: string }[]; telecharges: string[]; consignes: string[] };
+
+/** Consigne de reprise : vérifier l'écran, ne jamais refaire une opération déjà validée. */
+function texteReprise(r: Reprise): string {
+  const fait = r.journal.slice(-40).map((j) => `- ${j.texte.slice(0, 300)}`).join("\n");
+  return `\nREPRISE : cette mission a été mise en pause (${r.raison}) après ${r.tours} étape(s), puis relancée.\n` +
+    `Ce qui avait déjà été fait, dans l'ordre :\n${fait || "- (rien)"}\n` +
+    (r.consignes.length ? `Consignes déjà données par l'opticien : ${r.consignes.join(" ; ")}\n` : "") +
+    `Avant toute action, regarde l'écran et vérifie sur le site où en est réellement la mission. ` +
+    `Ne refais JAMAIS une opération déjà validée (envoi, demande, facture, commande, télétransmission) : si elle apparaît ` +
+    `comme faite, passe à la suite. En cas de doute sur ce qui a été fait, utilise demander_prise_en_main.\n`;
+}
+
+/** Plafond de dépense atteint : la mission s'arrête proprement, son état est gardé pour la reprendre plus tard. */
+async function mettreEnPauseBudget(
+  m: Mission, donnees: Record<string, unknown>, e: BudgetAtteint,
+  etat: { journal: { t: string; texte: string }[]; telecharges: string[]; consignes: string[]; tours: number }, capture: string,
+) {
+  const raison = e.raison === "operation" ? "plafond de dépense de la mission atteint" : "budget IA de la campagne atteint";
+  etat.journal.push({ t: new Date().toISOString(), texte: `Pause : ${raison}. L'état est sauvegardé, la mission pourra reprendre sans refaire ce qui est déjà fait.` });
+  const reprise: Reprise = { le: new Date().toISOString(), raison, tours: etat.tours, journal: etat.journal.slice(-60), telecharges: etat.telecharges, consignes: etat.consignes };
+  await db.from("missions").update({
+    statut: "pause_budget", donnees: { ...donnees, reprise }, journal: etat.journal, capture,
+    resultat: { raison: `Pause : ${raison}.` }, updated_at: new Date().toISOString(),
+  }).eq("id", m.id);
+  await tache(m, `${m.titre} : en pause`, e.raison === "operation"
+    ? "Cette mission a atteint son plafond de dépense. Rien n'est perdu : relancez-la depuis la page Missions (bouton « Reprendre ») pour qu'elle continue là où elle s'est arrêtée."
+    : "Miya est momentanément indisponible : l'équipe Miya a été prévenue. La mission reprendra là où elle s'est arrêtée (bouton « Reprendre » de la page Missions).");
+  await noter(m, `Mission « ${m.titre} » en pause : ${raison}.`);
 }
 
 /**
@@ -1317,6 +1425,14 @@ async function boucle() {
       await executerMission(m);
     } catch (e) {
       console.error(m.id, e);
+      if (estBudgetAtteint(e)) {
+        // Refus du budget hors de la boucle principale (avant le premier tour) : pause sans réessai automatique
+        await db.from("missions").update({
+          statut: "pause_budget", resultat: { raison: `Pause : ${e.message}` }, updated_at: new Date().toISOString(),
+        }).eq("id", m.id);
+        await tache(m, `${m.titre} : en pause`, "Plafond de dépense atteint. Relancez la mission depuis la page Missions (bouton « Reprendre »).");
+        continue;
+      }
       // Crédits Claude épuisés : inutile de réessayer, on prévient clairement l'opticien
       // Crédits épuisés (clé directe) ou service IA indisponible (relais du serveur Miya) : inutile de recommencer
       const credits = e instanceof Anthropic.APIError && /credit balance|momentanément indisponible|miya_error/i.test(e.message);

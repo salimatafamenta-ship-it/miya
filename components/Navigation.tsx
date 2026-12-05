@@ -9,7 +9,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  BarChart3, BookOpen, Bot, Building2, ChevronDown, CreditCard, FlaskConical, FolderOpen, GraduationCap, History, KeyRound,
+  BarChart3, BookOpen, Bot, Building2, ChevronDown, CreditCard, FlaskConical, FolderOpen, Gauge, GraduationCap, History, KeyRound,
   LayoutDashboard, Lightbulb, LifeBuoy, ListChecks, LogOut, Mail, Megaphone, Menu, MessageSquare, Monitor, Moon,
   MoreHorizontal, PackagePlus, PanelLeftClose, PanelLeftOpen, Plus, Receipt, Settings, SlidersHorizontal, SquarePen, Store,
   Sun, Workflow, X, type LucideIcon,
@@ -20,7 +20,7 @@ const ICONES: Record<string, LucideIcon> = {
   marketing: Megaphone, taches: ListChecks, savoir: GraduationCap, lecons: Lightbulb, essais: FlaskConical, acces: KeyRound,
   dossiers: FolderOpen, vente: Plus, reglages: SlidersHorizontal, robot: Bot, connaissances: BookOpen, parametres: Settings,
   emails: Mail, factures: Receipt, tableau: LayoutDashboard, stock: PackagePlus, historique: History, magasin: Building2,
-  missions: Workflow, support: LifeBuoy, plus: MoreHorizontal,
+  missions: Workflow, support: LifeBuoy, plus: MoreHorizontal, consommation: Gauge,
 };
 
 export type LienNav = { href: string; label: string; icone: string; badge?: number; exact?: boolean; racine?: string };

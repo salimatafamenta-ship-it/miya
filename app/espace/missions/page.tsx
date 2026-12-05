@@ -7,10 +7,11 @@ import { annulerMission, relancerMission } from "../actions";
 const STATUT: Record<string, string> = {
   a_valider: "À valider", en_attente: "En file", en_cours: "En cours", prise_en_main: "À vous la main",
   terminee: "Terminée", echec: "Échec", besoin_humain: "Besoin de vous", attente_document: "Attente document", annulee: "Arrêtée",
+  pause_budget: "En pause (budget)",
 };
 
-const ATTENTION = ["a_valider", "prise_en_main", "besoin_humain", "attente_document"];
-const TON: Record<string, string> = { a_valider: "attention", prise_en_main: "attention", besoin_humain: "attention", attente_document: "attention", terminee: "succes", echec: "danger" };
+const ATTENTION = ["a_valider", "prise_en_main", "besoin_humain", "attente_document", "pause_budget"];
+const TON: Record<string, string> = { pause_budget: "attention", a_valider: "attention", prise_en_main: "attention", besoin_humain: "attention", attente_document: "attention", terminee: "succes", echec: "danger" };
 
 /** O05 — Ce que Miya fait seule sur le web : PEC, annulations, commandes, archivage. */
 export default async function MissionsPage() {
@@ -67,9 +68,9 @@ export default async function MissionsPage() {
                       <Link href={`/espace/missions/${m.id}`} className="btn primaire">
                         <MonitorPlay size={18} strokeWidth={1.75} aria-hidden />{m.statut === "en_cours" ? "Regarder en direct" : "Voir l'écran et les étapes"}
                       </Link>
-                      {["a_valider", "echec", "besoin_humain", "attente_document"].includes(m.statut) && (
+                      {["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget"].includes(m.statut) && (
                         <form action={relancerMission.bind(null, m.id)}>
-                          <button className="btn secondaire"><Play size={18} strokeWidth={1.75} aria-hidden />{m.statut === "a_valider" ? "Valider et lancer" : "Relancer"}</button>
+                          <button className="btn secondaire"><Play size={18} strokeWidth={1.75} aria-hidden />{m.statut === "a_valider" ? "Valider et lancer" : m.statut === "pause_budget" ? "Reprendre" : "Relancer"}</button>
                         </form>
                       )}
                       <form action={annulerMission.bind(null, m.id)}>

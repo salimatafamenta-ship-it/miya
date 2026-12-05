@@ -2,6 +2,11 @@ import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { DEFINITIONS_OUTILS, OUTILS_PAR_NOM, type Contexte } from "./outils";
 import { aujourdhui } from "@/lib/abonnements";
+import { randomUUID } from "node:crypto";
+import { estimerRequete, tokensEntree } from "@/lib/ia/estimation";
+import { finaliser, nonFacture, codeErreur, reserver, type Suivi } from "@/lib/ia/budget";
+import { compteurs } from "@/lib/ia/modeles";
+import { dbBudget } from "@/lib/ia/serveur";
 
 const MODELE = "claude-opus-5-5";
 const MAX_TOURS = 20;
@@ -57,19 +62,27 @@ export async function* tourDeConversation(
   ctx: Contexte, messages: Anthropic.Beta.BetaMessageParam[], signal?: AbortSignal,
 ): AsyncGenerator<Evenement> {
   let reessais = 0;
+  // Une demande du créateur = une opération pour le plafond de dépense (catégorie réglable « assistant_createur »)
+  const suivi: Suivi = { ownerId: null, operationId: randomUUID(), route: "assistant_createur", categorie: "assistant_createur" };
+  // Historique déjà envoyé au tour précédent : servi par le cache (estimation seulement)
+  let prefixeEnCache = tokensEntree(messages.slice(0, -1));
   for (let tour = 0; tour < MAX_TOURS; tour++) {
     if (signal?.aborted) return;
-    const flux = anthropic().beta.messages.stream({
+    const params = {
       model: MODELE,
       max_tokens: 32000,
       betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      output_config: { effort: "medium" },
-      cache_control: { type: "ephemeral" },
+      fallbacks: "default" as const,
+      output_config: { effort: "medium" as const },
+      cache_control: { type: "ephemeral" as const },
       system: `${SYSTEM}\n\nAujourd'hui : ${aujourdhui()}.`,
       tools: DEFINITIONS_OUTILS,
       messages,
-    }, { signal });
+    };
+    // Réserve avant l'appel : lève BudgetAtteint si le budget ou le plafond serait dépassé
+    const reservation = await reserver(dbBudget(), suivi, estimerRequete(params, suivi.route, prefixeEnCache).usd);
+    const debut = Date.now();
+    const flux = anthropic().beta.messages.stream(params, { signal });
 
     let message: Anthropic.Beta.BetaMessage;
     try {
@@ -78,7 +91,18 @@ export async function* tourDeConversation(
       }
       message = await flux.finalMessage();
       reessais = 0;
+      await finaliser(dbBudget(), reservation, suivi, {
+        modele: message.model, effort: "medium", usage: message.usage, dureeMs: Date.now() - debut,
+        succes: message.stop_reason !== "refusal", arret: message.stop_reason,
+      });
+      const c = compteurs(message.usage);
+      prefixeEnCache = c.entree + c.cacheEcriture + c.cacheLecture;
     } catch (err) {
+      // Coût inconnu (arrêt, coupure) : on retient l'estimation par prudence ; erreur de l'API : rien de facturé
+      await finaliser(dbBudget(), reservation, suivi, {
+        modele: MODELE, effort: "medium", usage: null, dureeMs: Date.now() - debut, succes: false,
+        erreur: codeErreur(err), coutSiInconnu: nonFacture(err) ? 0 : undefined,
+      });
       // Entrée d'outil illisible ou connexion coupée : on relance le tour ; les erreurs de l'API remontent
       if (signal?.aborted || err instanceof Anthropic.APIError || reessais++ >= 2) throw err;
       continue;

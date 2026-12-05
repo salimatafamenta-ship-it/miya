@@ -47,6 +47,7 @@ export default async function EspaceLayout({ children }: { children: React.React
     ] },
     { titre: "Intelligence Miya", liens: [
       { href: "/espace/admin/taches", label: "Tâches de Miya", icone: "taches" },
+      { href: "/espace/admin/consommation", label: "Consommation IA", icone: "consommation" },
       { href: "/espace/apprendre", label: "Savoir-faire du robot", icone: "savoir" },
       { href: "/espace/admin", label: "Leçons et propositions", icone: "lecons", exact: true },
       { href: "/espace/missions", label: "Essais du robot", icone: "essais" },

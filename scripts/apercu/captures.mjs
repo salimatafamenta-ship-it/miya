@@ -29,7 +29,7 @@ const PAGES = {
   admin: ["/espace/admin/assistant", "/espace/admin/pilotage", "/espace/admin/tickets", `/espace/admin/tickets/${ID("7", 1)}`,
     "/espace/admin/clients", `/espace/admin/clients/b0000000-0000-4000-8000-000000000002`, "/espace/admin/facturation",
     "/espace/admin/marketing", "/espace/admin/taches", `/espace/admin/taches/${ID("9", 10)}`, `/espace/admin/taches/${ID("9", 1)}`,
-    "/espace/admin", "/espace/apprendre", "/espace/admin/parametres"],
+    "/espace/admin", "/espace/apprendre", "/espace/admin/parametres", "/espace/admin/consommation"],
 };
 
 function cookieSession(qui) {
