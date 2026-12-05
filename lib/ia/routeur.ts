@@ -40,6 +40,11 @@ export const ROUTES_ROUTABLES: RouteRoutable[] = [
     cle: `agent:${id}`, libelle: `Assistant : ${titre[0].toLowerCase()}${titre.slice(1)}`, proposition: "opus" as Niveau,
     note: "non prévu au plan : à mesurer avant tout changement",
   })),
+  // Phase 3 — boucle du robot selon la complexité de la mission (catégorie décidée par le serveur).
+  // Escalade vers Opus pendant la mission si le robot bloque (voir lib/ia/robot-strategie.ts).
+  { cle: "robot:tour:simple", libelle: "Robot : mission simple (procédure connue)", proposition: "sonnet", note: "phase 3 : à mesurer sur le banc avant tout changement" },
+  { cle: "robot:tour:standard", libelle: "Robot : mission standard", proposition: "sonnet", note: "phase 3 : à mesurer sur le banc avant tout changement" },
+  { cle: "robot:tour:complexe", libelle: "Robot : mission complexe", proposition: "opus", note: "phase 3 : reste sur Opus" },
 ];
 
 /** Routes verrouillées sur Opus (le réglage est ignoré). */
@@ -47,7 +52,7 @@ export const VERROUILLEES: { motif: RegExp; libelle: string }[] = [
   { motif: /^agent:(prise_en_charge|facturation)$/, libelle: "Assistants prise en charge et facturation" },
   { motif: /^superviseur:/, libelle: "Superviseur qualité" },
   { motif: /^assistant_createur$/, libelle: "Assistant créateur" },
-  { motif: /^robot:tour$/, libelle: "Boucle du robot (phase 3)" },
+  { motif: /^robot:tour(:decouverte)?$/, libelle: "Robot sur une plateforme encore inconnue (découverte)" },
 ];
 
 export const estVerrouillee = (route: string) => VERROUILLEES.some((v) => v.motif.test(route));
@@ -108,35 +113,46 @@ export async function parEscalade<R>(
   }
 }
 
-/** Paramètres adaptés au modèle : Haiku ne reçoit pas de réglage d'effort (paramètre non garanti sur ce modèle). */
-export function adapterParams<P extends { model: string; output_config?: unknown }>(p: P, niveau: Niveau): P {
-  const q = { ...p, model: MODELE_DE[niveau] } as P & { output_config?: Record<string, unknown> | null };
-  if (niveau === "haiku" && q.output_config && typeof q.output_config === "object") {
-    const { effort: _e, ...reste } = q.output_config;
-    if (Object.keys(reste).length) q.output_config = reste;
-    else delete q.output_config;
-  }
-  return q;
+/**
+ * Paramètres adaptés au modèle : seul le modèle change (effort, réflexion et outils sont acceptés par les trois
+ * modèles 5.5, d'après la documentation de l'API ; Haiku 5.5 accepte l'effort de « low » à « max »).
+ */
+export function adapterParams<P extends { model: string }>(p: P, niveau: Niveau): P {
+  return { ...p, model: MODELE_DE[niveau] };
 }
 
 /** Ce dont la lecture du réglage a besoin d'un client Supabase. */
 type ClientLecture = {
   from: (t: string) => { select: (c: string) => { eq: (k: string, v: unknown) => { maybeSingle: () => PromiseLike<{ data: unknown; error: unknown }> } } };
 };
-let cacheRoutage: { t: number; v: Record<string, unknown> } | null = null;
+let cache: { t: number; v: Reglages } | null = null;
+export type Reglages = { routage: Record<string, unknown>; categories: Record<string, unknown> };
+const objet = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
 /**
- * Réglage du routeur (ia_config.routage), gardé 60 s en mémoire. Illisible ou absent → {} : tout sur Opus
- * (le choix le plus sûr ; la dépense reste plafonnée par le contrôle du budget).
+ * Réglages du routeur (ia_config.routage) et correspondance des catégories (ia_config.categories), gardés 60 s
+ * en mémoire. Illisibles ou absents → {} : tout sur Opus (le choix le plus sûr ; la dépense reste plafonnée).
  */
-export async function lireRoutage(db: ClientLecture): Promise<Record<string, unknown>> {
-  if (cacheRoutage && Date.now() - cacheRoutage.t < 60_000) return cacheRoutage.v;
-  let v: Record<string, unknown> = {};
+export async function lireReglages(db: ClientLecture): Promise<Reglages> {
+  if (cache && Date.now() - cache.t < 60_000) return cache.v;
+  let v: Reglages = { routage: {}, categories: {} };
   try {
-    const { data, error } = await db.from("ia_config").select("routage").eq("id", true).maybeSingle();
-    const r = (data as { routage?: unknown } | null)?.routage;
-    if (!error && r && typeof r === "object" && !Array.isArray(r)) v = r as Record<string, unknown>;
+    const { data, error } = await db.from("ia_config").select("routage, categories").eq("id", true).maybeSingle();
+    const d = data as { routage?: unknown; categories?: unknown } | null;
+    if (!error && d) v = { routage: objet(d.routage), categories: objet(d.categories) };
   } catch { /* tout sur Opus */ }
-  cacheRoutage = { t: Date.now(), v };
+  cache = { t: Date.now(), v };
   return v;
+}
+
+/** Réglage du routeur seul (voir lireReglages). */
+export async function lireRoutage(db: ClientLecture): Promise<Record<string, unknown>> {
+  return (await lireReglages(db)).routage;
+}
+
+/** Catégorie de plafond (simple, standard, complexe, decouverte) d'une clé de mission (ex. « mission:annuler_pec »). */
+export function categoriePlafond(cle: string, categories: Record<string, unknown>): string {
+  if (["simple", "standard", "complexe", "decouverte"].includes(cle)) return cle;
+  const v = categories[cle];
+  return typeof v === "string" ? v : "standard";
 }

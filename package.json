@@ -11,7 +11,8 @@
     "inventaire": "node scripts/inventaire.mjs",
     "inventaire:verifier": "node scripts/inventaire.mjs --verifier",
     "robot": "tsx --env-file=.env.local worker/robot.ts",
-    "build:robot": "node scripts/build-robot.mjs"
+    "build:robot": "node scripts/build-robot.mjs",
+    "banc:robot": "tsx scripts/banc/robot.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.15.0",

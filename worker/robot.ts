@@ -31,7 +31,8 @@ import { connaissancesEnTexte, sansConnaissances } from "../lib/connaissances-se
 import { BudgetAtteint, categorieMission, estBudgetAtteint, suivreAppel, type Suivi } from "../lib/ia/budget";
 import { compteurs } from "../lib/ia/modeles";
 import { requeteRoutable } from "../lib/ia/relais";
-import { adapterParams, chaine, lireRoutage, parEscalade, verdictTexte } from "../lib/ia/routeur";
+import { adapterParams, categoriePlafond, chaine, lireReglages, lireRoutage, MODELE_DE, NIVEAUX, parEscalade, verdictTexte, type Niveau } from "../lib/ia/routeur";
+import { escalade, LIBELLE_DECLENCHEUR, mesuresVides, niveauTour, texteLecture, type Declencheur, type EtatTour, type MesuresRobot } from "../lib/ia/robot-strategie";
 import { elaguerParLots, oublierAnciennesCaptures } from "../lib/ia/elagage";
 import { controleReprise, dejaAppliquee, estActionSensible, type ActionSensible, type Reprise } from "../lib/ia/reprise";
 
@@ -107,7 +108,7 @@ let liaisonRefusee = false;
 
 async function appelIA(
   b: BudgetMission, route: "robot:tour" | "robot:rediger" | "robot:apprendre",
-  params: Anthropic.MessageCreateParamsNonStreaming, opts: { prefixe?: number; liaison?: boolean } = {},
+  params: Anthropic.MessageCreateParamsNonStreaming, opts: { prefixe?: number; liaison?: boolean; plancher?: Niveau } = {},
 ): Promise<Anthropic.Message> {
   const avecLiaison = !!opts.liaison && !liaisonRefusee;
   const corps = avecLiaison
@@ -117,7 +118,8 @@ async function appelIA(
     // Robot jumelé : chaque essai du SDK repasse par le relais, qui réserve à nouveau. Mode cloud : réessais du SDK
     // désactivés, suivreAppel réessaie lui-même avec une nouvelle réservation.
     const options = JUMELE
-      ? { headers: { "x-miya-mission": b.missionId, "x-miya-route": route } }
+      // x-miya-strategie : ce robot sait escalader (phase 3) ; sans cet en-tête, le serveur garde la boucle sur Opus
+      ? { headers: { "x-miya-mission": b.missionId, "x-miya-route": route, "x-miya-strategie": "3", ...(opts.plancher ? { "x-miya-niveau": opts.plancher } : {}) } }
       : { maxRetries: 0 };
     try {
       return avecLiaison
@@ -143,6 +145,15 @@ async function appelIA(
       return (await parEscalade(niveaux,
         (_m, niv, i) => suivreAppel(db, { ...suivi, escalade: i }, adapterParams(corps, niv), envoyer),
         (r) => verdictTexte(r as { stop_reason?: string | null; content?: { type: string; text?: string }[] }))).resultat;
+    }
+    if (route === "robot:tour") {
+      // Phase 3 (robot cloud) : même choix que le relais du serveur — catégorie de la mission, réglage de la
+      // créatrice (Opus par défaut), jamais sous le plancher demandé après une escalade.
+      const r = await lireReglages(db as unknown as Parameters<typeof lireReglages>[0]);
+      const cat = categoriePlafond(b.categorie, r.categories);
+      const n = niveauTour(cat, r.routage, opts.plancher);
+      const rang = NIVEAUX.indexOf(n) - NIVEAUX.indexOf(niveauTour(cat, r.routage));
+      return await suivreAppel(db, { ...suivi, escalade: rang }, n === "opus" ? corps : adapterParams(corps, n), envoyer, { prefixeEnCache: opts.prefixe });
     }
     return await suivreAppel(db, suivi, corps, envoyer, { prefixeEnCache: opts.prefixe });
   } catch (e) {
@@ -854,7 +865,10 @@ ${connexion}
 - N'accepte jamais de nouvelles conditions, de paiement ou de changement de mot de passe : besoin_humain.
 - Si le site demande une validation que seul l'opticien peut faire (application e-CPS, code reçu par SMS),
   appelle attendre_validation_humaine, puis vérifie à l'écran que c'est validé avant de continuer.
-- Prends une capture d'écran après chaque étape importante pour vérifier le résultat avant de continuer.
+- Vérifie le résultat de chaque étape importante avant de continuer : après cliquer / remplir / choisir, la page à jour
+  t'est renvoyée automatiquement (inutile de rappeler lire_page). Tu peux enchaîner plusieurs actions dans un même tour
+  (ex. remplir plusieurs champs puis cliquer) : la page à jour arrive après la dernière. Prends une capture d'écran si le
+  texte ne suffit pas, et toujours juste avant une validation définitive.
 - Télécharge TOUJOURS les documents produits par le site (accord, refus, accusé de réception, attestation,
   bon de commande) : ils sont rangés automatiquement dans le dossier du client puis dans son logiciel.
 - Avant de valider un envoi définitif, vérifie champ par champ que tout correspond aux données de la mission.
@@ -871,7 +885,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
     const messages: Anthropic.MessageParam[] = [{
       role: "user",
       content: `Mission : ${m.titre}\n\n${m.instructions}\n\nDocuments fournis pour dépôt : ${(docs ?? []).map((d) => d.nom).join(", ") || "aucun"}.\n` +
-        (reprise ? texteReprise(reprise) : "") + "Commence par une capture d'écran.",
+        (reprise ? texteReprise(reprise) : "") + "Commence par une capture d'écran pour voir où tu en es.",
     }];
     const tools = [{ type: "computer_toolset_20260801" }, ...OUTILS_ROBOT] as unknown as Anthropic.ToolUnion[];
 
@@ -879,6 +893,19 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
     let pause: BudgetAtteint | null = null;
     let prefixe = 0;   // entrée du tour précédent, relue depuis le cache (estimation seulement)
     let toursFaits = 0;
+    // Phase 3 : modèle selon la complexité, escalade vers le haut si le robot bloque, mesures (compteurs seulement)
+    const mesures = mesuresVides();
+    let plancher: Niveau | undefined;
+    const etat: EtatTour = { niveau: "opus", categorie: "standard", tours: 0, echecsDeSuite: 0 };
+    let derniereLecture: { url: string; texte: string } | null = null;
+    const monter = (raison: Declencheur | "tour") => {
+      const e = escalade(etat, raison);
+      if (!e) return false;
+      mesures.escalades.push({ tour: toursFaits, de: etat.niveau, vers: e.vers, raison: e.raison });
+      journal.push({ t: new Date().toISOString(), texte: `Miya approfondit (${LIBELLE_DECLENCHEUR[e.raison]}).` });
+      plancher = e.vers; etat.niveau = e.vers; etat.tours = 0; etat.echecsDeSuite = 0;
+      return true;
+    };
     for (let tour = 0; tour < maxTours && !fin && !humain && !manquant; tour++) {
       // Ce que l'opticien a dit ou demandé pendant que Claude travaillait
       const { data: ordres } = await db.from("commandes_mission").select("id, type, donnees")
@@ -914,7 +941,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
           // Cache automatique de toute la conversation : chaque tour relit le précédent au tarif réduit
           cache_control: { type: "ephemeral" },
           tools, messages,
-        }, { prefixe: elague ? 0 : prefixe, liaison: true });
+        }, { prefixe: elague ? 0 : prefixe, liaison: true, plancher });
       } catch (e) {
         if (!estBudgetAtteint(e)) throw e;
         pause = e;
@@ -923,6 +950,14 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
       const u = compteurs(rep.usage);
       prefixe = u.entree + u.cacheEcriture + u.cacheLecture;
       toursFaits++;
+      // Modèle qui a réellement répondu (choisi par le serveur ou, en mode cloud, par le réglage)
+      const niveauRep = (NIVEAUX.find((n) => rep.model?.startsWith(MODELE_DE[n])) ?? "opus") as Niveau;
+      if (niveauRep !== etat.niveau) { etat.niveau = niveauRep; etat.tours = 0; }
+      etat.categorie = categoriePlafond(budget.categorie, (await lireReglages(db as unknown as Parameters<typeof lireReglages>[0])).categories);
+      etat.tours++; mesures.tours++;
+      mesures.parNiveau[niveauRep] = (mesures.parNiveau[niveauRep] ?? 0) + 1;
+      // Réponse tronquée d'un modèle moins cher : refaite sur le modèle suivant (elle n'est pas gardée)
+      if (rep.stop_reason === "max_tokens" && monter("reponse_tronquee")) continue;
       messages.push({ role: "assistant", content: rep.content });
 
       for (const b of rep.content) if (b.type === "text" && b.text.trim()) journal.push({ t: new Date().toISOString(), texte: b.text });
@@ -931,11 +966,21 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
 
       const appels = rep.content.filter((b) => b.type === "tool_use") as unknown as
         { id: string; name: string; input: Record<string, unknown>; toolset_name?: string }[];
-      if (!appels.length) { humain = "L'assistant s'est arrêté sans terminer la mission."; break; }
+      if (!appels.length) {
+        // Modèle moins cher arrêté sans action : Opus (ou le modèle suivant) reprend avant tout abandon
+        if (monter("arret_sans_action")) {
+          messages.push({ role: "user", content: "Continue la mission avec les outils, ou termine-la avec terminer_mission." });
+          continue;
+        }
+        humain = "L'assistant s'est arrêté sans terminer la mission."; break;
+      }
 
       const resultats: Record<string, unknown>[] = [];
       const aLire: { nom: string; contenu: Buffer }[] = [];
       let echecPrecedent = false;
+      let relireApres = -1;     // résultat de la dernière action par référence réussie : la page à jour y sera jointe
+      let reussites = 0, echecs = 0;
+      let declencheur: Declencheur | null = null;
       for (const a of appels) {
         if (a.toolset_name === "computer") {
           if (echecPrecedent) {
@@ -956,9 +1001,11 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
               if (libelle && estActionSensible(libelle)) sensibles.push({ t: new Date().toISOString(), texte: `${clic ? "clic" : "Entrée"} sur « ${libelle} » (${site.nom})` });
             }
             resultats.push({ type: "tool_result", tool_use_id: a.id, toolset_name: "computer", content: await ecran.executer(a.name, a.input) });
+            if (a.name === "screenshot" || a.name === "zoom") mesures.captures++;
+            relireApres = -1; reussites++;
             if (etape) await diffuser();
           } catch (e) {
-            echecPrecedent = true;
+            echecPrecedent = true; echecs++;
             resultats.push({ type: "tool_result", tool_use_id: a.id, toolset_name: "computer", is_error: true,
               content: `Error: ${e instanceof Error ? e.message : "échec"}` });
           }
@@ -970,7 +1017,11 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
           case "lire_page": {
             // Version texte de la page, pensée pour l'IA (références [ref=…] utilisables par cliquer / remplir / choisir)
             const t = await page.ariaSnapshot({ mode: "ai" }).catch((e: unknown) => `Lecture impossible : ${e instanceof Error ? e.message : e}`);
-            texte = t.length > 20_000 ? `${t.slice(0, 20_000)}\n… (page tronquée : utilise une capture d'écran si l'élément cherché n'apparaît pas)` : t;
+            // Page identique à la lecture précédente : une ligne au lieu de la page entière
+            const l = texteLecture(t, derniereLecture, page.url());
+            texte = l.texte; derniereLecture = { url: page.url(), texte: t };
+            mesures.lectures++; if (l.inchangee) mesures.lecturesInchangees++;
+            relireApres = -1;
             break;
           }
           case "cliquer":
@@ -994,10 +1045,12 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
               }
               await page.waitForLoadState("domcontentloaded").catch(() => {});
               await diffuser();
-              texte = "OK. Relis la page (lire_page) pour vérifier le résultat.";
+              texte = "OK.";
+              relireApres = resultats.length; // index du résultat de cette action
+              reussites++;
             } catch (e) {
               texte = `Échec sur ref ${ref} : ${e instanceof Error ? e.message.split("\n")[0] : e}. Relis la page (les références changent quand la page change) ou utilise une capture d'écran.`;
-              erreur = true;
+              erreur = true; echecs++;
             }
             break;
           }
@@ -1012,7 +1065,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
             const cible = sites.find((s) => s.nom.toLowerCase() === String(a.input.nom ?? "").toLowerCase())
               ?? sites.find((s) => s.nom.toLowerCase().includes(String(a.input.nom ?? "").toLowerCase()));
             if (!cible) { texte = `Site inconnu. Sites de la mission : ${sites.map((s) => s.nom).join(", ")}.`; erreur = true; break; }
-            site = cible;
+            site = cible; relireApres = -1;
             await page.goto(cible.url, { waitUntil: "domcontentloaded" });
             journal.push({ t: new Date().toISOString(), texte: `🌐 Ouvre ${cible.nom}` });
             await diffuser();
@@ -1049,6 +1102,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
           }
           case "demander_prise_en_main":
             texte = await priseEnMain(String(a.input.raison ?? "Aide demandée"));
+            declencheur = "prise_en_main"; relireApres = -1; derniereLecture = null;
             break;
           case "lire_document": {
             const doc = dernierPdf as { nom: string; contenu: Buffer } | null;
@@ -1078,7 +1132,14 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
             texte = `Attente de ${minutes} min terminée. Prends une capture d'écran pour vérifier si la validation a été faite ; sinon, utilise besoin_humain.`;
             break;
           }
-          case "besoin_humain": humain = String(a.input.raison); break;
+          case "besoin_humain":
+            // Modèle moins cher : avant d'abandonner, la situation est réexaminée par le modèle suivant
+            if (escalade(etat, "abandon")) {
+              declencheur = "abandon";
+              texte = "Avant d'abandonner, réexamine la situation (capture d'écran) : s'il existe un moyen de continuer, " +
+                "continue ; sinon rappelle besoin_humain avec la raison.";
+            } else humain = String(a.input.raison);
+            break;
           case "document_manquant": {
             const docs = (Array.isArray(a.input.documents) ? a.input.documents : []).map(String).filter(Boolean);
             manquant = { documents: docs.length ? docs : ["Document à préciser"], raison: String(a.input.raison ?? "") };
@@ -1102,7 +1163,20 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
         }
         resultats.push({ type: "tool_result", tool_use_id: a.id, content: texte, ...(erreur ? { is_error: true } : {}) });
       }
+      // Page à jour jointe au résultat de la dernière action par référence : évite un tour « lire_page » complet
+      if (relireApres >= 0 && resultats[relireApres]) {
+        const t = await page.ariaSnapshot({ mode: "ai" }).catch(() => "");
+        if (t) {
+          const l = texteLecture(t, derniereLecture, page.url());
+          derniereLecture = { url: page.url(), texte: t };
+          resultats[relireApres].content = `OK. Page après l'action :\n${l.texte}`;
+          mesures.relecturesEvitees++; if (l.inchangee) mesures.lecturesInchangees++;
+        }
+      }
       messages.push({ role: "user", content: resultats as unknown as Anthropic.ToolResultBlockParam[] });
+      // Escalade : aide demandée, abandon proposé, échecs répétés ou mission trop longue pour ce modèle
+      etat.echecsDeSuite = echecs && !reussites ? etat.echecsDeSuite + 1 : reussites ? 0 : etat.echecsDeSuite;
+      monter(declencheur ?? "tour");
       // Documents demandés via lire_document : joints en entier (PDF) dans un message à part
       if (aLire.length) {
         messages.push({ role: "user", content: [
@@ -1132,7 +1206,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
     }
 
     if (pause) {
-      await mettreEnPauseBudget(m, donnees, pause, { journal, telecharges, consignes, sensibles, tours: (reprise?.tours ?? 0) + toursFaits }, capture);
+      await mettreEnPauseBudget(m, donnees, pause, { journal, telecharges, consignes, sensibles, tours: (reprise?.tours ?? 0) + toursFaits, mesures }, capture);
       return;
     }
     // Terminée après une reprise : l'état de reprise n'a plus lieu d'être
@@ -1140,7 +1214,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
 
     if (manquant) {
       await db.from("missions").update({
-        statut: "attente_document", resultat: { raison: manquant.raison, documents: manquant.documents }, journal, capture,
+        statut: "attente_document", resultat: { raison: manquant.raison, documents: manquant.documents, mesures }, journal, capture,
         updated_at: new Date().toISOString(),
       }).eq("id", m.id);
       await mettreEnAttente(m, manquant);
@@ -1148,7 +1222,8 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
     }
     const statut = fin ? (fin.succes ? "terminee" : "echec") : humain ? "besoin_humain" : "echec";
     await db.from("missions").update({
-      statut, resultat: fin ?? { raison: humain ?? "nombre d'étapes maximal atteint" }, journal, capture,
+      // Mesures (compteurs seulement) : tours, modèles utilisés, escalades, lectures évitées, captures
+      statut, resultat: { ...(fin ?? { raison: humain ?? "nombre d'étapes maximal atteint" }), mesures }, journal, capture,
       updated_at: new Date().toISOString(),
     }).eq("id", m.id);
     await appliquerResultat(m, statut, fin, humain, telecharges);
@@ -1172,7 +1247,7 @@ function texteReprise(r: Reprise): string {
 /** Plafond de dépense atteint : la mission s'arrête proprement, son état est gardé pour la reprendre plus tard. */
 async function mettreEnPauseBudget(
   m: Mission, donnees: Record<string, unknown>, e: BudgetAtteint,
-  etat: { journal: { t: string; texte: string }[]; telecharges: string[]; consignes: string[]; sensibles: ActionSensible[]; tours: number }, capture: string,
+  etat: { journal: { t: string; texte: string }[]; telecharges: string[]; consignes: string[]; sensibles: ActionSensible[]; tours: number; mesures?: MesuresRobot }, capture: string,
 ) {
   const raison = e.raison === "operation" ? "plafond de dépense de la mission atteint"
     : e.raison === "magasin" ? "plafond de dépense du magasin atteint" : "budget IA indisponible ou atteint";
@@ -1183,7 +1258,7 @@ async function mettreEnPauseBudget(
   };
   await db.from("missions").update({
     statut: "pause_budget", donnees: { ...donnees, reprise }, journal: etat.journal, capture,
-    resultat: { raison: `Pause : ${raison}.` }, updated_at: new Date().toISOString(),
+    resultat: { raison: `Pause : ${raison}.`, ...(etat.mesures ? { mesures: etat.mesures } : {}) }, updated_at: new Date().toISOString(),
   }).eq("id", m.id);
   await tache(m, `${m.titre} : en pause`, e.raison === "operation"
     ? "Cette mission a atteint son plafond de dépense. Rien n'est perdu : l'équipe Miya a été prévenue et peut accorder un supplément ; la mission reprendra alors là où elle s'est arrêtée (bouton « Reprendre » de la page Missions)."

@@ -5,7 +5,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { borneRequete, estimerRequete } from "@/lib/ia/estimation";
 import { categorieMission, estBudgetAtteint, finaliser, reserver, type Suivi } from "@/lib/ia/budget";
 import { ROUTES_RELAIS, requeteRoutable, verifierRequeteRelais } from "@/lib/ia/relais";
-import { adapterParams, chaine, lireRoutage, verdictTexte, type Niveau } from "@/lib/ia/routeur";
+import { adapterParams, categoriePlafond, chaine, lireReglages, NIVEAUX, verdictTexte, type Niveau } from "@/lib/ia/routeur";
+import { niveauTour } from "@/lib/ia/robot-strategie";
 
 /**
  * Relais IA du Robot Miya : le robot du magasin n'a jamais la clé de l'IA. Il présente son jeton,
@@ -76,13 +77,24 @@ export async function POST(req: Request) {
   // Routeur (phase 2) : pour une rédaction en texte simple, le SERVEUR choisit le modèle selon le réglage de la
   // créatrice (Opus par défaut) et passe au modèle suivant si la réponse est vide ou tronquée. Jamais sur un refus.
   // Le robot n'a rien à changer : il demande toujours Opus.
-  const niveaux: (Niveau | null)[] = requeteRoutable(suivi.route, params, beta)
-    ? chaine(suivi.route, await lireRoutage(db as unknown as Parameters<typeof lireRoutage>[0]))
-    : [null];
+  const reglages = await lireReglages(db as unknown as Parameters<typeof lireReglages>[0]);
+  let rangTour = 0; // boucle du robot : nombre de niveaux montés depuis le réglage de départ
+  let niveaux: (Niveau | null)[] = requeteRoutable(suivi.route, params, beta) ? chaine(suivi.route, reglages.routage) : [null];
+  // Phase 3 : boucle du robot. Modèle de départ selon la catégorie de la mission (réglage de la créatrice, Opus par
+  // défaut) ; le robot peut seulement demander un modèle PLUS fort (x-miya-niveau, après une escalade), jamais moins.
+  // Un robot d'avant la phase 3 (sans en-tête x-miya-strategie) ne sait pas escalader : il reste sur Opus.
+  if (suivi.route === "robot:tour" && req.headers.get("x-miya-strategie") === "3") {
+    const demande = req.headers.get("x-miya-niveau") ?? "";
+    const plancher = (NIVEAUX as string[]).includes(demande) ? (demande as Niveau) : undefined;
+    const cat = categoriePlafond(suivi.categorie ?? "standard", reglages.categories);
+    const n = niveauTour(cat, reglages.routage, plancher);
+    rangTour = NIVEAUX.indexOf(n) - NIVEAUX.indexOf(niveauTour(cat, reglages.routage));
+    niveaux = [n === "opus" ? null : n]; // Opus : requête transmise telle quelle (aucun changement)
+  }
   let derniere: NextResponse | null = null;
   for (let i = 0; i < niveaux.length; i++) {
     const p = niveaux[i] ? adapterParams(params, niveaux[i]!) : params;
-    const essai = await envoyer(db, robot.robotId, { ...suivi, escalade: i }, p, niveaux[i] ? JSON.stringify(p) : corps, entetes);
+    const essai = await envoyer(db, robot.robotId, { ...suivi, escalade: i + rangTour }, p, niveaux[i] ? JSON.stringify(p) : corps, entetes);
     if ("erreur" in essai) return essai.erreur;
     derniere = new NextResponse(essai.texte, { status: 200, headers: { "content-type": "application/json" } });
     if (verdictTexte(essai.reponse) !== "escalader") break;

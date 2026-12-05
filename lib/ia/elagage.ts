@@ -27,23 +27,47 @@ export function oublierAnciennesCaptures(messages: Anthropic.MessageParam[]) {
 export const SEUIL_CAPTURES = 12;      // bien en dessous de 20 images par requête (au-delà, limites plus strictes)
 export const SEUIL_OCTETS = 3_000_000; // le relais du serveur refuse les envois de plus de ~4,5 Mo
 
-/** Nombre de captures encore envoyées et taille de la conversation. */
+// Phase 3 : lectures de page (texte) volumineuses. Au-delà du seuil, seules les 2 dernières restent entières.
+export const LECTURE_LONGUE = 2_000;        // caractères : en dessous, un résultat d'outil n'est jamais retiré
+export const LECTURES_GARDEES = 2;
+export const SEUIL_LECTURES = 150_000;      // caractères cumulés des lectures longues (~40 000 tokens)
+const estLectureLongue = (bloc: { type: string; content?: unknown }) =>
+  bloc.type === "tool_result" && typeof bloc.content === "string" && bloc.content.length > LECTURE_LONGUE;
+
+/** Nombre de captures encore envoyées, volume des lectures de page longues et taille de la conversation. */
 export function mesurer(messages: Anthropic.MessageParam[]) {
-  let captures = 0;
+  let captures = 0, lectures = 0;
   for (const msg of messages) {
     if (typeof msg.content === "string") continue;
     for (const bloc of msg.content) {
       if (bloc.type === "tool_result" && Array.isArray(bloc.content) && bloc.content.some((c) => c.type === "image")) captures++;
+      if (estLectureLongue(bloc)) lectures += (bloc as { content: string }).content.length;
     }
   }
-  return { captures, octets: JSON.stringify(messages).length };
+  return { captures, lectures, octets: JSON.stringify(messages).length };
+}
+
+/** Remplace les anciennes lectures de page longues par une mention (les 2 dernières restent entières). */
+export function oublierAnciennesLectures(messages: Anthropic.MessageParam[]) {
+  let vues = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const contenu = messages[i].content;
+    if (typeof contenu === "string") continue;
+    for (const bloc of contenu) {
+      if (!estLectureLongue(bloc)) continue;
+      vues++;
+      if (vues > LECTURES_GARDEES) (bloc as { content: string }).content = "[ancienne lecture de la page retirée]";
+    }
+  }
 }
 
 /** Retire d'un coup les anciennes captures (et les anciens PDF joints) quand un seuil est dépassé. Renvoie true si retiré. */
 export function elaguerParLots(messages: Anthropic.MessageParam[]): boolean {
-  const { captures, octets } = mesurer(messages);
-  if (captures <= SEUIL_CAPTURES && octets <= SEUIL_OCTETS) return false;
+  const { captures, lectures, octets } = mesurer(messages);
+  if (captures <= SEUIL_CAPTURES && lectures <= SEUIL_LECTURES && octets <= SEUIL_OCTETS) return false;
+  // Un seul retrait groupé (le cache est réécrit une fois) : captures ET lectures anciennes
   oublierAnciennesCaptures(messages);
+  oublierAnciennesLectures(messages);
   if (mesurer(messages).octets > SEUIL_OCTETS) {
     // Les PDF déjà lus (sauf le dernier message) : leur contenu a été exploité, on garde la mention
     for (let i = 0; i < messages.length - 1; i++) {

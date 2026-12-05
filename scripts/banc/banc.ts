@@ -59,8 +59,8 @@ async function main() {
     const params = {
       model: modele, max_tokens: 16000,
       system: [{ type: "text" as const, text: SYSTEM_COMMUN }, { type: "text" as const, text: agent.system, cache_control: { type: "ephemeral" as const } }],
-      // Haiku : sans réglage d'effort (paramètre non garanti sur ce modèle)
-      ...(modele === "claude-haiku-5-5" ? {} : { output_config: { effort: agent.effort } }),
+      // Même réglage d'effort pour les trois modèles (Haiku 5.5 l'accepte de « low » à « max ») : comparaison à l'identique
+      output_config: { effort: agent.effort },
       messages: [{ role: "user" as const, content: agent.prompt(cas.entree, ctx) }],
     };
     const debut = Date.now();

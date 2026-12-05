@@ -16,6 +16,8 @@ test("routeur : sans réglage tout reste sur Opus ; routes verrouillées toujour
     assert.deepEqual(chaine(r, { [r]: "haiku" }), ["opus"], `${r} reste sur Opus même si un réglage le demande`);
   }
   assert.ok(!estVerrouillee("agent:devis"));
+  assert.ok(estVerrouillee("robot:tour:decouverte"), "plateforme inconnue : toujours Opus");
+  assert.ok(!estVerrouillee("robot:tour:simple"));
   // Escalade décidée par le superviseur : jamais plus bas que le réglage, jamais plus bas que demandé
   assert.deepEqual(chaine("agent:devis", { "agent:devis": "haiku" }, "sonnet"), ["sonnet", "opus"]);
   assert.deepEqual(chaine("agent:devis", { "agent:devis": "sonnet" }, "haiku"), ["sonnet", "opus"]);
@@ -64,14 +66,13 @@ test("routeur : escalade vers le haut seulement, un essai par modèle, jamais su
   assert.equal(fin.niveau, "opus"); assert.equal(fin.escalades, 1);
 });
 
-test("routeur : paramètres adaptés — modèle imposé, pas de réglage d'effort pour Haiku", () => {
+test("routeur : paramètres adaptés — seul le modèle change (effort et options conservés)", () => {
   const p = { model: "claude-opus-5-5", max_tokens: 100, output_config: { effort: "medium", format: { type: "json_schema" } } };
   const h = adapterParams(p, "haiku");
   assert.equal(h.model, "claude-haiku-5-5");
-  assert.deepEqual(h.output_config, { format: { type: "json_schema" } });
-  assert.equal(p.output_config.effort, "medium", "la requête d'origine n'est pas modifiée");
-  assert.ok(!("output_config" in adapterParams({ model: "x", output_config: { effort: "low" } }, "haiku")));
-  assert.deepEqual(adapterParams(p, "sonnet").output_config, p.output_config);
+  assert.deepEqual(h.output_config, p.output_config, "Haiku 5.5 accepte l'effort (low à max)");
+  assert.equal(p.model, "claude-opus-5-5", "la requête d'origine n'est pas modifiée");
+  assert.equal(adapterParams(p, "sonnet").model, "claude-sonnet-5-5");
 });
 
 test("routeur : le relais ne change le modèle que pour une rédaction simple (ni outils, ni réflexion, ni bêta)", () => {

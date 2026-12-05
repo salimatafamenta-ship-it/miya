@@ -104,15 +104,17 @@ export default async function Consommation({ searchParams }: { searchParams: Pro
   const routeurInstalle = c.routage !== undefined;
   const routage = (c.routage ?? {}) as Record<string, unknown>;
   const { data: brutEsc } = routeurInstalle
-    ? await db.from("ia_consommation").select("route, modele, escalade, cout_usd").gte("created_at", c.campagne_debut).limit(20_000)
+    ? await db.from("ia_consommation").select("route, categorie, modele, escalade, cout_usd").gte("created_at", c.campagne_debut).limit(20_000)
     : { data: [] };
   const statsRoute = new Map<string, { appels: number; escalades: number; cout: number; modeles: Map<string, number> }>();
-  for (const l of (brutEsc ?? []) as { route: string; modele: string; escalade: number; cout_usd: number }[]) {
-    const g = statsRoute.get(l.route) ?? { appels: 0, escalades: 0, cout: 0, modeles: new Map() };
+  for (const l of (brutEsc ?? []) as { route: string; categorie: string | null; modele: string; escalade: number; cout_usd: number }[]) {
+    // Boucle du robot : ventilée par catégorie de mission (simple, standard, complexe, découverte)
+    const cle = l.route === "robot:tour" ? `robot:tour:${l.categorie ?? "standard"}` : l.route;
+    const g = statsRoute.get(cle) ?? { appels: 0, escalades: 0, cout: 0, modeles: new Map() };
     g.appels++; g.cout += Number(l.cout_usd); if (l.escalade > 0) g.escalades++;
     const nom = estModeleConnu(l.modele) ? MODELES[l.modele].nom : l.modele;
     g.modeles.set(nom, (g.modeles.get(nom) ?? 0) + 1);
-    statsRoute.set(l.route, g);
+    statsRoute.set(cle, g);
   }
 
   return (
