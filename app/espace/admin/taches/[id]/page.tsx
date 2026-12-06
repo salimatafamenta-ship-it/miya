@@ -8,6 +8,8 @@ import { etapesDe } from "@/lib/taches-miya";
 import { briquesDe, parentsDe } from "@/lib/taches-graphe";
 import { publierProcedureSurveillee, montrerTacheMiya, publierTacheMiya, restaurerVersionTache, supprimerTacheMiya, testerTacheMiya } from "../../../actions";
 import { EditeurTache } from "./EditeurTache";
+import { FAMILLES_METIER, formationTache, type EssaiCatalogue } from "@/lib/catalogue-miya";
+import { classerCompetence } from "../catalogue-actions";
 import { OngletsTache } from "./OngletsTache";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
 import { mettreAuPropre, lancerSavoirFaire } from "../../../actions";
@@ -22,15 +24,21 @@ const ERREURS: Record<string, string> = {
 
 /** Éditeur d'une tâche de Miya : étapes, test dans le navigateur, publication. */
 export default async function TacheMiya({ params, searchParams }: {
-  params: Promise<{ id: string }>; searchParams: Promise<{ erreur?: string; detail?: string; restauree?: string; cree?: string }>;
+  params: Promise<{ id: string }>; searchParams: Promise<{ erreur?: string; detail?: string; restauree?: string; cree?: string; retour?: string }>;
 }) {
   const { id } = await params;
-  const { erreur, detail, restauree, cree } = await searchParams;
+  const { erreur, detail, restauree, cree, retour } = await searchParams;
+  const filtres = new URLSearchParams(retour ?? "");
+  const retourBibliotheque = {
+    pathname: "/espace/admin/taches",
+    query: Object.fromEntries([...filtres].filter(([cle]) => ["type", "q", "site", "famille", "formation", "publication"].includes(cle))),
+    hash: `tache-${id}`,
+  };
   const { supabase, user } = await requireUser();
   const [{ data: t }, { data: acces }, { data: missions }, { data: minis }, { data: plans }, { data: toutes }, { data: versions }] = await Promise.all([
     supabase.from("savoir_faire").select("*").eq("id", id).eq("owner_id", user.id).maybeSingle(),
     supabase.from("acces").select("id, nom").order("nom"),
-    supabase.from("missions").select("id, titre, statut, created_at, resultat").eq("owner_id", user.id).contains("donnees", { savoir_faire_id: id })
+    supabase.from("missions").select("id, titre, type, statut, donnees, created_at, resultat").eq("owner_id", user.id).contains("donnees", { savoir_faire_id: id })
       .order("created_at", { ascending: false }).limit(5),
     supabase.from("savoir_faire").select("id, titre, etapes, procedure").eq("declencheur", "etape").neq("id", id).order("titre"),
     supabase.from("planifications").select("id, frequence, heure, jour_semaine, jour_mois, actif, derniere_execution")
@@ -52,7 +60,7 @@ export default async function TacheMiya({ params, searchParams }: {
 
   return (
     <div className="page editeur-page">
-      <Link href="/espace/admin/taches" className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />Tâches de Miya</Link>
+      <Link href={retourBibliotheque} className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />Tâches de Miya</Link>
       <header className="page-tete">
         <div>
           <h1>{t.titre}</h1>
@@ -115,6 +123,7 @@ export default async function TacheMiya({ params, searchParams }: {
         {propositions.map((p) => <div key={p.id} className="stack">
           <ol>{p.plan.etapes.map((e, n) => <li key={n}>{e.type === "saisir" ? `Saisir une référence dans « ${e.cible.nom} »` : `Cliquer sur « ${e.cible.nom} » et vérifier les résultats`}</li>)}</ol>
           <p>Compte visible « {p.session.compte} », résultats « {p.session.resultat} ».</p>
+          {p.session.rechercheHttp && <p>La démonstration a observé une recherche sans navigation sur {p.session.rechercheHttp.chemin}.</p>}
           {planPublie !== p.id && <BoutonConfirmer action={publierProcedureSurveillee.bind(null, t.id, p.id)} className="btn secondaire"
             message="Valider cette recherche en lecture seule et la publier pour les tests surveillés de ce magasin ?">Valider et publier la procédure</BoutonConfirmer>}
         </div>)}
@@ -136,6 +145,21 @@ export default async function TacheMiya({ params, searchParams }: {
       )}
 
       
+      <section className="card stack" data-section-tache="general" aria-labelledby="titre-catalogue">
+        <h2 id="titre-catalogue">Classement et formation</h2>
+        <p>{formationTache(t, (missions ?? []) as EssaiCatalogue[]).libelle}</p>
+        {t.acces_id && <Link href={`/espace/acces/${t.acces_id}`}>Consulter la fiche plateforme</Link>}
+        {!!t.site && <Link href={`/espace/admin/taches/points-de-depart?site=${encodeURIComponent(t.site)}#formation`}>
+          Voir les méthodes compatibles
+        </Link>}
+        <FormulaireActionProtegee action={classerCompetence.bind(null, t.id)} libelle="Enregistrer la famille" attente="Enregistrement…">
+          <label>Famille métier<select name="famille_metier" defaultValue={t.famille_metier ?? ""}>
+            <option value="">Non classée</option>
+            {Object.entries(FAMILLES_METIER).map(([idFamille, nom]) => <option key={idFamille} value={idFamille}>{nom}</option>)}
+          </select></label>
+        </FormulaireActionProtegee>
+      </section>
+
       <EditeurTache
         id={t.id}
         acces={acces ?? []}

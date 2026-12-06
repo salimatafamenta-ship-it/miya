@@ -79,7 +79,14 @@ export const DONNEES = {
   lecons: [{ id: id("2", 1), agent_id: "prise_en_charge", texte: "Leçon d'exemple : vérifier la date de validité.", occurrences: 3, origine: "retours", statut: "proposee", created_at: il(2) }],
   taches: Array.from({length:24},(_,i)=>({ id: id("1", i+1), owner_id: OPT, titre: `Rappeler le client ${i+1} (exemple)`, detail: "Information fictive pour tester la liste et les actions.", type: "relance", statut: "a_faire", facture_id: null, lien: null, source: "agent", created_at: il(i+1), dossier_id: dossiers[0].id })),
   planifications: [{ id: id("8", 1), owner_id: ADMIN, savoir_faire_id: id("9", 11), frequence: "hebdomadaire", heure: 9, jour_semaine: 1, jour_mois: null, actif: false, derniere_execution: null, created_at: il(10) }],
-  admin_conversations: [{ id: id("0", 1), owner_id: ADMIN, titre: "Essais de cette semaine (exemple)", messages: [], affichage: [], created_at: il(1), updated_at: il(1) }],
+  admin_conversations: [
+    { id: id("0", 1), owner_id: ADMIN, titre: "Essais de cette semaine (exemple)", messages: [], affichage: [], created_at: il(1), updated_at: il(1) },
+    { id: id("0", 2), owner_id: ADMIN, titre: "Suivi de l’entraînement sur plusieurs plateformes et vérification des étapes avant publication des procédures", messages: [],
+      affichage: [
+        { role: "user", texte: "Que reste-t-il à vérifier avant de publier la procédure fictive ?", actions: [] },
+        { role: "assistant", texte: "Le rejeu a réussi en simulation. Vérifiez la méthode et les permissions du magasin avant de publier.", actions: [] },
+      ], created_at: il(2), updated_at: il(2) },
+  ],
   robots_actifs: [{ cle: "serveur", mode: "serveur", owner_id: null, vu_le: il(0) }],
   robots_magasin: [], documents: [], observations: [], prises_en_charge: [], paiements: [], montures: [], connaissances_demandes: [],
   ticket_messages: [], retours: [], agent_runs: [], taches_planifiees: [], savoir_faire_versions: [], codes_jumelage: [], commandes_mission: [],

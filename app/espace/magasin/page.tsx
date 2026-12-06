@@ -1,5 +1,6 @@
 import { requireUser } from "@/lib/supabase/server";
 import { majMagasin } from "../actions";
+import { ApercuMagasin } from "./ApercuMagasin";
 
 const CHAMPS = [
   ["nom", "Nom du magasin", "organization"],
@@ -13,8 +14,8 @@ const CHAMPS = [
 
 /** O15 — Mon magasin : identité reprise sur les factures, devis et courriers. */
 export default async function MagasinPage() {
-  const { supabase } = await requireUser();
-  const { data: m } = await supabase.from("magasins").select("*").maybeSingle();
+  const { supabase, user } = await requireUser();
+  const { data: m } = await supabase.from("magasins").select("*").eq("owner_id", user.id).maybeSingle();
 
   return (
     <div className="page page-formulaire">
@@ -24,6 +25,7 @@ export default async function MagasinPage() {
           <p className="page-sous">Ces informations apparaissent sur vos factures, devis et courriers.</p>
         </div>
       </header>
+      <ApercuMagasin db={supabase} ownerId={user.id} />
       <form action={majMagasin} className="carte">
         <h2>Identité du magasin</h2>
         <div className="champs-2">

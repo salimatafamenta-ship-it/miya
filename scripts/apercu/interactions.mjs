@@ -4,16 +4,17 @@ import { mkdirSync, writeFileSync } from "node:fs";
 mkdirSync("captures-stabilite",{recursive:true});
 import { chromium } from "playwright";
 import { UTILISATEURS } from "./donnees.mjs";
-const BASE = "http://localhost:3100";
+const BASE = process.env.APERCU_URL ?? "http://localhost:3100";
 const b = o => Buffer.from(JSON.stringify(o)).toString("base64url");
 function session(qui) {
   const u = UTILISATEURS[qui];
   const access_token = `${b({alg:"HS256",typ:"JWT"})}.${b({sub:u.id,role:"authenticated",exp:4102444800,aud:"authenticated"})}.signature`;
   return {name:"sb-localhost-auth-token",value:"base64-"+b({access_token,token_type:"bearer",expires_in:3600,expires_at:4102444800,refresh_token:"faux",user:u}),url:BASE};
 }
-const browser = await chromium.launch();
+const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 const rapport=[];
 async function scenario(nom, qui, largeur, fn) {
+  if (process.env.APERCU_SCENARIOS && !nom.includes(process.env.APERCU_SCENARIOS)) return;
   const ctx=await browser.newContext({viewport:{width:largeur,height:900},isMobile:largeur<500,hasTouch:largeur<500,locale:"fr-FR"});
   if(qui)await ctx.addCookies([session(qui)]);
   const page=await ctx.newPage();
@@ -43,13 +44,29 @@ try {
   });
   await scenario("Thème et barre latérale persistants","opticien",1440,async p=>{
     await ouvrir(p,"/espace/dossiers");
-    await p.getByRole("radio",{name:"Sombre",exact:true}).click();
+    await p.locator("#menu-principal").getByRole("combobox",{name:"Apparence",exact:true}).selectOption("sombre");
     await p.waitForFunction(()=>document.documentElement.dataset.theme==="dark");
     await p.getByRole("button",{name:"Réduire la barre latérale",exact:true}).click();
     await p.waitForFunction(()=>document.documentElement.dataset.barre==="reduite");
     await p.reload({waitUntil:"networkidle"});
     assert.equal(await p.locator("html").getAttribute("data-theme"),"dark");
     assert.equal(await p.locator("html").getAttribute("data-barre"),"reduite");
+  });
+  await scenario("Miya Live : journal, plein écran et contrôle accessible","admin",1440,async p=>{
+    await ouvrir(p,"/espace/missions/f0000000-0000-4000-8000-000000000004");
+    const live=p.locator(".mission-direct");
+    await live.getByText("Vous contrôlez le navigateur",{exact:true}).waitFor();
+    const journal=p.locator("#journal-miya-live");
+    await live.getByRole("button",{name:"Masquer le journal",exact:true}).click();
+    assert.equal(await journal.isVisible(),false);
+    await live.getByRole("button",{name:"Afficher le journal",exact:true}).click();
+    assert.equal(await journal.isVisible(),true);
+    await live.getByRole("button",{name:"Plein écran",exact:true}).click();
+    await live.getByRole("button",{name:"Quitter le plein écran",exact:true}).waitFor();
+    assert.equal(await live.getByRole("button",{name:"Rendre la main à Miya",exact:true}).isVisible(),true);
+    await p.screenshot({path:"captures-stabilite/miya-live-supervision.png"});
+    await live.getByRole("button",{name:"Quitter le plein écran",exact:true}).click();
+    await live.getByRole("button",{name:"Plein écran",exact:true}).waitFor();
   });
   await scenario("Équipement et correction conditionnelle","opticien",390,async p=>{
     await ouvrir(p,"/espace/vente");
@@ -86,7 +103,7 @@ try {
   });
   await scenario("Assistant créateur : géométrie, clics et historique unique","admin",1734,async p=>{
     await ouvrir(p,"/espace/admin/assistant");
-    await p.getByRole("radio",{name:"Sombre",exact:true}).click();
+    await p.locator("#menu-principal").getByRole("combobox",{name:"Apparence",exact:true}).selectOption("sombre");
     const nav=p.locator("#menu-principal"),chat=p.locator(".assistant-espace .chat");
     assert.equal(await p.locator(".assistant-liste").count(),0);
     const n=await nav.boundingBox(),c=await chat.boundingBox();
@@ -96,14 +113,36 @@ try {
     const composer=await p.locator(".chat-saisie .composer").boundingBox();
     const accueil=await p.locator(".chat-accueil").boundingBox();
     assert.ok(composer&&accueil&&c&&Math.abs(composer.x+composer.width/2-(c.x+c.width/2))<2);
-    assert.ok(composer&&composer.width<=760.5&&composer.y+composer.height>=810,"Le compositeur doit rester au bas de l’écran desktop.");
+    assert.ok(composer&&composer.width<=760.5&&composer.y+composer.height>450,"La saisie de la nouvelle conversation doit être sous le centre.");
+    assert.ok(accueil && composer && composer.y > accueil.y + accueil.height,"Le champ de saisie doit suivre les actions.");
+    const historique=nav.getByRole("button",{name:"Conversations récentes"});
+    await historique.click();
+    await p.reload({waitUntil:"networkidle"});
+    await p.locator('.nav-conversations > button[aria-expanded="false"]').waitFor();
+    assert.equal(await historique.getAttribute("aria-expanded"),"false");
+    await historique.click();
+    const texte=p.getByRole("textbox",{name:"Message",exact:true});
+    await texte.fill("Brouillon fictif à conserver");
+    await nav.getByRole("link",{name:"Intelligence Miya",exact:true}).click();
+    await p.waitForURL("**/espace/admin/intelligence");
+    await nav.getByRole("link",{name:"Assistant",exact:true}).click();
+    await p.waitForURL("**/espace/admin/assistant");
+    await texte.waitFor();
+    assert.equal(await texte.inputValue(),"Brouillon fictif à conserver");
+    const renommer=nav.getByRole("button",{name:/Renommer «/}).first();
+    await renommer.click();
+    const nom=p.getByRole("dialog",{name:"Renommer la conversation"});
+    await nom.getByRole("textbox",{name:"Titre"}).waitFor();
+    await p.keyboard.press("Escape");
+    await nom.waitFor({state:"hidden"});
+    await p.getByText("Exemples de demandes",{exact:true}).click();
     assert.ok(accueil&&c&&Math.abs(accueil.x+accueil.width/2-(c.x+c.width/2))<2);
     const choix=p.getByRole("button",{name:"Essais cette semaine",exact:true});
     await choix.click();
     assert.equal(await p.getByRole("textbox",{name:"Message",exact:true}).inputValue(),"Où en sont les essais cette semaine ?");
     await p.getByRole("textbox",{name:"Message",exact:true}).fill("");
     await p.screenshot({path:"captures-stabilite/assistant-createur-sombre.png"});
-    await p.getByRole("radio",{name:"Clair",exact:true}).click();
+    await p.locator("#menu-principal").getByRole("combobox",{name:"Apparence",exact:true}).selectOption("clair");
     await p.screenshot({path:"captures-stabilite/assistant-createur-clair.png"});
     await nav.getByRole("link",{name:"Intelligence Miya",exact:true}).click();
     await p.waitForURL("**/espace/admin/intelligence");
@@ -116,6 +155,21 @@ try {
     await d.waitFor();
     await d.getByRole("button",{name:"Annuler",exact:true}).click();
     await d.waitFor({state:"hidden"});
+  });
+  await scenario("Assistant actif : compositeur et titres longs","admin",1440,async p=>{
+    await ouvrir(p,"/espace/admin/assistant?c=00000000-0000-4000-8000-000000000002");
+    await p.locator(".chat .message").first().waitFor();
+    const compositeur = await p.locator(".chat-saisie").boundingBox();
+    assert.ok(compositeur && compositeur.y + compositeur.height >= 896,"La saisie reste en bas dans une conversation active.");
+    const titre=p.locator(".nav-conversations .nav-lien[title]").last();
+    assert.ok((await titre.getAttribute("title"))?.length > 100,"Le titre complet est disponible.");
+    assert.equal(await titre.locator(".nav-libelle").evaluate(e=>e.scrollWidth > e.clientWidth),true);
+    await p.setViewportSize({width:1024,height:540});
+    assert.equal(await p.locator(".nav-defile").evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
+    assert.equal(await p.getByRole("button",{name:"Se déconnecter",exact:true}).isVisible(),true);
+    await p.getByRole("button",{name:"Réduire la barre latérale",exact:true}).click();
+    assert.equal(await p.getByRole("combobox",{name:"Apparence",exact:true}).isEnabled(),true);
+    await p.screenshot({path:"captures-stabilite/assistant-conversation-active.png"});
   });
   await scenario("Formulaire stable pendant un clic réel","opticien",1440,async p=>{
     await ouvrir(p,"/espace/vente");
@@ -138,6 +192,7 @@ try {
   await scenario("Assistant mobile : boutons réellement accessibles","admin",390,async p=>{
     await ouvrir(p,"/espace/admin/assistant");
     assert.equal(await p.locator(".assistant-liste").count(),0);
+    await p.getByText("Exemples de demandes",{exact:true}).click();
     await p.getByRole("button",{name:"Essais cette semaine",exact:true}).click();
     assert.equal(await p.getByRole("textbox",{name:"Message",exact:true}).inputValue(),"Où en sont les essais cette semaine ?");
     await p.getByRole("textbox",{name:"Message",exact:true}).fill("");

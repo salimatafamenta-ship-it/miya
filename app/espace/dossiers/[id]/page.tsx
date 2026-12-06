@@ -1,3 +1,8 @@
+import { SuiviVente } from "./SuiviVente";
+import type { SuiviVente as EtatVente } from "@/lib/vente-suivi";
+import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
+import { etapesSuivies, prochaineEtape } from "@/lib/processus/suivi";
+import { avancerProcessus } from "./processus-actions";
 import { sansEmoji } from "@/lib/affichage-texte";
 import { OngletsDossier } from "./OngletsDossier";
 import { ArrowLeft, Copy, CornerDownRight, CornerLeftUp, Download, FileText, FileWarning, MonitorPlay, Play, Plus } from "lucide-react";
@@ -105,6 +110,10 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
 
   const champs = (d.champs ?? {}) as Record<string, string>;
   const vente = (d.champs as { vente?: VenteDossier } | null)?.vente;
+  const etapesProcessus = vente?.processus ? etapesSuivies(id, vente.processus.plan) : [];
+  const statutProcessus = new Map((missions ?? []).map((m) => [m.id, m.statut]));
+  const confirmees = new Set((obs ?? []).filter((o) => o.agent_id === "suivi_processus").map((o) => o.id));
+  const suivante = prochaineEtape(etapesProcessus, statutProcessus, confirmees);
   // Mission du robot en cours : son écran s'affiche en direct en haut de la fiche
   const idDirect = await missionActiveDuDossier(id);
   const etatDirect = idDirect ? await etatMission(idDirect) : null;
@@ -155,12 +164,35 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
           {vente.processus && <div>
             <strong>{vente.processus.plan.titre}</strong>
             <ParcoursVente plan={vente.processus.plan} />
+            {etapesProcessus.length > 0 && <section aria-label="Suivi du processus">
+              <h3>Suivi du processus</h3>
+              <ol>{etapesProcessus.map((e) => {
+                const statut = statutProcessus.get(e.id);
+                return <li key={e.id}>
+                  {e.libelle} · {confirmees.has(e.id) ? "Confirmée" : statut ? <Link href={`/espace/missions/${e.id}`}>{MISSION_STATUT[statut] ?? statut}</Link>
+                    : e.blocage ?? (e.id === suivante?.id ? "Étape suivante" : "À venir")}
+                </li>;
+              })}</ol>
+              {suivante && !suivante.blocage && (!statutProcessus.has(suivante.id)
+                || ["echec", "annulee", "besoin_humain"].includes(statutProcessus.get(suivante.id) ?? "")) && <FormulaireActionProtegee
+                action={avancerProcessus.bind(null, id, suivante.id)}
+                libelle={suivante.methode ? "Lancer le rejeu surveillé" : "Confirmer l’étape"}
+                attente="Enregistrement…">
+                {statutProcessus.has(suivante.id) && <label><input type="checkbox" name="relire" required /> J’ai vérifié le résultat du précédent essai.</label>}
+                {suivante.methode ? <label>Référence à rechercher<input name="reference" required maxLength={200} autoComplete="off" /></label>
+                  : <>
+                    <label><input type="checkbox" name="confirmer" required /> Je confirme avoir vérifié cette étape.</label>
+                    {suivante.mode === "facultative" && <label><input type="checkbox" name="ignorer" /> Marquer cette étape facultative comme passée.</label>}
+                  </>}
+              </FormulaireActionProtegee>}
+            </section>}
             {vente.processus.indisponibles.length > 0 && <p>À former ou à vérifier : {vente.processus.indisponibles.join(", ")}.</p>}
           </div>}
         </div>
       </details>}
 
 
+      {vente && <SuiviVente id={id} vente={vente} suivi={(d.champs as { vente_suivi?: EtatVente } | null)?.vente_suivi ?? {}} documents={docs ?? []} />}
       <OngletsDossier />
 
       {d.etape === "attente_document" && d.attente && (

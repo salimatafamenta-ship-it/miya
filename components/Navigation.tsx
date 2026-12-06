@@ -9,6 +9,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { supprimerConversation } from "@/app/espace/admin/assistant/actions-conversations";
 import { SupprimerConversation } from "@/app/espace/admin/assistant/SupprimerConversation";
+import { RenommerConversation } from "@/app/espace/admin/assistant/RenommerConversation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   BarChart3, BookOpen, Bot, Building2, ChevronDown, CreditCard, FlaskConical, FolderOpen, Gauge, GraduationCap, History, KeyRound,
@@ -64,19 +65,44 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
   const [ouvert, setOuvert] = useState(false);
   const [reduite, setReduite] = useState(false);
   const [theme, setTheme] = useState<Theme>("systeme");
+  const [preferencesPretes, setPreferencesPretes] = useState(false);
   const [replies, setReplies] = useState<Record<string, boolean>>({});
   const [toutHistorique, setToutHistorique] = useState(false);
   const [historiqueOuvert,setHistoriqueOuvert] = useState(true);
+  const preference = `miya-navigation:${sousTitre}`;
   const tiroirRef = useRef<HTMLElement>(null);
   const declencheurRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     setTheme(lireTheme());
     setReduite(document.documentElement.dataset.barre === "reduite");
+    setPreferencesPretes(true);
     const suivre = (e: Event) => setTheme((e as CustomEvent<Theme>).detail);
     window.addEventListener("miya-theme", suivre);
     return () => window.removeEventListener("miya-theme", suivre);
   }, []);
+
+  useEffect(() => {
+    try {
+      const sauvegarde = localStorage.getItem(preference);
+      const valeurs = sauvegarde ? JSON.parse(sauvegarde) : null;
+      setReplies(valeurs?.groupes && typeof valeurs.groupes === "object" ? valeurs.groupes : {});
+      setHistoriqueOuvert(valeurs?.historique !== false);
+      setToutHistorique(valeurs?.historiqueComplet === true);
+    } catch { /* stockage indisponible */ }
+  }, [preference]);
+
+  function memoriser(groupes = replies, historique = historiqueOuvert, historiqueComplet = toutHistorique) {
+    try {
+      localStorage.setItem(preference, JSON.stringify({ groupes, historique, historiqueComplet }));
+    } catch { /* stockage indisponible */ }
+  }
+
+  function basculerGroupe(cle: string) {
+    const groupes = { ...replies, [cle]: !replies[cle] };
+    setReplies(groupes);
+    memoriser(groupes);
+  }
 
   const fermer = useCallback(() => {
     setOuvert(false);
@@ -99,7 +125,7 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
       if (document.querySelector("dialog[open]")) return; // Le dialogue natif possède son propre focus.
       if (e.key === "Escape") { fermer(); return; }
       if (e.key !== "Tab" || !tiroirRef.current) return;
-      const focusables = Array.from(tiroirRef.current.querySelectorAll<HTMLElement>("a[href],button:not([disabled]),[tabindex='0']")).filter(el => el.getClientRects().length > 0);
+      const focusables = Array.from(tiroirRef.current.querySelectorAll<HTMLElement>("a[href],button:not([disabled]),select:not([disabled]),[tabindex='0']")).filter(el => el.getClientRects().length > 0);
       const premier = focusables[0], dernier = focusables[focusables.length - 1];
       if (!premier || !dernier) return;
       if (e.shiftKey && (document.activeElement === premier || !tiroirRef.current.contains(document.activeElement))) { e.preventDefault(); dernier.focus(); }
@@ -195,26 +221,29 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
           })}
           {!!conversations?.length && (
             <nav className="nav-groupe nav-conversations" aria-label="Conversations récentes">
-              <button type="button" className="nav-titre" aria-expanded={historiqueOuvert} onClick={()=>setHistoriqueOuvert(v=>!v)}><span className="nav-libelle">Conversations récentes</span><ChevronDown size={14} strokeWidth={1.75} aria-hidden className="chevron"/></button>
+              <button type="button" className="nav-titre" aria-expanded={historiqueOuvert} onClick={() => { setHistoriqueOuvert(!historiqueOuvert); memoriser(replies, !historiqueOuvert); }}><span className="nav-libelle">Conversations récentes</span><ChevronDown size={14} strokeWidth={1.75} aria-hidden className="chevron"/></button>
               {historiqueOuvert && <>
                 {(toutHistorique ? conversations : conversations.slice(0,5)).map(c => <div key={c.id} className="nav-conversation-ligne">
                   <Link href={`/espace/admin/assistant?c=${c.id}`} onClick={fermerSurLien} className="nav-lien conversation" title={c.titre}><span className="nav-libelle">{c.titre}</span></Link>
+                  <RenommerConversation id={c.id} titre={c.titre} />
                   <SupprimerConversation action={supprimerConversation.bind(null,c.id)} titre={c.titre}/>
                 </div>)}
-                {conversations.length>5 && <button type="button" className="nav-historique-plus" aria-expanded={toutHistorique} onClick={()=>setToutHistorique(v=>!v)}>{toutHistorique?"Afficher moins":"Toutes les conversations"}</button>}
+                {conversations.length>5 && <button type="button" className="nav-historique-plus" aria-expanded={toutHistorique} onClick={() => { setToutHistorique(!toutHistorique); memoriser(replies, historiqueOuvert, !toutHistorique); }}>{toutHistorique?"Afficher moins":"Toutes les conversations"}</button>}
               </>}
             </nav>
           )}
         </div>
 
         <div className="nav-pied">
-          <div className="theme" role="radiogroup" aria-label="Apparence">
-            {([["clair", Sun, "Clair"], ["sombre", Moon, "Sombre"], ["systeme", Monitor, "Système"]] as const).map(([t, I, l]) => (
-              <button key={t} type="button" role="radio" aria-label={l} aria-checked={theme === t} className={theme === t ? "choisi" : ""} onClick={() => choisirTheme(t)} title={l}>
-                <I size={15} strokeWidth={1.6} aria-hidden /><span className="nav-libelle">{l}</span>
-              </button>
-            ))}
-          </div>
+          <label className="nav-apparence">
+            <Monitor size={16} strokeWidth={1.75} aria-hidden />
+            <span className="nav-libelle">Apparence</span>
+            <select aria-label="Apparence" title="Apparence" value={theme} disabled={!preferencesPretes} onChange={(e) => choisirTheme(e.target.value as Theme)}>
+              <option value="clair">Clair</option>
+              <option value="sombre">Sombre</option>
+              <option value="systeme">Système</option>
+            </select>
+          </label>
           <div className="compte">
             <span className="avatar" aria-hidden>{compte.initiale}</span>
             <span className="compte-texte nav-libelle"><strong>{compte.nom}</strong>{compte.detail && <small>{compte.detail}</small>}</span>

@@ -1,4 +1,12 @@
 {
+  "actions:reconnecterGoogle": {
+    "par": "demanderReconnexionPoste",
+    "raison": "La reconnexion Google est déclenchée pour le poste choisi."
+  },
+  "actions:revoquerRobot": {
+    "par": "deconnecterPoste",
+    "raison": "La révocation est déclenchée pour le poste choisi avec les contrôles de mission active."
+  },
   "boutons:Déconnexion": {
     "par": "Se déconnecter",
     "raison": "§3.1 : déconnexion dans le bloc compte en bas de la barre, bouton icône nommé « Se déconnecter »"

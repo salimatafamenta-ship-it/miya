@@ -1,0 +1,68 @@
+.nav-apparence {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  font-size: .82rem;
+}
+.nav-apparence select {
+  min-width: 0;
+  width: 100%;
+  min-height: 36px;
+  padding: .25rem .4rem;
+}
+.nav-conversation-ligne > .renommer,
+.nav-conversation-ligne > button.supprimer { flex: 0 0 32px; width: 32px; min-height: 40px; }
+.nav-conversation-ligne > .renommer:focus-visible { outline-offset: -2px; }
+
+@media (min-width: 901px) {
+  html[data-barre=reduite] .nav-apparence {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto;
+    justify-content: center;
+    min-height: 36px;
+  }
+  html[data-barre=reduite] .nav-apparence:focus-within { outline: 2px solid currentColor; border-radius: 8px; }
+  html[data-barre=reduite] .nav-apparence select { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; }
+}
+
+.shell .assistant-espace > .chat-vide { justify-content: center; }
+.shell .assistant-espace .chat-vide .chat-fil { flex: 0 1 auto; padding-block: 0; }
+.shell .assistant-espace .chat-vide .chat-accueil { padding-block: clamp(8px, 3vh, 30px); }
+.shell .assistant-espace .chat-vide .chat-saisie { border: 0; background: transparent; padding-top: clamp(8px, 3vh, 24px); }
+.shell .assistant-espace .chat-exemples { width: 100%; color: var(--muted); }
+.shell .assistant-espace .chat-exemples summary { width: fit-content; margin-inline: auto; }
+.shell .assistant-espace .chat-exemples .chat-suggestions { margin-top: 12px; }
+.shell .assistant-espace .chat-suggestions a.suggestion-miya:hover { background: var(--hover); }
+
+.mission-direct .live-controle { margin: .25rem 0 0; }
+.mission-direct .live-entete {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg);
+  padding-block: .5rem;
+}
+.mission-direct .live-entete > .actions-ligne { justify-content: flex-end; }
+.mission-direct .direct-grille { grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); }
+.mission-direct .direct-grille-compacte { grid-template-columns: minmax(0, 1fr); }
+.mission-direct .direct-grille > .etapes[hidden] { display: none; }
+.mission-direct .direct-grille > * { min-width: 0; }
+.mission-direct .etapes ol { overscroll-behavior: contain; }
+.mission-direct:fullscreen {
+  background: var(--bg);
+  color: var(--text);
+  overflow: auto;
+  max-width: none;
+  padding: clamp(12px, 3vw, 36px);
+}
+.mission-direct:fullscreen .ecran { max-height: 75dvh; }
+.mission-direct:fullscreen .live-entete { top: 0; }
+@media (max-width: 1100px) {
+  .mission-direct .direct-grille { grid-template-columns: minmax(0, 1fr); }
+  .mission-direct .live-entete > .actions-ligne { justify-content: flex-start; }
+}
+@media (min-width: 901px) { .mission-direct:not(:fullscreen) .live-entete { top: 64px; } }
+@media (max-width: 900px) { .mission-direct:not(:fullscreen) .live-entete { top: 56px; } }

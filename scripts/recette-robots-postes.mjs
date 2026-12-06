@@ -1,0 +1,103 @@
+import { readFile } from "node:fs/promises";
+import assert from "node:assert/strict";
+
+// Moteur PostgreSQL local fourni séparément, sans ajouter de dépendance à l’application.
+const { PGlite } = await import(process.env.MIYA_PGLITE_MODULE ?? "@electric-sql/pglite");
+const db = new PGlite();
+const a = "10000000-0000-4000-8000-000000000001";
+const b = "10000000-0000-4000-8000-000000000002";
+const premier = "20000000-0000-4000-8000-000000000001";
+const second = "20000000-0000-4000-8000-000000000002";
+const tiers = "20000000-0000-4000-8000-000000000003";
+const m1 = "30000000-0000-4000-8000-000000000001";
+const m2 = "30000000-0000-4000-8000-000000000002";
+const m3 = "30000000-0000-4000-8000-000000000003";
+
+try {
+  await db.exec(`
+    create role anon;
+    create role authenticated;
+    create role service_role;
+    create schema auth;
+    create table auth.users(id uuid primary key);
+    create function auth.uid() returns uuid language sql stable as $$
+      select nullif(current_setting('app.uid', true), '')::uuid
+    $$;
+    create function auth.role() returns text language sql stable as $$
+      select current_setting('app.role', true)
+    $$;
+    grant usage on schema auth to authenticated;
+    insert into auth.users values ('${a}'), ('${b}');
+    create table public.robots_magasin (
+      id uuid primary key, owner_id uuid, nom text, created_at timestamptz, vu_le timestamptz,
+      revoque_le timestamptz, jeton_hash text
+    );
+    create table public.robots_actifs (cle text primary key, mode text, vu_le timestamptz);
+    create table public.magasins(owner_id uuid primary key, robot text);
+    create table public.missions(
+      id uuid primary key, owner_id uuid, statut text, tentatives int default 0,
+      created_at timestamptz default now(), updated_at timestamptz default now(), donnees jsonb,
+      journal jsonb, resultat jsonb
+    );
+    grant select, update on public.missions to authenticated;
+    set app.role = 'service_role';
+    insert into robots_magasin (id, owner_id, nom, vu_le, jeton_hash)
+      values ('${premier}', '${a}', 'Un', now(), 'fiction-A'),
+        ('${second}', '${a}', 'Deux', now(), 'fiction-B'), ('${tiers}', '${b}', 'Autre', now(), 'fiction-C');
+    insert into magasins values ('${a}', 'local'), ('${b}', 'local');
+    insert into missions (id, owner_id, statut) values ('${m1}', '${a}', 'en_attente'),
+      ('${m2}', '${a}', 'en_attente'), ('${m3}', '${b}', 'en_attente');
+  `);
+  await db.exec(await readFile(new URL("../supabase/migrations/20261221_robots_postes.sql", import.meta.url), "utf8"));
+
+  const claim = async (owner, robot, mode = "local") =>
+    (await db.query("select robot_prendre_mission($1,$2,$3) as resultat", [owner, robot, mode])).rows[0].resultat;
+  const release = async (mission, bail, robot) =>
+    (await db.query("select robot_liberer_mission($1,$2,$3) as ok", [mission, bail, robot])).rows[0].ok;
+  const recover = async (owner, mission) =>
+    (await db.query("select robot_recuperer_mission($1,$2) as ok", [owner, mission])).rows[0].ok;
+
+  await db.query("update magasins set robot_prefere_id=$1 where owner_id=$2", [premier, a]);
+  assert.equal(await claim(a, second), null, "respecte le poste préféré disponible");
+  assert.equal(await claim(a, tiers), null, "refuse le poste d’un autre magasin");
+  await db.query("update robots_magasin set pause_demandee=true where id=$1", [premier]);
+  assert.equal(await claim(a, premier), null, "respecte la pause");
+  const recu = await claim(a, second);
+  assert.equal(recu.mission.id, m1, "le second prend le relais quand le poste préféré est en pause");
+  assert.equal(await claim(a, second), null, "aucun autre travail du magasin durant le bail");
+  assert.equal(await release(m1, recu.bail, premier), false, "refuse de libérer le bail d'un autre poste");
+  assert.equal(await release(m1, recu.bail, second), false, "le travail actif ne peut pas être libéré");
+  const autre = await claim(b, tiers);
+  assert.equal(autre.mission.id, m3, "un magasin indépendant peut travailler");
+  await db.query("update missions set statut='terminee' where id=$1", [m1]);
+  assert.equal(await claim(a, second), null, "les effets après terminaison bénéficient encore du bail");
+  assert.equal(await release(m1, recu.bail, second), true, "la libération autorise la mission suivante");
+  await db.query("update missions set robot_cible_id=$1 where id=$2", [premier, m2]);
+  assert.equal(await claim(a, second), null, "refuse de contourner un choix explicite");
+
+  await db.exec("set role authenticated; set app.role='authenticated';");
+  await assert.rejects(db.query("update missions set robot_cible_id=null where id=$1", [m2]), /réservé/);
+  await assert.rejects(db.query("update missions set statut='en_cours' where id=$1", [m2]), /autre poste/);
+  await assert.rejects(claim(a, premier), /permission denied/);
+  await db.exec("reset role; set app.role='service_role'");
+  await db.query("update robots_magasin set pause_demandee=false where id=$1", [premier]);
+  const affectee = await claim(a, premier);
+  assert.equal(affectee.mission.id, m2);
+  assert.equal(await claim(a, second), null, "le poste occupé bloque tout chevauchement de dossier ou compte");
+  assert.equal(await recover(a, m2), false, "pas de récupération prématurée");
+  await db.query("update robot_executions set pris_le = now() - interval '3 minutes' where mission_id=$1", [m2]);
+  await db.query("insert into robots_actifs values($1,'local',now())", [`robot:${premier}`]);
+  assert.equal(await recover(a, m2), false, "un signal récent empêche la récupération");
+  await db.query("update robots_actifs set vu_le = now() - interval '3 minutes' where cle=$1", [`robot:${premier}`]);
+  assert.equal(await recover(b, m2), false, "magasin tiers refusé");
+  assert.equal(await recover(a, m2), true, "arrêt depuis plus de deux minutes");
+  let etat = (await db.query("select statut, donnees from missions where id=$1", [m2])).rows[0];
+  assert.equal(etat.statut, "besoin_humain");
+  assert.equal(etat.donnees.reprise.attente_verification, true);
+  await assert.rejects(db.query("update missions set statut='en_attente' where id=$1", [m2]), /Vérifiez le résultat/);
+  await db.query("update missions set statut='en_attente', donnees=jsonb_set(donnees, '{reprise,verifiee}', 'true') where id=$1", [m2]);
+  assert.equal((await claim(a, premier)).mission.id, m2, "le contrôle de reprise exprès permet la reprise");
+  console.log("Recette PostgreSQL des postes : tous les contrôles de routage, d'accès et de récupération ont réussi.");
+} finally {
+  await db.close();
+}

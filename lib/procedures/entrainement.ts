@@ -2,12 +2,23 @@ import { z } from "zod";
 import { lirePlan, proposerProcedure, type PlanProcedure } from "./moteur";
 
 const texte = z.string().trim().min(1).max(100);
+const cheminRecherche = z.string().regex(/^\/(?!\/)[a-zA-Z0-9/_-]*$/).max(200).refine(
+  (path) => /(?:^|[/_-])(?:recherche|rechercher|search|lookup)(?:$|[/_-])/i.test(path),
+);
+const parametre = z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]{0,40}$/);
+const transportSchema = z.strictObject({
+  chemin: cheminRecherche,
+  parametre,
+});
+export type RechercheHttp = z.infer<typeof transportSchema>;
+
 const sessionSchema = z.strictObject({
   origine: z.string().url(),
   chemin: z.string().regex(/^\/(?!\/)[a-zA-Z0-9/_-]*$/).max(200),
   compte: texte,
   bouton: texte.regex(/^(rechercher|chercher|search)$/i),
   resultat: texte,
+  rechercheHttp: transportSchema.optional(),
 });
 
 export type SessionEntrainement = z.infer<typeof sessionSchema>;
@@ -16,7 +27,7 @@ export function sessionEntrainement(urlBrute: string, champs: { compte: string; 
   try {
     const url = new URL(urlBrute);
     if (url.protocol !== "https:" || url.username || url.password) return null;
-    const session = sessionSchema.safeParse({ ...champs, origine: url.origin, chemin: url.pathname });
+    const session = sessionSchema.safeParse({ compte: champs.compte, bouton: champs.bouton, resultat: champs.resultat, origine: url.origin, chemin: url.pathname });
     return session.success ? session.data : null;
   } catch { return null; }
 }
@@ -53,4 +64,25 @@ export function creerPlanRecherche(revision: string, champ: string, session: Ses
 
 export function entrainementAutorise(owner: string, pilote = process.env.MIYA_MAGASIN_ENTRAINEMENT) {
   return !!pilote && owner === pilote;
+}
+
+/** Une démonstration conserve le nom du paramètre, jamais la référence ni la réponse. */
+export function transportDemontre(
+  origine: string, urlBrute: string, methode: string, type: string, reference: string,
+): RechercheHttp | null {
+  if (methode !== "GET" || !["fetch", "xhr"].includes(type) || !reference.trim() || reference.length > 200) return null;
+  try {
+    const url = new URL(urlBrute);
+    const champs = [...url.searchParams];
+    if (url.origin !== origine || url.username || url.password || champs.length !== 1 || champs[0][1] !== reference) return null;
+    const transport = transportSchema.safeParse({ chemin: url.pathname, parametre: champs[0][0] });
+    return transport.success ? transport.data : null;
+  } catch { return null; }
+}
+
+export function correspondRecherche(session: SessionEntrainement, urlBrute: string, methode: string, type: string, reference: string) {
+  const attendu = session.rechercheHttp;
+  if (!attendu) return false;
+  const observe = transportDemontre(session.origine, urlBrute, methode, type, reference);
+  return !!observe && observe.chemin === attendu.chemin && observe.parametre === attendu.parametre;
 }

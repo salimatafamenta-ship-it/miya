@@ -3,6 +3,7 @@ import { ArrowLeft, Plus } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { adminDb, chargerParametres } from "@/lib/pilotage";
+import { ApercuMagasin } from "../../../magasin/ApercuMagasin";
 import {
   BADGE_ABONNEMENT, BADGE_FACTURE, LIBELLE_ABONNEMENT, LIBELLE_FACTURE, aujourdhui, ajouterJours, dateFr, etatAcces,
   euros, prixEffectif, ttc, type Abonnement, type StatutAbonnement, type StatutFacture,
@@ -123,6 +124,7 @@ export default async function FicheClient({ params }: { params: Promise<{ id: st
         </section>
       </div>
 
+      <ApercuMagasin db={db} ownerId={id} administrateur />
       <section className="card">
         <div className="row between">
           <h2>Factures</h2>

@@ -61,6 +61,14 @@ export async function POST(req: Request) {
     .eq("id", missionId).eq("owner_id", robot.ownerId).maybeSingle();
   if (!m || !["en_cours", "prise_en_main"].includes(m.statut as string)) return FORMAT("Mission inconnue ou terminée.", 400, "mission");
 
+  const { data: execution, error: erreurExecution } = await db.from("robot_executions")
+    .select("robot_id").eq("mission_id", m.id).eq("owner_id", robot.ownerId).maybeSingle();
+  // La table est additive. Seule son absence autorise la compatibilité avec une installation antérieure.
+  if (erreurExecution && !["42P01", "PGRST205"].includes(erreurExecution.code ?? "")) {
+    return FORMAT("Contrôle du poste temporairement indisponible.", 503);
+  }
+  if (execution && execution.robot_id !== robot.robotId) return FORMAT("Mission attribuée à un autre poste.", 403, "robot_execution");
+
   const { data: op } = await db.from("ia_operations").select("categorie").eq("operation_id", m.id).maybeSingle();
   const route = req.headers.get("x-miya-route") ?? "";
   const suivi: Suivi = {

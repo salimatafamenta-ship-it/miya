@@ -4,8 +4,9 @@ import { redirect } from "next/navigation";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { DEPART_VENTE } from "@/lib/dossiers";
-import { DOCS_DEPART, INFOS_DEPART, choisirMethode, type Methode, type PointDepart } from "@/lib/points-depart";
+import { DEPART_VENTE, ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
+import { DOCS_DEPART, INFOS_DEPART, type Methode, type PointDepart } from "@/lib/points-depart";
+import { formationTache, methodePourMagasin, type EssaiCatalogue } from "@/lib/catalogue-miya";
 import { etapesDe } from "@/lib/taches-miya";
 import { associerMethodeCompetence, creerBriqueProcessus, enregistrerPointDepart } from "../../../actions";
 
@@ -16,15 +17,13 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
   if (user.app_metadata?.role !== "admin") redirect("/espace");
   const { q = "", magasin, site = "" } = await searchParams;
   const admin = createAdminClient();
-  const [{ data: points, error }, { data: taches }, { data: acces }, { data: magasins }, { data: liens }, { data: essais }] = await Promise.all([
+  const [{ data: points, error }, { data: taches }, { data: acces }, { data: magasins }, { data: liens }] = await Promise.all([
     supabase.from("points_depart").select("*").eq("owner_id", user.id).order("position").order("nom"),
     supabase.from("savoir_faire").select("id, titre, description, declencheur, site, etapes, procedure, publie, updated_at")
       .eq("owner_id", user.id).order("titre"),
     supabase.from("acces").select("id, nom").eq("owner_id", user.id).order("nom"),
     admin.from("magasins").select("owner_id, nom").order("nom"),
     supabase.from("methodes_competences").select("*"),
-    supabase.from("missions").select("donnees, created_at").eq("owner_id", user.id).eq("statut", "terminee")
-      .not("donnees->>entrainement_rejeu", "is", null).order("created_at", { ascending: false }).limit(200),
   ]);
   const tachesListe = taches ?? [];
   const minis = tachesListe.filter((t) => t.declencheur === "etape");
@@ -32,10 +31,42 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
   const filtres = (t: { titre: string; site: string | null }) => (!q || t.titre.toLocaleLowerCase("fr").includes(q.trim().toLocaleLowerCase("fr")))
     && (!site || t.site === site);
   const magasinActif = magasins?.find((m) => m.owner_id === magasin)?.owner_id ?? user.id;
-  const { data: accesMagasin } = magasinActif === user.id ? { data: acces }
-    : await admin.from("acces").select("nom").eq("owner_id", magasinActif);
+  const [{ data: accesMagasin }, { data: essais }] = await Promise.all([
+    magasinActif === user.id ? Promise.resolve({ data: acces }) : admin.from("acces").select("nom").eq("owner_id", magasinActif),
+    admin.from("missions").select("id, type, statut, donnees, resultat, created_at").eq("owner_id", magasinActif)
+      .not("donnees->>savoir_faire_id", "is", null).order("created_at", { ascending: false }).limit(500),
+  ]);
   const plateformes = (accesMagasin ?? []).map((a) => a.nom as string);
+  const plateformesFiltrees = site ? plateformes.filter((p) => p === site) : plateformes;
   const methodes = (liens ?? []) as Methode[];
+  const formations = (essais ?? []) as EssaiCatalogue[];
+  const compatibilite = minis.map((m) => {
+    const selection = methodePourMagasin(m, minis, methodes, plateformesFiltrees, magasinActif);
+    const formation = selection.tache ? formationTache(selection.tache, formations) : null;
+    return { m, selection, formation };
+  });
+  const statuts = new Map(compatibilite.map((c) => [c.m.id, c]));
+  const miniParId = new Map(minis.map((m) => [m.id, m]));
+  const dependances = (etapes: ReturnType<typeof etapesDe>, visites: Set<string>) => {
+    for (const e of etapes) {
+      if (!e.brique || visites.has(e.brique)) continue;
+      visites.add(e.brique);
+      const mini = miniParId.get(e.brique);
+      if (mini) dependances(etapesDe(mini), visites);
+    }
+    return visites;
+  };
+  const processusParMagasin = processus.map((t) => {
+    const depend = [...dependances(etapesDe(t), new Set())];
+    const manquantes: string[] = [];
+    let maitrisees = 0;
+    for (const id of depend) {
+      const c = statuts.get(id);
+      if (c?.selection.etat === "disponible" && c.formation && ["test_reussi", "maitrisee"].includes(c.formation.statut)) maitrisees++;
+      else manquantes.push(c?.m.titre ?? "Mini-tâche indisponible");
+    }
+    return { t, maitrisees, depend, manquantes };
+  });
   const choixMagasins = (avecGlobal = true) => <>
     {avecGlobal && <option value="">Tous les magasins</option>}
     {(magasins ?? []).map((m) => <option key={m.owner_id} value={m.owner_id}>{m.nom}</option>)}
@@ -51,7 +82,11 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
         <option value="">Choisir un processus</option>
         {processus.map((t) => <option key={t.id} value={t.id}>{t.titre}</option>)}
       </select></label>
-      <label>Étape de départ<select name="heritage" defaultValue={p?.heritage ?? "pec"}>{DEPART_VENTE.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}</select></label>
+      <label>Règle historique de secours<select name="heritage" defaultValue={p?.heritage ?? "pec"}>{DEPART_VENTE.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}</select></label>
+      <label>Étape d’entrée du dossier<select name="etape_entree" defaultValue={p?.etape_entree ?? ""}>
+        <option value="">Étape de la règle historique</option>
+        {ETAPES.map((etape) => <option key={etape} value={etape}>{ETAPE_LIBELLE[etape]}</option>)}
+      </select></label>
       <label>Disponibilité<select name="magasin" defaultValue={p?.magasin_id ?? ""}>{choixMagasins()}</select></label>
       <label>Ordre d’affichage<input type="number" min={0} max={999} name="position" defaultValue={p?.position ?? 0} /></label>
     </div>
@@ -124,22 +159,28 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
         <label>Magasin<select name="magasin" defaultValue={magasinActif}>{choixMagasins(false)}</select></label>
         <button className="btn secondaire">Afficher</button>
       </form>
-      <table className="liste-dossiers"><thead><tr><th>Compétence</th><th>Méthode</th><th>État</th><th>Dernier test réussi</th></tr></thead><tbody>
-        {minis.filter((m) => !q || m.titre.toLocaleLowerCase("fr").includes(q.trim().toLocaleLowerCase("fr"))).map((m) => {
-          const associations = methodes.filter((l) => l.competence_id === m.id);
-          const choix = choisirMethode(associations, m.id, site ? plateformes.filter((p) => p === site) : plateformes, magasinActif);
-          const methode = choix ? minis.find((t) => t.id === choix.methode_id) : !associations.length && (!site || m.site === site) ? m : undefined;
-          const publiee = methode && etapesDe(methode)[0]?.proposition_surveillee;
-          const essai = publiee && essais?.find((e) => (e.donnees as Record<string, unknown> | null)?.entrainement_rejeu === publiee);
-          const etat = !methode ? "Méthode compatible manquante ou ambiguë"
-            : !methode.site ? "En attente de formation"
-            : !plateformes.includes(methode.site) ? "Accès manquant"
-            : essai && magasinActif === user.id ? "Test surveillé réussi" : publiee ? "Validée, test à confirmer" : etapesDe(methode).length ? "Procédure écrite" : "En attente de formation";
-          return <tr key={m.id}><td><Link href={`/espace/admin/taches/${m.id}`}>{m.titre}</Link></td>
-            <td>{methode ? <Link href={`/espace/admin/taches/${methode.id}`}>{methode.site ?? "Former Miya"}</Link> : "—"}</td>
-            <td>{etat}</td><td>{essai && magasinActif === user.id ? new Date(essai.created_at).toLocaleDateString("fr-FR") : "—"}</td></tr>;
-        })}
-      </tbody></table>
+      <h3>Compétences du magasin</h3>
+      <div className="cadre-tableau"><table className="liste-dossiers"><thead><tr><th>Compétence</th><th>Méthode</th><th>État</th><th>Dernier essai</th></tr></thead><tbody>
+        {compatibilite.filter(({ m, selection }) =>
+          (!q || m.titre.toLocaleLowerCase("fr").includes(q.trim().toLocaleLowerCase("fr")))
+          && (!site || selection.tache?.site === site || methodes.some((l) => l.competence_id === m.id && l.plateforme === site))
+        ).map(({ m, selection, formation }) => (
+          <tr key={m.id}><td><Link href={`/espace/admin/taches/${m.id}`}>{m.titre}</Link></td>
+            <td>{selection.tache ? <Link href={`/espace/admin/taches/${selection.tache.id}`}>{selection.tache.site ?? "Former Miya"}</Link> : "—"}</td>
+            <td>{selection.etat === "incompatible" ? "Méthode incompatible, indisponible ou ambiguë"
+              : selection.etat === "acces" ? "Accès compatible manquant"
+              : selection.etat === "formation" ? "En attente de formation par plateforme" : formation?.libelle}</td>
+            <td>{formation?.date ? new Date(formation.date).toLocaleDateString("fr-FR") : "—"}</td></tr>
+        ))}
+      </tbody></table></div>
+      <h3>Processus et compétences à vérifier</h3>
+      <ul>{processusParMagasin.filter(({ t }) => !q || t.titre.toLocaleLowerCase("fr").includes(q.trim().toLocaleLowerCase("fr")))
+        .map(({ t, depend, maitrisees, manquantes }) => <li key={t.id}>
+          <Link href={`/espace/admin/taches/${t.id}`}>{t.titre}</Link>
+          {depend.length ? ` · ${maitrisees}/${depend.length} mini-tâches testées avec succès` : " · Aucune mini-tâche référencée"}
+          {manquantes.length > 0 && <div className="muted">À vérifier : {manquantes.join(", ")}</div>}
+        </li>)}
+      </ul>
     </section>
   </main>;
 }

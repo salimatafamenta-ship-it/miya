@@ -4,6 +4,7 @@ export const EQUIPEMENTS_VENTE = ["Lunettes", "Lentilles", "Autre"] as const;
 export const TYPES_OPTIQUES = ["Nouvelle ordonnance", "Dérogation", "Renouvellement avec adaptation (RA)"] as const;
 export const COUVERTURES = ["CMU / Complémentaire santé solidaire (CSS)", "Mutuelle avec tiers payant", "Mutuelle sans tiers payant"] as const;
 export const RESPONSABLES_VERRES = ["Miya commande les verres", "L’opticien commande les verres", "Verres déjà commandés", "Commande en attente"] as const;
+export const COULEURS_TRANSITION = ["Gris", "Brun", "Vert", "Autre"] as const;
 export const ANTIREFLETS = ["Classique", "Filtre lumière bleue", "Sans antireflet"] as const;
 export const MAX_PAIRES = 10;
 const ref = z.string().regex(/^[a-zA-Z0-9-]{1,60}$/);
@@ -13,7 +14,13 @@ const correction = z.object({
   axe: z.string().max(3).refine((s) => !s || (/^\d{1,3}$/.test(s) && Number(s) <= 180)),
   addition: z.string().max(20).regex(/^(?:\+?\d{1,2}(?:[.,]\d{1,2})?)?$/),
 });
-const traitement = { transition: z.enum(["Oui", "Non"]), antireflet: z.enum(ANTIREFLETS), instructions: z.string().max(1000) };
+const traitement = {
+  id: ref,
+  transition: z.enum(["Oui", "Non"]),
+  couleur: z.enum(COULEURS_TRANSITION).nullable(),
+  antireflet: z.enum(ANTIREFLETS),
+  instructions: z.string().max(1000),
+};
 const paire = z.discriminatedUnion("source", [
   z.object({ source: z.literal("ordonnance"), ...traitement }),
   z.object({ source: z.literal("autre"), od: correction, og: correction, ...traitement }),
@@ -43,7 +50,8 @@ export function lireVente(form: FormData) {
     const oeil = (id: string, cote: string) => Object.fromEntries(["sphere", "cylindre", "axe", "addition"].map(
       (mesure) => [mesure, champ(`paire_${id}_${cote}_${mesure}`)]));
     const valide = z.array(paire).safeParse(ids.data.map((id) => ({
-      source: id === "ordonnance" ? "ordonnance" : "autre", transition: champ(`paire_${id}_transition`),
+      id, source: id === "ordonnance" ? "ordonnance" : "autre", transition: champ(`paire_${id}_transition`),
+      couleur: champ(`paire_${id}_transition`) === "Oui" ? champ(`paire_${id}_couleur`) || null : null,
       antireflet: champ(`paire_${id}_antireflet`), instructions: champ(`paire_${id}_instructions`), od: oeil(id, "od"), og: oeil(id, "og"),
     })));
     if (!valide.success) return { erreur: "Vérifiez les corrections OD et OG et les traitements de chaque paire." } as const;

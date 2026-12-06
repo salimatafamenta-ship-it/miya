@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium } from "playwright";
 import { executerProcedure, lirePlan, proposerProcedure } from "../lib/procedures/moteur";
-import { champDemontre, navigateurProcedure, navigateurSurveille, observerGesteProcedure } from "../lib/procedures/playwright";
+import { champDemontre, navigateurProcedure, navigateurSurveille, observerGesteProcedure, observerRechercheDemontree, requeteRejeuAutorisee } from "../lib/procedures/playwright";
 import { piloteFictif } from "../lib/procedures/pilote";
 import { creerPlanRecherche, entrainementAutorise, lireEntrainement, sessionEntrainement } from "../lib/procedures/entrainement";
 import { COMPTE_FICTIF, planMyEasyFictif, servirMyEasyFictif } from "../scripts/banc/myeasy-fictif";
@@ -145,5 +145,85 @@ test("démonstration et rejeu HTTPS simulés : compte, formulaire GET, résultat
     compte = "Autre magasin fictif";
     assert.equal((await rejouer()).issue, "session_invalide");
     assert.equal(soumissions, 1);
+  } finally { await browser.close(); }
+});
+
+test("recherche SPA : seul le GET démontré avec la référence attendue est admis", () => {
+  const contexte = sessionEntrainement("https://myeasy.invalid/clients", { compte: "Magasin", bouton: "Rechercher", resultat: "Résultats" });
+  assert.ok(contexte);
+  const session = { ...contexte, rechercheHttp: { chemin: "/api/search", parametre: "q" } };
+  const requete = { url: "https://myeasy.invalid/api/search?q=fictif", methode: "GET", type: "fetch", documentPrincipal: false };
+  assert.equal(requeteRejeuAutorisee(session, "fictif", requete), true);
+  assert.equal(requeteRejeuAutorisee(contexte, "fictif", requete), false);
+  assert.equal(requeteRejeuAutorisee(session, "autre", requete), false);
+  assert.equal(requeteRejeuAutorisee(session, "fictif", { ...requete, methode: "POST" }), false);
+  assert.equal(requeteRejeuAutorisee(session, "fictif", { ...requete, url: requete.url + "&action=confirmer" }), false);
+  assert.equal(requeteRejeuAutorisee(session, "fictif", { ...requete, url: requete.url.replace("myeasy.invalid", "autre.invalid") }), false);
+  assert.equal(requeteRejeuAutorisee(session, "fictif", { ...requete, url: "https://myeasy.invalid/api/delete", type: "image" }), false);
+  assert.equal(requeteRejeuAutorisee(session, "fictif", {
+    ...requete, url: "https://myeasy.invalid/clients?q=fictif", type: "document", documentPrincipal: true,
+  }), false);
+  const plan = creerPlanRecherche("demo-spa", "Référence", session);
+  assert.ok(lireEntrainement({ accesId: "12345678-0000-4000-8000-000000000001", session, plan }));
+  assert.equal(lireEntrainement({
+    accesId: "12345678-0000-4000-8000-000000000001", session: { ...session, rechercheHttp: { chemin: "/api/facturer", parametre: "q" } }, plan,
+  }), null);
+});
+
+test("démonstration et rejeu d’une recherche XHR/GET sans navigation ni réemploi d’un résultat périmé", {
+  skip: !process.env.MIYA_CHROMIUM && !process.env.MIYA_TEST_BROWSER,
+}, async () => {
+  const url = "https://myeasy.invalid/clients";
+  const contexte = sessionEntrainement(url, { compte: "Magasin fictif", bouton: "Rechercher", resultat: "Résultats" });
+  assert.ok(contexte);
+  const browser = await chromium.launch({ executablePath: process.env.MIYA_CHROMIUM });
+  try {
+    const page = await browser.newPage();
+    let remplir = true;
+    await page.route("**/*", (route) => {
+      const cible = new URL(route.request().url());
+      if (cible.hostname !== "myeasy.invalid") return route.abort();
+      if (cible.pathname === "/api/search") return route.fulfill({ json: { resultat: cible.searchParams.get("q") } });
+      if (cible.pathname !== "/clients") return route.abort();
+      return route.fulfill({ contentType: "text/html; charset=utf-8", body: `
+        <header><span>Magasin fictif</span></header>
+        <label>Référence<input id="ref"></label><button>Rechercher</button>
+        <section aria-label="Résultats"><table><tr><td>Résultat précédent</td></tr></table></section>
+        <script>
+          document.querySelector("button").onclick = async () => {
+            const req = new XMLHttpRequest();
+            req.onload = () => {
+              if (${remplir}) document.querySelector("td").textContent = JSON.parse(req.responseText).resultat;
+            };
+            req.open("GET", "/api/search?q=" + encodeURIComponent(document.querySelector("#ref").value));
+            req.send();
+          };
+        </script>
+      ` });
+    });
+    await page.goto(url);
+    await page.getByRole("textbox").fill("ESSAI-DÉMONSTRATION");
+    const champ = await champDemontre(page, contexte);
+    assert.equal(champ, "Référence");
+    const bouton = page.getByRole("button", { name: contexte.bouton });
+    const boite = await bouton.boundingBox();
+    assert.ok(boite);
+    const demo = await observerRechercheDemontree(page, contexte, champ!, {
+      x: boite.x + boite.width / 2, y: boite.y + boite.height / 2,
+    }, () => bouton.click());
+    assert.deepEqual(demo, { native: false, transport: { chemin: "/api/search", parametre: "q" } });
+    assert.ok(!JSON.stringify(demo).includes("DÉMONSTRATION"));
+    const session = { ...contexte, rechercheHttp: demo.transport ?? undefined };
+    const plan = creerPlanRecherche("demo", champ!, session);
+    const rejouer = async () => executerProcedure(plan, { reference: "ESSAI-REJEU" }, async () => {
+      await page.goto(url);
+      return navigateurSurveille(page, session);
+    });
+    const ok = await rejouer();
+    assert.equal(ok.issue, "terminee");
+    assert.equal(ok.resultat, "unique");
+    assert.equal(ok.mesures.appelsIA, 0);
+    remplir = false;
+    assert.equal((await rejouer()).issue, "interface_modifiee");
   } finally { await browser.close(); }
 });

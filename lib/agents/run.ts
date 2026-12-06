@@ -8,6 +8,8 @@ import { z } from "zod";
 import { getAgent, ROUTEUR_SCHEMA, ROUTEUR_SYSTEM, SYSTEM_COMMUN } from "./definitions";
 import type { Contexte } from "./types";
 import { missionDemo, missionsApresAgent } from "@/lib/missions";
+import { verifierOperationVente } from "@/lib/vente-garde";
+import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { SERVICE_INDISPONIBLE, alerterCreateur } from "@/lib/alerte-createur";
 import { connaissancesEnTexte, demanderSiNouveau, sansConnaissances } from "@/lib/connaissances-serveur";
 import { sujetsDe } from "@/lib/connaissances";
@@ -218,6 +220,18 @@ export async function executerAgent(
   const operationId = opts.operationId ?? randomUUID();
   const agent = getAgent(agentId);
   if (!agent) return { ok: false, agentId, error: "Assistant inconnu." };
+  const operationSensible = agentId === "facturation" || agentId === "commande_verres" ? agentId : null;
+  let dossierVerifie = opts.dossierId;
+  // Rattacher le nom à un dossier existant sans en créer un avant la vérification.
+  if (operationSensible && !dossierVerifie && input.client?.trim()) {
+    const titre = input.client.trim().replace(/[\\%_]/g, "\\$&");
+    const { data: trouve, error } = await db.from("dossiers").select("id").eq("owner_id", ownerId)
+      .ilike("titre", titre).is("parent_id", null).neq("etape", "clos").order("updated_at", { ascending: false }).limit(1).maybeSingle();
+    if (error) return { ok: false, agentId, error: "Impossible de vérifier le dossier client." };
+    if (trouve) dossierVerifie = trouve.id;
+  }
+  const garde = operationSensible && dossierVerifie ? await verifierOperationVente(db, ownerId, dossierVerifie, operationSensible) : null;
+  if (garde?.erreur) return { ok: false, agentId, error: garde.erreur };
   // Première fois sur ce sujet (ex. première PEC Almerys) : la fenêtre de questions s'ouvrira pour l'opticien
   await demanderSiNouveau(db, ownerId, sujetsDe({
     agentId, plateforme: [input.plateforme, input.mutuelle, input.organisme].filter(Boolean).join(" "), verrier: input.verrier,
@@ -247,7 +261,10 @@ export async function executerAgent(
       : agent.system;
 
     const regles = (ctx.magasin?.parametres ?? {}) as Record<string, unknown>;
-    const texte = `Règles du magasin (questionnaire d'accueil) : ${JSON.stringify(sansConnaissances(regles))}\n${connaissancesEnTexte(regles)}\n\n${agent.prompt(input, ctx)}`;
+    const contraintes = garde?.garanties
+      ? `\n\nVente sans tiers payant. Total TTC vérifié : ${(garde.garanties.remboursementCentimes + garde.garanties.resteCentimes) / 100} EUR. Le remboursement est une estimation à verser ultérieurement au client : ce n'est pas une PEC ni un règlement à recevoir par le magasin. Sur la facture, indique tiers_payant « aucun », part_secu 0, part_mutuelle 0 et reste_a_charge égal au total TTC.`
+      : "";
+    const texte = `Règles du magasin (questionnaire d'accueil) : ${JSON.stringify(sansConnaissances(regles))}\n${connaissancesEnTexte(regles)}\n\n${agent.prompt(input, ctx)}${contraintes}`;
     const infos: { niveau?: Niveau } = {};
     const produire = async (aPartirDe?: Niveau, rang = 0) => (await appelerClaude({
       // Actions directes : préparation rapide, le robot vérifie de toute façon sur la plateforme
@@ -279,7 +296,15 @@ export async function executerAgent(
       }
     }
 
-    const dossierId = await dossierPour(db, ownerId, output.client_dossier as string | null, opts.dossierId);
+    const dossierId = await dossierPour(db, ownerId, output.client_dossier as string | null, dossierVerifie);
+    if (operationSensible && dossierId) {
+      // Relire la décision après le modèle : l’opticien peut retirer son accord pendant l’attente.
+      const actuelle = await verifierOperationVente(db, ownerId, dossierId, operationSensible);
+      if (actuelle.erreur) return { ok: false, agentId, error: actuelle.erreur };
+      if (actuelle.garanties && !valideFactureSansTiersPayant(output, actuelle.garanties)) {
+        return { ok: false, agentId, error: "La facture proposée ne correspond pas au total vérifié ou au règlement sans tiers payant. Aucune facture n’a été émise." };
+      }
+    }
 
     const { data: run } = await db.from("agent_runs").insert({
       owner_id: ownerId, agent_id: agentId, dossier_id: dossierId, facture_id: input.facture_id || null,

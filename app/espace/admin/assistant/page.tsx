@@ -19,7 +19,7 @@ export default async function Assistant({ searchParams }: { searchParams: Promis
 
   return (
     <div className="assistant-espace">
-      <Chat key={courante?.id ?? "nouvelle"} conversationId={courante?.id ?? null} initial={sansEntrees((courante?.affichage ?? []) as Bulle[])} />
+      <Chat key={courante?.id ?? "nouvelle"} conversationId={courante?.id ?? null} ownerId={user.id} initial={sansEntrees((courante?.affichage ?? []) as Bulle[])} />
     </div>
   );
 }

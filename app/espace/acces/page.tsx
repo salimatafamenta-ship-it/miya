@@ -136,7 +136,7 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
                 <ul className="sites-carte">
                   {sites.slice(0, PAR_CARTE).map((a) => (
                     <li key={a.id} className="row between">
-                      <span className="acces-site-identite"><strong>{a.nom}</strong><span className="acces-site-badges">{badges(a)}</span></span>
+                      <span className="acces-site-identite"><strong><Link href={`/espace/acces/${a.id}`}>{a.nom}</Link></strong><span className="acces-site-badges">{badges(a)}</span></span>
                       <Link href={dialogue({modifier:a.id})} scroll={false} aria-haspopup="dialog" className="icone-btn acces-modifier" aria-label={`Modifier ${a.nom}`}><Pencil size={16} strokeWidth={1.75} aria-hidden /></Link>
                     </li>
                   ))}
@@ -167,7 +167,7 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
                 </label>
                 <BoutonConfirmer action={supprimerAcces.bind(null, a.id)} className="btn fantome petit" message={`Supprimer « ${a.nom} » de vos accès ?`}>Supprimer</BoutonConfirmer>
               </div>
-              <Link href={dialogue({modifier:a.id})} scroll={false} aria-haspopup="dialog" className="btn secondaire petit"><Pencil size={16} strokeWidth={1.75} aria-hidden/>Modifier</Link>
+              <div className="actions-ligne"><Link href={`/espace/acces/${a.id}`} className="btn secondaire petit">Fiche plateforme</Link><Link href={dialogue({modifier:a.id})} scroll={false} aria-haspopup="dialog" className="btn secondaire petit"><Pencil size={16} strokeWidth={1.75} aria-hidden/>Modifier</Link></div>
             </div>
           ))}
           {!liste.length && <p className="muted">Aucun site ne correspond.</p>}

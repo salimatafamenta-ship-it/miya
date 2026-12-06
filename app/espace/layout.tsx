@@ -1,3 +1,4 @@
+import { RaccourciRecherche } from "@/components/RaccourciRecherche";
 import { FenetreConnaissances } from "@/components/FenetreConnaissances";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -88,6 +89,10 @@ export default async function EspaceLayout({ children }: { children: React.React
       { href: "/espace/support", label: "Support", icone: "support", badge },
     ] },
   ];
+  groupes.push({ titre: "Navigation", liens: [
+    { href: "/espace/recherche", label: "Recherche", icone: "savoir", exact: true },
+    { href: "/espace/a-traiter", label: "Notifications et interventions", icone: "taches", exact: true },
+  ].filter((l) => admin || l.href !== "/espace/a-traiter") });
   const raccourcis: LienNav[] = admin ? [
     { href: "/espace/admin/assistant", label: "Assistant", icone: "assistant" },
     { href: "/espace/admin/pilotage", label: "Pilotage", icone: "pilotage" },
@@ -115,6 +120,7 @@ export default async function EspaceLayout({ children }: { children: React.React
         aide={!admin?<BoutonAide entete/>:undefined}
       />
       <EtiquettesTableaux />
+      {!bloque && <RaccourciRecherche />}
 
       <div className="cadre-page">
       <EntetePage liens={[...groupes.flatMap((g) => [...(g.href && g.titre ? [{ href: g.href, label: g.titre, icone: "savoir", exact: true }] : []), ...g.liens]), ...raccourcis]} defaut={admin ? "Espace créateur" : nomMagasin} aide={!admin?<BoutonAide entete/>:undefined} />

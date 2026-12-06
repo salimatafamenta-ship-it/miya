@@ -3,9 +3,11 @@ import { z } from "zod";
 
 export const INFOS_DEPART = ["telephone", "mutuelle", "plateforme", "notes"] as const;
 export const DOCS_DEPART = ["Ordonnance", "Carte mutuelle", "Attestation Vitale", "Devis signé", "Accord PEC", "Autre"] as const;
+export const ETAPES_DEPART_CONFIGURATION = ["pec_a_faire", "attente_document", "devis", "commande", "a_facturer", "facture"] as const;
 export const pointSchema = z.object({
   nom: z.string().trim().min(1).max(120), description: z.string().trim().max(1500),
   heritage: z.enum(["pec", "devis", "facturer", "ra"]), processus_id: z.string().uuid(),
+  etape_entree: z.enum(ETAPES_DEPART_CONFIGURATION).nullable().optional(),
   requis: z.array(z.enum(INFOS_DEPART)).max(INFOS_DEPART.length), documents: z.array(z.enum(DOCS_DEPART)).max(DOCS_DEPART.length),
   deja_realise: z.string().trim().max(1500), position: z.coerce.number().int().min(0).max(999),
   magasin_id: z.string().uuid().nullable(), actif: z.boolean(), publie: z.boolean(),
@@ -37,7 +39,8 @@ export type TacheProcessus = {
 };
 export type PlanProcessus = {
   id: string; titre: string; version: string; site: string | null;
-  etapes: { texte: string; attention?: string; mode: string; enfant?: PlanProcessus }[];
+  formation?: string;
+  etapes: { texte: string; attention?: string; mode: string; enfant?: PlanProcessus; blocage?: string }[];
 };
 export function instantaneProcessus(
   processus: TacheProcessus, catalogue: readonly TacheProcessus[], methodes: readonly Methode[],
@@ -47,6 +50,7 @@ export function instantaneProcessus(
   const indisponibles = new Set<string>();
   const parcourir = (t: TacheProcessus, chemin: string[]): PlanProcessus => ({
     id: t.id, titre: t.titre, version: t.updated_at, site: t.site,
+    formation: etapesDe(t)[0]?.proposition_surveillee,
     etapes: etapesDe(t).flatMap((e) => {
       if (e.condition && conditionVente(e.condition, vente) === (e.mode === "sinon")) return [];
       const etape = { texte: e.texte, attention: e.attention, mode: e.mode ?? "obligatoire" };
@@ -56,7 +60,7 @@ export function instantaneProcessus(
       const cible = index.get(methode?.methode_id ?? e.brique);
       const bloquee = (universelle && !methode) || !cible || cible.declencheur !== "etape"
         || (methode && cible.site !== methode.plateforme) || chemin.includes(cible.id) || chemin.length > 6 || (cible.site && !plateformes.includes(cible.site));
-      if (bloquee || !cible) { indisponibles.add(index.get(e.brique)?.titre ?? e.texte ?? "Mini-tâche"); return [etape]; }
+      if (bloquee || !cible) { indisponibles.add(index.get(e.brique)?.titre ?? e.texte ?? "Mini-tâche"); return [{ ...etape, blocage: "Méthode compatible ou accès manquant." }]; }
       return [{ ...etape, enfant: parcourir(cible, [...chemin, cible.id]) }];
     }),
   });

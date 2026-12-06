@@ -1,7 +1,7 @@
 "use client";
 import { sansEmoji } from "@/lib/affichage-texte";
 
-import { ArrowDown, ArrowUp, FolderOpen, Hand, Square } from "lucide-react";
+import { ArrowDown, ArrowUp, FolderOpen, Hand, Maximize, Minimize, PanelRightClose, PanelRightOpen, Square } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { envoyerCommande, etatMission, type EtatMission } from "@/app/espace/actions";
@@ -26,58 +26,153 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
   const [texte, setTexte] = useState("");
   const [consigne, setConsigne] = useState("");
   const [envoi, setEnvoi] = useState(false);
-  const fin = useRef<HTMLLIElement>(null);
+  const [erreurCommande, setErreurCommande] = useState("");
+  const [erreurActualisation, setErreurActualisation] = useState(false);
+  const [journalOuvert, setJournalOuvert] = useState(true);
+  const [agrandi, setAgrandi] = useState(false);
+  const [doubleClic, setDoubleClic] = useState(false);
+  const verrouCommande = useRef(false);
+  const clicDiffere = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const zone = useRef<HTMLDivElement>(null);
+  const journal = useRef<HTMLOListElement>(null);
+  const suivreJournal = useRef(true);
   const aLaMain = etat.statut === "prise_en_main";
 
   useEffect(() => {
     if (!ACTIF.includes(etat.statut)) return;
-    const minuteur = setInterval(async () => {
-      const e = await etatMission(id);
-      if (e) setEtat(e);
-    }, aLaMain ? 1000 : 2000);
-    return () => clearInterval(minuteur);
+    let active = true;
+    let minuteur: ReturnType<typeof setTimeout>;
+    async function actualiser() {
+      try {
+        const suivant = await etatMission(id);
+        if (!active) return;
+        setErreurActualisation(!suivant);
+        if (suivant) setEtat(suivant);
+      } catch {
+        if (active) setErreurActualisation(true);
+      } finally {
+        if (active) minuteur = setTimeout(actualiser, aLaMain ? 1000 : 2000);
+      }
+    }
+    minuteur = setTimeout(actualiser, aLaMain ? 1000 : 2000);
+    return () => { active = false; clearTimeout(minuteur); };
   }, [id, etat.statut, aLaMain]);
 
-  useEffect(() => { fin.current?.scrollIntoView({ block: "nearest" }); }, [etat.etapes.length]);
+  useEffect(() => {
+    const element = journal.current;
+    if (element && suivreJournal.current) element.scrollTop = element.scrollHeight;
+  }, [journalOuvert, etat.etapes]);
 
-  const commande = async (type: Parameters<typeof envoyerCommande>[1], donnees: Record<string, unknown> = {}) => {
-    setEnvoi(true);
-    try { await envoyerCommande(id, type, donnees); } finally { setEnvoi(false); }
+  useEffect(() => {
+    if (!aLaMain) { setDoubleClic(false); setTexte(""); }
+    return () => {
+      if (clicDiffere.current) clearTimeout(clicDiffere.current);
+      clicDiffere.current = null;
+    };
+  }, [aLaMain]);
+
+  useEffect(() => {
+    const synchroniser = () => setAgrandi(document.fullscreenElement === zone.current);
+    document.addEventListener("fullscreenchange", synchroniser);
+    return () => document.removeEventListener("fullscreenchange", synchroniser);
+  }, []);
+
+  const changerTaille = async () => {
+    try {
+      if (document.fullscreenElement === zone.current) await document.exitFullscreen();
+      else await zone.current?.requestFullscreen();
+    } catch { setErreurCommande("Le plein écran est indisponible sur ce navigateur."); }
   };
 
-  // Convertit un clic sur l'image en coordonnées de l'écran du robot
-  const clic = (e: MouseEvent<HTMLImageElement>, double = false) => {
-    if (!aLaMain) return;
-    const r = e.currentTarget.getBoundingClientRect();
-    const x = Math.round(((e.clientX - r.left) / r.width) * LARGEUR_ROBOT);
-    const y = Math.round(((e.clientY - r.top) / r.height) * HAUTEUR_ROBOT);
-    commande(double ? "double_clic" : "clic", { x, y });
+  const commande = async (type: Parameters<typeof envoyerCommande>[1], donnees: Record<string, unknown> = {}) => {
+    if (verrouCommande.current) return false;
+    verrouCommande.current = true;
+    if (clicDiffere.current) clearTimeout(clicDiffere.current);
+    clicDiffere.current = null;
+    setEnvoi(true);
+    setErreurCommande("");
+    try {
+      const rep = await envoyerCommande(id, type, donnees);
+      if (rep.ok) return true;
+      setErreurCommande("Commande refusée. Vérifiez qui a la main et réessayez si nécessaire.");
+    } catch {
+      setErreurCommande("La transmission de la commande est incertaine. Vérifiez l’état avant de réessayer.");
+    } finally {
+      verrouCommande.current = false;
+      setEnvoi(false);
+    }
+    return false;
+  };
+
+  // Le rendu en plein écran peut laisser des bandes autour de la capture.
+  const clic = (e: MouseEvent<HTMLImageElement>) => {
+    if (!aLaMain || e.detail > 2 || verrouCommande.current) return;
+    const image = e.currentTarget;
+    if (!image.naturalWidth || !image.naturalHeight) return;
+    const r = image.getBoundingClientRect();
+    const echelle = Math.min(r.width / image.naturalWidth, r.height / image.naturalHeight);
+    const largeur = image.naturalWidth * echelle, hauteur = image.naturalHeight * echelle;
+    if (largeur <= 0 || hauteur <= 0) return;
+    const x = (e.clientX - r.left - (r.width - largeur) / 2) / largeur;
+    const y = (e.clientY - r.top - (r.height - hauteur) / 2) / hauteur;
+    if (x < 0 || x >= 1 || y < 0 || y >= 1) return;
+    const point = { x: Math.floor(x * LARGEUR_ROBOT), y: Math.floor(y * HAUTEUR_ROBOT) };
+    if (doubleClic || e.detail === 2) {
+      // Un double-clic physique ne produit pas aussi deux clics simples côté robot.
+      if (e.detail === 2 && !clicDiffere.current) return;
+      if (clicDiffere.current) clearTimeout(clicDiffere.current);
+      clicDiffere.current = null;
+      setDoubleClic(false);
+      void commande("double_clic", point);
+    } else {
+      if (clicDiffere.current) clearTimeout(clicDiffere.current);
+      clicDiffere.current = setTimeout(() => {
+        clicDiffere.current = null;
+        void commande("clic", point);
+      }, 450);
+    }
   };
 
   const demande = [...etat.etapes].reverse().find((e) => e.texte.startsWith("🙋"))?.texte.replace(/^🙋 (Claude|Miya) vous passe la main : /, "");
+  const formation = etat.type === "apprentissage";
+  const retourFormation = etat.tacheFormationId;
+  const controle = aLaMain ? "Vous contrôlez le navigateur" : etat.statut === "en_cours" ? "Miya contrôle le navigateur" : null;
   const r = etat.resultat as { resume?: string; numero?: string; raison?: string; erreur?: string };
 
   return (
-    <div className="page mission-direct">
-      <header className="page-tete">
+    <div ref={zone} className="page mission-direct">
+      <header className="page-tete live-entete">
         <div>
           <h1>{sansEmoji(etat.titre)}</h1>
           <p className="page-sous actions-ligne">
             {etat.statut === "en_cours" && <span className="point-actif" aria-hidden />}
+            {formation && <span className="chip">Démonstration</span>}
             <span className={`chip ${aLaMain ? "attention" : etat.statut === "terminee" ? "succes" : etat.statut === "echec" ? "danger" : ""}`}>{STATUT[etat.statut] ?? etat.statut}</span>
           </p>
+          {controle && <p className="muted live-controle" role="status">{controle}</p>}
         </div>
         <div className="actions-ligne">
           {etat.statut === "en_cours" && (
             <button className="btn primaire" disabled={envoi} onClick={() => commande("prendre")}><Hand size={18} strokeWidth={1.75} aria-hidden />Reprendre la main</button>
           )}
+          {aLaMain && <button className="btn primaire" disabled={envoi} onClick={() => commande("rendre")}>Rendre la main à Miya</button>}
           {ACTIF.includes(etat.statut) && (
             <button className="btn secondaire" disabled={envoi}
               onClick={() => { if (confirm("Arrêter cette mission ?")) commande("arreter"); }}><Square size={16} strokeWidth={1.75} aria-hidden />Arrêter</button>
           )}
+          <button type="button" className="icone-btn" aria-label={journalOuvert ? "Masquer le journal" : "Afficher le journal"} title={journalOuvert ? "Masquer le journal" : "Afficher le journal"}
+            aria-expanded={journalOuvert} aria-controls="journal-miya-live" onClick={() => setJournalOuvert(!journalOuvert)}>
+            {journalOuvert ? <PanelRightClose size={18} aria-hidden /> : <PanelRightOpen size={18} aria-hidden />}
+          </button>
+          <button type="button" className="icone-btn" aria-label={agrandi ? "Quitter le plein écran" : "Plein écran"} title={agrandi ? "Quitter le plein écran" : "Plein écran"} onClick={changerTaille}>
+            {agrandi ? <Minimize size={18} aria-hidden /> : <Maximize size={18} aria-hidden />}
+          </button>
           {etat.dossierId && <Link href={`/espace/dossiers/${etat.dossierId}`} className="btn fantome"><FolderOpen size={18} strokeWidth={1.75} aria-hidden />Dossier</Link>}
+          {retourFormation && <Link href={`/espace/admin/taches/${encodeURIComponent(retourFormation)}`} className="btn fantome">Compétence</Link>}
         </div>
       </header>
+      {erreurCommande && <p className="error" role="alert">{erreurCommande}</p>}
+      {erreurActualisation && <p className="notice attention" role="status">L’actualisation a échoué. Vérifiez la connexion avant d’intervenir.</p>}
 
       {etat.robotAbsent === "local" && (
         <div className="notice attention bloc">
@@ -103,10 +198,12 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
       {aLaMain && (
         <div className="notice attention bloc">
           <strong>Miya vous a passé la main{demande ? ` : ${demande}` : "."}</strong>
-          <span>Cliquez directement sur l'écran ci-dessous et tapez comme d'habitude. Miya enregistre vos gestes
-            pour savoir le faire seul la prochaine fois. Quand c'est bon, rendez-lui la main.</span>
-          <form className="actions-ligne" onSubmit={(e) => { e.preventDefault(); if (texte) { commande("texte", { texte }); setTexte(""); } }}>
-            <input value={texte} onChange={(e) => setTexte(e.target.value)} placeholder="Texte à taper dans le champ sélectionné…" style={{ flex: 1 }} />
+          <span>{formation
+            ? "Montrez la manipulation sur l’écran, puis rendez la main pour préparer une proposition."
+            : "Cliquez dans l’écran et utilisez les commandes de saisie. Rendez ensuite la main à Miya."}</span>
+          <form className="actions-ligne" onSubmit={async (e) => { e.preventDefault(); if (texte && await commande("texte", { texte })) setTexte(""); }}>
+            <input value={texte} disabled={envoi} aria-label="Texte à taper dans le champ sélectionné" autoComplete="off"
+              onChange={(e) => setTexte(e.target.value)} placeholder="Texte à taper dans le champ sélectionné…" style={{ flex: 1 }} />
             <button className="btn secondaire" disabled={envoi || !texte}>Taper</button>
           </form>
           <div className="row">
@@ -115,34 +212,38 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
             ))}
             <button className="secondary" disabled={envoi} onClick={() => commande("defiler", { dy: -400 })}><ArrowUp size={16} strokeWidth={1.75} aria-hidden />Monter</button>
             <button className="secondary" disabled={envoi} onClick={() => commande("defiler", { dy: 400 })}><ArrowDown size={16} strokeWidth={1.75} aria-hidden />Descendre</button>
-            <button className="btn primaire" disabled={envoi} onClick={() => commande("rendre")}>Rendre la main à Miya</button>
+            <button type="button" className="secondary" disabled={envoi} aria-pressed={doubleClic}
+              onClick={() => setDoubleClic(!doubleClic)}>Double-clic au prochain geste</button>
           </div>
         </div>
       )}
 
-      <div className="direct-grille">
+      <div className={`direct-grille${journalOuvert ? "" : " direct-grille-compacte"}`}>
         <div className={`ecran ${aLaMain ? "pilotable" : ""}`}>
           {etat.image
-            ? <img src={etat.image} alt="Écran du robot" onClick={(e) => clic(e)} onDoubleClick={(e) => clic(e, true)} draggable={false} />
+            ? <img src={etat.image} alt="Écran du robot" onClick={clic} draggable={false} />
             : <p className="muted">{etat.statut === "en_attente" ? "Miya ouvre la plateforme…" : "Pas encore d'image."}</p>}
         </div>
-        <section className="carte etapes">
+        <section id="journal-miya-live" className="carte etapes" hidden={!journalOuvert}>
           <h2>Ce que fait Miya</h2>
           {ACTIF.includes(etat.statut) && (
-            <form className="stack consigne" onSubmit={(e) => {
+            <form className="stack consigne" onSubmit={async (e) => {
               e.preventDefault();
-              if (consigne.trim()) { commande("consigne", { texte: consigne.trim() }); setConsigne(""); }
+              if (consigne.trim() && await commande("consigne", { texte: consigne.trim() })) setConsigne("");
             }}>
-              <textarea rows={2} value={consigne} onChange={(e) => setConsigne(e.target.value)}
+              <textarea rows={2} value={consigne} disabled={envoi} aria-label="Consigne pour la mission" onChange={(e) => setConsigne(e.target.value)}
                 placeholder="Dire quelque chose à Miya… ex. « le client est en CSS, prends le tiers payant intégral »"
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
               <button className="btn primaire" disabled={envoi || !consigne.trim()}>Envoyer à Miya</button>
-              <span className="muted">Miya la lit avant sa prochaine action et la retient pour les fois suivantes.</span>
+              <span className="muted">La consigne concerne cette mission.</span>
             </form>
           )}
-          <ol>
+          <ol ref={journal} onScroll={(e) => {
+            const vue = e.currentTarget;
+            suivreJournal.current = vue.scrollHeight - vue.scrollTop - vue.clientHeight < 48;
+          }} aria-label="Journal de la mission">
             {etat.etapes.map((e, i) => (
-              <li key={i} ref={i === etat.etapes.length - 1 ? fin : undefined}>
+              <li key={`${e.t}-${i}`}>
                 <span className="muted">{new Date(e.t).toLocaleTimeString("fr-FR")}</span>
                 <p className="pre">{sansEmoji(e.texte)}</p>
               </li>

@@ -16,6 +16,7 @@
  *  - Navigation limitée au domaine de l'accès de la mission.
  *  - Chaque mission est journalisée (étapes + capture finale) et tracée dans le dossier client.
  */
+import { creerControleDesktop } from "./controle-desktop";
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
@@ -35,7 +36,7 @@ import { adapterParams, categoriePlafond, chaine, lireReglages, lireRoutage, MOD
 import { escalade, gestesPourApprentissage, LIBELLE_DECLENCHEUR, mesuresVides, ENTETE_SORTIE_ADAPTATIVE, niveauTour, sortieReduiteTronquee, texteLecture, type Declencheur, type EtatTour, type MesuresRobot } from "../lib/ia/robot-strategie";
 import { elaguerParLots, oublierAnciennesCaptures } from "../lib/ia/elagage";
 import { creerPlanRecherche, entrainementAutorise, lireEntrainement, sessionEntrainement } from "../lib/procedures/entrainement";
-import { champDemontre, navigateurSurveille, sessionSurveillee } from "../lib/procedures/playwright";
+import { champDemontre, navigateurSurveille, observerRechercheDemontree, protegerRejeu, sessionSurveillee } from "../lib/procedures/playwright";
 import { etapesDe } from "../lib/taches-miya";
 import { executerProcedure, proposerProcedure, type ActionProcedure } from "../lib/procedures/moteur";
 import { navigateurProcedure, observerGesteProcedure } from "../lib/procedures/playwright";
@@ -478,7 +479,10 @@ async function executerMission(m: Mission) {
   // Plafond de dépense : l'opération est la mission elle-même (cumulé sur toutes ses reprises)
   const donnees = (m.donnees ?? {}) as Record<string, unknown> & { reprise?: Reprise };
   const parcoursSurveille = Boolean(donnees.entrainement || donnees.entrainement_rejeu);
-  if (parcoursSurveille && (!entrainementAutorise(m.owner_id) || m.dossier_id || m.document_ids?.length
+  const dossierProcessus = parcoursSurveille && m.dossier_id && donnees.entrainement_processus === true && donnees.entrainement_rejeu
+    ? await db.from("dossiers").select("id").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle()
+    : null;
+  if (parcoursSurveille && (!entrainementAutorise(m.owner_id) || (m.dossier_id && !dossierProcessus?.data) || m.document_ids?.length
     || (donnees.entrainement_rejeu ? m.type !== "executer_savoir_faire" : m.type !== "apprentissage"))) {
     if (donnees.entrainement_rejeu) {
       await db.from("commandes_mission").update({ donnees: {}, traite: true }).eq("mission_id", m.id).eq("type", "texte");
@@ -655,7 +659,7 @@ async function executerMission(m: Mission) {
   const sessionMontree = m.type === "apprentissage" && entrainementAutorise(m.owner_id) && configMontree
     ? sessionEntrainement(acces.url, configMontree) : null;
   let champMontre: string | null = null;
-  let rechercheMontree = false;
+  const demonstrationHttp: { recherche: Awaited<ReturnType<typeof observerRechercheDemontree>> | null } = { recherche: null };
   let derniersGestes: string[] = [];
   let mainRendue = false;
   const origineDemonstration = demo && m.type === "apprentissage" && !m.dossier_id && !m.document_ids?.length
@@ -700,24 +704,19 @@ async function executerMission(m: Mission) {
           else if (c.type === "clic" || c.type === "double_clic") {
             const x = Number(d.x), y = Number(d.y);
             const cible = await sousLeCurseur(x, y);
-            if (c.type === "clic") {
-              await observer({ type: "clic", x, y });
-              if (sessionMontree && champMontre && !rechercheMontree && await sessionSurveillee(page, sessionMontree)()) {
-                rechercheMontree = await page.evaluate(({ x, y, nom }) => {
-                  const n = document.elementFromPoint(x, y)?.closest("button");
-                  return !!n && (n.getAttribute("aria-label") ?? n.textContent)?.trim() === nom && n.type === "submit" && n.form?.method === "get";
-                }, { x, y, nom: sessionMontree.bouton });
-              }
-            }
+            const cliquer = () => page.mouse.click(x, y, { clickCount: c.type === "double_clic" ? 2 : 1 });
+            if (c.type === "clic") await observer({ type: "clic", x, y });
             else demonstrationCompatible = false;
-            await page.mouse.click(x, y, { clickCount: c.type === "double_clic" ? 2 : 1 });
+            if (c.type === "clic" && sessionMontree && champMontre && !demonstrationHttp.recherche?.native && !demonstrationHttp.recherche?.transport) {
+              demonstrationHttp.recherche = await observerRechercheDemontree(page, sessionMontree, champMontre, { x, y }, cliquer);
+            } else await cliquer();
             ecran.souris = [x, y];
             geste = `${c.type === "double_clic" ? "Double-clic" : "Clic"} sur « ${sessionMontree || donnees.entrainement_rejeu ? "zone" : cible || "zone"} » (${x}, ${y})`;
           } else if (c.type === "texte") {
             // Champ mot de passe : la saisie n'est ni affichée, ni apprise, ni conservée
             const secret = await page.evaluate(() =>
               (document.activeElement as HTMLInputElement | null)?.type === "password").catch(() => false);
-            if (sessionMontree && !rechercheMontree) champMontre = await champDemontre(page, sessionMontree);
+            if (sessionMontree && !demonstrationHttp.recherche?.native && !demonstrationHttp.recherche?.transport) champMontre = await champDemontre(page, sessionMontree);
             await observer({ type: "texte" });
             await page.keyboard.type(String(d.texte ?? ""), { delay: 15 });
             geste = secret ? "Saisie du mot de passe (masqué)" : `Saisie : « ${String(d.texte ?? "").slice(0, 80)} »`;
@@ -731,7 +730,10 @@ async function executerMission(m: Mission) {
             await page.mouse.wheel(0, Number(d.dy ?? 400));
             geste = `Défilement ${Number(d.dy ?? 400) > 0 ? "vers le bas" : "vers le haut"}`;
           }
-        } catch (e) { demonstrationCompatible = false; geste = `(échec : ${e instanceof Error ? e.message : "?"})`; }
+        } catch (e) {
+          demonstrationCompatible = false;
+          geste = parcoursSurveille ? "(échec de la commande)" : `(échec : ${e instanceof Error ? e.message : "?"})`;
+        }
         await db.from("commandes_mission").update({ traite: true }).eq("id", c.id);
         if (geste) { gestes.push(geste); journal.push({ t: new Date().toISOString(), texte: `👤 Vous : ${geste}` }); }
         await page.waitForLoadState("domcontentloaded").catch(() => {});
@@ -827,12 +829,7 @@ async function executerMission(m: Mission) {
           rechercher: async () => { throw new Error("rejeu_non_confirme"); },
         };
         await contexte.unroute("**/*");
-        await contexte.route("**/*", (route) => {
-          const r = route.request();
-          const url = new URL(r.url());
-          return r.method() === "GET" && url.origin === plan.session.origine
-            && (!r.isNavigationRequest() || url.pathname === plan.session.chemin) ? route.continue() : route.abort();
-        });
+        await protegerRejeu(page, plan.session, String(reference));
         await diffuser();
         return navigateurSurveille(page, plan.session);
       }, async () => {
@@ -918,14 +915,18 @@ async function executerMission(m: Mission) {
       }
       const sessionOK = sessionMontree && await sessionSurveillee(page, sessionMontree)().catch(() => false);
       const region = sessionMontree && page.getByRole("region", { name: sessionMontree.resultat, exact: true });
-      const plan = !arrete && sessionMontree && sessionOK && champMontre && rechercheMontree && region && await region.count() === 1 && await region.isVisible()
-        ? creerPlanRecherche(m.id, champMontre, sessionMontree) : null;
+      const sessionApprise = sessionMontree && demonstrationHttp.recherche?.transport
+        ? { ...sessionMontree, rechercheHttp: demonstrationHttp.recherche.transport } : sessionMontree;
+      const rechercheIdentifiee = demonstrationHttp.recherche?.native || demonstrationHttp.recherche?.transport;
+      const plan = !arrete && sessionApprise && sessionOK && champMontre && rechercheIdentifiee && region
+        && await region.count() === 1 && await region.isVisible()
+        ? creerPlanRecherche(m.id, champMontre, sessionApprise) : null;
       await db.from("missions").update({
         statut: arrete ? "annulee" : plan ? "terminee" : "besoin_humain",
         resultat: plan ? {
           resume: "Proposition prête à valider dans la bibliothèque.",
-          proposition_surveillee: { accesId: acces.id, session: sessionMontree, plan },
-        } : { raison: "Démonstration incomplète. Vérifiez le compte, la saisie et la région des résultats." },
+          proposition_surveillee: { accesId: acces.id, session: sessionApprise, plan },
+        } : { raison: "Démonstration incomplète. Vérifiez le compte, la saisie, le bouton et la région des résultats. Seules les recherches GET reconnues sont rejouables." },
         journal, updated_at: new Date().toISOString(),
       }).eq("id", m.id);
       return;
@@ -1594,6 +1595,34 @@ async function appliquerResultatBrut(m: Mission, statut: string, fin: Fin | null
 }
 
 // ---------------------------------------------------------------------------
+type MissionAvecBail = Mission & { bailExecution?: string };
+
+async function prendreMissionProtegee(): Promise<MissionAvecBail | null> {
+  if (JUMELE) {
+    const r = await serveur<{ disponible: boolean; resultat: { mission: Mission; bail: string } | null }>("file", { action: "prendre" });
+    if (!r.disponible) return prendreMission();
+    return r.resultat ? { ...r.resultat.mission, bailExecution: r.resultat.bail } : null;
+  }
+  const owner = magasinCible();
+  if (MODE === "local" && !owner) return prendreMission();
+  const { data, error } = await db.rpc("robot_prendre_mission", { p_owner: owner, p_robot: null, p_mode: MODE });
+  if (error?.code === "PGRST202" || error?.code === "42883") return prendreMission();
+  if (error) throw new Error("File de missions indisponible.");
+  const r = data as { mission: Mission; bail: string } | null;
+  return r ? { ...r.mission, bailExecution: r.bail } : null;
+}
+
+async function libererBail(m: MissionAvecBail) {
+  if (!m.bailExecution) return;
+  if (JUMELE) {
+    const rep = await serveur<{ resultat?: boolean }>("file", { action: "liberer", mission: m.id, bail: m.bailExecution });
+    if (rep.resultat !== true) throw new Error("Bail conservé tant que la mission reste active.");
+  } else {
+    const { error, data } = await db.rpc("robot_liberer_mission", { p_mission: m.id, p_bail: m.bailExecution, p_robot: null });
+    if (error || data !== true) throw new Error("Bail conservé tant que la mission reste active.");
+  }
+}
+
 async function prendreMission(): Promise<Mission | null> {
   // Chaque robot ne prend que les missions des magasins de son mode (cloud ou PC du magasin)
   let req = db.from("missions").select("*").eq("statut", "en_attente").order("created_at").limit(20);
@@ -1762,15 +1791,28 @@ async function nouvelleVersion(): Promise<boolean> {
   } catch { return false; }
 }
 
+async function battementNonJumele() {
+  const ligne = {
+    cle: MODE === "local" ? `local:${process.env.ROBOT_MAGASIN ?? "tous"}` : "cloud",
+    mode: MODE, owner_id: process.env.ROBOT_MAGASIN ?? null, vu_le: new Date().toISOString(),
+  };
+  const { error } = await db.from("robots_actifs").upsert({ ...ligne, version: VERSION_ROBOT, demarre_le: DEMARRE_LE });
+  if (error) await db.from("robots_actifs").upsert(ligne);
+}
+
 async function boucle() {
   console.log(`Robot navigateur démarré (mode ${MODE === "local" ? "PC du magasin, Google Chrome" : "cloud"}, version ${VERSION_ROBOT.slice(0, 7)}).`);
+  const desktop = creerControleDesktop({ repertoire: MODE === "local" ? process.env.MIYA_DESKTOP_CONTROL : undefined, version: VERSION_ROBOT });
   for (;;) {
+    let pausePoste = false;
     if (JUMELE) {
       // Robot Miya : signal de vie, abonnement et demandes de l'opticien passent par le serveur
       try {
-        const b = await serveur<{ abonnement_actif: boolean; reconnecter_google: boolean }>("battement", {
+        const b = await serveur<{ abonnement_actif: boolean; reconnecter_google: boolean; pause_demandee?: boolean }>("battement", {
           version: VERSION_ROBOT, construit_le: CONSTRUIT_LE, demarre_le: DEMARRE_LE,
         });
+        pausePoste = b.pause_demandee === true;
+        desktop.connexion(b.abonnement_actif);
         if (b.reconnecter_google) ouvrirChromeGoogle();
         if (!b.abonnement_actif) {
           console.log("Abonnement Miya inactif : le robot est en pause.");
@@ -1778,32 +1820,37 @@ async function boucle() {
         }
         await sessionAJour();
       } catch (e) {
+        desktop.connexion(false);
+        if (await desktop.actualiser() === "arret") return;
         console.error(e instanceof Error ? e.message : e);
         await new Promise((r) => setTimeout(r, 30_000)); continue;
       }
     } else {
-      // Signal de vie : la plateforme sait que le robot tourne (sinon elle prévient l'opticien)
-      await db.from("robots_actifs").upsert({
-        cle: MODE === "local" ? `local:${process.env.ROBOT_MAGASIN ?? "tous"}` : "cloud",
-        mode: MODE, owner_id: process.env.ROBOT_MAGASIN ?? null, vu_le: new Date().toISOString(),
-        version: VERSION_ROBOT, demarre_le: DEMARRE_LE,
-      }).then(({ error }) => {
-        // Base pas encore à jour (colonnes de version absentes) : signal de vie sans la version
-        if (error) return db.from("robots_actifs").upsert({
-          cle: MODE === "local" ? `local:${process.env.ROBOT_MAGASIN ?? "tous"}` : "cloud",
-          mode: MODE, owner_id: process.env.ROBOT_MAGASIN ?? null, vu_le: new Date().toISOString(),
-        });
-      }).then(() => {}, () => {});
+      await battementNonJumele().catch(() => {});
     }
+    const etatDesktop = await desktop.actualiser();
+    if (etatDesktop === "arret") return;
+    if (pausePoste || etatDesktop === "pause") { await new Promise((r) => setTimeout(r, PAUSE_MS)); continue; }
     await declencherCron();
     await surveillerDepots().catch((e) => console.error("Dossiers du bureau :", e));
-    const m = await prendreMission().catch((e) => { console.error(e); return null; });
+    const m = await prendreMissionProtegee().catch((e) => { console.error(e); return null; });
     if (!m) {
-      if (await nouvelleVersion()) { console.log("Nouvelle version de Miya : redémarrage du robot."); process.exit(0); }
+      if (!desktop.actif && await nouvelleVersion()) { console.log("Nouvelle version de Miya : redémarrage du robot."); process.exit(0); }
       await new Promise((r) => setTimeout(r, PAUSE_MS)); continue;
     }
     console.log(`Mission ${m.id} : ${m.titre}`);
+    let signalEnCours = false;
+    const maintien = m.bailExecution ? setInterval(() => {
+      if (signalEnCours) return;
+      signalEnCours = true;
+      const signal = JUMELE
+        ? serveur("battement", { version: VERSION_ROBOT, demarre_le: DEMARRE_LE, occupe: true })
+        : battementNonJumele();
+      void signal.catch(() => {}).finally(() => { signalEnCours = false; });
+    }, 20_000) : undefined;
+    maintien?.unref();
     try {
+      await desktop.occuper(m.id);
       await executerMission(m);
     } catch (e) {
       console.error(m.id, e);
@@ -1821,6 +1868,26 @@ async function boucle() {
         await tache(m, `${m.titre} : refusée`, "Miya a refusé cette mission pour une raison de sécurité. Elle ne sera pas relancée automatiquement ; vérifiez la demande.");
         continue;
       }
+      if (m.bailExecution) {
+        // Une exception peut suivre un clic irréversible. Toute nouvelle tentative demande
+        // donc de vérifier d'abord ce qui a réellement été appliqué sur la plateforme.
+        const { data: courant } = await db.from("missions").select("donnees, journal, statut, resultat").eq("id", m.id).maybeSingle();
+        if (courant && ["en_cours", "prise_en_main", "terminee"].includes(courant.statut)) {
+          const donnees = (courant.donnees ?? {}) as Record<string, unknown> & { reprise?: Reprise };
+          const raison = "Mission interrompue : vérifiez la dernière opération sur la plateforme avant de reprendre.";
+          const reprise = memoriserReprise(raison, {
+            journal: (courant.journal ?? []) as Reprise["journal"],
+            telecharges: donnees.reprise?.telecharges ?? [], consignes: donnees.reprise?.consignes ?? [],
+            sensibles: donnees.reprise?.sensibles ?? [], tours: donnees.reprise?.tours ?? 0,
+          });
+          const { error } = await db.from("missions").update({
+            statut: "besoin_humain", resultat: { ...((courant.resultat ?? {}) as object), raison }, updated_at: new Date().toISOString(),
+            donnees: { ...donnees, reprise: { ...reprise, attente_verification: true } },
+          }).eq("id", m.id).eq("statut", courant.statut);
+          if (!error) await tache(m, `${m.titre} : vérification nécessaire`, raison);
+        }
+        continue;
+      }
       // Crédits Claude épuisés : inutile de réessayer, on prévient clairement l'opticien
       // Crédits épuisés (clé directe) ou service IA indisponible (relais du serveur Miya) : inutile de recommencer
       const credits = e instanceof Anthropic.APIError && /credit balance|momentanément indisponible|miya_error/i.test(e.message);
@@ -1833,6 +1900,11 @@ async function boucle() {
         resultat: { erreur: raison }, updated_at: new Date().toISOString(),
       }).eq("id", m.id);
       if (!encore) await tache(m, credits ? "⏸️ Service Miya momentanément indisponible" : `⚠️ ${m.titre} : échec technique`, raison);
+    } finally {
+      clearInterval(maintien);
+      await libererBail(m).catch(() => console.error("Bail non libéré :", m.id));
+      await desktop.liberer().catch(() => {});
+
     }
   }
 }

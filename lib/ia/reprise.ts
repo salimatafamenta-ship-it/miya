@@ -15,6 +15,7 @@ export type Reprise = {
   /** Actions sensibles faites avant la pause (relevées par le code, pas par l'IA). */
   sensibles?: ActionSensible[];
   /** Un humain a vérifié sur la plateforme et confirmé la reprise. */
+  attente_verification?: boolean;
   verifiee?: boolean;
   verifiee_par?: string;
   verifiee_le?: string;
@@ -44,6 +45,7 @@ export type ControleReprise = { bloquer: boolean; raisons: string[] };
 export function controleReprise(r: Reprise | null, ctx: { pecAvecDocument: boolean; pecDejaTraitee: boolean }): ControleReprise {
   if (!r || r.verifiee) return { bloquer: false, raisons: [] };
   const raisons: string[] = [];
+  if (r.attente_verification) raisons.push("Le résultat de la dernière opération doit être vérifié avant de reprendre");
   for (const s of (r.sensibles ?? []).slice(-10)) raisons.push(`Action déjà faite avant la pause : ${s.texte}`);
   if (ctx.pecAvecDocument && r.telecharges.length) raisons.push(`${r.telecharges.length} document(s) déjà récupéré(s) sur la plateforme`);
   if (ctx.pecDejaTraitee) raisons.push("La prise en charge porte déjà un numéro ou un statut définitif");

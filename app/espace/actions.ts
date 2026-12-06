@@ -13,6 +13,8 @@ import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
 import { TOUTES_QUESTIONS } from "@/lib/questionnaire";
 import { missionDepuisSavoir, procedureComplete } from "@/lib/savoirs";
 import { rangerDocument } from "@/lib/missions";
+import { verifierOperationVente } from "@/lib/vente-garde";
+import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { reprendreSiDocument } from "@/lib/attente";
 import { CONDITIONS_VENTE, COUVERTURES, RESPONSABLES_VERRES, TYPES_OPTIQUES, lireVente } from "@/lib/vente";
 import { instantaneProcessus, pointSchema, pointsDisponibles, type Methode, type TacheProcessus } from "@/lib/points-depart";
@@ -113,10 +115,11 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
   const historique = DEPART_VENTE.find((d) => d.id === identifiantDepart);
   const point = historique ? undefined : (await pointsDisponibles(supabase, user.id)).find((p) => p.id === identifiantDepart);
   if (!historique && !point) return { erreur: "Ce point de départ n’est plus disponible." };
-  if ((point?.heritage ?? historique?.id) === "ra" && vente.equipement !== "Lunettes") {
+  if ((!point?.etape_entree && (point?.heritage ?? historique?.id) === "ra") && vente.equipement !== "Lunettes") {
     return { erreur: "Le départ Renouvellement adapté nécessite un équipement lunettes." };
   }
   const depart = DEPART_VENTE.find((d) => d.id === (point?.heritage ?? (vente.typeOptique === TYPES_OPTIQUES[2] ? "ra" : historique?.id))) ?? DEPART_VENTE[0];
+  const etapeEntree = point?.etape_entree ?? depart.etape;
   const v = Object.fromEntries(["telephone", "mutuelle", "plateforme", "od", "og", "transition", "couleur", "notes"]
     .map((k) => [k, txt(form, k)]));
   const pieces = piecesDuFormulaire(form, "pieces");
@@ -141,14 +144,14 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
   const id = txt(form, "vente_id");
   if (!zod.string().uuid().safeParse(id).success) return { erreur: "Rechargez Nouvelle vente avant de créer le dossier." };
   const instantane = {
-    ...vente, point: point ? { id: point.id, nom: point.nom, dejaRealise: point.deja_realise } : { id: depart.id, nom: depart.label },
+    ...vente, etapeEntree, point: point ? { id: point.id, nom: point.nom, dejaRealise: point.deja_realise } : { id: depart.id, nom: depart.label },
     processus, plateforme: v.plateforme,
   };
   const champs = {
     ...Object.fromEntries(Object.entries({ mutuelle: v.mutuelle, transition: v.transition, couleur: v.transition === "Oui" ? v.couleur : "" }).filter(([, x]) => x)),
     vente: instantane,
   };
-  const { data, error: erreurDossier } = await supabase.from("dossiers").insert({ id, titre, type, etape: depart.etape, champs }).select("id").single();
+  const { data, error: erreurDossier } = await supabase.from("dossiers").insert({ id, titre, type, etape: etapeEntree, champs }).select("id").single();
   if (erreurDossier?.code === "23505") {
     const { data: deja } = await supabase.from("dossiers").select("id").eq("id", id).eq("owner_id", user.id).maybeSingle();
     if (deja) redirect(`/espace/dossiers/${deja.id}`);
@@ -165,7 +168,7 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
   }
   if (vente.avecLentilles) {
     const { data: enfant } = await supabase.from("dossiers").insert({
-      titre, type: "Lentilles", etape: depart.etape, parent_id: data.id,
+      titre, type: "Lentilles", etape: etapeEntree, parent_id: data.id,
       champs: { mutuelle: v.mutuelle, vente: { ...instantane, equipement: "Lentilles", typeOptique: null, commande: null, avecLentilles: false, processus: null } },
     }).select("id").single();
     if (!enfant) await noter(supabase, data.id, "Le sous-dossier lentilles n’a pas pu être créé.");
@@ -401,14 +404,19 @@ export async function ajouterTacheDossier(form: FormData) {
 
 // Les actions relisent le résultat en base (jamais depuis le navigateur)
 export async function enregistrerFacture(runId: string) {
-  const { supabase, output: o, dossierId } = await lireRun(runId);
+  const { supabase, user, output: o, dossierId } = await lireRun(runId);
+  if (dossierId) {
+    const garde = await verifierOperationVente(supabase, user.id, dossierId, "facturation");
+    if (garde.erreur) throw new Error(garde.erreur);
+    if (garde.garanties && !valideFactureSansTiersPayant(o, garde.garanties)) {
+      throw new Error("Les montants de la facture ne correspondent pas aux garanties vérifiées.");
+    }
+  }
   const annee = new Date().getFullYear();
   const { count } = await supabase.from("factures").select("id", { count: "exact", head: true })
     .gte("date_emission", `${annee}-01-01`);
   const echeance = new Date(Date.now() + Number(o.echeance_jours ?? 30) * 86400000).toISOString().slice(0, 10);
   const numero = `F-${annee}-${String((count ?? 0) + 1).padStart(4, "0")}`;
-  await noter(supabase, dossierId, `Facture ${numero} enregistrée : ${o.total_ttc} € TTC (Sécu ${o.part_secu} €, mutuelle ${o.part_mutuelle} €, client ${o.reste_a_charge} €), échéance ${echeance}.`);
-  if (dossierId) await supabase.from("dossiers").update({ etape: "facture" }).eq("id", dossierId);
   const { error } = await supabase.from("factures").insert({
     numero, dossier_id: dossierId,
     client_nom: o.client_nom, montant_ttc: o.total_ttc, part_secu: o.part_secu,
@@ -416,6 +424,8 @@ export async function enregistrerFacture(runId: string) {
     statut: "emise", echeance, details: o,
   });
   if (error) throw new Error(error.message);
+  await noter(supabase, dossierId, `Facture ${numero} enregistrée : ${o.total_ttc} € TTC (Sécu ${o.part_secu} €, mutuelle ${o.part_mutuelle} €, client ${o.reste_a_charge} €), échéance ${echeance}.`);
+  if (dossierId) await supabase.from("dossiers").update({ etape: "facture" }).eq("id", dossierId);
   redirect("/espace/factures");
 }
 
@@ -1268,6 +1278,8 @@ export async function lancerTacheMiya(form: FormData) {
 // ---------------------------------------------------------------- Missions du robot navigateur
 export type EtatMission = {
   titre: string; statut: string; maj: string; image: string | null;
+  type?: string;
+  tacheFormationId?: string;
   etapes: { t: string; texte: string }[]; resultat: Record<string, unknown>; dossierId: string | null;
   /** La mission attend mais aucun robot n'est allumé pour ce magasin. */
   robotAbsent: "local" | "cloud" | null;
@@ -1293,16 +1305,25 @@ export async function annulerMission(id: string) {
 
 /** Prise en main en direct : un geste de l'opticien transmis au robot (clic, saisie, touche…). */
 export async function envoyerCommande(missionId: string, type: (typeof COMMANDES)[number], donnees: Record<string, unknown> = {}) {
-  if (!COMMANDES.includes(type)) return;
-  const { supabase } = await requireUser();
-  await supabase.from("commandes_mission").insert({ mission_id: missionId, type, donnees });
+  if (!COMMANDES.includes(type)) return { ok: false };
+  const { supabase, user } = await requireUser();
+  const { data: mission } = await supabase.from("missions").select("statut")
+    .eq("id", missionId).eq("owner_id", user.id).maybeSingle();
+  if (!mission) return { ok: false };
+  const { statut } = mission;
+  const autorise = type === "arreter" || type === "consigne"
+    ? ["en_attente", "en_cours", "prise_en_main"].includes(statut)
+    : type === "prendre" ? statut === "en_cours" : statut === "prise_en_main";
+  if (!autorise) return { ok: false };
+  const { error } = await supabase.from("commandes_mission").insert({ mission_id: missionId, type, donnees });
+  return { ok: !error };
 }
 
 /** Vue « En direct » : dernier écran du robot + ses étapes (appelée toutes les 2 s par la page). */
 export async function etatMission(id: string): Promise<EtatMission | null> {
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
   const { data: m } = await supabase.from("missions")
-    .select("titre, statut, journal, capture, resultat, dossier_id, updated_at").eq("id", id).maybeSingle();
+    .select("titre, statut, type, donnees, journal, capture, resultat, dossier_id, updated_at").eq("id", id).maybeSingle();
   if (!m) return null;
   let image: string | null = null;
   if (m.capture) {
@@ -1330,17 +1351,16 @@ export async function etatMission(id: string): Promise<EtatMission | null> {
       .gte("vu_le", new Date(Date.now() - 30_000).toISOString()).limit(1);
     if (!vus?.length) robotAbsent = mode;
   }
+  const formation = (m.donnees ?? {}) as { savoir_faire_id?: unknown };
   return {
     robotAbsent, occupe,
-    titre: m.titre, statut: m.statut, maj: m.updated_at, image, dossierId: m.dossier_id,
+    tacheFormationId: m.type === "apprentissage" && user.app_metadata?.role === "admin" &&
+      typeof formation.savoir_faire_id === "string" ? formation.savoir_faire_id : undefined,
+    titre: m.titre, statut: m.statut, type: m.type, maj: m.updated_at, image, dossierId: m.dossier_id,
     etapes: ((m.journal ?? []) as { t: string; texte: string }[]).slice(-40),
     resultat: (m.resultat ?? {}) as Record<string, unknown>,
   };
 }
-/** Reprises de missions en pause de budget autorisées à l'opticien ; au-delà, seul le créateur décide. */
-/** Reste minimal sur le plafond de la mission pour qu'une reprise ait un sens (un tour du robot). */
-const RESTE_MIN_REPRISE_USD = 0.5;
-
 /**
  * Relance une mission. Une reprise après pause budget NE remet PAS le compteur à zéro : le plafond de la mission est
  * cumulé (toutes reprises comprises) et seule la créatrice peut l'augmenter (supplément, page Consommation IA).
@@ -1352,7 +1372,7 @@ export async function relancerMission(id: string) {
   if (m.statut === "pause_budget") {
     const { data: dispo, error } = await createAdminClient().rpc("ia_disponible", { p_owner: user.id, p_operation: m.id });
     const d = (dispo ?? {}) as { installe?: boolean; reste?: number | null };
-    if (error || !d.installe || (d.reste !== null && d.reste !== undefined && Number(d.reste) < RESTE_MIN_REPRISE_USD)) {
+    if (error || !d.installe || (d.reste !== null && d.reste !== undefined && (!Number.isFinite(Number(d.reste)) || Number(d.reste) <= 0))) {
       redirect("/espace/missions?info=budget");
     }
   }
@@ -1436,6 +1456,7 @@ export async function enregistrerPointDepart(id: string | null, form: FormData) 
   const { supabase, user } = await requireCreateur();
   const lu = pointSchema.safeParse({
     nom: txt(form, "nom"), description: txt(form, "description"), heritage: txt(form, "heritage"), processus_id: txt(form, "processus"),
+    etape_entree: txt(form, "etape_entree") || null,
     requis: form.getAll("requis"), documents: form.getAll("documents"), deja_realise: txt(form, "deja_realise"),
     position: txt(form, "position"), magasin_id: txt(form, "magasin") || null, actif: form.has("actif"), publie: form.has("publie"),
   });

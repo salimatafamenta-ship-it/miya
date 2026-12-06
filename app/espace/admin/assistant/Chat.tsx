@@ -1,17 +1,25 @@
 "use client";
 
-import { ArrowDown, ArrowUp, Check, Circle, CircleAlert, CircleHelp, Clock, ListChecks, Megaphone, Monitor, Receipt, Square, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Circle, CircleAlert, CircleHelp, Clock, FlaskConical, Gauge, GraduationCap, ListChecks, Square, Store, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { LIBELLE_OUTIL, type Action, type Bulle } from "@/lib/assistant-admin/affichage";
 
 const SUGGESTIONS = [
-  { titre: "Essais cette semaine", message: "Où en sont les essais cette semaine ?", Icone: Monitor },
-  { titre: "Prolonge l’essai pilote de 14 jours", message: "Prolonge l'essai du magasin pilote de 14 jours", Icone: Clock },
-  { titre: "Crée une tâche PEC Almerys My Easy", message: "Crée une tâche « Demande de PEC Almerys » sur My Easy, étape par étape", Icone: ListChecks },
-  { titre: "Factures en retard", message: "Quelles factures sont en retard ?", Icone: Receipt },
-  { titre: "Prépare une annonce Miya", message: "Mets une annonce : « Nouveau : Miya facture maintenant sur Viamedis »", Icone: Megaphone },
+  { titre: "Former Miya", href: "/espace/admin/intelligence?espace=former", Icone: GraduationCap },
+  { titre: "Créer un processus", href: "/espace/admin/taches/points-de-depart#processus", Icone: ListChecks },
+  { titre: "Consulter les essais", href: "/espace/missions", Icone: FlaskConical },
+  { titre: "Analyser les dépenses", href: "/espace/admin/consommation", Icone: Gauge },
+  { titre: "Ouvrir le magasin pilote", href: "/espace/admin/magasin-pilote", Icone: Store },
+];
+
+const EXEMPLES = [
+  ["Essais cette semaine", "Où en sont les essais cette semaine ?"],
+  ["Prolonger l’essai pilote de 14 jours", "Prolonge l'essai du magasin pilote de 14 jours"],
+  ["Créer une tâche PEC Almerys My Easy", "Crée une tâche « Demande de PEC Almerys » sur My Easy, étape par étape"],
+  ["Factures en retard", "Quelles factures sont en retard ?"],
+  ["Préparer une annonce Miya", "Mets une annonce : « Nouveau : Miya facture maintenant sur Viamedis »"],
 ];
 
 /** Gras **…**, listes « - » et paragraphes : de quoi lire une réponse sans injecter de HTML. */
@@ -34,7 +42,7 @@ function Texte({ v }: { v: string }) {
   );
 }
 
-export function Chat({ conversationId, initial }: { conversationId: string | null; initial: Bulle[] }) {
+export function Chat({ conversationId, ownerId, initial }: { conversationId: string | null; ownerId: string; initial: Bulle[] }) {
   const router = useRouter();
   const [bulles, setBulles] = useState<Bulle[]>(initial);
   const [saisie, setSaisie] = useState("");
@@ -47,6 +55,19 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
   const zoneRef = useRef<HTMLTextAreaElement>(null);
   const arretRef = useRef<AbortController | null>(null);
   const [confirmant, setConfirmant] = useState<string | null>(null);
+
+  const cleBrouillon = `miya-brouillon-assistant:${ownerId}:${conversationId ?? "nouvelle"}`;
+  useEffect(() => {
+    try { setSaisie(sessionStorage.getItem(cleBrouillon) ?? ""); } catch { /* stockage indisponible */ }
+  }, [cleBrouillon]);
+
+  function modifierSaisie(texte: string) {
+    setSaisie(texte);
+    try {
+      if (texte) sessionStorage.setItem(cleBrouillon, texte);
+      else sessionStorage.removeItem(cleBrouillon);
+    } catch { /* stockage indisponible */ }
+  }
 
   useEffect(() => { const fil = filRef.current; if (fil && suivreFil.current) fil.scrollTop = fil.scrollHeight; }, [bulles]);
   function positionFil() {
@@ -72,7 +93,7 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
   async function envoyer(texte: string) {
     const message = texte.trim();
     if (!message || enCours) return;
-    setSaisie("");
+    modifierSaisie("");
     suivreFil.current = true;
     setRetourBas(false);
     setEnCours(true);
@@ -170,8 +191,15 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
             <h1>Que souhaitez-vous faire aujourd’hui ?</h1>
             <p className="muted">Je vous aide à piloter Miya et à enrichir ses compétences.</p>
             <div className="chat-suggestions">
-              {SUGGESTIONS.map(({titre,message,Icone}) => <button key={titre} type="button" className="puce secondary suggestion-miya" onClick={() => {setSaisie(message);zoneRef.current?.focus();}}><Icone size={18} strokeWidth={1.75} aria-hidden/><span>{titre}</span></button>)}
+              {SUGGESTIONS.map(({ titre, href, Icone }) => <Link key={href} href={href} className="puce secondary suggestion-miya"><Icone size={18} strokeWidth={1.75} aria-hidden /><span>{titre}</span></Link>)}
             </div>
+            <details className="chat-exemples">
+              <summary>Exemples de demandes</summary>
+              <div className="chat-suggestions">
+                {EXEMPLES.map(([titre, message]) => <button key={titre} type="button" className="puce secondary suggestion-miya"
+                  onClick={() => { modifierSaisie(message); zoneRef.current?.focus(); }}>{titre}</button>)}
+              </div>
+            </details>
           </div>
         ) : bulles.map((b, i) => (
           <div key={i} className={`message ${b.role}`}>
@@ -218,7 +246,7 @@ export function Chat({ conversationId, initial }: { conversationId: string | nul
       {retourBas && <div className="chat-retour"><button type="button" className="btn secondaire" onClick={revenirEnBas}><ArrowDown size={18} strokeWidth={1.75} aria-hidden /> Dernier message</button></div>}
       <form className="chat-saisie" onSubmit={(e) => { e.preventDefault(); envoyer(saisie); }}>
         <div className="composer">
-          <textarea ref={zoneRef} rows={1} value={saisie} onChange={(e) => setSaisie(e.target.value)}
+          <textarea ref={zoneRef} rows={1} value={saisie} onChange={(e) => modifierSaisie(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); envoyer(saisie); } }}
             placeholder="Demandez quelque chose à Miya…" aria-label="Message" />
           <div className="composer-outils"><span className="composer-role">Assistant créateur</span>

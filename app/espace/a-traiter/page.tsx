@@ -7,15 +7,15 @@ const I={size:20,strokeWidth:1.75,"aria-hidden":true} as const;
 export default async function ATraiter() {
   const { supabase } = await requireUser();
   const [missions, dossiers, taches] = await Promise.all([
-    supabase.from("missions").select("id,titre,statut,dossier_id,updated_at").in("statut",["a_valider","attente_document","besoin_humain","prise_en_main"]).order("updated_at",{ascending:false}).limit(100),
+    supabase.from("missions").select("id,titre,statut,dossier_id,updated_at").in("statut",["a_valider","attente_document","besoin_humain","prise_en_main","pause_budget"]).order("updated_at",{ascending:false}).limit(100),
     supabase.from("dossiers").select("id,titre,attente,updated_at").eq("etape","attente_document").order("updated_at",{ascending:false}).limit(100),
     supabase.from("taches").select("id,titre,detail,type,lien,created_at").eq("statut","a_faire").order("created_at",{ascending:false}).limit(100),
   ]);
   const validations=(missions.data??[]).filter(m=>m.statut==="a_valider");
-  const interventions=(missions.data??[]).filter(m=>["besoin_humain","prise_en_main"].includes(m.statut));
+  const interventions=(missions.data??[]).filter(m=>["besoin_humain","prise_en_main","pause_budget"].includes(m.statut));
   const dossierIds=new Set((dossiers.data??[]).map(d=>d.id));
   const documents=(missions.data??[]).filter(m=>m.statut==="attente_document"&&!dossierIds.has(m.dossier_id));
-  const lienMission=(m:{id:string;titre:string;statut:string})=><li key={m.id}><Link href={`/espace/missions/${m.id}`} className="ligne-lien"><Hand {...I}/><span className="ligne-texte"><strong>{m.titre}</strong><small>{m.statut==="a_valider"?"À valider":m.statut==="attente_document"?"Document manquant":m.statut==="prise_en_main"?"À vous la main":"Intervention nécessaire"}</small></span><ChevronRight {...I}/></Link></li>;
+  const lienMission=(m:{id:string;titre:string;statut:string})=><li key={m.id}><Link href={`/espace/missions/${m.id}`} className="ligne-lien"><Hand {...I}/><span className="ligne-texte"><strong>{m.titre}</strong><small>{m.statut==="a_valider"?"À valider":m.statut==="attente_document"?"Document manquant":m.statut==="prise_en_main"?"À vous la main":m.statut==="pause_budget"?"Pause budgétaire":"Intervention nécessaire"}</small></span><ChevronRight {...I}/></Link></li>;
   return <div className="page a-traiter-page">
     <header className="page-tete"><div><h1>À traiter</h1><p className="page-sous">Les situations qui demandent votre intervention. Les missions du robot restent dans Missions web.</p></div><Link href="/espace/missions" className="btn secondaire">Missions web</Link></header>
     <div className="a-traiter-sections">
