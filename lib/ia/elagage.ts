@@ -65,7 +65,11 @@ export function oublierAnciennesLectures(messages: Anthropic.MessageParam[]) {
 /** Retire d'un coup les anciennes captures (et les anciens PDF joints) quand un seuil est dépassé. Renvoie true si retiré. */
 export function elaguerParLots(messages: Anthropic.MessageParam[], seuilCaptures = SEUIL_CAPTURES): boolean {
   const { captures, lectures, octets } = mesurer(messages);
-  if (captures <= seuilCaptures && lectures <= SEUIL_LECTURES && octets <= SEUIL_OCTETS) return false;
+  if (captures <= SEUIL_CAPTURES && lectures <= SEUIL_LECTURES && octets <= SEUIL_OCTETS) {
+    if (captures <= seuilCaptures) return false;
+    oublierAnciennesCaptures(messages);
+    return true;
+  }
   // Un seul retrait groupé (le cache est réécrit une fois) : captures ET lectures anciennes
   oublierAnciennesCaptures(messages);
   oublierAnciennesLectures(messages);

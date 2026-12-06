@@ -159,6 +159,7 @@ type Params = {
   output_config?: { effort?: string | null } | null;
 };
 
+export const BUDGET_SORTIE_MINIMALE = "budget_insuffisant_pour_sortie_minimale";
 const SORTIE_MIN_ROBOT = 1_024;
 
 const chiffreBudget = (value: unknown) =>
@@ -215,7 +216,7 @@ export async function reserverAppel<P extends Params>(
     }
     if (max < SORTIE_MIN_ROBOT) {
       console.warn("[budget IA] sortie minimale hors budget", { mission: suivi.missionId, modele: params.model, sortieMin: SORTIE_MIN_ROBOT });
-      e.detail.diagnostic = "budget_insuffisant_pour_sortie_minimale";
+      e.detail.diagnostic = BUDGET_SORTIE_MINIMALE;
       throw e;
     }
     const ajustement = await reserverPour({ ...params, max_tokens: max });

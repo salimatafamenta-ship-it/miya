@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { estRefus, robotDepuisRequete } from "@/lib/robot-miya";
 import { alerterCreateur } from "@/lib/alerte-createur";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { categorieMission, estBudgetAtteint, finaliser, reserverAppel, type Suivi } from "@/lib/ia/budget";
+import { BUDGET_SORTIE_MINIMALE, categorieMission, estBudgetAtteint, finaliser, reserverAppel, type Suivi } from "@/lib/ia/budget";
 import { ROUTES_RELAIS, requeteRoutable, verifierRequeteRelais } from "@/lib/ia/relais";
 import { adapterParams, categoriePlafond, chaine, lireReglages, NIVEAUX, verdictTexte, type Niveau } from "@/lib/ia/routeur";
 import { ENTETE_SORTIE_ADAPTATIVE, niveauTour } from "@/lib/ia/robot-strategie";
@@ -18,8 +18,10 @@ import { ENTETE_SORTIE_ADAPTATIVE, niveauTour } from "@/lib/ia/robot-strategie";
  */
 export const maxDuration = 300;
 
-const FORMAT = (message: string, statut: number, code?: string) =>
-  NextResponse.json({ type: "error", error: { type: "miya_error", message, ...(code ? { code } : {}) } }, { status: statut });
+const FORMAT = (message: string, statut: number, code?: string, diagnostic?: string) =>
+  NextResponse.json({ type: "error", error: {
+    type: "miya_error", message, ...(code ? { code } : {}), ...(diagnostic ? { diagnostic } : {}),
+  } }, { status: statut });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Db = ReturnType<typeof createAdminClient>;
@@ -117,7 +119,8 @@ async function envoyer(
     if (!estBudgetAtteint(e)) throw e;
     // 402 : jamais réessayé automatiquement par le robot (contrairement à 429 et 5xx)
     const code = e.raison === "operation" ? "budget_operation" : e.raison === "magasin" ? "budget_magasin" : "budget_campagne";
-    return { erreur: FORMAT(e.raison === "operation" ? e.message : "Service Miya momentanément indisponible : l'équipe Miya a été prévenue.", 402, code) };
+    const diagnostic = e.detail.diagnostic === BUDGET_SORTIE_MINIMALE ? BUDGET_SORTIE_MINIMALE : undefined;
+    return { erreur: FORMAT(e.raison === "operation" ? e.message : "Service Miya momentanément indisponible : l'équipe Miya a été prévenue.", 402, code, diagnostic) };
   }
 
   const { reservation } = appel;

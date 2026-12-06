@@ -16,6 +16,10 @@ export function sortieReduiteTronquee(reponse: { stop_reason?: string | null; so
   return reponse.stop_reason === "max_tokens" && reponse.sortieReduite === true;
 }
 
+export function gestesPourApprentissage(gestes: readonly string[]) {
+  return gestes.filter((g) => !g.startsWith("Consigne : ") && !g.startsWith("(échec") && g !== "Saisie du mot de passe (masqué)");
+}
+
 export const CATEGORIES_ROBOT = ["simple", "standard", "complexe", "decouverte"] as const;
 
 /** Clé de réglage de la boucle du robot pour une catégorie de mission. */
@@ -63,6 +67,7 @@ export const TOURS_MAX_PAR_NIVEAU: Record<string, number> = { simple: 25, standa
  * `evenement` : ce qui vient de se passer ; « tour » = fin de tour ordinaire (contrôle des seuils).
  */
 export function escalade(etat: EtatTour, evenement: Declencheur | "tour"): { vers: Niveau; raison: Declencheur } | null {
+  if (evenement === "prise_en_main") return null;
   const vers = niveauSuivant(etat.niveau);
   if (!vers) return null;
   if (evenement !== "tour") return { vers, raison: evenement };

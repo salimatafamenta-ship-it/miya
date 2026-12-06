@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
 import { categoriePlafond, routageValide } from "../lib/ia/routeur";
-import { cleTour, escalade, niveauTour, texteLecture, TOURS_MAX_PAR_NIVEAU, type EtatTour } from "../lib/ia/robot-strategie";
+import { cleTour, escalade, gestesPourApprentissage, niveauTour, texteLecture, TOURS_MAX_PAR_NIVEAU, type EtatTour } from "../lib/ia/robot-strategie";
 import { elaguerParLots, mesurer, LECTURES_GARDEES } from "../lib/ia/elagage";
 
 test("robot : modèle de départ selon la catégorie ; sans réglage tout reste sur Opus ; découverte toujours Opus", () => {
@@ -30,7 +30,7 @@ test("robot : catégorie de plafond tirée de la clé de mission", () => {
 test("robot : escalade vers le haut seulement, sur blocage ; jamais au-delà d'Opus", () => {
   const e = (x: Partial<EtatTour>): EtatTour => ({ niveau: "haiku", categorie: "simple", tours: 1, echecsDeSuite: 0, ...x });
   assert.equal(escalade(e({}), "tour"), null, "tour ordinaire : rien");
-  assert.deepEqual(escalade(e({}), "prise_en_main"), { vers: "sonnet", raison: "prise_en_main" });
+  assert.equal(escalade(e({}), "prise_en_main"), null);
   assert.deepEqual(escalade(e({ niveau: "sonnet" }), "abandon"), { vers: "opus", raison: "abandon" });
   assert.deepEqual(escalade(e({ echecsDeSuite: 2 }), "tour"), { vers: "sonnet", raison: "echecs_repetes" });
   assert.deepEqual(escalade(e({ tours: TOURS_MAX_PAR_NIVEAU.simple }), "tour"), { vers: "sonnet", raison: "trop_de_tours" });
@@ -66,4 +66,11 @@ test("robot : élagage groupé des anciennes lectures longues (les 2 dernières 
   assert.equal(textes.filter((t) => t.startsWith("lecture")).length, LECTURES_GARDEES);
   assert.ok(textes[4].startsWith("lecture 4") && textes[3].startsWith("lecture 3"), "les plus récentes sont gardées");
   assert.ok(mesurer(messages).lectures <= 2 * 40_020);
+});
+
+
+test("la consigne seule, les erreurs et la saisie masquée ne déclenchent pas l’apprentissage", () => {
+  const sansManipulation = ["Consigne : cherchez l’onglet suivant", "(échec : réseau)", "Saisie du mot de passe (masqué)"];
+  assert.deepEqual(gestesPourApprentissage(sansManipulation), []);
+  assert.deepEqual(gestesPourApprentissage([...sansManipulation, "Clic sur « Clients »"]), ["Clic sur « Clients »"]);
 });

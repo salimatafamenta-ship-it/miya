@@ -8,4 +8,4 @@ Le robot élague plus tôt les anciennes captures d’une mission simple, garde 
 
 ## Retour arrière
 
-Sur une branche de recette, annuler le commit de réservation dynamique avec `git revert`, puis exécuter les tests et la compilation. Le retour rétablit les deux limites précédentes. Après validation séparée, publier ensemble le relais et le bundle Windows, et aligner le robot cloud. Conserver les missions, l’historique, les plafonds et les paramètres du magasin.
+Sur une branche de recette, annuler le commit « Distinguer le budget insuffisant dans la reprise du robot », puis le commit « Ajuster les réservations au solde et limiter les dépenses annexes » avec `git revert`, puis exécuter les tests et la compilation. Le retour rétablit les deux limites précédentes. Après validation séparée, publier ensemble le relais et le bundle Windows, et aligner le robot cloud. Conserver les missions, l’historique, les plafonds et les paramètres du magasin.

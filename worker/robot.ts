@@ -28,11 +28,11 @@ import { chromium, type BrowserContext, type Page } from "playwright";
 import { dechiffrer } from "../lib/crypto-core";
 import { GUIDE_MYEASY, estMyEasy } from "../lib/guides/myeasy";
 import { connaissancesEnTexte, sansConnaissances } from "../lib/connaissances-serveur";
-import { BudgetAtteint, categorieMission, estBudgetAtteint, suivreAppel, type Suivi } from "../lib/ia/budget";
+import { BUDGET_SORTIE_MINIMALE, BudgetAtteint, categorieMission, estBudgetAtteint, suivreAppel, type Suivi } from "../lib/ia/budget";
 import { compteurs } from "../lib/ia/modeles";
 import { requeteRoutable } from "../lib/ia/relais";
 import { adapterParams, categoriePlafond, chaine, lireReglages, lireRoutage, MODELE_DE, NIVEAUX, parEscalade, verdictTexte, type Niveau } from "../lib/ia/routeur";
-import { escalade, LIBELLE_DECLENCHEUR, mesuresVides, ENTETE_SORTIE_ADAPTATIVE, niveauTour, sortieReduiteTronquee, texteLecture, type Declencheur, type EtatTour, type MesuresRobot } from "../lib/ia/robot-strategie";
+import { escalade, gestesPourApprentissage, LIBELLE_DECLENCHEUR, mesuresVides, ENTETE_SORTIE_ADAPTATIVE, niveauTour, sortieReduiteTronquee, texteLecture, type Declencheur, type EtatTour, type MesuresRobot } from "../lib/ia/robot-strategie";
 import { elaguerParLots, oublierAnciennesCaptures } from "../lib/ia/elagage";
 import { executerProcedure, proposerProcedure, type ActionProcedure } from "../lib/procedures/moteur";
 import { navigateurProcedure, observerGesteProcedure } from "../lib/procedures/playwright";
@@ -138,9 +138,11 @@ async function appelIA(
       return sortieReduite ? { ...message, sortieReduite } : message;
     } catch (e) {
       // Refus du budget par le relais (402, jamais réessayé)
-      const code = e instanceof Anthropic.APIError && e.status === 402
-        ? (e.error as { error?: { code?: string } } | undefined)?.error?.code : undefined;
-      if (code === "budget_operation") throw new BudgetAtteint("operation");
+      const budgetRelais = e instanceof Anthropic.APIError && e.status === 402
+        ? (e.error as { error?: { code?: string; diagnostic?: string } } | undefined)?.error : undefined;
+      const code = budgetRelais?.code;
+      if (code === "budget_operation") throw new BudgetAtteint("operation",
+        budgetRelais?.diagnostic === BUDGET_SORTIE_MINIMALE ? { diagnostic: BUDGET_SORTIE_MINIMALE } : {});
       if (code === "budget_magasin") throw new BudgetAtteint("magasin");
       if (code === "budget_campagne") throw new BudgetAtteint("campagne");
       throw e;
@@ -708,7 +710,7 @@ async function executerMission(m: Mission) {
     journal.push({ t: new Date().toISOString(), texte: rendu ? "🤖 Miya reprend la main." : "⏱️ Délai de prise en main écoulé, Miya reprend." });
     await diffuser();
     derniersGestes = gestes;
-    const manipulations = gestes.filter((g) => !g.startsWith("Consigne : ") && !g.startsWith("(échec") && g !== "Saisie du mot de passe (masqué)");
+    const manipulations = gestesPourApprentissage(gestes);
     if (!arrete && manipulations.length && opts.apprendreApres !== false) await apprendre(raison, manipulations);
     return gestes.length
       ? `L'opticien a repris la main (« ${raison} ») et a fait, dans l'ordre :\n- ${gestes.join("\n- ")}\nIl t'a rendu la main. Prends une capture d'écran et continue la mission là où il l'a laissée.`
@@ -1345,16 +1347,18 @@ async function mettreEnPauseBudget(
   m: Mission, donnees: Record<string, unknown>, e: BudgetAtteint,
   etat: { journal: { t: string; texte: string }[]; telecharges: string[]; consignes: string[]; sensibles: ActionSensible[]; tours: number; mesures?: MesuresRobot }, capture: string,
 ) {
-  const raison = e.raison === "operation" ? "plafond de dépense de la mission atteint"
+  const minimumInsuffisant = e.detail.diagnostic === BUDGET_SORTIE_MINIMALE;
+  const raison = e.raison === "operation"
+    ? (minimumInsuffisant ? "budget restant insuffisant pour la plus petite requête autorisée" : "réservation refusée par le plafond de la mission")
     : e.raison === "magasin" ? "plafond de dépense du magasin atteint" : "budget IA indisponible ou atteint";
   etat.journal.push({ t: new Date().toISOString(), texte: `Pause : ${raison}. L'état est sauvegardé, la mission pourra reprendre sans refaire ce qui est déjà fait.` });
   const reprise = memoriserReprise(raison, etat);
   await db.from("missions").update({
     statut: "pause_budget", donnees: { ...donnees, reprise }, journal: etat.journal, capture,
-    resultat: { raison: `Pause : ${raison}.`, ...(etat.mesures ? { mesures: etat.mesures } : {}) }, updated_at: new Date().toISOString(),
+    resultat: { raison: `Pause : ${raison}.`, ...(minimumInsuffisant ? { diagnostic: BUDGET_SORTIE_MINIMALE } : {}), ...(etat.mesures ? { mesures: etat.mesures } : {}) }, updated_at: new Date().toISOString(),
   }).eq("id", m.id);
   await tache(m, `${m.titre} : en pause`, e.raison === "operation"
-    ? "Cette mission a atteint son plafond de dépense. Rien n'est perdu : l'équipe Miya a été prévenue et peut accorder un supplément ; la mission reprendra alors là où elle s'est arrêtée (bouton « Reprendre » de la page Missions)."
+    ? "Le plafond de dépense ne permet pas de réserver le prochain appel. Rien n'est perdu : l'équipe Miya a été prévenue et peut accorder un supplément ; la mission reprendra alors là où elle s'est arrêtée (bouton « Reprendre » de la page Missions)."
     : "Miya est momentanément indisponible : l'équipe Miya a été prévenue. La mission reprendra là où elle s'est arrêtée (bouton « Reprendre » de la page Missions).");
   await noter(m, `Mission « ${m.titre} » en pause : ${raison}.`);
 }

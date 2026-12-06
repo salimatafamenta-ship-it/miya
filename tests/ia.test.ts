@@ -411,3 +411,33 @@ test("adaptation avec marge : la réservation utilise le solde sans le dépasser
   assert.ok(simulation.montants[1] * 1.15 <= solde);
   assert.ok(Number(borneRequete({ ...tourSonnet, max_tokens: params.max_tokens + 1 }).usd.toFixed(6)) * 1.15 > solde);
 });
+
+test("chiffres du pilote en simulation : le solde décide de la sortie Opus sur un contexte fictif", async () => {
+  const simulation = budgetMissionSimulee(0.162704);
+  const opus = { ...tourSonnet, model: "claude-opus-5-5", system: "Contexte fictif. ".repeat(5_500) };
+  const rep = await reserverAppel(simulation.db, suiviTour, opus, adaptatif);
+  assert.equal(rep.params.model, opus.model);
+  assert.ok(rep.params.max_tokens > 1_024 && rep.params.max_tokens < 16_000);
+  assert.ok(simulation.montants[0] > 0.337296);
+  assert.ok(simulation.montants[1] <= 0.337296);
+  const vide = budgetMissionSimulee(0.49);
+  await assert.rejects(reserverAppel(vide.db, suiviTour, opus, adaptatif),
+    (e) => e instanceof BudgetAtteint && e.detail.diagnostic === "budget_insuffisant_pour_sortie_minimale");
+});
+
+test("élagage anticipé des captures : le texte associé et l’intervention humaine restent intacts", () => {
+  const intervention = "Consigne fictive. ".repeat(300);
+  const messages: Anthropic.MessageParam[] = [
+    { role: "user", content: "Instruction de départ." },
+    { role: "user", content: [{ type: "tool_result", tool_use_id: "main-fictive", content: intervention }] },
+    ...Array.from({ length: 7 }, (_, i) => capture(i)),
+  ];
+  const ancien = messages[2].content;
+  if (typeof ancien !== "string" && ancien[0].type === "tool_result" && Array.isArray(ancien[0].content)) {
+    ancien[0].content.push({ type: "text", text: "Observation indispensable." });
+  }
+  assert.equal(elaguerParLots(messages, 6), true);
+  assert.equal(mesurer(messages).captures, 3);
+  assert.ok(JSON.stringify(messages[1]).includes(intervention));
+  assert.ok(JSON.stringify(messages[2]).includes("Observation indispensable."));
+});
