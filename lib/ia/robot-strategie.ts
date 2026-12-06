@@ -16,14 +16,6 @@ export function sortieReduiteTronquee(reponse: { stop_reason?: string | null; so
   return reponse.stop_reason === "max_tokens" && reponse.sortieReduite === true;
 }
 
-export async function apprendreConsignesFinales(
-  consignes: string[], interruption: { pauseBudget: boolean; sortieTronquee: boolean },
-  apprendre: (raison: string, gestes: string[]) => Promise<void>,
-) {
-  if (!consignes.length || interruption.pauseBudget || interruption.sortieTronquee) return;
-  await apprendre("consignes données par l'opticien pendant la mission", consignes.map((c) => `Consigne : ${c}`));
-}
-
 export const CATEGORIES_ROBOT = ["simple", "standard", "complexe", "decouverte"] as const;
 
 /** Clé de réglage de la boucle du robot pour une catégorie de mission. */

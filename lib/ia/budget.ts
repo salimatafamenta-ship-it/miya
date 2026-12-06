@@ -159,12 +159,12 @@ type Params = {
   output_config?: { effort?: string | null } | null;
 };
 
-const SORTIE_REDUITE_ROBOT = 4_096;
+const SORTIE_MIN_ROBOT = 1_024;
 
-/**
- * Un refus du plafond de mission peut autoriser une seconde demande de réservation.
- * La catégorie vient du refus SQL : c'est celle qui a été figée pour cette opération.
- */
+const chiffreBudget = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+
+/** Ajuste la sortie à partir du constat SQL, puis soumet la nouvelle borne au même verrou budgétaire. */
 export async function reserverAppel<P extends Params>(
   db: ClientRpc, suivi: Suivi, params: P,
   opts: { prefixeEnCache?: number; sortieAdaptative?: boolean } = {},
@@ -172,19 +172,55 @@ export async function reserverAppel<P extends Params>(
   const reserverPour = async (p: P) => {
     const borne = borneRequete(p).usd;
     const estimation = estimerRequete(p, suivi.route, opts.prefixeEnCache).usd;
-    return { reservation: await reserver(db, suivi, borne, Math.min(estimation, borne)), params: p };
+    try {
+      return { reservation: await reserver(db, suivi, borne, Math.min(estimation, borne)), params: p };
+    } catch (e) {
+      if (e instanceof BudgetAtteint && suivi.missionId) {
+        const { montant, reserve, depense, plafond, budget } = e.detail;
+        console.warn("[budget IA] réservation refusée", {
+          mission: suivi.missionId, route: suivi.route, modele: p.model, sortie: p.max_tokens,
+          raison: e.raison, borneUsd: borne, montantUsd: chiffreBudget(montant),
+          reserveUsd: chiffreBudget(reserve), depenseUsd: chiffreBudget(depense), plafondUsd: chiffreBudget(plafond ?? budget),
+        });
+      }
+      throw e;
+    }
   };
   const thinking = (params as Params & { thinking?: { type?: string } }).thinking;
   try {
     return await reserverPour(params);
   } catch (e) {
     if (!opts.sortieAdaptative || suivi.route !== "robot:tour" || !suivi.operationId
-      || typeof params.max_tokens !== "number" || !Number.isInteger(params.max_tokens) || params.max_tokens <= SORTIE_REDUITE_ROBOT
+      || typeof params.max_tokens !== "number" || !Number.isInteger(params.max_tokens) || params.max_tokens <= SORTIE_MIN_ROBOT
       || (thinking !== undefined && thinking?.type !== "adaptive" && thinking?.type !== "disabled")
       || !(e instanceof BudgetAtteint) || e.raison !== "operation"
       || e.detail.ok !== false || e.detail.categorie !== "simple") throw e;
 
-    return await reserverPour({ ...params, max_tokens: SORTIE_REDUITE_ROBOT });
+    const plafond = chiffreBudget(e.detail.plafond);
+    const depense = chiffreBudget(e.detail.depense);
+    const reserve = chiffreBudget(e.detail.reserve);
+    const montant = chiffreBudget(e.detail.montant);
+    if (plafond === undefined || depense === undefined || reserve === undefined || !montant) throw e;
+
+    const initial = Number(borneRequete(params).usd.toFixed(6));
+    const marge = montant / initial;
+    if (!Number.isFinite(marge) || marge < 1) throw e;
+    const disponible = (plafond - depense - reserve) / marge;
+    let min = SORTIE_MIN_ROBOT, max = params.max_tokens - 1;
+    while (min <= max) {
+      const milieu = Math.floor((min + max) / 2);
+      const borne = Number(borneRequete({ ...params, max_tokens: milieu }).usd.toFixed(6));
+      if (borne <= disponible) min = milieu + 1;
+      else max = milieu - 1;
+    }
+    if (max < SORTIE_MIN_ROBOT) {
+      console.warn("[budget IA] sortie minimale hors budget", { mission: suivi.missionId, modele: params.model, sortieMin: SORTIE_MIN_ROBOT });
+      e.detail.diagnostic = "budget_insuffisant_pour_sortie_minimale";
+      throw e;
+    }
+    const ajustement = await reserverPour({ ...params, max_tokens: max });
+    console.info("[budget IA] réservation adaptée", { mission: suivi.missionId, modele: params.model, sortie: max });
+    return ajustement;
   }
 }
 

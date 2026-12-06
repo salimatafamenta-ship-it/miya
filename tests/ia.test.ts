@@ -8,7 +8,7 @@ import { BudgetAtteint, categorieMission, codeErreur, estBudgetAtteint, finalise
 import { verifierRequeteRelais, MAX_TOKENS_RELAIS } from "../lib/ia/relais";
 import { controleReprise, dejaAppliquee, estActionSensible, memoriserReprise, type Reprise } from "../lib/ia/reprise";
 import { elaguerParLots, mesurer, SEUIL_CAPTURES } from "../lib/ia/elagage";
-import { apprendreConsignesFinales, sortieReduiteTronquee } from "../lib/ia/robot-strategie";
+import { sortieReduiteTronquee } from "../lib/ia/robot-strategie";
 
 const proche = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≠ ${b}`);
 
@@ -264,7 +264,7 @@ function budgetMissionSimulee(depense = 0.151699, categorie = "simple", reserve 
       montants.push(montant);
       return {
         data: depenseCumulee + reserve + montant * marge > 0.5
-          ? { ok: false, raison: "operation", categorie }
+          ? { ok: false, raison: "operation", categorie, depense: depenseCumulee, reserve, plafond: 0.5, montant: montant * marge }
           : { ok: true, id: `r${montants.length}`, montant: montant * marge },
         error: null,
       };
@@ -286,7 +286,8 @@ test("robot cloud et relais : même réservation maximale et même requête réd
   const autorise = await reserverAppel(relais.db, suiviTour, tourSonnet, adaptatif);
   const corps = JSON.parse(JSON.stringify(autorise.params));
   assert.deepEqual(requetes, [corps]);
-  assert.deepEqual(corps, { ...tourSonnet, max_tokens: 4_096 });
+  assert.ok(corps.max_tokens > 4_096 && corps.max_tokens < 16_000);
+  assert.deepEqual(corps, { ...tourSonnet, max_tokens: corps.max_tokens });
   assert.equal(tourSonnet.max_tokens, 16_000);
   assert.deepEqual(cloud.montants, relais.montants);
   assert.equal(cloud.montants.length, 2);
@@ -299,12 +300,12 @@ test("robot cloud et relais : même réservation maximale et même requête réd
 });
 
 test("budget réellement insuffisant : dépense, réservation concurrente et marge restent opposables", async () => {
-  for (const simulation of [budgetMissionSimulee(0.49), budgetMissionSimulee(0.151699, "simple", 0.09),
+  for (const simulation of [budgetMissionSimulee(0.49), budgetMissionSimulee(0.151699, "simple", 0.10),
     budgetMissionSimulee(0.151699, "simple", 0, 1.5)]) {
     await assert.rejects(suivreAppel(simulation.db, suiviTour, tourSonnet, async () => {
       assert.fail("appel interdit");
     }, adaptatif), (e) => e instanceof BudgetAtteint && e.raison === "operation");
-    assert.equal(simulation.montants.length, 2);
+    assert.equal(simulation.montants.length, 1);
     assert.deepEqual(simulation.lignes, []);
   }
 });
@@ -350,12 +351,12 @@ test("après réduction : une coupure est comptée et un réessai hors budget es
   let appels = 0;
   await assert.rejects(suivreAppel(simulation.db, suiviTour, tourSonnet, async (p) => {
     appels++;
-    assert.equal(p.max_tokens, 4_096);
+    assert.ok(p.max_tokens > 4_096 && p.max_tokens < 16_000);
     assert.equal(p.model, tourSonnet.model);
     throw Object.assign(new Error("réseau"), { name: "APIConnectionError" });
   }, adaptatif), (e) => e instanceof BudgetAtteint && e.raison === "operation");
   assert.equal(appels, 1);
-  assert.deepEqual(simulation.montants.slice(0, 2), simulation.montants.slice(2));
+  assert.equal(simulation.montants.length, 3);
   assert.equal(simulation.lignes.length, 1);
   assert.equal(simulation.lignes[0].cout_usd, simulation.montants[1]);
   assert.equal(simulation.lignes[0].erreur, "reseau");
@@ -366,7 +367,7 @@ test("après réduction : un refus de sécurité arrête les appels sur le modè
   let appels = 0;
   const rep = await suivreAppel(simulation.db, suiviTour, tourSonnet, async (p) => {
     appels++;
-    assert.equal(p.max_tokens, 4_096);
+    assert.ok(p.max_tokens > 4_096 && p.max_tokens < 16_000);
     assert.equal(p.model, tourSonnet.model);
     return { ...reponseIA, model: p.model, stop_reason: "refusal" };
   }, adaptatif);
@@ -377,23 +378,14 @@ test("après réduction : un refus de sécurité arrête les appels sur le modè
   assert.equal(simulation.lignes[0].arret, "refusal");
 });
 
-test("sortie réduite tronquée avec consigne en direct : aucun appel d'apprentissage en fin de mission", async () => {
+test("sortie réduite tronquée : le tour ne peut pas être exécuté", async () => {
   const simulation = budgetMissionSimulee();
   const rep = await suivreAppel(simulation.db, suiviTour, tourSonnet, async (p) => ({
     ...reponseIA, model: p.model, stop_reason: "max_tokens", sortieReduite: p.max_tokens < tourSonnet.max_tokens,
   }), adaptatif);
   assert.equal(rep.sortieReduite, true);
   assert.equal(sortieReduiteTronquee(rep), true);
-  const apprentissages: string[][] = [];
-  const apprendre = async (_raison: string, gestes: string[]) => { apprentissages.push(gestes); };
-  const consignes = ["Consigne fictive donnée pendant le tour."];
-  await apprendreConsignesFinales(consignes, { pauseBudget: false, sortieTronquee: sortieReduiteTronquee(rep) }, apprendre);
-  assert.deepEqual(apprentissages, []);
-  assert.equal(simulation.lignes.length, 1, "seul le tour Sonnet a été comptabilisé");
-  await apprendreConsignesFinales(consignes, {
-    pauseBudget: false, sortieTronquee: sortieReduiteTronquee({ ...rep, stop_reason: "end_turn" }),
-  }, apprendre);
-  assert.deepEqual(apprentissages, [["Consigne : Consigne fictive donnée pendant le tour."]]);
+  assert.equal(simulation.lignes.length, 1);
 });
 
 test("l'instantané d'une interruption conserve les preuves anti-doublon avant une reprise", () => {
@@ -409,4 +401,13 @@ test("l'instantané d'une interruption conserve les preuves anti-doublon avant u
   assert.deepEqual(chargee.consignes, ["Rechercher le dossier fictif"]);
   assert.equal(controleReprise({ ...chargee, verifiee: true }, contexte).bloquer, false);
   assert.equal(dejaAppliquee({ resultat_applique: "2026-12-06" }), true);
+});
+
+test("adaptation avec marge : la réservation utilise le solde sans le dépasser", async () => {
+  const simulation = budgetMissionSimulee(0.151699, "simple", 0.02, 1.15);
+  const { params } = await reserverAppel(simulation.db, suiviTour, tourSonnet, adaptatif);
+  const solde = 0.5 - 0.151699 - 0.02;
+  assert.ok(params.max_tokens >= 1_024 && params.max_tokens < 16_000);
+  assert.ok(simulation.montants[1] * 1.15 <= solde);
+  assert.ok(Number(borneRequete({ ...tourSonnet, max_tokens: params.max_tokens + 1 }).usd.toFixed(6)) * 1.15 > solde);
 });

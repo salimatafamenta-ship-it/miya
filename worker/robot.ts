@@ -32,7 +32,7 @@ import { BudgetAtteint, categorieMission, estBudgetAtteint, suivreAppel, type Su
 import { compteurs } from "../lib/ia/modeles";
 import { requeteRoutable } from "../lib/ia/relais";
 import { adapterParams, categoriePlafond, chaine, lireReglages, lireRoutage, MODELE_DE, NIVEAUX, parEscalade, verdictTexte, type Niveau } from "../lib/ia/routeur";
-import { apprendreConsignesFinales, escalade, LIBELLE_DECLENCHEUR, mesuresVides, ENTETE_SORTIE_ADAPTATIVE, niveauTour, sortieReduiteTronquee, texteLecture, type Declencheur, type EtatTour, type MesuresRobot } from "../lib/ia/robot-strategie";
+import { escalade, LIBELLE_DECLENCHEUR, mesuresVides, ENTETE_SORTIE_ADAPTATIVE, niveauTour, sortieReduiteTronquee, texteLecture, type Declencheur, type EtatTour, type MesuresRobot } from "../lib/ia/robot-strategie";
 import { elaguerParLots, oublierAnciennesCaptures } from "../lib/ia/elagage";
 import { controleReprise, dejaAppliquee, estActionSensible, memoriserReprise, type ActionSensible, type Reprise } from "../lib/ia/reprise";
 
@@ -691,7 +691,8 @@ async function executerMission(m: Mission) {
     journal.push({ t: new Date().toISOString(), texte: rendu ? "🤖 Miya reprend la main." : "⏱️ Délai de prise en main écoulé, Miya reprend." });
     await diffuser();
     derniersGestes = gestes;
-    if (gestes.length && opts.apprendreApres !== false) await apprendre(raison, gestes);
+    const manipulations = gestes.filter((g) => !g.startsWith("Consigne : ") && !g.startsWith("(échec") && g !== "Saisie du mot de passe (masqué)");
+    if (!arrete && manipulations.length && opts.apprendreApres !== false) await apprendre(raison, manipulations);
     return gestes.length
       ? `L'opticien a repris la main (« ${raison} ») et a fait, dans l'ordre :\n- ${gestes.join("\n- ")}\nIl t'a rendu la main. Prends une capture d'écran et continue la mission là où il l'a laissée.`
       : "L'opticien n'a rien fait pendant la prise en main. Prends une capture d'écran ; si tu es toujours bloqué, utilise besoin_humain.";
@@ -940,7 +941,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
         if (arrete) break;
       }
       // Élagage par lots (cache préservé) ; si l'option drop_block est refusée, ancien élagage à chaque tour
-      const elague = liaisonRefusee ? (oublierAnciennesCaptures(messages), true) : elaguerParLots(messages);
+      const elague = liaisonRefusee ? (oublierAnciennesCaptures(messages), true) : elaguerParLots(messages, etat.categorie === "simple" ? 6 : undefined);
       let rep: ReponseRobot;
       try {
         rep = await appelIA(budget, "robot:tour", {
@@ -1113,7 +1114,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
           }
           case "demander_prise_en_main":
             texte = await priseEnMain(String(a.input.raison ?? "Aide demandée"));
-            declencheur = "prise_en_main"; relireApres = -1; derniereLecture = null;
+            relireApres = -1; derniereLecture = null;
             break;
           case "lire_document": {
             const doc = dernierPdf as { nom: string; contenu: Buffer } | null;
@@ -1204,9 +1205,6 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
     const preuveFinale = page.waitForTimeout(2000).then(() => diffuser());
     if (sortieTronquee) await preuveFinale.catch(console.error);
     else await preuveFinale;
-
-    // Les consignes données en direct deviennent des consignes durables pour ce site
-    await apprendreConsignesFinales(consignes, { pauseBudget: !!pause, sortieTronquee }, apprendre);
 
     if (sortieTronquee) {
       const raison = "Le budget restant limite la réponse de Miya. La réponse est incomplète et aucune action de ce tour n’a été exécutée.";
