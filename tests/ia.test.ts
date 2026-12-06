@@ -6,8 +6,9 @@ import { coutUsage, tauxCache, compteurs } from "../lib/ia/modeles";
 import { borneRequete, estimerRequete, pagesPdf, pagesPdfBorne, tokensEntree, TOKENS_IMAGE } from "../lib/ia/estimation";
 import { BudgetAtteint, categorieMission, codeErreur, estBudgetAtteint, finaliser, reserver, reserverAppel, suivreAppel, REESSAIS_MAX, type ClientRpc } from "../lib/ia/budget";
 import { verifierRequeteRelais, MAX_TOKENS_RELAIS } from "../lib/ia/relais";
-import { controleReprise, dejaAppliquee, estActionSensible, type Reprise } from "../lib/ia/reprise";
+import { controleReprise, dejaAppliquee, estActionSensible, memoriserReprise, type Reprise } from "../lib/ia/reprise";
 import { elaguerParLots, mesurer, SEUIL_CAPTURES } from "../lib/ia/elagage";
+import { apprendreConsignesFinales, sortieReduiteTronquee } from "../lib/ia/robot-strategie";
 
 const proche = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≠ ${b}`);
 
@@ -374,4 +375,38 @@ test("après réduction : un refus de sécurité arrête les appels sur le modè
   assert.equal(simulation.montants.length, 2);
   assert.equal(simulation.lignes[0].succes, false);
   assert.equal(simulation.lignes[0].arret, "refusal");
+});
+
+test("sortie réduite tronquée avec consigne en direct : aucun appel d'apprentissage en fin de mission", async () => {
+  const simulation = budgetMissionSimulee();
+  const rep = await suivreAppel(simulation.db, suiviTour, tourSonnet, async (p) => ({
+    ...reponseIA, model: p.model, stop_reason: "max_tokens", sortieReduite: p.max_tokens < tourSonnet.max_tokens,
+  }), adaptatif);
+  assert.equal(rep.sortieReduite, true);
+  assert.equal(sortieReduiteTronquee(rep), true);
+  const apprentissages: string[][] = [];
+  const apprendre = async (_raison: string, gestes: string[]) => { apprentissages.push(gestes); };
+  const consignes = ["Consigne fictive donnée pendant le tour."];
+  await apprendreConsignesFinales(consignes, { pauseBudget: false, sortieTronquee: sortieReduiteTronquee(rep) }, apprendre);
+  assert.deepEqual(apprentissages, []);
+  assert.equal(simulation.lignes.length, 1, "seul le tour Sonnet a été comptabilisé");
+  await apprendreConsignesFinales(consignes, {
+    pauseBudget: false, sortieTronquee: sortieReduiteTronquee({ ...rep, stop_reason: "end_turn" }),
+  }, apprendre);
+  assert.deepEqual(apprentissages, [["Consigne : Consigne fictive donnée pendant le tour."]]);
+});
+
+test("l'instantané d'une interruption conserve les preuves anti-doublon avant une reprise", () => {
+  const reprise = memoriserReprise("Réponse réduite tronquée", {
+    tours: 4, journal: [{ t: "", texte: "clic fictif" }], consignes: ["Rechercher le dossier fictif"],
+    telecharges: ["accord-fictif.pdf"], sensibles: [{ t: "", texte: "clic sur « Valider »" }],
+  });
+  const chargee: Reprise = JSON.parse(JSON.stringify(reprise));
+  const contexte = { pecAvecDocument: true, pecDejaTraitee: true };
+  const controle = controleReprise(chargee, contexte);
+  assert.equal(controle.bloquer, true);
+  assert.equal(controle.raisons.length, 3);
+  assert.deepEqual(chargee.consignes, ["Rechercher le dossier fictif"]);
+  assert.equal(controleReprise({ ...chargee, verifiee: true }, contexte).bloquer, false);
+  assert.equal(dejaAppliquee({ resultat_applique: "2026-12-06" }), true);
 });

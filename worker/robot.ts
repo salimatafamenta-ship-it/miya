@@ -32,9 +32,9 @@ import { BudgetAtteint, categorieMission, estBudgetAtteint, suivreAppel, type Su
 import { compteurs } from "../lib/ia/modeles";
 import { requeteRoutable } from "../lib/ia/relais";
 import { adapterParams, categoriePlafond, chaine, lireReglages, lireRoutage, MODELE_DE, NIVEAUX, parEscalade, verdictTexte, type Niveau } from "../lib/ia/routeur";
-import { escalade, LIBELLE_DECLENCHEUR, mesuresVides, ENTETE_SORTIE_ADAPTATIVE, niveauTour, texteLecture, type Declencheur, type EtatTour, type MesuresRobot } from "../lib/ia/robot-strategie";
+import { apprendreConsignesFinales, escalade, LIBELLE_DECLENCHEUR, mesuresVides, ENTETE_SORTIE_ADAPTATIVE, niveauTour, sortieReduiteTronquee, texteLecture, type Declencheur, type EtatTour, type MesuresRobot } from "../lib/ia/robot-strategie";
 import { elaguerParLots, oublierAnciennesCaptures } from "../lib/ia/elagage";
-import { controleReprise, dejaAppliquee, estActionSensible, type ActionSensible, type Reprise } from "../lib/ia/reprise";
+import { controleReprise, dejaAppliquee, estActionSensible, memoriserReprise, type ActionSensible, type Reprise } from "../lib/ia/reprise";
 
 const MODELE = "claude-opus-5-5";
 const LARGEUR = 1280;
@@ -735,6 +735,7 @@ async function executerMission(m: Mission) {
 
   let fin: Fin | null = null;
   let humain: string | null = null;
+  let sortieTronquee = false;
   let manquant: { documents: string[]; raison: string } | null = null;
   try {
     await page.goto(acces.url, { waitUntil: "domcontentloaded" });
@@ -965,10 +966,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
       etat.tours++; mesures.tours++;
       mesures.parNiveau[niveauRep] = (mesures.parNiveau[niveauRep] ?? 0) + 1;
       // Aucun outil d'un tour réduit tronqué ne doit être exécuté, même si son bloc paraît complet.
-      if (rep.stop_reason === "max_tokens" && rep.sortieReduite) {
-        humain = "Le budget restant limite la réponse de Miya. La réponse est incomplète et aucune action de ce tour n’a été exécutée.";
-        break;
-      }
+      if (sortieReduiteTronquee(rep)) { sortieTronquee = true; break; }
       // Réponse tronquée d'un modèle moins cher : refaite sur le modèle suivant (elle n'est pas gardée)
       if (rep.stop_reason === "max_tokens" && monter("reponse_tronquee")) continue;
       messages.push({ role: "assistant", content: rep.content });
@@ -1202,13 +1200,34 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
       }
     }
 
-    // Preuve : capture finale (la même image que la vue « En direct »)
-    await page.waitForTimeout(2000); // laisse finir les téléchargements
-    await diffuser();
+    // Preuve : capture finale (la même image que la vue « En direct »).
+    const preuveFinale = page.waitForTimeout(2000).then(() => diffuser());
+    if (sortieTronquee) await preuveFinale.catch(console.error);
+    else await preuveFinale;
 
     // Les consignes données en direct deviennent des consignes durables pour ce site
-    if (consignes.length && !pause) await apprendre("consignes données par l'opticien pendant la mission", consignes.map((c) => `Consigne : ${c}`));
+    await apprendreConsignesFinales(consignes, { pauseBudget: !!pause, sortieTronquee }, apprendre);
 
+    if (sortieTronquee) {
+      const raison = "Le budget restant limite la réponse de Miya. La réponse est incomplète et aucune action de ce tour n’a été exécutée.";
+      journal.push({ t: new Date().toISOString(), texte: raison });
+      const repriseSortie = memoriserReprise(raison, {
+        journal, telecharges, consignes: [...(reprise?.consignes ?? []), ...consignes],
+        sensibles: [...(reprise?.sensibles ?? []), ...sensibles], tours: (reprise?.tours ?? 0) + toursFaits,
+      });
+      try {
+        const { error } = await db.from("missions").update({
+          statut: "besoin_humain", donnees: { ...donnees, reprise: repriseSortie },
+          resultat: { raison, mesures }, journal, capture, updated_at: new Date().toISOString(),
+        }).eq("id", m.id);
+        if (error) throw error;
+      } catch (e) {
+        console.error("État de reprise après sortie tronquée non enregistré :", e);
+        return; // Sans état sauvegardé, ne pas remettre la mission dans la file.
+      }
+      await appliquerResultat(m, "besoin_humain", null, raison, telecharges).catch(console.error);
+      return;
+    }
     if (arrete) {
       journal.push({ t: new Date().toISOString(), texte: "⏹ Mission arrêtée à votre demande." });
       await db.from("missions").update({
@@ -1241,8 +1260,13 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
     }).eq("id", m.id);
     await appliquerResultat(m, statut, fin, humain, telecharges);
   } finally {
-    await navigateur.close();
-    await rm(dossierTmp, { recursive: true, force: true });
+    try {
+      await navigateur.close();
+      await rm(dossierTmp, { recursive: true, force: true });
+    } catch (e) {
+      if (!sortieTronquee) throw e;
+      console.error("Nettoyage après sortie tronquée :", e);
+    }
   }
 }
 
@@ -1265,10 +1289,7 @@ async function mettreEnPauseBudget(
   const raison = e.raison === "operation" ? "plafond de dépense de la mission atteint"
     : e.raison === "magasin" ? "plafond de dépense du magasin atteint" : "budget IA indisponible ou atteint";
   etat.journal.push({ t: new Date().toISOString(), texte: `Pause : ${raison}. L'état est sauvegardé, la mission pourra reprendre sans refaire ce qui est déjà fait.` });
-  const reprise: Reprise = {
-    le: new Date().toISOString(), raison, tours: etat.tours, journal: etat.journal.slice(-60),
-    telecharges: etat.telecharges, consignes: etat.consignes, sensibles: etat.sensibles,
-  };
+  const reprise = memoriserReprise(raison, etat);
   await db.from("missions").update({
     statut: "pause_budget", donnees: { ...donnees, reprise }, journal: etat.journal, capture,
     resultat: { raison: `Pause : ${raison}.`, ...(etat.mesures ? { mesures: etat.mesures } : {}) }, updated_at: new Date().toISOString(),

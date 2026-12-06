@@ -20,6 +20,14 @@ export type Reprise = {
   verifiee_le?: string;
 };
 
+/** Instantané des actions déjà jouées, commun aux interruptions du robot. */
+export function memoriserReprise(
+  raison: string, etat: Pick<Reprise, "tours" | "journal" | "telecharges" | "consignes" | "sensibles">,
+): Reprise {
+  const { tours, journal, telecharges, consignes, sensibles } = etat;
+  return { le: new Date().toISOString(), raison, tours, journal: journal.slice(-60), telecharges, consignes, sensibles };
+}
+
 /** Libellés de boutons qui peuvent valider une opération définitive. */
 const SENSIBLE = /\b(envoy|valid|confirm|transmet|t[ée]l[ée]transm|command|factur|soumet|soumission|sign|pa(y|i)e|r[èe]gl|enregistr|termin|d[ée]clar|accept|transf[ée]r|cl[ôo]tur|archiv|supprim|annul)/i;
 
