@@ -154,7 +154,39 @@ export const reessayable = (e: unknown) => {
 
 export const REESSAIS_MAX = 2;
 
-type Params = { model: string; max_tokens?: number; system?: unknown; messages?: unknown; tools?: unknown; output_config?: { effort?: string | null } | null };
+type Params = {
+  model: string; max_tokens?: number; system?: unknown; messages?: unknown; tools?: unknown;
+  output_config?: { effort?: string | null } | null;
+};
+
+const SORTIE_REDUITE_ROBOT = 4_096;
+
+/**
+ * Un refus du plafond de mission peut autoriser une seconde demande de réservation.
+ * La catégorie vient du refus SQL : c'est celle qui a été figée pour cette opération.
+ */
+export async function reserverAppel<P extends Params>(
+  db: ClientRpc, suivi: Suivi, params: P,
+  opts: { prefixeEnCache?: number; sortieAdaptative?: boolean } = {},
+): Promise<{ reservation: Reservation; params: P }> {
+  const reserverPour = async (p: P) => {
+    const borne = borneRequete(p).usd;
+    const estimation = estimerRequete(p, suivi.route, opts.prefixeEnCache).usd;
+    return { reservation: await reserver(db, suivi, borne, Math.min(estimation, borne)), params: p };
+  };
+  const thinking = (params as Params & { thinking?: { type?: string } }).thinking;
+  try {
+    return await reserverPour(params);
+  } catch (e) {
+    if (!opts.sortieAdaptative || suivi.route !== "robot:tour" || !suivi.operationId
+      || typeof params.max_tokens !== "number" || !Number.isInteger(params.max_tokens) || params.max_tokens <= SORTIE_REDUITE_ROBOT
+      || (thinking !== undefined && thinking?.type !== "adaptive" && thinking?.type !== "disabled")
+      || !(e instanceof BudgetAtteint) || e.raison !== "operation"
+      || e.detail.ok !== false || e.detail.categorie !== "simple") throw e;
+
+    return await reserverPour({ ...params, max_tokens: SORTIE_REDUITE_ROBOT });
+  }
+}
 
 /**
  * Enveloppe un appel : borne haute → réservation → appel → coût réel, pour CHAQUE tentative.
@@ -162,15 +194,13 @@ type Params = { model: string; max_tokens?: number; system?: unknown; messages?:
  * Un refus du modèle (stop_reason « refusal ») est renvoyé tel quel : jamais de nouvel essai ni d'autre modèle.
  */
 export async function suivreAppel<P extends Params, R extends { usage?: Usage | null; stop_reason?: string | null; model?: string }>(
-  db: ClientRpc, suivi: Suivi, params: P, appel: (p: P) => Promise<R>, opts: { prefixeEnCache?: number; pauseMs?: number } = {},
+  db: ClientRpc, suivi: Suivi, params: P, appel: (p: P) => Promise<R>, opts: { prefixeEnCache?: number; pauseMs?: number; sortieAdaptative?: boolean } = {},
 ): Promise<R> {
-  const borne = borneRequete(params as unknown as { model: string; max_tokens?: number }).usd;
-  const estimation = estimerRequete(params, suivi.route, opts.prefixeEnCache).usd;
   for (let tentative = 0; ; tentative++) {
-    const r = await reserver(db, suivi, borne, Math.min(estimation, borne));
+    const { reservation: r, params: p } = await reserverAppel(db, suivi, params, opts);
     const debut = Date.now();
     try {
-      const rep = await appel(params);
+      const rep = await appel(p);
       await finaliser(db, r, suivi, {
         modele: rep.model ?? params.model, effort: params.output_config?.effort ?? null, usage: rep.usage,
         dureeMs: Date.now() - debut, succes: rep.stop_reason !== "refusal", arret: rep.stop_reason ?? null,

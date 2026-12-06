@@ -2,11 +2,10 @@ import { NextResponse } from "next/server";
 import { estRefus, robotDepuisRequete } from "@/lib/robot-miya";
 import { alerterCreateur } from "@/lib/alerte-createur";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { borneRequete, estimerRequete } from "@/lib/ia/estimation";
-import { categorieMission, estBudgetAtteint, finaliser, reserver, type Suivi } from "@/lib/ia/budget";
+import { categorieMission, estBudgetAtteint, finaliser, reserverAppel, type Suivi } from "@/lib/ia/budget";
 import { ROUTES_RELAIS, requeteRoutable, verifierRequeteRelais } from "@/lib/ia/relais";
 import { adapterParams, categoriePlafond, chaine, lireReglages, NIVEAUX, verdictTexte, type Niveau } from "@/lib/ia/routeur";
-import { niveauTour } from "@/lib/ia/robot-strategie";
+import { ENTETE_SORTIE_ADAPTATIVE, niveauTour } from "@/lib/ia/robot-strategie";
 
 /**
  * Relais IA du Robot Miya : le robot du magasin n'a jamais la clé de l'IA. Il présente son jeton,
@@ -91,12 +90,15 @@ export async function POST(req: Request) {
     rangTour = NIVEAUX.indexOf(n) - NIVEAUX.indexOf(niveauTour(cat, reglages.routage));
     niveaux = [n === "opus" ? null : n]; // Opus : requête transmise telle quelle (aucun changement)
   }
+  const sortieAdaptative = req.headers.get(ENTETE_SORTIE_ADAPTATIVE) === "1";
   let derniere: NextResponse | null = null;
   for (let i = 0; i < niveaux.length; i++) {
     const p = niveaux[i] ? adapterParams(params, niveaux[i]!) : params;
-    const essai = await envoyer(db, robot.robotId, { ...suivi, escalade: i + rangTour }, p, niveaux[i] ? JSON.stringify(p) : corps, entetes);
+    const essai = await envoyer(db, robot.robotId, { ...suivi, escalade: i + rangTour }, p, entetes, sortieAdaptative);
     if ("erreur" in essai) return essai.erreur;
-    derniere = new NextResponse(essai.texte, { status: 200, headers: { "content-type": "application/json" } });
+    derniere = new NextResponse(essai.texte, { status: 200, headers: {
+      "content-type": "application/json", ...(essai.sortieReduite ? { [ENTETE_SORTIE_ADAPTATIVE]: "1" } : {}),
+    } });
     if (verdictTexte(essai.reponse) !== "escalader") break;
   }
   return derniere!;
@@ -106,13 +108,11 @@ export async function POST(req: Request) {
 async function envoyer(
   db: Db, robotId: string, suivi: Suivi,
   params: Record<string, unknown> & { model: string; max_tokens: number; output_config?: { effort?: string } },
-  corps: string, entetes: Record<string, string>,
-): Promise<{ erreur: NextResponse } | { texte: string; reponse: { model?: string; usage?: Record<string, unknown>; stop_reason?: string; content?: { type: string; text?: string }[] } }> {
-  const borne = borneRequete(params).usd;
-  const estimation = Math.min(borne, estimerRequete(params, suivi.route).usd);
-  let reservation;
+  entetes: Record<string, string>, sortieAdaptative: boolean,
+): Promise<{ erreur: NextResponse } | { texte: string; sortieReduite: boolean; reponse: { model?: string; usage?: Record<string, unknown>; stop_reason?: string; content?: { type: string; text?: string }[] } }> {
+  let appel;
   try {
-    reservation = await reserver(db, suivi, borne, estimation);
+    appel = await reserverAppel(db, suivi, params, { sortieAdaptative });
   } catch (e) {
     if (!estBudgetAtteint(e)) throw e;
     // 402 : jamais réessayé automatiquement par le robot (contrairement à 429 et 5xx)
@@ -120,12 +120,13 @@ async function envoyer(
     return { erreur: FORMAT(e.raison === "operation" ? e.message : "Service Miya momentanément indisponible : l'équipe Miya a été prévenue.", 402, code) };
   }
 
+  const { reservation } = appel;
   const effort = params.output_config?.effort ?? null;
   const debut = Date.now();
   let rep: Response;
   try {
     // Un seul envoi : un nouvel essai du robot repasse par une nouvelle réservation
-    rep = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: entetes, body: corps });
+    rep = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers: entetes, body: JSON.stringify(appel.params) });
   } catch {
     // Coupure réseau : l'appel a pu être facturé, on retient la borne haute
     await finaliser(db, reservation, suivi, { modele: params.model, effort, usage: null, dureeMs: Date.now() - debut, succes: false, erreur: "reseau" });
@@ -154,5 +155,5 @@ async function envoyer(
     dureeMs: Date.now() - debut, succes: reponse.stop_reason !== "refusal", arret: reponse.stop_reason ?? null,
   });
   // Réponse illisible : rendue telle quelle (on n'escalade pas à l'aveugle)
-  return { texte, reponse: reponse.content ? reponse : { ...reponse, content: [{ type: "text", text: "?" }] } };
+  return { texte, sortieReduite: appel.params.max_tokens < params.max_tokens, reponse: reponse.content ? reponse : { ...reponse, content: [{ type: "text", text: "?" }] } };
 }

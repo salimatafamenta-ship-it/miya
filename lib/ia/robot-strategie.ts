@@ -9,6 +9,9 @@
 //  3. Un refus de sécurité n'est jamais escaladé (il arrête la mission, comme avant).
 import { chaine, niveauSuivant, type Niveau } from "./routeur";
 
+// Le relais n'active la réduction que pour les robots qui savent traiter une réponse tronquée.
+export const ENTETE_SORTIE_ADAPTATIVE = "x-miya-sortie-adaptative";
+
 export const CATEGORIES_ROBOT = ["simple", "standard", "complexe", "decouverte"] as const;
 
 /** Clé de réglage de la boucle du robot pour une catégorie de mission. */

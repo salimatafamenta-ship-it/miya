@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import type Anthropic from "@anthropic-ai/sdk";
 import { coutUsage, tauxCache, compteurs } from "../lib/ia/modeles";
 import { borneRequete, estimerRequete, pagesPdf, pagesPdfBorne, tokensEntree, TOKENS_IMAGE } from "../lib/ia/estimation";
-import { BudgetAtteint, categorieMission, codeErreur, estBudgetAtteint, finaliser, reserver, suivreAppel, REESSAIS_MAX, type ClientRpc } from "../lib/ia/budget";
+import { BudgetAtteint, categorieMission, codeErreur, estBudgetAtteint, finaliser, reserver, reserverAppel, suivreAppel, REESSAIS_MAX, type ClientRpc } from "../lib/ia/budget";
 import { verifierRequeteRelais, MAX_TOKENS_RELAIS } from "../lib/ia/relais";
 import { controleReprise, dejaAppliquee, estActionSensible, type Reprise } from "../lib/ia/reprise";
 import { elaguerParLots, mesurer, SEUIL_CAPTURES } from "../lib/ia/elagage";
@@ -232,4 +232,146 @@ test("élagage par lots : rien sous le seuil (cache intact), puis 3 captures gar
   // Les tours suivants n'élaguent plus avant d'avoir de nouveau dépassé le seuil
   messages.push(capture(100));
   assert.equal(elaguerParLots(messages), false);
+});
+
+const suiviTour = { route: "robot:tour", operationId: "mission-fictive", missionId: "mission-fictive", categorie: "mission:mini_tache" };
+const tourSonnet = {
+  model: "claude-sonnet-5-5", max_tokens: 16_000,
+  output_config: { effort: "medium" }, thinking: { type: "adaptive" },
+  system: [{ type: "text", text: "Instruction fictive. ".repeat(9_000) }],
+  messages: [{ role: "user", content: "Rechercher le client fictif." }],
+  tools: [{ type: "computer_toolset_20260801" }],
+};
+const adaptatif = { sortieAdaptative: true, pauseMs: 1 };
+
+function budgetMissionSimulee(depense = 0.151699, categorie = "simple", reserve = 0, marge = 1) {
+  const montants: number[] = [];
+  const lignes: Record<string, unknown>[] = [];
+  let depenseCumulee = depense;
+  const db: ClientRpc = {
+    async rpc(fn, args = {}) {
+      if (fn === "ia_finaliser") {
+        const ligne = args.p_ligne as Record<string, unknown>;
+        lignes.push(ligne);
+        depenseCumulee += Number(ligne.cout_usd);
+        return { data: {}, error: null };
+      }
+      assert.equal(fn, "ia_reserver");
+      assert.equal(args.p_operation, suiviTour.operationId);
+      assert.equal(args.p_mission, suiviTour.missionId);
+      const montant = args.p_montant as number;
+      montants.push(montant);
+      return {
+        data: depenseCumulee + reserve + montant * marge > 0.5
+          ? { ok: false, raison: "operation", categorie }
+          : { ok: true, id: `r${montants.length}`, montant: montant * marge },
+        error: null,
+      };
+    },
+  };
+  return { db, montants, lignes };
+}
+
+test("robot cloud et relais : même réservation maximale et même requête réduite sur Sonnet", async () => {
+  const cloud = budgetMissionSimulee();
+  const relais = budgetMissionSimulee();
+  const requetes: (typeof tourSonnet)[] = [];
+  await suivreAppel(cloud.db, suiviTour, tourSonnet, async (p) => {
+    requetes.push(p);
+    return { ...reponseIA, model: p.model };
+  }, adaptatif);
+
+  // Le relais réserve sur les paramètres routés, puis sérialise les paramètres autorisés.
+  const autorise = await reserverAppel(relais.db, suiviTour, tourSonnet, adaptatif);
+  const corps = JSON.parse(JSON.stringify(autorise.params));
+  assert.deepEqual(requetes, [corps]);
+  assert.deepEqual(corps, { ...tourSonnet, max_tokens: 4_096 });
+  assert.equal(tourSonnet.max_tokens, 16_000);
+  assert.deepEqual(cloud.montants, relais.montants);
+  assert.equal(cloud.montants.length, 2);
+  assert.ok(cloud.montants[0] + 0.151699 > 0.5);
+  assert.ok(cloud.montants[1] + 0.151699 <= 0.5);
+  assert.equal(cloud.montants[1], Number(borneRequete(corps).usd.toFixed(6)));
+  assert.equal(cloud.lignes.length, 1);
+  assert.equal(cloud.lignes[0].modele, tourSonnet.model);
+  proche(cloud.lignes[0].cout_usd as number, 0.004);
+});
+
+test("budget réellement insuffisant : dépense, réservation concurrente et marge restent opposables", async () => {
+  for (const simulation of [budgetMissionSimulee(0.49), budgetMissionSimulee(0.151699, "simple", 0.09),
+    budgetMissionSimulee(0.151699, "simple", 0, 1.5)]) {
+    await assert.rejects(suivreAppel(simulation.db, suiviTour, tourSonnet, async () => {
+      assert.fail("appel interdit");
+    }, adaptatif), (e) => e instanceof BudgetAtteint && e.raison === "operation");
+    assert.equal(simulation.montants.length, 2);
+    assert.deepEqual(simulation.lignes, []);
+  }
+});
+
+test("tour complet conservé s'il tient ; aucun repli sur complexe, découverte, rédaction ou ancien robot", async () => {
+  for (const categorie of ["simple", "complexe", "decouverte"]) {
+    const simulation = budgetMissionSimulee(0, categorie);
+    assert.equal((await reserverAppel(simulation.db, suiviTour, tourSonnet, adaptatif)).params, tourSonnet);
+    assert.equal(simulation.montants.length, 1);
+  }
+  for (const [categorie, route, opts] of [
+    ["complexe", "robot:tour", adaptatif], ["decouverte", "robot:tour", adaptatif],
+    ["standard", "robot:tour", adaptatif], ["simple", "robot:rediger", adaptatif],
+    ["simple", "robot:tour", {}],
+  ] as const) {
+    const simulation = budgetMissionSimulee(0.151699, categorie);
+    await assert.rejects(reserverAppel(simulation.db, { ...suiviTour, route }, tourSonnet, opts), BudgetAtteint);
+    assert.equal(simulation.montants.length, 1);
+  }
+  const dejaReduit = budgetMissionSimulee(0.49);
+  await assert.rejects(reserverAppel(dejaReduit.db, suiviTour, { ...tourSonnet, max_tokens: 4_096 }, adaptatif), BudgetAtteint);
+  assert.equal(dejaReduit.montants.length, 1);
+  const reflexionFixe = budgetMissionSimulee();
+  await assert.rejects(reserverAppel(reflexionFixe.db, suiviTour, {
+    ...tourSonnet, thinking: { type: "enabled", budget_tokens: 8_000 },
+  }, adaptatif), BudgetAtteint);
+  assert.equal(reflexionFixe.montants.length, 1);
+});
+
+test("aucune réduction après un refus global, une configuration invalide ou une panne de la base", async () => {
+  for (const reponse of [
+    { ok: false, raison: "campagne" }, { ok: false, raison: "magasin" }, { ok: false, raison: "config" },
+    { ok: false, raison: "operation" }, new Error("réseau"),
+  ]) {
+    const journal: { fn: string; args: Record<string, unknown> }[] = [];
+    await assert.rejects(reserverAppel(fauxDb({ ia_reserver: reponse }, journal), suiviTour, tourSonnet, adaptatif), BudgetAtteint);
+    assert.deepEqual(journal.map((j) => j.fn), ["ia_reserver"]);
+  }
+});
+
+test("après réduction : une coupure est comptée et un réessai hors budget est bloqué", async () => {
+  const simulation = budgetMissionSimulee();
+  let appels = 0;
+  await assert.rejects(suivreAppel(simulation.db, suiviTour, tourSonnet, async (p) => {
+    appels++;
+    assert.equal(p.max_tokens, 4_096);
+    assert.equal(p.model, tourSonnet.model);
+    throw Object.assign(new Error("réseau"), { name: "APIConnectionError" });
+  }, adaptatif), (e) => e instanceof BudgetAtteint && e.raison === "operation");
+  assert.equal(appels, 1);
+  assert.deepEqual(simulation.montants.slice(0, 2), simulation.montants.slice(2));
+  assert.equal(simulation.lignes.length, 1);
+  assert.equal(simulation.lignes[0].cout_usd, simulation.montants[1]);
+  assert.equal(simulation.lignes[0].erreur, "reseau");
+});
+
+test("après réduction : un refus de sécurité arrête les appels sur le modèle sélectionné", async () => {
+  const simulation = budgetMissionSimulee();
+  let appels = 0;
+  const rep = await suivreAppel(simulation.db, suiviTour, tourSonnet, async (p) => {
+    appels++;
+    assert.equal(p.max_tokens, 4_096);
+    assert.equal(p.model, tourSonnet.model);
+    return { ...reponseIA, model: p.model, stop_reason: "refusal" };
+  }, adaptatif);
+  assert.equal(rep.stop_reason, "refusal");
+  assert.equal(appels, 1);
+  assert.equal(simulation.montants.length, 2);
+  assert.equal(simulation.lignes[0].succes, false);
+  assert.equal(simulation.lignes[0].arret, "refusal");
 });

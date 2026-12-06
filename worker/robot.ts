@@ -32,7 +32,7 @@ import { BudgetAtteint, categorieMission, estBudgetAtteint, suivreAppel, type Su
 import { compteurs } from "../lib/ia/modeles";
 import { requeteRoutable } from "../lib/ia/relais";
 import { adapterParams, categoriePlafond, chaine, lireReglages, lireRoutage, MODELE_DE, NIVEAUX, parEscalade, verdictTexte, type Niveau } from "../lib/ia/routeur";
-import { escalade, LIBELLE_DECLENCHEUR, mesuresVides, niveauTour, texteLecture, type Declencheur, type EtatTour, type MesuresRobot } from "../lib/ia/robot-strategie";
+import { escalade, LIBELLE_DECLENCHEUR, mesuresVides, ENTETE_SORTIE_ADAPTATIVE, niveauTour, texteLecture, type Declencheur, type EtatTour, type MesuresRobot } from "../lib/ia/robot-strategie";
 import { elaguerParLots, oublierAnciennesCaptures } from "../lib/ia/elagage";
 import { controleReprise, dejaAppliquee, estActionSensible, type ActionSensible, type Reprise } from "../lib/ia/reprise";
 
@@ -106,25 +106,33 @@ const REFUS_MODELE = "Mission refusée par le modèle.";
 const BETA_LIAISON = "thinking-binding-controls-2026-08-01";
 let liaisonRefusee = false;
 
+type ReponseRobot = Anthropic.Message & { sortieReduite?: boolean };
+
 async function appelIA(
   b: BudgetMission, route: "robot:tour" | "robot:rediger" | "robot:apprendre",
   params: Anthropic.MessageCreateParamsNonStreaming, opts: { prefixe?: number; liaison?: boolean; plancher?: Niveau } = {},
-): Promise<Anthropic.Message> {
+): Promise<ReponseRobot> {
   const avecLiaison = !!opts.liaison && !liaisonRefusee;
   const corps = avecLiaison
     ? { ...params, thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } }, betas: [BETA_LIAISON] }
     : params;
-  const envoyer = async (p: typeof corps): Promise<Anthropic.Message> => {
+  const envoyer = async (p: typeof corps): Promise<ReponseRobot> => {
     // Robot jumelé : chaque essai du SDK repasse par le relais, qui réserve à nouveau. Mode cloud : réessais du SDK
     // désactivés, suivreAppel réessaie lui-même avec une nouvelle réservation.
     const options = JUMELE
       // x-miya-strategie : ce robot sait escalader (phase 3) ; sans cet en-tête, le serveur garde la boucle sur Opus
-      ? { headers: { "x-miya-mission": b.missionId, "x-miya-route": route, "x-miya-strategie": "3", ...(opts.plancher ? { "x-miya-niveau": opts.plancher } : {}) } }
+      ? { headers: { "x-miya-mission": b.missionId, "x-miya-route": route, "x-miya-strategie": "3", [ENTETE_SORTIE_ADAPTATIVE]: "1", ...(opts.plancher ? { "x-miya-niveau": opts.plancher } : {}) } }
       : { maxRetries: 0 };
     try {
-      return avecLiaison
-        ? (await anthropic.beta.messages.create(p as Anthropic.Beta.MessageCreateParamsNonStreaming, options)) as unknown as Anthropic.Message
-        : await anthropic.messages.create(p as Anthropic.MessageCreateParamsNonStreaming, options);
+      const requete = avecLiaison
+        ? anthropic.beta.messages.create(p as Anthropic.Beta.MessageCreateParamsNonStreaming, options)
+        : anthropic.messages.create(p as Anthropic.MessageCreateParamsNonStreaming, options);
+      const { data, response } = await requete.withResponse();
+      const message = data as Anthropic.Message;
+      const sortieReduite = JUMELE
+        ? response.headers.get(ENTETE_SORTIE_ADAPTATIVE) === "1"
+        : p.max_tokens < params.max_tokens;
+      return sortieReduite ? { ...message, sortieReduite } : message;
     } catch (e) {
       // Refus du budget par le relais (402, jamais réessayé)
       const code = e instanceof Anthropic.APIError && e.status === 402
@@ -153,7 +161,7 @@ async function appelIA(
       const cat = categoriePlafond(b.categorie, r.categories);
       const n = niveauTour(cat, r.routage, opts.plancher);
       const rang = NIVEAUX.indexOf(n) - NIVEAUX.indexOf(niveauTour(cat, r.routage));
-      return await suivreAppel(db, { ...suivi, escalade: rang }, n === "opus" ? corps : adapterParams(corps, n), envoyer, { prefixeEnCache: opts.prefixe });
+      return await suivreAppel(db, { ...suivi, escalade: rang }, n === "opus" ? corps : adapterParams(corps, n), envoyer, { prefixeEnCache: opts.prefixe, sortieAdaptative: true });
     }
     return await suivreAppel(db, suivi, corps, envoyer, { prefixeEnCache: opts.prefixe });
   } catch (e) {
@@ -932,7 +940,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
       }
       // Élagage par lots (cache préservé) ; si l'option drop_block est refusée, ancien élagage à chaque tour
       const elague = liaisonRefusee ? (oublierAnciennesCaptures(messages), true) : elaguerParLots(messages);
-      let rep: Anthropic.Message;
+      let rep: ReponseRobot;
       try {
         rep = await appelIA(budget, "robot:tour", {
           // « medium » : nettement plus rapide à chaque étape à l'écran, l'opticien guide en cas de doute
@@ -956,6 +964,11 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
       etat.categorie = categoriePlafond(budget.categorie, (await lireReglages(db as unknown as Parameters<typeof lireReglages>[0])).categories);
       etat.tours++; mesures.tours++;
       mesures.parNiveau[niveauRep] = (mesures.parNiveau[niveauRep] ?? 0) + 1;
+      // Aucun outil d'un tour réduit tronqué ne doit être exécuté, même si son bloc paraît complet.
+      if (rep.stop_reason === "max_tokens" && rep.sortieReduite) {
+        humain = "Le budget restant limite la réponse de Miya. La réponse est incomplète et aucune action de ce tour n’a été exécutée.";
+        break;
+      }
       // Réponse tronquée d'un modèle moins cher : refaite sur le modèle suivant (elle n'est pas gardée)
       if (rep.stop_reason === "max_tokens" && monter("reponse_tronquee")) continue;
       messages.push({ role: "assistant", content: rep.content });
