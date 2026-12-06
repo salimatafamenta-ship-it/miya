@@ -1,0 +1,52 @@
+name: Installateur Miya Desktop de recette
+on:
+  push:
+    branches: [developpement/miya-consolidee]
+    paths:
+      - .github/workflows/recette-desktop.yml
+      - desktop/**
+      - worker/**
+      - lib/**
+      - scripts/build-robot.mjs
+      - package-lock.json
+
+permissions:
+  contents: read
+
+jobs:
+  installateur:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.0'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Construire l’installateur x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $node = (Get-Command node.exe).Source
+          $sommes = (Invoke-WebRequest 'https://nodejs.org/dist/v22.22.0/SHASUMS256.txt').Content
+          $ligne = $sommes -split '\r?\n' | Where-Object { $_ -match '^[a-f0-9]{64}\s+win-x64/node\.exe$' }
+          if (@($ligne).Count -ne 1) { throw 'Somme Node.js officielle introuvable.' }
+          $sha = ($ligne -split '\s+')[0]
+          choco install innosetup --version=6.4.3 --yes --no-progress
+          if ($LASTEXITCODE) { throw 'Inno Setup indisponible.' }
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          ./desktop/installer/construire.ps1 -NodeExe $node -NodeSha256 $sha -InnoSetup $iscc -Origine 'https://optique-agents.vercel.app'
+          $exe = 'desktop/dist/Miya-Desktop-Setup.exe'
+          if (!(Test-Path -LiteralPath $exe)) { throw 'Installateur absent.' }
+          $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Miya-Desktop-Setup.exe" | Set-Content -Encoding ascii 'desktop/dist/SHA256SUMS.txt'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: miya-desktop-recette-win-x64
+          path: |
+            desktop/dist/Miya-Desktop-Setup.exe
+            desktop/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30

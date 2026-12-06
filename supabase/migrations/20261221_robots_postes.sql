@@ -8,9 +8,11 @@ alter table public.missions
   add column if not exists robot_cible_id uuid references public.robots_magasin(id) on delete set null,
   add column if not exists robot_execution_id uuid references public.robots_magasin(id) on delete set null;
 
--- Le secret de jumelage et les paramètres de pilotage restent réservés au serveur.
+-- Le secret et les réglages de poste restent réservés au serveur.
+-- L’ancienne interface peut toujours révoquer un poste via la règle RLS propriétaire existante.
 revoke select, update on public.robots_magasin from anon, authenticated;
 grant select (id, owner_id, nom, created_at, vu_le, revoque_le, pause_demandee) on public.robots_magasin to authenticated;
+grant update (revoque_le) on public.robots_magasin to authenticated;
 
 create table if not exists public.robot_executions (
   owner_id uuid primary key references auth.users(id) on delete cascade,
@@ -26,6 +28,30 @@ grant select, insert, update, delete on public.robot_executions to service_role;
 grant select (owner_id, mission_id, robot_id, pris_le) on public.robot_executions to authenticated;
 create policy robot_execution_lecture on public.robot_executions for select to authenticated
   using (owner_id = (select auth.uid()));
+
+-- Le retour à l’ancien serveur conserve la révocation sans autoriser la réactivation directe.
+create or replace function public.robot_garder_revocation() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if old.revoque_le is not null or new.revoque_le is null then
+    raise exception 'Un poste révoqué doit être jumelé de nouveau.' using errcode = '55000';
+  end if;
+  if not pg_try_advisory_xact_lock(hashtextextended(old.owner_id::text, 211221)) then
+    raise exception 'Une mission est en cours de prise pour ce magasin.' using errcode = '55P03';
+  end if;
+  if exists (select 1 from public.robot_executions e where e.owner_id = old.owner_id
+      and (e.robot_id = old.id or e.robot_id is null))
+    or exists (select 1 from public.missions m where m.owner_id = old.owner_id
+      and m.statut in ('en_cours', 'prise_en_main')
+      and (m.robot_execution_id = old.id or m.robot_execution_id is null)) then
+    raise exception 'Attendez la fin de la mission avant de déconnecter ce poste.' using errcode = '55000';
+  end if;
+  return new;
+end $$;
+revoke all on function public.robot_garder_revocation() from public, anon, authenticated;
+create trigger robot_garder_revocation before update of revoque_le on public.robots_magasin
+for each row when (old.revoque_le is distinct from new.revoque_le)
+execute function public.robot_garder_revocation();
 
 create index if not exists missions_file_robot_idx on public.missions (owner_id, created_at) where statut = 'en_attente';
 

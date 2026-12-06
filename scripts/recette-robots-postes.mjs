@@ -32,6 +32,9 @@ try {
       id uuid primary key, owner_id uuid, nom text, created_at timestamptz, vu_le timestamptz,
       revoque_le timestamptz, jeton_hash text
     );
+    alter table public.robots_magasin enable row level security;
+    create policy robots_magasin_select_own on public.robots_magasin for select using (auth.uid() = owner_id);
+    create policy robots_magasin_update_own on public.robots_magasin for update using (auth.uid() = owner_id);
     create table public.robots_actifs (cle text primary key, mode text, vu_le timestamptz);
     create table public.magasins(owner_id uuid primary key, robot text);
     create table public.missions(
@@ -97,6 +100,31 @@ try {
   await assert.rejects(db.query("update missions set statut='en_attente' where id=$1", [m2]), /Vérifiez le résultat/);
   await db.query("update missions set statut='en_attente', donnees=jsonb_set(donnees, '{reprise,verifiee}', 'true') where id=$1", [m2]);
   assert.equal((await claim(a, premier)).mission.id, m2, "le contrôle de reprise exprès permet la reprise");
+  // L'ancien bundle utilise une mise à jour directe conditionnée à en_attente.
+  await db.query("update missions set statut='terminee' where id=$1", [m2]);
+  const bailApresReprise = (await db.query("select bail from robot_executions where mission_id=$1", [m2])).rows[0].bail;
+  assert.equal(await release(m2, bailApresReprise, premier), true);
+  await db.query("update missions set statut='en_attente' where id in ($1,$2)", [m1, m2]);
+  const priseHistorique = (id) => db.query(
+    "update missions set statut='en_cours', tentatives=tentatives+1 where id=$1 and statut='en_attente' returning id", [id]
+  );
+  await db.exec("set role authenticated; set app.role='authenticated'");
+  assert.equal((await priseHistorique(m1)).rows.length, 1, "l'ancien bundle peut prendre une mission non assignée");
+  assert.equal((await priseHistorique(m1)).rows.length, 0, "une deuxième prise de la même mission ne renvoie aucune ligne");
+  await db.exec("reset role; set app.role='service_role'");
+  assert.equal(await claim(a, premier), null, "un ancien robot occupé bloque la prise par le nouveau");
+  await db.query("update missions set statut='terminee' where id=$1", [m1]);
+  assert.equal((await claim(a, premier)).mission.id, m2);
+  await db.query("update missions set statut='en_attente' where id=$1", [m1]);
+  await db.exec("set role authenticated; set app.role='authenticated'");
+  await assert.rejects(priseHistorique(m1), /déjà en cours/, "le bail d'un nouveau robot bloque la prise par l'ancien");
+  await db.query("select set_config('app.uid',$1,false)", [a]);
+  const revoquer = (id) => db.query("update robots_magasin set revoque_le=now() where id=$1 returning id", [id]);
+  await assert.rejects(revoquer(premier), /Attendez la fin/, "l'ancien écran ne révoque pas un poste occupé");
+  assert.equal((await revoquer(tiers)).rows.length, 0, "l'ancien écran ne révoque pas un poste d'un autre magasin");
+  assert.equal((await revoquer(second)).rows.length, 1, "l'ancien écran peut révoquer un poste libre de son magasin");
+  await assert.rejects(db.query("update robots_magasin set revoque_le=null where id=$1", [second]), /jumelé de nouveau/);
+  await assert.rejects(db.query("select jeton_hash from robots_magasin"), /permission denied/);
   console.log("Recette PostgreSQL des postes : tous les contrôles de routage, d'accès et de récupération ont réussi.");
 } finally {
   await db.close();
