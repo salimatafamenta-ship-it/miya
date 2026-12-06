@@ -34,14 +34,29 @@ jobs:
           $ligne = $sommes -split '\r?\n' | Where-Object { $_ -match '^[a-f0-9]{64}\s+win-x64/node\.exe$' }
           if (@($ligne).Count -ne 1) { throw 'Somme Node.js officielle introuvable.' }
           $sha = ($ligne -split '\s+')[0]
-          choco install innosetup --version=6.4.3 --yes --no-progress
-          if ($LASTEXITCODE) { throw 'Inno Setup indisponible.' }
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path -LiteralPath $iscc)) { throw 'Inno Setup indisponible sur le runner Windows.' }
+          (Get-Item -LiteralPath $iscc).VersionInfo.ProductVersion
           ./desktop/installer/construire.ps1 -NodeExe $node -NodeSha256 $sha -InnoSetup $iscc -Origine 'https://optique-agents.vercel.app'
           $exe = 'desktop/dist/Miya-Desktop-Setup.exe'
           if (!(Test-Path -LiteralPath $exe)) { throw 'Installateur absent.' }
           $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  Miya-Desktop-Setup.exe" | Set-Content -Encoding ascii 'desktop/dist/SHA256SUMS.txt'
+      - name: Vérifier l’installation et la désinstallation hors ligne
+        shell: pwsh
+        run: |
+          $destination = Join-Path $env:RUNNER_TEMP 'MiyaDesktopRecette'
+          $install = Start-Process -FilePath 'desktop/dist/Miya-Desktop-Setup.exe' -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$destination",'/TASKS=""') -PassThru -Wait
+          if ($install.ExitCode) { throw "Échec de l’installation : $($install.ExitCode)" }
+          foreach ($fichier in @('Miya.Desktop.exe','robot/node.exe','robot/robot.mjs','robot/node_modules/playwright-core/package.json')) {
+            if (!(Test-Path (Join-Path $destination $fichier))) { throw "Fichier installé absent : $fichier" }
+          }
+          $version = & (Join-Path $destination 'robot/node.exe') --version
+          if ($LASTEXITCODE -or $version -ne 'v22.22.0') { throw 'Node.js embarqué indisponible.' }
+          $desinstall = Start-Process -FilePath (Join-Path $destination 'unins000.exe') -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -PassThru -Wait
+          if ($desinstall.ExitCode -or (Test-Path (Join-Path $destination 'Miya.Desktop.exe'))) {
+            throw 'Désinstallation incomplète.'
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: miya-desktop-recette-win-x64
