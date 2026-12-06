@@ -25,7 +25,7 @@ import { SUJET_PAR_ID } from "@/lib/connaissances";
 import { depuisQuestionnaire, type Connaissances } from "@/lib/connaissances-serveur";
 import type { Question } from "@/lib/questionnaire";
 import { DECLENCHEURS, etapesDe, procedureDepuisEtapes, type Etape } from "@/lib/taches-miya";
-import { creerPlanRecherche, entrainementAutorise, lireEntrainement, sessionEntrainement } from "@/lib/procedures/entrainement";
+import { creerPlanRecherche, entrainementAutorise, lireEntrainement, modeTestEntrainement, sessionEntrainement } from "@/lib/procedures/entrainement";
 import { messageGardeFou, parentsDe, verifierEtapes, type Noeud } from "@/lib/taches-graphe";
 
 export type EtatAgent = Resultat | null;
@@ -1215,7 +1215,16 @@ export async function testerTacheMiya(id: string, form?: FormData) {
   const { data: sf } = await supabase.from("savoir_faire").select("id, titre, procedure, acces_id, etapes").eq("id", id).eq("owner_id", user.id).maybeSingle();
   if (!sf?.acces_id) redirect(`/espace/admin/taches/${id}?erreur=site`);
   const publiee = etapesDe(sf)[0]?.proposition_surveillee;
-  if (publiee && entrainementAutorise(user.id) && (!form || txt(form, "mode_historique") !== "1")) {
+  const modeTest = modeTestEntrainement({
+    pilote: entrainementAutorise(user.id),
+    historique: form?.get("mode_historique") === "1",
+    referencePresente: form?.has("reference_recherche") ?? false,
+    planPublie: Boolean(publiee),
+  });
+  if (modeTest === "indisponible") {
+    return { ok: false, message: "Publiez une procédure supervisée et vérifiez que le pilote est activé avant ce test." };
+  }
+  if (modeTest === "supervise" && publiee) {
     const reference = form ? txt(form, "reference_recherche") : "";
     if (!reference || reference.length > 200) return { ok: false, message: "Saisissez la référence à rechercher." };
     // Valeur transmise par la file de commandes et effacée à la prise en charge par le robot.

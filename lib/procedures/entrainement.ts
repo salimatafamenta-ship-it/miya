@@ -66,6 +66,16 @@ export function entrainementAutorise(owner: string, pilote = process.env.MIYA_MA
   return !!pilote && owner === pilote;
 }
 
+export function modeTestEntrainement(options: {
+  pilote: boolean;
+  historique: boolean;
+  referencePresente: boolean;
+  planPublie: boolean;
+}): "historique" | "supervise" | "indisponible" {
+  if (options.historique || (!options.pilote && !options.referencePresente)) return "historique";
+  return options.pilote && options.planPublie ? "supervise" : "indisponible";
+}
+
 /** Une démonstration conserve le nom du paramètre, jamais la référence ni la réponse. */
 export function transportDemontre(
   origine: string, urlBrute: string, methode: string, type: string, reference: string,

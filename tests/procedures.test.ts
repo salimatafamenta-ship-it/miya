@@ -4,8 +4,17 @@ import { chromium } from "playwright";
 import { executerProcedure, lirePlan, proposerProcedure } from "../lib/procedures/moteur";
 import { champDemontre, navigateurProcedure, navigateurSurveille, observerGesteProcedure, observerRechercheDemontree, requeteRejeuAutorisee } from "../lib/procedures/playwright";
 import { piloteFictif } from "../lib/procedures/pilote";
-import { creerPlanRecherche, entrainementAutorise, lireEntrainement, sessionEntrainement } from "../lib/procedures/entrainement";
+import { creerPlanRecherche, entrainementAutorise, lireEntrainement, modeTestEntrainement, sessionEntrainement } from "../lib/procedures/entrainement";
 import { COMPTE_FICTIF, planMyEasyFictif, servirMyEasyFictif } from "../scripts/banc/myeasy-fictif";
+
+test("le test pilote n’utilise jamais l’IA par défaut faute de plan ou si le pilote est désactivé", () => {
+  const options = { pilote: true, historique: false, referencePresente: false, planPublie: false };
+  assert.equal(modeTestEntrainement(options), "indisponible");
+  assert.equal(modeTestEntrainement({ ...options, planPublie: true }), "supervise");
+  assert.equal(modeTestEntrainement({ ...options, pilote: false, planPublie: true, referencePresente: true }), "indisponible");
+  assert.equal(modeTestEntrainement({ ...options, historique: true }), "historique");
+  assert.equal(modeTestEntrainement({ ...options, pilote: false }), "historique");
+});
 
 test("prévol : demande seulement l’entrée manquante, sans création de navigateur", async () => {
   const bilan = await executerProcedure(planMyEasyFictif, {}, async () => assert.fail("pas de navigateur"));

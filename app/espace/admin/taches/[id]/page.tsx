@@ -88,7 +88,7 @@ export default async function TacheMiya({ params, searchParams }: {
           {!t.publie && (
             <BoutonConfirmer action={publierTacheMiya.bind(null, t.id, true)} className="btn secondaire" message="Publier cette tâche pour les opticiens autorisés ? Vérifiez que vous avez enregistré et testé la procédure.">Publier pour les opticiens</BoutonConfirmer>
           )}
-          {planPublie && <FormulaireActionProtegee action={testerTacheMiya.bind(null,t.id)}
+          {entrainement && <FormulaireActionProtegee action={testerTacheMiya.bind(null,t.id)}
             libelle="Tester les étapes écrites avec l’IA" attente="Création de l’essai…" bouton="btn secondaire">
             <input type="hidden" name="mode_historique" value="1" />
           </FormulaireActionProtegee>}
