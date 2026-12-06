@@ -42,6 +42,7 @@ export default async function TachesMiya({ searchParams }: { searchParams: Promi
           </p>
         </div>
         <div className="actions-ligne entete-actions">
+          {user.app_metadata?.role === "admin" && <Link href="/espace/admin/taches/points-de-depart" className="btn secondaire">Points de départ et processus</Link>}
           <Link href={lien({action:"montrer"})} scroll={false} aria-haspopup="dialog" className="btn secondaire"><MonitorPlay size={18} aria-hidden/>Montrer une tâche</Link>
           <Link href={lien({action:"creer"})} scroll={false} aria-haspopup="dialog" className="btn primaire"><Plus size={18} aria-hidden/>Nouvelle tâche</Link>
         </div>

@@ -3,7 +3,9 @@
 import { ArrowDown, ArrowUp, ListTree, Plus, Trash2 } from "lucide-react";
 import { useState, useTransition } from "react";
 import { DECLENCHEURS, procedureDepuisEtapes, type Etape, type MiniTache } from "@/lib/taches-miya";
-import { enregistrerTacheMiya, type TacheMiyaSaisie } from "../../../actions";
+import { CONDITIONS_VENTE } from "@/lib/vente";
+import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
+import { creerBriqueProcessus, enregistrerTacheMiya, type TacheMiyaSaisie } from "../../../actions";
 
 /** Écrire une tâche détail par détail : une étape = une action à l'écran, avec ses points d'attention. */
 export function EditeurTache({ id, acces, minis, initial }: {
@@ -53,6 +55,19 @@ export function EditeurTache({ id, acces, minis, initial }: {
         {t.declencheur === "etape"
           ? <p className="muted">Cette mini-tâche peut servir d'étape dans les grandes tâches.</p>
           : !!minis.length && <p className="muted">Une étape peut être une mini-tâche déjà écrite : choisissez-la dans « Utiliser une mini-tâche ».</p>}
+        {t.declencheur !== "etape" && <details className="depliable">
+          <summary>Créer une mini-tâche</summary>
+          <div className="depliable-corps">
+            <FormulaireActionProtegee action={creerBriqueProcessus} libelle="Créer la mini-tâche" attente="Création…">
+              <input type="hidden" name="type" value="mini" />
+              <label>Nom<input name="titre" required maxLength={120} /></label>
+              <label>Plateforme<select name="acces_id"><option value="">Compétence sans plateforme imposée</option>
+                {acces.map((a) => <option key={a.id} value={a.id}>{a.nom}</option>)}
+              </select></label>
+              <label>Étapes déjà connues<textarea name="instructions" rows={2} /></label>
+            </FormulaireActionProtegee>
+          </div>
+        </details>}
         <ol className="tache-etapes">
           {t.etapes.map((e, i) => (
             <li key={i} className={`tache-etape${e.brique ? " tache-etape-brique" : ""}`}>
@@ -75,6 +90,18 @@ export function EditeurTache({ id, acces, minis, initial }: {
               <input value={e.attention ?? ""} onChange={(ev) => majEtape(i, { attention: ev.target.value })}
                 placeholder="Point d'attention (facultatif) : « si le bouton est grisé, vérifier la date de l'ordonnance »"
                 aria-label={`Point d'attention de l'étape ${i + 1}`} />
+              <div className="champs-2">
+                <label>Exécution<select value={e.mode ?? "obligatoire"} onChange={(v) => majEtape(i, { mode: v.target.value as Etape["mode"], condition: undefined })}>
+                  <option value="obligatoire">Obligatoire</option><option value="facultative">Facultative</option>
+                  <option value="si">Si la condition est remplie</option><option value="sinon">Sinon</option>
+                  <option value="attente">Attendre l’opticien</option>
+                </select></label>
+                {(e.mode === "si" || e.mode === "sinon") && <label>Condition<select value={e.condition ?? ""}
+                  onChange={(v) => majEtape(i, { condition: v.target.value as Etape["condition"] })}>
+                  <option value="">Choisir…</option>
+                  {Object.entries(CONDITIONS_VENTE).map(([id, libelle]) => <option key={id} value={id}>{libelle}</option>)}
+                </select></label>}
+              </div>
               <div className="tache-etape-actions">
                 <button type="button" className="btn fantome tache-action-icone" disabled={i === 0} onClick={() => deplacer(i, -1)} aria-label={`Monter l'étape ${i + 1}`} title="Monter"><ArrowUp size={20} strokeWidth={1.75} aria-hidden /></button>
                 <button type="button" className="btn fantome tache-action-icone" disabled={i === t.etapes.length - 1} onClick={() => deplacer(i, 1)} aria-label={`Descendre l'étape ${i + 1}`} title="Descendre"><ArrowDown size={20} strokeWidth={1.75} aria-hidden /></button>

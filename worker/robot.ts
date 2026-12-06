@@ -1086,7 +1086,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
 
     const messages: Anthropic.MessageParam[] = [{
       role: "user",
-      content: `Mission : ${m.titre}\n\n${m.instructions}\n\nDocuments fournis pour dépôt : ${(docs ?? []).map((d) => d.nom).join(", ") || "aucun"}.\n` +
+      content: `Mission : ${m.titre}\n\n${m.instructions}\n\n${donnees.vente ? `Choix enregistrés lors de la vente : ${JSON.stringify(donnees.vente)}\n\n` : ""}Documents fournis pour dépôt : ${(docs ?? []).map((d) => d.nom).join(", ") || "aucun"}.\n` +
         (reprise ? texteReprise(reprise) : "") + "Commence par une capture d'écran pour voir où tu en es.",
     }];
     const tools = [{ type: "computer_toolset_20260801" }, ...OUTILS_ROBOT] as unknown as Anthropic.ToolUnion[];

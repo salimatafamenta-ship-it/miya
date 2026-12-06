@@ -2,12 +2,14 @@
 
 import { Check, ChevronRight, LoaderCircle } from "lucide-react";
 import { useActionState, useState } from "react";
-import { DEPART_VENTE, PLATEFORMES_VENTE, TYPES_DOSSIER } from "@/lib/dossiers";
+import { DEPART_VENTE, PLATEFORMES_VENTE } from "@/lib/dossiers";
 import { lancerVente, type EtatVente } from "../actions";
+import { COUVERTURES, EQUIPEMENTS_VENTE, TYPES_OPTIQUES } from "@/lib/vente";
+import { CommandeVerres } from "./CommandeVerres";
 import { PiecesJointes } from "@/components/PiecesJointes";
 
 /** O03 — un formulaire en sections. Le contrat d'envoi existant est conservé. */
-export function FormulaireVente() {
+export function FormulaireVente({ points = [], idVente }: { points?: { id: string; nom: string; description: string; requis: string[]; documents: string[]; deja_realise: string }[]; idVente: string }) {
   const [etat, action, pending] = useActionState<EtatVente, FormData>(lancerVente, null);
   const [depart, setDepart] = useState("pec");
   const [type, setType] = useState("Lunettes");
@@ -16,11 +18,17 @@ export function FormulaireVente() {
   const [od, setOd] = useState("");
   const [og, setOg] = useState("");
   const [couleur, setCouleur] = useState("Gris");
-  const avecCorrection = depart === "devis" || depart === "ra";
+  const [optique, setOptique] = useState<string>(TYPES_OPTIQUES[0]);
+  const [couverture, setCouverture] = useState<string>(COUVERTURES[1]);
+  const [garanties, setGaranties] = useState("");
+  const estRA = type === "Lunettes" && (optique === TYPES_OPTIQUES[2] || depart === "ra");
+  const avecCorrection = depart === "devis" || estRA;
+  const point = points.find((p) => p.id === depart);
   const I = { size: 20, strokeWidth: 1.75, "aria-hidden": true } as const;
 
   return (
     <form action={action} className="formulaire-sections vente-form" aria-busy={pending || undefined}>
+      <input type="hidden" name="vente_id" value={idVente} />
       <fieldset className="carte vente-section">
         <legend>Client</legend>
         <div className="champs-2">
@@ -38,21 +46,30 @@ export function FormulaireVente() {
         <label>Étape
           <select name="depart" value={depart} onChange={e => setDepart(e.target.value)}>
             {DEPART_VENTE.map(d => <option key={d.id} value={d.id}>{d.label}</option>)}
+            {points.map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
           </select>
         </label>
+        {point?.description && <p>{point.description}</p>}
+        {point?.deja_realise && <p>Déjà réalisé : {point.deja_realise}</p>}
+        {!!point?.requis.length && <p>Informations nécessaires : {point.requis.join(", ")}.</p>}
+        {!!point?.documents.length && <p>Documents nécessaires : {point.documents.join(", ")}.</p>}
         <h3>Équipements</h3>
         <p className="vente-aide">Choisissez l’équipement principal. Vous pouvez également ajouter un sous-dossier lentilles.</p>
         <div className="vente-choix" role="group" aria-label="Équipement principal">
-          {TYPES_DOSSIER.map(t => <label key={t} className={`vente-option${type === t ? " selectionnee" : ""}`}>
-            <input type="radio" name="type" value={t} checked={type === t} onChange={() => setType(t)} />
+          {EQUIPEMENTS_VENTE.map(t => <label key={t} className={`vente-option${type === t ? " selectionnee" : ""}`}>
+            <input type="radio" name="type" value={t} checked={type === t} onChange={() => { setType(t); setAvecLentilles(false); if (t !== "Lunettes" && depart === "ra") setDepart("pec"); }} />
             <span>{t}</span>{type === t && <Check size={18} strokeWidth={1.75} aria-hidden />}
           </label>)}
         </div>
-        {type !== "Lentilles" && <label className="vente-case"><input type="checkbox" name="avec_lentilles" checked={avecLentilles} onChange={e => setAvecLentilles(e.target.checked)} /><span><strong>Ajouter des lentilles</strong><small>Créer un sous-dossier lentilles pour ce client.</small></span></label>}
+        {type === "Lunettes" && <label>Type de dossier lunettes<select name="type_optique" value={estRA ? TYPES_OPTIQUES[2] : optique}
+          onChange={(e) => { setOptique(e.target.value); if (depart === "ra" && e.target.value !== TYPES_OPTIQUES[2]) setDepart("pec"); }}>
+          {TYPES_OPTIQUES.map((o) => <option key={o}>{o}</option>)}
+        </select></label>}
+        {type === "Lunettes" && <label className="vente-case"><input type="checkbox" name="avec_lentilles" checked={avecLentilles} onChange={e => setAvecLentilles(e.target.checked)} /><span><strong>Ajouter un sous-dossier lentilles</strong><small>Créer un sous-dossier lentilles pour ce client.</small></span></label>}
         <div className="champs-2">
           {avecCorrection && <>
-            <label>{depart === "ra" ? "Nouvelle correction OD" : "Correction OD"}<input name="od" value={od} onChange={e => setOd(e.target.value)} placeholder="ex. -2,25 (-0,50) 90° add +2,00" /></label>
-            <label>{depart === "ra" ? "Nouvelle correction OG" : "Correction OG"}<input name="og" value={og} onChange={e => setOg(e.target.value)} placeholder="ex. -2,00 (-0,25) 85° add +2,00" /></label>
+            <label>{estRA ? "Nouvelle correction OD" : "Correction OD"}<input name="od" value={od} onChange={e => setOd(e.target.value)} placeholder="ex. -2,25 (-0,50) 90° add +2,00" /></label>
+            <label>{estRA ? "Nouvelle correction OG" : "Correction OG"}<input name="og" value={og} onChange={e => setOg(e.target.value)} placeholder="ex. -2,00 (-0,25) 85° add +2,00" /></label>
           </>}
           <label>Transition
             <select name="transition" value={transition} onChange={e => setTransition(e.target.value)}><option>Non</option><option>Oui</option></select>
@@ -63,8 +80,29 @@ export function FormulaireVente() {
         </div>
       </fieldset>
 
+      <fieldset className="carte vente-section stack">
+        <legend>Prise en charge</legend>
+        <label>Type de dossier<select name="couverture" value={couverture} onChange={(e) => { setCouverture(e.target.value); setGaranties(""); }}>
+          {COUVERTURES.map((c) => <option key={c}>{c}</option>)}
+        </select></label>
+        {couverture === COUVERTURES[2] && <label>Miya doit-elle rechercher les garanties de la mutuelle ?
+          <select name="rechercher_garanties" required value={garanties} onChange={(e) => setGaranties(e.target.value)}>
+            <option value="">Choisir…</option><option value="oui">Oui</option><option value="non">Non</option>
+          </select>
+        </label>}
+        {couverture === COUVERTURES[2] && garanties === "oui" && <label>Une fois les garanties obtenues, que doit faire Miya ?
+          <select name="apres_garanties" required defaultValue=""><option value="">Choisir…</option>
+            <option value="directe">Facturer directement</option><option value="validation">Attendre la validation de l’opticien</option>
+          </select>
+        </label>}
+      </fieldset>
+      {type === "Lunettes" && <CommandeVerres />}
       <fieldset className="carte vente-section">
         <legend>Pièces jointes</legend>
+        {type === "Lunettes" && avecLentilles && <div className="champs-2">
+          <label>Ordonnance lunettes<input type="file" name="ordonnance_lunettes" accept="image/*,application/pdf" /></label>
+          <label>Ordonnance lentilles<input type="file" name="ordonnance_lentilles" accept="image/*,application/pdf" /></label>
+        </div>}
         <PiecesJointes name="pieces" />
         <p className="vente-aide">L’ordonnance sert à Miya puis est rangée dans les scans de votre logiciel ; elle n’est pas gardée dans Miya (5 jours au plus si elle n’a pas pu être scannée).</p>
       </fieldset>

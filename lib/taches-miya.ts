@@ -1,3 +1,5 @@
+import type { CONDITIONS_VENTE } from "./vente";
+
 // Tâches de Miya : écrites étape par étape par le créateur (espace Admin), testées dans le
 // navigateur, puis publiées comme options pour les opticiens qui ont le même site.
 
@@ -12,7 +14,7 @@ export const DECLENCHEURS: { id: string; label: string }[] = [
 export const LIBELLE_DECLENCHEUR = Object.fromEntries(DECLENCHEURS.map((d) => [d.id, d.label]));
 
 /** Une étape : une action écrite, ou une mini-tâche réutilisée (brique = id de la mini-tâche). */
-export type Etape = { texte: string; attention?: string; brique?: string; proposition_surveillee?: string };
+export type Etape = { texte: string; attention?: string; brique?: string; proposition_surveillee?: string; condition?: keyof typeof CONDITIONS_VENTE; mode?: "obligatoire" | "facultative" | "si" | "sinon" | "attente" };
 export type MiniTache = { id: string; titre: string; etapes: Etape[] };
 
 /**
@@ -22,19 +24,20 @@ export type MiniTache = { id: string; titre: string; etapes: Etape[] };
 export function procedureDepuisEtapes(etapes: Etape[], minis: Map<string, MiniTache> = new Map(), prefixe = "", vues: string[] = []): string {
   return etapes.filter((e) => e.texte.trim() || e.brique).map((e, i) => {
     const n = `${prefixe}${i + 1}`;
+    const mode = e.mode === "attente" ? "Attendre la réponse de l’opticien. " : e.mode === "facultative" ? "Facultatif. " : "";
     const retrait = "   ".repeat(prefixe.split(".").length - 1);
     const attention = e.attention?.trim() ? `\n${retrait}   ${e.attention.trim()}` : "";
     const mini = e.brique ? minis.get(e.brique) : undefined;
     if (e.brique && mini && !vues.includes(mini.id) && vues.length < 6) {
       const sous = procedureDepuisEtapes(mini.etapes, minis, `${n}.`, [...vues, mini.id]);
       // Le texte de l'étape reste (ex. « reste à charge trop élevé : … »), la mini-tâche détaille le comment
-      const avant = e.texte.trim() ? `${e.texte.trim()} ` : "";
+      const avant = mode + (e.texte.trim() ? `${e.texte.trim()} ` : "");
       return `${retrait}${n}. ${avant}▶ ${mini.titre} :${attention}\n${sous}`;
     }
     // Raison exacte quand la mini-tâche n'est pas développée (introuvable, boucle ou trop de niveaux)
     const raison = !mini ? "mini-tâche introuvable" : vues.includes(mini.id) ? "boucle de mini-tâches" : "trop de niveaux de mini-tâches";
     const texte = e.brique ? `${e.texte.trim() || mini?.titre || "Mini-tâche"} (${raison})` : e.texte.trim();
-    return `${retrait}${n}. ${texte}${attention}`;
+    return `${retrait}${n}. ${mode}${texte}${attention}`;
   }).join("\n");
 }
 

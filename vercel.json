@@ -1,4 +1,4 @@
 {
-  "git": { "deploymentEnabled": { "developpement/budget-et-phase-4": false } },
+  "git": { "deploymentEnabled": { "developpement/budget-et-phase-4": false, "developpement/nouvelle-vente-processus": false } },
   "crons": [{ "path": "/api/cron", "schedule": "0 3 * * *" }]
 }

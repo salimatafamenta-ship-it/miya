@@ -1,0 +1,85 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { COUVERTURES, RESPONSABLES_VERRES, TYPES_OPTIQUES, lireVente } from "../lib/vente";
+import { choisirMethode, instantaneProcessus, pointSchema, type Methode, type TacheProcessus } from "../lib/points-depart";
+
+function formulaire(champs: Record<string, string> = {}) {
+  const f = new FormData();
+  for (const [k,v] of Object.entries({ type: "Lunettes", ...champs })) f.set(k, v);
+  return f;
+}
+
+test("Nouvelle vente : les champs de garanties devenus inapplicables sont ignorés côté serveur", () => {
+  for (const couverture of COUVERTURES.slice(0, 2)) {
+    const { vente } = lireVente(formulaire({ couverture, rechercher_garanties: "oui", apres_garanties: "directe" }));
+    assert.equal(vente?.garanties, null);
+  }
+  assert.ok(lireVente(formulaire({ couverture: COUVERTURES[2] })).erreur);
+  assert.equal(lireVente(formulaire({ couverture: COUVERTURES[2], rechercher_garanties: "non", apres_garanties: "directe" })).vente?.garanties, null);
+  assert.deepEqual(lireVente(formulaire({ couverture: COUVERTURES[2], rechercher_garanties: "oui", apres_garanties: "validation" })).vente?.garanties,
+    { apres: "validation", statut: "a_rechercher" });
+  assert.ok(lireVente(formulaire({ couverture: COUVERTURES[2], rechercher_garanties: "oui" })).erreur);
+});
+
+test("une paire ordonnance et des corrections distinctes coexistent avec traitements indépendants", () => {
+  const f = formulaire({ responsable_verres: RESPONSABLES_VERRES[0], avec_lentilles: "on", type_optique: TYPES_OPTIQUES[2] });
+  for (const [id, transition, antireflet] of [["ordonnance", "Non", "Classique"], ["autre-1", "Oui", "Sans antireflet"], ["autre-2", "Non", "Filtre lumière bleue"]]) {
+    f.append("paire", id);
+    f.set(`paire_${id}_transition`, transition);
+    f.set(`paire_${id}_antireflet`, antireflet);
+    f.set(`paire_${id}_od_sphere`, "-2,25");
+    f.set(`paire_${id}_og_sphere`, "-1,00");
+  }
+  assert.ok(lireVente(f).erreur);
+  f.set("correction_autorisee", "on");
+  const { vente } = lireVente(f);
+  assert.equal(vente?.avecLentilles, true);
+  assert.equal(vente?.typeOptique, TYPES_OPTIQUES[2]);
+  assert.deepEqual(vente?.commande?.paires.map((p) => [p.source, p.transition, p.antireflet]),
+    [["ordonnance", "Non", "Classique"], ["autre", "Oui", "Sans antireflet"], ["autre", "Non", "Filtre lumière bleue"]]);
+  assert.ok(!(vente?.commande?.paires[0] && "od" in vente.commande.paires[0]));
+  f.append("paire", "autre-1");
+  assert.ok(lireVente(f).erreur);
+  f.set("type", "Lentilles");
+  const lentilles = lireVente(f).vente;
+  assert.equal(lentilles?.commande, null);
+  assert.equal(lentilles?.avecLentilles, false);
+  assert.equal(lentilles?.typeOptique, null);
+});
+
+test("méthode : même plateforme, priorité magasin, ambiguïté et autre magasin bloqués", () => {
+  const a = { competence_id: "client", methode_id: "my", magasin_id: null, plateforme: "MyEasy", variante: "" };
+  const b = { ...a, methode_id: "privee", magasin_id: "look" };
+  assert.equal(choisirMethode([a,b], "client", ["MyEasy"], "look")?.methode_id, "privee");
+  assert.equal(choisirMethode([a,b], "client", ["MyEasy"], "autre")?.methode_id, "my");
+  assert.equal(choisirMethode([a,b], "client", ["Optimum"], "look"), null);
+  assert.equal(choisirMethode([a, { ...a, methode_id: "variante" }], "client", ["MyEasy"], "look"), null);
+});
+
+test("l’instantané fige les versions, applique Si/Sinon et signale les méthodes manquantes", () => {
+  const tache = (id: string, etapes: unknown, site: string | null = null): TacheProcessus => ({
+    id, titre: id, declencheur: id === "principal" ? "manuel" : "etape", site, etapes, procedure: "", updated_at: "v1",
+  });
+  const principal = tache("principal", [{ texte: "Client", brique: "client" },
+    { texte: "Garanties", mode: "si", condition: "garanties" }, { texte: "Sans recherche", mode: "sinon", condition: "garanties" }]);
+  const mini = tache("client", [{ texte: "Étape générale" }]);
+  const my = tache("myeasy", [{ texte: "Recherche sur MyEasy" }], "MyEasy");
+  const methodes: Methode[] = [{ competence_id: mini.id, methode_id: my.id, plateforme: "MyEasy", variante: "", magasin_id: null }];
+  const vente = lireVente(formulaire()).vente!;
+  const premier = instantaneProcessus(principal, [mini, my], methodes, ["MyEasy"], "look", vente);
+  assert.deepEqual(premier.indisponibles, []);
+  assert.equal(premier.plan.etapes[0].enfant?.id, "myeasy");
+  assert.equal(premier.plan.etapes[0].enfant?.version, "v1");
+  assert.equal(premier.plan.etapes[1].texte, "Sans recherche");
+  my.updated_at = "v2";
+  assert.equal(premier.plan.etapes[0].enfant?.version, "v1");
+  assert.deepEqual(instantaneProcessus(principal, [mini, my], methodes, ["Optimum"], "look", vente).indisponibles, ["client"]);
+  assert.deepEqual(instantaneProcessus(tache("principal", [{ texte: "Boucle", brique: "principal" }]), [principal], [], [], "look", vente).indisponibles, ["principal"]);
+});
+
+test("point de départ : rejette les prérequis étrangers au formulaire", () => {
+  const point = { nom: "Après contrôle", description: "", heritage: "devis", processus_id: "12345678-0000-4000-8000-000000000001",
+    requis: ["mutuelle"], documents: ["Ordonnance"], deja_realise: "Contrôle", position: 2, magasin_id: null, actif: true, publie: false };
+  assert.equal(pointSchema.safeParse(point).success, true);
+  assert.equal(pointSchema.safeParse({ ...point, requis: ["secret"] }).success, false);
+});

@@ -31,6 +31,22 @@ const MISSION_STATUT: Record<string, string> = {
 
 type Evenement = { t: string; icone: string; qui: string; texte: string; genre: string; lien?: string };
 
+import type { PlanProcessus } from "@/lib/points-depart";
+import type { ChoixVente } from "@/lib/vente";
+
+type VenteDossier = ChoixVente & {
+  point: { id: string; nom: string; dejaRealise?: string };
+  processus: { plan: PlanProcessus; indisponibles: string[] } | null;
+};
+
+function ParcoursVente({ plan }: { plan: PlanProcessus }) {
+  return <ol>{plan.etapes.map((e, i) => <li key={i}>
+    {e.texte}{e.mode === "attente" ? " · Attendre l’opticien" : e.mode === "facultative" ? " · Facultative" : ""}
+    {e.attention && <small> · {e.attention}</small>}
+    {e.enfant && <ParcoursVente plan={e.enfant} />}
+  </li>)}</ol>;
+}
+
 /** Fiche dossier façon Asana : résumé, champs, fil chronologique, tâches, commentaires, documents. */
 export default async function DossierPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -88,6 +104,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   ].sort((a, b) => b.t.localeCompare(a.t));
 
   const champs = (d.champs ?? {}) as Record<string, string>;
+  const vente = (d.champs as { vente?: VenteDossier } | null)?.vente;
   // Mission du robot en cours : son écran s'affiche en direct en haut de la fiche
   const idDirect = await missionActiveDuDossier(id);
   const etatDirect = idDirect ? await etatMission(idDirect) : null;
@@ -121,6 +138,28 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
           <BoutonAide dossierId={d.id} />
         </div>
       </header>
+      {vente?.point && <details className="carte depliable">
+        <summary>Instructions de la vente</summary>
+        <div className="depliable-corps stack">
+          <p>{vente.point.nom} · {vente.equipement}{vente.typeOptique && ` · ${vente.typeOptique}`} · {vente.couverture}</p>
+          {vente.point.dejaRealise && <p>Déjà réalisé : {vente.point.dejaRealise}</p>}
+          {vente.garanties && <p>Garanties à rechercher. {vente.garanties.apres === "validation"
+            ? "Attendre la validation de l’opticien après obtention." : "Facturer seulement après obtention et vérification des conditions."}</p>}
+          {vente.commande && <div>
+            <p>{vente.commande.responsable}</p>
+            {vente.commande.paires.length > 0 && <ol>{vente.commande.paires.map((p, i) => <li key={i}>
+              {p.source === "ordonnance" ? "Correction de l’ordonnance" : `Autre correction · OD ${Object.values(p.od).filter(Boolean).join(" / ")} · OG ${Object.values(p.og).filter(Boolean).join(" / ")}`}
+              { ` · Transition ${p.transition.toLocaleLowerCase("fr")} · ${p.antireflet}` }{p.instructions && ` · ${p.instructions}`}
+            </li>)}</ol>}
+          </div>}
+          {vente.processus && <div>
+            <strong>{vente.processus.plan.titre}</strong>
+            <ParcoursVente plan={vente.processus.plan} />
+            {vente.processus.indisponibles.length > 0 && <p>À former ou à vérifier : {vente.processus.indisponibles.join(", ")}.</p>}
+          </div>}
+        </div>
+      </details>}
+
 
       <OngletsDossier />
 
