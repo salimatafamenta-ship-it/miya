@@ -34,6 +34,9 @@ import { requeteRoutable } from "../lib/ia/relais";
 import { adapterParams, categoriePlafond, chaine, lireReglages, lireRoutage, MODELE_DE, NIVEAUX, parEscalade, verdictTexte, type Niveau } from "../lib/ia/routeur";
 import { escalade, LIBELLE_DECLENCHEUR, mesuresVides, ENTETE_SORTIE_ADAPTATIVE, niveauTour, sortieReduiteTronquee, texteLecture, type Declencheur, type EtatTour, type MesuresRobot } from "../lib/ia/robot-strategie";
 import { elaguerParLots, oublierAnciennesCaptures } from "../lib/ia/elagage";
+import { executerProcedure, proposerProcedure, type ActionProcedure } from "../lib/procedures/moteur";
+import { navigateurProcedure, observerGesteProcedure } from "../lib/procedures/playwright";
+import { COMPTE_PILOTE_FICTIF, origineFictive, piloteFictif } from "../lib/procedures/pilote";
 import { controleReprise, dejaAppliquee, estActionSensible, memoriserReprise, type ActionSensible, type Reprise } from "../lib/ia/reprise";
 
 const MODELE = "claude-opus-5-5";
@@ -631,6 +634,16 @@ async function executerMission(m: Mission) {
    * (clics, saisies, touches). Ses gestes sont enregistrés puis transformés en consigne.
    */
   let derniersGestes: string[] = [];
+  const origineDemonstration = demo && m.type === "apprentissage" && !m.dossier_id && !m.document_ids?.length
+    ? origineFictive(acces.url, process.env.MIYA_ORIGINE_PROCEDURES_FICTIVES) : null;
+  const gestesExecutables: ActionProcedure[] = [];
+  let demonstrationCompatible = true;
+  const observer = async (geste: Parameters<typeof observerGesteProcedure>[3]) => {
+    if (!origineDemonstration || !demonstrationCompatible) return;
+    const action = await observerGesteProcedure(page, origineDemonstration, COMPTE_PILOTE_FICTIF, geste).catch(() => null);
+    if (!action) demonstrationCompatible = false;
+    else if (action !== "ignorer") gestesExecutables.push(action);
+  };
   const priseEnMain = async (raison: string, opts: { maxMin?: number; apprendreApres?: boolean } = {}): Promise<string> => {
     await db.from("missions").update({ statut: "prise_en_main" }).eq("id", m.id);
     const { data: t } = await db.from("taches").insert({
@@ -660,6 +673,8 @@ async function executerMission(m: Mission) {
           else if (c.type === "clic" || c.type === "double_clic") {
             const x = Number(d.x), y = Number(d.y);
             const cible = await sousLeCurseur(x, y);
+            if (c.type === "clic") await observer({ type: "clic", x, y });
+            else demonstrationCompatible = false;
             await page.mouse.click(x, y, { clickCount: c.type === "double_clic" ? 2 : 1 });
             ecran.souris = [x, y];
             geste = `${c.type === "double_clic" ? "Double-clic" : "Clic"} sur « ${cible || "zone"} » (${x}, ${y})`;
@@ -667,17 +682,19 @@ async function executerMission(m: Mission) {
             // Champ mot de passe : la saisie n'est ni affichée, ni apprise, ni conservée
             const secret = await page.evaluate(() =>
               (document.activeElement as HTMLInputElement | null)?.type === "password").catch(() => false);
+            await observer({ type: "texte" });
             await page.keyboard.type(String(d.texte ?? ""), { delay: 15 });
             geste = secret ? "Saisie du mot de passe (masqué)" : `Saisie : « ${String(d.texte ?? "").slice(0, 80)} »`;
             if (secret) await db.from("commandes_mission").update({ donnees: {} }).eq("id", c.id);
           } else if (c.type === "touche") {
+            demonstrationCompatible = false;
             await page.keyboard.press(touche(String(d.touche ?? "Enter")));
             geste = `Touche ${d.touche}`;
           } else if (c.type === "defiler") {
             await page.mouse.wheel(0, Number(d.dy ?? 400));
             geste = `Défilement ${Number(d.dy ?? 400) > 0 ? "vers le bas" : "vers le haut"}`;
           }
-        } catch (e) { geste = `(échec : ${e instanceof Error ? e.message : "?"})`; }
+        } catch (e) { demonstrationCompatible = false; geste = `(échec : ${e instanceof Error ? e.message : "?"})`; }
         await db.from("commandes_mission").update({ traite: true }).eq("id", c.id);
         if (geste) { gestes.push(geste); journal.push({ t: new Date().toISOString(), texte: `👤 Vous : ${geste}` }); }
         await page.waitForLoadState("domcontentloaded").catch(() => {});
@@ -739,6 +756,45 @@ async function executerMission(m: Mission) {
   let sortieTronquee = false;
   let manquant: { documents: string[]; raison: string } | null = null;
   try {
+    const pilote = piloteFictif({
+      demo, mission: m.type, url: acces.url, dossier: m.dossier_id, documents: m.document_ids ?? [],
+    }, donnees, process.env.MIYA_ORIGINE_PROCEDURES_FICTIVES);
+    if (pilote) {
+      let prise: "prendre" | "arreter" | undefined;
+      const bilan = await executerProcedure(pilote.plan, pilote.entrees, async () => {
+        await contexte.route("**/*", (route) => {
+          const requete = route.request();
+          return new URL(requete.url()).origin === pilote.origine && requete.method() === "GET"
+            ? route.continue() : route.abort();
+        });
+        await page.goto(acces.url, { waitUntil: "domcontentloaded" });
+        await diffuser();
+        return navigateurProcedure(page, pilote.origine,
+          async () => await page.locator("body").getAttribute("data-miya-compte", { timeout: 2_000 }) === COMPTE_PILOTE_FICTIF);
+      }, async () => {
+        const { data: commandes, error } = await db.from("commandes_mission").select("id, type")
+          .eq("mission_id", m.id).eq("traite", false).in("type", ["prendre", "arreter"]).order("created_at").limit(1);
+        if (error) return false;
+        const commande = commandes?.[0];
+        if (!commande) return true;
+        prise = commande.type === "arreter" ? "arreter" : "prendre";
+        await db.from("commandes_mission").update({ traite: true }).eq("id", commande.id);
+        return false;
+      });
+      if (prise === "prendre" && page.url() !== "about:blank") {
+        await priseEnMain("Vous avez demandé la main sur le site fictif.", { apprendreApres: false });
+      }
+      const statut = arrete || prise === "arreter" ? "annulee" : bilan.issue === "terminee" ? "terminee" : "besoin_humain";
+      const raison = bilan.manquantes.length
+        ? `Informations de recette nécessaires : ${bilan.manquantes.join(", ")}.`
+        : `Parcours fictif : ${bilan.resultat ?? bilan.issue}.`;
+      await diffuser();
+      await db.from("missions").update({
+        statut, resultat: { ...bilan, raison, resume: raison }, journal, capture, updated_at: new Date().toISOString(),
+      }).eq("id", m.id);
+      if (statut === "besoin_humain") await tache(m, m.titre, raison);
+      return;
+    }
     await page.goto(acces.url, { waitUntil: "domcontentloaded" });
     await diffuser();
 
@@ -792,8 +848,13 @@ async function executerMission(m: Mission) {
         });
       }
       journal.push({ t: new Date().toISOString(), texte: `📚 Savoir-faire enregistré : « ${tache} »\n${procedure}` });
+      const proposition = origineDemonstration && demonstrationCompatible && gestesExecutables.some((g) => g.type === "rechercher")
+        ? proposerProcedure(m.id, gestesExecutables) : null;
       await db.from("missions").update({
-        statut: "terminee", resultat: { resume: `Savoir-faire « ${tache} » appris :\n${procedure}` }, journal, capture,
+        statut: "terminee", resultat: {
+          resume: `Savoir-faire « ${tache} » appris :\n${procedure}`,
+          ...(proposition ? { proposition_executable: proposition } : {}),
+        }, journal, capture,
         updated_at: new Date().toISOString(),
       }).eq("id", m.id);
       return;
