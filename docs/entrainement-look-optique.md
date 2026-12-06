@@ -1,6 +1,6 @@
 # Entraînement supervisé chez Look Optique
 
-Cette branche prépare la recette. Le pilote reste désactivé tant que `MIYA_MAGASIN_ENTRAINEMENT` ne désigne pas le compte propriétaire de Look Optique côté serveur et côté robot. La branche ne déclenche aucun déploiement Vercel. Cette évolution du rejeu ne demande pas de migration propre à l’apprentissage.
+Cette branche prépare la recette. Le pilote reste désactivé tant que `MIYA_MAGASIN_ENTRAINEMENT` ne désigne pas le compte propriétaire de Look Optique sur le serveur. Le robot Windows jumelé reçoit son autorisation du relais de missions à chaque prise. Le robot cloud lit le réglage dans son propre environnement quand un pilote est routé vers lui. La branche ne déclenche aucun déploiement Vercel. Cette évolution du rejeu ne demande pas de migration propre à l’apprentissage.
 
 ## Première procédure de recherche
 
@@ -15,7 +15,7 @@ Les plans sont privés. La bibliothèque conserve une référence opaque à la p
 
 ## Retour arrière
 
-Retirer l’activation du compte pilote sur les deux services pour désactiver le parcours supervisé. Le parcours historique reste accessible. Avant chaque intervention future, attendre la fin des missions actives. Le commit de cette livraison peut être annulé sur la branche de recette avec `git revert`, puis testé avec TypeScript, la compilation et l’inventaire. Aucun SQL inverse.
+Retirer l’activation du compte pilote du relais et, si elle existe, du robot cloud pour désactiver le parcours supervisé. Le parcours historique reste accessible. Avant chaque intervention future, attendre la fin des missions actives. Le commit de cette livraison peut être annulé sur la branche de recette avec `git revert`, puis testé avec TypeScript, la compilation et l’inventaire. Aucun SQL inverse.
 
 ## Recherche dynamique en lecture seule
 

@@ -1,7 +1,7 @@
 name: Installateur Miya Desktop de recette
 on:
   push:
-    branches: [developpement/miya-consolidee]
+    branches: [developpement/miya-consolidee, developpement/miya-conformite]
     paths:
       - .github/workflows/recette-desktop.yml
       - desktop/**

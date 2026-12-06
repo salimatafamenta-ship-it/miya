@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { estRefus, robotDepuisRequete } from "@/lib/robot-miya";
+import { entrainementAutorise } from "@/lib/procedures/entrainement";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 const demande = z.discriminatedUnion("action", [
@@ -22,5 +23,11 @@ export async function POST(req: Request) {
     return NextResponse.json({ disponible: false, resultat: null });
   }
   if (resultat.error) return NextResponse.json({ erreur: "File de missions temporairement indisponible." }, { status: 503 });
-  return NextResponse.json({ disponible: true, resultat: resultat.data });
+  return NextResponse.json({
+    disponible: true,
+    resultat: resultat.data,
+    ...(action.action === "prendre" && resultat.data
+      ? { entrainementAutorise: entrainementAutorise(robot.ownerId) }
+      : {}),
+  });
 }

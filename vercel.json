@@ -1,4 +1,4 @@
 {
-  "git": { "deploymentEnabled": { "developpement/budget-et-phase-4": false, "developpement/nouvelle-vente-processus": false, "developpement/miya-consolidee": false } },
+  "git": { "deploymentEnabled": { "developpement/budget-et-phase-4": false, "developpement/nouvelle-vente-processus": false, "developpement/miya-consolidee": false, "developpement/miya-conformite": false } },
   "crons": [{ "path": "/api/cron", "schedule": "0 3 * * *" }]
 }

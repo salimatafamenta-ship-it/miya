@@ -66,6 +66,15 @@ export function entrainementAutorise(owner: string, pilote = process.env.MIYA_MA
   return !!pilote && owner === pilote;
 }
 
+export function entrainementAutoriseRobot(
+  owner: string,
+  jumele: boolean,
+  autorisationServeur: unknown,
+  pilote?: string,
+) {
+  return jumele ? autorisationServeur === true : entrainementAutorise(owner, pilote);
+}
+
 export function modeTestEntrainement(options: {
   pilote: boolean;
   historique: boolean;

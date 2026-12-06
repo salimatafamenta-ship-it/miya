@@ -35,7 +35,7 @@ import { requeteRoutable } from "../lib/ia/relais";
 import { adapterParams, categoriePlafond, chaine, lireReglages, lireRoutage, MODELE_DE, NIVEAUX, parEscalade, verdictTexte, type Niveau } from "../lib/ia/routeur";
 import { escalade, gestesPourApprentissage, LIBELLE_DECLENCHEUR, mesuresVides, ENTETE_SORTIE_ADAPTATIVE, niveauTour, sortieReduiteTronquee, texteLecture, type Declencheur, type EtatTour, type MesuresRobot } from "../lib/ia/robot-strategie";
 import { elaguerParLots, oublierAnciennesCaptures } from "../lib/ia/elagage";
-import { creerPlanRecherche, entrainementAutorise, lireEntrainement, sessionEntrainement } from "../lib/procedures/entrainement";
+import { creerPlanRecherche, entrainementAutoriseRobot, lireEntrainement, sessionEntrainement } from "../lib/procedures/entrainement";
 import { champDemontre, navigateurSurveille, observerRechercheDemontree, protegerRejeu, sessionSurveillee } from "../lib/procedures/playwright";
 import { etapesDe } from "../lib/taches-miya";
 import { executerProcedure, proposerProcedure, type ActionProcedure } from "../lib/procedures/moteur";
@@ -471,7 +471,8 @@ async function tache(m: Mission, titre: string, detail: string) {
 }
 
 // ---------------------------------------------------------------------------
-async function executerMission(m: Mission) {
+async function executerMission(m: MissionAvecBail) {
+  const autoriseEntrainement = entrainementAutoriseRobot(m.owner_id, JUMELE, m.entrainementAccorde);
   const { data: acces } = await db.from("acces").select(COLONNES_ACCES).eq("id", m.acces_id).eq("owner_id", m.owner_id).single();
   if (!acces) throw new Error("Accès introuvable");
   const { data: magasin } = await db.from("magasins").select("nom, parametres, mode_demo").eq("owner_id", m.owner_id).single();
@@ -482,7 +483,7 @@ async function executerMission(m: Mission) {
   const dossierProcessus = parcoursSurveille && m.dossier_id && donnees.entrainement_processus === true && donnees.entrainement_rejeu
     ? await db.from("dossiers").select("id").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle()
     : null;
-  if (parcoursSurveille && (!entrainementAutorise(m.owner_id) || (m.dossier_id && !dossierProcessus?.data) || m.document_ids?.length
+  if (parcoursSurveille && (!autoriseEntrainement || (m.dossier_id && !dossierProcessus?.data) || m.document_ids?.length
     || (donnees.entrainement_rejeu ? m.type !== "executer_savoir_faire" : m.type !== "apprentissage"))) {
     if (donnees.entrainement_rejeu) {
       await db.from("commandes_mission").update({ donnees: {}, traite: true }).eq("mission_id", m.id).eq("type", "texte");
@@ -656,7 +657,7 @@ async function executerMission(m: Mission) {
    * (clics, saisies, touches). Ses gestes sont enregistrés puis transformés en consigne.
    */
   const configMontree = donnees.entrainement as { compte: string; bouton: string; resultat: string } | undefined;
-  const sessionMontree = m.type === "apprentissage" && entrainementAutorise(m.owner_id) && configMontree
+  const sessionMontree = m.type === "apprentissage" && autoriseEntrainement && configMontree
     ? sessionEntrainement(acces.url, configMontree) : null;
   let champMontre: string | null = null;
   const demonstrationHttp: { recherche: Awaited<ReturnType<typeof observerRechercheDemontree>> | null } = { recherche: null };
@@ -805,7 +806,7 @@ async function executerMission(m: Mission) {
           .eq("type", "apprentissage").eq("statut", "terminee").contains("donnees", { savoir_faire_id: idTache }).maybeSingle(),
       ]);
       const plan = lireEntrainement((demonstration?.resultat as Record<string, unknown> | null)?.proposition_surveillee);
-      const valide = entrainementAutorise(m.owner_id) && plan && cible && etapesDe(cible)[0]?.proposition_surveillee === idDemo
+      const valide = autoriseEntrainement && plan && cible && etapesDe(cible)[0]?.proposition_surveillee === idDemo
         && plan.accesId === acces.id && cible.acces_id === acces.id && sessionEntrainement(acces.url, plan.session)?.origine === plan.session.origine
         && new URL(acces.url).pathname === plan.session.chemin;
       let prise: "prendre" | "arreter" | undefined;
@@ -1595,13 +1596,21 @@ async function appliquerResultatBrut(m: Mission, statut: string, fin: Fin | null
 }
 
 // ---------------------------------------------------------------------------
-type MissionAvecBail = Mission & { bailExecution?: string };
+type MissionAvecBail = Mission & { bailExecution?: string; entrainementAccorde?: boolean };
 
 async function prendreMissionProtegee(): Promise<MissionAvecBail | null> {
   if (JUMELE) {
-    const r = await serveur<{ disponible: boolean; resultat: { mission: Mission; bail: string } | null }>("file", { action: "prendre" });
+    const r = await serveur<{
+      disponible: boolean;
+      resultat: { mission: Mission; bail: string } | null;
+      entrainementAutorise?: boolean;
+    }>("file", { action: "prendre" });
     if (!r.disponible) return prendreMission();
-    return r.resultat ? { ...r.resultat.mission, bailExecution: r.resultat.bail } : null;
+    return r.resultat && {
+      ...r.resultat.mission,
+      bailExecution: r.resultat.bail,
+      entrainementAccorde: r.entrainementAutorise === true,
+    };
   }
   const owner = magasinCible();
   if (MODE === "local" && !owner) return prendreMission();

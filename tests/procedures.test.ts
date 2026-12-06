@@ -4,8 +4,16 @@ import { chromium } from "playwright";
 import { executerProcedure, lirePlan, proposerProcedure } from "../lib/procedures/moteur";
 import { champDemontre, navigateurProcedure, navigateurSurveille, observerGesteProcedure, observerRechercheDemontree, requeteRejeuAutorisee } from "../lib/procedures/playwright";
 import { piloteFictif } from "../lib/procedures/pilote";
-import { creerPlanRecherche, entrainementAutorise, lireEntrainement, modeTestEntrainement, sessionEntrainement } from "../lib/procedures/entrainement";
+import { creerPlanRecherche, entrainementAutorise, entrainementAutoriseRobot, lireEntrainement, modeTestEntrainement, sessionEntrainement } from "../lib/procedures/entrainement";
 import { COMPTE_FICTIF, planMyEasyFictif, servirMyEasyFictif } from "../scripts/banc/myeasy-fictif";
+
+test("un poste jumelé utilise l'autorisation du relais, jamais la variable locale", () => {
+  assert.equal(entrainementAutoriseRobot("pilote", true, true, undefined), true);
+  assert.equal(entrainementAutoriseRobot("pilote", true, undefined, "pilote"), false);
+  assert.equal(entrainementAutoriseRobot("pilote", true, "true", "pilote"), false);
+  assert.equal(entrainementAutoriseRobot("autre", false, true, "pilote"), false);
+  assert.equal(entrainementAutoriseRobot("pilote", false, false, "pilote"), true);
+});
 
 test("le test pilote n’utilise jamais l’IA par défaut faute de plan ou si le pilote est désactivé", () => {
   const options = { pilote: true, historique: false, referencePresente: false, planPublie: false };
