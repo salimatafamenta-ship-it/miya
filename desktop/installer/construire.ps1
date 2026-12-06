@@ -8,7 +8,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($Origine.Scheme -ne 'https' -or $Origine.UserInfo -or $Origine.AbsolutePath -ne '/' -or $Origine.Query -or $Origine.Fragment) {
-    throw 'L’origine Miya doit être une origine HTTPS sans chemin ni identifiants.'
+    throw 'Indiquez une origine Miya HTTPS sans chemin ni identifiants.'
 }
 if ((Get-FileHash -LiteralPath $NodeExe -Algorithm SHA256).Hash -ne $NodeSha256) {
     throw 'Le fichier node.exe ne correspond pas à la somme vérifiée.'
@@ -31,7 +31,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $racine 'public\robot\robot.mjs') -Destination $robot -Force
     Copy-Item -LiteralPath (Join-Path $racine 'node_modules\playwright-core') -Destination $modules -Recurse -Force
     & $InnoSetup "/DMiyaVersion=$Version" (Join-Path $PSScriptRoot 'Miya.iss')
-    if ($LASTEXITCODE) { throw 'Création de l’installateur en échec.' }
+    if ($LASTEXITCODE) { throw 'La création du fichier de configuration Windows a échoué.' }
 } finally {
     Pop-Location
 }
