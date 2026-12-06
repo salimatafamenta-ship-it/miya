@@ -21,6 +21,7 @@ import { SUJET_PAR_ID } from "@/lib/connaissances";
 import { depuisQuestionnaire, type Connaissances } from "@/lib/connaissances-serveur";
 import type { Question } from "@/lib/questionnaire";
 import { DECLENCHEURS, etapesDe, procedureDepuisEtapes, type Etape } from "@/lib/taches-miya";
+import { creerPlanRecherche, entrainementAutorise, lireEntrainement, sessionEntrainement } from "@/lib/procedures/entrainement";
 import { messageGardeFou, parentsDe, verifierEtapes, type Noeud } from "@/lib/taches-graphe";
 
 export type EtatAgent = Resultat | null;
@@ -1078,23 +1079,81 @@ export async function restaurerVersionTache(versionId: number) {
 }
 
 /** Le robot ouvre le site et vous regarde faire : vos gestes remplacent les étapes de cette tâche. */
-export async function montrerTacheMiya(id: string) {
-  const { supabase } = await requireCreateur();
-  const { data: sf } = await supabase.from("savoir_faire").select("titre, acces_id").eq("id", id).maybeSingle();
+export async function montrerTacheMiya(id: string, form?: FormData) {
+  const { supabase, user } = await requireCreateur();
+  const { data: sf } = await supabase.from("savoir_faire").select("titre, acces_id, procedure").eq("id", id).eq("owner_id", user.id).maybeSingle();
   if (!sf?.acces_id) redirect(`/espace/admin/taches/${id}?erreur=site`);
+  let configuration = null;
+  let proposition = null;
+  if (form && txt(form, "entrainement") === "1") {
+    if (!entrainementAutorise(user.id)) return { ok: false, message: "Entraînement supervisé indisponible pour ce magasin." };
+    const { data: acces } = await supabase.from("acces").select("url").eq("id", sf.acces_id).eq("owner_id", user.id).maybeSingle();
+    const session = acces && sessionEntrainement(acces.url, {
+      compte: txt(form, "compte_visible"), bouton: txt(form, "bouton_recherche"), resultat: txt(form, "region_resultats"),
+    });
+    if (!session) return { ok: false, message: "Vérifiez l’accès HTTPS, le compte visible, le bouton de recherche et la zone de résultats." };
+    configuration = session;
+    const champ = txt(form, "champ_existant");
+    if (champ) {
+      const plan = sf.procedure.trim() && creerPlanRecherche(crypto.randomUUID(), champ, session);
+      if (!plan) return { ok: false, message: "Enregistrez d’abord la procédure existante et le libellé de son champ de recherche." };
+      proposition = { accesId: sf.acces_id, session, plan };
+    }
+  }
   const { data: m } = await supabase.from("missions").insert({
     acces_id: sf.acces_id, type: "apprentissage", titre: `Apprendre : ${sf.titre}`,
-    donnees: { titre_tache: sf.titre, savoir_faire_id: id },
-    instructions: `Démonstration par le créateur de Miya : « ${sf.titre} ».`, statut: "en_attente",
+    donnees: { titre_tache: sf.titre, savoir_faire_id: id, ...(configuration ? { entrainement: configuration } : {}) },
+    instructions: "Démonstration par le créateur de Miya.", statut: proposition ? "terminee" : "en_attente",
+    ...(proposition ? { resultat: { proposition_surveillee: proposition } } : {}),
   }).select("id").single();
-  if (m) redirect(`/espace/missions/${m.id}`);
+  if (m) redirect(proposition ? `/espace/admin/taches/${id}#validation-procedure` : `/espace/missions/${m.id}`);
+  return { ok: false, message: "La démonstration n’a pas pu être créée." };
 }
 
-/** ▶️ Tester la tâche telle qu'écrite : le robot l'exécute dans le navigateur, vous regardez en direct. */
-export async function testerTacheMiya(id: string) {
+export async function publierProcedureSurveillee(id: string, missionId: string) {
   const { supabase, user } = await requireCreateur();
-  const { data: sf } = await supabase.from("savoir_faire").select("id, titre, procedure, acces_id").eq("id", id).maybeSingle();
+  if (!entrainementAutorise(user.id)) return;
+  const [{ data: sf }, { data: demo }] = await Promise.all([
+    supabase.from("savoir_faire").select("etapes, procedure, acces_id, updated_at").eq("owner_id", user.id).eq("id", id).maybeSingle(),
+    supabase.from("missions").select("resultat").eq("owner_id", user.id).eq("id", missionId)
+      .eq("type", "apprentissage").eq("statut", "terminee").contains("donnees", { savoir_faire_id: id }).maybeSingle(),
+  ]);
+  const proposition = lireEntrainement((demo?.resultat as Record<string, unknown> | null)?.proposition_surveillee);
+  if (!sf || !proposition || proposition.accesId !== sf.acces_id) redirect(`/espace/admin/taches/${id}?erreur=procedure`);
+  // Seule une référence opaque figure dans la bibliothèque. Le plan et son compte restent dans la mission privée.
+  const [premiere, ...suite] = etapesDe(sf);
+  const { data: publie, error } = await supabase.from("savoir_faire").update({
+    etapes: [{ ...(premiere ?? { texte: "Rechercher dans le navigateur." }), proposition_surveillee: missionId }, ...suite],
+    updated_at: new Date().toISOString(),
+  }).eq("owner_id", user.id).eq("id", id).eq("updated_at", sf.updated_at).select("id").maybeSingle();
+  if (error || !publie) redirect(`/espace/admin/taches/${id}?erreur=procedure`);
+  revalidatePath(`/espace/admin/taches/${id}`);
+}
+
+export async function testerTacheMiya(id: string, form?: FormData) {
+  const { supabase, user } = await requireCreateur();
+  const { data: sf } = await supabase.from("savoir_faire").select("id, titre, procedure, acces_id, etapes").eq("id", id).eq("owner_id", user.id).maybeSingle();
   if (!sf?.acces_id) redirect(`/espace/admin/taches/${id}?erreur=site`);
+  const publiee = etapesDe(sf)[0]?.proposition_surveillee;
+  if (publiee && entrainementAutorise(user.id) && (!form || txt(form, "mode_historique") !== "1")) {
+    const reference = form ? txt(form, "reference_recherche") : "";
+    if (!reference || reference.length > 200) return { ok: false, message: "Saisissez la référence à rechercher." };
+    // Valeur transmise par la file de commandes et effacée à la prise en charge par le robot.
+    const { data: m } = await supabase.from("missions").insert({
+      acces_id: sf.acces_id, type: "executer_savoir_faire", titre: `Test surveillé : ${sf.titre}`,
+      instructions: "Recherche surveillée.", statut: "a_valider",
+      donnees: { savoir_faire_id: id, entrainement_rejeu: publiee },
+    }).select("id").single();
+    if (!m) return { ok: false, message: "Le test surveillé n’a pas pu être créé." };
+    const { error } = await supabase.from("commandes_mission").insert({ mission_id: m.id, type: "texte", donnees: { texte: reference } });
+    if (error) return { ok: false, message: "Impossible de transmettre la référence au robot." };
+    const { error: lancement } = await supabase.from("missions").update({ statut: "en_attente" }).eq("id", m.id).eq("statut", "a_valider");
+    if (lancement) {
+      await supabase.from("commandes_mission").update({ donnees: {}, traite: true }).eq("mission_id", m.id);
+      return { ok: false, message: "Le test surveillé n’a pas démarré." };
+    }
+    redirect(`/espace/missions/${m.id}`);
+  }
   if (!sf.procedure.trim()) redirect(`/espace/admin/taches/${id}?erreur=etapes`);
   const missionId = await missionDepuisSavoir(supabase, user.id, sf, "manuel");
   if (missionId) redirect(`/espace/missions/${missionId}`);

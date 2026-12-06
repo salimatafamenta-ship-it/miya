@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium } from "playwright";
 import { executerProcedure, lirePlan, proposerProcedure } from "../lib/procedures/moteur";
-import { navigateurProcedure, observerGesteProcedure } from "../lib/procedures/playwright";
+import { champDemontre, navigateurProcedure, navigateurSurveille, observerGesteProcedure } from "../lib/procedures/playwright";
 import { piloteFictif } from "../lib/procedures/pilote";
+import { creerPlanRecherche, entrainementAutorise, lireEntrainement, sessionEntrainement } from "../lib/procedures/entrainement";
 import { COMPTE_FICTIF, planMyEasyFictif, servirMyEasyFictif } from "../scripts/banc/myeasy-fictif";
 
 test("prévol : demande seulement l’entrée manquante, sans création de navigateur", async () => {
@@ -84,4 +85,65 @@ test("pilote worker : réservé au compte de recette, à l’origine locale et a
   assert.equal(piloteFictif({ ...contexte, dossier: "fictif" }, charge, origine), null);
   assert.equal(piloteFictif(contexte, charge, undefined), null);
   assert.equal(piloteFictif({ ...contexte, url: "https://exemple.invalid/" }, charge, origine), null);
+});
+
+test("publication surveillée : forme stricte, accès HTTPS et magasin pilote explicite", () => {
+  const champs = { compte: "Compte magasin fictif", bouton: "Rechercher", resultat: "Résultats" };
+  assert.equal(entrainementAutorise("autre", "magasin-pilote"), false);
+  assert.equal(entrainementAutorise("magasin-pilote", "magasin-pilote"), true);
+  assert.equal(sessionEntrainement("http://myeasy.invalid/recherche", champs), null);
+  const session = sessionEntrainement("https://myeasy.invalid/recherche?ancien=secret-fictif", champs);
+  assert.ok(session);
+  const plan = creerPlanRecherche("demo-fictive", "Référence", session);
+  assert.ok(plan);
+  const charge = { accesId: "12345678-0000-4000-8000-000000000001", session, plan };
+  assert.deepEqual(lireEntrainement(charge), charge);
+  assert.equal(lireEntrainement({ ...charge, session: { ...session, origine: "https://myeasy.invalid/autre" } }), null);
+  assert.equal(lireEntrainement({ ...charge, plan: { ...plan, etapes: [...plan.etapes, plan.etapes[1]] } }), null);
+  assert.ok(!JSON.stringify(charge).includes("secret-fictif"));
+});
+
+test("démonstration et rejeu HTTPS simulés : compte, formulaire GET, résultat et refus d’un POST", {
+  skip: !process.env.MIYA_CHROMIUM && !process.env.MIYA_TEST_BROWSER,
+}, async () => {
+  const url = "https://myeasy.invalid/recherche";
+  const session = sessionEntrainement(url, { compte: "Magasin fictif", bouton: "Rechercher", resultat: "Résultats" });
+  assert.ok(session);
+  const browser = await chromium.launch({ executablePath: process.env.MIYA_CHROMIUM });
+  try {
+    const page = await browser.newPage();
+    let method = "get", compte = "Magasin fictif", soumissions = 0;
+    await page.route("**/*", async (route) => {
+      const cible = new URL(route.request().url());
+      if (cible.hostname !== "myeasy.invalid" || cible.pathname !== "/recherche") return route.abort();
+      const resultat = cible.searchParams.has("reference");
+      if (resultat) soumissions++;
+      await route.fulfill({ contentType: "text/html; charset=utf-8", body: `
+        <header><span>${compte}</span></header>
+        <form action="/recherche" method="${method}"><label>Référence <input name="reference"></label><button>Rechercher</button></form>
+        ${resultat ? '<section aria-label="Résultats"><table><tr><td>Résultat fictif</td></tr></table></section>' : ''}
+      ` });
+    });
+    await page.goto(url);
+    await page.getByRole("textbox").fill("ESSAI-DEMONSTRATION");
+    const nom = await champDemontre(page, session);
+    assert.equal(nom, "Référence");
+    const plan = creerPlanRecherche("demo-fictive", nom!, session);
+    const rejouer = async () => executerProcedure(plan, { reference: "ESSAI-REJEU" }, async () => {
+      await page.goto(url);
+      return navigateurSurveille(page, session);
+    });
+    const ok = await rejouer();
+    assert.equal(ok.issue, "terminee");
+    assert.equal(ok.resultat, "unique");
+    assert.equal(ok.mesures.appelsIA, 0);
+    assert.equal(soumissions, 1);
+    method = "post";
+    assert.equal((await rejouer()).issue, "interface_modifiee");
+    assert.equal(soumissions, 1);
+    method = "get";
+    compte = "Autre magasin fictif";
+    assert.equal((await rejouer()).issue, "session_invalide");
+    assert.equal(soumissions, 1);
+  } finally { await browser.close(); }
 });

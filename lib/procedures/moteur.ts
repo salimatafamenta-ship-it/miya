@@ -84,7 +84,7 @@ export async function executerProcedure(
         if (resultat === "multiple") return bilan("resultat_ambigu");
       }
     }
-    return bilan("terminee");
+    return bilan(await continuer() ? "terminee" : "interrompue");
   } catch {
     return bilan("interface_modifiee");
   }

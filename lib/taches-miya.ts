@@ -12,7 +12,7 @@ export const DECLENCHEURS: { id: string; label: string }[] = [
 export const LIBELLE_DECLENCHEUR = Object.fromEntries(DECLENCHEURS.map((d) => [d.id, d.label]));
 
 /** Une étape : une action écrite, ou une mini-tâche réutilisée (brique = id de la mini-tâche). */
-export type Etape = { texte: string; attention?: string; brique?: string };
+export type Etape = { texte: string; attention?: string; brique?: string; proposition_surveillee?: string };
 export type MiniTache = { id: string; titre: string; etapes: Etape[] };
 
 /**

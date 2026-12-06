@@ -34,6 +34,9 @@ import { requeteRoutable } from "../lib/ia/relais";
 import { adapterParams, categoriePlafond, chaine, lireReglages, lireRoutage, MODELE_DE, NIVEAUX, parEscalade, verdictTexte, type Niveau } from "../lib/ia/routeur";
 import { escalade, gestesPourApprentissage, LIBELLE_DECLENCHEUR, mesuresVides, ENTETE_SORTIE_ADAPTATIVE, niveauTour, sortieReduiteTronquee, texteLecture, type Declencheur, type EtatTour, type MesuresRobot } from "../lib/ia/robot-strategie";
 import { elaguerParLots, oublierAnciennesCaptures } from "../lib/ia/elagage";
+import { creerPlanRecherche, entrainementAutorise, lireEntrainement, sessionEntrainement } from "../lib/procedures/entrainement";
+import { champDemontre, navigateurSurveille, sessionSurveillee } from "../lib/procedures/playwright";
+import { etapesDe } from "../lib/taches-miya";
 import { executerProcedure, proposerProcedure, type ActionProcedure } from "../lib/procedures/moteur";
 import { navigateurProcedure, observerGesteProcedure } from "../lib/procedures/playwright";
 import { COMPTE_PILOTE_FICTIF, origineFictive, piloteFictif } from "../lib/procedures/pilote";
@@ -474,6 +477,15 @@ async function executerMission(m: Mission) {
   const demo = magasin?.mode_demo === true; // aucun appel à Claude : l'opticien fait, le robot observe
   // Plafond de dépense : l'opération est la mission elle-même (cumulé sur toutes ses reprises)
   const donnees = (m.donnees ?? {}) as Record<string, unknown> & { reprise?: Reprise };
+  const parcoursSurveille = Boolean(donnees.entrainement || donnees.entrainement_rejeu);
+  if (parcoursSurveille && (!entrainementAutorise(m.owner_id) || m.dossier_id || m.document_ids?.length
+    || (donnees.entrainement_rejeu ? m.type !== "executer_savoir_faire" : m.type !== "apprentissage"))) {
+    if (donnees.entrainement_rejeu) {
+      await db.from("commandes_mission").update({ donnees: {}, traite: true }).eq("mission_id", m.id).eq("type", "texte");
+    }
+    await db.from("missions").update({ statut: "besoin_humain", resultat: { raison: "Entraînement supervisé indisponible pour cette mission." } }).eq("id", m.id);
+    return;
+  }
   const budget: BudgetMission = { missionId: m.id, ownerId: m.owner_id, categorie: categorieMission(m.type, m.type === "apprentissage") };
   const reprise = donnees.reprise ?? null;
   const pecAvecDocument = ["envoyer_pec", "annuler_pec", "dossier_pec_complet"].includes(m.type);
@@ -554,12 +566,14 @@ async function executerMission(m: Mission) {
   const contexte: BrowserContext = MODE === "local"
     ? await chromium.launchPersistentContext(PROFIL_CHROME, {
         channel: "chrome", headless: false, viewport: { width: LARGEUR, height: HAUTEUR },
-        acceptDownloads: true, ...FRANCE,
+        acceptDownloads: !parcoursSurveille, ...FRANCE,
+        ...(parcoursSurveille ? { serviceWorkers: "block" as const } : {}),
         // Laisse Chrome proposer et remplir les mots de passe enregistrés
         ignoreDefaultArgs: ["--disable-component-extensions-with-background-pages", "--password-store=basic", "--use-mock-keychain"],
       })
     : await (await chromium.launch({ headless: true })).newContext({
-        viewport: { width: LARGEUR, height: HAUTEUR }, acceptDownloads: true, ...FRANCE,
+        viewport: { width: LARGEUR, height: HAUTEUR }, acceptDownloads: !parcoursSurveille, ...FRANCE,
+        ...(parcoursSurveille ? { serviceWorkers: "block" as const } : {}),
       });
   const navigateur = { close: () => contexte.close() };
   const page = contexte.pages()[0] ?? await contexte.newPage();
@@ -605,8 +619,10 @@ async function executerMission(m: Mission) {
       else await garder(nom, corps, "application/pdf");
     });
   };
-  brancher(page);
-  contexte.on("page", brancher);
+  if (!parcoursSurveille) {
+    brancher(page);
+    contexte.on("page", brancher);
+  }
   let rappelDocument = false;
   // Actions sensibles relevées par le code (clic ou Entrée sur « Envoyer », « Valider », « Commander »…)
   const sensibles: ActionSensible[] = [];
@@ -635,7 +651,13 @@ async function executerMission(m: Mission) {
    * Prise en main en direct : l'opticien pilote le navigateur depuis la plateforme
    * (clics, saisies, touches). Ses gestes sont enregistrés puis transformés en consigne.
    */
+  const configMontree = donnees.entrainement as { compte: string; bouton: string; resultat: string } | undefined;
+  const sessionMontree = m.type === "apprentissage" && entrainementAutorise(m.owner_id) && configMontree
+    ? sessionEntrainement(acces.url, configMontree) : null;
+  let champMontre: string | null = null;
+  let rechercheMontree = false;
   let derniersGestes: string[] = [];
+  let mainRendue = false;
   const origineDemonstration = demo && m.type === "apprentissage" && !m.dossier_id && !m.document_ids?.length
     ? origineFictive(acces.url, process.env.MIYA_ORIGINE_PROCEDURES_FICTIVES) : null;
   const gestesExecutables: ActionProcedure[] = [];
@@ -658,6 +680,7 @@ async function executerMission(m: Mission) {
     const gestes: string[] = [];
     const limite = Date.now() + (opts.maxMin ?? PRISE_EN_MAIN_MAX_MIN) * 60_000;
     let rendu = false;
+    mainRendue = false;
     while (!rendu && Date.now() < limite) {
       const { data: cmds } = await db.from("commandes_mission").select("id, type, donnees")
         .eq("mission_id", m.id).eq("traite", false).order("created_at");
@@ -665,29 +688,41 @@ async function executerMission(m: Mission) {
         const d = (c.donnees ?? {}) as Record<string, unknown>;
         let geste = "";
         try {
-          if (c.type === "rendre") { rendu = true; geste = ""; }
+          if (c.type === "rendre") { rendu = true; mainRendue = true; geste = ""; }
           else if (c.type === "arreter") { arrete = true; rendu = true; }
           else if (c.type === "prendre") { geste = ""; }
           else if (c.type === "consigne") {
             const consigne = String(d.texte ?? "").trim();
-            if (consigne) { consignes.push(consigne); geste = `Consigne : ${consigne}`; }
+            if (consigne && !sessionMontree && !donnees.entrainement_rejeu) {
+              consignes.push(consigne); geste = `Consigne : ${consigne}`;
+            }
           }
           else if (c.type === "clic" || c.type === "double_clic") {
             const x = Number(d.x), y = Number(d.y);
             const cible = await sousLeCurseur(x, y);
-            if (c.type === "clic") await observer({ type: "clic", x, y });
+            if (c.type === "clic") {
+              await observer({ type: "clic", x, y });
+              if (sessionMontree && champMontre && !rechercheMontree && await sessionSurveillee(page, sessionMontree)()) {
+                rechercheMontree = await page.evaluate(({ x, y, nom }) => {
+                  const n = document.elementFromPoint(x, y)?.closest("button");
+                  return !!n && (n.getAttribute("aria-label") ?? n.textContent)?.trim() === nom && n.type === "submit" && n.form?.method === "get";
+                }, { x, y, nom: sessionMontree.bouton });
+              }
+            }
             else demonstrationCompatible = false;
             await page.mouse.click(x, y, { clickCount: c.type === "double_clic" ? 2 : 1 });
             ecran.souris = [x, y];
-            geste = `${c.type === "double_clic" ? "Double-clic" : "Clic"} sur « ${cible || "zone"} » (${x}, ${y})`;
+            geste = `${c.type === "double_clic" ? "Double-clic" : "Clic"} sur « ${sessionMontree || donnees.entrainement_rejeu ? "zone" : cible || "zone"} » (${x}, ${y})`;
           } else if (c.type === "texte") {
             // Champ mot de passe : la saisie n'est ni affichée, ni apprise, ni conservée
             const secret = await page.evaluate(() =>
               (document.activeElement as HTMLInputElement | null)?.type === "password").catch(() => false);
+            if (sessionMontree && !rechercheMontree) champMontre = await champDemontre(page, sessionMontree);
             await observer({ type: "texte" });
             await page.keyboard.type(String(d.texte ?? ""), { delay: 15 });
             geste = secret ? "Saisie du mot de passe (masqué)" : `Saisie : « ${String(d.texte ?? "").slice(0, 80)} »`;
-            if (secret) await db.from("commandes_mission").update({ donnees: {} }).eq("id", c.id);
+            if (sessionMontree || donnees.entrainement_rejeu) geste = "Saisie d’une valeur variable";
+            if (secret || sessionMontree || donnees.entrainement_rejeu) await db.from("commandes_mission").update({ donnees: {} }).eq("id", c.id);
           } else if (c.type === "touche") {
             demonstrationCompatible = false;
             await page.keyboard.press(touche(String(d.touche ?? "Enter")));
@@ -758,6 +793,78 @@ async function executerMission(m: Mission) {
   let sortieTronquee = false;
   let manquant: { documents: string[]; raison: string } | null = null;
   try {
+    if (donnees.entrainement_rejeu) {
+      // Ne jamais basculer une demande de replay vers une exécution IA.
+      const idTache = String(donnees.savoir_faire_id ?? "");
+      const idDemo = String(donnees.entrainement_rejeu);
+      const [{ data: cible }, { data: demonstration }] = await Promise.all([
+        db.from("savoir_faire").select("etapes,procedure,acces_id").eq("id", idTache).eq("owner_id", m.owner_id).maybeSingle(),
+        db.from("missions").select("resultat").eq("id", idDemo).eq("owner_id", m.owner_id)
+          .eq("type", "apprentissage").eq("statut", "terminee").contains("donnees", { savoir_faire_id: idTache }).maybeSingle(),
+      ]);
+      const plan = lireEntrainement((demonstration?.resultat as Record<string, unknown> | null)?.proposition_surveillee);
+      const valide = entrainementAutorise(m.owner_id) && plan && cible && etapesDe(cible)[0]?.proposition_surveillee === idDemo
+        && plan.accesId === acces.id && cible.acces_id === acces.id && sessionEntrainement(acces.url, plan.session)?.origine === plan.session.origine
+        && new URL(acces.url).pathname === plan.session.chemin;
+      let prise: "prendre" | "arreter" | undefined;
+      let reference: unknown;
+      const { data: cmd } = await db.from("commandes_mission").select("id, donnees").eq("mission_id", m.id)
+        .eq("type", "texte").eq("traite", false).order("created_at").limit(1).maybeSingle();
+      if (cmd) {
+        const { data: effacee } = await db.from("commandes_mission").update({ traite: true, donnees: {} }).eq("id", cmd.id)
+          .eq("traite", false).select("id").maybeSingle();
+        if (valide && effacee) reference = (cmd.donnees as { texte?: unknown })?.texte;
+      }
+      const bilan = await executerProcedure(valide ? plan.plan : null, { reference }, async () => {
+        if (!plan) throw new Error("plan_invalide");
+        await contexte.route("**/*", (route) => new URL(route.request().url()).origin === plan.session.origine
+          ? route.continue() : route.abort());
+        await page.goto(plan.session.origine + plan.session.chemin, { waitUntil: "domcontentloaded" });
+        await priseEnMain("Vérifiez la page de recherche et le compte magasin. Cliquez sur « Rendre la main » pour lancer la recherche surveillée.", { apprendreApres: false });
+        if (!mainRendue || arrete) return {
+          verifierSession: async () => false, unique: async () => false,
+          saisir: async () => { throw new Error("rejeu_non_confirme"); },
+          rechercher: async () => { throw new Error("rejeu_non_confirme"); },
+        };
+        await contexte.unroute("**/*");
+        await contexte.route("**/*", (route) => {
+          const r = route.request();
+          const url = new URL(r.url());
+          return r.method() === "GET" && url.origin === plan.session.origine
+            && (!r.isNavigationRequest() || url.pathname === plan.session.chemin) ? route.continue() : route.abort();
+        });
+        await diffuser();
+        return navigateurSurveille(page, plan.session);
+      }, async () => {
+        if (arrete) return false;
+        const { data: commande, error } = await db.from("commandes_mission").select("id, type").eq("mission_id", m.id)
+          .eq("traite", false).in("type", ["prendre", "arreter"]).order("created_at").limit(1).maybeSingle();
+        if (error) return false;
+        if (!commande) { await diffuser(); return true; }
+        prise = commande.type === "arreter" ? "arreter" : "prendre";
+        await db.from("commandes_mission").update({ traite: true }).eq("id", commande.id);
+        return false;
+      });
+      const navigateurOuvert = page.url() !== "about:blank";
+      const demandeMain = mainRendue && !arrete && prise !== "arreter" && navigateurOuvert
+        && (prise === "prendre" || bilan.issue !== "terminee");
+      if (demandeMain && plan) {
+        // La main humaine retrouve les interactions du site d’origine, la procédure est définitivement arrêtée.
+        await contexte.unroute("**/*");
+        await contexte.route("**/*", (route) => new URL(route.request().url()).origin === plan.session.origine
+          ? route.continue() : route.abort());
+        await priseEnMain("Le rejeu est arrêté. Vous pouvez prendre la main sur ce site.", { apprendreApres: false });
+      }
+      const statut = arrete || prise === "arreter" ? "annulee" : bilan.issue === "terminee" && !demandeMain ? "terminee" : "besoin_humain";
+      const raison = bilan.manquantes.length ? "Référence manquante. Relancez le test depuis la bibliothèque."
+        : bilan.issue === "terminee" ? `Recherche terminée. Résultat : ${bilan.resultat ?? "inconnu"}.`
+          : `Recherche surveillée arrêtée (${bilan.issue}).`;
+      await diffuser();
+      await db.from("missions").update({
+        statut, resultat: { ...bilan, raison, resume: raison }, journal, capture, updated_at: new Date().toISOString(),
+      }).eq("id", m.id);
+      return;
+    }
     const pilote = piloteFictif({
       demo, mission: m.type, url: acces.url, dossier: m.dossier_id, documents: m.document_ids ?? [],
     }, donnees, process.env.MIYA_ORIGINE_PROCEDURES_FICTIVES);
@@ -797,10 +904,32 @@ async function executerMission(m: Mission) {
       if (statut === "besoin_humain") await tache(m, m.titre, raison);
       return;
     }
-    await page.goto(acces.url, { waitUntil: "domcontentloaded" });
-    await diffuser();
+    if (!donnees.entrainement || sessionMontree) {
+      if (sessionMontree) await contexte.route("**/*", (route) => new URL(route.request().url()).origin === sessionMontree.origine
+        ? route.continue() : route.abort());
+      await page.goto(sessionMontree ? sessionMontree.origine + sessionMontree.chemin : acces.url, { waitUntil: "domcontentloaded" });
+      await diffuser();
+    }
 
     // 🎓 Démonstration : l'opticien montre une tâche, Claude en tire une procédure réutilisable
+    if (m.type === "apprentissage" && donnees.entrainement) {
+      if (sessionMontree) {
+        await priseEnMain("Connectez-vous au compte indiqué, saisissez la référence dans le champ de recherche et cliquez sur Rechercher, puis rendez la main.", { maxMin: 30, apprendreApres: false });
+      }
+      const sessionOK = sessionMontree && await sessionSurveillee(page, sessionMontree)().catch(() => false);
+      const region = sessionMontree && page.getByRole("region", { name: sessionMontree.resultat, exact: true });
+      const plan = !arrete && sessionMontree && sessionOK && champMontre && rechercheMontree && region && await region.count() === 1 && await region.isVisible()
+        ? creerPlanRecherche(m.id, champMontre, sessionMontree) : null;
+      await db.from("missions").update({
+        statut: arrete ? "annulee" : plan ? "terminee" : "besoin_humain",
+        resultat: plan ? {
+          resume: "Proposition prête à valider dans la bibliothèque.",
+          proposition_surveillee: { accesId: acces.id, session: sessionMontree, plan },
+        } : { raison: "Démonstration incomplète. Vérifiez le compte, la saisie et la région des résultats." },
+        journal, updated_at: new Date().toISOString(),
+      }).eq("id", m.id);
+      return;
+    }
     if (m.type === "apprentissage") {
       const tache = String((m.donnees as { titre_tache?: string }).titre_tache ?? m.titre);
       journal.push({ t: new Date().toISOString(), texte: `🎓 Démonstration : « ${tache} »` });

@@ -1,4 +1,5 @@
 import type { Page } from "playwright";
+import type { SessionEntrainement } from "./entrainement";
 import type { CibleProcedure, NavigateurProcedure, ResultatRecherche } from "./moteur";
 
 /** L’identité est vérifiée sans exposer la valeur du compte dans les résultats. */
@@ -60,4 +61,67 @@ export async function observerGesteProcedure(
     const resultat = bouton?.dataset.miyaResultat;
     return nom && resultat ? { type: "rechercher", cible: { role: "button", nom }, resultat: { role: "status", nom: resultat } } : null;
   }, { compte, geste });
+}
+
+export function sessionSurveillee(page: Page, session: SessionEntrainement) {
+  return async () => {
+    const url = new URL(page.url());
+    if (url.origin !== session.origine || url.pathname !== session.chemin) return false;
+    const compte = page.getByRole("banner").getByText(session.compte, { exact: true });
+    return await compte.count() === 1 && await compte.isVisible();
+  };
+}
+
+/** Recherche réelle supervisée : seul un formulaire de consultation GET sur la page approuvée est rejouable. */
+export function navigateurSurveille(page: Page, session: SessionEntrainement): NavigateurProcedure {
+  const verifierSession = sessionSurveillee(page, session);
+  const navigateur = navigateurProcedure(page, session.origine, verifierSession);
+  return {
+    ...navigateur,
+    async saisir(cible, valeur) {
+      const champ = page.getByRole("textbox", { name: cible.nom, exact: true });
+      const conforme = await champ.evaluate((element, cibleUrl) => {
+        if (!(element instanceof HTMLInputElement) || !element.form || !element.name) return false;
+        const form = element.form;
+        const url = new URL(form.action);
+        return form.method.toLowerCase() === "get" && (!form.target || form.target === "_self")
+          && url.origin + url.pathname === cibleUrl;
+      }, session.origine + session.chemin, { timeout: 1_000 });
+      if (!conforme) throw new Error("formulaire_non_autorise");
+      await navigateur.saisir(cible, valeur);
+    },
+    async rechercher(cible, resultat) {
+      if (!await verifierSession() || cible.nom !== session.bouton || resultat.nom !== session.resultat) throw new Error("cible_non_autorisee");
+      const bouton = page.getByRole("button", { name: cible.nom, exact: true });
+      const autorise = await bouton.evaluate((e, cibleUrl) => {
+        if (!(e instanceof HTMLButtonElement || e instanceof HTMLInputElement) || !e.form || e.type !== "submit"
+          || e.hasAttribute("formaction") || e.hasAttribute("formmethod") || e.hasAttribute("formtarget")) return false;
+        const url = new URL(e.form.action);
+        return e.form.method.toLowerCase() === "get" && (!e.form.target || e.form.target === "_self") && url.origin + url.pathname === cibleUrl;
+      }, session.origine + session.chemin, { timeout: 1_000 });
+      if (!autorise) throw new Error("recherche_non_autorisee");
+      // Une navigation fraîche évite d'accepter un résultat déjà affiché avant le clic.
+      await Promise.all([
+        page.waitForEvent("framenavigated", { predicate: (f) => f === page.mainFrame(), timeout: 3_000 }),
+        bouton.click({ timeout: 1_000 }),
+      ]);
+      if (!await verifierSession()) throw new Error("session_invalide");
+      const region = page.getByRole("region", { name: resultat.nom, exact: true });
+      await region.waitFor({ state: "visible", timeout: 2_000 });
+      if (await region.count() !== 1) throw new Error("resultat_ambigu");
+      const lignes = region.getByRole("row").filter({ has: page.getByRole("cell") });
+      const nombre = await lignes.count();
+      if (!nombre && !await region.getByText(/^(aucun résultat|no results)$/i).count()) throw new Error("resultat_inconnu");
+      return nombre > 1 ? "multiple" : nombre === 1 ? "unique" : "absent";
+    },
+  };
+}
+
+export async function champDemontre(page: Page, session: SessionEntrainement): Promise<string | null> {
+  if (!await sessionSurveillee(page, session)()) return null;
+  return page.evaluate(() => {
+    const e = document.activeElement;
+    if (!(e instanceof HTMLInputElement) || !["text", "search"].includes(e.type) || !e.form || e.form.method !== "get") return null;
+    return (e.getAttribute("aria-label") ?? e.labels?.[0]?.textContent)?.trim() || null;
+  });
 }
