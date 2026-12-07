@@ -68,10 +68,9 @@ var
 
 function WebViewInstalle(): Boolean;
 var
-  V: String;
-const
-  Client = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  V, Client: String;
 begin
+  Client := 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
   Result := (RegQueryStringValue(HKLM32, Client, 'pv', V) or RegQueryStringValue(HKLM64, Client, 'pv', V)
     or RegQueryStringValue(HKCU, Client, 'pv', V)) and (V <> '') and (V <> '0.0.0.0');
 end;
