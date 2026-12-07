@@ -129,6 +129,7 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Localisateur, Service, Processus, Element: Variant;
   I: Integer;
+  Chemin: String;
 begin
   Result := '';
   if not WebViewInstalle() then begin
@@ -141,10 +142,12 @@ begin
     Processus := Service.ExecQuery('SELECT ExecutablePath FROM Win32_Process WHERE Name = ''node.exe''');
     for I := 0 to Processus.Count - 1 do begin
       Element := Processus.ItemIndex(I);
-      if not VarIsNull(Element.ExecutablePath) and
-        (CompareText(VarToStr(Element.ExecutablePath), ExpandConstant('{app}\robot\node.exe')) = 0) then begin
-        Result := 'Le robot Miya fonctionne encore. Arrêtez-le depuis Miya Desktop lorsque sa mission est terminée, puis relancez l’installation.';
-        Exit;
+      if not VarIsNull(Element.ExecutablePath) then begin
+        Chemin := Element.ExecutablePath;
+        if CompareText(Chemin, ExpandConstant('{app}\robot\node.exe')) = 0 then begin
+          Result := 'Le robot Miya fonctionne encore. Arrêtez-le depuis Miya Desktop lorsque sa mission est terminée, puis relancez l’installation.';
+          Exit;
+        end;
       end;
     end;
   except
