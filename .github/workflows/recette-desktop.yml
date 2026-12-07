@@ -38,15 +38,15 @@ jobs:
           if (!(Test-Path -LiteralPath $iscc)) { throw 'Inno Setup indisponible sur le runner Windows.' }
           (Get-Item -LiteralPath $iscc).VersionInfo.ProductVersion
           ./desktop/installer/construire.ps1 -NodeExe $node -NodeSha256 $sha -InnoSetup $iscc -Origine 'https://optique-agents.vercel.app'
-          $exe = 'desktop/dist/Miya-Desktop-Setup.exe'
+          $exe = 'desktop/dist/Miya-Desktop-Recette.exe'
           if (!(Test-Path -LiteralPath $exe)) { throw 'Installateur absent.' }
           $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  Miya-Desktop-Setup.exe" | Set-Content -Encoding ascii 'desktop/dist/SHA256SUMS.txt'
+          "$hash  Miya-Desktop-Recette.exe" | Set-Content -Encoding ascii 'desktop/dist/SHA256SUMS.txt'
       - name: Vérifier l’installation et la désinstallation hors ligne
         shell: pwsh
         run: |
           $destination = Join-Path $env:RUNNER_TEMP 'MiyaDesktopRecette'
-          $install = Start-Process -FilePath 'desktop/dist/Miya-Desktop-Setup.exe' -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$destination",'/TASKS=""') -PassThru -Wait
+          $install = Start-Process -FilePath 'desktop/dist/Miya-Desktop-Recette.exe' -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$destination",'/TASKS=""') -PassThru -Wait
           if ($install.ExitCode) { throw "Échec de l’installation : $($install.ExitCode)" }
           foreach ($fichier in @('Miya.Desktop.exe','robot/node.exe','robot/robot.mjs','robot/node_modules/playwright-core/package.json')) {
             if (!(Test-Path (Join-Path $destination $fichier))) { throw "Fichier installé absent : $fichier" }
@@ -73,7 +73,7 @@ jobs:
         with:
           name: miya-desktop-recette-win-x64
           path: |
-            desktop/dist/Miya-Desktop-Setup.exe
+            desktop/dist/Miya-Desktop-Recette.exe
             desktop/dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30

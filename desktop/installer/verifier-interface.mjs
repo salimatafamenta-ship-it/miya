@@ -66,7 +66,7 @@ try {
 
   await publier(donnees);
   assert.equal(await page.getByRole("button", { name: "Mettre en pause" }).isVisible(), true);
-  assert.equal(await page.getByRole("button", { name: "Démarrer" }).isVisible(), false);
+  assert.equal(await page.getByRole("button", { name: "Démarrer", exact: true }).isVisible(), false);
   assert.equal(await page.getByRole("button", { name: "Reprendre" }).isVisible(), false);
   await saisir("desktop-robot-disponible-chromium");
 
