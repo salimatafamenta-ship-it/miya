@@ -113,7 +113,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const vente = (d.champs as { vente?: VenteDossier } | null)?.vente;
   const parcours = (d.champs as { parcours_points?: ParcoursPoints } | null)?.parcours_points;
   const processus = parcours?.processus ?? vente?.processus;
-  const choixPoints = processus ? [] : await pointsDisponibles(supabase, user.id);
+  const choixPoints = processus ? [] : await pointsDisponibles(supabase, user.id, "existant");
   const etapesProcessus = processus ? etapesSuivies(id, processus.plan) : [];
   const statutProcessus = new Map((missions ?? []).map((m) => [m.id, m.statut]));
   const confirmees = new Set((obs ?? []).filter((o) => o.agent_id === "suivi_processus").map((o) => o.id));

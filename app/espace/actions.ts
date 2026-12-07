@@ -17,7 +17,7 @@ import { verifierOperationVente } from "@/lib/vente-garde";
 import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { reprendreSiDocument } from "@/lib/attente";
 import { CONDITIONS_VENTE, COUVERTURES, RESPONSABLES_VERRES, TYPES_OPTIQUES, lireVente } from "@/lib/vente";
-import { cleExigence, combinerPlans, exigencesPoints, INFOS_DEPART, instantaneProcessus, pointSchema, pointsDisponibles, type Methode, type TacheProcessus } from "@/lib/points-depart";
+import { cleExigence, combinerPlans, conditionsManquantes, exigencesPoints, INFOS_DEPART, instantaneProcessus, pointSchema, pointsDisponibles, type Methode, type TacheProcessus } from "@/lib/points-depart";
 import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
 import { questionDuRobot } from "@/lib/question-robot";
 import { estTypeAcces, type TypeAcces } from "@/lib/categories-acces";
@@ -113,7 +113,7 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
     : vente.typeOptique === TYPES_OPTIQUES[1] ? "Dérogation" : vente.equipement;
   const identifiants = [...new Set(form.getAll("points").map(String))].sort();
   if (identifiants.length > 10) return { erreur: "Sélectionnez au plus dix points de départ." };
-  const cataloguePoints = identifiants.length ? await pointsDisponibles(supabase, user.id) : [];
+  const cataloguePoints = identifiants.length ? await pointsDisponibles(supabase, user.id, "nouveau") : [];
   const points = cataloguePoints.filter((p) => identifiants.includes(p.id));
   const parcours = points.length > 0;
   const historique = DEPART_VENTE.find((d) => d.id === txt(form, "depart"));
@@ -142,6 +142,8 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
   const manqueInfos = exigences.informations.filter((nom) => !informations[nom] || (nom === "plateforme" && informations[nom] === "Je ne sais pas"));
   const manqueDocs = exigences.documents.filter((nom) => !pieces.some((piece) => piece.type === nom));
   if (manqueInfos.length || manqueDocs.length) return { erreur: `Éléments nécessaires : ${[...manqueInfos, ...manqueDocs].join(", ")}.` };
+  const incompatible = conditionsManquantes(points, informations);
+  if (incompatible.length) return { erreur: `Conditions de départ non remplies : ${incompatible.join(", ")}.` };
   let processus = null;
   if (parcours) {
     const [{ data: catalogue, error: erreurCatalogue }, { data: methodes, error: erreurMethodes }, { data: acces, error: erreurAcces }] = await Promise.all([
@@ -1492,16 +1494,25 @@ export async function enregistrerPointDepart(id: string | null, form: FormData) 
   const creer = txt(form, "processus") === "nouveau";
   const processusId = creer ? crypto.randomUUID() : txt(form, "processus");
   const lignesExigences = (nom: string) => [...new Set(txt(form, nom).split("\n").map((ligne) => ligne.trim()).filter(Boolean))];
+  const champ = txt(form, "condition_champ");
+  const valeur = txt(form, "condition_valeur");
+  const magasinsIds = [...new Set(form.getAll("magasins").map(String))].filter(Boolean);
   const lu = pointSchema.safeParse({
     nom: txt(form, "nom"), description: txt(form, "description"), objectif: txt(form, "objectif"), processus_id: processusId,
     requis: lignesExigences("requis"), documents: lignesExigences("documents"), deja_realise: txt(form, "deja_realise"),
-    position: txt(form, "position"), magasin_id: txt(form, "magasin") || null, actif: form.has("actif"), publie: form.has("publie"),
+    position: txt(form, "position"), magasin_id: null, magasins_ids: magasinsIds, actif: form.has("actif"), publie: form.has("publie"),
+    contexte: txt(form, "contexte"), condition_information: champ || valeur ? { champ, valeur } : null,
   });
   if (!lu.success) return { ok: false, message: "Vérifiez le nom, le processus et les prérequis du point de départ." };
   const p = lu.data;
-  if (p.magasin_id) {
-    const { data: magasin } = await createAdminClient().from("magasins").select("owner_id").eq("owner_id", p.magasin_id).maybeSingle();
-    if (!magasin) return { ok: false, message: "Ce magasin n’est plus disponible." };
+  if (p.condition_information && !p.requis.includes(p.condition_information.champ)) {
+    return { ok: false, message: "La condition doit utiliser une information nécessaire de ce point de départ." };
+  }
+  if (magasinsIds.length) {
+    const { data: magasins } = await createAdminClient().from("magasins").select("owner_id").in("owner_id", magasinsIds);
+    if (new Set(magasins?.map((magasin) => magasin.owner_id)).size !== magasinsIds.length) {
+      return { ok: false, message: "Un des magasins sélectionnés n’est plus disponible." };
+    }
   }
   if (creer) {
     const titre = txt(form, "processus_titre").slice(0, 120);
@@ -1551,7 +1562,7 @@ export async function enregistrerPointDepart(id: string | null, form: FormData) 
   } else {
     const { data: t } = await supabase.from("savoir_faire").select("id, publie, declencheur, procedure, etapes").eq("id", p.processus_id)
       .eq("owner_id", user.id).neq("declencheur", "etape").maybeSingle();
-    if (!t || (p.publie && (!etapesDe(t).length || (!t.publie && p.magasin_id !== user.id)))) {
+    if (!t || (p.publie && (!etapesDe(t).length || (!t.publie && !(magasinsIds.length === 1 && magasinsIds[0] === user.id))))) {
       return { ok: false, message: "Pour publier ce départ, choisissez un processus renseigné et publié, ou limitez-le à votre magasin." };
     }
     const action = id ? supabase.from("points_depart").update(p).eq("id", id).eq("owner_id", user.id) : supabase.from("points_depart").insert(p);

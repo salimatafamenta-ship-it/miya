@@ -64,6 +64,29 @@ try {
   assert.deepEqual(await verifierEtat(), avant, 'Conserve les procédures, associations, versions et paramètres budgétaires');
 
   await db.exec(`set role authenticated; set app.uid = '${a}';`);
+  const briques = [
+    { id: '61000000-0000-4000-8000-000000000001', titre: 'Vérifier la référence', description: '', etapes: [{ texte: 'Lire la référence' }], procedure: 'Lire la référence', declencheur: 'etape', publie: true },
+    { id: '61000000-0000-4000-8000-000000000002', titre: 'Rapprochement', description: '', etapes: [{ texte: 'Vérifier', brique: '61000000-0000-4000-8000-000000000001' }], procedure: 'Vérifier', declencheur: 'manuel', publie: true },
+  ];
+  const point = { nom: 'Suivre un paiement', objectif: 'Rapprocher', description: '', processus_id: briques[1].id,
+    requis: ['Référence'], documents: [], deja_realise: '', position: 0, magasin_id: null, magasins_ids: [b],
+    actif: true, publie: true, contexte: 'existant', condition_information: { champ: 'Référence', valeur: 'SIM-03' } };
+  const composer = (p) => db.query("select public.composer_point_depart($1, null, $2) as id",
+    [JSON.stringify(p), JSON.stringify(briques)]);
+  await assert.rejects(composer(point), /Créateur requis/);
+  await db.query("select set_config('app.jwt', $1, false)", [JSON.stringify({ app_metadata: { role: 'admin' } })]);
+  await assert.rejects(composer({ ...point, nom: '' }), /check constraint/);
+  assert.equal((await db.query("select id from savoir_faire where id = $1", [briques[0].id])).rows.length, 0,
+    'Un échec de création du point annule les deux créations de tâches');
+  const autonome = (await composer(point)).rows[0].id;
+  const details = (await db.query("select heritage, etape_entree, contexte, requis from points_depart where id = $1", [autonome])).rows[0];
+  assert.deepEqual(details, { heritage: null, etape_entree: null, contexte: 'existant', requis: ['Référence'] });
+  await db.exec(`set app.uid = '${b}';`);
+  assert.equal((await db.query("select id from points_depart where id = $1", [autonome])).rows.length, 1);
+  await db.exec("set app.uid = '10000000-0000-4000-8000-000000000003';");
+  assert.equal((await db.query("select id from points_depart where id = $1", [autonome])).rows.length, 0);
+  await db.exec(`set app.uid = '${a}';`);
+  await db.query("select set_config('app.jwt', '{}', false)");
   const ajout = (acces) => db.query(
     "insert into documentation_plateforme(acces_id,titre,url,source) values ($1,'Guide','https://example.test/guide','Éditeur')",
     [acces],

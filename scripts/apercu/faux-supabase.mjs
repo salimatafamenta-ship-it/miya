@@ -7,6 +7,7 @@
 //
 // Le compte connecté dépend du jeton : « admin » (créatrice) ou « opticien ».
 import { createServer } from "node:http";
+import { PDFDocument } from "pdf-lib";
 import { DONNEES, UTILISATEURS } from "./donnees.mjs";
 
 const PORT = Number(process.env.PORT_FAUX_SUPABASE ?? 54321);
@@ -56,6 +57,21 @@ const serveur = createServer(async (req, res) => {
     return u ? json(200, u) : json(401, { message: "invalid token" });
   }
   if (url.pathname.startsWith("/auth/v1/")) return json(200, {});
+
+  // --- Stockage documentaire fictif
+  const fichier = /^\/storage\/v1\/object\/(?:authenticated\/)?bibliotheque-miya\/(.+)$/.exec(url.pathname);
+  if (fichier && req.method === "GET") {
+    const utilisateur = utilisateurDuJeton(req);
+    const doc = DONNEES.documentation_plateforme.find((d) => d.fichier === fichier[1]);
+    if (!doc || !utilisateur || (doc.owner_id !== utilisateur.id && doc.portee !== "generale")) {
+      return json(404, { message: "Fichier fictif indisponible" });
+    }
+    const pdf = await PDFDocument.create();
+    pdf.addPage().drawText("Document de recette Miya", { x: 50, y: 700 });
+    res.writeHead(200, { "Content-Type": "application/pdf" });
+    res.end(Buffer.from(await pdf.save()));
+    return;
+  }
 
   // --- Stockage : URL signées factices
   if (url.pathname.startsWith("/storage/v1/")) return json(200, { signedURL: "/robot/miya.png", signedUrl: "/robot/miya.png" });

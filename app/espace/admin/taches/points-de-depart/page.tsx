@@ -77,9 +77,11 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
   const champs = (p?: PointDepart) => <FormulaireActionProtegee action={enregistrerPointDepart.bind(null, p?.id ?? null)} libelle={p ? "Enregistrer" : "Créer le point de départ"} attente="Enregistrement…">
     <div className="champs-2">
       <label>Nom<input name="nom" required maxLength={120} defaultValue={p?.nom} /></label>
-      <ProcessusIntegre processus={processus.map(({ id, titre }) => ({ id, titre }))}
-        minis={minis.map(({ id, titre }) => ({ id, titre }))} initial={p?.processus_id} />
-      <label>Disponibilité<select name="magasin" defaultValue={p?.magasin_id ?? ""}>{choixMagasins()}</select></label>
+      <label>Dossiers concernés<select name="contexte" defaultValue={p?.contexte ?? "tous"}>
+        <option value="tous">Nouveaux et existants</option><option value="nouveau">Nouveaux</option><option value="existant">Existants</option>
+      </select></label>
+      <label>Magasins concernés, laisser vide pour tous<select name="magasins" multiple
+        defaultValue={p?.magasins_ids?.length ? p.magasins_ids : p?.magasin_id ? [p.magasin_id] : []}>{choixMagasins(false)}</select></label>
       <label>Ordre d’affichage<input type="number" min={0} max={999} name="position" defaultValue={p?.position ?? 0} /></label>
     </div>
     <label>Description<textarea name="description" rows={2} maxLength={1500} defaultValue={p?.description} /></label>
@@ -87,8 +89,14 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
     <label>Objectif<textarea name="objectif" rows={2} maxLength={1500} defaultValue={p?.objectif} /></label>
     <label>Informations nécessaires, une par ligne<textarea name="requis" rows={3} defaultValue={p?.requis.join("\n")} /></label>
     <label>Documents nécessaires, un par ligne<textarea name="documents" rows={3} defaultValue={p?.documents.join("\n")} /></label>
+    <fieldset className="champs-2"><legend>Condition de démarrage (facultative)</legend>
+      <label>Nom exact de l’information nécessaire<input name="condition_champ" maxLength={100} defaultValue={p?.condition_information?.champ} /></label>
+      <label>Valeur attendue<input name="condition_valeur" maxLength={1000} defaultValue={p?.condition_information?.valeur} /></label>
+    </fieldset>
+    <ProcessusIntegre processus={processus.map(({ id, titre }) => ({ id, titre }))}
+      minis={minis.map(({ id, titre }) => ({ id, titre }))} initial={p?.processus_id} />
     <label><input type="checkbox" name="actif" defaultChecked={p?.actif ?? true} /> Actif</label>
-    <label><input type="checkbox" name="publie" defaultChecked={p?.publie ?? false} /> Publié dans Nouvelle vente</label>
+    <label><input type="checkbox" name="publie" defaultChecked={p?.publie ?? false} /> Publié pour les opticiens</label>
   </FormulaireActionProtegee>;
 
   return <main className="page stack">

@@ -6,7 +6,7 @@ import { requireUser } from "@/lib/supabase/server";
 import { etapesSuivies, prochaineEtape } from "@/lib/processus/suivi";
 import { entrainementAutorise, lireEntrainement, sessionEntrainement } from "@/lib/procedures/entrainement";
 import { etapesDe } from "@/lib/taches-miya";
-import { cleExigence, combinerPlans, exigencesPoints, instantaneProcessus, pointsDisponibles, type ParcoursPoints, type PlanProcessus } from "@/lib/points-depart";
+import { cleExigence, combinerPlans, conditionsManquantes, exigencesPoints, instantaneProcessus, pointsDisponibles, type ParcoursPoints, type PlanProcessus } from "@/lib/points-depart";
 import type { ChoixVente } from "@/lib/vente";
 import { z } from "zod";
 
@@ -97,7 +97,7 @@ export async function demarrerPoints(dossier: string, form: FormData) {
     return { ok: false, message: "Vérifiez les points de départ sélectionnés." };
   }
   const [disponibles, { data: d, error }, documents, catalogue, methodes, acces] = await Promise.all([
-    pointsDisponibles(supabase, user.id),
+    pointsDisponibles(supabase, user.id, "existant"),
     supabase.from("dossiers").select("champs, updated_at").eq("id", dossier).eq("owner_id", user.id).maybeSingle(),
     supabase.from("documents").select("id").eq("dossier_id", dossier),
     supabase.from("savoir_faire").select("id, titre, site, declencheur, procedure, etapes, updated_at, owner_id, publie").eq("statut", "valide"),
@@ -119,6 +119,8 @@ export async function demarrerPoints(dossier: string, form: FormData) {
     ...exigences.documents.filter((nom) => !documents.data?.some(({ id }) => id === pieces[nom])),
   ];
   if (manquants.length) return { ok: false, message: `Éléments nécessaires : ${manquants.join(", ")}.` };
+  const incompatible = conditionsManquantes(points, informations);
+  if (incompatible.length) return { ok: false, message: `Conditions de départ non remplies : ${incompatible.join(", ")}.` };
   const instantanes = [];
   for (const point of points) {
     const tache = catalogue.data?.find((t) => t.id === point.processus_id && (t.owner_id === user.id || t.publie));

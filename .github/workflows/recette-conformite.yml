@@ -38,7 +38,7 @@ jobs:
             sleep 2
           done
           curl -fsS "$APERCU_URL/login" >/dev/null
-          APERCU_SCENARIOS='Navigation|Assistant|Thème' node scripts/apercu/interactions.mjs
+          APERCU_SCENARIOS='Navigation|Assistant|Thème|Documentation' node scripts/apercu/interactions.mjs
       - name: Capturer le catalogue, les postes et le constructeur
         if: always()
         run: |

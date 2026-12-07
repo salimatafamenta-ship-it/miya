@@ -24,7 +24,7 @@
   --duree: 280ms;
   --sans: "DM Sans Variable", "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, ui-sans-serif, sans-serif;
   --serif: var(--sans);
-  --barre: 260px;
+  --barre: clamp(216px, 18.5vw, 260px);
   font-family: var(--sans);
   color: var(--text); background: var(--bg);
   color-scheme: light;

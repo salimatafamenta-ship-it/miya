@@ -32,7 +32,8 @@
 #rouvrir-barre { display: none; }
 
 @media (min-width: 901px) {
-  html[data-barre=masquee] .shell { grid-template-columns: minmax(0, 1fr); }
+  html[data-barre=masquee] .shell { grid-template-columns: minmax(0, 1fr); background: var(--bg); }
+  html[data-barre=masquee] .shell > .cadre-page { grid-column: 1; }
   html[data-barre=masquee] #menu-principal { display: none; }
   html[data-barre=masquee] #rouvrir-barre { display: grid; place-items: center; }
   html[data-barre=reduite] .nav-apparence-toggle { justify-content: center; }

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { COUVERTURES, RESPONSABLES_VERRES, TYPES_OPTIQUES, lireVente } from "../lib/vente";
-import { choisirMethode, cleExigence, combinerPlans, exigencesPoints, instantaneProcessus, pointSchema, type Methode, type TacheProcessus } from "../lib/points-depart";
+import { choisirMethode, cleExigence, combinerPlans, conditionsManquantes, exigencesPoints, instantaneProcessus, pointSchema, type Methode, type TacheProcessus } from "../lib/points-depart";
 
 function formulaire(champs: Record<string, string> = {}) {
   const f = new FormData();
@@ -110,4 +110,42 @@ test("dossier existant : une condition non renseignée se bloque au lieu de choi
   };
   const { plan } = instantaneProcessus(tache, [], [], [], "look", null);
   assert.match(plan.etapes[0].blocage ?? "", /choix de vente/);
+});
+
+test("un parcours générique évalue une donnée déclarée et respecte les dépendances", () => {
+  const processus: TacheProcessus = {
+    id: "p", titre: "Suivre un paiement", site: null, declencheur: "manuel", procedure: null, updated_at: "1",
+    etapes: [
+      { cle: "1", texte: "Enregistrer le règlement", mode: "si", condition_information: { champ: "Paiement", valeur: "Reçu" } },
+      { cle: "2", texte: "Expliquer le retard", mode: "sinon", condition_information: { champ: "Paiement", valeur: "Reçu" } },
+      { cle: "3", texte: "Confirmé", dependances: ["1"] },
+    ],
+  };
+  const choisir = (infos: Record<string, string>) => instantaneProcessus(processus, [], [], [], "look", null, infos).plan.etapes;
+  assert.deepEqual(choisir({ Paiement: "Reçu" }).map((e) => e.texte), ["Enregistrer le règlement", "Confirmé"]);
+  assert.deepEqual(choisir({ Paiement: "En attente" }).map((e) => e.texte), ["Expliquer le retard", "Confirmé"]);
+  assert.match(choisir({ Paiement: "En attente" })[1].blocage ?? "", /étape requise/);
+  assert.match(choisir({})[0].blocage ?? "", /Information manquante/);
+});
+
+
+test("la condition d’un point refuse les données manquantes et l’incompatibilité entre points", () => {
+  const points = [
+    { nom: "Suivre", condition_information: { champ: "Paiement", valeur: "En attente" } },
+    { nom: "Clore", condition_information: { champ: "Paiement", valeur: "Reçu" } },
+  ];
+  assert.deepEqual(conditionsManquantes(points, {}), ["Suivre", "Clore"]);
+  assert.deepEqual(conditionsManquantes(points, { Paiement: "Reçu" }), ["Suivre"]);
+  assert.deepEqual(conditionsManquantes(points.slice(0, 1), { Paiement: "En attente" }), []);
+});
+
+test("le point conserve le rejeu surveillé du processus formé avec un accès compatible", () => {
+  const processus: TacheProcessus = {
+    id: "p", titre: "Recherche", site: "MyEasy", declencheur: "manuel", procedure: null, updated_at: "1",
+    etapes: [{ texte: "Chercher", proposition_surveillee: "demo" }],
+  };
+  const accessible = instantaneProcessus(processus, [], [], ["MyEasy"], "look", null).plan;
+  assert.equal(combinerPlans([accessible], "Recherche").etapes[0].enfant?.formation, "demo");
+  const bloque = instantaneProcessus(processus, [], [], [], "look", null).plan;
+  assert.match(combinerPlans([bloque], "Recherche").etapes[0].blocage ?? "", /Accès/);
 });

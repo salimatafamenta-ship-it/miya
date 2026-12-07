@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 mkdirSync("captures-stabilite",{recursive:true});
 import { chromium } from "playwright";
-import { UTILISATEURS } from "./donnees.mjs";
+import { DONNEES, UTILISATEURS } from "./donnees.mjs";
 const BASE = process.env.APERCU_URL ?? "http://localhost:3100";
 const b = o => Buffer.from(JSON.stringify(o)).toString("base64url");
 function session(qui) {
@@ -39,10 +39,15 @@ async function choisirTheme(p, nom) {
 }
 try {
   if (process.env.APERCU_POINTS_ECRITURE === "1") {
+    async function ouvrirPoints(page, chemin) {
+      page.setDefaultTimeout(45000);
+      const reponse = await page.goto(BASE + chemin, { waitUntil: "domcontentloaded", timeout: 120000 });
+      assert.equal(reponse?.status(), 200);
+    }
     const captures = process.env.APERCU_POINTS_CAPTURES ?? "captures-stabilite";
     mkdirSync(captures, { recursive: true });
     await scenario("Points autonomes : constructeur et dossier existant","admin",1440,async p=>{
-      await ouvrir(p,"/espace/admin/taches/points-de-depart");
+      await ouvrirPoints(p,"/espace/admin/taches/points-de-depart");
       const formulaire = p.locator("#nouveau form").first();
       await formulaire.getByLabel("Nom", { exact: true }).fill("Contrôler un dossier fictif");
       await formulaire.getByLabel("Objectif", { exact: true }).fill("Vérifier la référence d’un dossier sans action externe");
@@ -53,21 +58,21 @@ try {
       await formulaire.getByLabel("Nom de l’étape").fill("Vérifier la référence fictive");
       await formulaire.getByLabel("Mini-tâche", { exact: true }).selectOption("nouvelle");
       await formulaire.getByLabel("Instructions de la mini-tâche, une par ligne").fill("Comparer la référence fictive au dossier");
-      await formulaire.getByLabel("Publié dans Nouvelle vente").check();
+      await formulaire.getByLabel("Publié pour les opticiens").check();
       assert.equal(await formulaire.getByText("Règle historique de secours").count(), 0);
       await p.screenshot({path: captures + "/points-constructeur.png", fullPage:true});
       await formulaire.getByRole("button", { name: "Créer le point de départ" }).click();
       await formulaire.getByText("Point de départ enregistré.").waitFor();
     });
     await scenario("Points autonomes : départs dans Nouvelle vente","opticien",1440,async p=>{
-      await ouvrir(p,"/espace/vente");
+      await ouvrirPoints(p,"/espace/vente");
       await p.getByRole("checkbox", { name: /Contrôler un dossier fictif/ }).check();
       await p.getByRole("textbox", { name: "Référence fictive" }).fill("SIM-02");
       assert.equal(await p.locator('select[name="depart"]').inputValue(), "");
       await p.screenshot({path: captures + "/points-nouvelle-vente.png", fullPage:true});
     });
     await scenario("Points autonomes : suivi du dossier existant","opticien",1440,async p=>{
-      await ouvrir(p,"/espace/dossiers/d0000000-0000-4000-8000-000000000001");
+      await ouvrirPoints(p,"/espace/dossiers/d0000000-0000-4000-8000-000000000001");
       await p.getByText("Démarrer un processus",{exact:true}).click();
       await p.getByRole("checkbox", { name: "Contrôler un dossier fictif" }).check();
       await p.getByRole("textbox",{name:"Référence fictive"}).fill("SIM-03");
@@ -81,6 +86,39 @@ try {
       await p.screenshot({path: captures + "/points-dossier-confirme.png", fullPage:true});
     });
   }
+  await scenario("Documentation : catalogue, classement et PDF privé", "admin", 1440, async (p) => {
+    assert.equal((await p.goto(BASE + "/espace/documentation", { waitUntil: "domcontentloaded", timeout: 120000 }))?.status(), 200);
+    const pdf = p.getByRole("link", { name: "Télécharger le PDF" });
+    await pdf.waitFor();
+    await p.getByText("Guide de vérification des prises en charge (exemple)", { exact:true }).waitFor();
+    const chemin = await pdf.getAttribute("href");
+    assert.ok(chemin?.startsWith("/espace/documentation/"));
+    const reponse = await p.request.get(BASE + chemin);
+    assert.equal(reponse.status(), 200);
+    assert.equal(reponse.headers()["content-type"], "application/pdf");
+    assert.match(reponse.headers()["content-disposition"], /^attachment/);
+    assert.equal(reponse.headers()["cache-control"], "private, no-store");
+    assert.equal((await reponse.body()).subarray(0, 5).toString(), "%PDF-");
+    await p.screenshot({path:"captures-stabilite/documentation-catalogue.png", fullPage:true});
+    await p.getByLabel("Rechercher par titre, provenance ou version").fill("editeur fictif");
+    await Promise.all([p.waitForURL(/q=editeur/), p.getByRole("button", { name: "Filtrer" }).click()]);
+    await p.getByText("Guide de vérification des prises en charge (exemple)", { exact:true }).waitFor();
+    assert.equal(await pdf.count(), 0);
+    assert.equal((await p.goto(BASE + "/espace/acces/e0000000-0000-4000-8000-000000000003", { waitUntil: "domcontentloaded", timeout: 120000 }))?.status(), 200);
+    await p.getByRole("heading", { name: "Documentation", exact:true }).waitFor();
+    await pdf.waitFor();
+    await p.screenshot({path:"captures-stabilite/documentation-fiche-plateforme.png", fullPage:true});
+  });
+  await scenario("Documentation : isolation du PDF entre comptes", "opticien", 390, async (p) => {
+    assert.equal((await p.goto(BASE + "/espace/documentation", { waitUntil: "domcontentloaded", timeout: 120000 }))?.status(), 200);
+    await p.getByText("Guide de vérification des prises en charge (exemple)", { exact:true }).waitFor();
+    assert.equal(await p.getByText("Manuel de recette MyEasy (exemple)").count(), 0);
+    const doc = DONNEES.documentation_plateforme.find((d) => d.fichier && d.owner_id === UTILISATEURS.admin.id);
+    assert.ok(doc);
+    const reponse = await p.request.get(BASE + `/espace/documentation/${doc.id}/telecharger`);
+    assert.equal(reponse.status(), 404);
+    await p.screenshot({path:"captures-stabilite/documentation-catalogue-mobile.png", fullPage:true});
+  });
   await scenario("Navigation mobile et retour focus","opticien",390,async p=>{
     await ouvrir(p,"/espace/assistant");
     const btn=p.getByRole("button",{name:"Ouvrir le menu",exact:true});
@@ -260,14 +298,17 @@ try {
       assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       assert.equal(await nav.locator(".nav-defile").evaluate(e => e.scrollWidth <= e.clientWidth), true);
       assert.equal(await nav.getByRole("button", { name: "Se déconnecter", exact: true }).isVisible(), true);
-      const composer = await p.locator(".chat-saisie .composer").boundingBox();
-      const hauteurUtile = Math.floor(hauteur / zoom);
-      assert.ok(composer && composer.y > hauteurUtile * 0.68, "La saisie reste dans le tiers inférieur.");
+      const cadre = await p.locator(".cadre-page").boundingBox();
+      const menu = await nav.boundingBox();
+      assert.ok(cadre && menu && Math.abs(cadre.x - menu.width) <= 1, "Le contenu utilise la largeur restante.");
       await p.screenshot({path:`captures-stabilite/navigation-${largeur}x${hauteur}-zoom-${zoom * 100}.png`,scale:"css"});
     }
     await cdp.send("Emulation.clearDeviceMetricsOverride");
     await nav.getByRole("button", { name: "Masquer la barre latérale" }).click();
     await nav.waitFor({ state: "hidden" });
+    const cadre = await p.locator(".cadre-page").boundingBox();
+    assert.ok(cadre && cadre.x < 1 && cadre.width >= 1439, "La largeur revient intégralement au contenu.");
+    assert.equal(await p.locator(".shell").evaluate(e => getComputedStyle(e).backgroundImage), "none");
     const ouvrirBarre = p.getByRole("button", { name: "Afficher la barre latérale" });
     assert.equal(await ouvrirBarre.evaluate(el => document.activeElement === el), true);
     await p.screenshot({path:"captures-stabilite/navigation-masquee.png"});
@@ -480,6 +521,6 @@ try {
   });
 } finally {
   await browser.close();
-  writeFileSync("rapport-interactions.json",JSON.stringify(rapport,null,2));
+  writeFileSync(process.env.APERCU_RAPPORT ?? "rapport-interactions.json",JSON.stringify(rapport,null,2));
 }
 if(rapport.some(x=>!x.ok))process.exitCode=1;

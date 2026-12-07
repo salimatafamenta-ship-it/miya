@@ -7,6 +7,9 @@ export const ETAPES_DEPART_CONFIGURATION = ["pec_a_faire", "attente_document", "
 export const pointSchema = z.object({
   nom: z.string().trim().min(1).max(120), description: z.string().trim().max(1500),
   objectif: z.string().trim().max(1500).optional(),
+  contexte: z.enum(["tous", "nouveau", "existant"]).optional(),
+  condition_information: z.object({ champ: z.string().trim().min(1).max(100), valeur: z.string().trim().min(1).max(1000) }).nullable().optional(),
+  magasins_ids: z.array(z.string().uuid()).max(50).optional(),
   heritage: z.enum(["pec", "devis", "facturer", "ra"]).nullable().optional(), processus_id: z.string().uuid(),
   etape_entree: z.enum(ETAPES_DEPART_CONFIGURATION).nullable().optional(),
   requis: z.array(z.string().trim().min(1).max(100)).max(25), documents: z.array(z.string().trim().min(1).max(100)).max(25),
@@ -15,10 +18,19 @@ export const pointSchema = z.object({
 });
 export type PointDepart = z.infer<typeof pointSchema> & { id: string; owner_id: string };
 
-export async function pointsDisponibles(db: SupabaseClient, magasin: string) {
+export async function pointsDisponibles(db: SupabaseClient, magasin: string, contexte?: "nouveau" | "existant") {
   const { data } = await db.from("points_depart").select("*").eq("actif", true).eq("publie", true)
-    .or(`magasin_id.is.null,magasin_id.eq.${magasin}`).order("position").order("nom");
-  return (data ?? []) as PointDepart[];
+    .order("position").order("nom");
+  return ((data ?? []) as PointDepart[]).filter((point) =>
+    (!point.magasin_id || point.magasin_id === magasin) && (!point.magasins_ids?.length || point.magasins_ids.includes(magasin))
+    && (!contexte || !point.contexte || point.contexte === "tous" || point.contexte === contexte));
+}
+
+export function conditionsManquantes(points: readonly Pick<PointDepart, "nom" | "condition_information">[], informations: Readonly<Record<string, string>>) {
+  return points.filter((point) => point.condition_information
+    && (!Object.hasOwn(informations, point.condition_information.champ)
+      || informations[point.condition_information.champ] !== point.condition_information.valeur))
+    .map((point) => point.nom);
 }
 
 export type Methode = { competence_id: string; methode_id: string; magasin_id: string | null; plateforme: string; variante: string };
@@ -71,20 +83,21 @@ export function instantaneProcessus(
           return [{ ...etape, blocage: "Une étape requise en amont n’a pas pu être retenue." }];
         }
         if (e.cle) retenues.add(e.cle);
-      if (!e.brique) return [etape];
-      const universelle = methodes.some((m) => m.competence_id === e.brique);
-      const methode = universelle ? choisirMethode(methodes, e.brique, plateformes, magasin) : null;
-      const cible = index.get(methode?.methode_id ?? e.brique);
-      const bloquee = (universelle && !methode) || !cible || cible.declencheur !== "etape"
-        || (methode && cible.site !== methode.plateforme) || chemin.includes(cible.id) || chemin.length > 6 || (cible.site && !plateformes.includes(cible.site));
-      if (bloquee || !cible) { indisponibles.add(index.get(e.brique)?.titre ?? e.texte ?? "Mini-tâche"); return [{ ...etape, blocage: "Méthode compatible ou accès manquant." }]; }
-      return [{ ...etape, enfant: parcourir(cible, [...chemin, cible.id]) }];
+        if (!e.brique) return [etape];
+        const universelle = methodes.some((m) => m.competence_id === e.brique);
+        const methode = universelle ? choisirMethode(methodes, e.brique, plateformes, magasin) : null;
+        const cible = index.get(methode?.methode_id ?? e.brique);
+        const bloquee = (universelle && !methode) || !cible || cible.declencheur !== "etape"
+          || (methode && cible.site !== methode.plateforme) || chemin.includes(cible.id) || chemin.length > 6 || (cible.site && !plateformes.includes(cible.site));
+        if (bloquee || !cible) { indisponibles.add(index.get(e.brique)?.titre ?? e.texte ?? "Mini-tâche"); return [{ ...etape, blocage: "Méthode compatible ou accès manquant." }]; }
+        return [{ ...etape, enfant: parcourir(cible, [...chemin, cible.id]) }];
       }),
     };
   };
   const plan = parcourir(processus, [processus.id]);
   if (processus.site && !plateformes.includes(processus.site)) {
     indisponibles.add(processus.titre);
+    delete plan.formation;
     plan.etapes = [{ texte: processus.titre, mode: "obligatoire", blocage: "Accès à la plateforme manquant." }];
   }
   return { plan, indisponibles: [...indisponibles] };
@@ -103,7 +116,7 @@ export function cleExigence(type: "information" | "document", nom: string) {
 
 export function combinerPlans(plans: readonly PlanProcessus[], nom: string): PlanProcessus {
   if (!plans.length) throw new Error("Un parcours doit contenir au moins un processus.");
-  if (plans.length === 1) return plans[0];
+  if (plans.length === 1 && !plans[0].formation) return plans[0];
   const vus = new Set<string>();
   const unique = (plan: PlanProcessus): PlanProcessus | undefined => {
     const cle = `${plan.id}:${plan.version}`;
