@@ -1407,10 +1407,16 @@ export async function annulerMission(id: string) {
   if (!m) return;
   if (m.statut === "en_cours" || m.statut === "prise_en_main") {
     await supabase.from("commandes_mission").insert({ mission_id: id, type: "arreter" });
+    await supabase.from("missions").update({
+      statut: "annulee",
+      resultat: { raison: "Arrêtée par l’opticien." },
+      updated_at: new Date().toISOString(),
+    }).eq("id", id).in("statut", ["en_attente", "en_cours", "prise_en_main"]);
   } else {
     await supabase.from("missions").delete().eq("id", id);
   }
   revalidatePath("/espace/missions");
+  revalidatePath(`/espace/missions/${id}`);
   revalidatePath("/espace");
 }
 
@@ -1427,6 +1433,15 @@ export async function envoyerCommande(missionId: string, type: (typeof COMMANDES
     : type === "prendre" ? statut === "en_cours" : statut === "prise_en_main";
   if (!autorise) return { ok: false };
   const { error } = await supabase.from("commandes_mission").insert({ mission_id: missionId, type, donnees });
+  if (!error && type === "arreter") {
+    await supabase.from("missions").update({
+      statut: "annulee",
+      resultat: { raison: "Arrêtée par l’opticien." },
+      updated_at: new Date().toISOString(),
+    }).eq("id", missionId).eq("owner_id", user.id).in("statut", ["en_attente", "en_cours", "prise_en_main"]);
+    revalidatePath("/espace/missions");
+    revalidatePath(`/espace/missions/${missionId}`);
+  }
   return { ok: !error };
 }
 

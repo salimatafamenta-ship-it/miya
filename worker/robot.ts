@@ -758,6 +758,8 @@ async function executerMission(m: MissionAvecBail) {
     mainRendue = false;
     termineParHumain = false;
     while (!rendu && Date.now() < limite) {
+      const { data: etatCourant } = await db.from("missions").select("statut").eq("id", m.id).maybeSingle();
+      if (etatCourant?.statut === "annulee") { arrete = true; rendu = true; break; }
       const { data: cmds } = await db.from("commandes_mission").select("id, type, donnees")
         .eq("mission_id", m.id).eq("traite", false).order("created_at");
       for (const c of cmds ?? []) {
@@ -842,7 +844,7 @@ async function executerMission(m: MissionAvecBail) {
     }
 
     if (t) await db.from("taches").update({ statut: "fait" }).eq("id", t.id);
-    await db.from("missions").update({ statut: "en_cours" }).eq("id", m.id);
+    if (!arrete) await db.from("missions").update({ statut: "en_cours" }).eq("id", m.id).neq("statut", "annulee");
     journal.push({ t: new Date().toISOString(), texte: rendu ? "🤖 Miya reprend la main." : "⏱️ Délai de prise en main écoulé, Miya reprend." });
     await diffuser();
     derniersGestes = gestes;
@@ -1051,7 +1053,7 @@ async function executerMission(m: MissionAvecBail) {
         ? memoriserReprise(bilan.raison, { journal, telecharges, consignes, sensibles, tours: bilan.etapesReussies.length })
         : undefined;
       await db.from("missions").update({
-        statut: bilan.statut,
+        statut: arrete ? "annulee" : bilan.statut,
         ...(repriseProg ? { donnees: { ...donnees, reprise: repriseProg } } : {}),
         resultat: {
           issue: bilan.issue,
@@ -1349,6 +1351,8 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
     };
     for (let tour = 0; tour < maxTours && !fin && !humain && !manquant; tour++) {
       // Ce que l'opticien a dit ou demandé pendant que Claude travaillait
+      const { data: etatMissionCourante } = await db.from("missions").select("statut").eq("id", m.id).maybeSingle();
+      if (etatMissionCourante?.statut === "annulee") { arrete = true; break; }
       const { data: ordres } = await db.from("commandes_mission").select("id, type, donnees")
         .eq("mission_id", m.id).eq("traite", false).in("type", ["consigne", "prendre", "arreter"]).order("created_at");
       let reprise = false;
@@ -1710,7 +1714,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
       await mettreEnAttente(m, manquant);
       return;
     }
-    const statut = fin ? (fin.succes ? "terminee" : "echec") : humain ? "besoin_humain" : "echec";
+    const statut = arrete ? "annulee" : fin ? (fin.succes ? "terminee" : "echec") : humain ? "besoin_humain" : "echec";
     const repriseFin = statut !== "terminee"
       ? memoriserReprise(fin?.resume ?? humain ?? "Arrêt ou échec en cours de mission", { journal, telecharges, consignes, sensibles, tours: toursFaits })
       : undefined;

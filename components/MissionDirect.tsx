@@ -153,6 +153,13 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
       setEnvoi(false);
     }
   };
+  const arreter = async () => {
+    if (!confirm("Arrêter cette mission ?")) return;
+    if (await commande("arreter")) {
+      const suivant = await etatMission(id);
+      if (suivant) setEtat(suivant);
+    }
+  };
 
   return (
     <div ref={zone} className="page mission-direct">
@@ -178,8 +185,7 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
             <button className="btn secondaire" disabled={envoi} onClick={() => commande("terminer")}><CheckCircle2 size={16} strokeWidth={1.75} aria-hidden />Terminer l’apprentissage</button>
           )}
           {ACTIF.includes(etat.statut) && (
-            <button className="btn secondaire" disabled={envoi}
-              onClick={() => { if (confirm("Arrêter cette mission ?")) commande("arreter"); }}><Square size={16} strokeWidth={1.75} aria-hidden />Arrêter</button>
+            <button className="btn secondaire" disabled={envoi} onClick={arreter}><Square size={16} strokeWidth={1.75} aria-hidden />Arrêter</button>
           )}
           {reprenable && (
             <button className="btn primaire" disabled={envoi} onClick={reprendre}>
