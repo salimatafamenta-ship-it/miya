@@ -28,6 +28,7 @@ export default async function RobotPage() {
   const site = process.env.NEXT_PUBLIC_SITE_URL ?? `https://${h.get("host")}`;
   const commande = `powershell -ExecutionPolicy Bypass -Command "irm ${site}/robot/installer.ps1 | iex"`;
 
+  const recetteDesktop = "https://github.com/salimatafamenta-ship-it/miya/releases/download/desktop-recette-2026-12-07";
   const nouveaux = installations?.filter((p) => Boolean(p.version_desktop)).length ?? 0;
   const quand = (iso: string) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" }).format(new Date(iso));
 
@@ -49,7 +50,10 @@ export default async function RobotPage() {
           {publication ? <>
             <a href={publication.url} download className="btn primaire"><Download size={18} aria-hidden />Télécharger Miya Desktop</a>
             <span className="chip succes">Version {publication.version}</span>
-          </> : <span className="chip">Installateur Desktop indisponible</span>}
+          </> : <>
+            <a href={`${recetteDesktop}/Miya-Desktop-Recette.exe`} className="btn primaire"><Download size={18} aria-hidden />Télécharger Miya Desktop</a>
+            <span className="chip">Version de recette non signée</span>
+          </>}
           {!!installations && <span className="muted">{nouveaux} poste{nouveaux === 1 ? "" : "s"} avec Desktop</span>}
         </div>
         {publication
@@ -61,7 +65,7 @@ export default async function RobotPage() {
             </ol>
             <p className="pre">Empreinte SHA-256 de l’installateur : <code style={{ overflowWrap: "anywhere" }}>{publication.sha256}</code></p>
           </div></details>
-          : <p className="muted">L’installateur doit être publié et vérifié avant de pouvoir être téléchargé. Le robot historique reste accessible plus bas.</p>}
+          : <p className="muted">Installez cette version manuellement sur votre PC de recette. <a href={`${recetteDesktop}/SHA256SUMS.txt`}>Consulter l’empreinte SHA-256</a>.</p>}
       </section>
 
       <section className="section" aria-labelledby="titre-robots">
