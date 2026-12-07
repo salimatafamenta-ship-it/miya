@@ -174,6 +174,19 @@ test("requêtes autorisées anti-page blanche : autorise les assets passifs du m
   assert.equal(requeteDemonstrationAutorisee(origine, {
     url: "https://autre-site.fr/phishing", methode: "GET", type: "document", documentPrincipal: true,
   }), false);
+  // Redirections SSO, APIs techniques, blob et autres sites du magasin ne doivent jamais provoquer une boucle « Veuillez Patienter ... »
+  assert.equal(requeteDemonstrationAutorisee(origine, {
+    url: "https://sso.easy-optic.fr/oauth/authorize", methode: "GET", type: "document", documentPrincipal: true,
+  }), true);
+  assert.equal(requeteDemonstrationAutorisee(origine, {
+    url: "https://api.partenaire-optique.fr/session", methode: "POST", type: "fetch", documentPrincipal: false,
+  }), true);
+  assert.equal(requeteDemonstrationAutorisee(origine, {
+    url: "blob:https://app.myeasyoptique.fr/1234", methode: "GET", type: "script", documentPrincipal: false,
+  }), true);
+  assert.equal(requeteDemonstrationAutorisee(origine, {
+    url: "https://portail.viamedis.net/accueil", methode: "GET", type: "document", documentPrincipal: true,
+  }, ["https://portail.viamedis.net"]), true);
   const sessionBase = sessionEntrainement("https://app.myeasyoptique.fr/clients", {
     compte: COMPTE_AUTO, bouton: "Rechercher", resultat: "Liste des clients", resultatRole: "table",
   });

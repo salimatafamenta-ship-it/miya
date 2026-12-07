@@ -52,6 +52,7 @@ import {
   detecterCompteVisible,
   detecterZoneResultats,
   estPageBlanche,
+  estPageEnChargement,
   executerEssaiProgressifSansIA,
   navigateurSurveille,
   observerRechercheAutomatique,
@@ -956,15 +957,19 @@ async function executerMission(m: MissionAvecBail) {
         planExistant = lireEntrainement((demoPrec?.resultat as Record<string, unknown> | null)?.proposition_surveillee);
       }
       const origine = configCapture?.origine ?? new URL(acces.url).origin;
+      const originesMagasin = [...new Set((tous ?? []).map((a) => { try { return new URL(a.url).origin; } catch { return ""; } }).filter(Boolean))];
       await contexte.route("**/*", (route) => {
         const req = route.request();
         return requeteDemonstrationAutorisee(origine, {
           url: req.url(), methode: req.method(), type: req.resourceType(),
           documentPrincipal: req.isNavigationRequest() && req.frame() === page.mainFrame(),
-        }) ? route.continue() : route.abort();
+        }, originesMagasin) ? route.continue() : route.abort();
       });
       await page.goto(planExistant ? planExistant.session.origine + planExistant.session.chemin : acces.url, { waitUntil: "domcontentloaded" });
-      await attendreStabilisationPage(page);
+      await attendreStabilisationPage(page, 15_000);
+      if (await estPageEnChargement(page)) {
+        await priseEnMain("Le logiciel met du temps à ouvrir son accueil ou demande une connexion. Connectez-vous ou attendez l’accueil, puis cliquez sur « Rendre la main ».", { maxMin: 15, apprendreApres: false });
+      }
       await diffuser();
       const bilan = await executerEssaiProgressifSansIA(page, {
         revision: m.id,
@@ -1053,16 +1058,17 @@ async function executerMission(m: MissionAvecBail) {
     if (!donnees.entrainement || sessionMontree || configCapture) {
       const cibleOuverture = sessionMontree ?? configCapture;
       if (cibleOuverture) {
+        const originesMagasin = [...new Set((tous ?? []).map((a) => { try { return new URL(a.url).origin; } catch { return ""; } }).filter(Boolean))];
         await contexte.route("**/*", (route) => {
           const req = route.request();
           return requeteDemonstrationAutorisee(cibleOuverture.origine, {
             url: req.url(), methode: req.method(), type: req.resourceType(),
             documentPrincipal: req.isNavigationRequest() && req.frame() === page.mainFrame(),
-          }) ? route.continue() : route.abort();
+          }, originesMagasin) ? route.continue() : route.abort();
         });
       }
-      await page.goto(cibleOuverture ? cibleOuverture.origine + cibleOuverture.chemin : acces.url, { waitUntil: "domcontentloaded" });
-      await attendreStabilisationPage(page);
+      await page.goto(sessionMontree ? sessionMontree.origine + sessionMontree.chemin : acces.url, { waitUntil: "domcontentloaded" });
+      await attendreStabilisationPage(page, 15_000);
       if (await estPageBlanche(page)) {
         journal.push({ t: new Date().toISOString(), texte: messageBlocageOpticien("page_blanche") });
       }

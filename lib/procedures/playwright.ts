@@ -123,17 +123,45 @@ export async function estPageBlanche(page: Page): Promise<boolean> {
   }
 }
 
-/** Laisse à une SPA le temps de hydrater son premier écran avant capture (borné, jamais bloquant). */
-export async function attendreStabilisationPage(page: Page, delaiMaxMs = 2_500): Promise<void> {
+/** Détecte un écran transitoire de chargement (ex. « Veuillez Patienter ... » sans aucun contrôle interactif). */
+export async function estPageEnChargement(page: Page): Promise<boolean> {
+  try {
+    return await page.evaluate(() => {
+      if (!document.body) return true;
+      const interactifs = document.querySelectorAll("input, button, a, select, textarea, table, [role='button'], [role='textbox'], [role='tab']");
+      if (interactifs.length > 0) return false;
+      const texte = (document.body.innerText ?? "").replace(/\s+/g, " ").trim();
+      if (!texte) return true;
+      return texte.length <= 120 && /^(veuillez\s+patienter|patientez|chargement|loading|redirection|connexion\s+en\s+cours|initialisation)[\s.…!]*$/i.test(texte);
+    });
+  } catch {
+    return true;
+  }
+}
+
+/** Laisse à une SPA ou redirection SSO (« Veuillez Patienter ... ») le temps d'afficher son premier écran utile (borné, jamais bloquant). */
+export async function attendreStabilisationPage(page: Page, delaiMaxMs = 15_000): Promise<void> {
   const fin = Date.now() + delaiMaxMs;
-  await page.waitForLoadState("load", { timeout: Math.min(1_500, delaiMaxMs) }).catch(() => {});
+  await page.waitForLoadState("load", { timeout: Math.min(3_000, delaiMaxMs) }).catch(() => {});
   while (Date.now() < fin) {
-    if (!await estPageBlanche(page)) return;
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    if (!await estPageBlanche(page) && !await estPageEnChargement(page)) return;
+    await new Promise((resolve) => setTimeout(resolve, 250));
   }
 }
 
 const ASSETS_PASSIFS = new Set(["stylesheet", "image", "font", "script", "media"]);
+const PROTOCOLES_LOCAUX_NAVIGATEUR = new Set(["data:", "blob:", "about:"]);
+const DOMAINES_AUTH_CONNUS = [
+  "accounts.google.com",
+  "login.microsoftonline.com",
+  "login.live.com",
+  "auth0.com",
+  "okta.com",
+  "b2clogin.com",
+  "franceconnect.gouv.fr",
+  "pro.sante.gouv.fr",
+  "esante.gouv.fr",
+];
 const techniques: Record<string, RegExp> = {
   stylesheet: /\.css$/i,
   image: /\.(?:avif|gif|ico|jpe?g|png|svg|webp)$/i,
@@ -144,22 +172,35 @@ const techniques: Record<string, RegExp> = {
 
 /**
  * Pendant la démonstration et la préparation humaine (avant verrouillage du rejeu),
- * autorise le même domaine racine et les ressources techniques passives GET (CSS/JS/polices/images)
- * pour éviter les pages blanches sur les SPA modernes, tout en bloquant les navigations vers d’autres sites.
+ * autorise les origines de la tâche/du magasin, les flux techniques/API nécessaires au chargement des SPA
+ * (CSS/JS/polices/images/XHR/fetch/iframes/blob/data/wss) et les redirections d'authentification SSO,
+ * tout en bloquant les navigations du document principal vers des sites inconnus.
  */
 export function requeteDemonstrationAutorisee(
   origine: string,
   requete: { url: string; methode: string; type: string; documentPrincipal: boolean },
+  originesAutorisees: readonly string[] = [],
 ): boolean {
   let url: URL;
   try { url = new URL(requete.url); } catch { return false; }
-  if (url.protocol !== "https:") return false;
+  if (PROTOCOLES_LOCAUX_NAVIGATEUR.has(url.protocol)) return true;
+  if (url.protocol !== "https:" && url.protocol !== "wss:") return false;
+  const toutesOrigines = [origine, ...originesAutorisees];
+  const memePerimetre = toutesOrigines.some((o) => {
+    if (!o) return false;
+    try { return url.origin === new URL(o).origin || memeDomaineRacine(requete.url, o); } catch { return false; }
+  });
   if (requete.documentPrincipal) {
-    return url.origin === origine || memeDomaineRacine(requete.url, origine);
+    if (memePerimetre) return true;
+    const hote = url.hostname.toLowerCase();
+    const estAuthConnue = DOMAINES_AUTH_CONNUS.some((d) => hote === d || hote.endsWith(`.${d}`));
+    const estSousDomaineSso = /(?:^|\.)(sso|auth|login|signin|oauth|keycloak|identity|connect|portail)\./i.test(hote)
+      || /\/(oauth|openid|saml|sso|login|signin|auth|cas)\b/i.test(url.pathname);
+    return estAuthConnue || estSousDomaineSso;
   }
-  if (url.origin === origine || memeDomaineRacine(requete.url, origine)) return true;
-  // Ressources purement visuelles/techniques GET (ex. CDN de polices ou styles) nécessaires au rendu sans page blanche.
-  return requete.methode === "GET" && ASSETS_PASSIFS.has(requete.type);
+  // Hors document principal (API/XHR/fetch/iframes/scripts/styles/CDN/WebSocket) :
+  // nécessaire au chargement des logiciels opticiens (ex. MyEasyOptic) sans boucle « Veuillez Patienter ... ».
+  return true;
 }
 
 export function requeteRejeuAutorisee(
