@@ -1,5 +1,6 @@
 name: Installateur Miya Desktop de recette
 on:
+  workflow_dispatch:
   push:
     branches: [developpement/miya-consolidee, developpement/miya-conformite]
     paths:
@@ -11,7 +12,7 @@ on:
       - package-lock.json
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   installateur:
@@ -77,3 +78,14 @@ jobs:
             desktop/dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
+      - name: Publier le téléchargement public de recette
+        if: github.event_name == 'workflow_dispatch' && github.ref_name == 'developpement/miya-conformite'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = 'desktop-recette-2026-12-07'
+          gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName 2>$null
+          if ($LASTEXITCODE -eq 0) { exit 0 }
+          gh release create $tag desktop/dist/Miya-Desktop-Recette.exe desktop/dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --latest=false --title 'Miya Desktop — recette Windows x64' --notes 'Installateur de recette non signé. Installation manuelle sur Windows 10 ou 11 x64. Le fichier SHA256SUMS.txt permet de contrôler le téléchargement.'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
