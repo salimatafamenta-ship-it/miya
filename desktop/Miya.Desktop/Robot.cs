@@ -1,18 +1,96 @@
 using System.Diagnostics;
 using System.Management;
+using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Miya.Desktop;
 
 internal sealed record EtatRobot(int Pid, string? Ack, string Etat, bool Connecte, string Version, DateTimeOffset VuLe, string? Mission);
+internal sealed record ManifesteMoteur(string Version, string Sha256, long Taille, string? Url);
 
 internal sealed class Robot
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
+    private static readonly Regex EmpreinteValide = new("^[0-9a-f]{64}$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private const long TailleMaxMoteur = 25 * 1024 * 1024;
     private readonly string controle = Path.Combine(Program.Racine, "Desktop", "controle");
+    private readonly string dossierMaj = Path.Combine(Program.Racine, "Desktop", "robot-maj");
     private readonly string payload = Path.Combine(AppContext.BaseDirectory, "robot");
     private Process? processus;
     private DateTimeOffset? demarre;
+    internal string? VersionMoteurSynchronisee { get; private set; }
+
+    private string CheminMoteurMaj => Path.Combine(dossierMaj, "robot.mjs");
+    private string CheminManifesteMaj => Path.Combine(dossierMaj, "robot.json");
+
+    private static string CalculerSha256(byte[] donnees) =>
+        Convert.ToHexString(SHA256.HashData(donnees)).ToLowerInvariant();
+
+    private ManifesteMoteur? LireManifesteLocal()
+    {
+        try
+        {
+            if (!File.Exists(CheminManifesteMaj) || !File.Exists(CheminMoteurMaj)) return null;
+            var m = JsonSerializer.Deserialize<ManifesteMoteur>(File.ReadAllBytes(CheminManifesteMaj), Json);
+            if (m is null || string.IsNullOrWhiteSpace(m.Version) || !EmpreinteValide.IsMatch(m.Sha256)) return null;
+            var octets = File.ReadAllBytes(CheminMoteurMaj);
+            if (octets.Length == 0 || octets.Length > TailleMaxMoteur) return null;
+            if (!string.Equals(CalculerSha256(octets), m.Sha256, StringComparison.OrdinalIgnoreCase)) return null;
+            VersionMoteurSynchronisee = m.Version;
+            return m;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>
+    /// Vérifie silencieusement si une nouvelle version du moteur robot.mjs a été publiée sur Miya,
+    /// la télécharge et vérifie son empreinte SHA-256 avant de la stocker atomiquement.
+    /// Retourne true si une nouvelle version prête à être activée a été téléchargée.
+    /// </summary>
+    internal async Task<bool> SynchroniserMoteurAsync(CancellationToken annulation = default)
+    {
+        try
+        {
+            var uriManifeste = new Uri(Program.Site, "/api/robot/moteur");
+            using var rep = await Http.GetAsync(uriManifeste, annulation);
+            if (!rep.IsSuccessStatusCode) return false;
+            var distant = JsonSerializer.Deserialize<ManifesteMoteur>(await rep.Content.ReadAsByteArrayAsync(annulation), Json);
+            if (distant is null || string.IsNullOrWhiteSpace(distant.Version) || !EmpreinteValide.IsMatch(distant.Sha256)) return false;
+            if (distant.Taille <= 0 || distant.Taille > TailleMaxMoteur) return false;
+
+            var local = LireManifesteLocal();
+            var enCours = Lire()?.Version;
+            if (string.Equals(local?.Sha256, distant.Sha256, StringComparison.OrdinalIgnoreCase) &&
+                (string.IsNullOrWhiteSpace(enCours) || string.Equals(enCours, distant.Version, StringComparison.OrdinalIgnoreCase)))
+                return false;
+            if (string.Equals(local?.Sha256, distant.Sha256, StringComparison.OrdinalIgnoreCase))
+                return !string.Equals(enCours, distant.Version, StringComparison.OrdinalIgnoreCase);
+
+            var cheminRelatif = string.IsNullOrWhiteSpace(distant.Url) ? "/robot/robot.mjs" : distant.Url;
+            var uriScript = new Uri(Program.Site, cheminRelatif);
+            if (!string.Equals(uriScript.Authority, Program.Site.Authority, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(uriScript.Scheme, Program.Site.Scheme, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            var octets = await Http.GetByteArrayAsync(uriScript, annulation);
+            if (octets.Length == 0 || octets.Length > TailleMaxMoteur) return false;
+            if (!string.Equals(CalculerSha256(octets), distant.Sha256, StringComparison.OrdinalIgnoreCase)) return false;
+
+            Directory.CreateDirectory(dossierMaj);
+            FichierAtomique.Ecrire(CheminMoteurMaj, octets);
+            FichierAtomique.Ecrire(CheminManifesteMaj, JsonSerializer.SerializeToUtf8Bytes(distant, Json));
+            VersionMoteurSynchronisee = distant.Version;
+            return !string.Equals(enCours, distant.Version, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            // Hors-ligne ou erreur passagère : on conserve le moteur déjà validé sans bloquer le poste.
+            return false;
+        }
+    }
     internal bool Actif
     {
         get
@@ -80,7 +158,8 @@ internal sealed class Robot
         if (File.Exists(RaccourciAncien) || AncienRobotActif())
             throw new InvalidOperationException("Désactivez d’abord le lanceur historique avec « Migrer le robot installé ».");
         var node = Path.Combine(payload, "node.exe");
-        var worker = Path.Combine(payload, "robot.mjs");
+        var majValide = LireManifesteLocal();
+        var worker = majValide is not null ? CheminMoteurMaj : Path.Combine(payload, "robot.mjs");
         if (!File.Exists(node) || !File.Exists(worker) || !Directory.Exists(Path.Combine(payload, "node_modules", "playwright-core")))
             throw new InvalidOperationException("Le moteur du robot manque. Réinstallez Miya Desktop.");
         Directory.CreateDirectory(controle);

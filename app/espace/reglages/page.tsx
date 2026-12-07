@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, TriangleAlert } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { FormBoiteMail } from "@/components/FormBoiteMail";
 import { FenetreAction } from "@/components/FenetreAction";
+import { OngletsParametres } from "@/components/OngletsParametres";
 import { basculerModeDemo, basculerPlanif } from "../actions";
 import {
   BADGE_ABONNEMENT, BADGE_FACTURE, LIBELLE_ABONNEMENT, LIBELLE_FACTURE, dateFr, euros, prixEffectif, ttc,
@@ -17,7 +18,8 @@ const PLANIFS: Record<string, string> = {
 
 export default async function ReglagesPage({ searchParams }: { searchParams: Promise<{ abonnement?: string; action?: string }> }) {
   const { abonnement: alerteAbonnement, action } = await searchParams;
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
+  const admin = user.app_metadata?.role === "admin";
   const [{ data: boite }, { data: planifs }, { data: mag }, { data: abo }, { data: facturesAbo }, { data: plateforme }] = await Promise.all([
     supabase.from("boites_mail").select("email").maybeSingle(),
     supabase.from("taches_planifiees").select("id, type, actif, derniere_execution").order("type"),
@@ -36,9 +38,10 @@ export default async function ReglagesPage({ searchParams }: { searchParams: Pro
       <header className="page-tete">
         <div>
           <h1>Paramètres</h1>
-          <p className="page-sous">Abonnement, fonctionnement de Miya, boîte mail et tâches automatiques.</p>
+          <p className="page-sous">Réglages du magasin : identité, accès aux sites, mode démo, boîte mail et tâches planifiées.</p>
         </div>
       </header>
+      <OngletsParametres actif="magasin" admin={admin} />
       {alerteAbonnement === "requis" && (
         <p className="notice attention" role="alert"><TriangleAlert size={20} strokeWidth={1.75} aria-hidden /><span className="notice-texte">Le mode réel (Miya fait les tâches seule) est disponible une fois l&apos;abonnement activé. Contactez Sola Santé.</span></p>
       )}
@@ -84,12 +87,9 @@ export default async function ReglagesPage({ searchParams }: { searchParams: Pro
         <ul className="groupe-reglages">
           <li className="reglage">
             <span className="ligne-texte">
-              <strong>Mode démo (sans intelligence artificielle)</strong>
+              <strong>Mode démo (0 € d’IA — vous gardez la main)</strong>
               <small>
-                Pour configurer et tester sans dépenser de crédits : les tâches Facture, Prise en charge, RA et Commande ouvrent le site
-                dans Chrome et vous passent directement la main. Ce que vous faites est enregistré comme savoir-faire du robot
-                (Apprendre au robot), avec vos consignes. Les assistants qui ont besoin de l&apos;intelligence artificielle (ordonnance, devis…) et les
-                tâches automatiques sont en pause.
+                Idéal pour tester sans dépenser de crédits IA : Miya ouvre le site, vous laisse faire et mémorise vos gestes. Les tâches automatiques payantes restent en pause.
               </small>
             </span>
             <span className={`chip${demo ? " attention" : ""}`}>{demo ? "Activé" : "Désactivé"}</span>

@@ -14,6 +14,12 @@ import { BoutonEnvoi } from "@/components/BoutonEnvoi";
 import { PiecesJointes } from "@/components/PiecesJointes";
 import { BoutonAide } from "@/components/BoutonAide";
 import { questionDuRobot } from "@/lib/question-robot";
+import { AGENTS } from "@/lib/agents/definitions";
+
+const LIBELLE_AGENT = new Map<string, string>([
+  ...AGENTS.map((a): [string, string] => [a.id, a.titre]),
+  ["suivi_processus", "Suivi du parcours"],
+]);
 
 // Miya peut relancer un assistant depuis un commentaire : laisser le temps à Claude
 export const maxDuration = 300;
@@ -92,7 +98,10 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     ...(obs ?? []).map((o) => ({
       t: o.created_at, genre: o.genre ?? "note",
       icone: o.genre === "commentaire" ? "MessageCircle" : o.genre === "correction" ? "Pencil" : o.auteur === "ia" ? "Sparkles" : "User",
-      qui: o.auteur === "ia" ? `Miya · ${o.agent_id ?? ""}` : (o.auteur_nom ?? "Opticien"), texte: o.texte,
+      qui: o.auteur === "ia"
+        ? `Miya${o.agent_id ? ` · ${LIBELLE_AGENT.get(o.agent_id) ?? o.agent_id.replace(/[_-]+/g, " ")}` : ""}`
+        : (o.auteur_nom ?? "Opticien"),
+      texte: o.texte,
     })),
     ...(missions ?? []).map((m) => ({
       t: m.created_at, genre: "mission", icone: "Workflow", qui: "Miya · robot",

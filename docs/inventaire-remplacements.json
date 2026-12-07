@@ -103,5 +103,25 @@
   "boutons:Rendre la main à Miya": {
     "par": "Rendre la main",
     "raison": "Commandes claires de session Miya Live : Prendre la main, Rendre la main, Mettre en pause, Terminer l'apprentissage"
+  },
+  "boutons:Valider": {
+    "par": [
+      "Valider telle quelle",
+      "Enregistrer et valider",
+      "Valider pour tous"
+    ],
+    "raison": "Page Règles & Guides : bouton de validation explicite après reformulation optionnelle d'une proposition de règle"
+  },
+  "boutons:Créer et écrire les étapes": {
+    "par": [
+      "Créer et ouvrir la fiche"
+    ],
+    "raison": "Refonte de la création d'apprentissage : assistant guidé unique en 3 étapes (« + Apprendre une tâche à Miya ») remplaçant les deux formulaires séparés"
+  },
+  "boutons:Commencer la démonstration": {
+    "par": [
+      "Ouvrir le site et montrer à Miya"
+    ],
+    "raison": "Refonte de la création d'apprentissage : le mode démonstration est intégré directement à l'étape 3 de l'assistant guidé unique"
   }
 }

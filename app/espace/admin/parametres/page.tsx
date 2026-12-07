@@ -1,5 +1,6 @@
 import { adminDb, chargerParametres } from "@/lib/pilotage";
 import { euros } from "@/lib/abonnements";
+import { OngletsParametres } from "@/components/OngletsParametres";
 import { enregistrerParametres } from "../actions";
 
 /** Paramètres de la plateforme : tarif, essai, annonce à tous les opticiens, coordonnées de facturation. */
@@ -13,9 +14,10 @@ export default async function Parametres({ searchParams }: { searchParams: Promi
       <header className="page-tete">
         <div>
           <h1>Paramètres</h1>
-          <p className="page-sous">Réglages communs à tous les magasins.</p>
+          <p className="page-sous">Toute la configuration de Miya au même endroit : magasin, robots, budgets IA et réglages Sola Santé.</p>
         </div>
       </header>
+      <OngletsParametres actif="entreprise" admin />
       {ok && <p className="notice succes" role="status"><span className="notice-texte">Paramètres enregistrés.</span></p>}
 
       <section className="section">

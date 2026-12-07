@@ -1,21 +1,25 @@
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
+import { OngletsParametres } from "@/components/OngletsParametres";
 import { affecterMissionPoste, deconnecterPoste, demanderReconnexionPoste, modifierPoste, recupererMissionPoste } from "./actions-postes";
+import { choisirRobot } from "../actions";
 import { Bot, Download, Monitor, ShieldCheck } from "lucide-react";
 import { desktopAActualiser, lirePublicationDesktop } from "@/lib/desktop-publication";
 import { etatVersion } from "@/lib/robots-version";
 import { headers } from "next/headers";
+import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { CodeJumelage } from "./CodeJumelage";
 
 /** Robot Miya : installation sur le PC du magasin, jumelage, état et déconnexion. */
 export default async function RobotPage() {
   const { supabase, user } = await requireUser();
+  const admin = user.app_metadata?.role === "admin";
   const [{ data: robots }, { data: vus }, { data: postes }, { data: magasin }, { data: missions }, { data: baux },
     { data: installations }, { data: historique }, publication] = await Promise.all([
     supabase.from("robots_magasin").select("id, nom, created_at, vu_le").is("revoque_le", null).order("created_at"),
     supabase.from("robots_actifs").select("cle, vu_le, version").like("cle", "robot:%"),
     supabase.from("robots_magasin").select("id, pause_demandee").eq("owner_id", user.id).is("revoque_le", null),
-    supabase.from("magasins").select("robot_prefere_id").eq("owner_id", user.id).maybeSingle(),
+    supabase.from("magasins").select("robot_prefere_id, robot").eq("owner_id", user.id).maybeSingle(),
     supabase.from("missions").select("id, titre, robot_cible_id").eq("owner_id", user.id).in("statut", ["a_valider", "en_attente"]).limit(30),
     supabase.from("robot_executions").select("mission_id, robot_id, pris_le").eq("owner_id", user.id),
     supabase.from("robots_magasin").select("id, version_desktop, dernier_battement_le, demarre_le").eq("owner_id", user.id).is("revoque_le", null),
@@ -36,28 +40,43 @@ export default async function RobotPage() {
     <div className="page page-formulaire">
       <header className="page-tete">
         <div>
-          <h1>Robot du magasin</h1>
+          <h1>Paramètres · Robots</h1>
           <p className="page-sous">
-            Installez Miya Desktop, consultez vos postes et attribuez les missions du magasin.
+            Voyez en un coup d’œil si vos ordinateurs sont prêts, installez Miya Desktop et choisissez où Miya travaille.
           </p>
         </div>
+        {admin && <Link href="/espace/admin/robots" className="btn secondaire">Versions & santé technique</Link>}
       </header>
+      <OngletsParametres actif="robots" admin={admin} />
+
+      <section className="carte stack" aria-labelledby="titre-lieu-travail">
+        <h2 id="titre-lieu-travail">Où Miya exécute vos tâches</h2>
+        <p className="muted">Choisissez si Miya travaille directement dans le Chrome de votre PC magasin (recommandé pour vos logiciels métiers) ou sur le serveur cloud.</p>
+        <div className="actions-ligne">
+          <span className="chip succes">{magasin?.robot === "local" ? "PC du magasin (Miya Desktop / Chrome)" : "Serveur cloud"}</span>
+          <form action={choisirRobot.bind(null, magasin?.robot === "local" ? "cloud" : "local")} className="actions-ligne">
+            <button className="btn secondaire petit">
+              {magasin?.robot === "local" ? "Basculer sur le serveur cloud" : "Basculer sur le PC du magasin"}
+            </button>
+          </form>
+        </div>
+      </section>
 
       <section className="carte stack" aria-labelledby="titre-desktop">
         <h2 id="titre-desktop">Miya Desktop pour Windows</h2>
-        <p>Accédez à Miya et contrôlez le robot depuis la même application. Windows 10 ou 11 en 64 bits, avec Google Chrome et WebView2.</p>
+        <p>Application Windows tout-en-un : vos tâches et le moteur du robot se synchronisent automatiquement entre deux missions.</p>
         <div className="actions-ligne">
           {publication ? <>
             <a href={publication.url} download className="btn primaire"><Download size={18} aria-hidden />Télécharger Miya Desktop</a>
             <span className="chip succes">Version {publication.version}</span>
           </> : <>
             <a href={`${recetteDesktop}/Miya-Desktop-Recette.exe`} className="btn primaire"><Download size={18} aria-hidden />Télécharger Miya Desktop</a>
-            <span className="chip">Version de recette non signée</span>
+            <span className="chip">Version test Windows</span>
           </>}
           {!!installations && <span className="muted">{nouveaux} poste{nouveaux === 1 ? "" : "s"} avec Desktop</span>}
         </div>
         {publication
-          ? <details className="depliable"><summary>Installer ou vérifier une mise à jour</summary><div className="depliable-corps">
+          ? <details className="depliable"><summary>Guide d’installation et empreinte technique</summary><div className="depliable-corps">
             <ol>
               <li>Ouvrez l’installateur depuis le PC concerné, puis lancez Miya Desktop.</li>
               <li>Connectez ce poste à votre compte Miya et ouvrez l’espace Robot du magasin dans Desktop.</li>
@@ -65,7 +84,9 @@ export default async function RobotPage() {
             </ol>
             <p className="pre">Empreinte SHA-256 de l’installateur : <code style={{ overflowWrap: "anywhere" }}>{publication.sha256}</code></p>
           </div></details>
-          : <p className="muted">Installez cette version manuellement sur votre PC de recette. <a href={`${recetteDesktop}/SHA256SUMS.txt`}>Consulter l’empreinte SHA-256</a>.</p>}
+          : <details className="depliable"><summary>Détails techniques (empreinte de vérification)</summary><div className="depliable-corps">
+            <p className="muted">Installez cette version sur votre PC Windows. <a href={`${recetteDesktop}/SHA256SUMS.txt`}>Consulter l’empreinte SHA-256</a>.</p>
+          </div></details>}
       </section>
 
       <section className="section" aria-labelledby="titre-robots">
@@ -92,15 +113,19 @@ export default async function RobotPage() {
                 <span className="tuile-icone"><Monitor size={20} strokeWidth={1.75} aria-hidden /></span>
                 <span className="ligne-texte">
                   <strong>{r.nom}{magasin?.robot_prefere_id === r.id && " · Poste préféré"}</strong>
-                  {desktop && <small>Desktop {desktop}{aActualiser && " · Mise à jour disponible"}</small>}
-                  {signal?.version && <small>Robot {String(signal.version).slice(0, 7)}
-                    {!desktop && versionRobot === "en_retard" && " · Mise à jour disponible"}</small>}
+                  <small>
+                    {aActualiser || versionRobot === "en_retard"
+                      ? "Mise à jour automatique prévue après la mission"
+                      : "À jour (tâches + moteur)"}
+                    {desktop ? ` · Desktop ${desktop}` : ""}
+                  </small>
                   {bail && <a href={`/espace/missions/${bail.mission_id}`}>Consulter la mission prise en charge</a>}
                   <small>{r.vu_le ? `Dernier signal le ${quand(r.vu_le)}` : "Jamais connecté"} · Jumelé le {quand(r.created_at)}</small>
                   <details className="depliable">
-                    <summary>Diagnostic et connexions</summary>
+                    <summary>Diagnostic technique</summary>
                     <div className="depliable-corps">
                       <p>Identifiant : <code style={{ overflowWrap: "anywhere" }}>{r.id}</code></p>
+                      {signal?.version && <p>Version moteur : <code>{String(signal.version).slice(0, 7)}</code></p>}
                       <p>Dernier démarrage connu : {installation?.demarre_le ? quand(installation.demarre_le) : "Non transmis"}</p>
                       {connexions.length ? <ul>{connexions.map((c) => <li key={c.connecte_le}>
                         {quand(c.connecte_le)}{c.version_desktop ? ` · Desktop ${c.version_desktop}` : ""}
@@ -149,8 +174,8 @@ export default async function RobotPage() {
           </div>;
         })}
       </section>}
-      <details className="depliable installation-repliee" open={!robots?.length}>
-        <summary id="titre-installer">Installer le robot historique (secours)</summary><div className="depliable-corps">
+      <details className="depliable installation-repliee">
+        <summary id="titre-installer">Dépannage avancé : installer le robot de secours (sans Desktop)</summary><div className="depliable-corps">
         <ol className="etapes-installation">
           <li>
             <strong>Téléchargez le robot</strong> sur le PC du magasin (Windows, avec Google Chrome).

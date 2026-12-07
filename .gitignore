@@ -12,3 +12,4 @@ next-env.d.ts
 
 # Robot Miya construit au déploiement
 public/robot/robot.mjs
+public/robot/robot.json

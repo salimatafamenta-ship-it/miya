@@ -48,7 +48,7 @@ export default async function TacheMiya({ params, searchParams }: {
   const { supabase, user } = await requireUser();
   const [{ data: t }, { data: acces }, { data: missions }, { data: minis }, { data: plans }, { data: toutes }, { data: versions }] = await Promise.all([
     supabase.from("savoir_faire").select("*").eq("id", id).eq("owner_id", user.id).maybeSingle(),
-    supabase.from("acces").select("id, nom").order("nom"),
+    supabase.from("acces").select("id, nom, url").order("nom"),
     supabase.from("missions").select("id, titre, type, statut, donnees, created_at, resultat").eq("owner_id", user.id).contains("donnees", { savoir_faire_id: id })
       .order("created_at", { ascending: false }).limit(10),
     supabase.from("savoir_faire").select("id, titre, etapes, procedure").eq("declencheur", "etape").neq("id", id).order("titre"),
@@ -78,17 +78,20 @@ export default async function TacheMiya({ params, searchParams }: {
     testReussiSansIA,
   });
   const resumeMaitrise = resumerEtatApprentissage(etapesAnalysees);
+  const etape1Ok = etapes.length > 0 && Boolean(t.acces_id);
+  const etape2Ok = Boolean(propositionPubliee || propositionEnAttente || testReussiSansIA);
+  const etape3Ok = Boolean(propositionPubliee || t.publie);
 
   return (
     <div className="page editeur-page">
-      <Link href={retourBibliotheque} className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />Tâches de Miya</Link>
+      <Link href={retourBibliotheque} className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />Actions &amp; Parcours</Link>
       <header className="page-tete">
         <div>
           <h1>{t.titre}</h1>
           <p className="page-sous actions-ligne">
-            {t.publie ? <span className="chip succes">Publiée</span> : <span className="chip">Brouillon</span>}
+            {t.publie ? <span className="chip succes">Active pour les opticiens</span> : <span className="chip">En préparation</span>}
             <span className={`chip ${testReussiSansIA ? "succes" : ""}`}>{etatFormation.libelle}</span>
-            <span>{etapes.length} étape{etapes.length > 1 ? "s" : ""}{nbBriques > 0 ? ` · ${nbBriques} mini-tâche${nbBriques > 1 ? "s" : ""}` : ""}</span>
+            <span>{etapes.length} étape{etapes.length > 1 ? "s" : ""}{nbBriques > 0 ? ` · ${nbBriques} action${nbBriques > 1 ? "s" : ""} réutilisable${nbBriques > 1 ? "s" : ""}` : ""}</span>
           </p>
         </div>
         <div className="actions-ligne actions-editeur">
@@ -154,6 +157,22 @@ export default async function TacheMiya({ params, searchParams }: {
           </details>
         </div>
       </header>
+
+      <ol className="bandeau-etapes" aria-label="Parcours de formation de la tâche">
+        <li className={etape1Ok ? "fait" : "en-cours"}>
+          <span>1</span>
+          <div><strong>Consignes &amp; logiciel</strong><small>{etape1Ok ? "Prêtes" : "Choisir le logiciel et écrire les étapes"}</small></div>
+        </li>
+        <li className={etape2Ok ? "fait" : etape1Ok ? "en-cours" : ""}>
+          <span>2</span>
+          <div><strong>Essai &amp; correction (0 € IA)</strong><small>{etape2Ok ? "Testé sans IA" : "Cliquez sur « Tester Miya » : elle essaie seule"}</small></div>
+        </li>
+        <li className={etape3Ok ? "fait" : etape2Ok ? "en-cours" : ""}>
+          <span>3</span>
+          <div><strong>Validation finale</strong><small>{etape3Ok ? "Validée et réutilisable" : "Validez une fois le test réussi"}</small></div>
+        </li>
+      </ol>
+
       {erreur && ERREURS[erreur] && <p className="error" role="alert">{ERREURS[erreur]}{detail ? ` ${detail}` : ""}</p>}
       {cree && <p className="notice succes" role="status"><CircleCheck size={18} aria-hidden /><span>Procédure enregistrée. Vérifiez ses étapes avant de la tester.</span></p>}
       {restauree && <p className="notice succes" role="status"><CircleCheck size={20} strokeWidth={1.75} aria-hidden /><span className="notice-texte">Version restaurée. La version précédente est conservée dans l&apos;historique.</span></p>}

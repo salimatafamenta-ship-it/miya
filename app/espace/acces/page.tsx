@@ -5,12 +5,13 @@ import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { CATEGORIES, LIBELLE_TYPE } from "@/lib/categories-acces";
+import { cleSiteNormalisee } from "@/components/SelecteurSite";
 import { ajouterAcces, choisirRobot, modifierAcces, supprimerAcces, supprimerAccesCoches } from "../actions";
 import { ImportChrome } from "./ImportChrome";
 import { VoirMotDePasse } from "./VoirMotDePasse";
 import { FenetreAcces } from "./FenetreAcces";
 
-const INTERFACES: Record<string, string> = { "1": "Interface 1 · magasin", "2": "Interface 2 · utilisateur" };
+const INTERFACES: Record<string, string> = { "1": "Accès magasin (partagé)", "2": "Accès personnel" };
 const PAR_PAGE = 20;
 const PAR_CARTE = 8;
 
@@ -38,6 +39,13 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
   const estCompte = (a: { id: string; identifiant: string | null }) => !!a.identifiant || aMdp.has(a.id);
   const tous = acces ?? [];
   const nbComptes = tous.filter(estCompte).length;
+  const groupesDoublons = [...tous.reduce((m, a) => {
+    const cle = cleSiteNormalisee(a.nom, a.url);
+    const l = m.get(cle) ?? [];
+    l.push(a);
+    m.set(cle, l);
+    return m;
+  }, new Map<string, (typeof tous)>()).values()].filter((g) => g.length > 1);
 
   // Mêmes filtres pour les deux vues : mots de passe / favoris, recherche, type, état du mot de passe
   const cherche = q.trim().toLowerCase();
@@ -90,8 +98,27 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
 
       <section className="carte acces-mode">
         <div className="acces-mode-info"><Settings size={22} strokeWidth={1.75} aria-hidden/><div><strong>Lieu de travail de Miya</strong><p>{local?"Chrome · PC du magasin":"Serveur"}</p></div></div>
-        <Link href={dialogue({section:"robot"})} scroll={false} aria-haspopup="dialog" className="btn secondaire">Configurer</Link>
+        <div className="actions-ligne">
+          <Link href="/espace/robot" className="btn fantome petit">Paramètres Robots</Link>
+          <Link href={dialogue({section:"robot"})} scroll={false} aria-haspopup="dialog" className="btn secondaire">Configurer</Link>
+        </div>
       </section>
+      {groupesDoublons.length > 0 && (
+        <details className="depliable">
+          <summary><strong>{groupesDoublons.length} groupe{groupesDoublons.length > 1 ? "s" : ""} de doublons détecté{groupesDoublons.length > 1 ? "s" : ""}</strong> <span className="muted">(imports Chrome)</span></summary>
+          <div className="depliable-corps stack">
+            <p className="muted">Les doublons sont masqués automatiquement dans vos listes de formation, mais vous pouvez nettoyer ceux dont vous n’avez plus besoin :</p>
+            <ul className="lignes">
+              {groupesDoublons.slice(0, 12).map((g, idx) => (
+                <li key={idx} className="row between">
+                  <span>{g.map((x) => x.nom).join(" · ")}</span>
+                  <Link href={lien({ vue: "liste", q: g[0].nom.split(/\s+/)[0] })} className="btn fantome petit">Voir en liste pour nettoyer</Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </details>
+      )}
       <section className="filtres-sites acces-filtres">
         <div className="section-tete">
           <div className="segment" role="group" aria-label="Vue">

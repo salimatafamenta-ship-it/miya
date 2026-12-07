@@ -632,6 +632,16 @@ export async function ajouterLeconAdmin(form: FormData) {
   revalidatePath("/espace/admin");
 }
 
+/** Modifie le texte (et éventuellement valide immédiatement) une leçon ou une règle active. */
+export async function modifierLeconAdmin(id: string, valider: boolean, form: FormData) {
+  const admin = await requireAdmin();
+  const texte = txt(form, "texte");
+  if (!texte) return;
+  const maj: Record<string, unknown> = { texte };
+  if (valider) maj.statut = "validee";
+  await admin.from("lecons").update(maj).eq("id", id);
+  revalidatePath("/espace/admin");
+}
 // ---------------------------------------------------------------- Factures / paiements
 export async function ajouterPaiement(form: FormData) {
   const { supabase } = await requireUser();
@@ -1552,6 +1562,7 @@ export async function basculerPlanif(id: string, actif: boolean) {
   const { supabase } = await requireUser();
   await supabase.from("taches_planifiees").update({ actif }).eq("id", id);
   revalidatePath("/espace/reglages");
+  revalidatePath("/espace/admin/automatisations");
 }
 
 export async function enregistrerPointDepart(id: string | null, form: FormData) {
