@@ -52,11 +52,11 @@ try {
       await formulaire.getByLabel("Nom", { exact: true }).fill("Contrôler un dossier fictif");
       await formulaire.getByLabel("Objectif", { exact: true }).fill("Vérifier la référence d’un dossier sans action externe");
       await formulaire.getByLabel("Informations nécessaires, une par ligne").fill("Référence fictive");
-      await formulaire.getByLabel("Processus", { exact: true }).selectOption("nouveau");
+      await formulaire.locator('select[name="processus"]').selectOption("nouveau");
       await formulaire.getByLabel("Nom du processus").fill("Vérification fictive");
       await formulaire.getByLabel("Fonctionnement général").fill("Confirmer la présence d’une référence");
       await formulaire.getByLabel("Nom de l’étape").fill("Vérifier la référence fictive");
-      await formulaire.getByLabel("Mini-tâche", { exact: true }).selectOption("nouvelle");
+      await formulaire.locator('select[name="processus_1_brique"]').selectOption("nouvelle");
       await formulaire.getByLabel("Instructions de la mini-tâche, une par ligne").fill("Comparer la référence fictive au dossier");
       await formulaire.getByLabel("Publié pour les opticiens").check();
       assert.equal(await formulaire.getByText("Règle historique de secours").count(), 0);
