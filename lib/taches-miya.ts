@@ -22,8 +22,22 @@ export type Etape = {
   exception?: string;
   information?: string;
   reussite?: string;
+  acces_id?: string;
+  autres_acces_ids?: string[];
   texte: string; attention?: string; brique?: string; proposition_surveillee?: string; condition?: keyof typeof CONDITIONS_VENTE; mode?: "obligatoire" | "facultative" | "si" | "sinon" | "attente" };
 export type MiniTache = { id: string; titre: string; etapes: Etape[] };
+
+/** Collecte tous les identifiants de sites complémentaires déclarés sur le parcours ou sur ses étapes. */
+export function sitesComplementairesDe(etapes: readonly Etape[], principalId?: string | null): string[] {
+  const vus = new Set<string>();
+  for (const e of etapes) {
+    if (e.acces_id && e.acces_id !== principalId) vus.add(e.acces_id);
+    for (const id of e.autres_acces_ids ?? []) {
+      if (id && id !== principalId) vus.add(id);
+    }
+  }
+  return [...vus];
+}
 
 /**
  * La procédure que lit le robot : les étapes numérotées, avec les points d'attention.

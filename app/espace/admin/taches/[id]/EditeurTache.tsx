@@ -2,10 +2,10 @@
 
 import { ArrowDown, ArrowUp, ListTree, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useState, useTransition } from "react";
-import { DECLENCHEURS, procedureDepuisEtapes, type Etape, type MiniTache } from "@/lib/taches-miya";
+import { DECLENCHEURS, procedureDepuisEtapes, sitesComplementairesDe, type Etape, type MiniTache } from "@/lib/taches-miya";
 import { CONDITIONS_VENTE } from "@/lib/vente";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
-import { SelecteurSite, type AccesOption } from "@/components/SelecteurSite";
+import { dedoublonnerSites, SelecteurSite, type AccesOption } from "@/components/SelecteurSite";
 import { creerBriqueProcessus, enregistrerTacheMiya, type TacheMiyaSaisie } from "../../../actions";
 
 /** Écrire une tâche détail par détail : une étape = une action à l'écran, avec ses points d'attention. */
@@ -20,6 +20,18 @@ export function EditeurTache({ id, acces, minis, initial }: {
 
   const maj = (p: Partial<TacheMiyaSaisie>) => { setT((x) => ({ ...x, ...p })); setMessage(""); };
   const majEtape = (i: number, p: Partial<Etape>) => maj({ etapes: t.etapes.map((e, k) => (k === i ? { ...e, ...p } : e)) });
+  const sitesUniques = dedoublonnerSites(acces, t.acces_id ?? "");
+  const autresSitesChoisis = sitesComplementairesDe(t.etapes, t.acces_id);
+  const basculerAutreSite = (siteId: string) => {
+    const presents = new Set(t.etapes[0]?.autres_acces_ids ?? []);
+    if (presents.has(siteId)) presents.delete(siteId);
+    else presents.add(siteId);
+    const liste = [...presents].filter((x) => x !== t.acces_id);
+    const etapes = t.etapes.length
+      ? t.etapes.map((e, k) => (k === 0 ? { ...e, autres_acces_ids: liste.length ? liste : undefined } : e))
+      : [{ texte: "", autres_acces_ids: liste.length ? liste : undefined }];
+    maj({ etapes });
+  };
   const deplacer = (i: number, d: -1 | 1) => {
     const j = i + d;
     if (j < 0 || j >= t.etapes.length) return;
@@ -43,6 +55,27 @@ export function EditeurTache({ id, acces, minis, initial }: {
           libelle="Logiciel ou site principal"
           placeholderVide="Multi-logiciels / aucun site imposé"
         />
+        {sitesUniques.length > 1 && (
+          <div className="stack">
+            <span className="muted">Autres logiciels ou portails utilisés dans ce parcours (facultatif — Miya peut aussi basculer intuitivement) :</span>
+            <div className="filtres">
+              {sitesUniques.filter((s) => s.id !== t.acces_id).map((s) => {
+                const actif = autresSitesChoisis.includes(s.id);
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    className={`filtre${actif ? " actif" : ""}`}
+                    aria-pressed={actif}
+                    onClick={() => basculerAutreSite(s.id)}
+                  >
+                    {actif ? "✓ " : "+ "}{s.nom}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <label>Quand Miya doit-elle le faire ?
           <select value={t.declencheur} onChange={(e) => maj({ declencheur: e.target.value })}>
             {DECLENCHEURS.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
@@ -77,7 +110,7 @@ export function EditeurTache({ id, acces, minis, initial }: {
         </details>}
         <ol className="tache-etapes">
           {t.etapes.map((e, i) => {
-            const aOption = Boolean(e.attention?.trim()) || (e.mode && e.mode !== "obligatoire") || Boolean(e.condition);
+            const aOption = Boolean(e.attention?.trim()) || (e.mode && e.mode !== "obligatoire") || Boolean(e.condition) || Boolean(e.acces_id);
             const afficherOptions = aOption || Boolean(optionsOuvertes[i]);
             return (
             <li key={i} className={`tache-etape${e.brique ? " tache-etape-brique" : ""}`}>
@@ -99,6 +132,14 @@ export function EditeurTache({ id, acces, minis, initial }: {
                     aria-label={`Étape ${i + 1}`} />}
               {afficherOptions && (
                 <div className="stack etape-options-avancees">
+                  <SelecteurSite
+                    acces={acces}
+                    name={`etape_acces_${i}`}
+                    value={e.acces_id ?? ""}
+                    onChange={(v) => majEtape(i, { acces_id: v || undefined })}
+                    libelle="Logiciel ou portail pour cette étape (facultatif)"
+                    placeholderVide="Même site que le parcours"
+                  />
                   <label>Piège à éviter ou consigne particulière (facultatif)
                     <input value={e.attention ?? ""} onChange={(ev) => majEtape(i, { attention: ev.target.value })}
                       placeholder="Ex. Si plusieurs clients portent le même nom, s’arrêter et demander"

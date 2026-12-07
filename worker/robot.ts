@@ -120,6 +120,16 @@ let db: SupabaseClient = JUMELE
     auth: { persistSession: false, autoRefreshToken: false },
   });
 let magasinJumele: string | null = null;
+// Navigateur Chrome gardé ouvert entre les missions sur le PC du magasin tant que Miya Desktop est actif
+let contexteLocalPersistant: BrowserContext | null = null;
+async function fermerContexteLocalPersistant() {
+  const ctx = contexteLocalPersistant;
+  contexteLocalPersistant = null;
+  if (ctx) await ctx.close().catch(() => {});
+}
+for (const sig of ["SIGINT", "SIGTERM"] as const) {
+  process.on(sig, () => { void fermerContexteLocalPersistant().finally(() => process.exit(0)); });
+}
 
 // ---------------------------------------------------------------------------
 // Budget IA : chaque appel est estimé et réservé avant d'être fait, puis son coût réel est enregistré.
@@ -595,22 +605,46 @@ async function executerMission(m: MissionAvecBail) {
   }
 
   // Local : le vrai Google Chrome du magasin, profil dédié où Chrome a déjà les mots de passe.
-  // Cloud : navigateur invisible sur le serveur.
-  const contexte: BrowserContext = MODE === "local"
-    ? await chromium.launchPersistentContext(PROFIL_CHROME, {
-        channel: "chrome", headless: false, viewport: { width: LARGEUR, height: HAUTEUR },
-        acceptDownloads: !parcoursSurveille, ...FRANCE,
-        ...(rejeuStrict ? { serviceWorkers: "block" as const } : {}),
-        // Laisse Chrome proposer et remplir les mots de passe enregistrés
-        ignoreDefaultArgs: ["--disable-component-extensions-with-background-pages", "--password-store=basic", "--use-mock-keychain"],
-      })
-    : await (await chromium.launch({ headless: true })).newContext({
-        viewport: { width: LARGEUR, height: HAUTEUR }, acceptDownloads: !parcoursSurveille, ...FRANCE,
-        ...(rejeuStrict ? { serviceWorkers: "block" as const } : {}),
-      });
-  const navigateur = { close: () => contexte.close() };
-  const page = contexte.pages()[0] ?? await contexte.newPage();
-  const ecran = new Ecran(page);
+  // Tant que le magasin est ouvert (hors rejeu strict isolé), on garde Chrome ouvert entre deux missions
+  // pour éviter de perdre la session du logiciel (ex. reconnexion forcée MyEasy) et permettre une reprise fluide.
+  const garderNavigateurOuvert = MODE === "local" && !rejeuStrict;
+  let contexteReutilise = false;
+  let contexte: BrowserContext;
+  if (garderNavigateurOuvert && contexteLocalPersistant && contexteLocalPersistant.pages().some((p) => !p.isClosed())) {
+    contexte = contexteLocalPersistant;
+    contexteReutilise = true;
+    await contexte.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
+  } else if (MODE === "local") {
+    if (rejeuStrict && contexteLocalPersistant) await fermerContexteLocalPersistant();
+    const ctx = await chromium.launchPersistentContext(PROFIL_CHROME, {
+      channel: "chrome", headless: false, viewport: { width: LARGEUR, height: HAUTEUR },
+      acceptDownloads: !parcoursSurveille, ...FRANCE,
+      ...(rejeuStrict ? { serviceWorkers: "block" as const } : {}),
+      // Laisse Chrome proposer et remplir les mots de passe enregistrés
+      ignoreDefaultArgs: ["--disable-component-extensions-with-background-pages", "--password-store=basic", "--use-mock-keychain"],
+    });
+    if (garderNavigateurOuvert) {
+      contexteLocalPersistant = ctx;
+      ctx.on("close", () => { if (contexteLocalPersistant === ctx) contexteLocalPersistant = null; });
+    }
+    contexte = ctx;
+  } else {
+    contexte = await (await chromium.launch({ headless: true })).newContext({
+      viewport: { width: LARGEUR, height: HAUTEUR }, acceptDownloads: !parcoursSurveille, ...FRANCE,
+      ...(rejeuStrict ? { serviceWorkers: "block" as const } : {}),
+    });
+  }
+  const navigateur = {
+    close: async () => {
+      if (garderNavigateurOuvert && contexte === contexteLocalPersistant) {
+        await contexte.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
+        return;
+      }
+      await contexte.close();
+    },
+  };
+  let page = contexte.pages().find((p) => !p.isClosed()) ?? await contexte.newPage();
+  let ecran = new Ecran(page);
   // Reprise après une pause de budget : les documents déjà récupérés et le journal sont repris tels quels
   const telecharges: string[] = [...(reprise?.telecharges ?? [])];
   const journal: { t: string; texte: string }[] = [...(reprise?.journal ?? [])];
@@ -695,6 +729,7 @@ async function executerMission(m: MissionAvecBail) {
   const navigationsMontrees: Extract<ActionProcedure, { type: "cliquer" }>[] = [];
   const demonstrationHttp: { recherche: Awaited<ReturnType<typeof observerRechercheAutomatique>> | null } = { recherche: null };
   let derniersGestes: string[] = [];
+  let derniereReponseVariable = "";
   let mainRendue = false;
   let termineParHumain = false;
   const origineDemonstration = demo && m.type === "apprentissage" && !m.dossier_id && !m.document_ids?.length
@@ -736,8 +771,15 @@ async function executerMission(m: MissionAvecBail) {
           else if (c.type === "prendre") { enPause = false; geste = ""; }
           else if (c.type === "consigne") {
             const consigne = String(d.texte ?? "").trim();
-            if (consigne && !modeCapture && !donnees.entrainement_rejeu) {
-              consignes.push(consigne); geste = `Consigne : ${consigne}`;
+            if (consigne) {
+              derniereReponseVariable = consigne;
+              if (modeCapture || donnees.entrainement_rejeu) {
+                geste = "Réponse variable fournie pour cet essai";
+                await db.from("commandes_mission").update({ donnees: {} }).eq("id", c.id);
+              } else {
+                consignes.push(consigne);
+                geste = `Réponse / consigne : ${consigne}`;
+              }
             }
           }
           else if (enPause) { geste = ""; }
@@ -970,6 +1012,11 @@ async function executerMission(m: MissionAvecBail) {
       if (await estPageEnChargement(page)) {
         await priseEnMain("Le logiciel met du temps à ouvrir son accueil ou demande une connexion. Connectez-vous ou attendez l’accueil, puis cliquez sur « Rendre la main ».", { maxMin: 15, apprendreApres: false });
       }
+      if (!reference && !arrete) {
+        derniereReponseVariable = "";
+        await priseEnMain("Quelle valeur fictive (nom ou numéro de client) voulez-vous tester pour cet essai ? Répondez dans « Envoyer à Miya » puis cliquez sur « Rendre la main ».", { maxMin: 15, apprendreApres: false });
+        if (derniereReponseVariable) reference = derniereReponseVariable.slice(0, 200);
+      }
       await diffuser();
       const bilan = await executerEssaiProgressifSansIA(page, {
         revision: m.id,
@@ -1000,8 +1047,12 @@ async function executerMission(m: MissionAvecBail) {
         await priseEnMain(bilan.raison, { maxMin: 15, apprendreApres: false });
       }
       await diffuser();
+      const repriseProg = bilan.statut !== "terminee"
+        ? memoriserReprise(bilan.raison, { journal, telecharges, consignes, sensibles, tours: bilan.etapesReussies.length })
+        : undefined;
       await db.from("missions").update({
         statut: bilan.statut,
+        ...(repriseProg ? { donnees: { ...donnees, reprise: repriseProg } } : {}),
         resultat: {
           issue: bilan.issue,
           resultat: bilan.resultat,
@@ -1067,7 +1118,11 @@ async function executerMission(m: MissionAvecBail) {
           }, originesMagasin) ? route.continue() : route.abort();
         });
       }
-      await page.goto(sessionMontree ? sessionMontree.origine + sessionMontree.chemin : acces.url, { waitUntil: "domcontentloaded" });
+      const dejaSurSite = contexteReutilise && reprise && page.url() && page.url() !== "about:blank"
+        && [...domaines].some((d) => { try { const h = new URL(page.url()).hostname; return h === d || h.endsWith(`.${d}`); } catch { return false; } });
+      if (!dejaSurSite) {
+        await page.goto(sessionMontree ? sessionMontree.origine + sessionMontree.chemin : acces.url, { waitUntil: "domcontentloaded" });
+      }
       await attendreStabilisationPage(page, 15_000);
       if (await estPageBlanche(page)) {
         journal.push({ t: new Date().toISOString(), texte: messageBlocageOpticien("page_blanche") });
@@ -1226,6 +1281,7 @@ connexion appelle enregistrer_adresse_site. Chrome remplit ensuite l'identifiant
 Comptes enregistrés (pour saisir_identifiant / saisir_mot_de_passe, donne le nom du compte quand un site en a plusieurs) : ${comptes.map((c) => `« ${c.nom} »${c.identifiant ? ` (${c.identifiant})` : ""}${c.interface ? ` [interface ${c.interface} : ${c.interface === 1 ? "écran magasin" : "écran utilisateur"}]` : ""} sur ${hoteDe(c.url)}`).join(" ; ")}.
 Logiciel à deux écrans de connexion : sur le 1er écran (magasin) utilise compte="interface 1", sur le 2e écran (utilisateur) compte="interface 2".
 Sites de cette mission (passe de l'un à l'autre avec ouvrir_site) : ${sites.map((s) => `« ${s.nom} » (${s.type === "logiciel" ? "logiciel du magasin" : s.type === "portail_mutuelle" ? "plateforme de tiers payant" : s.type}) : ${s.url}`).join(" ; ")}.
+Autres sites enregistrés dans le magasin (tu peux aussi les ouvrir intuitivement avec ouvrir_site dès que le parcours en a besoin) : ${(tous ?? []).filter((a) => !sites.some((s) => s.id === a.id)).map((s) => `« ${s.nom} » (${s.type})`).join(" ; ") || "aucun"}.
 L'opticien regarde ton écran en direct : va droit au but, sans commentaire inutile.
 Pour voir la page : utilise D'ABORD lire_page (texte, rapide, peu coûteux) puis agis avec cliquer / remplir / choisir.
 Ne prends une capture d'écran que si le texte ne suffit pas : image ou document scanné à lire, élément introuvable dans le
@@ -1237,6 +1293,11 @@ Règles :
 - Dès que tu ne sais pas où cliquer, qu'une information manque ou que tu as un doute avant une validation,
   appelle demander_prise_en_main : l'opticien te montre en direct et tu apprends pour la prochaine fois.
   N'utilise besoin_humain que s'il est impossible de continuer même avec son aide.
+- Pendant un essai, un test ou une formation : s'il manque une donnée variable (client fictif, date de naissance,
+  mutuelle, numéro, monture/verre, document, ou précision sur la prochaine étape), n'arrête JAMAIS la mission.
+  Appelle demander_prise_en_main en posant clairement la question à l'opticien pour qu'il te donne la variable
+  (ou la saisisse), utilise sa réponse comme variable uniquement pour cet essai (ne l'enregistre jamais en dur
+  dans une procédure générique), puis continue la mission.
 ${connexion}
 - Pour joindre un document, clique sur le bouton d'ajout de fichier : les documents de la mission sont fournis automatiquement.
 - Pour lire un document du site (ordonnance, accord…), ouvre-le puis appelle lire_document : tu le reçois en entier.
@@ -1444,14 +1505,43 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
             break;
           }
           case "ouvrir_site": {
-            const cible = sites.find((s) => s.nom.toLowerCase() === String(a.input.nom ?? "").toLowerCase())
-              ?? sites.find((s) => s.nom.toLowerCase().includes(String(a.input.nom ?? "").toLowerCase()));
-            if (!cible) { texte = `Site inconnu. Sites de la mission : ${sites.map((s) => s.nom).join(", ")}.`; erreur = true; break; }
+            const rechercheNom = String(a.input.nom ?? "").trim().toLowerCase();
+            const tousCandidats = [...sites, ...(tous ?? []).filter((x) => !sites.some((s) => s.id === x.id))];
+            const cible = tousCandidats.find((s) => s.nom.toLowerCase() === rechercheNom)
+              ?? tousCandidats.find((s) => s.nom.toLowerCase().includes(rechercheNom) || rechercheNom.includes(s.nom.toLowerCase()));
+            if (!cible) { texte = `Site inconnu. Sites disponibles dans le magasin : ${tousCandidats.map((s) => s.nom).join(", ")}.`; erreur = true; break; }
+            if (!sites.some((s) => s.id === cible.id)) sites.push(cible);
+            if (!comptes.some((c) => c.id === cible.id)) {
+              comptes.push(cible);
+              if (JUMELE || cible.mot_de_passe_chiffre) {
+                try {
+                  motsDePasse.set(cible.id, JUMELE
+                    ? (await serveur<{ mot_de_passe: string }>("mot-de-passe", { acces_id: cible.id })).mot_de_passe
+                    : dechiffrer(cible.mot_de_passe_chiffre));
+                } catch { /* Chrome prendra le relais */ }
+              }
+            }
+            try { domaines.add(domaineDe(cible.url)); } catch { /* ignore */ }
             site = cible; relireApres = -1;
-            await page.goto(cible.url, { waitUntil: "domcontentloaded" });
+            // Garde le logiciel principal ouvert : bascule sur un onglet existant de ce site ou en ouvre un nouveau
+            const cibleDomaine = (() => { try { return domaineDe(cible.url); } catch { return ""; } })();
+            const ongletExistant = cibleDomaine
+              ? contexte.pages().find((p) => !p.isClosed() && (() => { try { return domaineDe(p.url()) === cibleDomaine; } catch { return false; } })())
+              : undefined;
+            if (ongletExistant) {
+              page = ongletExistant;
+              await page.bringToFront().catch(() => {});
+            } else if (page.url() && page.url() !== "about:blank" && (() => { try { return domaineDe(page.url()) !== cibleDomaine; } catch { return false; } })()) {
+              page = await contexte.newPage();
+              await page.goto(cible.url, { waitUntil: "domcontentloaded" });
+            } else {
+              await page.goto(cible.url, { waitUntil: "domcontentloaded" });
+            }
+            ecran = new Ecran(page);
+            await attendreStabilisationPage(page, 10_000);
             journal.push({ t: new Date().toISOString(), texte: `🌐 Ouvre ${cible.nom}` });
             await diffuser();
-            texte = `Site « ${cible.nom} » ouvert. Consignes pour ce site : ${cible.consignes || "aucune"}. Prends une capture d'écran.`;
+            texte = `Site « ${cible.nom} » ouvert (les autres onglets restent ouverts). Consignes pour ce site : ${cible.consignes || "aucune"}. Prends une capture d'écran.`;
             break;
           }
           case "enregistrer_adresse_site": {
@@ -1621,9 +1711,14 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
       return;
     }
     const statut = fin ? (fin.succes ? "terminee" : "echec") : humain ? "besoin_humain" : "echec";
+    const repriseFin = statut !== "terminee"
+      ? memoriserReprise(fin?.resume ?? humain ?? "Arrêt ou échec en cours de mission", { journal, telecharges, consignes, sensibles, tours: toursFaits })
+      : undefined;
     await db.from("missions").update({
       // Mesures (compteurs seulement) : tours, modèles utilisés, escalades, lectures évitées, captures
-      statut, resultat: { ...(fin ?? { raison: humain ?? "nombre d'étapes maximal atteint" }), mesures }, journal, capture,
+      statut,
+      ...(repriseFin ? { donnees: { ...donnees, reprise: repriseFin } } : {}),
+      resultat: { ...(fin ?? { raison: humain ?? "nombre d'étapes maximal atteint" }), mesures }, journal, capture,
       updated_at: new Date().toISOString(),
     }).eq("id", m.id);
     await appliquerResultat(m, statut, fin, humain, telecharges);
@@ -2021,7 +2116,7 @@ async function boucle() {
     await surveillerDepots().catch((e) => console.error("Dossiers du bureau :", e));
     const m = await prendreMissionProtegee().catch((e) => { console.error(e); return null; });
     if (!m) {
-      if (!desktop.actif && await nouvelleVersion()) { console.log("Nouvelle version de Miya : redémarrage du robot."); process.exit(0); }
+      if (!desktop.actif && await nouvelleVersion()) { console.log("Nouvelle version de Miya : redémarrage du robot."); await fermerContexteLocalPersistant(); process.exit(0); }
       await new Promise((r) => setTimeout(r, PAUSE_MS)); continue;
     }
     console.log(`Mission ${m.id} : ${m.titre}`);

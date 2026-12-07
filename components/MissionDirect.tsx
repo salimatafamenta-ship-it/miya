@@ -1,10 +1,10 @@
 "use client";
 import { sansEmoji } from "@/lib/affichage-texte";
 
-import { ArrowDown, ArrowUp, CheckCircle2, FolderOpen, Hand, Maximize, Minimize, PanelRightClose, PanelRightOpen, Pause, Square } from "lucide-react";
+import { ArrowDown, ArrowUp, CheckCircle2, FolderOpen, Hand, Maximize, Minimize, PanelRightClose, PanelRightOpen, Pause, Play, Square } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
-import { envoyerCommande, etatMission, type EtatMission } from "@/app/espace/actions";
+import { envoyerCommande, etatMission, relancerMission, type EtatMission } from "@/app/espace/actions";
 
 const STATUT: Record<string, string> = {
   a_valider: "À valider", en_attente: "Miya se prépare…", en_cours: "En direct — Miya travaille",
@@ -138,6 +138,21 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
   const retourFormation = etat.tacheFormationId;
   const controle = aLaMain ? "Vous contrôlez le navigateur" : etat.statut === "en_cours" ? "Miya contrôle le navigateur" : null;
   const r = etat.resultat as { resume?: string; numero?: string; raison?: string; erreur?: string };
+  const reprenable = ["echec", "besoin_humain", "attente_document", "pause_budget", "annulee"].includes(etat.statut);
+  const reprendre = async () => {
+    if (envoi) return;
+    setEnvoi(true);
+    setErreurCommande("");
+    try {
+      await relancerMission(id);
+      const suivant = await etatMission(id);
+      if (suivant) setEtat(suivant);
+    } catch {
+      setErreurCommande("Impossible de relancer la reprise pour le moment.");
+    } finally {
+      setEnvoi(false);
+    }
+  };
 
   return (
     <div ref={zone} className="page mission-direct">
@@ -165,6 +180,11 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
           {ACTIF.includes(etat.statut) && (
             <button className="btn secondaire" disabled={envoi}
               onClick={() => { if (confirm("Arrêter cette mission ?")) commande("arreter"); }}><Square size={16} strokeWidth={1.75} aria-hidden />Arrêter</button>
+          )}
+          {reprenable && (
+            <button className="btn primaire" disabled={envoi} onClick={reprendre}>
+              <Play size={16} strokeWidth={1.75} aria-hidden />Reprendre d’où on s’est arrêté
+            </button>
           )}
           <button type="button" className="icone-btn" aria-label={journalOuvert ? "Masquer le journal" : "Afficher le journal"} title={journalOuvert ? "Masquer le journal" : "Afficher le journal"}
             aria-expanded={journalOuvert} aria-controls="journal-miya-live" onClick={() => setJournalOuvert(!journalOuvert)}>
@@ -238,10 +258,10 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
               if (consigne.trim() && await commande("consigne", { texte: consigne.trim() })) setConsigne("");
             }}>
               <textarea rows={2} value={consigne} disabled={envoi} aria-label="Consigne pour la mission" onChange={(e) => setConsigne(e.target.value)}
-                placeholder="Dire quelque chose à Miya… ex. « le client est en CSS, prends le tiers payant intégral »"
+                placeholder="Répondre à une question de Miya (client fictif, mutuelle, variable…) ou lui donner une consigne"
                 onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
               <button className="btn primaire" disabled={envoi || !consigne.trim()}>Envoyer à Miya</button>
-              <span className="muted">La consigne concerne cette mission.</span>
+              <span className="muted">Utilisé uniquement comme variable ou consigne pour cet essai.</span>
             </form>
           )}
           <ol ref={journal} onScroll={(e) => {

@@ -24,7 +24,7 @@ import { estTypeAcces, type TypeAcces } from "@/lib/categories-acces";
 import { SUJET_PAR_ID } from "@/lib/connaissances";
 import { depuisQuestionnaire, type Connaissances } from "@/lib/connaissances-serveur";
 import type { Question } from "@/lib/questionnaire";
-import { DECLENCHEURS, etapesDe, procedureDepuisEtapes, type Etape } from "@/lib/taches-miya";
+import { DECLENCHEURS, etapesDe, procedureDepuisEtapes, sitesComplementairesDe, type Etape } from "@/lib/taches-miya";
 import { configurationEntrainement, creerPlanRecherche, entrainementAutorise, lireEntrainement, planifierTestTache, sessionEntrainement } from "@/lib/procedures/entrainement";
 import { messageGardeFou, parentsDe, verifierEtapes, type Noeud } from "@/lib/taches-graphe";
 
@@ -1199,7 +1199,7 @@ export async function restaurerVersionTache(versionId: number) {
 /** Le robot ouvre le site et vous regarde faire : vos gestes remplacent les étapes de cette tâche. */
 export async function montrerTacheMiya(id: string, form?: FormData) {
   const { supabase, user } = await requireCreateur();
-  const { data: sf } = await supabase.from("savoir_faire").select("titre, acces_id, procedure").eq("id", id).eq("owner_id", user.id).maybeSingle();
+  const { data: sf } = await supabase.from("savoir_faire").select("titre, acces_id, procedure, etapes").eq("id", id).eq("owner_id", user.id).maybeSingle();
   if (!sf?.acces_id) redirect(`/espace/admin/taches/${id}?erreur=site`);
   let configuration = null;
   let proposition = null;
@@ -1231,6 +1231,7 @@ export async function montrerTacheMiya(id: string, form?: FormData) {
   }
   const { data: m } = await supabase.from("missions").insert({
     acces_id: sf.acces_id, type: "apprentissage", titre: `Apprendre : ${sf.titre}`,
+    autres_acces_ids: sitesComplementairesDe(etapesDe(sf), sf.acces_id),
     donnees: { titre_tache: sf.titre, savoir_faire_id: id, ...(configuration ? { entrainement: configuration, mode_formation: "montrer" } : {}) },
     instructions: "Démonstration par le créateur de Miya.", statut: proposition ? "terminee" : "en_attente",
     ...(proposition ? { resultat: { proposition_surveillee: proposition } } : {}),
@@ -1249,6 +1250,7 @@ export async function corrigerTacheMiya(id: string, form?: FormData) {
   const reference = form ? txt(form, "reference_recherche") : "";
   const { data: m } = await supabase.from("missions").insert({
     acces_id: sf.acces_id, type: "executer_savoir_faire", titre: `Miya fait, je la corrige : ${sf.titre}`,
+    autres_acces_ids: sitesComplementairesDe(etapesDe(sf), sf.acces_id),
     instructions: "Exécution progressive sans IA avec correction ciblée.", statut: reference ? "a_valider" : "en_attente",
     donnees: { savoir_faire_id: id, entrainement_progressif: true, mode_formation: "corriger" },
   }).select("id").single();
@@ -1326,6 +1328,7 @@ export async function testerTacheMiya(id: string, form?: FormData) {
     const reference = form ? txt(form, "reference_recherche") : "";
     const { data: m } = await supabase.from("missions").insert({
       acces_id: sf.acces_id, type: "executer_savoir_faire", titre: `Tester Miya : ${sf.titre}`,
+      autres_acces_ids: sitesComplementairesDe(etapesDe(sf), sf.acces_id),
       instructions: "Test progressif sans IA depuis la procédure écrite.", statut: reference ? "a_valider" : "en_attente",
       donnees: { savoir_faire_id: id, entrainement_progressif: true, mode_formation: "tester" },
     }).select("id").single();
@@ -1489,8 +1492,9 @@ export async function relancerMission(id: string) {
     }
   }
   await supabase.from("missions").update({ statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString() })
-    .eq("id", id).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget"]);
+    .eq("id", id).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget", "annulee"]);
   revalidatePath("/espace/missions");
+  revalidatePath(`/espace/missions/${id}`);
 }
 
 /**

@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { etapesDe, procedureDepuisEtapes, type MiniTache } from "@/lib/taches-miya";
+import { etapesDe, procedureDepuisEtapes, sitesComplementairesDe, type MiniTache } from "@/lib/taches-miya";
 import { demanderSiNouveau } from "@/lib/connaissances-serveur";
 import { sujetsDe } from "@/lib/connaissances";
 
@@ -21,7 +21,10 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string) {
   const etapes = etapesDe(sf);
   // Sites des mini-tâches utilisées (y compris les mini-tâches imbriquées)
   const sites = new Set<string>();
+  const accesIds = new Set<string>(sitesComplementairesDe(etapes));
   const parcourir = (l: typeof etapes, vues: string[]) => l.forEach((e) => {
+    if (e.acces_id) accesIds.add(e.acces_id);
+    for (const id of e.autres_acces_ids ?? []) accesIds.add(id);
     const m = e.brique ? minis.get(e.brique) : undefined;
     if (!m || vues.includes(m.id)) return;
     if (m.site) sites.add(m.site);
@@ -29,7 +32,7 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string) {
   });
   parcourir(etapes, []);
   const procedure = etapes.some((e) => e.brique) ? procedureDepuisEtapes(etapes, minis) : (sf.procedure || procedureDepuisEtapes(etapes));
-  return { procedure, sites: [...sites] };
+  return { procedure, sites: [...sites], accesIds: [...accesIds] };
 }
 
 /** Crée la mission qui fait exécuter un savoir-faire appris par le robot (maintenant ou planifié). */
@@ -41,12 +44,13 @@ export async function missionDepuisSavoir(
   const complete = await procedureComplete(db, sf.id);
   await demanderSiNouveau(db, ownerId, sujetsDe({ typeMission: "executer_savoir_faire" }));
   // Sites des mini-tâches : les accès du magasin qui portent ce nom
-  const autres: string[] = [];
+  const autresSet = new Set<string>((complete?.accesIds ?? []).filter((id) => id && id !== sf.acces_id));
   for (const site of complete?.sites ?? []) {
     const { data: a } = await db.from("acces").select("id").eq("owner_id", ownerId)
       .ilike("nom", `%${site.replace(/[%_]/g, "")}%`).limit(1).maybeSingle();
-    if (a && a.id !== sf.acces_id) autres.push(a.id as string);
+    if (a && a.id !== sf.acces_id) autresSet.add(a.id as string);
   }
+  const autres = [...autresSet];
   const { data } = await db.from("missions").insert({
     owner_id: ownerId, acces_id: sf.acces_id, autres_acces_ids: autres, type: "executer_savoir_faire", dossier_id: dossierId,
     document_ids: documentIds,

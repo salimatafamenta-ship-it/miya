@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleSiteNormalisee, dedoublonnerSites } from "../components/SelecteurSite";
+import { sitesComplementairesDe } from "../lib/taches-miya";
 
 const RACINE = process.cwd();
 
@@ -88,4 +89,22 @@ test("Refonte ergonomique : bloc fixe bas de barre supprimé et composants unifi
   assert.match(conso, /vue === "modeles"/);
   assert.match(conso, /enregistrerBudget/);
   assert.match(conso, /accorderSupplement/);
+});
+
+test("Multi-sites, Chrome persistant local, questions variables et reprise après échec", () => {
+  const ids = sitesComplementairesDe([
+    { texte: "Ouvrir le client", autres_acces_ids: ["myeasy", "viamedis", "almerys"] },
+    { texte: "Faire la PEC", acces_id: "itelis" },
+    { texte: "Vérifier", acces_id: "viamedis" },
+  ], "myeasy");
+  assert.deepEqual(ids, ["viamedis", "almerys", "itelis"]);
+
+  const robotTs = readFileSync(join(RACINE, "worker", "robot.ts"), "utf8");
+  assert.ok(robotTs.includes("contexteLocalPersistant"), "Chrome local doit rester ouvert entre les missions");
+  assert.ok(robotTs.includes("derniereReponseVariable"), "Les réponses variables pendant un essai doivent être capturées");
+  assert.ok(robotTs.includes("repriseFin"), "Un échec doit mémoriser la reprise pour continuer sans recommencer");
+  assert.ok(robotTs.includes("tousCandidats"), "ouvrir_site doit pouvoir basculer intuitivement sur tous les sites du magasin");
+
+  const directTsx = readFileSync(join(RACINE, "components", "MissionDirect.tsx"), "utf8");
+  assert.ok(directTsx.includes("Reprendre d’où on s’est arrêté"), "Le bouton de reprise directe après échec doit être affiché");
 });
