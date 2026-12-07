@@ -42,7 +42,7 @@ function Texte({ v }: { v: string }) {
   );
 }
 
-export function Chat({ conversationId, ownerId, initial }: { conversationId: string | null; ownerId: string; initial: Bulle[] }) {
+export function Chat({ conversationId, titre, ownerId, initial }: { conversationId: string | null; titre?: string; ownerId: string; initial: Bulle[] }) {
   const router = useRouter();
   const [bulles, setBulles] = useState<Bulle[]>(initial);
   const [saisie, setSaisie] = useState("");
@@ -185,6 +185,7 @@ export function Chat({ conversationId, ownerId, initial }: { conversationId: str
   };
   return (
     <section className={`chat${vide?" chat-vide":""}`}>
+      {titre && !vide && <h1 className="chat-titre">{titre}</h1>}
       <div ref={filRef} className="chat-fil" onScroll={positionFil} role="log" aria-label="Conversation avec Miya" aria-live="polite">
         {vide ? (
           <div className="chat-accueil">

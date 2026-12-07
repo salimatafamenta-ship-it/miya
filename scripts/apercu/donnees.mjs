@@ -75,6 +75,15 @@ const emails = [0, 1, 2].map((i) => ({ id: id("3", i + 1), owner_id: OPT, messag
 
 export const DONNEES = {
   magasins, abonnements, clients, dossiers, acces, missions, savoir_faire, tickets, factures_abonnement, factures, prospects, emails,
+  documentation_plateforme: [
+    { id: id("6", 100), owner_id: ADMIN, titre: "Guide de vérification des prises en charge (exemple)", source: "Éditeur fictif",
+      url: "https://documentation.exemple/guide", fichier: null, nature: "guide", edition: "2.1",
+      verifie_le: "2026-12-03", plateforme: acces[2].nom, acces_id: null, famille_metier: "tiers_payant",
+      savoir_faire_id: id("9", 10), portee: "generale" },
+    { id: id("6", 101), owner_id: ADMIN, titre: "Manuel de recette MyEasy (exemple)", source: "Équipe pilote fictive",
+      url: null, fichier: `${ADMIN}/${id("6", 101)}.pdf`, nature: "manuel", edition: "1.0", verifie_le: "2026-12-02",
+      plateforme: acces[2].nom, acces_id: acces[2].id, famille_metier: "connexion", savoir_faire_id: null, portee: "magasin" },
+  ],
   plateforme_parametres: [{ id: 1, prix_mensuel_ht: 990, duree_essai_jours: 14, annonce: "Nouveau : exemple d'annonce Miya.", annonce_active: true, emetteur: { raison_sociale: "Sola Santé (exemple)" }, updated_at: il(5) }],
   lecons: [{ id: id("2", 1), agent_id: "prise_en_charge", texte: "Leçon d'exemple : vérifier la date de validité.", occurrences: 3, origine: "retours", statut: "proposee", created_at: il(2) }],
   taches: Array.from({length:24},(_,i)=>({ id: id("1", i+1), owner_id: OPT, titre: `Rappeler le client ${i+1} (exemple)`, detail: "Information fictive pour tester la liste et les actions.", type: "relance", statut: "a_faire", facture_id: null, lien: null, source: "agent", created_at: il(i+1), dossier_id: dossiers[0].id })),
@@ -82,13 +91,34 @@ export const DONNEES = {
   admin_conversations: [
     { id: id("0", 1), owner_id: ADMIN, titre: "Essais de cette semaine (exemple)", messages: [], affichage: [], created_at: il(1), updated_at: il(1) },
     { id: id("0", 2), owner_id: ADMIN, titre: "Suivi de l’entraînement sur plusieurs plateformes et vérification des étapes avant publication des procédures", messages: [],
-      affichage: [
-        { role: "user", texte: "Que reste-t-il à vérifier avant de publier la procédure fictive ?", actions: [] },
-        { role: "assistant", texte: "Le rejeu a réussi en simulation. Vérifiez la méthode et les permissions du magasin avant de publier.", actions: [] },
-      ], created_at: il(2), updated_at: il(2) },
+      affichage: Array.from({ length: 30 }, (_, i) => ({
+        role: i % 2 ? "assistant" : "user",
+        texte: i % 2 ? "Le rejeu a réussi en simulation. Vérifiez la méthode et les permissions du magasin avant de publier." : `Que reste-t-il à vérifier avant de publier la procédure fictive ${i + 1} ?`,
+        actions: [],
+      })), created_at: il(2), updated_at: il(2) },
+    ...Array.from({ length: 48 }, (_, i) => ({
+      id: id("0", i + 3), owner_id: ADMIN,
+      titre: `Conversation de contrôle ${i + 1} avec un titre volontairement long pour vérifier le défilement dans la navigation`,
+      messages: [], affichage: [], created_at: il(i + 3), updated_at: il(i + 3),
+    })),
   ],
-  robots_actifs: [{ cle: "serveur", mode: "serveur", owner_id: null, vu_le: il(0) }],
-  robots_magasin: [], documents: [], observations: [], prises_en_charge: [], paiements: [], montures: [], connaissances_demandes: [],
+  robots_actifs: [
+    { cle: "serveur", mode: "serveur", owner_id: null, vu_le: il(0) },
+    { cle: `robot:${id("8", 1)}`, mode: "local", owner_id: OPT, vu_le: il(0), version: "fictif-1" },
+    { cle: `robot:${id("8", 2)}`, mode: "local", owner_id: OPT, vu_le: il(1), version: "fictif-2" },
+  ],
+  robots_magasin: [
+    { id: id("8", 1), owner_id: OPT, nom: "Poste accueil", created_at: il(8), vu_le: il(0), pause_demandee: false,
+      version_desktop: "1.1.0", demarre_le: il(0), dernier_battement_le: il(0) },
+    { id: id("8", 2), owner_id: OPT, nom: "Poste atelier", created_at: il(3), vu_le: il(1), pause_demandee: true,
+      version_desktop: "1.1.0", demarre_le: il(1), dernier_battement_le: il(1) },
+  ],
+  robot_connexions: [
+    { robot_id: id("8", 1), owner_id: OPT, connecte_le: il(0), version_robot: "fictif-1", version_desktop: "1.1.0" },
+    { robot_id: id("8", 1), owner_id: OPT, connecte_le: il(2), version_robot: "fictif-1", version_desktop: "1.1.0" },
+    { robot_id: id("8", 2), owner_id: OPT, connecte_le: il(1), version_robot: "fictif-2", version_desktop: "1.1.0" },
+  ],
+  documents: [], observations: [], prises_en_charge: [], paiements: [], montures: [], connaissances_demandes: [],
   ticket_messages: [], retours: [], agent_runs: [], taches_planifiees: [], savoir_faire_versions: [], codes_jumelage: [], commandes_mission: [],
   // Budget IA (exemple fictif : compteurs seulement)
   ia_config: [{ id: true, campagne_nom: "Première campagne de tests", campagne_budget_usd: 5, campagne_debut: il(3), marge: 1, plafond_magasin_usd: 2, plafonds_magasins: {}, routage: {},

@@ -36,7 +36,8 @@ const MISSION_STATUT: Record<string, string> = {
 
 type Evenement = { t: string; icone: string; qui: string; texte: string; genre: string; lien?: string };
 
-import type { PlanProcessus } from "@/lib/points-depart";
+import { pointsDisponibles, type ParcoursPoints, type PlanProcessus } from "@/lib/points-depart";
+import { PointsDossier } from "./PointsDossier";
 import type { ChoixVente } from "@/lib/vente";
 
 type VenteDossier = ChoixVente & {
@@ -46,7 +47,7 @@ type VenteDossier = ChoixVente & {
 
 function ParcoursVente({ plan }: { plan: PlanProcessus }) {
   return <ol>{plan.etapes.map((e, i) => <li key={i}>
-    {e.texte}{e.mode === "attente" ? " · Attendre l’opticien" : e.mode === "facultative" ? " · Facultative" : ""}
+    {e.texte}{e.information && <p>À vérifier · {e.information}</p>}{e.exception && <p>Exception · {e.exception}</p>}{e.reussite && <p>Résultat attendu · {e.reussite}</p>}{e.mode === "attente" ? " · Attendre l’opticien" : e.mode === "facultative" ? " · Facultative" : ""}
     {e.attention && <small> · {e.attention}</small>}
     {e.enfant && <ParcoursVente plan={e.enfant} />}
   </li>)}</ol>;
@@ -55,7 +56,7 @@ function ParcoursVente({ plan }: { plan: PlanProcessus }) {
 /** Fiche dossier façon Asana : résumé, champs, fil chronologique, tâches, commentaires, documents. */
 export default async function DossierPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
 
   const { data: d } = await supabase.from("dossiers").select("*").eq("id", id).maybeSingle();
   if (!d) notFound();
@@ -110,7 +111,10 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
 
   const champs = (d.champs ?? {}) as Record<string, string>;
   const vente = (d.champs as { vente?: VenteDossier } | null)?.vente;
-  const etapesProcessus = vente?.processus ? etapesSuivies(id, vente.processus.plan) : [];
+  const parcours = (d.champs as { parcours_points?: ParcoursPoints } | null)?.parcours_points;
+  const processus = parcours?.processus ?? vente?.processus;
+  const choixPoints = processus ? [] : await pointsDisponibles(supabase, user.id);
+  const etapesProcessus = processus ? etapesSuivies(id, processus.plan) : [];
   const statutProcessus = new Map((missions ?? []).map((m) => [m.id, m.statut]));
   const confirmees = new Set((obs ?? []).filter((o) => o.agent_id === "suivi_processus").map((o) => o.id));
   const suivante = prochaineEtape(etapesProcessus, statutProcessus, confirmees);
@@ -147,9 +151,11 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
           <BoutonAide dossierId={d.id} />
         </div>
       </header>
-      {vente?.point && <details className="carte depliable">
-        <summary>Instructions de la vente</summary>
+      {!!choixPoints.length && <PointsDossier id={id} points={choixPoints.map(({ id, nom, requis, documents }) => ({ id, nom, requis, documents }))} documents={docs ?? []} />}
+      {(vente?.point || processus) && <details className="carte depliable">
+        <summary>{vente?.point ? "Instructions de la vente" : "Parcours du dossier"}</summary>
         <div className="depliable-corps stack">
+          {vente?.point && <>
           <p>{vente.point.nom} · {vente.equipement}{vente.typeOptique && ` · ${vente.typeOptique}`} · {vente.couverture}</p>
           {vente.point.dejaRealise && <p>Déjà réalisé : {vente.point.dejaRealise}</p>}
           {vente.garanties && <p>Garanties à rechercher. {vente.garanties.apres === "validation"
@@ -161,9 +167,10 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
               { ` · Transition ${p.transition.toLocaleLowerCase("fr")} · ${p.antireflet}` }{p.instructions && ` · ${p.instructions}`}
             </li>)}</ol>}
           </div>}
-          {vente.processus && <div>
-            <strong>{vente.processus.plan.titre}</strong>
-            <ParcoursVente plan={vente.processus.plan} />
+          </>}
+          {processus && <div>
+            <strong>{processus.plan.titre}</strong>
+            <ParcoursVente plan={processus.plan} />
             {etapesProcessus.length > 0 && <section aria-label="Suivi du processus">
               <h3>Suivi du processus</h3>
               <ol>{etapesProcessus.map((e) => {
@@ -186,7 +193,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
                   </>}
               </FormulaireActionProtegee>}
             </section>}
-            {vente.processus.indisponibles.length > 0 && <p>À former ou à vérifier : {vente.processus.indisponibles.join(", ")}.</p>}
+            {processus.indisponibles.length > 0 && <p>À former ou à vérifier : {processus.indisponibles.join(", ")}.</p>}
           </div>}
         </div>
       </details>}

@@ -1,6 +1,8 @@
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
 import { affecterMissionPoste, deconnecterPoste, demanderReconnexionPoste, modifierPoste, recupererMissionPoste } from "./actions-postes";
 import { Bot, Download, Monitor, ShieldCheck } from "lucide-react";
+import { desktopAActualiser, lirePublicationDesktop } from "@/lib/desktop-publication";
+import { etatVersion } from "@/lib/robots-version";
 import { headers } from "next/headers";
 import { requireUser } from "@/lib/supabase/server";
 import { CodeJumelage } from "./CodeJumelage";
@@ -8,19 +10,25 @@ import { CodeJumelage } from "./CodeJumelage";
 /** Robot Miya : installation sur le PC du magasin, jumelage, état et déconnexion. */
 export default async function RobotPage() {
   const { supabase, user } = await requireUser();
-  const [{ data: robots }, { data: vus }, { data: postes }, { data: magasin }, { data: missions }, { data: baux }] = await Promise.all([
+  const [{ data: robots }, { data: vus }, { data: postes }, { data: magasin }, { data: missions }, { data: baux },
+    { data: installations }, { data: historique }, publication] = await Promise.all([
     supabase.from("robots_magasin").select("id, nom, created_at, vu_le").is("revoque_le", null).order("created_at"),
     supabase.from("robots_actifs").select("cle, vu_le, version").like("cle", "robot:%"),
     supabase.from("robots_magasin").select("id, pause_demandee").eq("owner_id", user.id).is("revoque_le", null),
     supabase.from("magasins").select("robot_prefere_id").eq("owner_id", user.id).maybeSingle(),
     supabase.from("missions").select("id, titre, robot_cible_id").eq("owner_id", user.id).in("statut", ["a_valider", "en_attente"]).limit(30),
     supabase.from("robot_executions").select("mission_id, robot_id, pris_le").eq("owner_id", user.id),
+    supabase.from("robots_magasin").select("id, version_desktop, dernier_battement_le, demarre_le").eq("owner_id", user.id).is("revoque_le", null),
+    supabase.from("robot_connexions").select("robot_id, connecte_le, version_robot, version_desktop").eq("owner_id", user.id)
+      .order("connecte_le", { ascending: false }).limit(80),
+    lirePublicationDesktop(),
   ]);
   const enLigne = (id: string) => (vus ?? []).some((v) => v.cle === `robot:${id}` && Date.now() - new Date(v.vu_le).getTime() < 60_000);
   const h = await headers();
   const site = process.env.NEXT_PUBLIC_SITE_URL ?? `https://${h.get("host")}`;
   const commande = `powershell -ExecutionPolicy Bypass -Command "irm ${site}/robot/installer.ps1 | iex"`;
 
+  const nouveaux = installations?.filter((p) => Boolean(p.version_desktop)).length ?? 0;
   const quand = (iso: string) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" }).format(new Date(iso));
 
   return (
@@ -29,18 +37,47 @@ export default async function RobotPage() {
         <div>
           <h1>Robot du magasin</h1>
           <p className="page-sous">
-            Le robot Miya travaille dans Google Chrome, sur un PC du magasin, avec le compte Google du magasin :
-            il retrouve vos mots de passe enregistrés et se connecte depuis le magasin, comme vous.
+            Installez Miya Desktop, consultez vos postes et attribuez les missions du magasin.
           </p>
         </div>
       </header>
 
+      <section className="carte stack" aria-labelledby="titre-desktop">
+        <h2 id="titre-desktop">Miya Desktop pour Windows</h2>
+        <p>Accédez à Miya et contrôlez le robot depuis la même application. Windows 10 ou 11 en 64 bits, avec Google Chrome et WebView2.</p>
+        <div className="actions-ligne">
+          {publication ? <>
+            <a href={publication.url} download className="btn primaire"><Download size={18} aria-hidden />Télécharger Miya Desktop</a>
+            <span className="chip succes">Version {publication.version}</span>
+          </> : <span className="chip">Installateur Desktop indisponible</span>}
+          {!!installations && <span className="muted">{nouveaux} poste{nouveaux === 1 ? "" : "s"} avec Desktop</span>}
+        </div>
+        {publication
+          ? <details className="depliable"><summary>Installer ou vérifier une mise à jour</summary><div className="depliable-corps">
+            <ol>
+              <li>Ouvrez l’installateur depuis le PC concerné, puis lancez Miya Desktop.</li>
+              <li>Connectez ce poste à votre compte Miya et ouvrez l’espace Robot du magasin dans Desktop.</li>
+              <li>Consultez les mises à jour dans Desktop. Attendez la fin de la mission en cours avant d’installer.</li>
+            </ol>
+            <p className="pre">Empreinte SHA-256 de l’installateur : <code style={{ overflowWrap: "anywhere" }}>{publication.sha256}</code></p>
+          </div></details>
+          : <p className="muted">L’installateur doit être publié et vérifié avant de pouvoir être téléchargé. Le robot historique reste accessible plus bas.</p>}
+      </section>
+
       <section className="section" aria-labelledby="titre-robots">
-        <h2 id="titre-robots">Robots installés</h2>
+        <div className="actions-ligne">
+          <h2 id="titre-robots">Ordinateurs du magasin</h2>
+          <a className="btn secondaire petit" href="/espace/robot#titre-robots">Actualiser les états</a>
+        </div>
         {robots?.length ? (
           <ul className="groupe-reglages">
             {robots.map((r) => {
               const signal = vus?.find((v) => v.cle === `robot:${r.id}`);
+              const installation = installations?.find((i) => i.id === r.id);
+              const connexions = (historique ?? []).filter((c) => c.robot_id === r.id).slice(0, 6);
+              const desktop = installation?.version_desktop as string | null | undefined;
+              const aActualiser = desktopAActualiser(desktop, publication?.version);
+              const versionRobot = etatVersion(signal?.version);
               const bail = baux?.find((b) => b.robot_id === r.id);
               const pause = postes?.find((p) => p.id === r.id)?.pause_demandee === true;
               const enService = enLigne(r.id);
@@ -51,9 +88,22 @@ export default async function RobotPage() {
                 <span className="tuile-icone"><Monitor size={20} strokeWidth={1.75} aria-hidden /></span>
                 <span className="ligne-texte">
                   <strong>{r.nom}{magasin?.robot_prefere_id === r.id && " · Poste préféré"}</strong>
-                  {signal?.version && <small>Version {String(signal.version).slice(0, 7)}</small>}
+                  {desktop && <small>Desktop {desktop}{aActualiser && " · Mise à jour disponible"}</small>}
+                  {signal?.version && <small>Robot {String(signal.version).slice(0, 7)}
+                    {!desktop && versionRobot === "en_retard" && " · Mise à jour disponible"}</small>}
                   {bail && <a href={`/espace/missions/${bail.mission_id}`}>Consulter la mission prise en charge</a>}
-                  <small>{enLigne(r.id) ? "En ligne" : r.vu_le ? `Vu le ${quand(r.vu_le)}` : "Jamais connecté"} · installé le {new Date(r.created_at).toLocaleDateString("fr-FR")}</small>
+                  <small>{r.vu_le ? `Dernier signal le ${quand(r.vu_le)}` : "Jamais connecté"} · Jumelé le {quand(r.created_at)}</small>
+                  <details className="depliable">
+                    <summary>Diagnostic et connexions</summary>
+                    <div className="depliable-corps">
+                      <p>Identifiant : <code style={{ overflowWrap: "anywhere" }}>{r.id}</code></p>
+                      <p>Dernier démarrage connu : {installation?.demarre_le ? quand(installation.demarre_le) : "Non transmis"}</p>
+                      {connexions.length ? <ul>{connexions.map((c) => <li key={c.connecte_le}>
+                        {quand(c.connecte_le)}{c.version_desktop ? ` · Desktop ${c.version_desktop}` : ""}
+                        {c.version_robot ? ` · Robot ${String(c.version_robot).slice(0, 7)}` : ""}
+                      </li>)}</ul> : <p>Aucune connexion archivée pour l’instant.</p>}
+                    </div>
+                  </details>
                 </span>
                 <span className={`chip${enService && !pause && !bail ? " succes" : ""}`}>{etat}</span>
                 <span className="actions-ligne">
@@ -71,7 +121,7 @@ export default async function RobotPage() {
               </li>
             ); })}
           </ul>
-        ) : <div className="etat"><Bot size={28} strokeWidth={1.75} aria-hidden /><h3>Aucun robot installé pour l&apos;instant.</h3><p>Suivez les trois étapes ci-dessous sur un PC du magasin.</p></div>}
+        ) : <div className="etat"><Bot size={28} strokeWidth={1.75} aria-hidden /><h3>Aucun poste jumelé</h3><p>Installez Miya Desktop ou utilisez le robot historique.</p></div>}
       </section>
 
       {!!postes && !!missions?.length && !!robots?.length && <section className="carte stack">
@@ -96,7 +146,7 @@ export default async function RobotPage() {
         })}
       </section>}
       <details className="depliable installation-repliee" open={!robots?.length}>
-        <summary id="titre-installer">Installer le robot sur un PC du magasin</summary><div className="depliable-corps">
+        <summary id="titre-installer">Installer le robot historique (secours)</summary><div className="depliable-corps">
         <ol className="etapes-installation">
           <li>
             <strong>Téléchargez le robot</strong> sur le PC du magasin (Windows, avec Google Chrome).

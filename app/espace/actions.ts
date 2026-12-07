@@ -17,7 +17,7 @@ import { verifierOperationVente } from "@/lib/vente-garde";
 import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { reprendreSiDocument } from "@/lib/attente";
 import { CONDITIONS_VENTE, COUVERTURES, RESPONSABLES_VERRES, TYPES_OPTIQUES, lireVente } from "@/lib/vente";
-import { instantaneProcessus, pointSchema, pointsDisponibles, type Methode, type TacheProcessus } from "@/lib/points-depart";
+import { cleExigence, combinerPlans, exigencesPoints, INFOS_DEPART, instantaneProcessus, pointSchema, pointsDisponibles, type Methode, type TacheProcessus } from "@/lib/points-depart";
 import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
 import { questionDuRobot } from "@/lib/question-robot";
 import { estTypeAcces, type TypeAcces } from "@/lib/categories-acces";
@@ -111,47 +111,68 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
   const vente = lue.vente;
   const type = vente.typeOptique === TYPES_OPTIQUES[2] ? "Renouvellement adapté (RA)"
     : vente.typeOptique === TYPES_OPTIQUES[1] ? "Dérogation" : vente.equipement;
-  const identifiantDepart = txt(form, "depart");
-  const historique = DEPART_VENTE.find((d) => d.id === identifiantDepart);
-  const point = historique ? undefined : (await pointsDisponibles(supabase, user.id)).find((p) => p.id === identifiantDepart);
-  if (!historique && !point) return { erreur: "Ce point de départ n’est plus disponible." };
-  if ((!point?.etape_entree && (point?.heritage ?? historique?.id) === "ra") && vente.equipement !== "Lunettes") {
+  const identifiants = [...new Set(form.getAll("points").map(String))].sort();
+  if (identifiants.length > 10) return { erreur: "Sélectionnez au plus dix points de départ." };
+  const cataloguePoints = identifiants.length ? await pointsDisponibles(supabase, user.id) : [];
+  const points = cataloguePoints.filter((p) => identifiants.includes(p.id));
+  const parcours = points.length > 0;
+  const historique = DEPART_VENTE.find((d) => d.id === txt(form, "depart"));
+  if (identifiants.length !== points.length || (!parcours && !historique) || (parcours && historique)) {
+    return { erreur: "Vérifiez les points de départ sélectionnés." };
+  }
+  if (historique?.id === "ra" && vente.equipement !== "Lunettes") {
     return { erreur: "Le départ Renouvellement adapté nécessite un équipement lunettes." };
   }
-  const depart = DEPART_VENTE.find((d) => d.id === (point?.heritage ?? (vente.typeOptique === TYPES_OPTIQUES[2] ? "ra" : historique?.id))) ?? DEPART_VENTE[0];
-  const etapeEntree = point?.etape_entree ?? depart.etape;
+  const depart = historique && (vente.typeOptique === TYPES_OPTIQUES[2] ? DEPART_VENTE.find((d) => d.id === "ra") : historique);
+  const etapeEntree = depart?.etape ?? "processus";
+  const nomDepart = parcours ? points.map((p) => p.nom).join(" · ") : depart?.label ?? "";
   const v = Object.fromEntries(["telephone", "mutuelle", "plateforme", "od", "og", "transition", "couleur", "notes"]
     .map((k) => [k, txt(form, k)]));
   const pieces = piecesDuFormulaire(form, "pieces");
   const lentilles = vente.avecLentilles ? piecesDuFormulaire(form, "ordonnance_lentilles").map((p) => ({ ...p, type: "Ordonnance" })) : [];
   if (vente.avecLentilles) pieces.push(...piecesDuFormulaire(form, "ordonnance_lunettes").map((p) => ({ ...p, type: "Ordonnance" })));
-  const manqueInfos = (point?.requis ?? []).filter((c) => !v[c] || (c === "plateforme" && v[c] === "Je ne sais pas"));
-  const manqueDocs = (point?.documents ?? []).filter((d) => !pieces.some((p) => p.type === d));
+  const exigences = exigencesPoints(points);
+  for (const nom of exigences.documents) {
+    const fichier = form.get(cleExigence("document", nom));
+    if (fichier instanceof File && fichier.size > 0) pieces.push({ type: nom, fichier });
+  }
+  const informations = Object.fromEntries(exigences.informations.map((nom) => [
+    nom, INFOS_DEPART.some((cle) => cle === nom) ? v[nom] : txt(form, cleExigence("information", nom)).slice(0, 1000),
+  ]));
+  const manqueInfos = exigences.informations.filter((nom) => !informations[nom] || (nom === "plateforme" && informations[nom] === "Je ne sais pas"));
+  const manqueDocs = exigences.documents.filter((nom) => !pieces.some((piece) => piece.type === nom));
   if (manqueInfos.length || manqueDocs.length) return { erreur: `Éléments nécessaires : ${[...manqueInfos, ...manqueDocs].join(", ")}.` };
   let processus = null;
-  if (point) {
+  if (parcours) {
     const [{ data: catalogue, error: erreurCatalogue }, { data: methodes, error: erreurMethodes }, { data: acces, error: erreurAcces }] = await Promise.all([
       supabase.from("savoir_faire").select("id, titre, site, declencheur, procedure, etapes, updated_at, owner_id, publie").eq("statut", "valide"),
       supabase.from("methodes_competences").select("*"),
       supabase.from("acces").select("nom").eq("owner_id", user.id),
     ]);
     if (erreurCatalogue || erreurMethodes || erreurAcces) return { erreur: "Impossible de vérifier le processus et les accès du magasin." };
-    const tache = catalogue?.find((t) => t.id === point.processus_id && (t.owner_id === user.id || t.publie));
-    if (!tache) return { erreur: "Le processus associé à ce point de départ n’est pas disponible." };
-    processus = instantaneProcessus(tache as TacheProcessus, catalogue as TacheProcessus[], (methodes ?? []) as Methode[],
-      (acces ?? []).map((a) => a.nom as string), user.id, vente);
+    const plans = [];
+    for (const point of points) {
+      const tache = catalogue?.find((t) => t.id === point.processus_id && (t.owner_id === user.id || t.publie));
+      if (!tache) return { erreur: "Un processus associé aux points de départ n’est plus disponible." };
+      plans.push(instantaneProcessus(tache as TacheProcessus, catalogue as TacheProcessus[], (methodes ?? []) as Methode[],
+        (acces ?? []).map((a) => a.nom as string), user.id, vente, informations));
+    }
+    processus = { plan: combinerPlans(plans.map((p) => p.plan), nomDepart), indisponibles: [...new Set(plans.flatMap((p) => p.indisponibles))] };
   }
+
   const id = txt(form, "vente_id");
   if (!zod.string().uuid().safeParse(id).success) return { erreur: "Rechargez Nouvelle vente avant de créer le dossier." };
   const instantane = {
-    ...vente, etapeEntree, point: point ? { id: point.id, nom: point.nom, dejaRealise: point.deja_realise } : { id: depart.id, nom: depart.label },
+    ...vente, etapeEntree, point: { id: points[0]?.id ?? depart?.id, nom: nomDepart, dejaRealise: points[0]?.deja_realise },
+    points: points.map((p) => ({ id: p.id, nom: p.nom, dejaRealise: p.deja_realise })), informations,
     processus, plateforme: v.plateforme,
   };
+  const verificationDocuments = processus !== null && exigences.documents.length > 0;
   const champs = {
     ...Object.fromEntries(Object.entries({ mutuelle: v.mutuelle, transition: v.transition, couleur: v.transition === "Oui" ? v.couleur : "" }).filter(([, x]) => x)),
-    vente: instantane,
+    vente: verificationDocuments ? { ...instantane, processus: null } : instantane,
   };
-  const { data, error: erreurDossier } = await supabase.from("dossiers").insert({ id, titre, type, etape: etapeEntree, champs }).select("id").single();
+  const { data, error: erreurDossier } = await supabase.from("dossiers").insert({ id, titre, type, etape: etapeEntree, champs }).select("id, updated_at").single();
   if (erreurDossier?.code === "23505") {
     const { data: deja } = await supabase.from("dossiers").select("id").eq("id", id).eq("owner_id", user.id).maybeSingle();
     if (deja) redirect(`/espace/dossiers/${deja.id}`);
@@ -162,6 +183,11 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
     texte: `Nouvelle vente : ${type}, départ « ${instantane.point.nom} ».${v.telephone ? ` Tél. ${v.telephone}.` : ""}${v.notes ? ` ${v.notes}` : ""}`,
   });
   const docs = await rangerPieces(supabase, user.id, data.id, pieces);
+  if (verificationDocuments && !docs.echecs) {
+    const { data: lie } = await supabase.from("dossiers").update({ champs: { ...champs, vente: instantane } })
+      .eq("id", data.id).eq("owner_id", user.id).eq("updated_at", data.updated_at).select("id").maybeSingle();
+    if (!lie) await noter(supabase, data.id, "Le dossier a changé pendant l’ajout des pièces. Ouvrez Démarrer un processus pour valider les éléments requis.");
+  }
   if (pieces.length) {
     await noter(supabase, data.id, `Documents joints : ${docs.noms.join(", ") || "aucun"}.` +
       (docs.echecs ? ` ${docs.echecs} document(s) n'ont pas pu être enregistrés : ajoutez-les depuis le dossier.` : ""));
@@ -178,7 +204,7 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
     }
   }
 
-  if (form.get("lancer") === "on" && (point || vente.garanties || vente.couverture === COUVERTURES[2]
+  if (form.get("lancer") === "on" && (parcours || vente.garanties || vente.couverture === COUVERTURES[2]
     || (vente.commande && vente.commande.responsable !== RESPONSABLES_VERRES[3]) || docs.echecs
     || vente.typeOptique === TYPES_OPTIQUES[1])) {
     const synthese = [
@@ -194,7 +220,7 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
     redirect(`/espace/dossiers/${data.id}`);
   }
 
-  if (form.get("lancer") === "on") {
+  if (form.get("lancer") === "on" && depart) {
     // Règle de Miya réglée sur ce départ (ex. « Nouvelle vente RA ») : elle passe avant l'assistant
     const regle = await regleDeVente(supabase, user.id, depart.id);
     if (regle) {
@@ -1463,10 +1489,12 @@ export async function basculerPlanif(id: string, actif: boolean) {
 
 export async function enregistrerPointDepart(id: string | null, form: FormData) {
   const { supabase, user } = await requireCreateur();
+  const creer = txt(form, "processus") === "nouveau";
+  const processusId = creer ? crypto.randomUUID() : txt(form, "processus");
+  const lignesExigences = (nom: string) => [...new Set(txt(form, nom).split("\n").map((ligne) => ligne.trim()).filter(Boolean))];
   const lu = pointSchema.safeParse({
-    nom: txt(form, "nom"), description: txt(form, "description"), heritage: txt(form, "heritage"), processus_id: txt(form, "processus"),
-    etape_entree: txt(form, "etape_entree") || null,
-    requis: form.getAll("requis"), documents: form.getAll("documents"), deja_realise: txt(form, "deja_realise"),
+    nom: txt(form, "nom"), description: txt(form, "description"), objectif: txt(form, "objectif"), processus_id: processusId,
+    requis: lignesExigences("requis"), documents: lignesExigences("documents"), deja_realise: txt(form, "deja_realise"),
     position: txt(form, "position"), magasin_id: txt(form, "magasin") || null, actif: form.has("actif"), publie: form.has("publie"),
   });
   if (!lu.success) return { ok: false, message: "Vérifiez le nom, le processus et les prérequis du point de départ." };
@@ -1475,14 +1503,61 @@ export async function enregistrerPointDepart(id: string | null, form: FormData) 
     const { data: magasin } = await createAdminClient().from("magasins").select("owner_id").eq("owner_id", p.magasin_id).maybeSingle();
     if (!magasin) return { ok: false, message: "Ce magasin n’est plus disponible." };
   }
-  const { data: t } = await supabase.from("savoir_faire").select("id, publie, declencheur, procedure, etapes").eq("id", p.processus_id)
-    .eq("owner_id", user.id).neq("declencheur", "etape").maybeSingle();
-  if (!t || (p.publie && (!etapesDe(t).length || (!t.publie && p.magasin_id !== user.id)))) {
-    return { ok: false, message: "Pour publier ce départ, choisissez un processus renseigné et publié, ou limitez-le à votre magasin." };
+  if (creer) {
+    const titre = txt(form, "processus_titre").slice(0, 120);
+    const numeros = zod.array(zod.string().regex(/^[1-9]\d{0,3}$/)).min(1).max(20).safeParse(form.getAll("processus_etape"));
+    if (!titre || !numeros.success || new Set(numeros.data).size !== numeros.data.length) {
+      return { ok: false, message: "Indiquez le nom du processus et vérifiez ses étapes." };
+    }
+    const noeuds = await noeudsTaches(supabase);
+    const brouillons: { id: string; titre: string; description: string; etapes: Etape[]; procedure: string; declencheur: string; publie: boolean }[] = [];
+    const etapes: Etape[] = [];
+    for (const [position, numero] of numeros.data.entries()) {
+      const champ = (nom: string) => txt(form, `processus_${numero}_${nom}`);
+      const texte = champ("texte").slice(0, 120);
+      const mode = zod.enum(["obligatoire", "facultative", "si", "sinon", "attente"]).safeParse(champ("mode"));
+      const condition = champ("condition") as keyof typeof CONDITIONS_VENTE;
+      const champCondition = champ("condition_champ");
+      const valeurCondition = champ("condition_valeur").slice(0, 1000);
+      const dependances = [...new Set(form.getAll(`processus_${numero}_dependance`).map(String))];
+      const conditionInformation = champCondition && p.requis.includes(champCondition) && valeurCondition
+        ? { champ: champCondition, valeur: valeurCondition } : undefined;
+      if (!texte || !mode.success || dependances.some((cle) => !numeros.data.slice(0, position).includes(cle))
+        || (["si", "sinon"].includes(mode.data) && !conditionInformation && !Object.hasOwn(CONDITIONS_VENTE, condition))) {
+        return { ok: false, message: "Vérifiez les instructions et les conditions du processus." };
+      }
+      let brique = champ("brique");
+      if (brique === "nouvelle") {
+        brique = crypto.randomUUID();
+        const instructions = champ("instructions").slice(0, 4000).split("\n").map((ligne) => ligne.trim()).filter(Boolean).map((texte) => ({ texte }));
+        if (!instructions.length) return { ok: false, message: `Renseignez les instructions de « ${texte} ».` };
+        brouillons.push({ id: brique, titre: texte, description: "", etapes: instructions,
+          procedure: procedureDepuisEtapes(instructions), declencheur: "etape", publie: p.publie });
+        noeuds.push({ id: brique, titre: texte, etapes: instructions });
+      }
+      const conditionnelle = ["si", "sinon"].includes(mode.data);
+      etapes.push({ cle: numero, dependances, texte, mode: mode.data, brique: brique || undefined,
+        exception: champ("exception").slice(0, 1000), information: champ("information").slice(0, 1000),
+        reussite: champ("reussite").slice(0, 1000),
+        condition_information: conditionnelle ? conditionInformation : undefined,
+        condition: conditionnelle && !conditionInformation ? condition : undefined });
+    }
+    const erreurs = verifierEtapes(noeuds, processusId, etapes);
+    if (erreurs.length) return { ok: false, message: erreurs.join(" ") };
+    brouillons.push({ id: processusId, titre, description: txt(form, "processus_description").slice(0, 1500),
+      etapes, procedure: procedureDepuisEtapes(etapes, new Map(noeuds.map((n) => [n.id, n]))), declencheur: "manuel", publie: p.publie });
+    const { error } = await supabase.rpc("composer_point_depart", { p_point: p, p_id: id, p_briques: brouillons });
+    if (error) return { ok: false, message: "Le point de départ et ses nouvelles tâches n’ont pas été enregistrés." };
+  } else {
+    const { data: t } = await supabase.from("savoir_faire").select("id, publie, declencheur, procedure, etapes").eq("id", p.processus_id)
+      .eq("owner_id", user.id).neq("declencheur", "etape").maybeSingle();
+    if (!t || (p.publie && (!etapesDe(t).length || (!t.publie && p.magasin_id !== user.id)))) {
+      return { ok: false, message: "Pour publier ce départ, choisissez un processus renseigné et publié, ou limitez-le à votre magasin." };
+    }
+    const action = id ? supabase.from("points_depart").update(p).eq("id", id).eq("owner_id", user.id) : supabase.from("points_depart").insert(p);
+    const { data, error } = await action.select("id").maybeSingle();
+    if (error || !data) return { ok: false, message: "Point de départ non enregistré. Vérifiez la disponibilité du catalogue." };
   }
-  const action = id ? supabase.from("points_depart").update(p).eq("id", id).eq("owner_id", user.id) : supabase.from("points_depart").insert(p);
-  const { data, error } = await action.select("id").maybeSingle();
-  if (error || !data) return { ok: false, message: "Point de départ non enregistré. Vérifiez la disponibilité du catalogue." };
   revalidatePath("/espace/admin/taches/points-de-depart");
   revalidatePath("/espace/vente");
   return { ok: true, message: "Point de départ enregistré." };
@@ -1519,6 +1594,9 @@ export async function creerBriqueProcessus(form: FormData) {
 export async function associerMethodeCompetence(form: FormData) {
   const { supabase, user } = await requireCreateur();
   const competence = txt(form, "competence"), methode = txt(form, "methode");
+  if (!zod.uuid().safeParse(competence).success || !zod.uuid().safeParse(methode).success) {
+    return { ok: false, message: "Sélectionnez une compétence et une méthode valides." };
+  }
   const { data: lignes } = await supabase.from("savoir_faire").select("id, site").eq("owner_id", user.id)
     .eq("declencheur", "etape").in("id", [competence, methode]);
   const plateforme = lignes?.find((t) => t.id === methode)?.site;
@@ -1529,5 +1607,6 @@ export async function associerMethodeCompetence(form: FormData) {
   });
   if (error) return { ok: false, message: "La méthode n’a pas pu être associée à la compétence." };
   revalidatePath("/espace/admin/taches/points-de-depart");
+  revalidatePath(`/espace/admin/taches/${competence}`);
   return { ok: true, message: "Méthode associée." };
 }

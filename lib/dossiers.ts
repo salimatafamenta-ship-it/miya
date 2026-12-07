@@ -1,16 +1,17 @@
 // Étapes du dossier client. Le tableau affiche 5 colonnes ; « facture » (facturé, en attente
 // de paiement) apparaît dans la colonne « À facturer » avec un badge.
-export const ETAPES = ["pec_a_faire", "attente_document", "devis", "commande", "a_facturer", "facture", "paye", "clos", "sans_suite"] as const;
+export const ETAPES = ["processus", "pec_a_faire", "attente_document", "devis", "commande", "a_facturer", "facture", "paye", "clos", "sans_suite"] as const;
 export type Etape = (typeof ETAPES)[number];
 
 export const ETAPE_LIBELLE: Record<string, string> = {
-  pec_a_faire: "PEC à faire", devis: "Devis", commande: "Commandé", a_facturer: "À facturer",
+  processus: "Processus en cours", pec_a_faire: "PEC à faire", devis: "Devis", commande: "Commandé", a_facturer: "À facturer",
   facture: "Facturé · attente paiement", paye: "Payé", clos: "Clos",
   attente_document: "En attente de document", sans_suite: "Sans suite",
 };
 
 /** Colonnes du tableau, avec les étapes qu'elles regroupent. */
 export const COLONNES: { id: string; titre: string; etapes: string[] }[] = [
+  { id: "processus", titre: "Processus en cours", etapes: ["processus"] },
   { id: "pec_a_faire", titre: "PEC à faire", etapes: ["pec_a_faire"] },
   { id: "attente_document", titre: "En attente de document", etapes: ["attente_document"] },
   { id: "devis", titre: "Devis", etapes: ["devis"] },

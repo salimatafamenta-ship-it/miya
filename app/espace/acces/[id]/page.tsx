@@ -2,9 +2,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { LIBELLE_TYPE } from "@/lib/categories-acces";
 import { requireUser } from "@/lib/supabase/server";
-import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
-import { formationTache, urlDocumentation, type EssaiCatalogue } from "@/lib/catalogue-miya";
-import { ajouterDocumentationPlateforme, retirerDocumentationPlateforme } from "../documentation-actions";
+import { formationTache, type EssaiCatalogue } from "@/lib/catalogue-miya";
+import { ListeDocumentation } from "../../documentation/BibliothequeDocumentaire";
+import type { DocumentationMiya } from "@/lib/documentation-miya";
 
 export default async function FichePlateforme({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -17,7 +17,7 @@ export default async function FichePlateforme({ params }: { params: Promise<{ id
     .eq("owner_id", user.id).eq("nom", acces.nom).order("interface");
   const ids = comptes?.map((c) => c.id) ?? [id];
   const [{ data: documentation, error }, { data: methodes }, { data: essais }] = await Promise.all([
-    supabase.from("documentation_plateforme").select("id, acces_id, titre, url, source, edition, verifie_le").in("acces_id", ids).eq("owner_id", user.id).order("titre"),
+    supabase.from("documentation_plateforme").select("*").eq("plateforme", acces.nom.slice(0, 120)).order("titre").limit(15),
     supabase.from("savoir_faire").select("id, owner_id, titre, site, etapes, procedure, publie").eq("site", acces.nom)
       .eq("statut", "valide").or(`owner_id.eq.${user.id},publie.eq.true`).order("titre"),
     admin ? supabase.from("missions").select("id, type, statut, donnees, resultat, created_at").eq("owner_id", user.id)
@@ -48,22 +48,11 @@ export default async function FichePlateforme({ params }: { params: Promise<{ id
       </li>)}</ul>
     </section>}
     <section className="carte stack"><h2>Documentation</h2>
-      {error ? <p role="status">Le registre de documentation n’est pas encore disponible.</p> : <>
-        <ul>{(documentation ?? []).map((doc) => {
-          const lien = urlDocumentation(doc.url);
-          return <li key={doc.id}>{lien ? <a href={lien} target="_blank" rel="noopener noreferrer">{doc.titre}</a> : doc.titre}
-            {" · "}{doc.source}{doc.edition && ` · ${doc.edition}`}{doc.verifie_le && ` · vérifié le ${doc.verifie_le}`}
-            <form action={retirerDocumentationPlateforme.bind(null, id, doc.id, doc.acces_id)}><button type="submit" className="btn fantome">Retirer</button></form>
-          </li>;
-        })}</ul>
-        <FormulaireActionProtegee action={ajouterDocumentationPlateforme.bind(null, id)} libelle="Ajouter la référence" attente="Enregistrement…">
-          <label>Titre<input name="titre" required maxLength={150} /></label>
-          <label>Lien HTTPS<input name="url" type="url" required maxLength={2000} /></label>
-          <label>Source<input name="source" required maxLength={150} /></label>
-          <label>Édition ou version<input name="edition" maxLength={80} /></label>
-          <label>Consulté le<input type="date" name="verifie_le" /></label>
-        </FormulaireActionProtegee>
-      </>}
+      {error ? <p role="status">Le registre de documentation n’est pas encore disponible.</p> :
+        <ListeDocumentation documents={(documentation ?? []) as DocumentationMiya[]} owner={user.id} />}
+      <Link href={{ pathname: "/espace/documentation", query: { plateforme: acces.nom.slice(0, 120), acces: id } }}>
+        Ouvrir la bibliothèque documentaire de cette plateforme
+      </Link>
     </section>
   </div>;
 }

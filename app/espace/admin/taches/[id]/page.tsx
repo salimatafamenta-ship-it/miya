@@ -10,6 +10,7 @@ import { publierProcedureSurveillee, montrerTacheMiya, publierTacheMiya, restaur
 import { EditeurTache } from "./EditeurTache";
 import { FAMILLES_METIER, formationTache, type EssaiCatalogue } from "@/lib/catalogue-miya";
 import { classerCompetence } from "../catalogue-actions";
+import { MethodesPlateformes } from "./MethodesPlateformes";
 import { OngletsTache } from "./OngletsTache";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
 import { mettreAuPropre, lancerSavoirFaire } from "../../../actions";
@@ -149,6 +150,7 @@ export default async function TacheMiya({ params, searchParams }: {
         <h2 id="titre-catalogue">Classement et formation</h2>
         <p>{formationTache(t, (missions ?? []) as EssaiCatalogue[]).libelle}</p>
         {t.acces_id && <Link href={`/espace/acces/${t.acces_id}`}>Consulter la fiche plateforme</Link>}
+        <Link href={{ pathname: "/espace/documentation", query: { tache: t.id } }}>Documentation de la tâche</Link>
         {!!t.site && <Link href={`/espace/admin/taches/points-de-depart?site=${encodeURIComponent(t.site)}#formation`}>
           Voir les méthodes compatibles
         </Link>}
@@ -159,6 +161,8 @@ export default async function TacheMiya({ params, searchParams }: {
           </select></label>
         </FormulaireActionProtegee>
       </section>
+
+      {t.declencheur === "etape" && <MethodesPlateformes competence={t.id} acces={acces ?? []} />}
 
       <EditeurTache
         id={t.id}

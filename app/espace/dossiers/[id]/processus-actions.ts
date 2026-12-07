@@ -6,7 +6,8 @@ import { requireUser } from "@/lib/supabase/server";
 import { etapesSuivies, prochaineEtape } from "@/lib/processus/suivi";
 import { entrainementAutorise, lireEntrainement, sessionEntrainement } from "@/lib/procedures/entrainement";
 import { etapesDe } from "@/lib/taches-miya";
-import type { PlanProcessus } from "@/lib/points-depart";
+import { cleExigence, combinerPlans, exigencesPoints, instantaneProcessus, pointsDisponibles, type ParcoursPoints, type PlanProcessus } from "@/lib/points-depart";
+import type { ChoixVente } from "@/lib/vente";
 import { z } from "zod";
 
 export async function avancerProcessus(dossier: string, idEtape: string, form: FormData) {
@@ -17,7 +18,8 @@ export async function avancerProcessus(dossier: string, idEtape: string, form: F
     supabase.from("missions").select("id, statut, donnees, updated_at").eq("owner_id", user.id).eq("dossier_id", dossier),
     supabase.from("observations").select("id").eq("dossier_id", dossier).eq("agent_id", "suivi_processus"),
   ]);
-  const plan = (d.data?.champs as { vente?: { processus?: { plan?: PlanProcessus } } } | undefined)?.vente?.processus?.plan;
+  const contenu = d.data?.champs as { parcours_points?: ParcoursPoints; vente?: { processus?: { plan?: PlanProcessus } } } | undefined;
+  const plan = contenu?.parcours_points?.processus.plan ?? contenu?.vente?.processus?.plan;
   if (d.error || ms.error || observations.error || !plan) return { ok: false, message: "Le parcours enregistré n’est pas accessible." };
   const etapes = etapesSuivies(dossier, plan);
   const etape = prochaineEtape(etapes, new Map((ms.data ?? []).map((m) => [m.id, m.statut])), new Set((observations.data ?? []).map((o) => o.id)));
@@ -86,4 +88,54 @@ export async function avancerProcessus(dossier: string, idEtape: string, form: F
     return { ok: false, message: "La mission n’a pas démarré. Aucune action n’a été effectuée." };
   }
   redirect(`/espace/missions/${idEtape}`);
+}
+
+export async function demarrerPoints(dossier: string, form: FormData) {
+  const { supabase, user } = await requireUser();
+  const ids = [...new Set(form.getAll("points").map(String))];
+  if (!z.uuid().safeParse(dossier).success || !z.array(z.uuid()).min(1).max(10).safeParse(ids).success) {
+    return { ok: false, message: "Vérifiez les points de départ sélectionnés." };
+  }
+  const [disponibles, { data: d, error }, documents, catalogue, methodes, acces] = await Promise.all([
+    pointsDisponibles(supabase, user.id),
+    supabase.from("dossiers").select("champs, updated_at").eq("id", dossier).eq("owner_id", user.id).maybeSingle(),
+    supabase.from("documents").select("id").eq("dossier_id", dossier),
+    supabase.from("savoir_faire").select("id, titre, site, declencheur, procedure, etapes, updated_at, owner_id, publie").eq("statut", "valide"),
+    supabase.from("methodes_competences").select("*"),
+    supabase.from("acces").select("nom").eq("owner_id", user.id),
+  ]);
+  if (error || !d || documents.error || catalogue.error || methodes.error || acces.error) {
+    return { ok: false, message: "Impossible de vérifier le dossier ou les accès au parcours." };
+  }
+  const champs = (d.champs ?? {}) as { parcours_points?: ParcoursPoints; vente?: ChoixVente & { processus?: ParcoursPoints["processus"] } };
+  if (champs.parcours_points || champs.vente?.processus) return { ok: false, message: "Un parcours est déjà enregistré pour ce dossier." };
+  const points = disponibles.filter((p) => ids.includes(p.id));
+  if (points.length !== ids.length) return { ok: false, message: "Un point de départ n’est plus disponible." };
+  const exigences = exigencesPoints(points);
+  const informations = Object.fromEntries(exigences.informations.map((nom) => [nom, String(form.get(cleExigence("information", nom)) ?? "").trim().slice(0, 1000)]));
+  const pieces = Object.fromEntries(exigences.documents.map((nom) => [nom, String(form.get(cleExigence("document", nom)) ?? "")]));
+  const manquants = [
+    ...exigences.informations.filter((nom) => !informations[nom]),
+    ...exigences.documents.filter((nom) => !documents.data?.some(({ id }) => id === pieces[nom])),
+  ];
+  if (manquants.length) return { ok: false, message: `Éléments nécessaires : ${manquants.join(", ")}.` };
+  const instantanes = [];
+  for (const point of points) {
+    const tache = catalogue.data?.find((t) => t.id === point.processus_id && (t.owner_id === user.id || t.publie));
+    if (!tache) return { ok: false, message: "Un processus sélectionné n’est plus disponible." };
+    instantanes.push(instantaneProcessus(tache, catalogue.data ?? [], methodes.data ?? [],
+      (acces.data ?? []).map(({ nom }) => nom as string), user.id, champs.vente?.equipement ? champs.vente : null, informations));
+  }
+  const parcours: ParcoursPoints = {
+    points: points.map(({ id, nom }) => ({ id, nom })), informations, pieces,
+    processus: {
+      plan: combinerPlans(instantanes.map(({ plan }) => plan), points.map(({ nom }) => nom).join(" · ")),
+      indisponibles: [...new Set(instantanes.flatMap(({ indisponibles }) => indisponibles))],
+    },
+  };
+  const enregistre = await supabase.from("dossiers").update({ champs: { ...champs, parcours_points: parcours }, updated_at: new Date().toISOString() })
+    .eq("id", dossier).eq("owner_id", user.id).eq("updated_at", d.updated_at).select("id").maybeSingle();
+  if (enregistre.error || !enregistre.data) return { ok: false, message: "Le dossier a changé. Rechargez-le avant de réessayer." };
+  revalidatePath(`/espace/dossiers/${dossier}`);
+  return { ok: true, message: "Parcours prêt. Vous pouvez effectuer la première étape." };
 }

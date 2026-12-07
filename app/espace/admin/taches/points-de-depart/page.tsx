@@ -1,16 +1,15 @@
 import Link from "next/link";
+import { ProcessusIntegre } from "./ProcessusIntegre";
 import { ChoixMiniTaches } from "./ChoixMiniTaches";
 import { redirect } from "next/navigation";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { DEPART_VENTE, ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
-import { DOCS_DEPART, INFOS_DEPART, type Methode, type PointDepart } from "@/lib/points-depart";
+import { type Methode, type PointDepart } from "@/lib/points-depart";
 import { formationTache, methodePourMagasin, type EssaiCatalogue } from "@/lib/catalogue-miya";
 import { etapesDe } from "@/lib/taches-miya";
 import { associerMethodeCompetence, creerBriqueProcessus, enregistrerPointDepart } from "../../../actions";
 
-const LIBELLES_INFOS = { telephone: "Téléphone", mutuelle: "Mutuelle", plateforme: "Plateforme", notes: "Notes" };
 
 export default async function PointsDepartPage({ searchParams }: { searchParams: Promise<{ q?: string; magasin?: string; site?: string }> }) {
   const { supabase, user } = await requireUser();
@@ -78,26 +77,16 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
   const champs = (p?: PointDepart) => <FormulaireActionProtegee action={enregistrerPointDepart.bind(null, p?.id ?? null)} libelle={p ? "Enregistrer" : "Créer le point de départ"} attente="Enregistrement…">
     <div className="champs-2">
       <label>Nom<input name="nom" required maxLength={120} defaultValue={p?.nom} /></label>
-      <label>Processus<select name="processus" required defaultValue={p?.processus_id ?? ""}>
-        <option value="">Choisir un processus</option>
-        {processus.map((t) => <option key={t.id} value={t.id}>{t.titre}</option>)}
-      </select></label>
-      <label>Règle historique de secours<select name="heritage" defaultValue={p?.heritage ?? "pec"}>{DEPART_VENTE.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}</select></label>
-      <label>Étape d’entrée du dossier<select name="etape_entree" defaultValue={p?.etape_entree ?? ""}>
-        <option value="">Étape de la règle historique</option>
-        {ETAPES.map((etape) => <option key={etape} value={etape}>{ETAPE_LIBELLE[etape]}</option>)}
-      </select></label>
+      <ProcessusIntegre processus={processus.map(({ id, titre }) => ({ id, titre }))}
+        minis={minis.map(({ id, titre }) => ({ id, titre }))} initial={p?.processus_id} />
       <label>Disponibilité<select name="magasin" defaultValue={p?.magasin_id ?? ""}>{choixMagasins()}</select></label>
       <label>Ordre d’affichage<input type="number" min={0} max={999} name="position" defaultValue={p?.position ?? 0} /></label>
     </div>
     <label>Description<textarea name="description" rows={2} maxLength={1500} defaultValue={p?.description} /></label>
     <label>Étapes déjà réalisées<textarea name="deja_realise" rows={2} maxLength={1500} defaultValue={p?.deja_realise} /></label>
-    <fieldset className="champs-2"><legend>Informations nécessaires</legend>
-      {INFOS_DEPART.map((c) => <label key={c}><input type="checkbox" name="requis" value={c} defaultChecked={p?.requis.includes(c)} /> {LIBELLES_INFOS[c]}</label>)}
-    </fieldset>
-    <fieldset className="champs-2"><legend>Documents nécessaires</legend>
-      {DOCS_DEPART.map((c) => <label key={c}><input type="checkbox" name="documents" value={c} defaultChecked={p?.documents.includes(c)} /> {c}</label>)}
-    </fieldset>
+    <label>Objectif<textarea name="objectif" rows={2} maxLength={1500} defaultValue={p?.objectif} /></label>
+    <label>Informations nécessaires, une par ligne<textarea name="requis" rows={3} defaultValue={p?.requis.join("\n")} /></label>
+    <label>Documents nécessaires, un par ligne<textarea name="documents" rows={3} defaultValue={p?.documents.join("\n")} /></label>
     <label><input type="checkbox" name="actif" defaultChecked={p?.actif ?? true} /> Actif</label>
     <label><input type="checkbox" name="publie" defaultChecked={p?.publie ?? false} /> Publié dans Nouvelle vente</label>
   </FormulaireActionProtegee>;
@@ -112,7 +101,7 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
     {error && <p role="alert" className="error">Le catalogue des nouveaux points de départ n’est pas disponible.</p>}
     <section className="carte stack" id="nouveau">
       <h2>Points de départ</h2>
-      <p>Les quatre départs historiques restent disponibles. Assemblez les étapes du nouveau parcours dans son processus.</p>
+      <p>Définissez les éléments à recueillir et le processus à suivre.</p>
       {champs()}
       {((points ?? []) as PointDepart[]).map((p) => <details className="depliable" key={p.id}><summary>{p.nom} · {p.actif ? p.publie ? "Publié" : "Brouillon" : "Désactivé"}</summary>
         <div className="depliable-corps">{champs(p)}</div></details>)}

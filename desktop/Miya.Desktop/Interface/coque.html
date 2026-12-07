@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Miya Desktop</title><link rel="stylesheet" href="miya.css"><script defer src="interface.js"></script></head>
+<body class="coque" data-vue="coque">
+<header class="barre">
+  <button type="button" class="identite" data-action="web" aria-label="Ouvrir Miya">miya<span>desktop</span></button>
+  <div class="deplacer" data-deplacer></div>
+  <nav aria-label="Navigation de l’application"><button type="button" data-action="web" aria-current="page">Espace Miya</button><button type="button" data-action="robot">Robot du magasin</button></nav>
+  <span class="connexion" id="connexion" aria-live="polite">Poste non connecté</span>
+  <div class="deplacer" data-deplacer></div>
+  <div class="commandes-fenetre">
+    <button type="button" data-action="reduire" aria-label="Réduire" title="Réduire"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+    <button type="button" data-action="agrandir" aria-label="Agrandir ou restaurer" title="Agrandir ou restaurer"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
+    <button type="button" data-action="masquer" aria-label="Fermer la fenêtre" title="Fermer la fenêtre"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+  </div>
+</header></body></html>

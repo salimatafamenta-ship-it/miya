@@ -78,6 +78,7 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
           <p className="page-sous">Les sites où Miya travaille pour vous : logiciel, plateformes, verriers, messagerie. Les mots de passe sont chiffrés et jamais montrés à l&apos;IA.</p>
         </div>
         <div className="actions-ligne acces-actions">
+          <Link href="/espace/documentation" className="btn secondaire">Bibliothèque documentaire</Link>
           <Link href={dialogue({section:"importer"})} scroll={false} aria-haspopup="dialog" className="btn secondaire"><Download size={18} strokeWidth={1.75} aria-hidden/>Importer</Link>
           <Link href={dialogue({section:"ajouter"})} scroll={false} aria-haspopup="dialog" className="btn primaire"><Plus size={20} strokeWidth={1.75} aria-hidden/>Ajouter un site</Link>
         </div>

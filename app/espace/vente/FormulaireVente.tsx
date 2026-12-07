@@ -6,12 +6,14 @@ import { DEPART_VENTE, PLATEFORMES_VENTE } from "@/lib/dossiers";
 import { lancerVente, type EtatVente } from "../actions";
 import { COUVERTURES, EQUIPEMENTS_VENTE, TYPES_OPTIQUES } from "@/lib/vente";
 import { CommandeVerres } from "./CommandeVerres";
+import { cleExigence, exigencesPoints, INFOS_DEPART } from "@/lib/points-depart";
 import { PiecesJointes } from "@/components/PiecesJointes";
 
 /** O03 — un formulaire en sections. Le contrat d'envoi existant est conservé. */
-export function FormulaireVente({ points = [], idVente }: { points?: { id: string; nom: string; description: string; requis: string[]; documents: string[]; deja_realise: string }[]; idVente: string }) {
+export function FormulaireVente({ points = [], idVente }: { points?: { id: string; nom: string; description: string; objectif?: string; requis: string[]; documents: string[]; deja_realise: string }[]; idVente: string }) {
   const [etat, action, pending] = useActionState<EtatVente, FormData>(lancerVente, null);
-  const [depart, setDepart] = useState("pec");
+  const [depart, setDepart] = useState(points.length ? "" : "pec");
+  const [choisis, setChoisis] = useState<string[]>([]);
   const [type, setType] = useState("Lunettes");
   const [transition, setTransition] = useState("Non");
   const [avecLentilles, setAvecLentilles] = useState(false);
@@ -23,7 +25,8 @@ export function FormulaireVente({ points = [], idVente }: { points?: { id: strin
   const [garanties, setGaranties] = useState("");
   const estRA = type === "Lunettes" && (optique === TYPES_OPTIQUES[2] || depart === "ra");
   const avecCorrection = depart === "devis" || estRA;
-  const point = points.find((p) => p.id === depart);
+  const selection = points.filter((p) => choisis.includes(p.id));
+  const exigences = exigencesPoints(selection);
   const I = { size: 20, strokeWidth: 1.75, "aria-hidden": true } as const;
 
   return (
@@ -33,26 +36,41 @@ export function FormulaireVente({ points = [], idVente }: { points?: { id: strin
         <legend>Client</legend>
         <div className="champs-2">
           <label>Nom du client *<input name="titre" placeholder="NOM Prénom" autoComplete="off" required /></label>
-          <label>Téléphone<input name="telephone" type="tel" inputMode="tel" autoComplete="off" placeholder="06…" /></label>
-          <label>Mutuelle / n° adhérent<input name="mutuelle" placeholder="ex. MGEN 123456789" /></label>
+          <label>Téléphone<input name="telephone" required={exigences.informations.includes("telephone")} type="tel" inputMode="tel" autoComplete="off" placeholder="06…" /></label>
+          <label>Mutuelle / n° adhérent<input name="mutuelle" required={exigences.informations.includes("mutuelle")} placeholder="ex. MGEN 123456789" /></label>
           <label>Plateforme de tiers payant
-            <select name="plateforme" defaultValue="Je ne sais pas">{PLATEFORMES_VENTE.map(p => <option key={p}>{p}</option>)}</select>
+            <select name="plateforme" required={exigences.informations.includes("plateforme")} defaultValue="Je ne sais pas">{PLATEFORMES_VENTE.map(p => <option key={p}>{p}</option>)}</select>
           </label>
         </div>
       </fieldset>
 
       <fieldset className="carte vente-section">
         <legend>Point de départ</legend>
-        <label>Étape
-          <select name="depart" value={depart} onChange={e => setDepart(e.target.value)}>
+        {points.length > 0 && <div className="stack">
+          {points.map((point) => <label key={point.id} className="vente-case">
+            <input type="checkbox" name="points" value={point.id} checked={choisis.includes(point.id)}
+              onChange={(e) => {
+                if (e.target.checked) { setDepart(""); setChoisis([...choisis, point.id]); }
+                else setChoisis(choisis.filter((id) => id !== point.id));
+              }} />
+            <span><strong>{point.nom}</strong>{(point.objectif || point.description) && <small>{point.objectif || point.description}</small>}
+              {point.deja_realise && <small>Déjà réalisé · {point.deja_realise}</small>}</span>
+          </label>)}
+          {exigences.informations.filter((nom) => !INFOS_DEPART.some((cle) => cle === nom)).map((nom) =>
+            <label key={nom}>{nom}<input name={cleExigence("information", nom)} required maxLength={1000} /></label>)}
+          {exigences.documents.map((nom) =>
+            <label key={nom}>{nom}<input type="file" name={cleExigence("document", nom)} /></label>)}
+        </div>}
+        <details open={points.length === 0}>
+          <summary>Départs historiques</summary>
+          <label>Étape<select name="depart" value={depart} onChange={(e) => {
+            setDepart(e.target.value);
+            if (e.target.value) setChoisis([]);
+          }}>
+            <option value="">Choisir un point de départ</option>
             {DEPART_VENTE.map(d => <option key={d.id} value={d.id}>{d.label}</option>)}
-            {points.map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
-          </select>
-        </label>
-        {point?.description && <p>{point.description}</p>}
-        {point?.deja_realise && <p>Déjà réalisé : {point.deja_realise}</p>}
-        {!!point?.requis.length && <p>Informations nécessaires : {point.requis.join(", ")}.</p>}
-        {!!point?.documents.length && <p>Documents nécessaires : {point.documents.join(", ")}.</p>}
+          </select></label>
+        </details>
         <h3>Équipements</h3>
         <p className="vente-aide">Choisissez l’équipement principal. Vous pouvez également ajouter un sous-dossier lentilles.</p>
         <div className="vente-choix" role="group" aria-label="Équipement principal">
@@ -108,7 +126,7 @@ export function FormulaireVente({ points = [], idVente }: { points?: { id: strin
       </fieldset>
       <section className="carte vente-section">
         <h2>Notes pour Miya</h2>
-        <label><span className="sr-only">Notes pour Miya</span><textarea name="notes" rows={3} placeholder="Monture choisie, budget, souhaits du client…" /></label>
+        <label><span className="sr-only">Notes pour Miya</span><textarea name="notes" required={exigences.informations.includes("notes")} rows={3} placeholder="Monture choisie, budget, souhaits du client…" /></label>
       </section>
       <div className="vente-envoi">
         <label className="vente-case"><input type="checkbox" name="lancer" defaultChecked /><span><strong>Miya lance la suite tout de suite</strong><small>Décochez pour créer le dossier sans lancer l’opération.</small></span></label>

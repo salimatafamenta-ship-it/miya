@@ -1,48 +1,58 @@
-using System.Diagnostics;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
+using Microsoft.Win32;
 
 namespace Miya.Desktop;
 
 internal sealed class Fenetre : Form
 {
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly Uri CoqueLocale = new("https://miya-desktop.invalid/coque.html");
+    private static readonly Uri RobotLocal = new("https://miya-desktop.invalid/robot.html");
     private readonly Robot robot = new();
     private readonly WebView2 web = new() { Dock = DockStyle.Fill };
-    private readonly Label resume = new() { AutoSize = true, Padding = new(12, 8, 12, 8) };
-    private readonly Label detail = new() { AutoSize = true, Padding = new(4), MaximumSize = new(750, 0) };
-    private readonly TextBox nom = new() { Width = 260, MaxLength = 60, Text = Environment.MachineName };
-    private readonly TextBox code = new() { Width = 120, MaxLength = 9, CharacterCasing = CharacterCasing.Upper };
-    private readonly ToolStripEtat barre;
-    private readonly NotifyIcon zone = new() { Icon = SystemIcons.Application, Text = "Miya Desktop", Visible = true };
+    private readonly WebView2 coque = new() { Dock = DockStyle.Top, Height = 54 };
+    private readonly WebView2 local = new() { Dock = DockStyle.Fill };
+    private readonly Panel contenu = new() { Dock = DockStyle.Fill };
+    private readonly NotifyIcon zone = new() { Text = "Miya Desktop", Visible = true };
     private readonly System.Windows.Forms.Timer horloge = new() { Interval = 1_000 };
     private Poste? poste = Jumelage.Charger();
-    private bool sortie, action, paire, essaieApresConnexion;
+    private bool sortie, action, paire, essaieApresConnexion, vueLocale, modeSombre, lectureTheme, etaitConnecte;
     private Uri? approbation;
-    private FormWindowState avantPleinEcran;
-    private bool pleinEcran;
-    private TabControl onglets = new() { Dock = DockStyle.Fill };
     private VersionPubliee? versionDisponible;
-    private bool etaitConnecte;
+    private string? retour, dernierEtat;
+    private bool ancien, chrome, autoDemarrage;
+    private readonly string? repertoireCaptures;
 
-    internal Fenetre()
+    internal Fenetre(string? capture = null)
     {
+        repertoireCaptures = capture;
+        if (capture is not null) {
+            poste = null;
+            zone.Visible = false;
+        }
         Text = "Miya Desktop";
-        Icon = SystemIcons.Application;
+        Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
+        zone.Icon = Icon;
         Width = 1200; Height = 820;
-        MinimumSize = new(480, 400);
+        MinimumSize = new(450, 390);
         StartPosition = FormStartPosition.CenterScreen;
-        barre = new ToolStripEtat(resume);
-        Controls.Add(onglets);
-        Controls.Add(barre);
-        var application = new TabPage("Miya");
-        application.Controls.Add(web);
-        onglets.TabPages.Add(application);
-        var local = new TabPage("Robot du magasin") { AutoScroll = true };
-        onglets.TabPages.Add(local);
-        local.Controls.Add(Panneau());
-        if (poste?.Nom is { Length: >0 } ancienNom) nom.Text = ancienNom;
+        FormBorderStyle = FormBorderStyle.None;
+        Padding = new(5);
+        BackColor = ColorTranslator.FromHtml("#F0EDE7");
+        contenu.BackColor = ColorTranslator.FromHtml("#FCFBF8");
+        coque.DefaultBackgroundColor = BackColor;
+        local.DefaultBackgroundColor = contenu.BackColor;
+        contenu.Controls.Add(local);
+        contenu.Controls.Add(web);
+        Controls.Add(contenu);
+        Controls.Add(coque);
+        if (capture is null) RelirePoste();
+        ChoisirVue(poste is null);
         var menu = new ContextMenuStrip();
         menu.Items.Add("Ouvrir Miya", null, (_, _) => Afficher(false));
         menu.Items.Add("Robot du magasin", null, (_, _) => Afficher(true));
@@ -52,13 +62,24 @@ internal sealed class Fenetre : Form
         menu.Items.Add("Quitter Miya", null, async (_, _) => await Executer(Quitter));
         zone.ContextMenuStrip = menu;
         zone.DoubleClick += (_, _) => Afficher(false);
-        horloge.Tick += (_, _) => Rafraichir();
-        horloge.Start();
+        horloge.Tick += async (_, _) => { await SynchroniserTheme(); Rafraichir(); };
+        if (capture is null) horloge.Start();
         Shown += async (_, _) => {
-            await Executer(InitialiserWeb);
+            if (repertoireCaptures is { } dossier)
+            {
+                try { await CapturerRecette(dossier); }
+                catch (Exception e) {
+                    Environment.ExitCode = 1;
+                    try { File.WriteAllText(Path.Combine(dossier, "erreur.txt"), e.GetType().Name); }
+                    catch (IOException) { }
+                }
+                finally { sortie = true; Close(); }
+                return;
+            }
+            await Executer(InitialiserInterface);
             _ = ChercherMiseAJourSilencieuse();
         };
-        FormClosing += (s, e) => {
+        FormClosing += (_, e) => {
             if (sortie || e.CloseReason == CloseReason.WindowsShutDown || e.CloseReason == CloseReason.TaskManagerClosing) return;
             e.Cancel = true;
             Hide();
@@ -66,44 +87,241 @@ internal sealed class Fenetre : Form
         FormClosed += (_, _) => { zone.Dispose(); horloge.Dispose(); };
     }
 
-    private Control Panneau()
+    private async Task InitialiserInterface()
     {
-        var boite = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new(16) };
-        boite.Controls.Add(detail);
-        boite.Controls.Add(Ligne(new Label { Text = "Nom de cet ordinateur", AutoSize = true }, nom,
-            Bouton("Renommer", Renommer)));
-        boite.Controls.Add(Ligne(Bouton("Connecter ce poste", Connecter),
-            Bouton("Migrer le robot installé", Migrer), Bouton("Déconnecter ce poste", Deconnecter)));
-        boite.Controls.Add(Ligne(new Label { Text = "Code de secours", AutoSize = true }, code,
-            Bouton("Utiliser le code", Recuperer)));
-        boite.Controls.Add(Ligne(Bouton("Démarrer", Demarrer), Bouton("Mettre en pause", () => Commander("pause")),
-            Bouton("Reprendre", () => Commander("resume")), Bouton("Arrêter", () => Commander("stop")), Bouton("Redémarrer", Redemarrer)));
-        boite.Controls.Add(Ligne(Bouton("Tester la connexion", Tester), Bouton("Vérifier les mises à jour", MettreAJour),
-            Bouton("Quitter Miya", Quitter)));
-        var fenetre = new Button { Text = "Plein écran / revenir à la fenêtre", AutoSize = true };
-        fenetre.Click += (_, _) => {
-            if (!pleinEcran) { avantPleinEcran = WindowState; FormBorderStyle = FormBorderStyle.None; WindowState = FormWindowState.Maximized; }
-            else { FormBorderStyle = FormBorderStyle.Sizable; WindowState = avantPleinEcran; }
-            pleinEcran = !pleinEcran;
-        };
-        boite.Controls.Add(fenetre);
-        boite.Controls.Add(new Label {
-            AutoSize = true, MaximumSize = new(650, 0),
-            Text = "Fermer la fenêtre laisse le robot fonctionner près de l’horloge. Les commandes d’arrêt et de redémarrage attendent la fin de la mission en cours.",
-        });
-        return boite;
+        var profil = Path.Combine(Program.Racine, "Desktop", "Interface");
+        var environnement = await CoreWebView2Environment.CreateAsync(userDataFolder: profil);
+        await InitialiserVueLocale(coque, CoqueLocale, environnement);
+        await InitialiserVueLocale(local, RobotLocal, environnement);
+        await InitialiserWeb();
     }
 
-    private static Control Ligne(params Control[] controles)
+    private async Task InitialiserVueLocale(WebView2 vue, Uri adresse, CoreWebView2Environment environnement)
     {
-        var ligne = new FlowLayoutPanel { AutoSize = true, WrapContents = true, MaximumSize = new(740, 0), Margin = new(0, 3, 0, 3) };
-        ligne.Controls.AddRange(controles); return ligne;
+        await vue.EnsureCoreWebView2Async(environnement);
+        var coeur = vue.CoreWebView2;
+        coeur.SetVirtualHostNameToFolderMapping(adresse.Host, Path.Combine(AppContext.BaseDirectory, "Interface"),
+            CoreWebView2HostResourceAccessKind.Deny);
+        coeur.Settings.AreDevToolsEnabled = false;
+        coeur.Settings.AreHostObjectsAllowed = false;
+        coeur.Settings.AreDefaultContextMenusEnabled = false;
+        coeur.Settings.AreBrowserAcceleratorKeysEnabled = false;
+        coeur.NavigationStarting += (_, e) => e.Cancel = !string.Equals(e.Uri, adresse.AbsoluteUri, StringComparison.Ordinal);
+        coeur.FrameNavigationStarting += (_, e) => e.Cancel = true;
+        coeur.NewWindowRequested += (_, e) => e.Handled = true;
+        coeur.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
+        coeur.WebMessageReceived += async (_, e) => {
+            if (!string.Equals(e.Source, adresse.AbsoluteUri, StringComparison.Ordinal)) return;
+            await TraiterCommande(e.WebMessageAsJson, adresse == CoqueLocale);
+        };
+        var navigation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        coeur.NavigationCompleted += (_, e) => {
+            if (e.IsSuccess) navigation.TrySetResult();
+            else navigation.TrySetException(new InvalidOperationException("Impossible de charger l’interface locale."));
+            if (repertoireCaptures is null) { dernierEtat = null; Rafraichir(); }
+        };
+        coeur.Navigate(adresse.AbsoluteUri);
+        await navigation.Task.WaitAsync(TimeSpan.FromSeconds(15));
     }
-    private Button Bouton(string titre, Func<Task> commande)
+
+    private async Task CapturerRecette(string dossier)
     {
-        var b = new Button { Text = titre, AutoSize = true };
-        b.Click += async (_, _) => await Executer(commande);
-        return b;
+        Directory.CreateDirectory(dossier);
+        var environnement = await CoreWebView2Environment.CreateAsync(userDataFolder: Path.Combine(Path.GetTempPath(), "MiyaCaptures-" + Guid.NewGuid().ToString("N")));
+        await InitialiserVueLocale(coque, CoqueLocale, environnement);
+        await InitialiserVueLocale(local, RobotLocal, environnement);
+        foreach (var (fichier, theme, etat, jumele) in new[] {
+            ("01-premiere-utilisation", "light", "arret", false),
+            ("02-robot-disponible", "light", "disponible", true),
+            ("03-robot-occupe-sombre", "dark", "occupe", true),
+        })
+        {
+            var statut = etat == "disponible" ? "Robot disponible" : etat == "occupe" ? "Mission en cours" : "Robot arrêté";
+            var donnees = JsonSerializer.Serialize(new {
+                page = "robot", theme, etiquette = jumele ? statut : "Poste non connecté",
+                jumele, ancien = !jumele, actif = etat != "arret", etat, statut,
+                retour = "Recette visuelle · données fictives", magasin = "Magasin de démonstration",
+                nom = "Poste de démonstration", vuLe = "06/12/2026 15:22", versions = "Robot de recette · Desktop de recette",
+                mission = etat == "occupe" ? "mission-fictive" : null, prerequis = "",
+                miseAJour = "", navigateur = "Google Chrome détecté pour les missions.",
+                identifiant = "poste-fictif", demarrageWindows = false,
+            }, Json);
+            coque.CoreWebView2.PostWebMessageAsJson(donnees);
+            local.CoreWebView2.PostWebMessageAsJson(donnees);
+            await Task.Delay(350);
+            await EcrireCapture(coque, Path.Combine(dossier, fichier + "-coque.png"));
+            await EcrireCapture(local, Path.Combine(dossier, fichier + ".png"));
+        }
+    }
+
+    private static async Task EcrireCapture(WebView2 vue, string fichier)
+    {
+        await using var sortie = File.Create(fichier);
+        await vue.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, sortie);
+    }
+
+    private async Task TraiterCommande(string message, bool commandeCoque)
+    {
+        if (repertoireCaptures is not null || message.Length > 800) return;
+        try
+        {
+            using var json = JsonDocument.Parse(message);
+            var d = json.RootElement;
+            if (d.ValueKind != JsonValueKind.Object || !d.TryGetProperty("action", out var actionJson) || actionJson.ValueKind != JsonValueKind.String) return;
+            var commande = actionJson.GetString();
+            d.TryGetProperty("valeur", out var v);
+            var valeur = v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
+            if (commandeCoque)
+            {
+                switch (commande)
+                {
+                    case "web": ChoisirVue(false); break;
+                    case "robot": ChoisirVue(true); break;
+                    case "reduire": WindowState = FormWindowState.Minimized; break;
+                    case "agrandir": WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; break;
+                    case "masquer": Hide(); break;
+                    case "deplacer": ReleaseCapture(); SendMessage(Handle, 0x00A1, (nint)2, IntPtr.Zero); break;
+                }
+                return;
+            }
+            switch (commande)
+            {
+                case "connecter": await Executer(() => Connecter(valeur)); break;
+                case "migrer": await Executer(Migrer); break;
+                case "recuperer" when v.ValueKind == JsonValueKind.Array && v.GetArrayLength() == 2 && v[0].ValueKind == JsonValueKind.String && v[1].ValueKind == JsonValueKind.String:
+                    await Executer(() => Recuperer(v[0].GetString()!, v[1].GetString()!)); break;
+                case "renommer": await Executer(() => Renommer(valeur)); break;
+                case "deconnecter": await Executer(Deconnecter); break;
+                case "demarrer": await Executer(Demarrer); break;
+                case "pause":
+                case "resume":
+                case "stop": await Executer(() => Commander(commande)); break;
+                case "restart": await Executer(Redemarrer); break;
+                case "tester": await Executer(Tester); break;
+                case "mise-a-jour": await Executer(MettreAJour); break;
+                case "quitter": await Executer(Quitter); break;
+                case "assistance": OuvrirWeb("espace/support"); break;
+                case "mission" when robot.Lire()?.Mission is { } mission && Guid.TryParse(mission, out var id):
+                    OuvrirWeb($"espace/missions/{id:D}"); break;
+                case "demarrage-windows" when v.ValueKind is JsonValueKind.True or JsonValueKind.False:
+                    await Executer(() => { ConfigurerDemarrage(v.GetBoolean()); return Task.CompletedTask; }); break;
+            }
+        }
+        catch (JsonException) { }
+    }
+
+    private void Afficher(bool afficherRobot)
+    {
+        Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+        ChoisirVue(afficherRobot);
+    }
+
+    private void ChoisirVue(bool afficherRobot)
+    {
+        vueLocale = afficherRobot;
+        web.Visible = !afficherRobot;
+        local.Visible = afficherRobot;
+        if (afficherRobot) local.BringToFront();
+        else web.BringToFront();
+        Rafraichir();
+    }
+
+    private void OuvrirWeb(string chemin)
+    {
+        ChoisirVue(false);
+        web.CoreWebView2?.Navigate(new Uri(Program.Site, chemin).AbsoluteUri);
+    }
+
+    private void RelirePoste()
+    {
+        ancien = Jumelage.ChargerAncien() is not null || File.Exists(Robot.RaccourciAncien);
+        chrome = new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) }
+            .Any(racine => File.Exists(Path.Combine(racine, "Google", "Chrome", "Application", "chrome.exe")));
+        using var reg = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+        autoDemarrage = reg?.GetValue("Miya Desktop") is string;
+    }
+
+    private void ConfigurerDemarrage(bool activer)
+    {
+        using var reg = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+        if (activer) reg.SetValue("Miya Desktop", "\"" + Application.ExecutablePath + "\"");
+        else reg.DeleteValue("Miya Desktop", false);
+        autoDemarrage = activer;
+    }
+
+    private async Task SynchroniserTheme()
+    {
+        if (lectureTheme || web.CoreWebView2 is null || web.Source is not { } uri || !Program.MemeOrigine(uri)) return;
+        lectureTheme = true;
+        try
+        {
+            var couleur = await web.CoreWebView2.ExecuteScriptAsync("window.matchMedia('(forced-colors: active)').matches ? 'system' : (document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))");
+            var sombre = couleur == "\"dark\"";
+            if (modeSombre != sombre)
+            {
+                modeSombre = sombre;
+                BackColor = ColorTranslator.FromHtml(sombre ? "#171717" : "#F0EDE7");
+                contenu.BackColor = ColorTranslator.FromHtml(sombre ? "#212121" : "#FCFBF8");
+            }
+        }
+        catch (InvalidOperationException) { }
+        finally { lectureTheme = false; }
+    }
+
+    private void Rafraichir()
+    {
+        var etat = robot.Lire();
+        var signal = etat is { } && etat.VuLe > DateTimeOffset.UtcNow.AddSeconds(-20);
+        var actif = robot.Actif;
+        var connecte = actif && signal && etat is { Connecte: true };
+        var cle = !actif ? "arret" : !signal || !connecte ? "hors-ligne" : etat?.Etat ?? "hors-ligne";
+        var statut = cle switch {
+            "occupe" => "Mission en cours", "pause" => "Robot en pause", "disponible" => "Robot disponible",
+            "arret" => robot.RepriseAControler ? "Mission à vérifier" : "Robot arrêté", _ => "Robot hors ligne",
+        };
+        var paquet = JsonSerializer.Serialize(new {
+            page = vueLocale ? "robot" : "web", theme = modeSombre ? "dark" : "light",
+            etiquette = poste is null ? "Poste non connecté" : statut,
+            jumele = poste is not null, ancien, actif, etat = cle, statut, retour,
+            magasin = poste?.Magasin ?? "À confirmer", nom = poste?.Nom ?? Environment.MachineName,
+            vuLe = etat?.VuLe.ToLocalTime().ToString("g") ?? "Aucun signal",
+            versions = $"{etat?.Version ?? "Robot non démarré"} · Desktop {MisesAJour.Locale}",
+            mission = etat?.Etat == "occupe" ? etat.Mission : null,
+            prerequis = !chrome ? "Installez Google Chrome sur cet ordinateur pour utiliser le robot."
+                : robot.RepriseAControler ? null : "",
+            miseAJour = versionDisponible is { } v ? "Mise à jour signée disponible : " + v.Version : "",
+            navigateur = chrome ? "Google Chrome détecté pour les missions." : "Google Chrome n’est pas installé.",
+            identifiant = poste?.RobotId, demarrageWindows = autoDemarrage,
+        }, Json);
+        if (paquet != dernierEtat)
+        {
+            dernierEtat = paquet;
+            coque.CoreWebView2?.PostWebMessageAsJson(paquet);
+            local.CoreWebView2?.PostWebMessageAsJson(paquet);
+        }
+        if (etaitConnecte && !connecte && actif) zone.ShowBalloonTip(3_000, "Miya", "Le robot a perdu sa connexion.", ToolTipIcon.Warning);
+        etaitConnecte = connecte;
+    }
+
+    [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    protected override void WndProc(ref Message message)
+    {
+        base.WndProc(ref message);
+        if (message.Msg != 0x0084 || WindowState != FormWindowState.Normal || message.Result.ToInt32() != 1) return;
+        var coord = message.LParam.ToInt64();
+        var position = PointToClient(new Point(unchecked((short)coord), unchecked((short)(coord >> 16))));
+        var x = position.X < Padding.Left ? -1 : position.X >= ClientSize.Width - Padding.Right ? 1 : 0;
+        var y = position.Y < Padding.Top ? -1 : position.Y >= ClientSize.Height - Padding.Bottom ? 1 : 0;
+        message.Result = (x, y) switch
+        {
+            (-1, -1) => 13, (1, -1) => 14, (-1, 1) => 16, (1, 1) => 17,
+            (-1, 0) => 10, (1, 0) => 11, (0, -1) => 12, (0, 1) => 15, _ => 1,
+        };
     }
 
     private async Task Executer(Func<Task> commande)
@@ -123,8 +341,6 @@ internal sealed class Fenetre : Form
 
     private static void Alerter(string message) => MessageBox.Show(message, "Miya Desktop", MessageBoxButtons.OK, MessageBoxIcon.Information);
     private static bool Confirmer(string message) => MessageBox.Show(message, "Miya Desktop", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK;
-    private void Afficher(bool local) { Show(); WindowState = FormWindowState.Normal; Activate(); onglets.SelectedIndex = local ? 1 : 0; }
-
     private async Task InitialiserWeb()
     {
         if (Program.Site.Scheme != "https" || Program.Site.AbsolutePath != "/" || Program.Site.Query.Length > 0
@@ -157,18 +373,18 @@ internal sealed class Fenetre : Form
         coeur.Navigate(new Uri(Program.Site, "espace").AbsoluteUri);
     }
 
-    private string NomSaisi()
+    private static string NomSaisi(string nom)
     {
-        var valeur = nom.Text.Trim();
+        var valeur = nom.Trim();
         return valeur.Length > 0 ? valeur : throw new InvalidOperationException("Indiquez le nom de cet ordinateur.");
     }
 
-    private async Task Connecter()
+    private async Task Connecter(string nom)
     {
         if (poste is not null) throw new InvalidOperationException("Ce poste est déjà connecté. Vous pouvez d’abord le déconnecter.");
         if (web.CoreWebView2 is null) throw new InvalidOperationException("Le navigateur intégré n’est pas encore prêt.");
         var verifier = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
-        approbation = Jumelage.Approbation(verifier, NomSaisi());
+        approbation = Jumelage.Approbation(verifier, NomSaisi(nom));
         paire = true;
         essaieApresConnexion = false;
         var preuve = approbation.Query.Split('&')[0].Split('=')[1][..8].ToUpperInvariant();
@@ -184,17 +400,21 @@ internal sealed class Fenetre : Form
                 poste = await Jumelage.ReprendreAsync(verifier, delai.Token);
             }
             Jumelage.Sauvegarder(poste);
+            OuvrirWeb("espace");
+            retour = "Ordinateur connecté. " + (chrome ? "Miya est prête à travailler." : "Installez Google Chrome pour lancer une mission.");
             Afficher(true);
         }
         finally { paire = false; approbation = null; }
     }
 
-    private async Task Recuperer()
+    private async Task Recuperer(string nom, string code)
     {
         if (poste is not null) throw new InvalidOperationException("Ce poste est déjà connecté.");
-        poste = await Jumelage.RecupererAsync(code.Text, NomSaisi());
-        code.Clear();
+        poste = await Jumelage.RecupererAsync(code, NomSaisi(nom));
         Jumelage.Sauvegarder(poste);
+        retour = "Ordinateur connecté.";
+        OuvrirWeb("espace");
+        Afficher(true);
     }
 
     private Task Migrer()
@@ -205,6 +425,8 @@ internal sealed class Fenetre : Form
         Robot.DesactiverAncienLanceur();
         poste ??= ancien;
         Jumelage.Sauvegarder(poste!);
+        RelirePoste();
+        retour = "Configuration récupérée. Testez la connexion avant de démarrer le robot.";
         return Task.CompletedTask;
     }
 
@@ -213,14 +435,13 @@ internal sealed class Fenetre : Form
         if (poste is null) throw new InvalidOperationException("Connectez ce poste à votre magasin.");
         poste = await Jumelage.EtatAsync(poste);
         Jumelage.Sauvegarder(poste);
-        nom.Text = poste.Nom ?? nom.Text;
-        Alerter("Connexion au magasin confirmée.");
+        retour = "Connexion au magasin confirmée." + (chrome ? " Miya est prête à travailler." : " Installez Google Chrome pour lancer une mission.");
     }
 
-    private async Task Renommer()
+    private async Task Renommer(string nom)
     {
         if (poste is null) throw new InvalidOperationException("Connectez ce poste à votre magasin.");
-        poste = await Jumelage.EtatAsync(poste, NomSaisi());
+        poste = await Jumelage.EtatAsync(poste, NomSaisi(nom));
         Jumelage.Sauvegarder(poste);
     }
 
@@ -231,6 +452,7 @@ internal sealed class Fenetre : Form
         await Jumelage.EtatAsync(poste, revoquer: true);
         Jumelage.Effacer();
         poste = null;
+        retour = "Cet ordinateur a été déconnecté.";
     }
 
     private Task Demarrer()
@@ -279,38 +501,9 @@ internal sealed class Fenetre : Form
         var fichier = await MisesAJour.Telecharger(disponible);
         await Commander("stop", confirmer: false);
         if (robot.Actif) return;
-        Process.Start(new ProcessStartInfo(fichier) { UseShellExecute = true })?.Dispose();
+        Program.InstallateurEnAttente = fichier;
         sortie = true;
         Close();
     }
 
-    private void Rafraichir()
-    {
-        var etat = robot.Lire();
-        var signal = etat is { } && etat.VuLe > DateTimeOffset.UtcNow.AddSeconds(-20);
-        var actif = robot.Actif;
-        var connecte = actif && signal && etat is { Connecte: true };
-        var statut = !actif ? robot.RepriseAControler ? "Arrêt en cours de mission · vérification nécessaire" : "Robot arrêté"
-            : !signal ? "Robot sans signal récent" : etat?.Etat switch {
-                "occupe" => "Mission en cours", "pause" => "Robot en pause", "arret" => "Robot s’arrête", _ => "Robot disponible",
-            };
-        resume.Text = poste is null ? "Poste non jumelé" : statut + (connecte ? " · connecté" : " · hors connexion");
-        detail.Text = $"{resume.Text}\nMagasin : {poste?.Magasin ?? "non renseigné"}\nPoste : {poste?.Nom ?? Environment.MachineName}\n"
-            + $"Version du robot : {etat?.Version ?? "non démarré"} · Miya Desktop {MisesAJour.Locale}\n"
-            + $"Dernier signal local : {etat?.VuLe.ToLocalTime().ToString("g") ?? "aucun"}\nNavigateur d’exécution : Google Chrome\n"
-            + (etat?.Mission is { Length:>0 } id ? "Mission : " + id + "\n" : "")
-            + (versionDisponible is { } v ? "Mise à jour signée disponible : " + v.Version : "");
-        if (etaitConnecte && !connecte && actif) zone.ShowBalloonTip(3_000, "Miya", "Le robot a perdu sa connexion. L’état reste consultable dans Miya Desktop.", ToolTipIcon.Warning);
-        etaitConnecte = connecte;
-    }
-
-    private sealed class ToolStripEtat : Panel
-    {
-        internal ToolStripEtat(Label message)
-        {
-            Dock = DockStyle.Bottom;
-            AutoSize = true;
-            Controls.Add(message);
-        }
-    }
 }

@@ -14,21 +14,73 @@ function session(qui) {
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 const rapport=[];
 async function scenario(nom, qui, largeur, fn) {
-  if (process.env.APERCU_SCENARIOS && !nom.includes(process.env.APERCU_SCENARIOS)) return;
+  if (process.env.APERCU_SCENARIOS && !process.env.APERCU_SCENARIOS.split("|").some(motif => nom.includes(motif))) return;
   const ctx=await browser.newContext({viewport:{width:largeur,height:900},isMobile:largeur<500,hasTouch:largeur<500,locale:"fr-FR"});
   if(qui)await ctx.addCookies([session(qui)]);
   const page=await ctx.newPage();
   try {
     await fn(page);
     rapport.push({nom,ok:true});console.log("OK",nom);
-  } catch(e) {rapport.push({nom,ok:false,erreur:String(e)});console.error("ECHEC",nom,String(e));}
+  } catch(e) {rapport.push({nom,ok:false,erreur:String(e)});console.error("ECHEC",nom,e.stack ?? String(e));}
   finally {await ctx.close();}
 }
 async function ouvrir(p,path) {
   const r=await p.goto(BASE+path,{waitUntil:"networkidle",timeout:60000});
   assert.equal(r?.status(),200);
 }
+async function choisirTheme(p, nom) {
+  const menu = p.locator("#menu-principal");
+  const bouton = menu.getByRole("button", { name: "Apparence", exact: true });
+  await bouton.waitFor();
+  if (await bouton.getAttribute("aria-expanded") !== "true") await bouton.click();
+  const theme = menu.getByRole("button", { name: nom, exact: true });
+  await theme.click();
+  await p.waitForFunction(n => document.querySelector(`#themes-navigation button[aria-label="${n}"]`)?.getAttribute("aria-pressed") === "true", nom);
+}
 try {
+  if (process.env.APERCU_POINTS_ECRITURE === "1") {
+    const captures = process.env.APERCU_POINTS_CAPTURES ?? "captures-stabilite";
+    mkdirSync(captures, { recursive: true });
+    await scenario("Points autonomes : constructeur et dossier existant","admin",1440,async p=>{
+      await ouvrir(p,"/espace/admin/taches/points-de-depart");
+      const formulaire = p.locator("#nouveau form").first();
+      await formulaire.getByLabel("Nom", { exact: true }).fill("Contrôler un dossier fictif");
+      await formulaire.getByLabel("Objectif", { exact: true }).fill("Vérifier la référence d’un dossier sans action externe");
+      await formulaire.getByLabel("Informations nécessaires, une par ligne").fill("Référence fictive");
+      await formulaire.getByLabel("Processus", { exact: true }).selectOption("nouveau");
+      await formulaire.getByLabel("Nom du processus").fill("Vérification fictive");
+      await formulaire.getByLabel("Fonctionnement général").fill("Confirmer la présence d’une référence");
+      await formulaire.getByLabel("Nom de l’étape").fill("Vérifier la référence fictive");
+      await formulaire.getByLabel("Mini-tâche", { exact: true }).selectOption("nouvelle");
+      await formulaire.getByLabel("Instructions de la mini-tâche, une par ligne").fill("Comparer la référence fictive au dossier");
+      await formulaire.getByLabel("Publié dans Nouvelle vente").check();
+      assert.equal(await formulaire.getByText("Règle historique de secours").count(), 0);
+      await p.screenshot({path: captures + "/points-constructeur.png", fullPage:true});
+      await formulaire.getByRole("button", { name: "Créer le point de départ" }).click();
+      await formulaire.getByText("Point de départ enregistré.").waitFor();
+    });
+    await scenario("Points autonomes : départs dans Nouvelle vente","opticien",1440,async p=>{
+      await ouvrir(p,"/espace/vente");
+      await p.getByRole("checkbox", { name: /Contrôler un dossier fictif/ }).check();
+      await p.getByRole("textbox", { name: "Référence fictive" }).fill("SIM-02");
+      assert.equal(await p.locator('select[name="depart"]').inputValue(), "");
+      await p.screenshot({path: captures + "/points-nouvelle-vente.png", fullPage:true});
+    });
+    await scenario("Points autonomes : suivi du dossier existant","opticien",1440,async p=>{
+      await ouvrir(p,"/espace/dossiers/d0000000-0000-4000-8000-000000000001");
+      await p.getByText("Démarrer un processus",{exact:true}).click();
+      await p.getByRole("checkbox", { name: "Contrôler un dossier fictif" }).check();
+      await p.getByRole("textbox",{name:"Référence fictive"}).fill("SIM-03");
+      await p.getByRole("button",{name:"Démarrer le parcours"}).click();
+      const parcours = p.getByText("Parcours du dossier",{exact:true});
+      await parcours.click();
+      await p.screenshot({path: captures + "/points-dossier-existant.png", fullPage:true});
+      await p.getByRole("checkbox",{name:"Je confirme avoir vérifié cette étape."}).check();
+      await p.getByRole("button",{name:"Confirmer l’étape"}).click();
+      await p.getByText(/Comparer la référence fictive au dossier · Confirmée/).waitFor();
+      await p.screenshot({path: captures + "/points-dossier-confirme.png", fullPage:true});
+    });
+  }
   await scenario("Navigation mobile et retour focus","opticien",390,async p=>{
     await ouvrir(p,"/espace/assistant");
     const btn=p.getByRole("button",{name:"Ouvrir le menu",exact:true});
@@ -44,7 +96,7 @@ try {
   });
   await scenario("Thème et barre latérale persistants","opticien",1440,async p=>{
     await ouvrir(p,"/espace/dossiers");
-    await p.locator("#menu-principal").getByRole("combobox",{name:"Apparence",exact:true}).selectOption("sombre");
+    await choisirTheme(p, "Sombre");
     await p.waitForFunction(()=>document.documentElement.dataset.theme==="dark");
     await p.getByRole("button",{name:"Réduire la barre latérale",exact:true}).click();
     await p.waitForFunction(()=>document.documentElement.dataset.barre==="reduite");
@@ -103,7 +155,7 @@ try {
   });
   await scenario("Assistant créateur : géométrie, clics et historique unique","admin",1734,async p=>{
     await ouvrir(p,"/espace/admin/assistant");
-    await p.locator("#menu-principal").getByRole("combobox",{name:"Apparence",exact:true}).selectOption("sombre");
+    await choisirTheme(p, "Sombre");
     const nav=p.locator("#menu-principal"),chat=p.locator(".assistant-espace .chat");
     assert.equal(await p.locator(".assistant-liste").count(),0);
     const n=await nav.boundingBox(),c=await chat.boundingBox();
@@ -113,8 +165,8 @@ try {
     const composer=await p.locator(".chat-saisie .composer").boundingBox();
     const accueil=await p.locator(".chat-accueil").boundingBox();
     assert.ok(composer&&accueil&&c&&Math.abs(composer.x+composer.width/2-(c.x+c.width/2))<2);
-    assert.ok(composer&&composer.width<=760.5&&composer.y+composer.height>450,"La saisie de la nouvelle conversation doit être sous le centre.");
-    assert.ok(accueil && composer && composer.y > accueil.y + accueil.height,"Le champ de saisie doit suivre les actions.");
+    assert.ok(composer&&composer.width<=760.5&&composer.y>700,"La saisie de la nouvelle conversation doit être près de la partie inférieure.");
+    assert.ok(accueil && composer && composer.y > accueil.y + accueil.height + 70,"La zone de saisie doit être nettement séparée de l’accueil.");
     const historique=nav.getByRole("button",{name:"Conversations récentes"});
     await historique.click();
     await p.reload({waitUntil:"networkidle"});
@@ -142,7 +194,7 @@ try {
     assert.equal(await p.getByRole("textbox",{name:"Message",exact:true}).inputValue(),"Où en sont les essais cette semaine ?");
     await p.getByRole("textbox",{name:"Message",exact:true}).fill("");
     await p.screenshot({path:"captures-stabilite/assistant-createur-sombre.png"});
-    await p.locator("#menu-principal").getByRole("combobox",{name:"Apparence",exact:true}).selectOption("clair");
+    await choisirTheme(p, "Clair");
     await p.screenshot({path:"captures-stabilite/assistant-createur-clair.png"});
     await nav.getByRole("link",{name:"Intelligence Miya",exact:true}).click();
     await p.waitForURL("**/espace/admin/intelligence");
@@ -161,15 +213,69 @@ try {
     await p.locator(".chat .message").first().waitFor();
     const compositeur = await p.locator(".chat-saisie").boundingBox();
     assert.ok(compositeur && compositeur.y + compositeur.height >= 896,"La saisie reste en bas dans une conversation active.");
-    const titre=p.locator(".nav-conversations .nav-lien[title]").last();
+    const titre=p.locator('.nav-conversations a[href*="00000000-0000-4000-8000-000000000002"]');
     assert.ok((await titre.getAttribute("title"))?.length > 100,"Le titre complet est disponible.");
     assert.equal(await titre.locator(".nav-libelle").evaluate(e=>e.scrollWidth > e.clientWidth),true);
     await p.setViewportSize({width:1024,height:540});
     assert.equal(await p.locator(".nav-defile").evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
     assert.equal(await p.getByRole("button",{name:"Se déconnecter",exact:true}).isVisible(),true);
     await p.getByRole("button",{name:"Réduire la barre latérale",exact:true}).click();
-    assert.equal(await p.getByRole("combobox",{name:"Apparence",exact:true}).isEnabled(),true);
+    assert.equal(await p.getByRole("button",{name:"Apparence",exact:true}).isEnabled(),true);
+    await p.getByRole("button",{name:"Agrandir la barre latérale",exact:true}).click();
+    const texte = p.getByRole("textbox", { name: "Message", exact: true });
+    const petit = await texte.boundingBox();
+    await texte.fill("Première ligne\nDeuxième ligne\nTroisième ligne\nQuatrième ligne");
+    assert.ok((await texte.boundingBox()).height > petit.height, "Le compositeur s’agrandit avec le texte.");
+    const fil = p.locator(".chat-fil");
+    await fil.evaluate(e => { e.scrollTop = 0; });
+    assert.ok(await fil.evaluate(e => e.scrollHeight > e.clientHeight), "Le fil défile indépendamment.");
     await p.screenshot({path:"captures-stabilite/assistant-conversation-active.png"});
+  });
+  await scenario("Navigation : apparence rétractable, masquage, historique et zoom","admin",1440,async p=>{
+    await ouvrir(p,"/espace/admin/assistant");
+    const nav = p.locator("#menu-principal");
+    const pied = nav.locator(".nav-pied");
+    const apparence = nav.getByRole("button", { name: "Apparence", exact: true });
+    const ferme = await pied.boundingBox();
+    await choisirTheme(p, "Clair");
+    assert.ok((await pied.boundingBox()).height > ferme.height);
+    await choisirTheme(p, "Sombre");
+    await choisirTheme(p, "Système");
+    assert.equal(await p.locator("html").getAttribute("data-theme"), null);
+    await apparence.click();
+    assert.equal(await apparence.getAttribute("aria-expanded"), "false");
+    assert.equal((await pied.boundingBox()).height, ferme.height);
+    const groupe = nav.getByRole("button", { name: "Replier Magasin pilote" });
+    const groupePresent = await groupe.count();
+    if (groupePresent) await groupe.click();
+    await nav.getByRole("button", { name: "Toutes les conversations" }).click();
+    assert.ok(await nav.locator(".nav-conversation-ligne").count() >= 40);
+    await p.reload({ waitUntil: "networkidle" });
+    await nav.getByRole("button", { name: "Afficher moins" }).waitFor();
+    assert.equal(await apparence.getAttribute("aria-expanded"), "false");
+    if (groupePresent) await nav.getByRole("button", { name: "Déplier Magasin pilote" }).waitFor();
+    const cdp = await p.context().newCDPSession(p);
+    for (const [largeur, hauteur, zoom] of [[1440,900,1],[1440,900,1.25],[1440,900,1.5],[1366,768,1],[2560,1440,1.5]]) {
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width: Math.floor(largeur / zoom), height: Math.floor(hauteur / zoom), deviceScaleFactor: zoom, mobile: false });
+      assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      assert.equal(await nav.locator(".nav-defile").evaluate(e => e.scrollWidth <= e.clientWidth), true);
+      assert.equal(await nav.getByRole("button", { name: "Se déconnecter", exact: true }).isVisible(), true);
+      const composer = await p.locator(".chat-saisie .composer").boundingBox();
+      const hauteurUtile = Math.floor(hauteur / zoom);
+      assert.ok(composer && composer.y > hauteurUtile * 0.68, "La saisie reste dans le tiers inférieur.");
+      await p.screenshot({path:`captures-stabilite/navigation-${largeur}x${hauteur}-zoom-${zoom * 100}.png`,scale:"css"});
+    }
+    await cdp.send("Emulation.clearDeviceMetricsOverride");
+    await nav.getByRole("button", { name: "Masquer la barre latérale" }).click();
+    await nav.waitFor({ state: "hidden" });
+    const ouvrirBarre = p.getByRole("button", { name: "Afficher la barre latérale" });
+    assert.equal(await ouvrirBarre.evaluate(el => document.activeElement === el), true);
+    await p.screenshot({path:"captures-stabilite/navigation-masquee.png"});
+    await p.reload({ waitUntil: "networkidle" });
+    await ouvrirBarre.click();
+    await nav.waitFor();
+    await choisirTheme(p, "Clair");
+    await p.screenshot({path:"captures-stabilite/navigation-apparence-historique.png"});
   });
   await scenario("Formulaire stable pendant un clic réel","opticien",1440,async p=>{
     await ouvrir(p,"/espace/vente");

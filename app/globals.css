@@ -87,7 +87,7 @@ a:hover { text-decoration: none; }
 .nav-lien:active { transform: scale(.985); }
 .nav-lien.actif { background: var(--nav-actif); font-weight: 600; box-shadow: var(--shadow); }
 .nav-lien.actif svg { color: var(--text); }
-.nav-lien.conversation { font-size: .86rem; color: var(--muted); }
+.nav-lien.nav-conversation-lien { font-size: .86rem; color: var(--muted); }
 .nav-libelle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav-badge { margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: var(--primary); color: var(--primary-text); font-size: .72rem; font-weight: 600; display: grid; place-items: center; }
 .nav-badge.point { position: absolute; top: -2px; right: -6px; min-width: 9px; width: 9px; height: 9px; padding: 0; background: var(--err); }

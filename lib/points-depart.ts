@@ -6,9 +6,10 @@ export const DOCS_DEPART = ["Ordonnance", "Carte mutuelle", "Attestation Vitale"
 export const ETAPES_DEPART_CONFIGURATION = ["pec_a_faire", "attente_document", "devis", "commande", "a_facturer", "facture"] as const;
 export const pointSchema = z.object({
   nom: z.string().trim().min(1).max(120), description: z.string().trim().max(1500),
-  heritage: z.enum(["pec", "devis", "facturer", "ra"]), processus_id: z.string().uuid(),
+  objectif: z.string().trim().max(1500).optional(),
+  heritage: z.enum(["pec", "devis", "facturer", "ra"]).nullable().optional(), processus_id: z.string().uuid(),
   etape_entree: z.enum(ETAPES_DEPART_CONFIGURATION).nullable().optional(),
-  requis: z.array(z.enum(INFOS_DEPART)).max(INFOS_DEPART.length), documents: z.array(z.enum(DOCS_DEPART)).max(DOCS_DEPART.length),
+  requis: z.array(z.string().trim().min(1).max(100)).max(25), documents: z.array(z.string().trim().min(1).max(100)).max(25),
   deja_realise: z.string().trim().max(1500), position: z.coerce.number().int().min(0).max(999),
   magasin_id: z.string().uuid().nullable(), actif: z.boolean(), publie: z.boolean(),
 });
@@ -30,7 +31,7 @@ export function choisirMethode(methodes: readonly Methode[], competence: string,
   return candidates.length === 1 ? candidates[0] : null;
 }
 
-import { etapesDe } from "./taches-miya";
+import { etapesDe, type Etape } from "./taches-miya";
 import { conditionVente, type ChoixVente } from "./vente";
 
 export type TacheProcessus = {
@@ -40,20 +41,36 @@ export type TacheProcessus = {
 export type PlanProcessus = {
   id: string; titre: string; version: string; site: string | null;
   formation?: string;
-  etapes: { texte: string; attention?: string; mode: string; enfant?: PlanProcessus; blocage?: string }[];
+  etapes: (Pick<Etape, "texte" | "attention" | "exception" | "information" | "reussite"> & { mode: string; enfant?: PlanProcessus; blocage?: string })[];
 };
 export function instantaneProcessus(
   processus: TacheProcessus, catalogue: readonly TacheProcessus[], methodes: readonly Methode[],
-  plateformes: readonly string[], magasin: string, vente: ChoixVente,
+  plateformes: readonly string[], magasin: string, vente: ChoixVente | null, informations: Readonly<Record<string, string>> = {},
 ) {
   const index = new Map(catalogue.map((t) => [t.id, t]));
   const indisponibles = new Set<string>();
-  const parcourir = (t: TacheProcessus, chemin: string[]): PlanProcessus => ({
-    id: t.id, titre: t.titre, version: t.updated_at, site: t.site,
-    formation: etapesDe(t)[0]?.proposition_surveillee,
-    etapes: etapesDe(t).flatMap((e) => {
-      if (e.condition && conditionVente(e.condition, vente) === (e.mode === "sinon")) return [];
-      const etape = { texte: e.texte, attention: e.attention, mode: e.mode ?? "obligatoire" };
+  const parcourir = (t: TacheProcessus, chemin: string[]): PlanProcessus => {
+    const retenues = new Set<string>();
+    return {
+      id: t.id, titre: t.titre, version: t.updated_at, site: t.site,
+      formation: etapesDe(t)[0]?.proposition_surveillee,
+      etapes: etapesDe(t).flatMap((e) => {
+        const etape = { texte: e.texte, attention: e.attention, exception: e.exception, information: e.information,
+          reussite: e.reussite, mode: e.mode ?? "obligatoire" };
+        if (e.condition_information) {
+          const { champ, valeur } = e.condition_information;
+          if (!Object.hasOwn(informations, champ) || !informations[champ]) {
+            return [{ ...etape, blocage: `Information manquante pour évaluer la condition · ${champ}.` }];
+          }
+          if ((informations[champ] === valeur) === (e.mode === "sinon")) return [];
+        } else if (e.condition) {
+          if (!vente) return [{ ...etape, blocage: "Les choix de vente nécessaires à cette condition manquent dans le dossier." }];
+          if (conditionVente(e.condition, vente) === (e.mode === "sinon")) return [];
+        }
+        if (e.dependances?.some((id) => !retenues.has(id))) {
+          return [{ ...etape, blocage: "Une étape requise en amont n’a pas pu être retenue." }];
+        }
+        if (e.cle) retenues.add(e.cle);
       if (!e.brique) return [etape];
       const universelle = methodes.some((m) => m.competence_id === e.brique);
       const methode = universelle ? choisirMethode(methodes, e.brique, plateformes, magasin) : null;
@@ -62,9 +79,55 @@ export function instantaneProcessus(
         || (methode && cible.site !== methode.plateforme) || chemin.includes(cible.id) || chemin.length > 6 || (cible.site && !plateformes.includes(cible.site));
       if (bloquee || !cible) { indisponibles.add(index.get(e.brique)?.titre ?? e.texte ?? "Mini-tâche"); return [{ ...etape, blocage: "Méthode compatible ou accès manquant." }]; }
       return [{ ...etape, enfant: parcourir(cible, [...chemin, cible.id]) }];
-    }),
-  });
+      }),
+    };
+  };
   const plan = parcourir(processus, [processus.id]);
-  if (processus.site && !plateformes.includes(processus.site)) indisponibles.add(processus.titre);
+  if (processus.site && !plateformes.includes(processus.site)) {
+    indisponibles.add(processus.titre);
+    plan.etapes = [{ texte: processus.titre, mode: "obligatoire", blocage: "Accès à la plateforme manquant." }];
+  }
   return { plan, indisponibles: [...indisponibles] };
 }
+
+export function exigencesPoints(points: readonly Pick<PointDepart, "requis" | "documents">[]) {
+  return {
+    informations: [...new Set(points.flatMap((point) => point.requis))],
+    documents: [...new Set(points.flatMap((point) => point.documents))],
+  };
+}
+
+export function cleExigence(type: "information" | "document", nom: string) {
+  return `point_${type}_${encodeURIComponent(nom)}`;
+}
+
+export function combinerPlans(plans: readonly PlanProcessus[], nom: string): PlanProcessus {
+  if (!plans.length) throw new Error("Un parcours doit contenir au moins un processus.");
+  if (plans.length === 1) return plans[0];
+  const vus = new Set<string>();
+  const unique = (plan: PlanProcessus): PlanProcessus | undefined => {
+    const cle = `${plan.id}:${plan.version}`;
+    if (vus.has(cle)) return;
+    vus.add(cle);
+    const etapes = plan.etapes.flatMap((etape) => {
+      if (!etape.enfant || etape.mode !== "obligatoire" || etape.blocage) return [etape];
+      const enfant = unique(etape.enfant);
+      return enfant ? [{ ...etape, enfant }] : [];
+    });
+    return etapes.length || plan.formation || !plan.etapes.length ? { ...plan, etapes } : undefined;
+  };
+  return {
+    id: plans[0].id, titre: nom, version: plans.map((p) => `${p.id}:${p.version}`).join("|"), site: null,
+    etapes: plans.flatMap((plan) => {
+      const enfant = unique(plan);
+      return enfant ? [{ texte: plan.titre, mode: "obligatoire", enfant }] : [];
+    }),
+  };
+}
+
+export type ParcoursPoints = {
+  points: { id: string; nom: string }[];
+  informations: Record<string, string>;
+  pieces: Record<string, string>;
+  processus: { plan: PlanProcessus; indisponibles: string[] };
+};

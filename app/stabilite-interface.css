@@ -23,8 +23,8 @@ html, body { min-width:0; max-width:100%; overflow-x:clip; }
 .nav .compte-texte small,.nav .compte-texte strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .nav-conversation-ligne { display:flex; align-items:center; min-width:0; gap:2px; border-radius:10px; }
 .nav-conversation-ligne:hover { background:var(--nav-hover); }
-.nav-conversation-ligne .conversation { flex:1; min-width:0; }
-.nav-conversation-ligne .conversation .nav-libelle { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.nav-conversation-ligne > .nav-conversation-lien { flex:1 1 0; min-width:0; }
+.nav .nav-conversation-lien .nav-libelle { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .nav-conversation-ligne > button.supprimer { flex:none; width:36px; height:40px; min-height:40px; padding:0; border:0; background:transparent; color:var(--muted); box-shadow:none; }
 .nav-conversation-ligne > button.supprimer:hover { color:var(--text); background:var(--hover); }
 .nav-historique-plus { padding:8px; min-height:44px; color:var(--muted); background:transparent; border:0; box-shadow:none; font-size:13px; white-space:normal; }

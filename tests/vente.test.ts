@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { COUVERTURES, RESPONSABLES_VERRES, TYPES_OPTIQUES, lireVente } from "../lib/vente";
-import { choisirMethode, instantaneProcessus, pointSchema, type Methode, type TacheProcessus } from "../lib/points-depart";
+import { choisirMethode, cleExigence, combinerPlans, exigencesPoints, instantaneProcessus, pointSchema, type Methode, type TacheProcessus } from "../lib/points-depart";
 
 function formulaire(champs: Record<string, string> = {}) {
   const f = new FormData();
@@ -77,9 +77,37 @@ test("l’instantané fige les versions, applique Si/Sinon et signale les métho
   assert.deepEqual(instantaneProcessus(tache("principal", [{ texte: "Boucle", brique: "principal" }]), [principal], [], [], "look", vente).indisponibles, ["principal"]);
 });
 
-test("point de départ : rejette les prérequis étrangers au formulaire", () => {
+test("point de départ : prérequis libres et limites, sans règle historique obligatoire", () => {
   const point = { nom: "Après contrôle", description: "", heritage: "devis", processus_id: "12345678-0000-4000-8000-000000000001",
     requis: ["mutuelle"], documents: ["Ordonnance"], deja_realise: "Contrôle", position: 2, magasin_id: null, actif: true, publie: false };
   assert.equal(pointSchema.safeParse(point).success, true);
-  assert.equal(pointSchema.safeParse({ ...point, requis: ["secret"] }).success, false);
+  const { heritage: _, ...autonome } = point;
+  assert.equal(pointSchema.safeParse({ ...autonome, objectif: "Rapprocher le dossier", requis: ["Référence de vente"], documents: ["Relevé de remboursement"] }).success, true);
+  assert.equal(pointSchema.safeParse({ ...autonome, requis: [" "] }).success, false);
+  assert.equal(pointSchema.safeParse({ ...autonome, documents: ["x".repeat(101)] }).success, false);
+  assert.equal(pointSchema.safeParse({ ...autonome, processus_id: "devis" }).success, false);
+});
+
+test("les points compatibles partagent leurs prérequis et leurs méthodes identiques", () => {
+  assert.deepEqual(exigencesPoints([
+    { requis: ["mutuelle", "Référence"], documents: ["Ordonnance"] },
+    { requis: ["Référence"], documents: ["Ordonnance", "Devis"] },
+  ]), { informations: ["mutuelle", "Référence"], documents: ["Ordonnance", "Devis"] });
+  assert.notEqual(cleExigence("information", "Référence"), cleExigence("document", "Référence"));
+  const methode = { id: "m", version: "1", titre: "Rechercher", site: "MyEasy", etapes: [], formation: "demo" };
+  const processus = (id: string, version: string) => ({
+    id, version, titre: id, site: null, etapes: [{ texte: "Rechercher", mode: "obligatoire", enfant: { ...methode, version } }],
+  });
+  const a = processus("a", "1"), b = processus("b", "1"), c = processus("c", "2");
+  const plan = combinerPlans([a, b, a, c], "Parcours");
+  assert.deepEqual(plan.etapes.map(({ enfant }) => enfant?.etapes.map((e) => e.enfant?.version)), [["1"], ["2"]]);
+});
+
+test("dossier existant : une condition non renseignée se bloque au lieu de choisir une branche", () => {
+  const tache: TacheProcessus = {
+    id: "p", titre: "Vérifier", site: null, declencheur: "manuel", procedure: null, updated_at: "1",
+    etapes: [{ texte: "Couvrir", mode: "si", condition: "garanties" }],
+  };
+  const { plan } = instantaneProcessus(tache, [], [], [], "look", null);
+  assert.match(plan.etapes[0].blocage ?? "", /choix de vente/);
 });

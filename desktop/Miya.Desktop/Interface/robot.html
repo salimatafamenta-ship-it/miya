@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Robot du magasin</title><link rel="stylesheet" href="miya.css"><script defer src="interface.js"></script></head>
+<body data-vue="robot">
+<main class="espace">
+  <header class="introduction"><p class="rubrique">MIYA DESKTOP</p><h1 id="titre">Bienvenue dans Miya</h1><p id="description">Connectez cet ordinateur au magasin pour commencer.</p></header>
+  <p id="retour" class="retour" role="status" hidden></p>
+  <section class="carte" id="connexion-initiale" aria-labelledby="titre-jumelage">
+    <h2 id="titre-jumelage">Préparer cet ordinateur</h2>
+    <p id="connexion-aide">Donnez un nom au poste. Miya ouvrira la connexion au compte et vous présentera le magasin à autoriser.</p>
+    <label for="nom-initial">Nom de l’ordinateur</label>
+    <input id="nom-initial" maxlength="60" autocomplete="off">
+    <div class="actions">
+      <button type="button" class="principal" data-action="connecter">Connecter mon ordinateur</button>
+      <button type="button" data-action="migrer" id="migration" hidden>Récupérer mon ancienne installation</button>
+    </div>
+    <p id="prerequis-initial" class="info" hidden></p>
+  </section>
+  <section class="carte" id="carte-robot" aria-labelledby="titre-robot" hidden>
+    <div class="en-tete-carte"><div><p class="rubrique">POSTE DE TRAVAIL</p><h2 id="titre-robot">État du robot</h2></div><span class="badge" id="statut"></span></div>
+    <dl class="indicateurs">
+      <div><dt>Magasin</dt><dd id="magasin"></dd></div><div><dt>Ordinateur</dt><dd id="nom-poste"></dd></div>
+      <div><dt>Dernière connexion</dt><dd id="vue"></dd></div><div><dt>Versions</dt><dd id="versions"></dd></div>
+      <div id="mission-ligne" hidden><dt>Mission en cours</dt><dd><button type="button" class="lien" data-action="mission">Ouvrir la mission dans Miya</button></dd></div>
+    </dl>
+    <p id="prerequis" class="info" hidden></p>
+    <div class="actions" id="actions-robot">
+      <button class="principal" type="button" data-action="demarrer" id="demarrer">Démarrer</button>
+      <button type="button" data-action="pause" id="pause">Mettre en pause</button>
+      <button class="principal" type="button" data-action="resume" id="resume">Reprendre</button>
+      <button type="button" data-action="restart" id="restart">Redémarrer</button>
+      <button type="button" data-action="stop" id="stop">Arrêter</button>
+    </div>
+  </section>
+  <section class="carte" id="parametres" aria-labelledby="titre-parametres" hidden>
+    <h2 id="titre-parametres">Paramètres de l’ordinateur</h2>
+    <label for="nom">Nom de l’ordinateur</label>
+    <div class="actions nom"><input id="nom" maxlength="60" autocomplete="off"><button type="button" data-action="renommer">Enregistrer le nom</button></div>
+    <label class="case"><input id="demarrage" type="checkbox"> Ouvrir Miya au démarrage de Windows</label>
+    <button type="button" class="lien" data-action="deconnecter">Déconnecter cet ordinateur</button>
+  </section>
+  <details class="carte diagnostic"><summary>Diagnostics et assistance</summary>
+    <div class="actions">
+      <button type="button" data-action="tester" id="test-connexion">Tester la connexion</button><button type="button" data-action="mise-a-jour">Vérifier les mises à jour</button>
+      <button type="button" data-action="assistance">Ouvrir l’assistance</button>
+    </div>
+    <p id="mise-a-jour-info"></p><p id="navigateur"></p><p id="identifiant"></p>
+    <details id="depannage"><summary>Connexion avec un code de secours</summary>
+      <div class="actions nom"><label for="code">Code de secours</label><input id="code" maxlength="9" autocomplete="off">
+      <button type="button" data-action="recuperer">Utiliser le code</button></div>
+    </details>
+    <button type="button" data-action="quitter" class="lien">Quitter complètement Miya</button>
+  </details>
+  <p class="note">Fermer la fenêtre laisse le robot fonctionner dans la zone de notification. Un arrêt ou un redémarrage ordinaire attend la fin de la mission en cours.</p>
+</main></body></html>

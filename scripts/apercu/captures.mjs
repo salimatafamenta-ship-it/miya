@@ -16,7 +16,7 @@ import { UTILISATEURS } from "./donnees.mjs";
 const BASE = process.env.APERCU_URL ?? "http://localhost:3100";
 const sortie = process.argv[2] ?? "captures";
 const themes = (process.argv.find((a) => a.startsWith("--theme="))?.slice(8) ?? "clair").split(",");
-const motif = process.argv.find((a) => a.startsWith("--pages="))?.slice(8);
+const motifs = process.argv.find((a) => a.startsWith("--pages="))?.slice(8).split("|");
 const largeurs = (process.argv.find((a) => a.startsWith("--largeurs="))?.slice(11) ?? "pc,mobile").split(",");
 mkdirSync(sortie, { recursive: true });
 
@@ -25,10 +25,10 @@ const PAGES = {
   public: ["/", "/login", "/inscription", "/mentions-legales", "/confidentialite"],
   opticien: ["/espace/assistant", "/espace/a-traiter", "/espace/finance", "/espace/competences", "/espace/agents/ordonnance", "/espace/agents/prise_en_charge", "/espace/agents/facturation", "/bienvenue", "/espace/dossiers", `/espace/dossiers/${ID("d", 1)}`, "/espace/vente", "/espace/missions", `/espace/missions/${ID("f", 1)}`,
     "/espace/emails", "/espace/factures", "/espace/tableau", "/espace/stock", "/espace/historique", "/espace/robot",
-    "/espace/connaissances", "/espace/support", "/espace/reglages", "/espace/acces", "/espace/magasin", "/espace"],
+    "/espace/connaissances", "/espace/documentation", "/espace/support", "/espace/reglages", "/espace/acces", "/espace/magasin", "/espace"],
   admin: ["/espace/admin/intelligence", "/espace/admin/intelligence?espace=former", "/espace/admin/intelligence?espace=tester", "/espace/admin/intelligence?espace=ameliorer", "/espace/admin/intelligence?espace=automatiser", "/espace/admin/magasin-pilote", "/espace/admin/magasin-pilote?vue=outils", "/espace/admin/assistant", "/espace/admin/pilotage", "/espace/admin/tickets", `/espace/admin/tickets/${ID("7", 1)}`,
     "/espace/admin/clients", `/espace/admin/clients/b0000000-0000-4000-8000-000000000002`, "/espace/admin/facturation",
-    "/espace/admin/marketing", "/espace/admin/taches", `/espace/admin/taches/${ID("9", 10)}`, `/espace/admin/taches/${ID("9", 1)}`,
+    "/espace/admin/marketing", "/espace/admin/taches", "/espace/admin/taches/points-de-depart", `/espace/admin/taches/${ID("9", 10)}`, `/espace/admin/taches/${ID("9", 1)}`,
     "/espace/admin", "/espace/admin?vue=propositions", "/espace/admin?vue=regles", "/espace/admin?vue=corrections", "/espace/admin/automatisations", "/espace/admin/automatisations?vue=planifier", "/espace/admin/taches?action=montrer", "/espace/admin/taches?action=creer", "/espace/apprendre", "/espace/admin/parametres", "/espace/admin/consommation", "/espace/admin/robots"],
 };
 
@@ -54,7 +54,7 @@ for (const [qui, pages] of Object.entries(PAGES)) {
     if (qui !== "public") await ctx.addCookies([cookieSession(qui)]);
     const page = await ctx.newPage();
     for (const chemin of pages) {
-      if (motif && !chemin.includes(motif)) continue;
+      if (motifs && !motifs.some((motif) => chemin.includes(motif))) continue;
       const erreurs = [];
       page.removeAllListeners("console"); page.removeAllListeners("pageerror");
       page.on("console", (m) => { if (m.type() === "error") erreurs.push(m.text().slice(0, 300)); });

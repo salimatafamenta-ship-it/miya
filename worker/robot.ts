@@ -1812,13 +1812,14 @@ async function battementNonJumele() {
 async function boucle() {
   console.log(`Robot navigateur démarré (mode ${MODE === "local" ? "PC du magasin, Google Chrome" : "cloud"}, version ${VERSION_ROBOT.slice(0, 7)}).`);
   const desktop = creerControleDesktop({ repertoire: MODE === "local" ? process.env.MIYA_DESKTOP_CONTROL : undefined, version: VERSION_ROBOT });
+  const versionDesktop = desktop.actif ? process.env.MIYA_DESKTOP_VERSION : undefined;
   for (;;) {
     let pausePoste = false;
     if (JUMELE) {
       // Robot Miya : signal de vie, abonnement et demandes de l'opticien passent par le serveur
       try {
         const b = await serveur<{ abonnement_actif: boolean; reconnecter_google: boolean; pause_demandee?: boolean }>("battement", {
-          version: VERSION_ROBOT, construit_le: CONSTRUIT_LE, demarre_le: DEMARRE_LE,
+          version: VERSION_ROBOT, construit_le: CONSTRUIT_LE, demarre_le: DEMARRE_LE, version_desktop: versionDesktop,
         });
         pausePoste = b.pause_demandee === true;
         desktop.connexion(b.abonnement_actif);
@@ -1853,7 +1854,7 @@ async function boucle() {
       if (signalEnCours) return;
       signalEnCours = true;
       const signal = JUMELE
-        ? serveur("battement", { version: VERSION_ROBOT, demarre_le: DEMARRE_LE, occupe: true })
+        ? serveur("battement", { version: VERSION_ROBOT, demarre_le: DEMARRE_LE, occupe: true, version_desktop: versionDesktop })
         : battementNonJumele();
       void signal.catch(() => {}).finally(() => { signalEnCours = false; });
     }, 20_000) : undefined;

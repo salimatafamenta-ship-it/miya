@@ -21,7 +21,7 @@ export default async function NouvelleVente() {
         </div>
         {user.app_metadata?.role === "admin" && <Link href="/espace/admin/taches/points-de-depart#nouveau" className="btn secondaire">+ Créer un point de départ</Link>}
       </header>
-      <FormulaireVente idVente={crypto.randomUUID()} points={points.map(({ id, nom, description, requis, documents, deja_realise }) => ({ id, nom, description, requis, documents, deja_realise }))} />
+      <FormulaireVente idVente={crypto.randomUUID()} points={points.map(({ id, nom, description, objectif, requis, documents, deja_realise }) => ({ id, nom, description, objectif, requis, documents, deja_realise }))} />
     </div>
   );
 }

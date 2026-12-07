@@ -95,6 +95,7 @@ internal sealed class Robot
         lancement.Environment["APP_URL"] = Program.Site.AbsoluteUri.TrimEnd('/');
         lancement.Environment["MIYA_JETON"] = poste.Jeton;
         lancement.Environment["MIYA_DESKTOP_CONTROL"] = controle;
+        lancement.Environment["MIYA_DESKTOP_VERSION"] = MisesAJour.Locale.ToString();
         lancement.Environment.Remove("NODE_OPTIONS");
         lancement.Environment.Remove("NODE_PATH");
         lancement.Environment["CHROME_PROFIL"] = Path.Combine(Program.Racine, "chrome-profil");

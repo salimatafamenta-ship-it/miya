@@ -14,7 +14,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import {
   BarChart3, BookOpen, Bot, Building2, ChevronDown, CreditCard, FlaskConical, FolderOpen, Gauge, GraduationCap, History, KeyRound,
   LayoutDashboard, Lightbulb, LifeBuoy, ListChecks, LogOut, Mail, Megaphone, Menu, MessageSquare, Monitor, Moon,
-  MoreHorizontal, PackagePlus, PanelLeftClose, PanelLeftOpen, Plus, Receipt, Settings, SlidersHorizontal, SquarePen, Store,
+  MoreHorizontal, PackagePlus, PanelLeft, PanelLeftClose, PanelLeftOpen, Plus, Receipt, Settings, SlidersHorizontal, SquarePen, Store,
   Sun, Workflow, X, type LucideIcon,
 } from "lucide-react";
 
@@ -40,6 +40,18 @@ function Icone({ nom, taille = 20 }: { nom: string; taille?: number }) {
 }
 
 type Theme = "clair" | "sombre" | "systeme";
+type Barre = "ouverte" | "reduite" | "masquee";
+const THEMES = [
+  { id: "clair", nom: "Clair", Icone: Sun },
+  { id: "sombre", nom: "Sombre", Icone: Moon },
+  { id: "systeme", nom: "Système", Icone: Monitor },
+] as const;
+
+function changerBarre(etat: Barre) {
+  document.documentElement.dataset.barre = etat;
+  try { localStorage.setItem("miya-barre", etat); } catch { /* stockage indisponible */ }
+  window.dispatchEvent(new CustomEvent("miya-barre", { detail: etat }));
+}
 function lireTheme(): Theme {
   try { const t = localStorage.getItem("miya-theme"); return t === "clair" || t === "sombre" ? t : "systeme"; } catch { return "systeme"; }
 }
@@ -64,6 +76,7 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
   const chemin = usePathname();
   const [ouvert, setOuvert] = useState(false);
   const [reduite, setReduite] = useState(false);
+  const [apparenceOuverte, setApparenceOuverte] = useState(false);
   const [theme, setTheme] = useState<Theme>("systeme");
   const [preferencesPretes, setPreferencesPretes] = useState(false);
   const [replies, setReplies] = useState<Record<string, boolean>>({});
@@ -79,7 +92,12 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
     setPreferencesPretes(true);
     const suivre = (e: Event) => setTheme((e as CustomEvent<Theme>).detail);
     window.addEventListener("miya-theme", suivre);
-    return () => window.removeEventListener("miya-theme", suivre);
+    const suivreBarre = (e: Event) => setReduite((e as CustomEvent<Barre>).detail === "reduite");
+    window.addEventListener("miya-barre", suivreBarre);
+    return () => {
+      window.removeEventListener("miya-theme", suivre);
+      window.removeEventListener("miya-barre", suivreBarre);
+    };
   }, []);
 
   useEffect(() => {
@@ -89,12 +107,13 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
       setReplies(valeurs?.groupes && typeof valeurs.groupes === "object" ? valeurs.groupes : {});
       setHistoriqueOuvert(valeurs?.historique !== false);
       setToutHistorique(valeurs?.historiqueComplet === true);
+      setApparenceOuverte(valeurs?.apparence === true);
     } catch { /* stockage indisponible */ }
   }, [preference]);
 
-  function memoriser(groupes = replies, historique = historiqueOuvert, historiqueComplet = toutHistorique) {
+  function memoriser(groupes = replies, historique = historiqueOuvert, historiqueComplet = toutHistorique, apparence = apparenceOuverte) {
     try {
-      localStorage.setItem(preference, JSON.stringify({ groupes, historique, historiqueComplet }));
+      localStorage.setItem(preference, JSON.stringify({ groupes, historique, historiqueComplet, apparence }));
     } catch { /* stockage indisponible */ }
   }
 
@@ -137,15 +156,14 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
     return () => { document.removeEventListener("keydown", touche); document.body.classList.remove("tiroir-ouvert"); };
   }, [ouvert, fermer]);
 
-  function basculerBarre() {
-    const v = !reduite;
-    setReduite(v);
-    if (v) document.documentElement.dataset.barre = "reduite"; else delete document.documentElement.dataset.barre;
-    try { localStorage.setItem("miya-barre", v ? "reduite" : "ouverte"); } catch { /* navigation privée */ }
+  function masquerBarre() {
+    changerBarre("masquee");
+    document.getElementById("rouvrir-barre")?.focus();
   }
 
   function choisirTheme(t: Theme) { setTheme(t); appliquerTheme(t); }
 
+  const appearance = THEMES.find(({ id }) => id === theme) ?? THEMES[2];
   const ouvrir = (e: React.MouseEvent<HTMLButtonElement>) => { declencheurRef.current = e.currentTarget; setOuvert(true); };
   const fermerSurLien = () => { if (ouvert) fermer(); };
 
@@ -180,10 +198,15 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
             <span className="logo-miya">miya</span>
             <small className="nav-libelle">{sousTitre}</small>
           </Link>
-          <button type="button" className="icone-btn seulement-pc" onClick={basculerBarre}
-            aria-label={reduite ? "Agrandir la barre latérale" : "Réduire la barre latérale"} title={reduite ? "Agrandir" : "Réduire"}>
-            {reduite ? <PanelLeftOpen size={18} strokeWidth={1.6} aria-hidden /> : <PanelLeftClose size={18} strokeWidth={1.6} aria-hidden />}
-          </button>
+          <div className="nav-commandes seulement-pc">
+            <button type="button" id="reduire-barre" className="icone-btn" onClick={() => changerBarre(reduite ? "ouverte" : "reduite")}
+              aria-label={reduite ? "Agrandir la barre latérale" : "Réduire la barre latérale"} title={reduite ? "Agrandir la barre latérale" : "Réduire la barre latérale"}>
+              {reduite ? <PanelLeftOpen size={18} strokeWidth={1.6} aria-hidden /> : <PanelLeftClose size={18} strokeWidth={1.6} aria-hidden />}
+            </button>
+            <button type="button" className="icone-btn" onClick={masquerBarre} aria-label="Masquer la barre latérale" title="Masquer la barre latérale">
+              <X size={18} strokeWidth={1.6} aria-hidden />
+            </button>
+          </div>
           <button type="button" className="icone-btn seulement-mobile" onClick={fermer} aria-label="Fermer le menu">
             <X size={22} strokeWidth={1.6} aria-hidden />
           </button>
@@ -205,12 +228,12 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
                     <Link href={g.href} onClick={fermerSurLien} className={`nav-titre nav-portail${chemin === g.href ? " actif" : ""}`} title={g.titre} aria-current={chemin === g.href ? "page" : undefined}>
                       <Icone nom={g.titre === "Magasin pilote" ? "magasin" : "savoir"} /><span className="nav-libelle">{g.titre}</span>
                     </Link>
-                    <button type="button" className="icone-btn nav-groupe-toggle" aria-label={`${replie ? "Déplier" : "Replier"} ${g.titre}`} aria-expanded={!replie} onClick={() => setReplies((r) => ({ ...r, [cle]: !replie }))}>
+                    <button type="button" className="icone-btn nav-groupe-toggle" aria-label={`${replie ? "Déplier" : "Replier"} ${g.titre}`} aria-expanded={!replie} onClick={() => basculerGroupe(cle)}>
                       <ChevronDown size={16} strokeWidth={1.75} aria-hidden className="chevron" />
                     </button>
                   </div>
                 ) : (
-                  <button type="button" className="nav-titre" aria-expanded={!replie} onClick={() => setReplies((r) => ({ ...r, [cle]: !replie }))}>
+                  <button type="button" className="nav-titre" aria-expanded={!replie} onClick={() => basculerGroupe(cle)}>
                     <span className="nav-libelle">{g.titre}</span>
                     <ChevronDown size={14} strokeWidth={1.75} aria-hidden className="chevron" />
                   </button>
@@ -224,7 +247,7 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
               <button type="button" className="nav-titre" aria-expanded={historiqueOuvert} onClick={() => { setHistoriqueOuvert(!historiqueOuvert); memoriser(replies, !historiqueOuvert); }}><span className="nav-libelle">Conversations récentes</span><ChevronDown size={14} strokeWidth={1.75} aria-hidden className="chevron"/></button>
               {historiqueOuvert && <>
                 {(toutHistorique ? conversations : conversations.slice(0,5)).map(c => <div key={c.id} className="nav-conversation-ligne">
-                  <Link href={`/espace/admin/assistant?c=${c.id}`} onClick={fermerSurLien} className="nav-lien conversation" title={c.titre}><span className="nav-libelle">{c.titre}</span></Link>
+                  <Link href={`/espace/admin/assistant?c=${c.id}`} onClick={fermerSurLien} className="nav-lien nav-conversation-lien" title={c.titre}><span className="nav-libelle">{c.titre}</span></Link>
                   <RenommerConversation id={c.id} titre={c.titre} />
                   <SupprimerConversation action={supprimerConversation.bind(null,c.id)} titre={c.titre}/>
                 </div>)}
@@ -235,15 +258,24 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
         </div>
 
         <div className="nav-pied">
-          <label className="nav-apparence">
-            <Monitor size={16} strokeWidth={1.75} aria-hidden />
-            <span className="nav-libelle">Apparence</span>
-            <select aria-label="Apparence" title="Apparence" value={theme} disabled={!preferencesPretes} onChange={(e) => choisirTheme(e.target.value as Theme)}>
-              <option value="clair">Clair</option>
-              <option value="sombre">Sombre</option>
-              <option value="systeme">Système</option>
-            </select>
-          </label>
+          <div className="nav-apparence">
+            <button type="button" className="nav-apparence-toggle" aria-label="Apparence" title={`Apparence · ${appearance.nom}`}
+              aria-expanded={apparenceOuverte} aria-controls="themes-navigation" disabled={!preferencesPretes} onClick={() => {
+                setApparenceOuverte(!apparenceOuverte);
+                memoriser(replies, historiqueOuvert, toutHistorique, !apparenceOuverte);
+              }}>
+              <appearance.Icone size={16} aria-hidden />
+              <span className="nav-libelle">Apparence</span>
+              <ChevronDown size={14} className="chevron" aria-hidden />
+            </button>
+            <div id="themes-navigation" className="theme" role="group" aria-label="Thème de Miya" hidden={!apparenceOuverte}>
+              {THEMES.map(({ id, nom, Icone }) => (
+                <button key={id} type="button" className={id === theme ? "choisi" : undefined} aria-label={nom} aria-pressed={id === theme} title={nom} onClick={() => choisirTheme(id)}>
+                  <Icone size={17} aria-hidden />
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="compte">
             <span className="avatar" aria-hidden>{compte.initiale}</span>
             <span className="compte-texte nav-libelle"><strong>{compte.nom}</strong>{compte.detail && <small>{compte.detail}</small>}</span>
@@ -329,7 +361,13 @@ export function EntetePage({ liens, defaut, aide }: { liens: LienNav[]; defaut: 
   const sombre = theme === "sombre" || (theme === "systeme" && systemeSombre);
   return (
     <header className="entete-page">
-      <p className="entete-titre">{titre}</p>
+      <div className="entete-page-identite">
+        <button type="button" className="icone-btn" id="rouvrir-barre" aria-controls="menu-principal" aria-label="Afficher la barre latérale" title="Afficher la barre latérale"
+          onClick={() => { changerBarre("ouverte"); document.getElementById("reduire-barre")?.focus(); }}>
+          <PanelLeft size={20} aria-hidden />
+        </button>
+        <p className="entete-titre">{titre}</p>
+      </div>
       <div className="entete-page-actions">{aide}
       <button type="button" className="icone-btn" onClick={() => appliquerTheme(sombre ? "clair" : "sombre")}
         aria-label={sombre ? "Passer en thème clair" : "Passer en thème sombre"} title={sombre ? "Thème clair" : "Thème sombre"}>

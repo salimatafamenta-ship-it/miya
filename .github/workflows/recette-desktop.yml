@@ -57,6 +57,18 @@ jobs:
           if ($desinstall.ExitCode -or (Test-Path (Join-Path $destination 'Miya.Desktop.exe'))) {
             throw 'Désinstallation incomplète.'
           }
+      - name: Capturer les fenêtres de recette réelles
+        if: github.ref_name == 'developpement/miya-conformite'
+        continue-on-error: true
+        shell: pwsh
+        run: ./desktop/installer/capturer-recette.ps1 -Application desktop/dist/app/Miya.Desktop.exe -Sortie desktop/dist/captures
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref_name == 'developpement/miya-conformite'
+        with:
+          name: captures-desktop-miya-conformite
+          path: desktop/dist/captures/
+          if-no-files-found: warn
+          retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
           name: miya-desktop-recette-win-x64

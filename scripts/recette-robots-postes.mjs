@@ -125,6 +125,30 @@ try {
   assert.equal((await revoquer(second)).rows.length, 1, "l'ancien écran peut révoquer un poste libre de son magasin");
   await assert.rejects(db.query("update robots_magasin set revoque_le=null where id=$1", [second]), /jumelé de nouveau/);
   await assert.rejects(db.query("select jeton_hash from robots_magasin"), /permission denied/);
+  await db.exec("reset role; set app.role='service_role'");
+  await db.exec(await readFile(new URL("../supabase/migrations/20261228_robots_connexions.sql", import.meta.url), "utf8"));
+  const signal = async (id, owner, demarre, version = "1.1.0") => (await db.query(
+    "select robot_noter_connexion($1,$2,$3,'fictif-1',$4) as ok", [id, owner, demarre, version]
+  )).rows[0].ok;
+  const premierDemarrage = "2026-01-01T10:00:00Z";
+  const suivant = "2026-01-01T10:10:00Z";
+  assert.equal(await signal(premier, a, premierDemarrage), true, "première connexion");
+  assert.equal(await signal(premier, a, premierDemarrage), true, "le signal courant ne crée pas d’évènement");
+  assert.equal(await signal(premier, a, suivant, "1.2.0"), true, "le redémarrage crée un évènement");
+  assert.equal(await signal(premier, a, premierDemarrage), true, "un ancien signal ne rétrograde pas la version");
+  assert.equal((await db.query("select version_desktop from robots_magasin where id=$1", [premier])).rows[0].version_desktop, "1.2.0");
+  assert.equal(await signal(premier, b, suivant), false, "refuse de journaliser pour un autre magasin");
+  assert.equal(await signal(second, a, suivant), false, "refuse le poste révoqué");
+  assert.equal(await signal(premier, a, suivant, "<b>"), false, "refuse les versions hors du format prévu");
+  assert.equal((await db.query("select * from robot_connexions")).rows.length, 2, "historique concis");
+  await db.query("update robots_magasin set dernier_battement_le=now()-interval '3 minutes' where id=$1", [premier]);
+  assert.equal(await signal(premier, a, suivant, "1.2.0"), true, "la reprise après perte prolongée est consignée");
+  await db.exec("set role authenticated; set app.role='authenticated';");
+  await db.query("select set_config('app.uid',$1,false)", [b]);
+  assert.equal((await db.query("select * from robot_connexions")).rows.length, 0, "historique isolé par magasin");
+  await assert.rejects(signal(premier, a, suivant), /permission denied/, "appel réservé au serveur");
+  await db.query("select set_config('app.uid',$1,false)", [a]);
+  assert.equal((await db.query("select * from robot_connexions")).rows.length, 3, "le magasin retrouve ses évènements");
   console.log("Recette PostgreSQL des postes : tous les contrôles de routage, d'accès et de récupération ont réussi.");
 } finally {
   await db.close();

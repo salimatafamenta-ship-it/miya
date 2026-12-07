@@ -14,7 +14,15 @@ export const DECLENCHEURS: { id: string; label: string }[] = [
 export const LIBELLE_DECLENCHEUR = Object.fromEntries(DECLENCHEURS.map((d) => [d.id, d.label]));
 
 /** Une étape : une action écrite, ou une mini-tâche réutilisée (brique = id de la mini-tâche). */
-export type Etape = { texte: string; attention?: string; brique?: string; proposition_surveillee?: string; condition?: keyof typeof CONDITIONS_VENTE; mode?: "obligatoire" | "facultative" | "si" | "sinon" | "attente" };
+export type ConditionInformation = { champ: string; valeur: string };
+export type Etape = {
+  cle?: string;
+  dependances?: string[];
+  condition_information?: ConditionInformation;
+  exception?: string;
+  information?: string;
+  reussite?: string;
+  texte: string; attention?: string; brique?: string; proposition_surveillee?: string; condition?: keyof typeof CONDITIONS_VENTE; mode?: "obligatoire" | "facultative" | "si" | "sinon" | "attente" };
 export type MiniTache = { id: string; titre: string; etapes: Etape[] };
 
 /**

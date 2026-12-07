@@ -60,7 +60,17 @@ const serveur = createServer(async (req, res) => {
   // --- Stockage : URL signées factices
   if (url.pathname.startsWith("/storage/v1/")) return json(200, { signedURL: "/robot/miya.png", signedUrl: "/robot/miya.png" });
 
-  // --- Fonctions SQL
+  // L'option de recette isole les écritures nécessaires à la vérification des parcours en mémoire.
+  const parcours = process.env.APERCU_POINTS_ECRITURE === "1";
+  const u = utilisateurDuJeton(req);
+  if (parcours && req.method === "POST" && url.pathname === "/rest/v1/rpc/composer_point_depart") {
+    if (u?.app_metadata?.role !== "admin") return json(403, { message: "Créateur requis" });
+    const { p_point, p_id, p_briques } = JSON.parse(corps);
+    const id = p_id ?? "60000000-0000-4000-8000-000000000022";
+    DONNEES.savoir_faire.push(...p_briques.map((t) => ({ ...t, owner_id: u.id, statut: "valide", updated_at: new Date().toISOString() })));
+    (DONNEES.points_depart ??= []).push({ ...p_point, id, owner_id: u.id });
+    return json(200, id);
+  }
   if (url.pathname.startsWith("/rest/v1/rpc/")) return json(200, null);
 
   // --- Tables
@@ -70,16 +80,28 @@ const serveur = createServer(async (req, res) => {
   if (req.method !== "GET" && req.method !== "HEAD") {
     // Écritures ignorées : on renvoie ce qui a été envoyé (avec un id) pour que l'interface continue
     let o = {}; try { o = JSON.parse(corps || "{}"); } catch { /* vide */ }
-    const l = Array.isArray(o) ? o : [{ id: "00000000-0000-4000-8000-000000000999", ...o }];
+    let l = Array.isArray(o) ? o : [{ id: "00000000-0000-4000-8000-000000000999", ...o }];
+    if (parcours && table === "dossiers" && req.method === "PATCH" && o.champs?.parcours_points) {
+      l = filtrer(DONNEES.dossiers.filter((ligne) => ligne.owner_id === u?.id), url.searchParams);
+      for (const ligne of l) Object.assign(ligne, o);
+    }
+    if (parcours && table === "observations" && req.method === "POST" && o.agent_id === "suivi_processus") {
+      (DONNEES.observations ??= []).push({ ...o, owner_id: u?.id, created_at: new Date().toISOString() });
+    }
     const objet = (req.headers.accept ?? "").includes("vnd.pgrst.object");
     return json(201, objet ? l[0] : l);
   }
-  const u = utilisateurDuJeton(req);
   const service = (req.headers.apikey ?? "").startsWith("faux-secret");
   let lignes = DONNEES[table] ?? [];
   // RLS simplifiée : un opticien ne voit que ses lignes (le créateur voit les siennes ; la clé secrète voit tout)
   if (!service && u && lignes.length && "owner_id" in lignes[0] && !["savoir_faire", "plateforme_parametres", "lecons", "robots_actifs"].includes(table)) {
     lignes = lignes.filter((l) => l.owner_id === u.id);
+  }
+  if (table === "documentation_plateforme") {
+    lignes = (DONNEES.documentation_plateforme ?? []).filter((doc) => u && (doc.owner_id === u.id || doc.portee === "generale"));
+  }
+  if (table === "points_depart" && parcours) {
+    lignes = (DONNEES.points_depart ?? []).filter((p) => p.owner_id === u?.id || (p.publie && p.actif && (p.magasin_id === null || p.magasin_id === u?.id)));
   }
   lignes = filtrer(lignes, url.searchParams);
   const entetes = { "Content-Range": lignes.length ? `0-${lignes.length - 1}/${lignes.length}` : "*/0" };

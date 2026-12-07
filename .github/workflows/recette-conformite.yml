@@ -1,0 +1,64 @@
+name: Recette visuelle de conformité Miya
+on:
+  push:
+    branches: [developpement/miya-conformite]
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: http://localhost:54368
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: faux-public
+      SUPABASE_SECRET_KEY: faux-secret
+      NEXT_PUBLIC_SITE_URL: http://localhost:3118
+      NEXT_TELEMETRY_DISABLED: '1'
+      PORT_FAUX_SUPABASE: '54368'
+      APERCU_URL: http://localhost:3118
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run typecheck
+      - run: npm run inventaire:verifier
+      - name: Tests et captures sur les interfaces exécutées
+        run: |
+          MIYA_CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" npm test
+          node scripts/apercu/faux-supabase.mjs > faux-supabase.log 2>&1 &
+          ./node_modules/.bin/next dev -p 3118 > next-apercu.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS "$APERCU_URL/login" >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS "$APERCU_URL/login" >/dev/null
+          APERCU_SCENARIOS='Navigation|Assistant|Thème' node scripts/apercu/interactions.mjs
+      - name: Capturer le catalogue, les postes et le constructeur
+        if: always()
+        run: |
+          node scripts/apercu/faux-supabase.mjs > faux-supabase-pages.log 2>&1 &
+          ./node_modules/.bin/next dev -p 3118 > next-pages.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS "$APERCU_URL/login" >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS "$APERCU_URL/login" >/dev/null
+          node scripts/apercu/captures.mjs captures-pages --theme=clair,sombre '--pages=/espace/robot|/espace/documentation|/points-de-depart' --strict
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures-web-miya-conformite
+          path: |
+            captures-stabilite/
+            captures-pages/
+            rapport-interactions.json
+            faux-supabase.log
+            next-apercu.log
+          if-no-files-found: warn
+          retention-days: 30

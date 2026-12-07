@@ -7,7 +7,7 @@ import "./stabilite-interface.css";
 import "./ergonomie-travail.css";
 
 // Avant l'affichage : thème choisi (clair/sombre, sinon celui du système) et barre latérale réduite
-const PREFERENCES = `try{var d=document.documentElement,t=localStorage.getItem("miya-theme");if(t==="sombre")d.dataset.theme="dark";else if(t==="clair")d.dataset.theme="light";if(localStorage.getItem("miya-barre")==="reduite")d.dataset.barre="reduite"}catch(e){}`;
+const PREFERENCES = `try{var d=document.documentElement,t=localStorage.getItem("miya-theme");if(t==="sombre")d.dataset.theme="dark";else if(t==="clair")d.dataset.theme="light";var b=localStorage.getItem("miya-barre");if(b==="reduite"||b==="masquee")d.dataset.barre=b}catch(e){}`;
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),

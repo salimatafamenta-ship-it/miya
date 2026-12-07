@@ -14,12 +14,12 @@ export default async function Assistant({ searchParams }: { searchParams: Promis
   const db = await adminDb();
   const { user } = await requireUser();
   const { data: courante } = c
-    ? await db.from("admin_conversations").select("id, affichage").eq("id", c).eq("owner_id", user.id).maybeSingle()
+    ? await db.from("admin_conversations").select("id, titre, affichage").eq("id", c).eq("owner_id", user.id).maybeSingle()
     : { data: null };
 
   return (
     <div className="assistant-espace">
-      <Chat key={courante?.id ?? "nouvelle"} conversationId={courante?.id ?? null} ownerId={user.id} initial={sansEntrees((courante?.affichage ?? []) as Bulle[])} />
+      <Chat key={courante?.id ?? "nouvelle"} conversationId={courante?.id ?? null} titre={courante?.titre} ownerId={user.id} initial={sansEntrees((courante?.affichage ?? []) as Bulle[])} />
     </div>
   );
 }
