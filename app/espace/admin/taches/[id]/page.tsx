@@ -1,19 +1,29 @@
-import { ArrowLeft, CircleCheck, Ellipsis, Info, MonitorPlay, Play } from "lucide-react";
+import { ArrowLeft, CheckCircle2, CircleCheck, Ellipsis, Info, MonitorPlay, Pencil, Play, Wrench } from "lucide-react";
 import { BoutonConfirmer } from "@/components/BoutonConfirmer";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { entrainementAutorise, lireEntrainement } from "@/lib/procedures/entrainement";
+import { analyserProcedureEcrite, decrireZoneResultats, resumerEtatApprentissage } from "@/lib/procedures/apprentissage";
 import { etapesDe } from "@/lib/taches-miya";
 import { briquesDe, parentsDe } from "@/lib/taches-graphe";
-import { publierProcedureSurveillee, montrerTacheMiya, publierTacheMiya, restaurerVersionTache, supprimerTacheMiya, testerTacheMiya } from "../../../actions";
+import {
+  corrigerTacheMiya,
+  lancerSavoirFaire,
+  mettreAuPropre,
+  montrerTacheMiya,
+  publierProcedureSurveillee,
+  publierTacheMiya,
+  restaurerVersionTache,
+  supprimerTacheMiya,
+  testerTacheMiya,
+} from "../../../actions";
 import { EditeurTache } from "./EditeurTache";
 import { FAMILLES_METIER, formationTache, type EssaiCatalogue } from "@/lib/catalogue-miya";
 import { classerCompetence } from "../catalogue-actions";
 import { MethodesPlateformes } from "./MethodesPlateformes";
 import { OngletsTache } from "./OngletsTache";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
-import { mettreAuPropre, lancerSavoirFaire } from "../../../actions";
 
 const ERREURS: Record<string, string> = {
   procedure: "La proposition ne correspond plus à la tâche. Rechargez la page et vérifiez l’accès.",
@@ -23,7 +33,7 @@ const ERREURS: Record<string, string> = {
   restauration: "Restauration ou suppression impossible.",
 };
 
-/** Éditeur d'une tâche de Miya : étapes, test dans le navigateur, publication. */
+/** Éditeur d'une tâche de Miya : étapes, formation progressive sans IA, test et validation. */
 export default async function TacheMiya({ params, searchParams }: {
   params: Promise<{ id: string }>; searchParams: Promise<{ erreur?: string; detail?: string; restauree?: string; cree?: string; retour?: string }>;
 }) {
@@ -40,7 +50,7 @@ export default async function TacheMiya({ params, searchParams }: {
     supabase.from("savoir_faire").select("*").eq("id", id).eq("owner_id", user.id).maybeSingle(),
     supabase.from("acces").select("id, nom").order("nom"),
     supabase.from("missions").select("id, titre, type, statut, donnees, created_at, resultat").eq("owner_id", user.id).contains("donnees", { savoir_faire_id: id })
-      .order("created_at", { ascending: false }).limit(5),
+      .order("created_at", { ascending: false }).limit(10),
     supabase.from("savoir_faire").select("id, titre, etapes, procedure").eq("declencheur", "etape").neq("id", id).order("titre"),
     supabase.from("planifications").select("id, frequence, heure, jour_semaine, jour_mois, actif, derniere_execution")
       .eq("savoir_faire_id", id).order("created_at"),
@@ -49,15 +59,25 @@ export default async function TacheMiya({ params, searchParams }: {
       .eq("savoir_faire_id", id).order("cree_le", { ascending: false }).limit(10),
   ]);
   if (!t) notFound();
+  const etapes = etapesDe(t);
   // Tâches qui utilisent celle-ci (directement ou par d'autres mini-tâches) : touchées par toute modification
   const parents = parentsDe((toutes ?? []).map((r) => ({ id: r.id, titre: r.titre, etapes: etapesDe(r) })), id);
-  const nbBriques = briquesDe(etapesDe(t)).length;
+  const nbBriques = briquesDe(etapes).length;
   const entrainement = entrainementAutorise(user.id);
-  const planPublie = entrainement ? etapesDe(t)[0]?.proposition_surveillee : undefined;
+  const planPublie = entrainement ? etapes[0]?.proposition_surveillee : undefined;
   const propositions = entrainement ? (missions ?? []).flatMap((m) => {
     const plan = m.statut === "terminee" && lireEntrainement((m.resultat as Record<string, unknown> | null)?.proposition_surveillee);
     return plan && plan.accesId === t.acces_id ? [{ id: m.id, ...plan }] : [];
   }) : [];
+  const propositionPubliee = planPublie ? propositions.find((p) => p.id === planPublie) : undefined;
+  const propositionEnAttente = propositions.find((p) => p.id !== planPublie);
+  const etatFormation = formationTache(t, (missions ?? []) as EssaiCatalogue[]);
+  const testReussiSansIA = etatFormation.statut === "test_reussi" || etatFormation.statut === "maitrisee";
+  const etapesAnalysees = analyserProcedureEcrite(etapes, {
+    plan: propositionPubliee?.plan ?? propositionEnAttente?.plan ?? null,
+    testReussiSansIA,
+  });
+  const resumeMaitrise = resumerEtatApprentissage(etapesAnalysees);
 
   return (
     <div className="page editeur-page">
@@ -67,35 +87,61 @@ export default async function TacheMiya({ params, searchParams }: {
           <h1>{t.titre}</h1>
           <p className="page-sous actions-ligne">
             {t.publie ? <span className="chip succes">Publiée</span> : <span className="chip">Brouillon</span>}
-            <span>{etapesDe(t).length} étape{etapesDe(t).length > 1 ? "s" : ""}{nbBriques > 0 ? ` · ${nbBriques} mini-tâche${nbBriques > 1 ? "s" : ""}` : ""}</span>
+            <span className={`chip ${testReussiSansIA ? "succes" : ""}`}>{etatFormation.libelle}</span>
+            <span>{etapes.length} étape{etapes.length > 1 ? "s" : ""}{nbBriques > 0 ? ` · ${nbBriques} mini-tâche${nbBriques > 1 ? "s" : ""}` : ""}</span>
           </p>
         </div>
         <div className="actions-ligne actions-editeur">
-          <FormulaireActionProtegee action={testerTacheMiya.bind(null,t.id)} libelle="Tester dans le navigateur" attente="Création de l’essai…" icone={<Play size={18} aria-hidden/>}>
-            {planPublie && <label>Référence à rechercher<input name="reference_recherche" required maxLength={200} autoComplete="off" /></label>}
-          </FormulaireActionProtegee>
-          {entrainement ? <details className="depliable">
-            <summary className="btn secondaire">Je lui montre</summary>
-            <FormulaireActionProtegee action={montrerTacheMiya.bind(null,t.id)} libelle="Préparer l’entraînement" attente="Préparation…">
+          <a href="#etapes" className="btn secondaire"><Pencil size={16} aria-hidden />Modifier les consignes</a>
+
+          {entrainement ? (
+            <FormulaireActionProtegee action={montrerTacheMiya.bind(null, t.id)} libelle="Je montre à Miya" attente="Ouverture de Miya Live…" bouton="btn secondaire" icone={<MonitorPlay size={18} aria-hidden />}>
               <input type="hidden" name="entrainement" value="1" />
-              <label>Libellé visible du compte magasin<input name="compte_visible" required maxLength={100} /></label>
-              <label>Libellé du bouton de recherche<input name="bouton_recherche" required maxLength={100} defaultValue="Rechercher" /></label>
-              <label>Nom accessible de la zone de résultats<input name="region_resultats" required maxLength={100} /></label>
-              {t.procedure.trim() && <label>Libellé du champ si vous réutilisez la procédure écrite<input name="champ_existant" maxLength={100} /></label>}
-              <p className="muted">Laissez le champ de réutilisation vide pour montrer la recherche dans Miya Live. Indiquez uniquement des libellés de l’interface et le nom visible du compte magasin.</p>
             </FormulaireActionProtegee>
-            <FormulaireActionProtegee action={montrerTacheMiya.bind(null,t.id)} libelle="Démonstration textuelle" attente="Création de la démonstration…" bouton="btn secondaire" />
-          </details> : <FormulaireActionProtegee action={montrerTacheMiya.bind(null,t.id)} libelle="Je lui montre" attente="Création de la démonstration…" bouton="btn secondaire" icone={<MonitorPlay size={18} aria-hidden/>}/>}
-          {!t.publie && (
-            <BoutonConfirmer action={publierTacheMiya.bind(null, t.id, true)} className="btn secondaire" message="Publier cette tâche pour les opticiens autorisés ? Vérifiez que vous avez enregistré et testé la procédure.">Publier pour les opticiens</BoutonConfirmer>
+          ) : (
+            <FormulaireActionProtegee action={montrerTacheMiya.bind(null, t.id)} libelle="Je montre à Miya" attente="Création de la démonstration…" bouton="btn secondaire" icone={<MonitorPlay size={18} aria-hidden />} />
           )}
-          {entrainement && <FormulaireActionProtegee action={testerTacheMiya.bind(null,t.id)}
-            libelle="Tester les étapes écrites avec l’IA" attente="Création de l’essai…" bouton="btn secondaire">
-            <input type="hidden" name="mode_historique" value="1" />
-          </FormulaireActionProtegee>}
+
+          {entrainement && (
+            <FormulaireActionProtegee action={corrigerTacheMiya.bind(null, t.id)} libelle="Miya fait, je la corrige" attente="Ouverture…" bouton="btn secondaire" icone={<Wrench size={16} aria-hidden />} />
+          )}
+
+          <FormulaireActionProtegee action={testerTacheMiya.bind(null, t.id)} libelle="Tester Miya" attente="Lancement du test…" icone={<Play size={18} aria-hidden />}>
+            {entrainement && (
+              <label>
+                Référence fictive à rechercher
+                <input name="reference_recherche" required={Boolean(planPublie)} maxLength={200} autoComplete="off" placeholder="Ex. ESSAI-CLIENT" />
+              </label>
+            )}
+          </FormulaireActionProtegee>
+
+          {propositionEnAttente ? (
+            <BoutonConfirmer
+              action={publierProcedureSurveillee.bind(null, t.id, propositionEnAttente.id)}
+              className="btn primaire"
+              message="Valider cet apprentissage en lecture seule pour ce magasin et le rendre réutilisable par les tâches associées ?"
+            >
+              <CheckCircle2 size={16} aria-hidden />Valider l’apprentissage
+            </BoutonConfirmer>
+          ) : !t.publie ? (
+            <BoutonConfirmer action={publierTacheMiya.bind(null, t.id, true)} className="btn secondaire" message="Publier cette tâche pour les opticiens autorisés ? Vérifiez que vous avez enregistré et testé la procédure.">
+              Valider l’apprentissage
+            </BoutonConfirmer>
+          ) : null}
+
           <details className="menu-actions">
             <summary className="btn fantome" aria-label="Autres actions"><Ellipsis size={20} strokeWidth={1.75} aria-hidden />Autres actions</summary>
             <div className="menu-actions-liste">
+              {entrainement && (
+                <FormulaireActionProtegee action={testerTacheMiya.bind(null, t.id)}
+                  libelle="Tester avec assistance IA (payant, sur autorisation)" attente="Création de l’essai…" bouton="btn fantome">
+                  <input type="hidden" name="mode_historique" value="1" />
+                </FormulaireActionProtegee>
+              )}
+              {!t.publie && propositionEnAttente && (
+                <BoutonConfirmer action={publierTacheMiya.bind(null, t.id, true)} className="btn fantome"
+                  message="Publier cette tâche pour les opticiens autorisés ?">Publier pour les opticiens</BoutonConfirmer>
+              )}
               {t.publie && (
                 <BoutonConfirmer action={publierTacheMiya.bind(null, t.id, false)} className="btn fantome"
                   message="Retirer cette tâche des opticiens ? Elle ne sera plus proposée dans leur espace.">Retirer des opticiens</BoutonConfirmer>
@@ -107,35 +153,81 @@ export default async function TacheMiya({ params, searchParams }: {
         </div>
       </header>
       {erreur && ERREURS[erreur] && <p className="error" role="alert">{ERREURS[erreur]}{detail ? ` ${detail}` : ""}</p>}
-      {cree && <p className="notice succes" role="status"><CircleCheck size={18} aria-hidden/><span>Procédure enregistrée. Vérifiez ses étapes avant de la tester.</span></p>}
+      {cree && <p className="notice succes" role="status"><CircleCheck size={18} aria-hidden /><span>Procédure enregistrée. Vérifiez ses étapes avant de la tester.</span></p>}
       {restauree && <p className="notice succes" role="status"><CircleCheck size={20} strokeWidth={1.75} aria-hidden /><span className="notice-texte">Version restaurée. La version précédente est conservée dans l&apos;historique.</span></p>}
+
       <details className="notice bloc">
-        <summary className="actions-ligne"><Info size={20} strokeWidth={1.75} aria-hidden /><span>Tester ou montrer : comment ça marche</span></summary>
+        <summary className="actions-ligne"><Info size={20} strokeWidth={1.75} aria-hidden /><span>Comment former Miya simplement (sans crédit IA automatique)</span></summary>
         <p className="muted">
-          Tester : le robot fait la tâche en suivant vos étapes, vous regardez en direct et pouvez reprendre la main.
-          {entrainement ? " « Je lui montre » prépare une proposition privée à valider avant le test surveillé." : " Je lui montre : le robot ouvre le site et enregistre vos gestes, qui remplacent les étapes."}
-          {nbBriques > 0 && ` Cette tâche utilise ${nbBriques} mini-tâche(s) : pour ne pas les écraser, vos gestes seront enregistrés dans une nouvelle tâche brouillon.`}
+          1) « Je montre à Miya » : effectuez la recherche avec une référence fictive, Miya repère seule le champ, le bouton et les résultats sans aucun champ technique à remplir.
+          2) « Miya fait, je la corrige » ou « Tester Miya » : Miya part de vos consignes écrites et s’arrête sur la première étape non maîtrisée pour que vous ne montriez que ce qui manque.
+          3) « Valider l’apprentissage » : mémorise les étapes validées pour cette tâche et les tâches qui l’utilisent. Aucun basculement automatique vers une IA payante.
         </p>
       </details>
 
-      {entrainement && <section className="carte stack" id="validation-procedure" aria-labelledby="titre-validation-procedure">
-        <h2 id="titre-validation-procedure">Procédure surveillée du magasin</h2>
-        {planPublie && <p className="notice succes">Procédure publiée pour les tests surveillés de ce magasin.</p>}
-        {propositions.map((p) => <div key={p.id} className="stack">
-          <ol>{p.plan.etapes.map((e, n) => <li key={n}>{e.type === "saisir" ? `Saisir une référence dans « ${e.cible.nom} »` : `Cliquer sur « ${e.cible.nom} » et vérifier les résultats`}</li>)}</ol>
-          <p>Compte visible « {p.session.compte} », résultats « {p.session.resultat} ».</p>
-          {p.session.rechercheHttp && <p>La démonstration a observé une recherche sans navigation sur {p.session.rechercheHttp.chemin}.</p>}
-          {planPublie !== p.id && <BoutonConfirmer action={publierProcedureSurveillee.bind(null, t.id, p.id)} className="btn secondaire"
-            message="Valider cette recherche en lecture seule et la publier pour les tests surveillés de ce magasin ?">Valider et publier la procédure</BoutonConfirmer>}
-        </div>)}
-        {!propositions.length && !planPublie && <p className="muted">La proposition s’affichera ici après la démonstration.</p>}
-      </section>}
+      <section className="carte stack" id="validation-procedure" aria-labelledby="titre-validation-procedure">
+        <h2 id="titre-validation-procedure">État de maîtrise de la procédure</h2>
+        <p className="muted">
+          Tâche : <strong>{etatFormation.libelle}</strong> · {resumeMaitrise.maitrisees} étape(s) maîtrisée(s), {resumeMaitrise.aTester} à tester, {resumeMaitrise.deduitesNonTestees} déduite(s) du texte (non testée), {resumeMaitrise.aMontrer} à montrer, {resumeMaitrise.interventionsHumaines} règle(s) ou intervention(s) humaine(s).
+        </p>
+        {planPublie && <p className="notice succes">Apprentissage validé pour les tests sans IA de ce magasin (et réutilisable par les tâches parentes).</p>}
+        {etapesAnalysees.length > 0 && (
+          <ol className="stack">
+            {etapesAnalysees.map((etape) => (
+              <li key={etape.index}>
+                <strong>Étape {etape.numero}</strong> — <span className={`chip ${etape.statut === "maitrisee" ? "succes" : etape.statut === "intervention_humaine" || etape.statut === "mini_tache_protegee" ? "attention" : ""}`}>{etape.libelleStatut}</span>
+                <div>{etape.texte || "Mini-tâche associée"}</div>
+                <div className="muted">{etape.messageOpticien}</div>
+              </li>
+            ))}
+          </ol>
+        )}
+        {propositions.map((p) => (
+          <div key={p.id} className="stack">
+            <h3>Apprentissage capturé sans IA</h3>
+            <ol>
+              {p.plan.etapes.map((e, n) => (
+                <li key={n}>
+                  {e.type === "cliquer"
+                    ? `Ouvrir « ${e.cible.nom} »`
+                    : e.type === "saisir"
+                      ? `Saisir la référence dans « ${e.cible.nom} »`
+                      : `Cliquer sur « ${e.cible.nom} » et vérifier ${decrireZoneResultats(p.session.resultat, p.session.resultatRole)}`}
+                </li>
+              ))}
+            </ol>
+            <p className="muted">
+              Page apprise : {p.session.chemin}{p.session.rechercheHttp ? ` · recherche dynamique détectée (${p.session.rechercheHttp.chemin})` : ""}. Aucune donnée client enregistrée.
+            </p>
+            {planPublie !== p.id && (
+              <BoutonConfirmer action={publierProcedureSurveillee.bind(null, t.id, p.id)} className="btn primaire"
+                message="Valider cet apprentissage en lecture seule pour les tests sans IA de ce magasin ?">
+                Valider l’apprentissage
+              </BoutonConfirmer>
+            )}
+          </div>
+        ))}
+        {entrainement && (
+          <details className="depliable">
+            <summary className="muted">Options avancées (facultatives, normalement détectées automatiquement)</summary>
+            <FormulaireActionProtegee action={montrerTacheMiya.bind(null, t.id)} libelle="Préparer avec réglages manuels" attente="Préparation…" bouton="btn secondaire">
+              <input type="hidden" name="entrainement" value="1" />
+              <label>Libellé visible du compte magasin (facultatif)<input name="compte_visible" maxLength={100} /></label>
+              <label>Libellé du bouton de recherche (facultatif)<input name="bouton_recherche" maxLength={100} defaultValue="Rechercher" /></label>
+              <label>Nom de la zone de résultats (facultatif)<input name="region_resultats" maxLength={100} /></label>
+              {t.procedure.trim() && <label>Libellé du champ existant (facultatif)<input name="champ_existant" maxLength={100} /></label>}
+            </FormulaireActionProtegee>
+            <FormulaireActionProtegee action={montrerTacheMiya.bind(null, t.id)} libelle="Démonstration textuelle classique" attente="Création…" bouton="btn fantome" />
+          </details>
+        )}
+      </section>
+
       <OngletsTache />
 
       {parents.length > 0 && (
         <section className="card stack" data-section-tache="general" aria-labelledby="titre-parents">
           <h2 id="titre-parents">Utilisée par {parents.length} tâche{parents.length > 1 ? "s" : ""}</h2>
-          <p className="muted">Toute modification de cette mini-tâche s'applique aussi à ces tâches. Testez-les après l'avoir modifiée.</p>
+          <p className="muted">Toute validation ou amélioration de cette mini-tâche s&apos;applique automatiquement à ces tâches sans réapprentissage.</p>
           <ul>{parents.map((p) => (
             <li key={p.id}>
               <Link href={`/espace/admin/taches/${p.id}`}>{p.titre}</Link>{" "}
@@ -145,10 +237,9 @@ export default async function TacheMiya({ params, searchParams }: {
         </section>
       )}
 
-      
       <section className="card stack" data-section-tache="general" aria-labelledby="titre-catalogue">
         <h2 id="titre-catalogue">Classement et formation</h2>
-        <p>{formationTache(t, (missions ?? []) as EssaiCatalogue[]).libelle}</p>
+        <p>{etatFormation.libelle}</p>
         {t.acces_id && <Link href={`/espace/acces/${t.acces_id}`}>Consulter la fiche plateforme</Link>}
         <Link href={{ pathname: "/espace/documentation", query: { tache: t.id } }}>Documentation de la tâche</Link>
         {!!t.site && <Link href={`/espace/admin/taches/points-de-depart?site=${encodeURIComponent(t.site)}#formation`}>
@@ -170,25 +261,25 @@ export default async function TacheMiya({ params, searchParams }: {
         minis={(minis ?? []).map((m) => ({ id: m.id, titre: m.titre, etapes: etapesDe(m) }))}
         initial={{
           titre: t.titre, description: t.description ?? "", acces_id: t.acces_id, declencheur: t.declencheur ?? "manuel",
-          etapes: etapesDe(t),
+          etapes,
         }}
       />
 
       <section className="carte" data-section-tache="general">
         <h2>Exécution</h2><p className="muted">Les déclenchements sont définis dans les informations générales. Les horaires sont gérés dans Automatiser Miya.</p>
-        <Link href="/espace/admin/automatisations" className="btn secondaire">Consulter les automatisations{plans?.length ? " ("+plans.length+")" : ""}</Link>
+        <Link href="/espace/admin/automatisations" className="btn secondaire">Consulter les automatisations{plans?.length ? " (" + plans.length + ")" : ""}</Link>
         {!t.declencheur || t.declencheur === "manuel" ? <details className="depliable"><summary>Actions sur la procédure enregistrée</summary><div className="depliable-corps stack">
-          <FormulaireActionProtegee action={lancerSavoirFaire.bind(null,t.id)} libelle="Lancer maintenant" attente="Création de la mission…" bouton="btn secondaire"/>
-          {!Array.isArray(t.etapes)||!t.etapes.length ? <FormulaireActionProtegee action={mettreAuPropre.bind(null,t.id)} libelle="Mettre au propre avec Miya" attente="Reformulation…" bouton="btn secondaire"/> : <p className="muted">La reformulation automatique du texte est réservée aux anciennes procédures non structurées, afin de préserver les mini-tâches.</p>}
-        </div></details>:null}
+          <FormulaireActionProtegee action={lancerSavoirFaire.bind(null, t.id)} libelle="Lancer maintenant" attente="Création de la mission…" bouton="btn secondaire" />
+          {!Array.isArray(t.etapes) || !t.etapes.length ? <FormulaireActionProtegee action={mettreAuPropre.bind(null, t.id)} libelle="Mettre au propre avec Miya" attente="Reformulation…" bouton="btn secondaire" /> : <p className="muted">La reformulation automatique du texte est réservée aux anciennes procédures non structurées, afin de préserver les mini-tâches.</p>}
+        </div></details> : null}
       </section>
 
       <section className="carte" id="essais" data-section-tache="essais">
-          <h2>Derniers essais</h2>
-          {missions?.length ? <ul className="lignes">{missions.map((m) => (
-            <li key={m.id}><Link href={`/espace/missions/${m.id}`}>{m.titre}</Link> — {m.statut} · {new Date(m.created_at).toLocaleString("fr-FR")}</li>
-          ))}</ul> : <p className="muted">Aucun essai enregistré.</p>}
-        </section>
+        <h2>Derniers essais</h2>
+        {missions?.length ? <ul className="lignes">{missions.map((m) => (
+          <li key={m.id}><Link href={`/espace/missions/${m.id}`}>{m.titre}</Link> — {m.statut} · {new Date(m.created_at).toLocaleString("fr-FR")}</li>
+        ))}</ul> : <p className="muted">Aucun essai enregistré.</p>}
+      </section>
 
       {!!versions?.length && (
         <section className="card stack" data-section-tache="essais" aria-labelledby="titre-versions">
@@ -202,7 +293,6 @@ export default async function TacheMiya({ params, searchParams }: {
           ))}</ul>
         </section>
       )}
-
     </div>
   );
 }

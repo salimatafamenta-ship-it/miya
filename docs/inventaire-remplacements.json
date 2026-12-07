@@ -87,5 +87,21 @@
       "Signaler un problème"
     ],
     "raison": "Aide : bouton icône « Aide » dans l'en-tête de toutes les pages opticien, et « Signaler un problème » sur dossiers, missions et support"
+  },
+  "boutons:Je lui montre": {
+    "par": "Je montre à Miya",
+    "raison": "Simplification de l'interface de formation (5 actions principales : Modifier les consignes, Je montre à Miya, Miya fait, je la corrige, Tester Miya, Valider l'apprentissage)"
+  },
+  "boutons:Tester dans le navigateur": {
+    "par": "Tester Miya",
+    "raison": "Simplification de l'interface de formation et test progressif sans IA depuis la procédure existante"
+  },
+  "boutons:Reprendre la main": {
+    "par": "Prendre la main",
+    "raison": "Commandes claires de session Miya Live : Prendre la main, Rendre la main, Mettre en pause, Terminer l'apprentissage"
+  },
+  "boutons:Rendre la main à Miya": {
+    "par": "Rendre la main",
+    "raison": "Commandes claires de session Miya Live : Prendre la main, Rendre la main, Mettre en pause, Terminer l'apprentissage"
   }
 }
