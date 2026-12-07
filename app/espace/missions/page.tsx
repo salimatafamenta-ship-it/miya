@@ -31,17 +31,27 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
 
   const liste = missions ?? [];
   const aVous = liste.filter((m) => ATTENTION.includes(m.statut)).length;
-  const vues = [{id:"toutes",label:"Toutes",test:(_:string)=>true},{id:"intervention",label:"À vous",test:(s:string)=>ATTENTION.includes(s)},{id:"actives",label:"En cours",test:(s:string)=>["en_attente","en_cours"].includes(s)},{id:"finies",label:"Terminées",test:(s:string)=>s==="terminee"},{id:"echecs",label:"Échecs / arrêtées",test:(s:string)=>["echec","annulee"].includes(s)}];
+  const estEssai = (m: (typeof liste)[number]) =>
+    m.type === "apprentissage" || Boolean((m.donnees as Record<string, unknown> | null)?.entrainement_rejeu) || Boolean((m.donnees as Record<string, unknown> | null)?.essai);
+  const vues = [
+    { id: "toutes", label: "Toutes", test: (_: (typeof liste)[number]) => true },
+    { id: "intervention", label: "Besoin de vous", test: (m: (typeof liste)[number]) => ATTENTION.includes(m.statut) },
+    { id: "essais", label: "Essais de formation", test: (m: (typeof liste)[number]) => estEssai(m) },
+    { id: "production", label: "Vraies tâches", test: (m: (typeof liste)[number]) => !estEssai(m) },
+    { id: "actives", label: "En cours", test: (m: (typeof liste)[number]) => ["en_attente", "en_cours"].includes(m.statut) },
+    { id: "finies", label: "Terminées", test: (m: (typeof liste)[number]) => m.statut === "terminee" },
+    { id: "echecs", label: "Échecs / arrêtées", test: (m: (typeof liste)[number]) => ["echec", "annulee"].includes(m.statut) },
+  ];
   const filtre = vues.find(v=>v.id===vue) ?? vues[0];
-  const visibles = liste.filter(m=>filtre.test(m.statut));
+  const visibles = liste.filter((m) => filtre.test(m));
   const quand = (iso: string) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" }).format(new Date(iso));
 
   return (
     <div className="page">
       <header className="page-tete">
         <div>
-          <h1>Missions web</h1>
-          <p className="page-sous">Demandes et annulations de prise en charge, commandes de verres et archivage dans votre logiciel, faites par Miya dans un navigateur. Chaque mission garde son journal et une capture d&apos;écran finale.</p>
+          <h1>Essais &amp; activité du robot</h1>
+          <p className="page-sous">Suivez en un seul endroit vos essais de formation (0 € d’IA) et les vraies tâches exécutées par Miya dans le navigateur, avec capture d’écran et journal.</p>
         </div>
       </header>
 
@@ -55,7 +65,7 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
           <span className="notice-texte"><strong>{aVous} mission{aVous > 1 ? "s" : ""}</strong> attend{aVous > 1 ? "ent" : ""} une action de votre part.</span></p>
       )}
 
-      {!error && <nav className="portail-filtres" aria-label="Filtrer les missions">{vues.map(v=><Link key={v.id} href={`/espace/missions?vue=${v.id}`} className={`btn ${v.id===filtre.id?"primaire":"secondaire"}`} aria-current={v.id===filtre.id?"page":undefined}>{v.label} · {liste.filter(m=>v.test(m.statut)).length}</Link>)}</nav>}
+      {!error && <nav className="portail-filtres" aria-label="Filtrer les missions">{vues.map(v=><Link key={v.id} href={`/espace/missions?vue=${v.id}`} className={`btn ${v.id===filtre.id?"primaire":"secondaire"}`} aria-current={v.id===filtre.id?"page":undefined}>{v.label} · {liste.filter((m)=>v.test(m)).length}</Link>)}</nav>}
       {error ? <div className="etat erreur" role="alert"><h3>Impossible de charger les missions.</h3><Link className="btn secondaire" href="/espace/missions">Réessayer</Link></div> : !visibles.length ? (
         <div className="etat"><Workflow size={28} strokeWidth={1.75} aria-hidden /><h3>Aucune mission pour l&apos;instant.</h3></div>
       ) : (

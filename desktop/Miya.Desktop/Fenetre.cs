@@ -20,8 +20,9 @@ internal sealed class Fenetre : Form
     private readonly Panel contenu = new() { Dock = DockStyle.Fill };
     private readonly NotifyIcon zone = new() { Text = "Miya Desktop", Visible = true };
     private readonly System.Windows.Forms.Timer horloge = new() { Interval = 1_000 };
+    private readonly System.Windows.Forms.Timer horlogeMoteur = new() { Interval = 10 * 60 * 1_000 };
     private Poste? poste = Jumelage.Charger();
-    private bool sortie, action, paire, essaieApresConnexion, vueLocale, modeSombre, lectureTheme, etaitConnecte;
+    private bool sortie, action, paire, essaieApresConnexion, vueLocale, modeSombre, lectureTheme, etaitConnecte, moteurMajEnAttente, syncMoteurEnCours;
     private Uri? approbation;
     private VersionPubliee? versionDisponible;
     private string? retour, dernierEtat;
@@ -62,8 +63,14 @@ internal sealed class Fenetre : Form
         menu.Items.Add("Quitter Miya", null, async (_, _) => await Executer(Quitter));
         zone.ContextMenuStrip = menu;
         zone.DoubleClick += (_, _) => Afficher(false);
-        horloge.Tick += async (_, _) => { await SynchroniserTheme(); Rafraichir(); };
-        if (capture is null) horloge.Start();
+        horloge.Tick += async (_, _) => {
+            await SynchroniserTheme();
+            Rafraichir();
+            if (moteurMajEnAttente && !syncMoteurEnCours && robot.Actif && robot.Lire()?.Etat != "occupe")
+                _ = SynchroniserMoteurSilencieuse();
+        };
+        horlogeMoteur.Tick += async (_, _) => await SynchroniserMoteurSilencieuse();
+        if (capture is null) { horloge.Start(); horlogeMoteur.Start(); }
         Shown += async (_, _) => {
             if (repertoireCaptures is { } dossier)
             {
@@ -78,13 +85,14 @@ internal sealed class Fenetre : Form
             }
             await Executer(InitialiserInterface);
             _ = ChercherMiseAJourSilencieuse();
+            _ = SynchroniserMoteurSilencieuse();
         };
         FormClosing += (_, e) => {
             if (sortie || e.CloseReason == CloseReason.WindowsShutDown || e.CloseReason == CloseReason.TaskManagerClosing) return;
             e.Cancel = true;
             Hide();
         };
-        FormClosed += (_, _) => { zone.Dispose(); horloge.Dispose(); };
+        FormClosed += (_, _) => { zone.Dispose(); horloge.Dispose(); horlogeMoteur.Dispose(); };
     }
 
     private async Task InitialiserInterface()
@@ -455,11 +463,14 @@ internal sealed class Fenetre : Form
         retour = "Cet ordinateur a été déconnecté.";
     }
 
-    private Task Demarrer()
+    private async Task Demarrer()
     {
+        await robot.SynchroniserMoteurAsync();
         if (!robot.RepriseAControler || Confirmer("Le robot s’est arrêté pendant une mission. Vérifiez l’état de cette mission dans Miya avant de relancer le poste."))
+        {
+            moteurMajEnAttente = false;
             robot.Demarrer(poste);
-        return Task.CompletedTask;
+        }
     }
 
     private async Task Commander(string commande, bool confirmer = true)
@@ -490,6 +501,29 @@ internal sealed class Fenetre : Form
         if (!MisesAJour.Configurees) return;
         try { versionDisponible = await MisesAJour.Verifier(); }
         catch { /* Une vérification silencieuse ne bloque pas la connexion. */ }
+    }
+
+    private async Task SynchroniserMoteurSilencieuse()
+    {
+        if (syncMoteurEnCours || sortie || poste is null) return;
+        syncMoteurEnCours = true;
+        try
+        {
+            var nouvelleVersion = await robot.SynchroniserMoteurAsync();
+            if (nouvelleVersion) moteurMajEnAttente = true;
+            if (!moteurMajEnAttente || !robot.Actif) return;
+            // Ne jamais couper une mission en cours : on redémarre uniquement entre deux missions.
+            if (robot.Lire()?.Etat == "occupe") return;
+            moteurMajEnAttente = false;
+            await Commander("stop", confirmer: false);
+            if (!robot.Actif)
+            {
+                robot.Demarrer(poste);
+                retour = "Miya s’est mise à jour automatiquement.";
+            }
+        }
+        catch { /* Une synchronisation silencieuse ne perturbe jamais l’utilisation. */ }
+        finally { syncMoteurEnCours = false; }
     }
 
     private async Task MettreAJour()

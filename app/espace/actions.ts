@@ -25,7 +25,7 @@ import { SUJET_PAR_ID } from "@/lib/connaissances";
 import { depuisQuestionnaire, type Connaissances } from "@/lib/connaissances-serveur";
 import type { Question } from "@/lib/questionnaire";
 import { DECLENCHEURS, etapesDe, procedureDepuisEtapes, type Etape } from "@/lib/taches-miya";
-import { creerPlanRecherche, entrainementAutorise, lireEntrainement, modeTestEntrainement, sessionEntrainement } from "@/lib/procedures/entrainement";
+import { configurationEntrainement, creerPlanRecherche, entrainementAutorise, lireEntrainement, planifierTestTache, sessionEntrainement } from "@/lib/procedures/entrainement";
 import { messageGardeFou, parentsDe, verifierEtapes, type Noeud } from "@/lib/taches-graphe";
 
 export type EtatAgent = Resultat | null;
@@ -632,6 +632,16 @@ export async function ajouterLeconAdmin(form: FormData) {
   revalidatePath("/espace/admin");
 }
 
+/** Modifie le texte (et éventuellement valide immédiatement) une leçon ou une règle active. */
+export async function modifierLeconAdmin(id: string, valider: boolean, form: FormData) {
+  const admin = await requireAdmin();
+  const texte = txt(form, "texte");
+  if (!texte) return;
+  const maj: Record<string, unknown> = { texte };
+  if (valider) maj.statut = "validee";
+  await admin.from("lecons").update(maj).eq("id", id);
+  revalidatePath("/espace/admin");
+}
 // ---------------------------------------------------------------- Factures / paiements
 export async function ajouterPaiement(form: FormData) {
   const { supabase } = await requireUser();
@@ -1195,27 +1205,64 @@ export async function montrerTacheMiya(id: string, form?: FormData) {
   let proposition = null;
   if (form && txt(form, "entrainement") === "1") {
     if (!entrainementAutorise(user.id)) return { ok: false, message: "Entraînement supervisé indisponible pour ce magasin." };
-    const { data: acces } = await supabase.from("acces").select("url").eq("id", sf.acces_id).eq("owner_id", user.id).maybeSingle();
-    const session = acces && sessionEntrainement(acces.url, {
-      compte: txt(form, "compte_visible"), bouton: txt(form, "bouton_recherche"), resultat: txt(form, "region_resultats"),
-    });
-    if (!session) return { ok: false, message: "Vérifiez l’accès HTTPS, le compte visible, le bouton de recherche et la zone de résultats." };
-    configuration = session;
+    const [{ data: acces }, { data: magasin }] = await Promise.all([
+      supabase.from("acces").select("url").eq("id", sf.acces_id).eq("owner_id", user.id).maybeSingle(),
+      supabase.from("magasins").select("nom").eq("owner_id", user.id).maybeSingle(),
+    ]);
+    if (!acces) return { ok: false, message: "Vérifiez que l’accès HTTPS du site est bien configuré." };
+    const compte = txt(form, "compte_visible");
+    const bouton = txt(form, "bouton_recherche");
+    const resultat = txt(form, "region_resultats");
     const champ = txt(form, "champ_existant");
-    if (champ) {
-      const plan = sf.procedure.trim() && creerPlanRecherche(crypto.randomUUID(), champ, session);
-      if (!plan) return { ok: false, message: "Enregistrez d’abord la procédure existante et le libellé de son champ de recherche." };
-      proposition = { accesId: sf.acces_id, session, plan };
+    if (compte && bouton && resultat) {
+      const session = sessionEntrainement(acces.url, { compte, bouton, resultat });
+      if (!session) return { ok: false, message: "Vérifiez l’adresse HTTPS du site et les réglages avancés." };
+      configuration = session;
+      if (champ) {
+        const plan = sf.procedure.trim() && creerPlanRecherche(crypto.randomUUID(), champ, session);
+        if (!plan) return { ok: false, message: "Enregistrez d’abord la procédure existante et le libellé de son champ de recherche." };
+        proposition = { accesId: sf.acces_id, session, plan };
+      }
+    } else {
+      const auto = configurationEntrainement(acces.url, compte || magasin?.nom || undefined);
+      if (!auto) return { ok: false, message: "L’accès du site doit utiliser une adresse HTTPS valide." };
+      configuration = auto;
     }
   }
   const { data: m } = await supabase.from("missions").insert({
     acces_id: sf.acces_id, type: "apprentissage", titre: `Apprendre : ${sf.titre}`,
-    donnees: { titre_tache: sf.titre, savoir_faire_id: id, ...(configuration ? { entrainement: configuration } : {}) },
+    donnees: { titre_tache: sf.titre, savoir_faire_id: id, ...(configuration ? { entrainement: configuration, mode_formation: "montrer" } : {}) },
     instructions: "Démonstration par le créateur de Miya.", statut: proposition ? "terminee" : "en_attente",
     ...(proposition ? { resultat: { proposition_surveillee: proposition } } : {}),
   }).select("id").single();
   if (m) redirect(proposition ? `/espace/admin/taches/${id}#validation-procedure` : `/espace/missions/${m.id}`);
   return { ok: false, message: "La démonstration n’a pas pu être créée." };
+}
+
+/** Mode 2 — Miya fait, je la corrige : démarre sans IA depuis les étapes existantes et enregistre les corrections ciblées. */
+export async function corrigerTacheMiya(id: string, form?: FormData) {
+  const { supabase, user } = await requireCreateur();
+  if (!entrainementAutorise(user.id)) return { ok: false, message: "Apprentissage progressif indisponible pour ce magasin." };
+  const { data: sf } = await supabase.from("savoir_faire").select("id, titre, procedure, acces_id, etapes").eq("id", id).eq("owner_id", user.id).maybeSingle();
+  if (!sf?.acces_id) redirect(`/espace/admin/taches/${id}?erreur=site`);
+  if (!sf.procedure.trim() && !etapesDe(sf).length) redirect(`/espace/admin/taches/${id}?erreur=etapes`);
+  const reference = form ? txt(form, "reference_recherche") : "";
+  const { data: m } = await supabase.from("missions").insert({
+    acces_id: sf.acces_id, type: "executer_savoir_faire", titre: `Miya fait, je la corrige : ${sf.titre}`,
+    instructions: "Exécution progressive sans IA avec correction ciblée.", statut: reference ? "a_valider" : "en_attente",
+    donnees: { savoir_faire_id: id, entrainement_progressif: true, mode_formation: "corriger" },
+  }).select("id").single();
+  if (!m) return { ok: false, message: "La session de correction n’a pas pu être créée." };
+  if (reference && reference.length <= 200) {
+    const { error } = await supabase.from("commandes_mission").insert({ mission_id: m.id, type: "texte", donnees: { texte: reference } });
+    if (error) return { ok: false, message: "Impossible de transmettre la référence fictive au robot." };
+    const { error: lancement } = await supabase.from("missions").update({ statut: "en_attente" }).eq("id", m.id).eq("statut", "a_valider");
+    if (lancement) {
+      await supabase.from("commandes_mission").update({ donnees: {}, traite: true }).eq("mission_id", m.id);
+      return { ok: false, message: "La session de correction n’a pas démarré." };
+    }
+  }
+  redirect(`/espace/missions/${m.id}`);
 }
 
 export async function publierProcedureSurveillee(id: string, missionId: string) {
@@ -1224,7 +1271,7 @@ export async function publierProcedureSurveillee(id: string, missionId: string) 
   const [{ data: sf }, { data: demo }] = await Promise.all([
     supabase.from("savoir_faire").select("etapes, procedure, acces_id, updated_at").eq("owner_id", user.id).eq("id", id).maybeSingle(),
     supabase.from("missions").select("resultat").eq("owner_id", user.id).eq("id", missionId)
-      .eq("type", "apprentissage").eq("statut", "terminee").contains("donnees", { savoir_faire_id: id }).maybeSingle(),
+      .in("type", ["apprentissage", "executer_savoir_faire"]).eq("statut", "terminee").contains("donnees", { savoir_faire_id: id }).maybeSingle(),
   ]);
   const proposition = lireEntrainement((demo?.resultat as Record<string, unknown> | null)?.proposition_surveillee);
   if (!sf || !proposition || proposition.accesId !== sf.acces_id) redirect(`/espace/admin/taches/${id}?erreur=procedure`);
@@ -1243,14 +1290,18 @@ export async function testerTacheMiya(id: string, form?: FormData) {
   const { data: sf } = await supabase.from("savoir_faire").select("id, titre, procedure, acces_id, etapes").eq("id", id).eq("owner_id", user.id).maybeSingle();
   if (!sf?.acces_id) redirect(`/espace/admin/taches/${id}?erreur=site`);
   const publiee = etapesDe(sf)[0]?.proposition_surveillee;
-  const modeTest = modeTestEntrainement({
-    pilote: entrainementAutorise(user.id),
-    historique: form?.get("mode_historique") === "1",
-    referencePresente: form?.has("reference_recherche") ?? false,
+  const aProcedureEcrite = Boolean(sf.procedure.trim() || etapesDe(sf).length);
+  const pilote = entrainementAutorise(user.id);
+  const iaExplicite = form?.get("mode_historique") === "1";
+  const modeTest = planifierTestTache({
+    pilote,
+    iaAutoriseeExplicitement: iaExplicite,
     planPublie: Boolean(publiee),
+    aProcedureEcrite,
   });
   if (modeTest === "indisponible") {
-    return { ok: false, message: "Publiez une procédure supervisée et vérifiez que le pilote est activé avant ce test." };
+    if (!aProcedureEcrite) redirect(`/espace/admin/taches/${id}?erreur=etapes`);
+    return { ok: false, message: "Le test gratuit sans IA n’est pas activé pour ce magasin. Vérifiez l’autorisation du magasin pilote." };
   }
   if (modeTest === "supervise" && publiee) {
     const reference = form ? txt(form, "reference_recherche") : "";
@@ -1259,7 +1310,7 @@ export async function testerTacheMiya(id: string, form?: FormData) {
     const { data: m } = await supabase.from("missions").insert({
       acces_id: sf.acces_id, type: "executer_savoir_faire", titre: `Test surveillé : ${sf.titre}`,
       instructions: "Recherche surveillée.", statut: "a_valider",
-      donnees: { savoir_faire_id: id, entrainement_rejeu: publiee },
+      donnees: { savoir_faire_id: id, entrainement_rejeu: publiee, mode_formation: "tester" },
     }).select("id").single();
     if (!m) return { ok: false, message: "Le test surveillé n’a pas pu être créé." };
     const { error } = await supabase.from("commandes_mission").insert({ mission_id: m.id, type: "texte", donnees: { texte: reference } });
@@ -1268,6 +1319,25 @@ export async function testerTacheMiya(id: string, form?: FormData) {
     if (lancement) {
       await supabase.from("commandes_mission").update({ donnees: {}, traite: true }).eq("mission_id", m.id);
       return { ok: false, message: "Le test surveillé n’a pas démarré." };
+    }
+    redirect(`/espace/missions/${m.id}`);
+  }
+  if (modeTest === "progressif") {
+    const reference = form ? txt(form, "reference_recherche") : "";
+    const { data: m } = await supabase.from("missions").insert({
+      acces_id: sf.acces_id, type: "executer_savoir_faire", titre: `Tester Miya : ${sf.titre}`,
+      instructions: "Test progressif sans IA depuis la procédure écrite.", statut: reference ? "a_valider" : "en_attente",
+      donnees: { savoir_faire_id: id, entrainement_progressif: true, mode_formation: "tester" },
+    }).select("id").single();
+    if (!m) return { ok: false, message: "Le test progressif n’a pas pu être créé." };
+    if (reference && reference.length <= 200) {
+      const { error } = await supabase.from("commandes_mission").insert({ mission_id: m.id, type: "texte", donnees: { texte: reference } });
+      if (error) return { ok: false, message: "Impossible de transmettre la référence fictive au robot." };
+      const { error: lancement } = await supabase.from("missions").update({ statut: "en_attente" }).eq("id", m.id).eq("statut", "a_valider");
+      if (lancement) {
+        await supabase.from("commandes_mission").update({ donnees: {}, traite: true }).eq("mission_id", m.id);
+        return { ok: false, message: "Le test progressif n’a pas démarré." };
+      }
     }
     redirect(`/espace/missions/${m.id}`);
   }
@@ -1317,6 +1387,7 @@ export type EtatMission = {
   titre: string; statut: string; maj: string; image: string | null;
   type?: string;
   tacheFormationId?: string;
+  modeFormation?: "montrer" | "corriger" | "tester" | null;
   etapes: { t: string; texte: string }[]; resultat: Record<string, unknown>; dossierId: string | null;
   /** La mission attend mais aucun robot n'est allumé pour ce magasin. */
   robotAbsent: "local" | "cloud" | null;
@@ -1324,7 +1395,7 @@ export type EtatMission = {
   occupe: { id: string; titre: string; attendVous: boolean; demande: string | null } | null;
 };
 
-const COMMANDES = ["prendre", "rendre", "clic", "double_clic", "texte", "touche", "defiler", "consigne", "arreter"] as const;
+const COMMANDES = ["prendre", "rendre", "pause", "terminer", "clic", "double_clic", "texte", "touche", "defiler", "consigne", "arreter"] as const;
 
 /** Mission en double ou plus utile : supprimée si elle n'a pas démarré, arrêtée proprement sinon. */
 export async function annulerMission(id: string) {
@@ -1348,7 +1419,7 @@ export async function envoyerCommande(missionId: string, type: (typeof COMMANDES
     .eq("id", missionId).eq("owner_id", user.id).maybeSingle();
   if (!mission) return { ok: false };
   const { statut } = mission;
-  const autorise = type === "arreter" || type === "consigne"
+  const autorise = type === "arreter" || type === "consigne" || type === "pause" || type === "terminer"
     ? ["en_attente", "en_cours", "prise_en_main"].includes(statut)
     : type === "prendre" ? statut === "en_cours" : statut === "prise_en_main";
   if (!autorise) return { ok: false };
@@ -1388,11 +1459,15 @@ export async function etatMission(id: string): Promise<EtatMission | null> {
       .gte("vu_le", new Date(Date.now() - 30_000).toISOString()).limit(1);
     if (!vus?.length) robotAbsent = mode;
   }
-  const formation = (m.donnees ?? {}) as { savoir_faire_id?: unknown };
+  const formation = (m.donnees ?? {}) as { savoir_faire_id?: unknown; mode_formation?: unknown; entrainement?: unknown; entrainement_progressif?: unknown; entrainement_rejeu?: unknown };
+  const estFormation = m.type === "apprentissage" || Boolean(formation.entrainement || formation.entrainement_progressif || formation.entrainement_rejeu);
+  const modeFormation = formation.mode_formation === "montrer" || formation.mode_formation === "corriger" || formation.mode_formation === "tester"
+    ? formation.mode_formation : m.type === "apprentissage" ? "montrer" : null;
   return {
     robotAbsent, occupe,
-    tacheFormationId: m.type === "apprentissage" && user.app_metadata?.role === "admin" &&
+    tacheFormationId: estFormation && user.app_metadata?.role === "admin" &&
       typeof formation.savoir_faire_id === "string" ? formation.savoir_faire_id : undefined,
+    modeFormation,
     titre: m.titre, statut: m.statut, type: m.type, maj: m.updated_at, image, dossierId: m.dossier_id,
     etapes: ((m.journal ?? []) as { t: string; texte: string }[]).slice(-40),
     resultat: (m.resultat ?? {}) as Record<string, unknown>,
@@ -1487,6 +1562,7 @@ export async function basculerPlanif(id: string, actif: boolean) {
   const { supabase } = await requireUser();
   await supabase.from("taches_planifiees").update({ actif }).eq("id", id);
   revalidatePath("/espace/reglages");
+  revalidatePath("/espace/admin/automatisations");
 }
 
 export async function enregistrerPointDepart(id: string | null, form: FormData) {

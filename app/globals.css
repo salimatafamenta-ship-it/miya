@@ -1996,3 +1996,71 @@ main .encaissement-detail .encaisser :is(input,select) { width:100%; min-width:0
   .tache .tache-ouvrir { min-height:48px; }
   .emails-page .boite-detail { padding:16px; }
 }
+
+/* ============================================================================
+   Refonte ergonomique globale Miya (navigation, compte, Paramètres, assistant)
+   ============================================================================ */
+.entete-actions { display:flex; align-items:center; gap:8px; margin-left:auto; flex-wrap:wrap; }
+.entete-recherche { display:inline-flex; align-items:center; gap:8px; min-height:38px; padding:6px 12px; border:1px solid var(--border); border-radius:999px; background:var(--card); color:var(--muted); font-size:13px; text-decoration:none; transition:background var(--duree) var(--ease), border-color var(--duree) var(--ease), color var(--duree) var(--ease); }
+.entete-recherche:hover { background:var(--hover); color:var(--text); border-color:var(--focus); text-decoration:none; box-shadow:none; }
+.entete-recherche-kbd { font-family:ui-monospace, monospace; font-size:11px; padding:1px 6px; border-radius:6px; border:1px solid var(--border); background:var(--sidebar); color:var(--muted); }
+
+.bascule-espace { display:inline-flex; align-items:center; padding:3px; gap:2px; border:1px solid var(--border); border-radius:999px; background:var(--sidebar); }
+.bascule-espace-btn { display:inline-flex; align-items:center; gap:6px; min-height:30px; padding:4px 10px; border-radius:999px; font-size:12px; font-weight:500; color:var(--muted); text-decoration:none; white-space:nowrap; transition:background var(--duree) var(--ease), color var(--duree) var(--ease); }
+.bascule-espace-btn:hover { color:var(--text); text-decoration:none; }
+.bascule-espace-actif { background:var(--card); color:var(--text); font-weight:600; box-shadow:var(--shadow); }
+
+.menu-compte { position:relative; }
+.menu-compte-btn { display:inline-flex; align-items:center; gap:8px; min-height:38px; padding:4px 10px 4px 5px; border:1px solid var(--border); border-radius:999px; background:var(--card); color:var(--text); font-size:13px; font-weight:500; cursor:pointer; }
+.menu-compte-btn:hover { background:var(--hover); box-shadow:none; }
+.menu-compte-avatar { display:grid; place-items:center; width:28px; height:28px; border-radius:50%; background:var(--primary); color:var(--primary-text); font-size:11px; font-weight:700; letter-spacing:.02em; flex:none; }
+.menu-compte-nom { max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.menu-compte-panneau { position:absolute; right:0; top:calc(100% + 8px); z-index:45; width:min(280px, calc(100vw - 24px)); padding:10px; border:1px solid var(--border); border-radius:16px; background:var(--card); box-shadow:var(--shadow-lg); display:flex; flex-direction:column; gap:8px; animation:apparait 160ms var(--ease); }
+.menu-compte-tete { display:flex; flex-direction:column; gap:2px; padding:6px 8px 10px; border-bottom:1px solid var(--border); }
+.menu-compte-tete strong { font-size:14px; color:var(--text); }
+.menu-compte-tete small { font-size:12px; color:var(--muted); overflow-wrap:anywhere; }
+.menu-compte-section { display:flex; flex-direction:column; gap:4px; padding:4px 0; border-bottom:1px solid var(--border); }
+.menu-compte-section > small { padding:0 8px; font-size:11px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+.menu-compte-themes { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:4px; padding:4px 4px 0; }
+.menu-compte-theme { display:inline-flex; align-items:center; justify-content:center; gap:4px; min-height:34px; padding:4px 6px; border:1px solid var(--border); border-radius:8px; background:var(--bg); color:var(--muted); font-size:12px; font-weight:500; cursor:pointer; }
+.menu-compte-theme:hover { color:var(--text); background:var(--hover); box-shadow:none; }
+.menu-compte-theme[aria-pressed="true"] { background:var(--primary); border-color:var(--primary); color:var(--primary-text); font-weight:600; }
+.menu-compte-item { display:flex; align-items:center; gap:8px; width:100%; min-height:38px; padding:6px 10px; border:0; border-radius:10px; background:transparent; color:var(--text); font-size:13px; font-weight:500; text-align:left; text-decoration:none; cursor:pointer; }
+.menu-compte-item:hover { background:var(--hover); text-decoration:none; box-shadow:none; }
+.menu-compte-danger { color:var(--err); }
+
+.onglets-hub { display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding:5px; border:1px solid var(--border); border-radius:14px; background:var(--sidebar); }
+.onglets-hub a { display:inline-flex; align-items:center; gap:8px; min-height:40px; padding:8px 14px; border-radius:10px; font-size:14px; font-weight:500; color:var(--muted); text-decoration:none; transition:background var(--duree) var(--ease), color var(--duree) var(--ease); }
+.onglets-hub a:hover { color:var(--text); background:var(--hover); text-decoration:none; }
+.onglets-hub a[aria-current="page"] { background:var(--card); color:var(--text); font-weight:600; box-shadow:var(--shadow); }
+
+.bandeau-etapes { list-style:none; margin:0; padding:10px 14px; display:flex; align-items:center; gap:10px; flex-wrap:wrap; border:1px solid var(--border); border-radius:14px; background:var(--card); }
+.bandeau-etape { display:inline-flex; align-items:center; gap:8px; font-size:13px; font-weight:500; color:var(--muted); }
+.bandeau-etape.fait { color:var(--ok); }
+.bandeau-etape.actif { color:var(--text); font-weight:600; }
+.bandeau-num { display:inline-grid; place-items:center; width:22px; height:22px; border-radius:50%; font-size:12px; font-weight:700; border:1px solid var(--border); background:var(--sidebar); color:var(--text); }
+.bandeau-etape.fait .bandeau-num { background:var(--ok); border-color:var(--ok); color:#fff; }
+.bandeau-etape.actif .bandeau-num { background:var(--primary); border-color:var(--primary); color:var(--primary-text); }
+
+.assistant-creation { border:1px solid var(--border); border-radius:16px; background:var(--card); padding:20px; display:flex; flex-direction:column; gap:16px; }
+.assistant-choix-grille { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; }
+.assistant-carte-choix { display:flex; flex-direction:column; align-items:flex-start; gap:6px; padding:16px; border:1px solid var(--border); border-radius:14px; background:var(--bg); color:var(--text); text-align:left; cursor:pointer; transition:border-color var(--duree) var(--ease), background var(--duree) var(--ease); }
+.assistant-carte-choix:hover { border-color:var(--focus); background:var(--hover); box-shadow:none; }
+.assistant-carte-active { border-color:var(--primary); background:var(--card); box-shadow:0 0 0 2px var(--accent-soft); }
+.assistant-carte-choix small { color:var(--muted); font-size:13px; line-height:1.45; }
+
+.selecteur-site { display:flex; flex-direction:column; gap:6px; min-width:0; }
+.selecteur-site-champ { width:100%; }
+.selecteur-site-liste { width:100%; }
+
+.etape-options-avancees { padding:10px 12px; border:1px dashed var(--border); border-radius:10px; background:var(--card); display:flex; flex-direction:column; gap:10px; }
+.btn-lien-discret { align-self:flex-start; padding:4px 0; border:0; background:transparent; color:var(--muted); font-size:13px; font-weight:500; text-decoration:underline; text-decoration-color:var(--border); text-underline-offset:3px; cursor:pointer; }
+.btn-lien-discret:hover { color:var(--text); text-decoration-color:var(--text); box-shadow:none; }
+
+@media (max-width: 900px) {
+  .entete-recherche-kbd, .menu-compte-nom { display:none; }
+  .bascule-espace { width:100%; justify-content:space-between; }
+  .bascule-espace-btn { flex:1; justify-content:center; }
+  .assistant-choix-grille { grid-template-columns:minmax(0, 1fr); }
+  .onglets-hub { flex-direction:column; align-items:stretch; }
+}

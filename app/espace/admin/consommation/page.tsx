@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { OngletsParametres } from "@/components/OngletsParametres";
 import { adminDb } from "@/lib/pilotage";
 import { MODELES, estModeleConnu, tauxCache, type Compteurs } from "@/lib/ia/modeles";
 import { NOM_NIVEAU, NIVEAUX, ROUTES_ROUTABLES, VERROUILLEES, chaine, type Niveau } from "@/lib/ia/routeur";
@@ -7,6 +9,11 @@ const usd = (n: number) => `${n.toLocaleString("fr-FR", { minimumFractionDigits:
 const entier = (n: number) => n.toLocaleString("fr-FR");
 const pct = (n: number) => `${Math.round(n * 100)} %`;
 const LIBELLE_CAT: Record<string, string> = { simple: "Mission simple", standard: "Mission standard", complexe: "Mission complexe", decouverte: "Découverte d'une plateforme" };
+const NIVEAU_CLAIR: Record<Niveau, string> = {
+  haiku: "Économique (Haiku)",
+  sonnet: "Équilibré (Sonnet)",
+  opus: "Référence (Opus)",
+};
 const LIBELLE_CLE: Record<string, string> = {
   "mission:annuler_pec": "Robot : annuler une PEC", "mission:archiver_document": "Robot : archiver un document",
   "mission:envoyer_pec": "Robot : envoyer une PEC", "mission:commander_verres": "Robot : commander des verres",
@@ -31,9 +38,10 @@ const ajouter = (g: Groupe, l: Ligne) => {
 };
 
 /** Consommation IA : budget de la campagne, coût par nature d'appel, taux de cache, réglages des plafonds. */
-export default async function Consommation({ searchParams }: { searchParams: Promise<{ ok?: string; erreur?: string }> }) {
+export default async function Consommation({ searchParams }: { searchParams: Promise<{ ok?: string; erreur?: string; vue?: string }> }) {
   // Sans les réglages, aucun appel payant n'est autorisé (contrôle obligatoire) : la page le dit clairement
-  const { ok, erreur } = await searchParams;
+  const { ok, erreur, vue: vueBrute } = await searchParams;
+  const vue = vueBrute === "budgets" || vueBrute === "modeles" ? vueBrute : "suivi";
   const db = await adminDb();
   const { data: c, error } = await db.from("ia_config").select("*").eq("id", true).maybeSingle();
 
@@ -122,9 +130,21 @@ export default async function Consommation({ searchParams }: { searchParams: Pro
       <header className="page-tete">
         <div>
           <h1>Consommation IA</h1>
-          <p className="page-sous">Campagne « {c.campagne_nom} » depuis le {new Date(c.campagne_debut).toLocaleDateString("fr-FR")}. Compteurs uniquement : aucun contenu de demande, document ni identifiant n'est enregistré.</p>
+          <p className="page-sous">Campagne « {c.campagne_nom} » (depuis le {new Date(c.campagne_debut).toLocaleDateString("fr-FR")}). Aucun dépassement possible : au plafond, l’IA s’arrête proprement.</p>
         </div>
       </header>
+      <OngletsParametres actif="budgets" admin />
+      <nav className="portail-filtres" aria-label="Vues consommation IA">
+        <Link href="/espace/admin/consommation" className={`btn ${vue === "suivi" ? "primaire" : "secondaire"}`} aria-current={vue === "suivi" ? "page" : undefined}>
+          Suivi & alertes{plafondsOps.length ? ` · ${plafondsOps.length}` : ""}
+        </Link>
+        <Link href="/espace/admin/consommation?vue=budgets" className={`btn ${vue === "budgets" ? "primaire" : "secondaire"}`} aria-current={vue === "budgets" ? "page" : undefined}>
+          Budgets & plafonds
+        </Link>
+        <Link href="/espace/admin/consommation?vue=modeles" className={`btn ${vue === "modeles" ? "primaire" : "secondaire"}`} aria-current={vue === "modeles" ? "page" : undefined}>
+          Modèles IA & journal technique
+        </Link>
+      </nav>
       {ok && <p className="notice succes" role="status"><span className="notice-texte">{ok === "supplement" ? "Supplément accordé : la mission peut être reprise." : ok === "routeur" ? "Choix des modèles enregistrés (appliqués d'ici une minute)." : "Réglages du budget enregistrés."}</span></p>}
       {erreur && <p className="notice erreur" role="alert"><span className="notice-texte">{erreur === "supplement" ? "Supplément non accordé : montant invalide (0,01 à 100 $) ou opération inconnue." : erreur === "routeur" ? "Choix des modèles non enregistré : la migration « 20261219_routeur.sql » n'est pas appliquée." : "Réglages introuvables : la migration n'est pas appliquée."}</span></p>}
       {nonRegularises.length > 0 && (
@@ -142,6 +162,7 @@ export default async function Consommation({ searchParams }: { searchParams: Pro
       <div className="progression" aria-hidden><span className={part > 0 ? "fait" : ""} style={{ flex: Math.max(part, 0.001) }} /><span style={{ flex: Math.max(1 - part, 0.001) }} /></div>
       {part >= 1 && <p className="notice erreur" role="alert"><span className="notice-texte">Budget atteint : les appels à l'IA sont bloqués. Augmentez le budget ou démarrez une nouvelle campagne ci-dessous pour les autoriser.</span></p>}
 
+      {vue === "suivi" && <>
       <section className="section">
         <div className="section-tete"><div><h2>Missions au plafond</h2>
           <p className="page-sous">Plafond cumulé de chaque mission, reprises comprises. Seul un supplément accordé ici l&apos;augmente ; une reprise ne remet jamais le compteur à zéro.</p></div></div>
@@ -168,6 +189,68 @@ export default async function Consommation({ searchParams }: { searchParams: Pro
           </table></div>
         ) : <p className="muted">Aucune mission en pause ni proche de son plafond.</p>}
       </section>
+
+      <section className="section">
+        <div className="section-tete"><div><h2>Dépenses par magasin</h2>
+          <p className="page-sous">Plafond commun : {usd(Number(c.plafond_magasin_usd ?? 2))} par magasin sur la campagne. Modifiable dans « Budgets & plafonds ».</p></div></div>
+        {(magasins ?? []).length ? (
+          <div className="cadre-tableau"><table className="cartes-mobile">
+            <thead><tr><th>Magasin</th><th>Dépensé</th><th>Plafond actif</th></tr></thead>
+            <tbody>{(magasins ?? []).map((x) => {
+              const dep = depMagasin.get(x.owner_id as string) ?? 0;
+              const plaf = exceptions[x.owner_id as string] ?? Number(c.plafond_magasin_usd ?? 2);
+              return (
+                <tr key={x.owner_id as string}>
+                  <td data-label="">{(x.nom as string) || "Magasin sans nom"}</td>
+                  <td data-label="Dépensé">{usd(dep)}</td>
+                  <td data-label="Plafond">{usd(plaf)}{exceptions[x.owner_id as string] != null ? " (personnalisé)" : " (commun)"}</td>
+                </tr>
+              );
+            })}</tbody>
+          </table></div>
+        ) : <p className="muted">Aucun magasin enregistré.</p>}
+      </section>
+      </>}
+
+      {vue === "modeles" && <>
+      <form action={enregistrerRoutage} className="page-formulaire stack">
+        <section className="section">
+          <div className="section-tete"><div><h2>Choix des modèles IA (routeur multi-modèles)</h2>
+            <p className="page-sous">Choisissez un niveau simple par type d’action : Économique (Haiku), Équilibré (Sonnet) ou Référence (Opus). Si une réponse économique ne suffit pas, Miya passe automatiquement au niveau supérieur, sans jamais contourner les règles de sécurité.</p></div></div>
+          {!routeurInstalle ? (
+            <p className="notice attention" role="status"><span className="notice-texte">
+              Le routeur n&apos;est pas encore installé : la migration « 20261219_routeur.sql » doit être appliquée à la base (avec votre accord). En attendant, tout reste sur Opus.
+            </span></p>
+          ) : (
+            <div className="carte stack">
+              <p className="muted">Conseil : privilégiez <strong>Économique (Haiku)</strong> pour les tâches répétitives simples. Les opérations sensibles restent verrouillées sur Référence (Opus).</p>
+              <div className="cadre-tableau"><table className="cartes-mobile">
+                <thead><tr><th>Type d’action</th><th>Modèle choisi</th><th>Recommandé</th><th>Appels</th><th>Passages sup.</th><th>Coût</th></tr></thead>
+                <tbody>{ROUTES_ROUTABLES.map((r) => {
+                  const actuel = chaine(r.cle, routage)[0] as Niveau;
+                  const g = statsRoute.get(r.cle);
+                  return (
+                    <tr key={r.cle}>
+                      <td data-label="">{r.libelle}{r.note ? <span className="muted"> ({r.note})</span> : null}</td>
+                      <td data-label="Modèle">
+                        <select name={`route_${r.cle}`} defaultValue={actuel} aria-label={`Modèle pour : ${r.libelle}`}>
+                          {NIVEAUX.map((n) => <option key={n} value={n}>{NIVEAU_CLAIR[n] ?? NOM_NIVEAU[n]}</option>)}
+                        </select>
+                      </td>
+                      <td data-label="Recommandé">{NIVEAU_CLAIR[r.proposition] ?? NOM_NIVEAU[r.proposition]}</td>
+                      <td data-label="Appels">{g ? `${entier(g.appels)} (${[...g.modeles].map(([m, n]) => `${m} : ${n}`).join(", ")})` : "0"}</td>
+                      <td data-label="Escalades">{g ? `${entier(g.escalades)}${g.appels ? ` (${pct(g.escalades / g.appels)})` : ""}` : "0"}</td>
+                      <td data-label="Coût">{usd(g?.cout ?? 0)}</td>
+                    </tr>
+                  );
+                })}</tbody>
+              </table></div>
+              <p className="muted">Toujours protégé sur Référence (Opus, non modifiable) : {VERROUILLEES.map((v) => v.libelle).join(", ")}.</p>
+            </div>
+          )}
+        </section>
+        {routeurInstalle && <div className="barre-envoi"><button className="btn primaire">Enregistrer le choix des modèles</button></div>}
+      </form>
 
       <section className="section">
         <div className="section-tete"><div><h2>Par nature d'appel</h2>
@@ -223,7 +306,9 @@ export default async function Consommation({ searchParams }: { searchParams: Pro
           </table></div>
         ) : <p className="muted">Aucun appel.</p>}
       </section>
+      </>}
 
+      {vue === "budgets" && (
       <form action={enregistrerBudgetIA} className="page-formulaire stack">
         <section className="section">
           <div className="section-tete"><div><h2>Budget de la campagne</h2>
@@ -232,7 +317,6 @@ export default async function Consommation({ searchParams }: { searchParams: Pro
             <div className="champs-2">
               <label>Nom de la campagne<input name="campagne_nom" defaultValue={c.campagne_nom} maxLength={120} /></label>
               <label>Budget de la campagne ($)<input name="campagne_budget_usd" inputMode="decimal" defaultValue={Number(c.campagne_budget_usd)} /></label>
-              <label>Multiplicateur de sécurité sur la borne haute (1 = borne seule)<input name="marge" inputMode="decimal" defaultValue={Number(c.marge)} /></label>
             </div>
             <label className="case"><input type="checkbox" name="nouvelle_campagne" /> Démarrer une nouvelle campagne (compteur et alertes remis à zéro, l'historique est conservé)</label>
           </div>
@@ -267,61 +351,28 @@ export default async function Consommation({ searchParams }: { searchParams: Pro
         </section>
 
         <section className="section">
-          <div className="section-tete"><div><h2>Catégorie de chaque opération</h2>
-            <p className="page-sous">Une mission sur une plateforme encore inconnue (sans procédure ni consigne) passe automatiquement en « Découverte ».</p></div></div>
-          <div className="carte champs-2">
-            {Object.keys(categories).sort().map((cle) => (
-              <label key={cle}>{LIBELLE_CLE[cle] ?? cle}
-                <select name={`cat_${cle}`} defaultValue={categories[cle]}>
-                  {Object.entries(LIBELLE_CAT).map(([v, t]) => <option key={v} value={v}>{t}</option>)}
-                </select>
+          <details className="depliable">
+            <summary>Réglages avancés des plafonds (marge technique &amp; classement des 14 opérations)</summary>
+            <div className="depliable-corps stack">
+              <label>Multiplicateur de sécurité sur la borne haute (1 = borne seule)
+                <input name="marge" inputMode="decimal" defaultValue={Number(c.marge)} />
               </label>
-            ))}
-          </div>
+              <p className="muted">Catégorie de chaque opération (une plateforme encore inconnue passe automatiquement en « Découverte ») :</p>
+              <div className="champs-2">
+                {Object.keys(categories).sort().map((cle) => (
+                  <label key={cle}>{LIBELLE_CLE[cle] ?? cle}
+                    <select name={`cat_${cle}`} defaultValue={categories[cle]}>
+                      {Object.entries(LIBELLE_CAT).map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+                    </select>
+                  </label>
+                ))}
+              </div>
+            </div>
+          </details>
         </section>
         <div className="barre-envoi"><button className="btn primaire">Enregistrer les réglages du budget</button></div>
       </form>
-      <form action={enregistrerRoutage} className="page-formulaire stack">
-        <section className="section">
-          <div className="section-tete"><div><h2>Routeur multi-modèles</h2>
-            <p className="page-sous">Modèle utilisé pour chaque nature d&apos;appel. Par défaut tout reste sur Opus, le modèle de référence : rien ne change tant que vous ne choisissez pas.
-              Si le résultat d&apos;un modèle moins cher est inutilisable (réponse vide, tronquée ou hors format) ou rejeté par le superviseur, l&apos;appel est refait sur le modèle suivant (Haiku → Sonnet → Opus), chaque essai étant compté sur le budget.
-              Un refus de sécurité n&apos;est jamais refait sur un autre modèle.</p></div></div>
-          {!routeurInstalle ? (
-            <p className="notice attention" role="status"><span className="notice-texte">
-              Le routeur n&apos;est pas encore installé : la migration « 20261219_routeur.sql » doit être appliquée à la base (avec votre accord). En attendant, tout reste sur Opus.
-            </span></p>
-          ) : (
-            <div className="carte stack">
-              <p className="muted">Proposition du plan validé : Haiku pour les cinq premières lignes. À confirmer par une mesure de qualité avant de basculer (appels payants, sur votre autorisation).
-                Attention : au-delà de 100 000 tokens d&apos;entrée, le tarif d&apos;un appel est majoré.</p>
-              <div className="cadre-tableau"><table className="cartes-mobile">
-                <thead><tr><th>Appel</th><th>Modèle</th><th>Proposition</th><th>Appels (campagne)</th><th>Escalades</th><th>Coût</th></tr></thead>
-                <tbody>{ROUTES_ROUTABLES.map((r) => {
-                  const actuel = chaine(r.cle, routage)[0] as Niveau;
-                  const g = statsRoute.get(r.cle);
-                  return (
-                    <tr key={r.cle}>
-                      <td data-label="">{r.libelle}{r.note ? <span className="muted"> ({r.note})</span> : null}</td>
-                      <td data-label="Modèle">
-                        <select name={`route_${r.cle}`} defaultValue={actuel} aria-label={`Modèle pour : ${r.libelle}`}>
-                          {NIVEAUX.map((n) => <option key={n} value={n}>{NOM_NIVEAU[n]}{n === "opus" ? " (référence)" : ""}</option>)}
-                        </select>
-                      </td>
-                      <td data-label="Proposition">{NOM_NIVEAU[r.proposition]}</td>
-                      <td data-label="Appels">{g ? `${entier(g.appels)} (${[...g.modeles].map(([m, n]) => `${m} : ${n}`).join(", ")})` : "0"}</td>
-                      <td data-label="Escalades">{g ? `${entier(g.escalades)}${g.appels ? ` (${pct(g.escalades / g.appels)})` : ""}` : "0"}</td>
-                      <td data-label="Coût">{usd(g?.cout ?? 0)}</td>
-                    </tr>
-                  );
-                })}</tbody>
-              </table></div>
-              <p className="muted">Toujours sur Opus (imposé, non modifiable ici) : {VERROUILLEES.map((v) => v.libelle).join(", ")}.</p>
-            </div>
-          )}
-        </section>
-        {routeurInstalle && <div className="barre-envoi"><button className="btn primaire">Enregistrer le choix des modèles</button></div>}
-      </form>
+      )}
     </div>
   );
 }

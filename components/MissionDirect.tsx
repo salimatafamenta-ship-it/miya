@@ -1,7 +1,7 @@
 "use client";
 import { sansEmoji } from "@/lib/affichage-texte";
 
-import { ArrowDown, ArrowUp, FolderOpen, Hand, Maximize, Minimize, PanelRightClose, PanelRightOpen, Square } from "lucide-react";
+import { ArrowDown, ArrowUp, CheckCircle2, FolderOpen, Hand, Maximize, Minimize, PanelRightClose, PanelRightOpen, Pause, Square } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { envoyerCommande, etatMission, type EtatMission } from "@/app/espace/actions";
@@ -134,7 +134,7 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
   };
 
   const demande = [...etat.etapes].reverse().find((e) => e.texte.startsWith("🙋"))?.texte.replace(/^🙋 (Claude|Miya) vous passe la main : /, "");
-  const formation = etat.type === "apprentissage";
+  const formation = etat.type === "apprentissage" || Boolean(etat.modeFormation);
   const retourFormation = etat.tacheFormationId;
   const controle = aLaMain ? "Vous contrôlez le navigateur" : etat.statut === "en_cours" ? "Miya contrôle le navigateur" : null;
   const r = etat.resultat as { resume?: string; numero?: string; raison?: string; erreur?: string };
@@ -153,9 +153,15 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
         </div>
         <div className="actions-ligne">
           {etat.statut === "en_cours" && (
-            <button className="btn primaire" disabled={envoi} onClick={() => commande("prendre")}><Hand size={18} strokeWidth={1.75} aria-hidden />Reprendre la main</button>
+            <button className="btn primaire" disabled={envoi} onClick={() => commande("prendre")}><Hand size={18} strokeWidth={1.75} aria-hidden />Prendre la main</button>
           )}
-          {aLaMain && <button className="btn primaire" disabled={envoi} onClick={() => commande("rendre")}>Rendre la main à Miya</button>}
+          {aLaMain && <button className="btn primaire" disabled={envoi} onClick={() => commande("rendre")}>Rendre la main</button>}
+          {ACTIF.includes(etat.statut) && (
+            <button className="btn secondaire" disabled={envoi} onClick={() => commande("pause")}><Pause size={16} strokeWidth={1.75} aria-hidden />Mettre en pause</button>
+          )}
+          {ACTIF.includes(etat.statut) && formation && (
+            <button className="btn secondaire" disabled={envoi} onClick={() => commande("terminer")}><CheckCircle2 size={16} strokeWidth={1.75} aria-hidden />Terminer l’apprentissage</button>
+          )}
           {ACTIF.includes(etat.statut) && (
             <button className="btn secondaire" disabled={envoi}
               onClick={() => { if (confirm("Arrêter cette mission ?")) commande("arreter"); }}><Square size={16} strokeWidth={1.75} aria-hidden />Arrêter</button>
@@ -199,8 +205,8 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
         <div className="notice attention bloc">
           <strong>Miya vous a passé la main{demande ? ` : ${demande}` : "."}</strong>
           <span>{formation
-            ? "Montrez la manipulation sur l’écran, puis rendez la main pour préparer une proposition."
-            : "Cliquez dans l’écran et utilisez les commandes de saisie. Rendez ensuite la main à Miya."}</span>
+            ? "Effectuez uniquement l’étape à montrer sur l’écran (avec une référence fictive), puis cliquez sur « Rendre la main » ou « Terminer l’apprentissage »."
+            : "Cliquez dans l’écran et utilisez les commandes de saisie, puis cliquez sur « Rendre la main »."}</span>
           <form className="actions-ligne" onSubmit={async (e) => { e.preventDefault(); if (texte && await commande("texte", { texte })) setTexte(""); }}>
             <input value={texte} disabled={envoi} aria-label="Texte à taper dans le champ sélectionné" autoComplete="off"
               onChange={(e) => setTexte(e.target.value)} placeholder="Texte à taper dans le champ sélectionné…" style={{ flex: 1 }} />

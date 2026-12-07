@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { etapesSuivies, prochaineEtape } from "@/lib/processus/suivi";
-import { entrainementAutorise, lireEntrainement, sessionEntrainement } from "@/lib/procedures/entrainement";
+import { entrainementAutorise, lireEntrainement, verifierOrigineAcces } from "@/lib/procedures/entrainement";
 import { etapesDe } from "@/lib/taches-miya";
 import { cleExigence, combinerPlans, conditionsManquantes, exigencesPoints, instantaneProcessus, pointsDisponibles, type ParcoursPoints, type PlanProcessus } from "@/lib/points-depart";
 import type { ChoixVente } from "@/lib/vente";
@@ -53,7 +53,7 @@ export async function avancerProcessus(dossier: string, idEtape: string, form: F
   const [tache, demo] = await Promise.all([
     supabase.from("savoir_faire").select("acces_id, site, updated_at, etapes, procedure").eq("id", methode.id).eq("owner_id", user.id).maybeSingle(),
     supabase.from("missions").select("resultat").eq("id", methode.formation).eq("owner_id", user.id).eq("statut", "terminee")
-      .eq("type", "apprentissage").contains("donnees", { savoir_faire_id: methode.id }).maybeSingle(),
+      .in("type", ["apprentissage", "executer_savoir_faire"]).contains("donnees", { savoir_faire_id: methode.id }).maybeSingle(),
   ]);
   const approuve = lireEntrainement((demo.data?.resultat as Record<string, unknown> | null)?.proposition_surveillee);
   if (!tache.data || !approuve || tache.data.updated_at !== methode.version || tache.data.site !== methode.site
@@ -61,8 +61,7 @@ export async function avancerProcessus(dossier: string, idEtape: string, form: F
     return { ok: false, message: "La méthode a changé depuis la création du dossier. Vérifiez la version avant de reprendre." };
   }
   const { data: acces } = await supabase.from("acces").select("url").eq("id", approuve.accesId).eq("owner_id", user.id).maybeSingle();
-  const session = acces && sessionEntrainement(acces.url, approuve.session);
-  if (!session || session.origine !== approuve.session.origine || session.chemin !== approuve.session.chemin) {
+  if (!acces || !verifierOrigineAcces(acces.url, approuve.session)) {
     return { ok: false, message: "L’accès approuvé pour la méthode n’est plus disponible." };
   }
   const preparee = mission

@@ -1,19 +1,21 @@
 "use client";
 
-import { ArrowDown, ArrowUp, ListTree, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ListTree, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useState, useTransition } from "react";
 import { DECLENCHEURS, procedureDepuisEtapes, type Etape, type MiniTache } from "@/lib/taches-miya";
 import { CONDITIONS_VENTE } from "@/lib/vente";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
+import { SelecteurSite, type AccesOption } from "@/components/SelecteurSite";
 import { creerBriqueProcessus, enregistrerTacheMiya, type TacheMiyaSaisie } from "../../../actions";
 
 /** Écrire une tâche détail par détail : une étape = une action à l'écran, avec ses points d'attention. */
 export function EditeurTache({ id, acces, minis, initial }: {
-  id: string; acces: { id: string; nom: string }[]; minis: MiniTache[]; initial: TacheMiyaSaisie;
+  id: string; acces: AccesOption[]; minis: MiniTache[]; initial: TacheMiyaSaisie;
 }) {
   const parId = new Map(minis.map((m) => [m.id, m]));
   const [t, setT] = useState<TacheMiyaSaisie>(initial.etapes.length ? initial : { ...initial, etapes: [{ texte: "" }] });
   const [message, setMessage] = useState("");
+  const [optionsOuvertes, setOptionsOuvertes] = useState<Record<number, boolean>>({});
   const [enCours, demarrer] = useTransition();
 
   const maj = (p: Partial<TacheMiyaSaisie>) => { setT((x) => ({ ...x, ...p })); setMessage(""); };
@@ -31,85 +33,103 @@ export function EditeurTache({ id, acces, minis, initial }: {
     <div className="grille-editeur editeur-tache">
       <section className="card stack editeur-formulaire">
         <div className="stack" id="general" data-section-tache="general">
-        <h2>Informations générales</h2>
-        <label>Titre<input value={t.titre} onChange={(e) => maj({ titre: e.target.value })} /></label>
-        <label>Site où Miya la fait
-          <select value={t.acces_id ?? ""} onChange={(e) => maj({ acces_id: e.target.value || null })}>
-            <option value="">Choisir…</option>
-            {acces.map((a) => <option key={a.id} value={a.id}>{a.nom}</option>)}
-          </select>
-        </label>
-        <label>Quand Miya la fait
+        <h2>L’essentiel de la tâche</h2>
+        <label>Nom de la tâche<input value={t.titre} onChange={(e) => maj({ titre: e.target.value })} /></label>
+        <SelecteurSite
+          acces={acces}
+          name="acces_id_editeur"
+          value={t.acces_id ?? ""}
+          onChange={(v) => maj({ acces_id: v || null })}
+          libelle="Logiciel ou site principal"
+          placeholderVide="Multi-logiciels / aucun site imposé"
+        />
+        <label>Quand Miya doit-elle le faire ?
           <select value={t.declencheur} onChange={(e) => maj({ declencheur: e.target.value })}>
             {DECLENCHEURS.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
           </select>
         </label>
-        <label>Explication pour l'opticien
+        <label>À quoi sert cette tâche ? (en une phrase simple)
           <textarea rows={3} value={t.description} onChange={(e) => maj({ description: e.target.value })}
             placeholder="Ce que fait la tâche et ce qu'il faut avoir avant (ex. carte mutuelle scannée, devis signé)." />
         </label>
 
         </div>
         <div className="stack" id="etapes" data-section-tache="etapes">
-        <h2>Étapes · {t.etapes.filter((e) => e.texte.trim() || e.brique).length}</h2>
+        <h2>Étapes à suivre (règles communes) · {t.etapes.filter((e) => e.texte.trim() || e.brique).length}</h2>
         {t.declencheur === "etape"
-          ? <p className="muted">Cette mini-tâche peut servir d'étape dans les grandes tâches.</p>
-          : !!minis.length && <p className="muted">Une étape peut être une mini-tâche déjà écrite : choisissez-la dans « Utiliser une mini-tâche ».</p>}
+          ? <p className="muted">Ces règles communes s’appliquent sur tous les logiciels. Vous pouvez ensuite adapter les clics par logiciel (MyEasy, Cosium, Optimum…) dans « Versions par logiciel ».</p>
+          : !!minis.length && <p className="muted">Écrivez chaque geste simplement, ou réutilisez une action déjà apprise (même sur un autre site).</p>}
         {t.declencheur !== "etape" && <details className="depliable">
-          <summary>Créer une mini-tâche</summary>
+          <summary>+ Créer une nouvelle action réutilisable</summary>
           <div className="depliable-corps">
-            <FormulaireActionProtegee action={creerBriqueProcessus} libelle="Créer la mini-tâche" attente="Création…">
+            <FormulaireActionProtegee action={creerBriqueProcessus} libelle="Créer l’action réutilisable" attente="Création…">
               <input type="hidden" name="type" value="mini" />
               <label>Nom<input name="titre" required maxLength={120} /></label>
-              <label>Plateforme<select name="acces_id"><option value="">Compétence sans plateforme imposée</option>
-                {acces.map((a) => <option key={a.id} value={a.id}>{a.nom}</option>)}
-              </select></label>
+              <SelecteurSite
+                acces={acces}
+                name="acces_id"
+                libelle="Logiciel ou site (facultatif)"
+                placeholderVide="Utilisable sur plusieurs logiciels"
+              />
               <label>Étapes déjà connues<textarea name="instructions" rows={2} /></label>
             </FormulaireActionProtegee>
           </div>
         </details>}
         <ol className="tache-etapes">
-          {t.etapes.map((e, i) => (
+          {t.etapes.map((e, i) => {
+            const aOption = Boolean(e.attention?.trim()) || (e.mode && e.mode !== "obligatoire") || Boolean(e.condition);
+            const afficherOptions = aOption || Boolean(optionsOuvertes[i]);
+            return (
             <li key={i} className={`tache-etape${e.brique ? " tache-etape-brique" : ""}`}>
-              <div className="tache-etape-tete"><span className="tache-numero">{i + 1}</span><strong>{e.brique ? "Mini-tâche" : "Action"}</strong>{e.brique && <ListTree size={20} strokeWidth={1.75} aria-hidden />}</div>
+              <div className="tache-etape-tete"><span className="tache-numero">{i + 1}</span><strong>{e.brique ? "Action réutilisable" : "Étape"}</strong>{e.brique && <ListTree size={20} strokeWidth={1.75} aria-hidden />}</div>
               {!!minis.length && (
-                <select value={e.brique ?? ""} aria-label={`Mini-tâche de l'étape ${i + 1}`}
+                <select value={e.brique ?? ""} aria-label={`Action réutilisable de l'étape ${i + 1}`}
                   onChange={(ev) => {
                     const m = parId.get(ev.target.value);
                     majEtape(i, m ? { brique: m.id, texte: m.titre } : { brique: undefined, texte: "" });
                   }}>
-                  <option value="">Action écrite</option>
-                  {minis.map((m) => <option key={m.id} value={m.id}>Utiliser la mini-tâche : {m.titre}</option>)}
+                  <option value="">Étape écrite librement</option>
+                  {minis.map((m) => <option key={m.id} value={m.id}>Réutiliser l’action : {m.titre}</option>)}
                 </select>
               )}
               {e.brique
-                ? <p className="muted pre">{parId.get(e.brique)?.etapes.map((x, k) => `${k + 1}. ${x.texte}`).join("\n") || "Mini-tâche introuvable."}</p>
+                ? <p className="muted pre">{parId.get(e.brique)?.etapes.map((x, k) => `${k + 1}. ${x.texte}`).join("\n") || "Action réutilisable introuvable."}</p>
                 : <textarea rows={2} value={e.texte} onChange={(ev) => majEtape(i, { texte: ev.target.value })}
-                    placeholder="Une action précise : « Cliquer sur Tiers payant > Nouvelle demande », « Saisir le n° d'adhérent de la carte mutuelle »…"
+                    placeholder="Écrivez simplement un geste : « Cliquer sur Clients », « Taper le nom du client », « Cliquer sur Rechercher »…"
                     aria-label={`Étape ${i + 1}`} />}
-              <input value={e.attention ?? ""} onChange={(ev) => majEtape(i, { attention: ev.target.value })}
-                placeholder="Point d'attention (facultatif) : « si le bouton est grisé, vérifier la date de l'ordonnance »"
-                aria-label={`Point d'attention de l'étape ${i + 1}`} />
-              <div className="champs-2">
-                <label>Exécution<select value={e.mode ?? "obligatoire"} onChange={(v) => majEtape(i, { mode: v.target.value as Etape["mode"], condition: undefined })}>
-                  <option value="obligatoire">Obligatoire</option><option value="facultative">Facultative</option>
-                  <option value="si">Si la condition est remplie</option><option value="sinon">Sinon</option>
-                  <option value="attente">Attendre l’opticien</option>
-                </select></label>
-                {(e.mode === "si" || e.mode === "sinon") && <label>Condition<select value={e.condition ?? ""}
-                  onChange={(v) => majEtape(i, { condition: v.target.value as Etape["condition"] })}>
-                  <option value="">Choisir…</option>
-                  {Object.entries(CONDITIONS_VENTE).map(([id, libelle]) => <option key={id} value={id}>{libelle}</option>)}
-                </select></label>}
-              </div>
+              {afficherOptions && (
+                <div className="stack etape-options-avancees">
+                  <label>Piège à éviter ou consigne particulière (facultatif)
+                    <input value={e.attention ?? ""} onChange={(ev) => majEtape(i, { attention: ev.target.value })}
+                      placeholder="Ex. Si plusieurs clients portent le même nom, s’arrêter et demander"
+                      aria-label={`Piège à éviter de l'étape ${i + 1}`} />
+                  </label>
+                  <div className="champs-2">
+                    <label>Condition d’exécution<select value={e.mode ?? "obligatoire"} onChange={(v) => majEtape(i, { mode: v.target.value as Etape["mode"], condition: undefined })}>
+                      <option value="obligatoire">Toujours faire cette étape</option><option value="facultative">Optionnelle</option>
+                      <option value="si">Seulement si une condition est vraie</option><option value="sinon">Sinon (cas alternatif)</option>
+                      <option value="attente">S’arrêter et attendre l’opticien</option>
+                    </select></label>
+                    {(e.mode === "si" || e.mode === "sinon") && <label>Quelle condition ?<select value={e.condition ?? ""}
+                      onChange={(v) => majEtape(i, { condition: v.target.value as Etape["condition"] })}>
+                      <option value="">Choisir…</option>
+                      {Object.entries(CONDITIONS_VENTE).map(([id, libelle]) => <option key={id} value={id}>{libelle}</option>)}
+                    </select></label>}
+                  </div>
+                </div>
+              )}
               <div className="tache-etape-actions">
                 <button type="button" className="btn fantome tache-action-icone" disabled={i === 0} onClick={() => deplacer(i, -1)} aria-label={`Monter l'étape ${i + 1}`} title="Monter"><ArrowUp size={20} strokeWidth={1.75} aria-hidden /></button>
                 <button type="button" className="btn fantome tache-action-icone" disabled={i === t.etapes.length - 1} onClick={() => deplacer(i, 1)} aria-label={`Descendre l'étape ${i + 1}`} title="Descendre"><ArrowDown size={20} strokeWidth={1.75} aria-hidden /></button>
+                <button type="button" className="btn fantome" onClick={() => setOptionsOuvertes((o) => ({ ...o, [i]: !afficherOptions }))}>
+                  <SlidersHorizontal size={16} aria-hidden />{afficherOptions ? "Masquer les options" : "+ Précision ou condition"}
+                </button>
                 <button type="button" className="btn fantome" onClick={() => maj({ etapes: [...t.etapes.slice(0, i + 1), { texte: "" }, ...t.etapes.slice(i + 1)] })}><Plus size={20} strokeWidth={1.75} aria-hidden />Insérer après</button>
                 <button type="button" className="btn fantome danger-texte tache-action-icone" onClick={() => maj({ etapes: t.etapes.filter((_, k) => k !== i) })} aria-label={`Supprimer l'étape ${i + 1}`} title="Supprimer"><Trash2 size={20} strokeWidth={1.75} aria-hidden /></button>
               </div>
             </li>
-          ))}
+            );
+          })}
         </ol>
         <button type="button" className="btn secondaire" onClick={() => maj({ etapes: [...t.etapes, { texte: "" }] })}><Plus size={20} strokeWidth={1.75} aria-hidden />Ajouter une étape</button>
         </div>
@@ -120,7 +140,7 @@ export function EditeurTache({ id, acces, minis, initial }: {
       </section>
 
       <section className="card stack apercu-robot" data-section-tache="etapes">
-        <h2>Ce que lira le robot</h2>
+        <h2>Résumé lu par Miya</h2>
         <pre className="pre procedure tache-procedure">{procedureDepuisEtapes(t.etapes, parId) || "Écrivez les étapes pour afficher la procédure."}</pre>
         <p className="muted">Pensez à enregistrer avant de tester.</p>
       </section>

@@ -1,3 +1,6 @@
+import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
+import { OngletsParametres } from "@/components/OngletsParametres";
 import { adminDb } from "@/lib/pilotage";
 import { etatVersion, VERSION_SITE } from "@/lib/robots-version";
 
@@ -33,13 +36,15 @@ export default async function RobotsVersions() {
 
   return (
     <div className="page">
+      <Link href="/espace/robot" className="retour"><ArrowLeft size={18} aria-hidden /> Retour à mes robots</Link>
       <header className="page-tete">
         <div>
-          <h1>Robots et versions</h1>
+          <h1>Versions et santé technique des robots</h1>
           <p className="page-sous">Version de chaque robot, comparée à la version en ligne du site. Un robot de magasin se met à jour seul
             entre deux missions (vérification toutes les 10 minutes) ; le robot cloud se met à jour à chaque déploiement de main sur Railway.</p>
         </div>
       </header>
+      <OngletsParametres actif="robots" admin />
       {error && <p className="notice attention" role="status"><span className="notice-texte">Liste des robots illisible.</span></p>}
       <div className="kpis">
         <div className="kpi"><span>Version en ligne</span><strong>{VERSION_SITE === "inconnue" ? "inconnue" : VERSION_SITE.slice(0, 7)}</strong><span className="muted">commit déployé sur le site</span></div>

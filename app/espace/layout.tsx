@@ -18,9 +18,13 @@ export default async function EspaceLayout({ children }: { children: React.React
   ]);
   const admin = user.app_metadata?.role === "admin";
   // Pastilles « Support » (réponses non lues) et « Tickets » (demandes non lues, côté équipe Miya)
-  const { count: nonLus } = admin
-    ? await createAdminClient().from("tickets").select("id", { count: "exact", head: true }).eq("non_lu_admin", true)
-    : await supabase.from("tickets").select("id", { count: "exact", head: true }).eq("non_lu_opticien", true);
+  const [{ count: nonLus }, { count: nbInterventions }] = await Promise.all([
+    admin
+      ? createAdminClient().from("tickets").select("id", { count: "exact", head: true }).eq("non_lu_admin", true)
+      : supabase.from("tickets").select("id", { count: "exact", head: true }).eq("non_lu_opticien", true),
+    supabase.from("missions").select("id", { count: "exact", head: true })
+      .in("statut", ["a_valider", "besoin_humain", "prise_en_main", "pause_budget"]),
+  ]);
   // Le questionnaire d'accueil est obligatoire avant d'utiliser l'espace (sauf pour le compte créateur)
   if (!magasin?.onboarding_termine && !admin) redirect("/bienvenue");
   const nomMagasin = magasin?.nom || (admin ? "Sola Santé" : "Mon magasin");
@@ -34,40 +38,41 @@ export default async function EspaceLayout({ children }: { children: React.React
       .order("updated_at", { ascending: false }).limit(50)
     : { data: null };
   const badge = nonLus ?? 0;
+  const badgeATraiter = nbInterventions ?? 0;
 
-  // Uniquement des pages qui existent : les entrées prévues par le cahier des charges et pas encore
-  // construites (À traiter, À imprimer, Miya Finance, Miya Live…) arriveront avec leur lot.
+  // Navigation simplifiée et logique : 5 grands blocs clairs, sans doublons.
   const groupes: GroupeNav[] = admin ? [
-    { liens: [{ href: "/espace/admin/assistant", label: "Assistant", icone: "assistant" }] },
-    { titre: "Entreprise", liens: [
+    { liens: [
+      { href: "/espace/admin/assistant", label: "Assistant", icone: "assistant" },
+      { href: "/espace/a-traiter", label: "À traiter", icone: "taches", badge: badgeATraiter, exact: true },
+    ] },
+    { titre: "Former Miya", liens: [
+      { href: "/espace/admin/taches", label: "Actions & Parcours", icone: "taches" },
+      { href: "/espace/admin", label: "Règles & Guides", icone: "lecons", exact: true },
+      { href: "/espace/admin/automatisations", label: "Automatisations", icone: "missions" },
+      { href: "/espace/missions", label: "Essais & activité", icone: "essais" },
+    ] },
+    { titre: "Mon magasin", liens: [
+      { href: "/espace/dossiers", label: "Dossiers & Ventes", icone: "dossiers" },
+      { href: "/espace/acces", label: "Sites & accès", icone: "acces" },
+      { href: "/espace/connaissances", label: "Habitudes du magasin", icone: "connaissances" },
+      { href: "/espace/admin/magasin-pilote", label: "Autres outils", icone: "magasin", exact: true },
+    ] },
+    { titre: "Configuration", liens: [
+      { href: "/espace/admin/parametres", label: "Paramètres & Robots", icone: "parametres" },
+      { href: "/espace/admin/consommation", label: "Consommation IA", icone: "consommation" },
+    ] },
+    { titre: "Gestion Sola Santé", replieParDefaut: true, liens: [
       { href: "/espace/admin/pilotage", label: "Pilotage", icone: "pilotage" },
       { href: "/espace/admin/tickets", label: "Tickets", icone: "tickets", badge },
       { href: "/espace/admin/clients", label: "Clients", icone: "clients" },
       { href: "/espace/admin/facturation", label: "Abonnements et facturation", icone: "facturation" },
       { href: "/espace/admin/marketing", label: "Marketing", icone: "marketing" },
     ] },
-    { titre: "Intelligence Miya", href: "/espace/admin/intelligence", liens: [
-      { href: "/espace/admin/taches", label: "Bibliothèque des tâches", icone: "taches" },
-      { href: "/espace/admin/automatisations", label: "Automatisations", icone: "missions" },
-      { href: "/espace/admin/consommation", label: "Consommation IA", icone: "consommation" },
-      { href: "/espace/admin/robots", label: "Robots et versions", icone: "robot" },
-      { href: "/espace/admin", label: "Leçons et propositions", icone: "lecons", exact: true },
-      { href: "/espace/missions", label: "Essais du robot", icone: "essais" },
-      { href: "/espace/acces", label: "Sites et accès", icone: "acces" },
-    ] },
-    { titre: "Magasin pilote", href: "/espace/admin/magasin-pilote", liens: [
-      // Le magasin du compte créateur (accès aux pages de l'opticien)
-      { href: "/espace/dossiers", label: "Dossiers du magasin", icone: "dossiers" },
-      { href: "/espace/vente", label: "Nouvelle vente", icone: "vente" },
-      { href: "/espace/reglages", label: "Réglages du magasin", icone: "reglages" },
-      { href: "/espace/robot", label: "Robot du magasin", icone: "robot" },
-      { href: "/espace/connaissances", label: "Ce que Miya sait", icone: "connaissances" },
-    ] },
-    { liens: [{ href: "/espace/admin/parametres", label: "Paramètres", icone: "parametres" }] },
   ] : [
     { liens: [{ href: "/espace/assistant", label: "Assistant", icone: "assistant", exact: true }] },
     { titre: "Mon quotidien", liens: [
-      { href: "/espace/a-traiter", label: "À traiter", icone: "taches", exact: true },
+      { href: "/espace/a-traiter", label: "À traiter", icone: "taches", badge: badgeATraiter, exact: true },
       { href: "/espace/dossiers", label: "Dossiers", icone: "dossiers" },
       { href: "/espace/emails", label: "E-mails", icone: "emails" },
     ] },
@@ -89,10 +94,12 @@ export default async function EspaceLayout({ children }: { children: React.React
       { href: "/espace/support", label: "Support", icone: "support", badge },
     ] },
   ];
-  groupes.push({ titre: "Navigation", liens: [
-    { href: "/espace/recherche", label: "Recherche", icone: "savoir", exact: true },
-    { href: "/espace/a-traiter", label: "Notifications et interventions", icone: "taches", exact: true },
-  ].filter((l) => admin || l.href !== "/espace/a-traiter") });
+  const compteNav = {
+    nom: admin ? "Sola Santé" : nomMagasin,
+    detail: user.email ?? undefined,
+    initiale: (admin ? "S" : nomMagasin.charAt(0)).toUpperCase(),
+    parametresHref: admin ? "/espace/admin/parametres" : "/espace/reglages",
+  };
   const raccourcis: LienNav[] = admin ? [
     { href: "/espace/admin/assistant", label: "Assistant", icone: "assistant" },
     { href: "/espace/admin/pilotage", label: "Pilotage", icone: "pilotage" },
@@ -115,7 +122,7 @@ export default async function EspaceLayout({ children }: { children: React.React
         groupes={groupes}
         raccourcis={raccourcis}
         conversations={(conversations ?? []).map((c) => ({ id: c.id as string, titre: (c.titre as string) || "Conversation" }))}
-        compte={{ nom: admin ? "Sola Santé" : nomMagasin, detail: user.email ?? undefined, initiale: (admin ? "S" : nomMagasin.charAt(0)).toUpperCase() }}
+        compte={compteNav}
         deconnexion={seDeconnecter}
         aide={!admin?<BoutonAide entete/>:undefined}
       />
@@ -123,7 +130,14 @@ export default async function EspaceLayout({ children }: { children: React.React
       {!bloque && <RaccourciRecherche />}
 
       <div className="cadre-page">
-      <EntetePage liens={[...groupes.flatMap((g) => [...(g.href && g.titre ? [{ href: g.href, label: g.titre, icone: "savoir", exact: true }] : []), ...g.liens]), ...raccourcis]} defaut={admin ? "Espace créateur" : nomMagasin} aide={!admin?<BoutonAide entete/>:undefined} />
+      <EntetePage
+        liens={[...groupes.flatMap((g) => [...(g.href && g.titre ? [{ href: g.href, label: g.titre, icone: "savoir", exact: true }] : []), ...g.liens]), ...raccourcis]}
+        defaut={admin ? "Espace créateur" : nomMagasin}
+        aide={!admin?<BoutonAide entete/>:undefined}
+        compte={compteNav}
+        deconnexion={seDeconnecter}
+        admin={admin}
+      />
       <main className="content" id="contenu">
         {plateforme?.annonce_active && plateforme.annonce && (
           <p className="bandeau-demo annonce" role="status"><span className="pastille">Nouveau</span> {plateforme.annonce.replace(/^\s*nouveau\s*[:·—-]?\s*/i, "")}</p>

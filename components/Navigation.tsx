@@ -15,7 +15,7 @@ import {
   BarChart3, BookOpen, Bot, Building2, ChevronDown, CreditCard, FlaskConical, FolderOpen, Gauge, GraduationCap, History, KeyRound,
   LayoutDashboard, Lightbulb, LifeBuoy, ListChecks, LogOut, Mail, Megaphone, Menu, MessageSquare, Monitor, Moon,
   MoreHorizontal, PackagePlus, PanelLeft, PanelLeftClose, PanelLeftOpen, Plus, Receipt, Settings, SlidersHorizontal, SquarePen, Store,
-  Sun, Workflow, X, type LucideIcon,
+  Search, Sun, Workflow, X, type LucideIcon,
 } from "lucide-react";
 
 const ICONES: Record<string, LucideIcon> = {
@@ -24,10 +24,12 @@ const ICONES: Record<string, LucideIcon> = {
   dossiers: FolderOpen, vente: Plus, reglages: SlidersHorizontal, robot: Bot, connaissances: BookOpen, parametres: Settings,
   emails: Mail, factures: Receipt, tableau: LayoutDashboard, stock: PackagePlus, historique: History, magasin: Building2,
   missions: Workflow, support: LifeBuoy, plus: MoreHorizontal, consommation: Gauge,
+  recherche: Search,
 };
 
 export type LienNav = { href: string; label: string; icone: string; badge?: number; exact?: boolean; racine?: string };
-export type GroupeNav = { titre?: string; href?: string; liens: LienNav[] };
+export type GroupeNav = { titre?: string; href?: string; liens: LienNav[]; replieParDefaut?: boolean };
+export type CompteNav = { nom: string; detail?: string; initiale: string; parametresHref?: string };
 
 function estActif(chemin: string, l: LienNav) {
   const racine = l.racine ?? l.href.split(/[?#]/)[0];
@@ -70,14 +72,12 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
   /** Barre du bas sur téléphone (le dernier bouton « Plus » ouvre le menu) */
   raccourcis: LienNav[];
   conversations?: { id: string; titre: string }[];
-  compte: { nom: string; detail?: string; initiale: string };
+  compte: CompteNav;
   deconnexion: () => Promise<void>;
 }) {
   const chemin = usePathname();
   const [ouvert, setOuvert] = useState(false);
   const [reduite, setReduite] = useState(false);
-  const [apparenceOuverte, setApparenceOuverte] = useState(false);
-  const [theme, setTheme] = useState<Theme>("systeme");
   const [preferencesPretes, setPreferencesPretes] = useState(false);
   const [replies, setReplies] = useState<Record<string, boolean>>({});
   const [toutHistorique, setToutHistorique] = useState(false);
@@ -87,15 +87,11 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
   const declencheurRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
-    setTheme(lireTheme());
     setReduite(document.documentElement.dataset.barre === "reduite");
     setPreferencesPretes(true);
-    const suivre = (e: Event) => setTheme((e as CustomEvent<Theme>).detail);
-    window.addEventListener("miya-theme", suivre);
     const suivreBarre = (e: Event) => setReduite((e as CustomEvent<Barre>).detail === "reduite");
     window.addEventListener("miya-barre", suivreBarre);
     return () => {
-      window.removeEventListener("miya-theme", suivre);
       window.removeEventListener("miya-barre", suivreBarre);
     };
   }, []);
@@ -104,16 +100,18 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
     try {
       const sauvegarde = localStorage.getItem(preference);
       const valeurs = sauvegarde ? JSON.parse(sauvegarde) : null;
-      setReplies(valeurs?.groupes && typeof valeurs.groupes === "object" ? valeurs.groupes : {});
+      const defauts = Object.fromEntries(
+        groupes.filter((g) => g.titre && g.replieParDefaut).map((g) => [g.titre!, true]),
+      );
+      setReplies(valeurs?.groupes && typeof valeurs.groupes === "object" ? { ...defauts, ...valeurs.groupes } : defauts);
       setHistoriqueOuvert(valeurs?.historique !== false);
       setToutHistorique(valeurs?.historiqueComplet === true);
-      setApparenceOuverte(valeurs?.apparence === true);
     } catch { /* stockage indisponible */ }
-  }, [preference]);
+  }, [preference, groupes]);
 
-  function memoriser(groupes = replies, historique = historiqueOuvert, historiqueComplet = toutHistorique, apparence = apparenceOuverte) {
+  function memoriser(groupes = replies, historique = historiqueOuvert, historiqueComplet = toutHistorique) {
     try {
-      localStorage.setItem(preference, JSON.stringify({ groupes, historique, historiqueComplet, apparence }));
+      localStorage.setItem(preference, JSON.stringify({ groupes, historique, historiqueComplet }));
     } catch { /* stockage indisponible */ }
   }
 
@@ -161,9 +159,6 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
     document.getElementById("rouvrir-barre")?.focus();
   }
 
-  function choisirTheme(t: Theme) { setTheme(t); appliquerTheme(t); }
-
-  const appearance = THEMES.find(({ id }) => id === theme) ?? THEMES[2];
   const ouvrir = (e: React.MouseEvent<HTMLButtonElement>) => { declencheurRef.current = e.currentTarget; setOuvert(true); };
   const fermerSurLien = () => { if (ouvert) fermer(); };
 
@@ -187,7 +182,10 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
         </button>
         <span className="logo-miya" aria-label="miya">miya</span>
         <span className="barre-haut-sous">{sousTitre}</span>
-        {aide&&<div className="barre-haut-actions">{aide}</div>}
+        <div className="barre-haut-actions">
+          {aide}
+          <MenuCompte compte={compte} deconnexion={deconnexion} />
+        </div>
       </header>
 
       <div className={`voile${ouvert ? " visible" : ""}`} onClick={fermer} aria-hidden />
@@ -256,34 +254,6 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
             </nav>
           )}
         </div>
-
-        <div className="nav-pied">
-          <div className="nav-apparence">
-            <button type="button" className="nav-apparence-toggle" aria-label="Apparence" title={`Apparence · ${appearance.nom}`}
-              aria-expanded={apparenceOuverte} aria-controls="themes-navigation" disabled={!preferencesPretes} onClick={() => {
-                setApparenceOuverte(!apparenceOuverte);
-                memoriser(replies, historiqueOuvert, toutHistorique, !apparenceOuverte);
-              }}>
-              <appearance.Icone size={16} aria-hidden />
-              <span className="nav-libelle">Apparence</span>
-              <ChevronDown size={14} className="chevron" aria-hidden />
-            </button>
-            <div id="themes-navigation" className="theme" role="group" aria-label="Thème de Miya" hidden={!apparenceOuverte}>
-              {THEMES.map(({ id, nom, Icone }) => (
-                <button key={id} type="button" className={id === theme ? "choisi" : undefined} aria-label={nom} aria-pressed={id === theme} title={nom} onClick={() => choisirTheme(id)}>
-                  <Icone size={17} aria-hidden />
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="compte">
-            <span className="avatar" aria-hidden>{compte.initiale}</span>
-            <span className="compte-texte nav-libelle"><strong>{compte.nom}</strong>{compte.detail && <small>{compte.detail}</small>}</span>
-            <form action={deconnexion}>
-              <button className="icone-btn" title="Se déconnecter" aria-label="Se déconnecter"><LogOut size={18} strokeWidth={1.6} aria-hidden /></button>
-            </form>
-          </div>
-        </div>
       </aside>
 
       {/* Téléphone : raccourcis en bas */}
@@ -335,30 +305,89 @@ const TITRES_HORS_MENU: [RegExp, string][] = [
   [/^\/espace\/admin\/tickets\/[^/]+/, "Ticket"],
   [/^\/espace\/admin\/clients\/[^/]+/, "Fiche client"],
   [/^\/espace\/admin\/taches\/[^/]+/, "Éditeur de tâche"],
-  [/^\/espace\/missions\/[^/]+/, "Mission web"],
+  [/^\/espace\/missions\/[^/]+/, "Suivi d’exécution"],
   [/^\/espace\/vente/, "Nouvelle vente"],
 ];
 
-/** PC : barre haute collante de 64 px avec le nom de la page et le choix clair / sombre (§4). */
-export function EntetePage({ liens, defaut, aide }: { liens: LienNav[]; defaut: string; aide?: ReactNode }) {
+const CHEMINS_MAGASIN = ["/espace/dossiers", "/espace/vente", "/espace/acces", "/espace/connaissances", "/espace/reglages", "/espace/robot", "/espace/magasin", "/espace/emails", "/espace/factures", "/espace/finance", "/espace/tableau", "/espace/stock", "/espace/historique", "/espace/support", "/espace/assistant", "/espace/admin/magasin-pilote"];
+
+/** Menu compte discret en haut à droite : identité, thème clair/sombre/auto, paramètres et déconnexion. */
+function MenuCompte({ compte, deconnexion }: { compte: CompteNav; deconnexion: () => Promise<void> }) {
   const chemin = usePathname();
+  const [ouvert, setOuvert] = useState(false);
   const [theme, setTheme] = useState<Theme>("systeme");
-  const [systemeSombre, setSystemeSombre] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setTheme(lireTheme());
-    setSystemeSombre(!!window.matchMedia?.("(prefers-color-scheme: dark)").matches);
     const suivre = (e: Event) => setTheme((e as CustomEvent<Theme>).detail);
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const suivreSysteme = (event: MediaQueryListEvent) => setSystemeSombre(event.matches);
-    media.addEventListener("change", suivreSysteme);
     window.addEventListener("miya-theme", suivre);
-    return () => { window.removeEventListener("miya-theme", suivre); media.removeEventListener("change", suivreSysteme); };
+    return () => window.removeEventListener("miya-theme", suivre);
   }, []);
+  useEffect(() => { setOuvert(false); }, [chemin]);
+  useEffect(() => {
+    if (!ouvert) return;
+    const clicDehors = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOuvert(false); };
+    const touche = (e: KeyboardEvent) => { if (e.key === "Escape") setOuvert(false); };
+    document.addEventListener("mousedown", clicDehors);
+    document.addEventListener("keydown", touche);
+    return () => { document.removeEventListener("mousedown", clicDehors); document.removeEventListener("keydown", touche); };
+  }, [ouvert]);
+  return (
+    <div className="menu-compte" ref={ref}>
+      <button type="button" className="menu-compte-btn" onClick={() => setOuvert((v) => !v)}
+        aria-expanded={ouvert} aria-haspopup="menu" aria-label={`Compte ${compte.nom} : apparence et déconnexion`} title={compte.nom}>
+        <span className="avatar" aria-hidden>{compte.initiale}</span>
+      </button>
+      {ouvert && (
+        <div className="menu-compte-panneau" role="menu">
+          <div className="menu-compte-entete">
+            <strong>{compte.nom}</strong>
+            {compte.detail && <small className="muted">{compte.detail}</small>}
+          </div>
+          <div className="menu-compte-section">
+            <span className="menu-compte-label">Apparence</span>
+            <div className="theme" role="group" aria-label="Apparence">
+              {THEMES.map(({ id, nom, Icone }) => (
+                <button key={id} type="button" className={id === theme ? "choisi" : undefined}
+                  aria-label={nom} aria-pressed={id === theme} title={nom}
+                  onClick={() => { setTheme(id); appliquerTheme(id); }}>
+                  <Icone size={16} aria-hidden />
+                  <span>{nom}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          {compte.parametresHref && (
+            <Link href={compte.parametresHref} className="menu-compte-item" role="menuitem" onClick={() => setOuvert(false)}>
+              <Settings size={16} aria-hidden /> Paramètres
+            </Link>
+          )}
+          <form action={deconnexion}>
+            <button className="menu-compte-item danger-texte" role="menuitem">
+              <LogOut size={16} aria-hidden /> Se déconnecter
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** PC : barre haute collante de 64 px avec le titre, la recherche rapide, le basculeur d’espace et le menu compte discret. */
+export function EntetePage({ liens, defaut, aide, compte, deconnexion, admin }: {
+  liens: LienNav[];
+  defaut: string;
+  aide?: ReactNode;
+  compte?: CompteNav;
+  deconnexion?: () => Promise<void>;
+  admin?: boolean;
+}) {
+  const chemin = usePathname();
   const horsMenu = TITRES_HORS_MENU.find(([r]) => r.test(chemin))?.[1];
   // Le lien actif le plus précis (racine la plus longue) donne le nom de la page
   const actif = liens.filter((l) => estActif(chemin, l)).sort((a, b) => b.href.length - a.href.length)[0];
   const titre = horsMenu ?? actif?.label ?? defaut;
-  const sombre = theme === "sombre" || (theme === "systeme" && systemeSombre);
+  const vueMagasin = CHEMINS_MAGASIN.some((p) => chemin === p || chemin.startsWith(`${p}/`));
   return (
     <header className="entete-page">
       <div className="entete-page-identite">
@@ -368,11 +397,21 @@ export function EntetePage({ liens, defaut, aide }: { liens: LienNav[]; defaut: 
         </button>
         <p className="entete-titre">{titre}</p>
       </div>
-      <div className="entete-page-actions">{aide}
-      <button type="button" className="icone-btn" onClick={() => appliquerTheme(sombre ? "clair" : "sombre")}
-        aria-label={sombre ? "Passer en thème clair" : "Passer en thème sombre"} title={sombre ? "Thème clair" : "Thème sombre"}>
-        {sombre ? <Sun size={20} strokeWidth={1.75} aria-hidden /> : <Moon size={20} strokeWidth={1.75} aria-hidden />}
-      </button></div>
+      <div className="entete-page-actions">
+        <Link href="/espace/recherche" className="entete-recherche" title="Rechercher dans Miya (Ctrl+K)" aria-label="Rechercher dans Miya">
+          <Search size={16} strokeWidth={1.75} aria-hidden />
+          <span>Rechercher…</span>
+          <kbd>Ctrl K</kbd>
+        </Link>
+        {admin && (
+          <nav className="bascule-espace" aria-label="Mode d’espace">
+            <Link href="/espace/admin/assistant" className={!vueMagasin ? "actif" : undefined} aria-current={!vueMagasin ? "page" : undefined}>Sola Santé</Link>
+            <Link href="/espace/dossiers" className={vueMagasin ? "actif" : undefined} aria-current={vueMagasin ? "page" : undefined}>Magasin pilote</Link>
+          </nav>
+        )}
+        {aide}
+        {compte && deconnexion && <MenuCompte compte={compte} deconnexion={deconnexion} />}
+      </div>
     </header>
   );
 }

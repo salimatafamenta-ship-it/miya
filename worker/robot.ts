@@ -35,8 +35,31 @@ import { requeteRoutable } from "../lib/ia/relais";
 import { adapterParams, categoriePlafond, chaine, lireReglages, lireRoutage, MODELE_DE, NIVEAUX, parEscalade, verdictTexte, type Niveau } from "../lib/ia/routeur";
 import { escalade, gestesPourApprentissage, LIBELLE_DECLENCHEUR, mesuresVides, ENTETE_SORTIE_ADAPTATIVE, niveauTour, sortieReduiteTronquee, texteLecture, type Declencheur, type EtatTour, type MesuresRobot } from "../lib/ia/robot-strategie";
 import { elaguerParLots, oublierAnciennesCaptures } from "../lib/ia/elagage";
-import { creerPlanRecherche, entrainementAutoriseRobot, lireEntrainement, sessionEntrainement } from "../lib/procedures/entrainement";
-import { champDemontre, navigateurSurveille, observerRechercheDemontree, protegerRejeu, sessionSurveillee } from "../lib/procedures/playwright";
+import {
+  COMPTE_AUTO,
+  configurationEntrainement,
+  creerPlanRecherche,
+  entrainementAutoriseRobot,
+  lireEntrainement,
+  sessionEntrainement,
+  verifierOrigineAcces,
+  type ConfigurationEntrainement,
+} from "../lib/procedures/entrainement";
+import {
+  attendreStabilisationPage,
+  champDemontre,
+  detecterClicNavigation,
+  detecterCompteVisible,
+  detecterZoneResultats,
+  estPageBlanche,
+  executerEssaiProgressifSansIA,
+  navigateurSurveille,
+  observerRechercheAutomatique,
+  protegerRejeu,
+  requeteDemonstrationAutorisee,
+  sessionSurveillee,
+} from "../lib/procedures/playwright";
+import { messageBlocageOpticien } from "../lib/procedures/apprentissage";
 import { etapesDe } from "../lib/taches-miya";
 import { executerProcedure, proposerProcedure, type ActionProcedure } from "../lib/procedures/moteur";
 import { navigateurProcedure, observerGesteProcedure } from "../lib/procedures/playwright";
@@ -479,16 +502,20 @@ async function executerMission(m: MissionAvecBail) {
   const demo = magasin?.mode_demo === true; // aucun appel à Claude : l'opticien fait, le robot observe
   // Plafond de dépense : l'opération est la mission elle-même (cumulé sur toutes ses reprises)
   const donnees = (m.donnees ?? {}) as Record<string, unknown> & { reprise?: Reprise };
-  const parcoursSurveille = Boolean(donnees.entrainement || donnees.entrainement_rejeu);
+  const parcoursSurveille = Boolean(donnees.entrainement || donnees.entrainement_rejeu || donnees.entrainement_progressif);
+  const rejeuStrict = Boolean(donnees.entrainement_rejeu);
   const dossierProcessus = parcoursSurveille && m.dossier_id && donnees.entrainement_processus === true && donnees.entrainement_rejeu
     ? await db.from("dossiers").select("id").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle()
     : null;
   if (parcoursSurveille && (!autoriseEntrainement || (m.dossier_id && !dossierProcessus?.data) || m.document_ids?.length
-    || (donnees.entrainement_rejeu ? m.type !== "executer_savoir_faire" : m.type !== "apprentissage"))) {
-    if (donnees.entrainement_rejeu) {
+    || ((donnees.entrainement_rejeu || donnees.entrainement_progressif) ? m.type !== "executer_savoir_faire" : m.type !== "apprentissage"))) {
+    if (donnees.entrainement_rejeu || donnees.entrainement_progressif) {
       await db.from("commandes_mission").update({ donnees: {}, traite: true }).eq("mission_id", m.id).eq("type", "texte");
     }
-    await db.from("missions").update({ statut: "besoin_humain", resultat: { raison: "Entraînement supervisé indisponible pour cette mission." } }).eq("id", m.id);
+    await db.from("missions").update({
+      statut: "besoin_humain",
+      resultat: { raison: "Entraînement supervisé indisponible pour cette mission. Vérifiez que ce magasin pilote est autorisé et que le robot est à jour." },
+    }).eq("id", m.id);
     return;
   }
   const budget: BudgetMission = { missionId: m.id, ownerId: m.owner_id, categorie: categorieMission(m.type, m.type === "apprentissage") };
@@ -572,13 +599,13 @@ async function executerMission(m: MissionAvecBail) {
     ? await chromium.launchPersistentContext(PROFIL_CHROME, {
         channel: "chrome", headless: false, viewport: { width: LARGEUR, height: HAUTEUR },
         acceptDownloads: !parcoursSurveille, ...FRANCE,
-        ...(parcoursSurveille ? { serviceWorkers: "block" as const } : {}),
+        ...(rejeuStrict ? { serviceWorkers: "block" as const } : {}),
         // Laisse Chrome proposer et remplir les mots de passe enregistrés
         ignoreDefaultArgs: ["--disable-component-extensions-with-background-pages", "--password-store=basic", "--use-mock-keychain"],
       })
     : await (await chromium.launch({ headless: true })).newContext({
         viewport: { width: LARGEUR, height: HAUTEUR }, acceptDownloads: !parcoursSurveille, ...FRANCE,
-        ...(parcoursSurveille ? { serviceWorkers: "block" as const } : {}),
+        ...(rejeuStrict ? { serviceWorkers: "block" as const } : {}),
       });
   const navigateur = { close: () => contexte.close() };
   const page = contexte.pages()[0] ?? await contexte.newPage();
@@ -656,13 +683,19 @@ async function executerMission(m: MissionAvecBail) {
    * Prise en main en direct : l'opticien pilote le navigateur depuis la plateforme
    * (clics, saisies, touches). Ses gestes sont enregistrés puis transformés en consigne.
    */
-  const configMontree = donnees.entrainement as { compte: string; bouton: string; resultat: string } | undefined;
-  const sessionMontree = m.type === "apprentissage" && autoriseEntrainement && configMontree
-    ? sessionEntrainement(acces.url, configMontree) : null;
+  const configMontree = donnees.entrainement as { compte?: string; bouton?: string; resultat?: string } | undefined;
+  const configCapture: ConfigurationEntrainement | null = autoriseEntrainement
+    && (Boolean(donnees.entrainement) || Boolean(donnees.entrainement_progressif))
+    ? configurationEntrainement(acces.url, configMontree?.compte || magasin?.nom || undefined) : null;
+  const sessionMontree = m.type === "apprentissage" && autoriseEntrainement && configMontree?.compte && configMontree?.bouton && configMontree?.resultat
+    ? sessionEntrainement(acces.url, { compte: configMontree.compte, bouton: configMontree.bouton, resultat: configMontree.resultat }) : null;
+  const modeCapture = Boolean(sessionMontree || configCapture);
   let champMontre: string | null = null;
-  const demonstrationHttp: { recherche: Awaited<ReturnType<typeof observerRechercheDemontree>> | null } = { recherche: null };
+  const navigationsMontrees: Extract<ActionProcedure, { type: "cliquer" }>[] = [];
+  const demonstrationHttp: { recherche: Awaited<ReturnType<typeof observerRechercheAutomatique>> | null } = { recherche: null };
   let derniersGestes: string[] = [];
   let mainRendue = false;
+  let termineParHumain = false;
   const origineDemonstration = demo && m.type === "apprentissage" && !m.dossier_id && !m.document_ids?.length
     ? origineFictive(acces.url, process.env.MIYA_ORIGINE_PROCEDURES_FICTIVES) : null;
   const gestesExecutables: ActionProcedure[] = [];
@@ -685,7 +718,9 @@ async function executerMission(m: MissionAvecBail) {
     const gestes: string[] = [];
     const limite = Date.now() + (opts.maxMin ?? PRISE_EN_MAIN_MAX_MIN) * 60_000;
     let rendu = false;
+    let enPause = false;
     mainRendue = false;
+    termineParHumain = false;
     while (!rendu && Date.now() < limite) {
       const { data: cmds } = await db.from("commandes_mission").select("id, type, donnees")
         .eq("mission_id", m.id).eq("traite", false).order("created_at");
@@ -693,36 +728,56 @@ async function executerMission(m: MissionAvecBail) {
         const d = (c.donnees ?? {}) as Record<string, unknown>;
         let geste = "";
         try {
-          if (c.type === "rendre") { rendu = true; mainRendue = true; geste = ""; }
+          if (c.type === "rendre") { enPause = false; rendu = true; mainRendue = true; geste = ""; }
+          else if (c.type === "terminer") { enPause = false; rendu = true; mainRendue = true; termineParHumain = true; geste = "Apprentissage terminé par l’opticien"; }
+          else if (c.type === "pause") { enPause = true; geste = "Session mise en pause (cliquez sur « Rendre la main » ou « Terminer l’apprentissage » pour poursuivre)"; }
           else if (c.type === "arreter") { arrete = true; rendu = true; }
-          else if (c.type === "prendre") { geste = ""; }
+          else if (c.type === "prendre") { enPause = false; geste = ""; }
           else if (c.type === "consigne") {
             const consigne = String(d.texte ?? "").trim();
-            if (consigne && !sessionMontree && !donnees.entrainement_rejeu) {
+            if (consigne && !modeCapture && !donnees.entrainement_rejeu) {
               consignes.push(consigne); geste = `Consigne : ${consigne}`;
             }
           }
+          else if (enPause) { geste = ""; }
           else if (c.type === "clic" || c.type === "double_clic") {
             const x = Number(d.x), y = Number(d.y);
             const cible = await sousLeCurseur(x, y);
             const cliquer = () => page.mouse.click(x, y, { clickCount: c.type === "double_clic" ? 2 : 1 });
             if (c.type === "clic") await observer({ type: "clic", x, y });
             else demonstrationCompatible = false;
-            if (c.type === "clic" && sessionMontree && champMontre && !demonstrationHttp.recherche?.native && !demonstrationHttp.recherche?.transport) {
-              demonstrationHttp.recherche = await observerRechercheDemontree(page, sessionMontree, champMontre, { x, y }, cliquer);
+            const cibleSession = sessionMontree ?? configCapture;
+            if (c.type === "clic" && cibleSession && champMontre && !demonstrationHttp.recherche?.native && !demonstrationHttp.recherche?.transport) {
+              demonstrationHttp.recherche = await observerRechercheAutomatique(
+                page,
+                sessionMontree ? sessionMontree : cibleSession,
+                champMontre,
+                { x, y },
+                cliquer,
+              );
+            } else if (c.type === "clic" && cibleSession && !demonstrationHttp.recherche?.native && !demonstrationHttp.recherche?.transport) {
+              const nav = await detecterClicNavigation(page, cibleSession, { x, y });
+              if (nav && navigationsMontrees.length < 5
+                && !navigationsMontrees.some((n) => n.cible.role === nav.cible.role && n.cible.nom === nav.cible.nom)) {
+                navigationsMontrees.push(nav);
+              }
+              await cliquer();
             } else await cliquer();
             ecran.souris = [x, y];
-            geste = `${c.type === "double_clic" ? "Double-clic" : "Clic"} sur « ${sessionMontree || donnees.entrainement_rejeu ? "zone" : cible || "zone"} » (${x}, ${y})`;
+            geste = `${c.type === "double_clic" ? "Double-clic" : "Clic"} sur « ${modeCapture || donnees.entrainement_rejeu ? "zone" : cible || "zone"} » (${x}, ${y})`;
           } else if (c.type === "texte") {
             // Champ mot de passe : la saisie n'est ni affichée, ni apprise, ni conservée
             const secret = await page.evaluate(() =>
               (document.activeElement as HTMLInputElement | null)?.type === "password").catch(() => false);
-            if (sessionMontree && !demonstrationHttp.recherche?.native && !demonstrationHttp.recherche?.transport) champMontre = await champDemontre(page, sessionMontree);
+            const cibleSession = sessionMontree ?? configCapture;
+            if (cibleSession && !demonstrationHttp.recherche?.native && !demonstrationHttp.recherche?.transport) {
+              champMontre = await champDemontre(page, cibleSession);
+            }
             await observer({ type: "texte" });
             await page.keyboard.type(String(d.texte ?? ""), { delay: 15 });
             geste = secret ? "Saisie du mot de passe (masqué)" : `Saisie : « ${String(d.texte ?? "").slice(0, 80)} »`;
-            if (sessionMontree || donnees.entrainement_rejeu) geste = "Saisie d’une valeur variable";
-            if (secret || sessionMontree || donnees.entrainement_rejeu) await db.from("commandes_mission").update({ donnees: {} }).eq("id", c.id);
+            if (modeCapture || donnees.entrainement_rejeu) geste = "Saisie d’une valeur variable";
+            if (secret || modeCapture || donnees.entrainement_rejeu) await db.from("commandes_mission").update({ donnees: {} }).eq("id", c.id);
           } else if (c.type === "touche") {
             demonstrationCompatible = false;
             await page.keyboard.press(touche(String(d.touche ?? "Enter")));
@@ -803,12 +858,11 @@ async function executerMission(m: MissionAvecBail) {
       const [{ data: cible }, { data: demonstration }] = await Promise.all([
         db.from("savoir_faire").select("etapes,procedure,acces_id").eq("id", idTache).eq("owner_id", m.owner_id).maybeSingle(),
         db.from("missions").select("resultat").eq("id", idDemo).eq("owner_id", m.owner_id)
-          .eq("type", "apprentissage").eq("statut", "terminee").contains("donnees", { savoir_faire_id: idTache }).maybeSingle(),
+          .in("type", ["apprentissage", "executer_savoir_faire"]).eq("statut", "terminee").contains("donnees", { savoir_faire_id: idTache }).maybeSingle(),
       ]);
       const plan = lireEntrainement((demonstration?.resultat as Record<string, unknown> | null)?.proposition_surveillee);
       const valide = autoriseEntrainement && plan && cible && etapesDe(cible)[0]?.proposition_surveillee === idDemo
-        && plan.accesId === acces.id && cible.acces_id === acces.id && sessionEntrainement(acces.url, plan.session)?.origine === plan.session.origine
-        && new URL(acces.url).pathname === plan.session.chemin;
+        && plan.accesId === acces.id && cible.acces_id === acces.id && verifierOrigineAcces(acces.url, plan.session);
       let prise: "prendre" | "arreter" | undefined;
       let reference: unknown;
       const { data: cmd } = await db.from("commandes_mission").select("id, donnees").eq("mission_id", m.id)
@@ -820,9 +874,19 @@ async function executerMission(m: MissionAvecBail) {
       }
       const bilan = await executerProcedure(valide ? plan.plan : null, { reference }, async () => {
         if (!plan) throw new Error("plan_invalide");
-        await contexte.route("**/*", (route) => new URL(route.request().url()).origin === plan.session.origine
-          ? route.continue() : route.abort());
+        await contexte.route("**/*", (route) => {
+          const req = route.request();
+          return requeteDemonstrationAutorisee(plan.session.origine, {
+            url: req.url(), methode: req.method(), type: req.resourceType(),
+            documentPrincipal: req.isNavigationRequest() && req.frame() === page.mainFrame(),
+          }) ? route.continue() : route.abort();
+        });
         await page.goto(plan.session.origine + plan.session.chemin, { waitUntil: "domcontentloaded" });
+        await attendreStabilisationPage(page);
+        if (await estPageBlanche(page)) {
+          journal.push({ t: new Date().toISOString(), texte: messageBlocageOpticien("page_blanche") });
+          await diffuser();
+        }
         await priseEnMain("Vérifiez la page de recherche et le compte magasin. Cliquez sur « Rendre la main » pour lancer la recherche surveillée.", { apprendreApres: false });
         if (!mainRendue || arrete) return {
           verifierSession: async () => false, unique: async () => false,
@@ -830,16 +894,17 @@ async function executerMission(m: MissionAvecBail) {
           rechercher: async () => { throw new Error("rejeu_non_confirme"); },
         };
         await contexte.unroute("**/*");
+        if (await estPageBlanche(page)) throw new Error("page_blanche");
         await protegerRejeu(page, plan.session, String(reference));
         await diffuser();
         return navigateurSurveille(page, plan.session);
       }, async () => {
         if (arrete) return false;
         const { data: commande, error } = await db.from("commandes_mission").select("id, type").eq("mission_id", m.id)
-          .eq("traite", false).in("type", ["prendre", "arreter"]).order("created_at").limit(1).maybeSingle();
+          .eq("traite", false).in("type", ["prendre", "pause", "arreter", "terminer"]).order("created_at").limit(1).maybeSingle();
         if (error) return false;
         if (!commande) { await diffuser(); return true; }
-        prise = commande.type === "arreter" ? "arreter" : "prendre";
+        prise = commande.type === "arreter" || commande.type === "terminer" ? "arreter" : "prendre";
         await db.from("commandes_mission").update({ traite: true }).eq("id", commande.id);
         return false;
       });
@@ -849,17 +914,100 @@ async function executerMission(m: MissionAvecBail) {
       if (demandeMain && plan) {
         // La main humaine retrouve les interactions du site d’origine, la procédure est définitivement arrêtée.
         await contexte.unroute("**/*");
-        await contexte.route("**/*", (route) => new URL(route.request().url()).origin === plan.session.origine
-          ? route.continue() : route.abort());
-        await priseEnMain("Le rejeu est arrêté. Vous pouvez prendre la main sur ce site.", { apprendreApres: false });
+        await contexte.route("**/*", (route) => {
+          const req = route.request();
+          return requeteDemonstrationAutorisee(plan.session.origine, {
+            url: req.url(), methode: req.method(), type: req.resourceType(),
+            documentPrincipal: req.isNavigationRequest() && req.frame() === page.mainFrame(),
+          }) ? route.continue() : route.abort();
+        });
+        await priseEnMain(messageBlocageOpticien(bilan.issue), { apprendreApres: false });
       }
       const statut = arrete || prise === "arreter" ? "annulee" : bilan.issue === "terminee" && !demandeMain ? "terminee" : "besoin_humain";
-      const raison = bilan.manquantes.length ? "Référence manquante. Relancez le test depuis la bibliothèque."
-        : bilan.issue === "terminee" ? `Recherche terminée. Résultat : ${bilan.resultat ?? "inconnu"}.`
-          : `Recherche surveillée arrêtée (${bilan.issue}).`;
+      const raison = bilan.manquantes.length ? messageBlocageOpticien("information_manquante")
+        : bilan.issue === "terminee" ? `Recherche terminée sans IA. Résultat : ${bilan.resultat === "unique" ? "1 client trouvé" : bilan.resultat === "absent" ? "aucun client trouvé" : bilan.resultat ?? "inconnu"}.`
+          : messageBlocageOpticien(bilan.issue);
       await diffuser();
       await db.from("missions").update({
         statut, resultat: { ...bilan, raison, resume: raison }, journal, capture, updated_at: new Date().toISOString(),
+      }).eq("id", m.id);
+      return;
+    }
+    if (donnees.entrainement_progressif) {
+      // Essai autonome progressif sans IA dès le premier test :
+      // Miya tente les étapes sûres déduites de la procédure écrite, garde ce qui réussit,
+      // s’arrête uniquement sur les blocages/ambiguïtés pour une correction ciblée, puis reprend la suite.
+      const idTache = String(donnees.savoir_faire_id ?? "");
+      const { data: cible } = await db.from("savoir_faire").select("titre, etapes, procedure, acces_id")
+        .eq("id", idTache).eq("owner_id", m.owner_id).maybeSingle();
+      const { data: cmd } = await db.from("commandes_mission").select("id, donnees").eq("mission_id", m.id)
+        .eq("type", "texte").eq("traite", false).order("created_at").limit(1).maybeSingle();
+      let reference = "";
+      if (cmd) {
+        await db.from("commandes_mission").update({ traite: true, donnees: {} }).eq("id", cmd.id).eq("traite", false);
+        reference = String((cmd.donnees as { texte?: unknown })?.texte ?? "").trim();
+      }
+      const etapesEcrites = cible ? etapesDe(cible) : [];
+      const idPublie = etapesEcrites[0]?.proposition_surveillee;
+      let planExistant: ReturnType<typeof lireEntrainement> = null;
+      if (idPublie) {
+        const { data: demoPrec } = await db.from("missions").select("resultat").eq("id", idPublie)
+          .eq("owner_id", m.owner_id).eq("statut", "terminee").maybeSingle();
+        planExistant = lireEntrainement((demoPrec?.resultat as Record<string, unknown> | null)?.proposition_surveillee);
+      }
+      const origine = configCapture?.origine ?? new URL(acces.url).origin;
+      await contexte.route("**/*", (route) => {
+        const req = route.request();
+        return requeteDemonstrationAutorisee(origine, {
+          url: req.url(), methode: req.method(), type: req.resourceType(),
+          documentPrincipal: req.isNavigationRequest() && req.frame() === page.mainFrame(),
+        }) ? route.continue() : route.abort();
+      });
+      await page.goto(planExistant ? planExistant.session.origine + planExistant.session.chemin : acces.url, { waitUntil: "domcontentloaded" });
+      await attendreStabilisationPage(page);
+      await diffuser();
+      const bilan = await executerEssaiProgressifSansIA(page, {
+        revision: m.id,
+        origine,
+        etapesEcrites,
+        reference: reference || "ESSAI-CLIENT",
+        comptePrefere: configCapture?.compte,
+        planExistant: planExistant?.plan ?? null,
+        sessionExistante: planExistant?.session ?? null,
+        journaliser: async (texte) => {
+          journal.push({ t: new Date().toISOString(), texte });
+          await diffuser();
+        },
+        demanderCorrection: async ({ message }) => {
+          const navDebut = navigationsMontrees.length;
+          champMontre = null;
+          demonstrationHttp.recherche = null;
+          await priseEnMain(message, { maxMin: 30, apprendreApres: false });
+          return {
+            navigations: navigationsMontrees.slice(navDebut),
+            champ: champMontre,
+            recherche: demonstrationHttp.recherche,
+            annule: arrete && !termineParHumain,
+          };
+        },
+      });
+      if (bilan.issue === "resultat_ambigu" && !arrete) {
+        await priseEnMain(bilan.raison, { maxMin: 15, apprendreApres: false });
+      }
+      await diffuser();
+      await db.from("missions").update({
+        statut: bilan.statut,
+        resultat: {
+          issue: bilan.issue,
+          resultat: bilan.resultat,
+          resume: bilan.raison,
+          raison: bilan.raison,
+          etapesReussies: bilan.etapesReussies,
+          correctionsHumaines: bilan.correctionsHumaines,
+          mesures: { actionsSansIA: bilan.etapesReussies.length, appelsIA: 0, coutUsd: 0 },
+          ...(bilan.plan && bilan.sessionApprise ? { proposition_surveillee: { accesId: acces.id, session: bilan.sessionApprise, plan: bilan.plan } } : {}),
+        },
+        journal, capture, updated_at: new Date().toISOString(),
       }).eq("id", m.id);
       return;
     }
@@ -902,32 +1050,54 @@ async function executerMission(m: MissionAvecBail) {
       if (statut === "besoin_humain") await tache(m, m.titre, raison);
       return;
     }
-    if (!donnees.entrainement || sessionMontree) {
-      if (sessionMontree) await contexte.route("**/*", (route) => new URL(route.request().url()).origin === sessionMontree.origine
-        ? route.continue() : route.abort());
-      await page.goto(sessionMontree ? sessionMontree.origine + sessionMontree.chemin : acces.url, { waitUntil: "domcontentloaded" });
+    if (!donnees.entrainement || sessionMontree || configCapture) {
+      const cibleOuverture = sessionMontree ?? configCapture;
+      if (cibleOuverture) {
+        await contexte.route("**/*", (route) => {
+          const req = route.request();
+          return requeteDemonstrationAutorisee(cibleOuverture.origine, {
+            url: req.url(), methode: req.method(), type: req.resourceType(),
+            documentPrincipal: req.isNavigationRequest() && req.frame() === page.mainFrame(),
+          }) ? route.continue() : route.abort();
+        });
+      }
+      await page.goto(cibleOuverture ? cibleOuverture.origine + cibleOuverture.chemin : acces.url, { waitUntil: "domcontentloaded" });
+      await attendreStabilisationPage(page);
+      if (await estPageBlanche(page)) {
+        journal.push({ t: new Date().toISOString(), texte: messageBlocageOpticien("page_blanche") });
+      }
       await diffuser();
     }
 
     // 🎓 Démonstration : l'opticien montre une tâche, Claude en tire une procédure réutilisable
     if (m.type === "apprentissage" && donnees.entrainement) {
-      if (sessionMontree) {
-        await priseEnMain("Connectez-vous au compte indiqué, saisissez la référence dans le champ de recherche et cliquez sur Rechercher, puis rendez la main.", { maxMin: 30, apprendreApres: false });
+      if (sessionMontree || configCapture) {
+        await priseEnMain("Montrez la recherche normalement (onglet Client si besoin, référence fictive, clic sur Rechercher), puis cliquez sur « Rendre la main » ou « Terminer l’apprentissage ». Aucun crédit IA n’est utilisé.", { maxMin: 30, apprendreApres: false });
       }
-      const sessionOK = sessionMontree && await sessionSurveillee(page, sessionMontree)().catch(() => false);
-      const region = sessionMontree && page.getByRole("region", { name: sessionMontree.resultat, exact: true });
-      const sessionApprise = sessionMontree && demonstrationHttp.recherche?.transport
-        ? { ...sessionMontree, rechercheHttp: demonstrationHttp.recherche.transport } : sessionMontree;
-      const rechercheIdentifiee = demonstrationHttp.recherche?.native || demonstrationHttp.recherche?.transport;
-      const plan = !arrete && sessionApprise && sessionOK && champMontre && rechercheIdentifiee && region
-        && await region.count() === 1 && await region.isVisible()
-        ? creerPlanRecherche(m.id, champMontre, sessionApprise) : null;
+      const recherche = demonstrationHttp.recherche;
+      const rechercheIdentifiee = Boolean(recherche?.native || recherche?.transport);
+      const origineDemo = (sessionMontree ?? configCapture)?.origine ?? new URL(acces.url).origin;
+      const zone = rechercheIdentifiee ? await detecterZoneResultats(page, sessionMontree?.resultat) : null;
+      const compteDetecte = sessionMontree
+        ? (await sessionSurveillee(page, sessionMontree, { cheminExact: false })().catch(() => false) ? sessionMontree.compte : null)
+        : (rechercheIdentifiee ? await detecterCompteVisible(page, configCapture?.compte) : null);
+      const cheminCapture = recherche?.chemin ?? new URL(page.url()).pathname;
+      const boutonCapture = sessionMontree?.bouton ?? recherche?.bouton ?? "";
+      const sessionBase = compteDetecte && zone && boutonCapture
+        ? sessionEntrainement(origineDemo + cheminCapture, {
+          compte: compteDetecte, bouton: boutonCapture, resultat: zone.nom, resultatRole: zone.role,
+        }) : null;
+      const sessionApprise = sessionBase && recherche?.transport
+        ? { ...sessionBase, rechercheHttp: recherche.transport } : sessionBase;
+      const plan = (!arrete || termineParHumain) && sessionApprise && champMontre && rechercheIdentifiee
+        ? creerPlanRecherche(m.id, champMontre, sessionApprise, navigationsMontrees) : null;
       await db.from("missions").update({
-        statut: arrete ? "annulee" : plan ? "terminee" : "besoin_humain",
+        statut: arrete && !termineParHumain ? "annulee" : plan ? "terminee" : "besoin_humain",
         resultat: plan ? {
-          resume: "Proposition prête à valider dans la bibliothèque.",
+          resume: "Apprentissage capturé sans IA. Cliquez sur « Valider l’apprentissage » dans la fiche tâche.",
+          mesures: { actionsSansIA: plan.etapes.length, appelsIA: 0, coutUsd: 0 },
           proposition_surveillee: { accesId: acces.id, session: sessionApprise, plan },
-        } : { raison: "Démonstration incomplète. Vérifiez le compte, la saisie, le bouton et la région des résultats. Seules les recherches GET reconnues sont rejouables." },
+        } : { raison: messageBlocageOpticien("demonstration_incomplete") },
         journal, updated_at: new Date().toISOString(),
       }).eq("id", m.id);
       return;

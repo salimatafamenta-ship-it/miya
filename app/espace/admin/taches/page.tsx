@@ -1,11 +1,11 @@
-import { ArrowLeft, MonitorPlay, Plus, Search, FileText } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import Link from "next/link";
 import { FenetreAction } from "@/components/FenetreAction";
-import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
 import { requireUser } from "@/lib/supabase/server";
-import { DECLENCHEURS, LIBELLE_DECLENCHEUR, etapesDe } from "@/lib/taches-miya";
+import { LIBELLE_DECLENCHEUR, etapesDe } from "@/lib/taches-miya";
 import { FAMILLES_METIER, STATUTS_FORMATION, formationTache, titreFamille, type EssaiCatalogue } from "@/lib/catalogue-miya";
-import { creerTacheMiya, restaurerVersionTache, lancerApprentissage, ecrireSavoirFaire } from "../../actions";
+import { restaurerVersionTache } from "../../actions";
+import { AssistantCreationTache } from "./AssistantCreationTache";
 
 /** Catalogue des tâches de Miya : brouillons et tâches publiées pour les opticiens. */
 export default async function TachesMiya({ searchParams }: { searchParams: Promise<{ supprimee?: string; erreur?: string; detail?: string; type?: string; q?: string; site?: string; famille?: string; formation?: string; publication?: string; action?: string }> }) {
@@ -14,7 +14,7 @@ export default async function TachesMiya({ searchParams }: { searchParams: Promi
   const [{ data: taches, error: erreurTaches }, { data: acces }, { data: suppressions }, { data: familles }, { data: essais }] = await Promise.all([
     supabase.from("savoir_faire").select("id, titre, site, declencheur, publie, etapes, procedure, updated_at")
       .eq("owner_id", user.id).order("updated_at", { ascending: false }),
-    supabase.from("acces").select("id, nom").order("nom"),
+    supabase.from("acces").select("id, nom, url").order("nom"),
     supabase.from("savoir_faire_versions").select("id, savoir_faire_id, titre, cree_le")
       .eq("motif", "Avant suppression").order("cree_le", { ascending: false }).limit(30),
     supabase.from("savoir_faire").select("id, famille_metier").eq("owner_id", user.id),
@@ -50,85 +50,75 @@ export default async function TachesMiya({ searchParams }: { searchParams: Promi
   };
   const retourFiltre = new URLSearchParams(Object.entries(filtres).filter(([, v]) => v)).toString();
   const retour=lien({});
-  const optionsSites=<><option value="">Choisir un site</option>{(acces??[]).map(a=><option key={a.id} value={a.id}>{a.nom}</option>)}</>;
+  const ouvrirAssistant = action === "creer" || action === "montrer" || action === "ecrire";
+  const modeInitial = action === "montrer" ? "montrer" : action === "ecrire" ? "texte" : "editeur";
+  const typeInitial = type === "principales" ? "parcours" : "action";
 
   return (
     <div className="page bibliotheque-taches">
-      <Link href="/espace/admin/intelligence?espace=former" className="retour"><ArrowLeft size={18} aria-hidden/> Former Miya</Link>
       <header className="page-tete">
         <div>
-          <h1>Bibliothèque des tâches</h1>
+          <h1>Actions &amp; Parcours</h1>
           <p className="page-sous">
-            Vos procédures, écrites ou montrées. Les propositions des opticiens sont à examiner dans Améliorer Miya.
+            Organisez tout ce que Miya sait faire : des <strong>actions réutilisables</strong> adaptables par logiciel (MyEasy, Cosium, mutuelles…) et des <strong>parcours complets</strong> multi-sites.
           </p>
         </div>
         <div className="actions-ligne entete-actions">
-          <Link href="/espace/documentation" className="btn secondaire">Bibliothèque documentaire</Link>
-          {user.app_metadata?.role === "admin" && <Link href="/espace/admin/taches/points-de-depart" className="btn secondaire">Points de départ et processus</Link>}
-          <Link href={lien({action:"montrer"})} scroll={false} aria-haspopup="dialog" className="btn secondaire"><MonitorPlay size={18} aria-hidden/>Montrer une tâche</Link>
-          <Link href={lien({action:"creer"})} scroll={false} aria-haspopup="dialog" className="btn primaire"><Plus size={18} aria-hidden/>Nouvelle tâche</Link>
+          {user.app_metadata?.role === "admin" && <Link href="/espace/admin/taches/points-de-depart" className="btn secondaire">Situations de départ</Link>}
+          <Link href={lien({action:"creer"})} scroll={false} aria-haspopup="dialog" className="btn primaire"><Plus size={18} aria-hidden/>Apprendre une tâche à Miya</Link>
         </div>
       </header>
 
       {supprimee && <p className="info" role="status">Tâche supprimée. Elle reste restaurable ci-dessous (« Tâches supprimées récemment »).</p>}
       {erreur && <p className="error" role="alert">Action impossible.{detail ? ` ${detail}` : ""}</p>}
 
-      {action==="creer"&&<FenetreAction key="creer" titre="Nouvelle tâche" retour={retour}>
-        <FormulaireActionProtegee action={creerTacheMiya} libelle="Créer et écrire les étapes" attente="Création…">
-          <label>Nom de la tâche<input name="titre" required placeholder="ex. Faire une demande de PEC"/></label>
-          <label>Site<select name="acces_id" defaultValue="">{optionsSites}</select></label>
-          <label>Déclenchement<select name="declencheur" defaultValue={type==="mini"?"etape":"manuel"}>{DECLENCHEURS.map(d=><option key={d.id} value={d.id}>{d.label}</option>)}</select></label>
-        </FormulaireActionProtegee>
-        <Link href={lien({action:"ecrire"})} scroll={false} className="btn secondaire"><FileText size={18} aria-hidden/>Saisir une procédure en texte libre</Link>
-      </FenetreAction>}
-      {action==="montrer"&&<FenetreAction key="montrer" titre="Montrer une tâche à Miya" retour={retour}>
-        <p className="muted">Miya ouvre le site dans une mission de démonstration. Vous pourrez prendre la main et lui montrer vos gestes.</p>
-        {!acces?.length?<Link href="/espace/acces" className="btn secondaire">Ajouter un site</Link>:<FormulaireActionProtegee action={lancerApprentissage} libelle="Commencer la démonstration" attente="Création de la démonstration…">
-          <label>Site<select name="acces_id" required defaultValue="">{optionsSites}</select></label>
-          <label>Tâche à montrer<input name="titre" required placeholder="ex. Annuler une prise en charge"/></label>
-        </FormulaireActionProtegee>}
-      </FenetreAction>}
-      {action==="ecrire"&&<FenetreAction key="ecrire" titre="Écrire une procédure" retour={retour} large>
-        <FormulaireActionProtegee action={ecrireSavoirFaire} libelle="Enregistrer la procédure" attente="Enregistrement…">
-          <label>Site<select name="acces_id" defaultValue="">{optionsSites}</select></label>
-          <label>Nom de la tâche<input name="titre" required/></label>
-          <label>Étapes<textarea name="procedure" rows={8} required placeholder="1. Ouvrir le menu…"/></label>
-          <p className="muted">La procédure est enregistrée selon le fonctionnement actuel des savoir-faire.</p>
-        </FormulaireActionProtegee>
-      </FenetreAction>}
+      {ouvrirAssistant && (
+        <FenetreAction key={`assistant-${modeInitial}`} titre="Apprendre une tâche à Miya" retour={retour} large>
+          <AssistantCreationTache acces={acces ?? []} modeInitial={modeInitial} typeInitial={typeInitial} />
+        </FenetreAction>
+      )}
       {erreurTaches&&<p className="error" role="alert">Impossible de charger la bibliothèque.</p>}
+      <nav className="portail-filtres" aria-label="Type de tâche">
+        {[
+          { href: lien({type:""}), label: "Tout", actif: type !== "mini" && type !== "principales" },
+          { href: lien({type:"mini"}), label: "Actions réutilisables", actif: type === "mini" },
+          { href: lien({type:"principales"}), label: "Parcours complets", actif: type === "principales" },
+        ].map(f => <Link key={f.href} href={f.href} className={`btn ${f.actif ? "primaire" : "secondaire"}`} aria-current={f.actif ? "page" : undefined}>{f.label}</Link>)}
+        <span className="muted">{erreurTaches?"—":visibles.length} élément{visibles.length === 1 ? "" : "s"}</span>
+      </nav>
       <form className="filtres-sites acces-filtres" action="/espace/admin/taches">
         {type&&<input type="hidden" name="type" value={type}/>}
-        <div className="recherche-ligne"><label className="champ-recherche"><Search size={18} aria-hidden/><input name="q" defaultValue={q} placeholder="Rechercher une tâche…" aria-label="Rechercher une tâche"/></label>
-        <select name="site" defaultValue={site} aria-label="Filtrer par site"><option value="">Tous les sites</option>{sites.map(s=><option key={s}>{s}</option>)}</select>
-        <select name="famille" defaultValue={famille} aria-label="Famille métier"><option value="">Toutes les familles</option>
-          <option value="non_classee">Non classée</option>{Object.entries(FAMILLES_METIER).map(([v, libelle]) => <option key={v} value={v}>{libelle}</option>)}
-        </select>
-        <select name="formation" defaultValue={formation} aria-label="État de formation"><option value="">Tous les états de formation</option>
+        <div className="recherche-ligne"><label className="champ-recherche"><Search size={18} aria-hidden/><input name="q" defaultValue={q} placeholder="Rechercher par nom, logiciel ou métier…" aria-label="Rechercher une tâche"/></label>
+        <select name="site" defaultValue={site} aria-label="Filtrer par logiciel ou site"><option value="">Tous les logiciels / sites</option>{sites.map(s=><option key={s}>{s}</option>)}</select>
+        <select name="formation" defaultValue={formation} aria-label="Niveau de maîtrise"><option value="">Tous les niveaux</option>
           {Object.entries(STATUTS_FORMATION).map(([v, libelle]) => <option key={v} value={v}>{libelle}</option>)}
-        </select>
-        <select name="publication" defaultValue={publication} aria-label="Publication"><option value="">Brouillons et publications</option>
-          <option value="publiee">Publiées</option><option value="brouillon">Brouillons</option>
         </select>
         <button className="btn secondaire">Filtrer</button>
         {(q || site || famille || formation || publication) && <Link href={lien({q:"",site:"",famille:"",formation:"",publication:""})} className="btn fantome">Réinitialiser</Link>}</div>
+        <details className="depliable" open={Boolean(famille || publication)}>
+          <summary className="muted">Plus de filtres (famille métier, statut de publication)</summary>
+          <div className="depliable-corps recherche-ligne">
+            <select name="famille" defaultValue={famille} aria-label="Famille métier"><option value="">Toutes les familles métier</option>
+              <option value="non_classee">Non classée</option>{Object.entries(FAMILLES_METIER).map(([v, libelle]) => <option key={v} value={v}>{libelle}</option>)}
+            </select>
+            <select name="publication" defaultValue={publication} aria-label="Statut de publication"><option value="">En préparation et actives</option>
+              <option value="publiee">Actives pour les opticiens</option><option value="brouillon">En préparation</option>
+            </select>
+          </div>
+        </details>
       </form>
-      <nav className="portail-filtres" aria-label="Type de tâche">
-        {[{ href: lien({type:""}), label: "Toutes", actif: type !== "mini" && type !== "principales" }, { href: lien({type:"principales"}), label: "Tâches principales", actif: type === "principales" }, { href: lien({type:"mini"}), label: "Mini-tâches", actif: type === "mini" }].map(f => <Link key={f.href} href={f.href} className={`btn ${f.actif ? "primaire" : "secondaire"}`} aria-current={f.actif ? "page" : undefined}>{f.label}</Link>)}
-        <span className="muted">{erreurTaches?"—":visibles.length} tâche{visibles.length === 1 ? "" : "s"}</span>
-      </nav>
       <div className="cadre-tableau">
       <table className="liste-dossiers">
-        <thead><tr><th>Tâche</th><th>Site</th><th>Quand</th><th>Étapes</th><th>Publication</th><th>Formation</th><th>Modifiée</th></tr></thead>
+        <thead><tr><th>Nom</th><th>Logiciel / site</th><th>Utilisation</th><th>Étapes</th><th>Statut</th><th>Maîtrise</th><th>Modifiée</th></tr></thead>
         <tbody>
           {visibles.map((t) => (
             <tr key={t.id} id={`tache-${t.id}`}>
               <td><Link href={{ pathname: `/espace/admin/taches/${t.id}`, query: { retour: retourFiltre } }}><strong>{t.titre}</strong></Link>
                 <div className="muted">{titreFamille(t.famille)}</div></td>
-              <td>{t.site ?? "—"}</td>
-              <td className="muted">{LIBELLE_DECLENCHEUR[t.declencheur] ?? t.declencheur}</td>
+              <td>{t.site ?? "Multi-logiciels"}</td>
+              <td className="muted">{t.declencheur === "etape" ? "Action réutilisable" : (LIBELLE_DECLENCHEUR[t.declencheur] ?? t.declencheur)}</td>
               <td>{etapesDe(t).length}</td>
-              <td>{t.publie ? <span className="chip succes">Publiée</span> : <span className="chip">Brouillon</span>}</td>
+              <td>{t.publie ? <span className="chip succes">Active</span> : <span className="chip">En préparation</span>}</td>
               <td>{t.formation.libelle}{t.formation.date && <div className="muted">{new Date(t.formation.date).toLocaleDateString("fr-FR")}</div>}</td>
               <td className="muted">{new Date(t.updated_at).toLocaleDateString("fr-FR")}</td>
             </tr>
