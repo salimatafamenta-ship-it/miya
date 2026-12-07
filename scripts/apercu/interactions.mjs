@@ -292,9 +292,10 @@ try {
     await nav.getByRole("button", { name: "Afficher moins" }).waitFor();
     assert.equal(await apparence.getAttribute("aria-expanded"), "false");
     if (groupePresent) await nav.getByRole("button", { name: "Déplier Magasin pilote" }).waitFor();
-    const cdp = await p.context().newCDPSession(p);
-    for (const [largeur, hauteur, zoom] of [[1440,900,1],[1440,900,1.25],[1440,900,1.5],[1366,768,1],[2560,1440,1.5]]) {
-      await cdp.send("Emulation.setDeviceMetricsOverride", { width: Math.floor(largeur / zoom), height: Math.floor(hauteur / zoom), deviceScaleFactor: zoom, mobile: false });
+    for (const [largeur, hauteur, zoom] of [[1440,900,1],[1440,900,1.25],[1440,900,1.5],[1024,768,1],[1366,768,1],[2560,1440,1.5]]) {
+      const largeurUtile = Math.floor(largeur / zoom);
+      await p.setViewportSize({ width: largeurUtile, height: Math.floor(hauteur / zoom) });
+      assert.equal(await p.evaluate(() => innerWidth), largeurUtile);
       assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       assert.equal(await nav.locator(".nav-defile").evaluate(e => e.scrollWidth <= e.clientWidth), true);
       assert.equal(await nav.getByRole("button", { name: "Se déconnecter", exact: true }).isVisible(), true);
@@ -303,7 +304,10 @@ try {
       assert.ok(cadre && menu && Math.abs(cadre.x - menu.width) <= 1, "Le contenu utilise la largeur restante.");
       await p.screenshot({path:`captures-stabilite/navigation-${largeur}x${hauteur}-zoom-${zoom * 100}.png`,scale:"css"});
     }
-    await cdp.send("Emulation.clearDeviceMetricsOverride");
+    await p.setViewportSize({ width: 1440, height: 900 });
+    await nav.getByRole("button", { name: "Réduire la barre latérale" }).click();
+    assert.equal(Math.round((await nav.boundingBox()).width), 64);
+    await p.screenshot({path:"captures-stabilite/navigation-reduite.png"});
     await nav.getByRole("button", { name: "Masquer la barre latérale" }).click();
     await nav.waitFor({ state: "hidden" });
     const cadre = await p.locator(".cadre-page").boundingBox();
