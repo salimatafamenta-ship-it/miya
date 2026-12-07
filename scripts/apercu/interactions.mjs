@@ -41,7 +41,7 @@ try {
   if (process.env.APERCU_POINTS_ECRITURE === "1") {
     async function ouvrirPoints(page, chemin) {
       page.setDefaultTimeout(45000);
-      const reponse = await page.goto(BASE + chemin, { waitUntil: "domcontentloaded", timeout: 120000 });
+      const reponse = await page.goto(BASE + chemin, { waitUntil: "networkidle", timeout: 120000 });
       assert.equal(reponse?.status(), 200);
     }
     const captures = process.env.APERCU_POINTS_CAPTURES ?? "captures-stabilite";
