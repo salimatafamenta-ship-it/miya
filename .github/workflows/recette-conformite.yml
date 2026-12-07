@@ -29,28 +29,23 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run typecheck
       - run: npm run inventaire:verifier
-      - name: Tests et captures sur les interfaces exécutées
+      - name: Tester sur Chromium
+        run: MIYA_CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" npm test
+      - name: Compiler l’application de recette
+        run: npm run build
+      - name: Capturer l’application compilée sur données fictives
         run: |
-          MIYA_CHROMIUM="$(node -p "require('playwright').chromium.executablePath()")" npm test
           node scripts/apercu/faux-supabase.mjs > faux-supabase.log 2>&1 &
-          ./node_modules/.bin/next dev -p 3118 > next-apercu.log 2>&1 &
+          ./node_modules/.bin/next start -p 3118 > next-apercu.log 2>&1 &
           for i in $(seq 1 60); do
             if curl -fsS "$APERCU_URL/login" >/dev/null; then break; fi
             sleep 2
           done
           curl -fsS "$APERCU_URL/login" >/dev/null
-          APERCU_SCENARIOS='Navigation|Assistant|Thème|Documentation|Points autonomes' node scripts/apercu/interactions.mjs
-      - name: Capturer le catalogue, les postes et le constructeur
-        if: always()
-        run: |
-          node scripts/apercu/faux-supabase.mjs > faux-supabase-pages.log 2>&1 &
-          ./node_modules/.bin/next dev -p 3118 > next-pages.log 2>&1 &
-          for i in $(seq 1 60); do
-            if curl -fsS "$APERCU_URL/login" >/dev/null; then break; fi
-            sleep 2
-          done
-          curl -fsS "$APERCU_URL/login" >/dev/null
+          interactions=0
+          APERCU_SCENARIOS='Navigation|Assistant|Thème|Documentation|Points autonomes' node scripts/apercu/interactions.mjs || interactions=$?
           node scripts/apercu/captures.mjs captures-pages --theme=clair,sombre '--pages=/espace/robot|/espace/documentation|/points-de-depart' --strict
+          exit "$interactions"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
