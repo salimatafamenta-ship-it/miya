@@ -52,13 +52,14 @@ import {
   detecterCompteVisible,
   detecterZoneResultats,
   estPageBlanche,
+  executerEssaiProgressifSansIA,
   navigateurSurveille,
   observerRechercheAutomatique,
   protegerRejeu,
   requeteDemonstrationAutorisee,
   sessionSurveillee,
 } from "../lib/procedures/playwright";
-import { analyserProcedureEcrite, messageBlocageOpticien, resumerEtatApprentissage } from "../lib/procedures/apprentissage";
+import { messageBlocageOpticien } from "../lib/procedures/apprentissage";
 import { etapesDe } from "../lib/taches-miya";
 import { executerProcedure, proposerProcedure, type ActionProcedure } from "../lib/procedures/moteur";
 import { navigateurProcedure, observerGesteProcedure } from "../lib/procedures/playwright";
@@ -933,8 +934,9 @@ async function executerMission(m: MissionAvecBail) {
       return;
     }
     if (donnees.entrainement_progressif) {
-      // Parcours progressif sans IA : exploite la procédure écrite et les étapes déjà apprises,
-      // puis sollicite une démonstration ciblée uniquement sur les étapes manquantes.
+      // Essai autonome progressif sans IA dès le premier test :
+      // Miya tente les étapes sûres déduites de la procédure écrite, garde ce qui réussit,
+      // s’arrête uniquement sur les blocages/ambiguïtés pour une correction ciblée, puis reprend la suite.
       const idTache = String(donnees.savoir_faire_id ?? "");
       const { data: cible } = await db.from("savoir_faire").select("titre, etapes, procedure, acces_id")
         .eq("id", idTache).eq("owner_id", m.owner_id).maybeSingle();
@@ -953,8 +955,6 @@ async function executerMission(m: MissionAvecBail) {
           .eq("owner_id", m.owner_id).eq("statut", "terminee").maybeSingle();
         planExistant = lireEntrainement((demoPrec?.resultat as Record<string, unknown> | null)?.proposition_surveillee);
       }
-      const analyse = analyserProcedureEcrite(etapesEcrites, { plan: planExistant?.plan ?? null, testReussiSansIA: false });
-      const resumeAnalyse = resumerEtatApprentissage(analyse);
       const origine = configCapture?.origine ?? new URL(acces.url).origin;
       await contexte.route("**/*", (route) => {
         const req = route.request();
@@ -965,47 +965,47 @@ async function executerMission(m: MissionAvecBail) {
       });
       await page.goto(planExistant ? planExistant.session.origine + planExistant.session.chemin : acces.url, { waitUntil: "domcontentloaded" });
       await attendreStabilisationPage(page);
-      if (await estPageBlanche(page)) {
-        journal.push({ t: new Date().toISOString(), texte: messageBlocageOpticien("page_blanche") });
-      }
-      const pointBlocage = resumeAnalyse.prochaineAMontrer;
-      journal.push({
-        t: new Date().toISOString(),
-        texte: pointBlocage
-          ? `Apprentissage progressif (0 appel IA) : étape ${pointBlocage.numero} (« ${pointBlocage.texte.slice(0, 80)} ») non encore maîtrisée.`
-          : "Apprentissage progressif (0 appel IA) : prêt à vérifier et enrichir la procédure.",
-      });
       await diffuser();
-      const messageGuidage = pointBlocage
-        ? `Étape ${pointBlocage.numero} pas encore maîtrisée (${pointBlocage.texte.slice(0, 90)}). ${reference ? "Utilisez une référence fictive, " : ""}montrez uniquement les actions manquantes (onglet, champ et bouton de recherche), puis cliquez sur « Rendre la main » ou « Terminer l’apprentissage ». Aucun crédit IA n’est consommé.`
-        : "Montrez ou corrigez uniquement l’étape qui pose problème, puis cliquez sur « Rendre la main » ou « Terminer l’apprentissage ».";
-      await priseEnMain(messageGuidage, { maxMin: 30, apprendreApres: false });
-      const recherche = demonstrationHttp.recherche;
-      const rechercheIdentifiee = Boolean(recherche?.native || recherche?.transport);
-      const zone = rechercheIdentifiee ? await detecterZoneResultats(page, configMontree?.resultat) : null;
-      const compteDetecte = rechercheIdentifiee ? await detecterCompteVisible(page, configCapture?.compte) : COMPTE_AUTO;
-      const cheminCapture = recherche?.chemin ?? new URL(page.url()).pathname;
-      const boutonCapture = recherche?.bouton ?? "Rechercher";
-      const sessionBase = rechercheIdentifiee && zone
-        ? sessionEntrainement(origine + cheminCapture, {
-          compte: compteDetecte, bouton: boutonCapture, resultat: zone.nom, resultatRole: zone.role,
-        }) : null;
-      const sessionApprise = sessionBase && recherche?.transport
-        ? { ...sessionBase, rechercheHttp: recherche.transport } : sessionBase;
-      const plan = !arrete && sessionApprise && champMontre && rechercheIdentifiee
-        ? creerPlanRecherche(m.id, champMontre, sessionApprise, navigationsMontrees) : null;
-      const statut = arrete && !termineParHumain ? "annulee" : plan ? "terminee" : "besoin_humain";
-      const raison = plan
-        ? "Correction enregistrée sans IA. Cliquez sur « Valider l’apprentissage » dans la fiche tâche pour mémoriser cette procédure."
-        : messageBlocageOpticien("non_maitrisee", pointBlocage?.texte.slice(0, 100));
+      const bilan = await executerEssaiProgressifSansIA(page, {
+        revision: m.id,
+        origine,
+        etapesEcrites,
+        reference: reference || "ESSAI-CLIENT",
+        comptePrefere: configCapture?.compte,
+        planExistant: planExistant?.plan ?? null,
+        sessionExistante: planExistant?.session ?? null,
+        journaliser: async (texte) => {
+          journal.push({ t: new Date().toISOString(), texte });
+          await diffuser();
+        },
+        demanderCorrection: async ({ message }) => {
+          const navDebut = navigationsMontrees.length;
+          champMontre = null;
+          demonstrationHttp.recherche = null;
+          await priseEnMain(message, { maxMin: 30, apprendreApres: false });
+          return {
+            navigations: navigationsMontrees.slice(navDebut),
+            champ: champMontre,
+            recherche: demonstrationHttp.recherche,
+            annule: arrete && !termineParHumain,
+          };
+        },
+      });
+      if (bilan.issue === "resultat_ambigu" && !arrete) {
+        await priseEnMain(bilan.raison, { maxMin: 15, apprendreApres: false });
+      }
       await diffuser();
       await db.from("missions").update({
-        statut,
+        statut: bilan.statut,
         resultat: {
-          resume: raison,
-          raison,
-          mesures: { actionsSansIA: plan ? plan.etapes.length : 0, appelsIA: 0, coutUsd: 0 },
-          ...(plan ? { proposition_surveillee: { accesId: acces.id, session: sessionApprise, plan } } : {}),
+          issue: bilan.issue,
+          resultat: bilan.resultat,
+          resume: bilan.raison,
+          raison: bilan.raison,
+          etapesReussies: bilan.etapesReussies,
+          correctionsHumaines: bilan.correctionsHumaines,
+          mesures: { actionsSansIA: bilan.etapesReussies.length, appelsIA: 0, coutUsd: 0 },
+          ...(bilan.plan && bilan.sessionApprise ? { proposition_surveillee: { accesId: acces.id, session: bilan.sessionApprise, plan: bilan.plan } } : {}),
         },
         journal, capture, updated_at: new Date().toISOString(),
       }).eq("id", m.id);

@@ -10,7 +10,10 @@ import {
   type RechercheHttp,
   type SessionEntrainement,
 } from "./entrainement";
-import { estLibelleSensible, type ActionProcedure, type CibleProcedure, type NavigateurProcedure, type ResultatRecherche } from "./moteur";
+import { estLibelleSensible, type ActionProcedure, type CibleProcedure, type NavigateurProcedure, type PlanProcedure, type ResultatRecherche } from "./moteur";
+import { analyserProcedureEcrite, messageBlocageOpticien } from "./apprentissage";
+import { creerPlanRecherche } from "./entrainement";
+import type { Etape } from "../taches-miya";
 
 function locateur(page: Page, cible: CibleProcedure) {
   if ((cible.role === "region" || cible.role === "table") && cible.nom === CIBLE_UNIQUE) return page.getByRole(cible.role);
@@ -478,4 +481,335 @@ export async function observerRechercheDemontree(
 ): Promise<{ native: boolean; transport: RechercheHttp | null }> {
   const { native, transport } = await observerRechercheAutomatique(page, session, champ, point, cliquer);
   return { native, transport };
+}
+
+const CHAMP_RECHERCHE_RE = /recherch|cherch|client|patient|nom|pr[ée]nom|dossier|r[ée]f[ée]rence|num[ée]ro|n°|t[ée]l[ée]phone|s[ée]cu|search/i;
+const CHAMP_INTERDIT_RE = /mot\s*de\s*passe|password|code\s*secret|iban|carte\s*bancaire|cvv|montant|prix|tarif/i;
+
+/** Recherche une cible de navigation sûre et strictement unique à partir d’un libellé mentionné dans la procédure écrite. */
+export async function trouverNavigationDepuisTexte(
+  page: Page,
+  nomCible: string,
+): Promise<Extract<ActionProcedure, { type: "cliquer" }> | null> {
+  const propre = nomCible.trim();
+  if (!propre || estLibelleSensible(propre)) return null;
+  for (const role of ["tab", "link", "button"] as const) {
+    const exact = page.getByRole(role, { name: propre, exact: true });
+    if (await exact.count() === 1 && await exact.first().isVisible().catch(() => false)) {
+      return { type: "cliquer", cible: { role, nom: propre } };
+    }
+  }
+  for (const role of ["tab", "link", "button"] as const) {
+    const approx = page.getByRole(role, { name: propre, exact: false });
+    if (await approx.count() === 1 && await approx.first().isVisible().catch(() => false)) {
+      const nomReel = await approx.first().evaluate((el) =>
+        (el.getAttribute("aria-label") || (el as HTMLElement).innerText || el.getAttribute("title") || "").replace(/\s+/g, " ").trim(),
+      ).catch(() => "");
+      if (nomReel && nomReel.length <= 100 && !estLibelleSensible(nomReel)) {
+        return { type: "cliquer", cible: { role, nom: nomReel } };
+      }
+    }
+  }
+  return null;
+}
+
+/** Repère un champ de recherche visible et strictement unique sans jamais deviner en cas d’ambiguïté. */
+export async function trouverChampRechercheUnique(page: Page, nomPrefere?: string): Promise<string | null> {
+  if (nomPrefere) {
+    const loc = locateur(page, { role: "textbox", nom: nomPrefere });
+    if (await loc.count() === 1 && await loc.isVisible().catch(() => false)) return nomPrefere;
+  }
+  const candidats = await page.evaluate(() => {
+    const inputs = Array.from(document.querySelectorAll("input"))
+      .filter((el): el is HTMLInputElement => el instanceof HTMLInputElement && ["text", "search"].includes(el.type));
+    const visibles: { nom: string; estSearch: boolean }[] = [];
+    for (const el of inputs) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden" || el.disabled || el.readOnly) continue;
+      const parIds = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/)
+        .map((id) => document.getElementById(id)?.textContent?.trim()).filter(Boolean).join(" ");
+      const nom = (el.getAttribute("aria-label") ?? (parIds || el.labels?.[0]?.textContent || el.placeholder))?.replace(/\s+/g, " ").trim() || "";
+      if (!nom || nom.length > 100) continue;
+      visibles.push({ nom, estSearch: el.type === "search" || el.getAttribute("role") === "searchbox" });
+    }
+    return visibles;
+  }).catch(() => []);
+
+  const filtres = candidats.filter((c) => !CHAMP_INTERDIT_RE.test(c.nom));
+  const searchBoxes = filtres.filter((c) => c.estSearch);
+  if (searchBoxes.length === 1) {
+    const loc = locateur(page, { role: "textbox", nom: searchBoxes[0].nom });
+    if (await loc.count() === 1 && await loc.isVisible().catch(() => false)) return searchBoxes[0].nom;
+  }
+  const pertinents = filtres.filter((c) => CHAMP_RECHERCHE_RE.test(c.nom));
+  if (pertinents.length === 1) {
+    const loc = locateur(page, { role: "textbox", nom: pertinents[0].nom });
+    if (await loc.count() === 1 && await loc.isVisible().catch(() => false)) return pertinents[0].nom;
+  }
+  return null;
+}
+
+/** Repère un bouton de recherche visible, non sensible et strictement unique. */
+export async function trouverBoutonRechercheUnique(page: Page, nomPrefere?: string): Promise<string | null> {
+  if (nomPrefere && !estLibelleSensible(nomPrefere)) {
+    const loc = page.getByRole("button", { name: nomPrefere, exact: true });
+    if (await loc.count() === 1 && await loc.isVisible().catch(() => false)) return nomPrefere;
+  }
+  const boutons = await page.evaluate(() => {
+    const els = Array.from(document.querySelectorAll("button, input[type='submit'], [role='button']")) as HTMLElement[];
+    const noms: string[] = [];
+    for (const el of els) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden") continue;
+      const valeur = el instanceof HTMLInputElement ? el.value : "";
+      const nom = (el.getAttribute("aria-label") || el.innerText || valeur || el.getAttribute("title") || "").replace(/\s+/g, " ").trim();
+      if (nom && nom.length <= 100) noms.push(nom);
+    }
+    return noms;
+  }).catch(() => []);
+
+  const pertinents = [...new Set(boutons)].filter((nom) => BOUTON_RECHERCHE_RE.test(nom) && !estLibelleSensible(nom));
+  if (pertinents.length !== 1) return null;
+  const loc = page.getByRole("button", { name: pertinents[0], exact: true });
+  return await loc.count() === 1 && await loc.isVisible().catch(() => false) ? pertinents[0] : null;
+}
+
+export type DemandeCorrectionProgressive = {
+  etape: "navigation" | "champ" | "recherche" | "resultats";
+  message: string;
+};
+
+export type RetourCorrectionProgressive = {
+  navigations?: Extract<ActionProcedure, { type: "cliquer" }>[];
+  champ?: string | null;
+  recherche?: { native: boolean; transport: RechercheHttp | null; bouton?: string; chemin?: string } | null;
+  annule?: boolean;
+};
+
+export type BilanEssaiProgressif = {
+  statut: "terminee" | "besoin_humain" | "annulee";
+  issue: "terminee" | "page_blanche" | "information_manquante" | "resultat_ambigu" | "non_maitrisee" | "interrompue";
+  resultat?: ResultatRecherche;
+  raison: string;
+  etapesReussies: string[];
+  correctionsHumaines: number;
+  sessionApprise: SessionEntrainement | null;
+  plan: PlanProcedure | null;
+};
+
+/**
+ * Exécute un essai progressif 100 % déterministe (0 appel IA) dès le premier test :
+ * Miya tente chaque action sûre déduite de la procédure écrite ou d’un apprentissage partiel,
+ * mémorise ce qui réussit, s’arrête exactement sur l’étape bloquante pour demander une correction ciblée,
+ * puis reprend automatiquement les étapes suivantes sans refaire ce qui a déjà réussi.
+ */
+export async function executerEssaiProgressifSansIA(
+  page: Page,
+  options: {
+    revision: string;
+    origine: string;
+    etapesEcrites: readonly Etape[];
+    reference: string;
+    comptePrefere?: string;
+    planExistant?: PlanProcedure | null;
+    sessionExistante?: SessionEntrainement | null;
+    demanderCorrection: (demande: DemandeCorrectionProgressive) => Promise<RetourCorrectionProgressive>;
+    journaliser?: (texte: string) => Promise<void> | void;
+  },
+): Promise<BilanEssaiProgressif> {
+  const etapesReussies: string[] = [];
+  let correctionsHumaines = 0;
+  const log = async (texte: string) => { if (options.journaliser) await options.journaliser(texte); };
+
+  await attendreStabilisationPage(page);
+  if (await estPageBlanche(page)) {
+    const raison = messageBlocageOpticien("page_blanche");
+    await log(raison);
+    return { statut: "besoin_humain", issue: "page_blanche", raison, etapesReussies, correctionsHumaines, sessionApprise: null, plan: null };
+  }
+
+  const reference = options.reference.trim();
+  if (!reference || reference.length > 200) {
+    const raison = messageBlocageOpticien("information_manquante");
+    await log(raison);
+    return { statut: "besoin_humain", issue: "information_manquante", raison, etapesReussies, correctionsHumaines, sessionApprise: null, plan: null };
+  }
+
+  const analyse = analyserProcedureEcrite(options.etapesEcrites, { plan: options.planExistant ?? null });
+  const navPlan = options.planExistant?.etapes.filter((e): e is Extract<ActionProcedure, { type: "cliquer" }> => e.type === "cliquer") ?? [];
+  const navTexte = analyse.find((e) => e.type === "navigation_onglet" && e.candidatTexte)?.candidatTexte ?? null;
+  const champPlan = options.planExistant?.etapes.find((e): e is Extract<ActionProcedure, { type: "saisir" }> => e.type === "saisir")?.cible.nom;
+  const boutonPlan = options.planExistant?.etapes.find((e): e is Extract<ActionProcedure, { type: "rechercher" }> => e.type === "rechercher")?.cible.nom;
+
+  const navigationsCapturees: Extract<ActionProcedure, { type: "cliquer" }>[] = [];
+  let champCapture: string | null = null;
+  let rechercheCapturee: { native: boolean; transport: RechercheHttp | null; bouton?: string; chemin?: string } | null = null;
+
+  // 1. Étape de navigation (onglet / menu) : tente d’abord seule sans IA
+  const ciblesNav = navPlan.length ? navPlan.map((n) => n.cible.nom) : navTexte ? [navTexte.nom] : [];
+  for (const nomNav of ciblesNav) {
+    const dejaSelectionne = await page.getByRole("tab", { name: nomNav, exact: true }).getAttribute("aria-selected").catch(() => null);
+    if (dejaSelectionne === "true") {
+      const action = { type: "cliquer" as const, cible: { role: "tab" as const, nom: nomNav } };
+      navigationsCapturees.push(action);
+      etapesReussies.push(`Onglet « ${nomNav} » déjà ouvert`);
+      await log(`Onglet « ${nomNav} » déjà actif.`);
+      continue;
+    }
+    const cibleTrouvee = await trouverNavigationDepuisTexte(page, nomNav);
+    if (cibleTrouvee) {
+      const urlAvant = page.url();
+      const attenteNav = page.waitForEvent("framenavigated", { predicate: (f) => f === page.mainFrame(), timeout: 1_500 }).catch(() => null);
+      await locateur(page, cibleTrouvee.cible).click({ timeout: 2_000 });
+      await attenteNav;
+      if (page.url() !== urlAvant) await page.waitForLoadState("domcontentloaded").catch(() => {});
+      await attendreStabilisationPage(page, 1_500);
+      navigationsCapturees.push(cibleTrouvee);
+      etapesReussies.push(`Ouverture automatique de « ${cibleTrouvee.cible.nom} »`);
+      await log(`Étape réussie seule (0 IA) : clic sur « ${cibleTrouvee.cible.nom} ».`);
+    } else {
+      correctionsHumaines += 1;
+      await log(`Blocage à la navigation « ${nomNav} » : passage de la main ciblé.`);
+      const corr = await options.demanderCorrection({
+        etape: "navigation",
+        message: `Je n’ai pas trouvé de façon certaine l’onglet « ${nomNav} ». Ouvrez uniquement cet onglet (ou montrez la recherche), puis cliquez sur « Rendre la main » pour que je continue.`,
+      });
+      if (corr.annule) {
+        return { statut: "annulee", issue: "interrompue", raison: messageBlocageOpticien("interrompue"), etapesReussies, correctionsHumaines, sessionApprise: null, plan: null };
+      }
+      if (corr.navigations?.length) navigationsCapturees.push(...corr.navigations);
+      if (corr.champ) champCapture = corr.champ;
+      if (corr.recherche && (corr.recherche.native || corr.recherche.transport)) rechercheCapturee = corr.recherche;
+      etapesReussies.push("Navigation corrigée par l’opticien");
+    }
+  }
+
+  // 2. Étape de saisie de la référence fictive (uniquement si pas déjà montrée pendant la correction précédente)
+  if (!champCapture) {
+    const champAuto = await trouverChampRechercheUnique(page, champPlan);
+    if (champAuto) {
+      const el = locateur(page, { role: "textbox", nom: champAuto });
+      await el.fill(reference, { timeout: 2_000 });
+      champCapture = champAuto;
+      etapesReussies.push(`Saisie automatique dans « ${champAuto} »`);
+      await log(`Étape réussie seule (0 IA) : saisie de la référence fictive dans « ${champAuto} ».`);
+    } else {
+      correctionsHumaines += 1;
+      await log("Blocage sur le champ de recherche (absent ou plusieurs champs possibles) : passage de la main ciblé.");
+      const corr = await options.demanderCorrection({
+        etape: "champ",
+        message: `Plusieurs champs sont présents ou le champ de recherche n’est pas reconnu. Saisissez la référence fictive (« ${reference} ») dans le bon champ, puis cliquez sur « Rendre la main » pour que je poursuive.`,
+      });
+      if (corr.annule) {
+        return { statut: "annulee", issue: "interrompue", raison: messageBlocageOpticien("interrompue"), etapesReussies, correctionsHumaines, sessionApprise: null, plan: null };
+      }
+      if (corr.champ) champCapture = corr.champ;
+      if (corr.recherche && (corr.recherche.native || corr.recherche.transport)) rechercheCapturee = corr.recherche;
+      if (!champCapture) {
+        const raison = messageBlocageOpticien("non_maitrisee", "champ de recherche non identifié");
+        return { statut: "besoin_humain", issue: "non_maitrisee", raison, etapesReussies, correctionsHumaines, sessionApprise: null, plan: null };
+      }
+      etapesReussies.push(`Champ « ${champCapture} » corrigé par l’opticien`);
+    }
+  }
+
+  // 3. Étape de clic sur le bouton Rechercher (uniquement si pas déjà déclenché pendant la correction précédente)
+  if (!rechercheCapturee) {
+    const boutonAuto = await trouverBoutonRechercheUnique(page, boutonPlan ?? options.sessionExistante?.bouton);
+    if (boutonAuto) {
+      const locBtn = page.getByRole("button", { name: boutonAuto, exact: true });
+      const box = await locBtn.boundingBox().catch(() => null);
+      if (box) {
+        const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        const obs = await observerRechercheAutomatique(
+          page,
+          { origine: options.origine, chemin: new URL(page.url()).pathname, compte: COMPTE_AUTO, bouton: boutonAuto },
+          champCapture,
+          point,
+          () => page.mouse.click(point.x, point.y),
+        );
+        if (obs.native || obs.transport) {
+          rechercheCapturee = obs;
+          etapesReussies.push(`Recherche lancée automatiquement avec « ${boutonAuto} »`);
+          await log(`Étape réussie seule (0 IA) : clic sur « ${boutonAuto} » et détection du résultat.`);
+        }
+      }
+    }
+    if (!rechercheCapturee) {
+      correctionsHumaines += 1;
+      await log("Blocage sur le bouton de recherche : passage de la main ciblé.");
+      const corr = await options.demanderCorrection({
+        etape: "recherche",
+        message: "Je ne suis pas certaine du bouton pour lancer la recherche. Cliquez uniquement sur le bouton de recherche puis cliquez sur « Rendre la main ».",
+      });
+      if (corr.annule) {
+        return { statut: "annulee", issue: "interrompue", raison: messageBlocageOpticien("interrompue"), etapesReussies, correctionsHumaines, sessionApprise: null, plan: null };
+      }
+      if (corr.recherche && (corr.recherche.native || corr.recherche.transport)) rechercheCapturee = corr.recherche;
+    }
+  }
+
+  if (!rechercheCapturee || (!rechercheCapturee.native && !rechercheCapturee.transport)) {
+    const raison = messageBlocageOpticien("demonstration_incomplete");
+    await log(raison);
+    return { statut: "besoin_humain", issue: "non_maitrisee", raison, etapesReussies, correctionsHumaines, sessionApprise: null, plan: null };
+  }
+
+  // 4. Vérification automatique de la zone de résultats + règle métier homonymes
+  await page.waitForTimeout(200);
+  const zone = await detecterZoneResultats(page, options.sessionExistante?.resultat);
+  if (!zone) {
+    const raison = messageBlocageOpticien("non_maitrisee", "zone de résultats introuvable");
+    await log(raison);
+    return { statut: "besoin_humain", issue: "non_maitrisee", raison, etapesReussies, correctionsHumaines, sessionApprise: null, plan: null };
+  }
+  const compte = await detecterCompteVisible(page, options.comptePrefere ?? options.sessionExistante?.compte);
+  const chemin = rechercheCapturee.chemin ?? new URL(page.url()).pathname;
+  const bouton = rechercheCapturee.bouton ?? boutonPlan ?? "Rechercher";
+  const sessionApprise: SessionEntrainement = {
+    origine: options.origine,
+    chemin,
+    compte,
+    bouton,
+    resultat: zone.nom,
+    resultatRole: zone.role,
+    ...(rechercheCapturee.transport ? { rechercheHttp: rechercheCapturee.transport } : {}),
+  };
+  const plan = creerPlanRecherche(options.revision, champCapture, sessionApprise, navigationsCapturees);
+
+  const resultat = await resultatRecherche(page, { role: zone.role, nom: zone.nom }, async () => true).catch(() => null);
+  if (resultat === "multiple") {
+    const raison = messageBlocageOpticien("resultat_ambigu");
+    await log(raison);
+    return {
+      statut: "besoin_humain",
+      issue: "resultat_ambigu",
+      resultat: "multiple",
+      raison,
+      etapesReussies,
+      correctionsHumaines,
+      sessionApprise,
+      plan,
+    };
+  }
+
+  const libelleResultat = resultat === "unique" ? "1 client trouvé" : resultat === "absent" ? "aucun client trouvé" : "résultat détecté";
+  const raison = correctionsHumaines === 0
+    ? `Test réussi seule sans IA (${libelleResultat}). Cliquez sur « Valider l’apprentissage » dans la fiche tâche pour mémoriser cette procédure.`
+    : `Test terminé sans IA après ${correctionsHumaines} correction(s) ciblée(s) (${libelleResultat}). Cliquez sur « Valider l’apprentissage » pour mémoriser.`;
+  await log(raison);
+  return {
+    statut: plan ? "terminee" : "besoin_humain",
+    issue: plan ? "terminee" : "non_maitrisee",
+    resultat: resultat ?? undefined,
+    raison,
+    etapesReussies,
+    correctionsHumaines,
+    sessionApprise,
+    plan,
+  };
 }

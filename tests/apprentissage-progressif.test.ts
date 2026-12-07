@@ -25,6 +25,7 @@ import {
   detecterCompteVisible,
   detecterZoneResultats,
   estPageBlanche,
+  executerEssaiProgressifSansIA,
   navigateurSurveille,
   observerRechercheAutomatique,
   protegerRejeu,
@@ -345,6 +346,159 @@ test("Chromium bout-en-bout : démonstration sans champs techniques sur un faux 
       assert.equal(bilan.resultat, resultatAttendu);
       await ctx.close();
     }
+  } finally {
+    await browser.close();
+    await new Promise<void>((resolve) => serveur.close(() => resolve()));
+  }
+});
+
+test("Chromium essai autonome dès le 1er test (sans avoir montré avant) : réussit seule, gère une correction ciblée avec reprise, et s'arrête sur homonymes", async (t) => {
+  const executablePath = process.env.MIYA_CHROMIUM;
+  if (!executablePath) {
+    t.skip("MIYA_CHROMIUM non défini");
+    return;
+  }
+  const fauxClients = [
+    { nom: "ESSAI-DUPONT Marie", naissance: "12/04/1982" },
+    { nom: "ESSAI-DUPONT Marc", naissance: "09/11/1979" },
+    { nom: "ESSAI-MARTIN Paul", naissance: "03/09/1975" },
+  ];
+  const htmlAccueil = (dest: string) => `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Faux MyEasy</title></head><body>
+    <header><strong>Look Optique</strong></header>
+    <nav role="tablist">
+      <a role="tab" href="/accueil">Accueil</a>
+      <a role="tab" href="${dest}">Client</a>
+    </nav>
+    <main><h1>Accueil</h1></main>
+  </body></html>`;
+  const htmlClients = (ambigu: boolean) => `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Clients</title></head><body>
+    <header><strong>Look Optique</strong></header>
+    <nav role="tablist">
+      <a role="tab" href="/accueil">Accueil</a>
+      <a role="tab" href="/clients" aria-selected="true">Client</a>
+    </nav>
+    <main>
+      <h1>Recherche client</h1>
+      ${ambigu ? `<label for="q1">Rechercher par nom client</label><input id="q1" type="text" />
+        <label for="q2">Rechercher par dossier client</label><input id="q2" type="text" />`
+        : `<label for="q1">Nom ou n° client</label><input id="q1" type="search" />`}
+      <button id="btn-search" type="button">Rechercher</button>
+      <table aria-label="Liste des clients">
+        <thead><tr><th>Client</th><th>Naissance</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </main>
+    <script>
+      document.getElementById("btn-search").addEventListener("click", async () => {
+        const q = document.getElementById("q1").value.trim();
+        const res = await fetch("/api/clients/search?q=" + encodeURIComponent(q));
+        const items = await res.json();
+        const tbody = document.getElementById("tbody");
+        tbody.innerHTML = items.map((c) => "<tr><td>" + c.nom + "</td><td>" + c.naissance + "</td></tr>").join("");
+      });
+    </script>
+  </body></html>`;
+
+  const serveur = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (url.pathname === "/clients") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(htmlClients(false));
+      return;
+    }
+    if (url.pathname === "/clients-ambigu") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(htmlClients(true));
+      return;
+    }
+    if (url.pathname === "/accueil-ambigu") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(htmlAccueil("/clients-ambigu"));
+      return;
+    }
+    if (url.pathname === "/api/clients/search") {
+      const q = (url.searchParams.get("q") ?? "").toUpperCase();
+      const trouve = fauxClients.filter((c) => c.nom.toUpperCase().includes(q));
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(trouve));
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(htmlAccueil("/clients"));
+  });
+
+  await new Promise<void>((resolve) => serveur.listen(0, "127.0.0.1", resolve));
+  const adresse = serveur.address();
+  assert.ok(adresse && typeof adresse === "object");
+  const origine = `http://127.0.0.1:${adresse.port}`;
+  const browser = await chromium.launch({ executablePath, headless: true });
+
+  try {
+    // Scénario 1 : 1er test SANS aucune démonstration préalable → Miya réussit seule (0 correction, 0 IA)
+    const page1 = await browser.newPage();
+    await page1.goto(`${origine}/accueil`);
+    let correctionsAppelees = 0;
+    const bilanAuto = await executerEssaiProgressifSansIA(page1, {
+      revision: "auto-1",
+      origine,
+      etapesEcrites: ETAPES_RECHERCHER_CLIENT_MYEASY,
+      reference: "ESSAI-MARTIN",
+      comptePrefere: "Look Optique",
+      demanderCorrection: async () => { correctionsAppelees += 1; return { annule: true }; },
+    });
+    assert.equal(correctionsAppelees, 0);
+    assert.equal(bilanAuto.statut, "terminee");
+    assert.equal(bilanAuto.resultat, "unique");
+    assert.ok(bilanAuto.plan, "Un plan validable doit être produit automatiquement");
+    assert.equal(bilanAuto.plan.etapes.length, 3);
+    assert.equal(bilanAuto.plan.etapes[0]?.cible.nom, "Client");
+    assert.equal(bilanAuto.plan.etapes[1]?.cible.nom, "Nom ou n° client");
+    assert.equal(bilanAuto.plan.etapes[2]?.cible.nom, "Rechercher");
+    await page1.close();
+
+    // Scénario 2 : 1er test sur écran ambigu (2 champs) → Miya réussit l'onglet Client seule,
+    // s'arrête UNIQUEMENT sur le champ ambigu, l'humain montre le bon champ, Miya reprend seule le clic Rechercher !
+    const page2 = await browser.newPage();
+    await page2.goto(`${origine}/accueil-ambigu`);
+    const demandes: string[] = [];
+    const bilanCorrige = await executerEssaiProgressifSansIA(page2, {
+      revision: "auto-2",
+      origine,
+      etapesEcrites: ETAPES_RECHERCHER_CLIENT_MYEASY,
+      reference: "ESSAI-MARTIN",
+      comptePrefere: "Look Optique",
+      demanderCorrection: async (d) => {
+        demandes.push(d.etape);
+        await page2.getByRole("textbox", { name: "Rechercher par nom client" }).fill("ESSAI-MARTIN");
+        return { champ: "Rechercher par nom client" };
+      },
+    });
+    assert.deepEqual(demandes, ["champ"], "Miya ne doit demander correction que sur le champ ambigu");
+    assert.equal(bilanCorrige.statut, "terminee");
+    assert.equal(bilanCorrige.correctionsHumaines, 1);
+    assert.equal(bilanCorrige.resultat, "unique");
+    assert.ok(bilanCorrige.plan);
+    assert.equal(bilanCorrige.plan.etapes[0]?.cible.nom, "Client");
+    assert.equal(bilanCorrige.plan.etapes[1]?.cible.nom, "Rechercher par nom client");
+    assert.equal(bilanCorrige.plan.etapes[2]?.cible.nom, "Rechercher");
+    await page2.close();
+
+    // Scénario 3 : Homonymes détectés dès le 1er test → arrêt obligatoire sur règle métier (jamais au hasard)
+    const page3 = await browser.newPage();
+    await page3.goto(`${origine}/accueil`);
+    const bilanHomonymes = await executerEssaiProgressifSansIA(page3, {
+      revision: "auto-3",
+      origine,
+      etapesEcrites: ETAPES_RECHERCHER_CLIENT_MYEASY,
+      reference: "ESSAI-DUPONT",
+      comptePrefere: "Look Optique",
+      demanderCorrection: async () => ({ annule: true }),
+    });
+    assert.equal(bilanHomonymes.statut, "besoin_humain");
+    assert.equal(bilanHomonymes.issue, "resultat_ambigu");
+    assert.equal(bilanHomonymes.resultat, "multiple");
+    assert.ok(bilanHomonymes.raison.includes("Plusieurs clients"));
+    await page3.close();
   } finally {
     await browser.close();
     await new Promise<void>((resolve) => serveur.close(() => resolve()));

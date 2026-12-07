@@ -103,7 +103,9 @@ export default async function TacheMiya({ params, searchParams }: {
           )}
 
           {entrainement && (
-            <FormulaireActionProtegee action={corrigerTacheMiya.bind(null, t.id)} libelle="Miya fait, je la corrige" attente="Ouverture…" bouton="btn secondaire" icone={<Wrench size={16} aria-hidden />} />
+            <FormulaireActionProtegee action={corrigerTacheMiya.bind(null, t.id)} libelle="Miya fait, je la corrige" attente="Lancement…" bouton="btn secondaire" icone={<Wrench size={16} aria-hidden />}>
+              <input type="hidden" name="reference_recherche" value="ESSAI-CLIENT" />
+            </FormulaireActionProtegee>
           )}
 
           <FormulaireActionProtegee action={testerTacheMiya.bind(null, t.id)} libelle="Tester Miya" attente="Lancement du test…" icone={<Play size={18} aria-hidden />}>
@@ -159,8 +161,8 @@ export default async function TacheMiya({ params, searchParams }: {
       <details className="notice bloc">
         <summary className="actions-ligne"><Info size={20} strokeWidth={1.75} aria-hidden /><span>Comment former Miya simplement (sans crédit IA automatique)</span></summary>
         <p className="muted">
-          1) « Je montre à Miya » : effectuez la recherche avec une référence fictive, Miya repère seule le champ, le bouton et les résultats sans aucun champ technique à remplir.
-          2) « Miya fait, je la corrige » ou « Tester Miya » : Miya part de vos consignes écrites et s’arrête sur la première étape non maîtrisée pour que vous ne montriez que ce qui manque.
+          1) « Tester Miya » ou « Miya fait, je la corrige » : dès le premier essai (sans démonstration préalable et avec 0 crédit IA), Miya lit vos consignes écrites, essaie seule l’onglet, le champ et le bouton « Rechercher », puis s’arrête exactement à l’étape qui bloque pour que vous ne corrigiez que celle-là.
+          2) « Je montre à Miya » : si vous préférez montrer directement la recherche avec un nom fictif, Miya capture seule les éléments sans champ technique à remplir.
           3) « Valider l’apprentissage » : mémorise les étapes validées pour cette tâche et les tâches qui l’utilisent. Aucun basculement automatique vers une IA payante.
         </p>
       </details>
