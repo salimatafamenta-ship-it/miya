@@ -127,7 +127,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Service, Processus, Element: Variant;
+  Localisateur, Service, Processus, Element: Variant;
   I: Integer;
 begin
   Result := '';
@@ -136,7 +136,8 @@ begin
     Exit;
   end;
   try
-    Service := CreateOleObject('WbemScripting.SWbemLocator').ConnectServer('.', 'root\CIMV2');
+    Localisateur := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Localisateur.ConnectServer('.', 'root\CIMV2');
     Processus := Service.ExecQuery('SELECT ExecutablePath FROM Win32_Process WHERE Name = ''node.exe''');
     for I := 0 to Processus.Count - 1 do begin
       Element := Processus.ItemIndex(I);
