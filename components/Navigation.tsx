@@ -182,7 +182,7 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
     <>
       {/* Téléphone : barre du haut */}
       <header className="barre-haut">
-        <button type="button" className="icone-btn" onClick={ouvrir} aria-label="Ouvrir le menu" aria-expanded={ouvert} aria-controls="menu-principal">
+        <button type="button" className="icone-btn" onClick={ouvrir} disabled={!preferencesPretes} aria-label="Ouvrir le menu" aria-expanded={ouvert} aria-controls="menu-principal">
           <Menu size={22} strokeWidth={1.6} aria-hidden />
         </button>
         <span className="logo-miya" aria-label="miya">miya</span>
@@ -297,7 +297,7 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
             </Link>
           );
         })}
-        <button type="button" onClick={ouvrir} aria-label="Plus : ouvrir le menu complet" aria-expanded={ouvert} aria-controls="menu-principal">
+        <button type="button" onClick={ouvrir} disabled={!preferencesPretes} aria-label="Plus : ouvrir le menu complet" aria-expanded={ouvert} aria-controls="menu-principal">
           <span className="raccourci-icone"><MoreHorizontal size={22} strokeWidth={1.6} aria-hidden /></span>
           <span>Plus</span>
         </button>

@@ -17,6 +17,7 @@ jobs:
       NEXT_PUBLIC_SITE_URL: http://localhost:3118
       NEXT_TELEMETRY_DISABLED: '1'
       PORT_FAUX_SUPABASE: '54368'
+      APERCU_POINTS_ECRITURE: '1'
       APERCU_URL: http://localhost:3118
     steps:
       - uses: actions/checkout@v4
@@ -38,7 +39,7 @@ jobs:
             sleep 2
           done
           curl -fsS "$APERCU_URL/login" >/dev/null
-          APERCU_SCENARIOS='Navigation|Assistant|Thème|Documentation' node scripts/apercu/interactions.mjs
+          APERCU_SCENARIOS='Navigation|Assistant|Thème|Documentation|Points autonomes' node scripts/apercu/interactions.mjs
       - name: Capturer le catalogue, les postes et le constructeur
         if: always()
         run: |
