@@ -15,7 +15,7 @@ import {
   BarChart3, BookOpen, Bot, Building2, ChevronDown, CreditCard, FlaskConical, FolderOpen, Gauge, GraduationCap, History, KeyRound,
   LayoutDashboard, Lightbulb, LifeBuoy, ListChecks, LogOut, Mail, Megaphone, Menu, MessageSquare, Monitor, Moon,
   MoreHorizontal, PackagePlus, PanelLeft, PanelLeftClose, PanelLeftOpen, Plus, Receipt, Settings, SlidersHorizontal, SquarePen, Store,
-  Search, Sun, Workflow, X, type LucideIcon,
+  Search, ShieldCheck, Sun, Workflow, X, type LucideIcon,
 } from "lucide-react";
 
 const ICONES: Record<string, LucideIcon> = {
@@ -24,7 +24,7 @@ const ICONES: Record<string, LucideIcon> = {
   dossiers: FolderOpen, vente: Plus, reglages: SlidersHorizontal, robot: Bot, connaissances: BookOpen, parametres: Settings,
   emails: Mail, factures: Receipt, tableau: LayoutDashboard, stock: PackagePlus, historique: History, magasin: Building2,
   missions: Workflow, support: LifeBuoy, plus: MoreHorizontal, consommation: Gauge,
-  recherche: Search,
+  recherche: Search, mutuelles: ShieldCheck,
 };
 
 export type LienNav = { href: string; label: string; icone: string; badge?: number; exact?: boolean; racine?: string };
@@ -309,7 +309,7 @@ const TITRES_HORS_MENU: [RegExp, string][] = [
   [/^\/espace\/vente/, "Nouvelle vente"],
 ];
 
-const CHEMINS_MAGASIN = ["/espace/dossiers", "/espace/vente", "/espace/acces", "/espace/connaissances", "/espace/reglages", "/espace/robot", "/espace/magasin", "/espace/emails", "/espace/factures", "/espace/finance", "/espace/tableau", "/espace/stock", "/espace/historique", "/espace/support", "/espace/assistant", "/espace/admin/magasin-pilote"];
+const CHEMINS_MAGASIN = ["/espace/dossiers", "/espace/vente", "/espace/acces", "/espace/mutuelles", "/espace/connaissances", "/espace/reglages", "/espace/robot", "/espace/magasin", "/espace/emails", "/espace/factures", "/espace/finance", "/espace/tableau", "/espace/stock", "/espace/historique", "/espace/support", "/espace/assistant", "/espace/admin/magasin-pilote"];
 
 /** Menu compte discret en haut à droite : identité, thème clair/sombre/auto, paramètres et déconnexion. */
 function MenuCompte({ compte, deconnexion }: { compte: CompteNav; deconnexion: () => Promise<void> }) {

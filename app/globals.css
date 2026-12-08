@@ -2070,3 +2070,18 @@ main .encaissement-detail .encaisser :is(input,select) { width:100%; min-width:0
 .miya-confirmation .btn.primaire.danger:disabled { opacity: .5; }
 .corbeille-liste { list-style: none; padding: 0; display: grid; gap: 12px; }
 .corbeille-liste li { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+
+/* Mutuelles et règles (catalogue commun + version du magasin) */
+.mutuelles-liste { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+.mutuelles-ligne { padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); display: grid; gap: 8px; }
+.mutuelles-ligne > .row { flex-wrap: wrap; gap: 10px; align-items: flex-start; }
+.mutuelles-ligne details summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+.mutuelles-ligne-alerte { border-color: var(--warn); }
+.mutuelles-alerte { border-left: 4px solid var(--warn); }
+.mutuelles-cibles { display: grid; gap: 10px; }
+.mutuelles-cibles fieldset, .mutuelles-ligne fieldset { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; }
+.mutuelles-cases { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 14px; max-height: 260px; overflow-y: auto; }
+.mutuelles-cases .choix { display: flex; gap: 8px; align-items: center; font-weight: 400; }
+.mutuelles-comparaison { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; padding: 10px; border-radius: 10px; background: var(--warn-bg); }
+.mutuelles-comparaison h3 { font-size: 14px; margin: 0 0 4px; }
+.mutuelles-comparaison .actions-ligne { grid-column: 1 / -1; }

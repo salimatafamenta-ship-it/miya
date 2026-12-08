@@ -12,6 +12,9 @@ import { verifierOperationVente } from "@/lib/vente-garde";
 import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { SERVICE_INDISPONIBLE, alerterCreateur } from "@/lib/alerte-createur";
 import { connaissancesEnTexte, demanderSiNouveau, sansConnaissances } from "@/lib/connaissances-serveur";
+import { texteToutesReglesMutuelles } from "@/lib/mutuelles-serveur";
+
+const AGENTS_TIERS_PAYANT = new Set(["devis", "facturation", "paiements", "relance", "derogation", "prise_en_charge"]);
 import { sujetsDe } from "@/lib/connaissances";
 import { estBudgetAtteint, suivreAppel, type Suivi } from "@/lib/ia/budget";
 import { dbBudget } from "@/lib/ia/serveur";
@@ -264,7 +267,9 @@ export async function executerAgent(
     const contraintes = garde?.garanties
       ? `\n\nVente sans tiers payant. Total TTC vérifié : ${(garde.garanties.remboursementCentimes + garde.garanties.resteCentimes) / 100} EUR. Le remboursement est une estimation à verser ultérieurement au client : ce n'est pas une PEC ni un règlement à recevoir par le magasin. Sur la facture, indique tiers_payant « aucun », part_secu 0, part_mutuelle 0 et reste_a_charge égal au total TTC.`
       : "";
-    const texte = `Règles du magasin (questionnaire d'accueil) : ${JSON.stringify(sansConnaissances(regles))}\n${connaissancesEnTexte(regles)}\n\n${agent.prompt(input, ctx)}${contraintes}`;
+    // Règles mutuelles / tiers payant : seulement pour les assistants qui en ont besoin
+    const reglesMutuelles = AGENTS_TIERS_PAYANT.has(agentId) ? await texteToutesReglesMutuelles(db, ownerId) : "";
+    const texte = `Règles du magasin (questionnaire d'accueil) : ${JSON.stringify(sansConnaissances(regles))}\n${connaissancesEnTexte(regles)}${reglesMutuelles ? `\n\n${reglesMutuelles}` : ""}\n\n${agent.prompt(input, ctx)}${contraintes}`;
     const infos: { niveau?: Niveau } = {};
     const produire = async (aPartirDe?: Niveau, rang = 0) => (await appelerClaude({
       // Actions directes : préparation rapide, le robot vérifie de toute façon sur la plateforme

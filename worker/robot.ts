@@ -29,6 +29,7 @@ import { chromium, type BrowserContext, type Page } from "playwright";
 import { dechiffrer } from "../lib/crypto-core";
 import { GUIDE_MYEASY, estMyEasy } from "../lib/guides/myeasy";
 import { connaissancesEnTexte, sansConnaissances } from "../lib/connaissances-serveur";
+import { texteReglesMutuelles } from "../lib/mutuelles-serveur";
 import { BUDGET_SORTIE_MINIMALE, BudgetAtteint, categorieMission, estBudgetAtteint, suivreAppel, type Suivi } from "../lib/ia/budget";
 import { compteurs } from "../lib/ia/modeles";
 import { requeteRoutable } from "../lib/ia/relais";
@@ -1267,6 +1268,9 @@ async function executerMission(m: MissionAvecBail) {
     // Plateforme encore inconnue (aucune procédure, consigne ni leçon) : plafond « découverte »
     budget.categorie = categorieMission(m.type, !savoirs.length && !acces.consignes && !leconsSite?.length);
 
+    // Règles mutuelles / tiers payant (communes publiées + version du magasin) : vide si rien ne s'applique
+    const reglesMutuelles = await texteReglesMutuelles(db, m.owner_id, sites.map((s) => s.id));
+
     const connexion = MODE === "local"
       ? `- Connexion : tu es dans le Google Chrome du magasin, qui a déjà les identifiants enregistrés. Clique dans le champ
   identifiant : Chrome remplit souvent les deux champs tout seul. S'ils restent vides, appelle saisir_identifiant puis
@@ -1322,7 +1326,7 @@ Procédures que l'opticien t'a apprises sur ce site (suis-les étape par étape 
 ${(savoirs ?? []).map((s) => `### ${s.titre}\n${s.procedure}`).join("\n\n") || "aucune"}
 Consignes apprises sur ce site dans d'autres magasins : ${(leconsSite ?? []).map((l) => l.texte).join(" ; ") || "aucune"}
 Règles générales du magasin : ${JSON.stringify(sansConnaissances(magasin?.parametres as Record<string, unknown>))}
-${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${
+${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${reglesMutuelles ? `\n\n${reglesMutuelles}` : ""}${
   sites.some((x) => estMyEasy(x.url, x.nom)) ? `\n\n${GUIDE_MYEASY}` : ""}`;
 
     const messages: Anthropic.MessageParam[] = [{
