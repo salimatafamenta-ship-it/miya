@@ -5,6 +5,7 @@ import { etapesSuivies, prochaineEtape } from "@/lib/processus/suivi";
 import { avancerProcessus } from "./processus-actions";
 import { sansEmoji } from "@/lib/affichage-texte";
 import { OngletsDossier } from "./OngletsDossier";
+import { SupprimerDossier } from "./SupprimerDossier";
 import { ArrowLeft, Copy, CornerDownRight, CornerLeftUp, Download, FileText, FileWarning, MonitorPlay, Play, Plus } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -158,6 +159,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             <button className="btn secondaire"><Copy size={18} strokeWidth={1.75} aria-hidden />Dupliquer</button>
           </form>
           <BoutonAide dossierId={d.id} />
+          <SupprimerDossier id={d.id} titre={d.titre} />
         </div>
       </header>
       {!!choixPoints.length && <PointsDossier id={id} points={choixPoints.map(({ id, nom, requis, documents }) => ({ id, nom, requis, documents }))} documents={docs ?? []} />}

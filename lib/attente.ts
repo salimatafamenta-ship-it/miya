@@ -39,7 +39,7 @@ export async function reprendreSiDocument(db: SupabaseClient, dossierId: string,
 
 /** Appelé par le cron : reprise si un document est arrivé, relances J+2 et J+5, « Sans suite » à J+15. */
 export async function suivreDocumentsManquants(admin: SupabaseClient) {
-  const { data: dossiers } = await admin.from("dossiers").select("id, owner_id, titre, attente").eq("etape", "attente_document").limit(500);
+  const { data: dossiers } = await admin.from("dossiers").select("id, owner_id, titre, attente").eq("etape", "attente_document").is("supprime_le", null).limit(500);
   let reprises = 0, relances = 0, classes = 0;
   for (const d of dossiers ?? []) {
     if (await reprendreSiDocument(admin, d.id)) { reprises++; continue; }

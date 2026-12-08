@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Bell, ChevronRight, CornerDownRight, FolderOpen, Plus, Search } from "lucide-react";
+import { Bell, ChevronRight, CornerDownRight, FolderOpen, Plus, Search, Trash2 } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
 import { Tableau, type CarteDossier } from "./Tableau";
@@ -22,9 +22,9 @@ function EtapeChip({ etape }: { etape: string }) {
 
 /** O02 — Dossiers clients : liste (cartes sur téléphone) ou Kanban, recherche, filtres, sous-dossiers. */
 export default async function DossiersPage({ searchParams }: {
-  searchParams: Promise<{ vue?: string; nom?: string; q?: string; etape?: string; clos?: string }>;
+  searchParams: Promise<{ vue?: string; nom?: string; q?: string; etape?: string; clos?: string; corbeille?: string }>;
 }) {
-  const { vue = "liste", nom = "", q = "", etape = "", clos } = await searchParams;
+  const { vue = "liste", nom = "", q = "", etape = "", clos, corbeille } = await searchParams;
   const { supabase } = await requireUser();
 
   let req = supabase.from("dossiers")
@@ -71,8 +71,12 @@ export default async function DossiersPage({ searchParams }: {
           <h1>Dossiers clients</h1>
           <p className="page-sous">{error ? "Chargement impossible" : `${nombre} · Suivez chaque étape, de la PEC au paiement.`}</p>
         </div>
-        <Link href="/espace/vente" className="btn primaire"><Plus size={20} strokeWidth={1.75} aria-hidden />Nouvelle vente</Link>
+        <div className="actions-ligne">
+          <Link href="/espace/dossiers/corbeille" className="btn secondaire"><Trash2 size={18} strokeWidth={1.75} aria-hidden />Corbeille</Link>
+          <Link href="/espace/vente" className="btn primaire"><Plus size={20} strokeWidth={1.75} aria-hidden />Nouvelle vente</Link>
+        </div>
       </header>
+      {corbeille && <p className="notice" role="status">Dossier mis à la corbeille. Vous pouvez le restaurer depuis la <Link href="/espace/dossiers/corbeille">corbeille</Link>.</p>}
 
       <form className="filtres-dossiers" action="/espace/dossiers">
         <input type="hidden" name="vue" value={vue} />

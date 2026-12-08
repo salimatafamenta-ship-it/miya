@@ -2064,3 +2064,9 @@ main .encaissement-detail .encaisser :is(input,select) { width:100%; min-width:0
   .assistant-choix-grille { grid-template-columns:minmax(0, 1fr); }
   .onglets-hub { flex-direction:column; align-items:stretch; }
 }
+
+/* Corbeille des dossiers : bouton de confirmation destructive */
+.miya-confirmation .btn.primaire.danger { background: var(--err); border-color: var(--err); color: #fff; }
+.miya-confirmation .btn.primaire.danger:disabled { opacity: .5; }
+.corbeille-liste { list-style: none; padding: 0; display: grid; gap: 12px; }
+.corbeille-liste li { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }

@@ -183,7 +183,7 @@ async function dossierPour(db: SupabaseClient, ownerId: string, nom: string | nu
   if (!nom?.trim()) return null;
   const titre = nom.trim();
   const { data: existe } = await db.from("dossiers").select("id").eq("owner_id", ownerId)
-    .ilike("titre", titre).is("parent_id", null).neq("etape", "clos").order("updated_at", { ascending: false }).limit(1).maybeSingle();
+    .ilike("titre", titre).is("parent_id", null).is("supprime_le", null).neq("etape", "clos").order("updated_at", { ascending: false }).limit(1).maybeSingle();
   if (existe) return existe.id as string;
   const { data: cree } = await db.from("dossiers").insert({ owner_id: ownerId, titre }).select("id").single();
   return (cree?.id as string) ?? null;
@@ -226,7 +226,7 @@ export async function executerAgent(
   if (operationSensible && !dossierVerifie && input.client?.trim()) {
     const titre = input.client.trim().replace(/[\\%_]/g, "\\$&");
     const { data: trouve, error } = await db.from("dossiers").select("id").eq("owner_id", ownerId)
-      .ilike("titre", titre).is("parent_id", null).neq("etape", "clos").order("updated_at", { ascending: false }).limit(1).maybeSingle();
+      .ilike("titre", titre).is("parent_id", null).is("supprime_le", null).neq("etape", "clos").order("updated_at", { ascending: false }).limit(1).maybeSingle();
     if (error) return { ok: false, agentId, error: "Impossible de vérifier le dossier client." };
     if (trouve) dossierVerifie = trouve.id;
   }
