@@ -5,7 +5,7 @@ import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { CATEGORIES, LIBELLE_TYPE } from "@/lib/categories-acces";
-import { cleSiteNormalisee } from "@/components/SelecteurSite";
+import { cleSiteNormalisee } from "@/lib/sites";
 import { ajouterAcces, choisirRobot, modifierAcces, supprimerAcces, supprimerAccesCoches } from "../actions";
 import { ImportChrome } from "./ImportChrome";
 import { VoirMotDePasse } from "./VoirMotDePasse";
