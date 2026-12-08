@@ -33,8 +33,7 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
     supabase.from("magasins").select("parametres, robot").maybeSingle(),
   ]);
   const local = m?.robot === "local";
-  // Consignes de navigation : réservées à la créatrice de Miya (non affichées ni modifiables par le magasin)
-  const createur = user.app_metadata?.role === "admin";
+  // Consignes de navigation : plus ici, elles se règlent dans « Mutuelles et plateformes » (créatrice)
   // Mot de passe enregistré ? (la colonne chiffrée n'est pas lisible par l'opticien : le serveur répond oui / non)
   const { data: mdp } = await createAdminClient().from("acces").select("id, mot_de_passe_chiffre").eq("owner_id", user.id);
   const aMdp = new Set((mdp ?? []).filter((x) => x.mot_de_passe_chiffre).map((x) => x.id as string));
@@ -192,7 +191,6 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
                   <span>{LIBELLE_TYPE[a.type] ?? a.type} — <strong>{a.nom}</strong> {badges(a)}<br />
                     <span className="muted">{a.url}{a.identifiant && ` · ${a.identifiant}`}{aMdp.has(a.id) ? " · mot de passe enregistré " : ""}</span>
                     {aMdp.has(a.id) && <VoirMotDePasse id={a.id} />}
-                    {createur && a.consignes && !a.consignes.startsWith("⭐") && <><br /><span className="muted pre">{a.consignes}</span></>}
                   </span>
                 </label>
                 <BoutonConfirmer action={supprimerAcces.bind(null, a.id)} className="btn fantome petit" message={`Supprimer « ${a.nom} » de vos accès ?`}>Supprimer</BoutonConfirmer>
@@ -234,7 +232,6 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
                     </label>
                   </div>
                   {aMdp.has(a.id) && <label className="row choix muted"><input type="checkbox" name="effacer_mdp" /> Effacer le mot de passe enregistré</label>}
-                  {createur && <label>Consignes pour l'assistant<textarea name="consignes" rows={2} defaultValue={a.consignes?.startsWith("⭐") ? "" : a.consignes ?? ""} /></label>}
                   
                 </FenetreAcces>;})()}
       {section==="ajouter" && <FenetreAcces key="ajouter" titre="Ajouter un site" retour={ici} action={ajouterAcces} bouton="Enregistrer le site">
@@ -252,9 +249,6 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
             <label>Mot de passe {local && <span className="muted">(facultatif)</span>}
               <input name="mot_de_passe" type="password" autoComplete="new-password" />
             </label>
-            {createur && <label>Consignes pour l'assistant (facultatif)
-              <textarea name="consignes" rows={2} placeholder="ex. Menu « Facturation » > « Nouvelle facture tiers payant »" />
-            </label>}
       </FenetreAcces>}
       {section==="importer" && <FenetreAcces key="importer" titre="Importer des sites" retour={ici} large><ImportChrome existants={tous.map((a) => ({
           id: a.id, nom: a.nom, identifiant: a.identifiant ?? "", aMdp: aMdp.has(a.id),

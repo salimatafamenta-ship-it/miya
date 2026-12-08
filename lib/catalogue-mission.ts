@@ -12,9 +12,11 @@ export type SavoirsCatalogue = {
   procedures: { id: string; titre: string; procedure: string }[];
   lecons: string[];
   documents: DocumentationMission[];
+  /** Consignes de navigation écrites par la créatrice dans la carte de la plateforme / mutuelle. */
+  consignes: string[];
 };
 
-const VIDE: SavoirsCatalogue = { procedures: [], lecons: [], documents: [] };
+const VIDE: SavoirsCatalogue = { procedures: [], lecons: [], documents: [], consignes: [] };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Filtre PostgREST « plateforme_id dans P OU mutuelle_id dans M » (identifiants vérifiés). */
@@ -38,15 +40,17 @@ export async function savoirsCatalogue(db: Db, ownerId: string, accesIds: string
       (liens ?? []).map((l: { mutuelle_id: string | null }) => l.mutuelle_id).filter(Boolean),
     );
     if (!filtre) return VIDE;
-    const [p, l, d] = await Promise.all([
+    const [p, l, d, c] = await Promise.all([
       db.from("savoir_faire").select("id, titre, procedure").eq("statut", "valide").eq("partage", true).or(filtre).limit(30),
       db.from("lecons").select("texte").eq("statut", "validee").or(filtre).limit(50),
       db.from("documentation_plateforme").select("id, titre, url, fichier, nature").or(filtre).order("titre").limit(20),
+      db.from("cartes_catalogue").select("consignes").or(filtre).limit(10),
     ]);
     return {
       procedures: p.error ? [] : (p.data ?? []).filter((x: { procedure: string | null }) => x.procedure),
       lecons: l.error ? [] : (l.data ?? []).map((x: { texte: string }) => x.texte),
       documents: d.error ? [] : (d.data ?? []) as DocumentationMission[],
+      consignes: c.error ? [] : (c.data ?? []).map((x: { consignes: string }) => x.consignes).filter((x: string) => x?.trim()),
     };
   } catch { return VIDE; }
 }

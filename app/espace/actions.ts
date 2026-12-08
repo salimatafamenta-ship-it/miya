@@ -21,8 +21,8 @@ import { cleExigence, combinerPlans, conditionsManquantes, exigencesPoints, INFO
 import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
 import { questionDuRobot } from "@/lib/question-robot";
 import { estTypeAcces, type TypeAcces } from "@/lib/categories-acces";
-import { SUJET_PAR_ID } from "@/lib/connaissances";
-import { depuisQuestionnaire, type Connaissances } from "@/lib/connaissances-serveur";
+import { depuisQuestionnaire, trouverSujet, type Connaissances } from "@/lib/connaissances-serveur";
+import { chargerDefautsPlateformes } from "@/lib/cartes-plateformes";
 import type { Question } from "@/lib/questionnaire";
 import { DECLENCHEURS, etapesDe, procedureDepuisEtapes, sitesComplementairesDe, type Etape } from "@/lib/taches-miya";
 import { configurationEntrainement, creerPlanRecherche, entrainementAutorise, lireEntrainement, planifierTestTache, sessionEntrainement } from "@/lib/procedures/entrainement";
@@ -786,12 +786,13 @@ export type FenetreSujet = {
 };
 
 async function fenetrePour(supabase: Db, userId: string, sujetId: string, demandeId: string | null): Promise<FenetreSujet | null> {
-  const s = SUJET_PAR_ID.get(sujetId);
+  const s = await trouverSujet(supabase, sujetId);
   if (!s) return null;
   const { data: m } = await supabase.from("magasins").select("parametres").eq("owner_id", userId).maybeSingle();
   const p = (m?.parametres ?? {}) as Record<string, unknown>;
   const connues = (p.connaissances ?? {}) as Connaissances;
-  const reprises = depuisQuestionnaire(p);
+  // Réglages de base de l'équipe Miya (cartes plateformes), puis réponses du questionnaire d'accueil
+  const reprises = { ...depuisQuestionnaire(p), ...(await chargerDefautsPlateformes(supabase)) };
   const reponses: Record<string, string | string[]> = {};
   const preremplies: string[] = [];
   for (const q of s.questions) {
@@ -820,7 +821,7 @@ export async function ouvrirSujet(sujetId: string): Promise<FenetreSujet | null>
 /** Réponses d'une fenêtre : enregistrer, plus tard (demain), ou « je ne sais pas ». */
 export async function repondreSujet(sujetId: string, reponses: Record<string, string | string[]>, mode: "enregistrer" | "plus_tard" | "ignore") {
   const { supabase, user } = await requireUser();
-  const s = SUJET_PAR_ID.get(sujetId);
+  const s = await trouverSujet(supabase, sujetId);
   if (!s) return { ok: false };
   const maintenant = new Date();
   if (mode === "enregistrer") {
@@ -828,10 +829,13 @@ export async function repondreSujet(sujetId: string, reponses: Record<string, st
     const { data: m } = await supabase.from("magasins").select("parametres").eq("owner_id", user.id).maybeSingle();
     const p = (m?.parametres ?? {}) as Record<string, unknown>;
     const c = { ...((p.connaissances ?? {}) as Connaissances) };
+    // Une réponse identique au réglage de base n'est pas figée chez le magasin : il suivra les mises à jour de l'équipe Miya
+    const base = await chargerDefautsPlateformes(supabase);
     for (const [id, v] of Object.entries(reponses ?? {})) {
       if (!ids.has(id)) continue;
       const valeur = Array.isArray(v) ? v.map(String).slice(0, 50) : String(v ?? "").slice(0, 2000);
       if (Array.isArray(valeur) ? !valeur.length : !valeur.trim()) { delete c[id]; continue; }
+      if (base[id] !== undefined && !Array.isArray(valeur) && valeur.trim() === base[id].trim()) { delete c[id]; continue; }
       c[id] = { valeur, source: "opticien", date: maintenant.toISOString() };
     }
     await supabase.from("magasins").update({ parametres: { ...p, connaissances: c } }).eq("owner_id", user.id);
@@ -985,7 +989,8 @@ export async function modifierAcces(form: FormData) {
   const consignesAutorisees = user.app_metadata?.role === "admin";
   const { error } = await supabase.from("acces").update({
     nom: txt(form, "nom"), type, url, identifiant: txt(form, "identifiant"),
-    ...(consignesAutorisees ? { consignes: txt(form, "consignes") } : {}),
+    // Les consignes se règlent dans « Mutuelles et plateformes » : modifier un accès ne les efface jamais
+    ...(consignesAutorisees && form.has("consignes") ? { consignes: txt(form, "consignes") } : {}),
     interface: interfaceDe(form),
     ...(mdp ? { mot_de_passe_chiffre: chiffrer(mdp) } : {}),
     ...(form.get("effacer_mdp") === "on" && !mdp ? { mot_de_passe_chiffre: "" } : {}),

@@ -1,0 +1,118 @@
+// Cartes « Mutuelles et plateformes » : habitudes de base fixées par la créatrice pour chaque plateforme / mutuelle
+// du catalogue, avec des process partagés (ex. « Facturation par portail » choisi pour TP+ et SP Santé).
+// Côté magasin, ces réponses servent de réglage par défaut dans « Habitudes du magasin » (mêmes questions que la
+// carte « Première fois avec … ») : la réponse du magasin, si elle existe, gagne toujours.
+// Pas d'import serveur : utilisé aussi par le robot.
+import { OPTIONS_PLATEFORME, slug } from "./connaissances";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Db = { from: (t: string) => any };
+
+export const CHAMPS_CARTE = ["canal", "email_pec", "simulation", "verriers_imposes", "reglement", "pieces", "facturation", "habitudes"] as const;
+export type ChampCarte = (typeof CHAMPS_CARTE)[number];
+export type ReponsesCarte = Partial<Record<ChampCarte, string>>;
+
+export const MODES_PROCESS = {
+  portail: "Sur le portail de la plateforme",
+  logiciel: "Depuis le logiciel",
+  email: "Par e-mail",
+  teletransmission: "Télétransmission (automatique)",
+  autre: "Autre",
+} as const;
+export type ModeProcess = keyof typeof MODES_PROCESS;
+export const ETAPES_PROCESS = { pec: "Prise en charge", facturation: "Facturation / paiement" } as const;
+export type EtapeProcess = keyof typeof ETAPES_PROCESS;
+/** Ce que Miya sait déjà faire quand c'est « sur le portail » : pas besoin de le réécrire. */
+export const PORTAIL_IMPLICITE: Record<EtapeProcess, string> = {
+  pec: "demande en ligne sur le portail, accord récupéré en PDF",
+  facturation: "numéro de facture, date de facture et montant saisis sur le portail",
+};
+export const PIECES_PROPOSEES = [
+  "Ordonnance", "Devis signé", "Carte mutuelle", "Attestation Vitale", "Facture", "Accord de prise en charge", "Bon de livraison",
+  "Tableau de garanties",
+];
+
+export type Process = { id: string; nom: string; etape: EtapeProcess; mode: ModeProcess; email: string; pieces: string[]; details: string };
+export type Carte = {
+  id?: string; plateforme_id: string | null; mutuelle_id: string | null; reponses: ReponsesCarte;
+  process_pec_id: string | null; process_facturation_id: string | null; consignes: string;
+};
+
+const vide = (v: unknown) => v == null || String(v).trim() === "";
+
+/** Phrase lisible d'un process (pour la carte et pour Miya). */
+export function processEnTexte(p: Process) {
+  const pieces = p.pieces.length ? ` ; pièces : ${p.pieces.join(", ")}` : "";
+  const base = p.mode === "portail" ? `${MODES_PROCESS.portail} (${PORTAIL_IMPLICITE[p.etape]})`
+    : p.mode === "email" ? `Par e-mail${p.email ? ` à ${p.email}` : ""}` : MODES_PROCESS[p.mode];
+  return `${base}${pieces}${p.details ? ` ; ${p.details}` : ""}`;
+}
+
+/**
+ * Réponses de base d'une carte, aux mêmes questions que la carte du magasin : un process choisi remplit
+ * prise en charge / facturation ; le reste vient de ce qui a été saisi directement.
+ */
+export function reponsesDeBase(carte: Carte, process: Map<string, Process>): ReponsesCarte {
+  const r: ReponsesCarte = { ...carte.reponses };
+  const pec = carte.process_pec_id ? process.get(carte.process_pec_id) : undefined;
+  if (pec) {
+    const [portail, logiciel, email] = OPTIONS_PLATEFORME.canal;
+    r.canal = pec.mode === "email" ? email : pec.mode === "logiciel" ? logiciel : portail;
+    if (pec.email) r.email_pec = pec.email;
+    if (pec.pieces.length || pec.details) r.pieces = [pec.pieces.join(", "), pec.details].filter(Boolean).join(" ; ");
+  }
+  const fac = carte.process_facturation_id ? process.get(carte.process_facturation_id) : undefined;
+  if (fac) {
+    const [tele, portail, email, autre] = OPTIONS_PLATEFORME.reglement;
+    r.reglement = fac.mode === "teletransmission" ? tele : fac.mode === "portail" ? portail : fac.mode === "email" ? email : autre;
+    r.facturation = processEnTexte(fac);
+  }
+  for (const k of Object.keys(r) as ChampCarte[]) if (vide(r[k])) delete r[k];
+  return r;
+}
+
+/** Réponses de base rangées comme les réponses du magasin : « plateforme-<nom>.<champ> ». */
+export function defautsConnaissances(cartes: Carte[], process: Process[], noms: Map<string, string>): Record<string, string> {
+  const parId = new Map(process.map((p) => [p.id, p]));
+  const d: Record<string, string> = {};
+  for (const c of cartes) {
+    const nom = noms.get((c.plateforme_id ?? c.mutuelle_id) as string);
+    if (!nom) continue;
+    for (const [k, v] of Object.entries(reponsesDeBase(c, parId))) d[`plateforme-${slug(nom)}.${k}`] = v as string;
+  }
+  return d;
+}
+
+/** Une carte est « remplie » quand la prise en charge et la facturation sont renseignées. */
+export function carteRemplie(carte: Carte | undefined, process: Map<string, Process>) {
+  if (!carte) return false;
+  const r = reponsesDeBase(carte, process);
+  return !vide(r.canal) && !vide(r.reglement);
+}
+
+/**
+ * Réglages par défaut des plateformes / mutuelles PUBLIÉES du catalogue commun, pour un magasin.
+ * Tolérant : avant la mise à jour de la base, renvoie {} (fonctionnement actuel inchangé).
+ */
+export async function chargerDefautsPlateformes(db: Db): Promise<Record<string, string>> {
+  try {
+    const [c, p, pl, mu] = await Promise.all([
+      db.from("cartes_catalogue").select("plateforme_id, mutuelle_id, reponses, process_pec_id, process_facturation_id, consignes"),
+      db.from("process_partages").select("id, nom, etape, mode, email, pieces, details"),
+      db.from("plateformes_tp").select("id, nom").is("owner_id", null).eq("publie", true),
+      db.from("mutuelles").select("id, nom").is("owner_id", null).eq("publie", true),
+    ]);
+    if (c.error || p.error || pl.error || mu.error) return {};
+    const noms = new Map<string, string>([...(pl.data ?? []), ...(mu.data ?? [])].map((x: { id: string; nom: string }) => [x.id, x.nom]));
+    return defautsConnaissances((c.data ?? []) as Carte[], (p.data ?? []) as Process[], noms);
+  } catch { return {}; }
+}
+
+/** Réponses connues d'un magasin, avec les réglages de base là où il n'a rien répondu. */
+export function avecDefauts<T extends { valeur: string | string[] }>(
+  c: Record<string, T>, defauts: Record<string, string>, fabrique: (v: string) => T,
+): Record<string, T> {
+  const r = { ...c };
+  for (const [k, v] of Object.entries(defauts)) if (!r[k] || vide(r[k].valeur)) r[k] = fabrique(v);
+  return r;
+}

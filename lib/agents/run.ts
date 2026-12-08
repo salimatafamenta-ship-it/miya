@@ -12,6 +12,7 @@ import { verifierOperationVente } from "@/lib/vente-garde";
 import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { SERVICE_INDISPONIBLE, alerterCreateur } from "@/lib/alerte-createur";
 import { connaissancesEnTexte, demanderSiNouveau, sansConnaissances } from "@/lib/connaissances-serveur";
+import { chargerDefautsPlateformes } from "@/lib/cartes-plateformes";
 import { texteToutesReglesMutuelles } from "@/lib/mutuelles-serveur";
 
 const AGENTS_TIERS_PAYANT = new Set(["devis", "facturation", "paiements", "relance", "derogation", "prise_en_charge"]);
@@ -269,7 +270,7 @@ export async function executerAgent(
       : "";
     // Règles mutuelles / tiers payant : seulement pour les assistants qui en ont besoin
     const reglesMutuelles = AGENTS_TIERS_PAYANT.has(agentId) ? await texteToutesReglesMutuelles(db, ownerId) : "";
-    const texte = `Règles du magasin (questionnaire d'accueil) : ${JSON.stringify(sansConnaissances(regles))}\n${connaissancesEnTexte(regles)}${reglesMutuelles ? `\n\n${reglesMutuelles}` : ""}\n\n${agent.prompt(input, ctx)}${contraintes}`;
+    const texte = `Règles du magasin (questionnaire d'accueil) : ${JSON.stringify(sansConnaissances(regles))}\n${connaissancesEnTexte(regles, await chargerDefautsPlateformes(db))}${reglesMutuelles ? `\n\n${reglesMutuelles}` : ""}\n\n${agent.prompt(input, ctx)}${contraintes}`;
     const infos: { niveau?: Niveau } = {};
     const produire = async (aPartirDe?: Niveau, rang = 0) => (await appelerClaude({
       // Actions directes : préparation rapide, le robot vérifie de toute façon sur la plateforme

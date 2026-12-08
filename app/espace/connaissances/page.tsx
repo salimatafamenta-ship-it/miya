@@ -1,7 +1,8 @@
 import { IconeMetier } from "@/components/IconeMetier";
 import { requireUser } from "@/lib/supabase/server";
-import { PLATEFORMES, SUJETS, VERRIERS, slug, type Sujet } from "@/lib/connaissances";
-import { questionsUtiles, sujetConnu, type Connaissances } from "@/lib/connaissances-serveur";
+import { PLATEFORMES, SUJETS, SUJET_PAR_ID, VERRIERS, slug, sujetPlateforme, type Sujet } from "@/lib/connaissances";
+import { avecReglagesDeBase, questionsUtiles, sujetConnu, type Connaissances } from "@/lib/connaissances-serveur";
+import { chargerDefautsPlateformes } from "@/lib/cartes-plateformes";
 import { BoutonSujet } from "./BoutonSujet";
 
 /** Ce que Miya sait du magasin : jauge, un sujet par carte, réponses modifiables à tout moment. */
@@ -12,7 +13,14 @@ export default async function ConnaissancesPage() {
     supabase.from("connaissances_demandes").select("sujet, statut"),
   ]);
   const p = (m?.parametres ?? {}) as Record<string, unknown>;
-  const c = (p.connaissances ?? {}) as Connaissances;
+  // Réglages de base de l'équipe Miya (cartes plateformes) : affichés tant que le magasin ne les a pas modifiés
+  const base = await chargerDefautsPlateformes(supabase);
+  const c = avecReglagesDeBase((p.connaissances ?? {}) as Connaissances, base);
+  const avecBase = new Set(Object.keys(base).map((k) => k.split(".")[0].slice("plateforme-".length)));
+  const { data: catalogue } = await supabase.from("plateformes_tp").select("nom").is("owner_id", null);
+  const { data: catalogueM } = await supabase.from("mutuelles").select("nom").is("owner_id", null);
+  const extras = [...(catalogue ?? []), ...(catalogueM ?? [])].map((x) => x.nom as string)
+    .filter((n) => avecBase.has(slug(n)) && !SUJET_PAR_ID.has(`plateforme:${slug(n)}`)).map(sujetPlateforme);
   const statut = new Map((demandes ?? []).map((d) => [d.sujet as string, d.statut as string]));
 
   // Plateformes et verriers : seulement ceux du magasin (questionnaire) ou déjà rencontrés
@@ -21,9 +29,9 @@ export default async function ConnaissancesPage() {
   const garder = (s: Sujet) => {
     if (!s.id.startsWith("plateforme:") && !s.id.startsWith("verrier:")) return true;
     const id = s.id.split(":")[1];
-    return statut.has(s.id) || declares.some((d) => d && (d.includes(id.split("-")[0]) || id.includes(d.split("-")[0])));
+    return statut.has(s.id) || avecBase.has(id) || declares.some((d) => d && (d.includes(id.split("-")[0]) || id.includes(d.split("-")[0])));
   };
-  const sujets = SUJETS.filter(garder);
+  const sujets = [...SUJETS, ...extras].filter(garder);
   const connus = sujets.filter((s) => sujetConnu(s, c));
   const pourcent = sujets.length ? Math.round((connus.length / sujets.length) * 100) : 0;
   const valeurs = Object.fromEntries(Object.entries(c).map(([k, v]) => [k, v.valeur]));
@@ -80,6 +88,7 @@ export default async function ConnaissancesPage() {
                         <li key={q.id}><small>{q.label}</small>
                           {(() => { const t = Array.isArray(c[q.id].valeur) ? (c[q.id].valeur as string[]).join(", ") : String(c[q.id].valeur); return t.length > 140 ? `${t.slice(0, 140)}…` : t; })()}
                           {c[q.id].source === "appris" && <span className="muted"> · appris en vous regardant</span>}
+                          {c[q.id].source === "base" && <span className="muted"> · réglage de base Miya</span>}
                         </li>
                       ))}
                       {!repondues.length && <li className="muted">{s.pourquoi}</li>}

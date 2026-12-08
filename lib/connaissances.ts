@@ -45,16 +45,26 @@ const trouver = (liste: string[], libre: string) => liste.find((p) => libre.toLo
 export const plateformeDepuis = (libre: string) => trouver(PLATEFORMES, libre);
 export const verrierDepuis = (libre: string) => trouver(VERRIERS, libre);
 
-function sujetPlateforme(nom: string): Sujet {
+/** Réponses possibles des cartes plateformes (mêmes listes pour la créatrice et pour le magasin). */
+export const OPTIONS_PLATEFORME = {
+  canal: ["Sur son site (portail)", "Depuis mon logiciel (PEC électronique)", "Par email", "Je ne l'utilise pas"],
+  simulation: ["Oui, toujours", "Non", "Seulement si je n'ai pas le tableau de garanties"],
+  reglement: ["Automatiquement après télétransmission", "En déposant la facture sur le portail", "En envoyant la facture par email", "Autre"],
+} as const;
+/** Questions facultatives d'une carte plateforme (ne bloquent pas « connu »). */
+export const QUESTIONS_FACULTATIVES = [".habitudes", ".email_pec"];
+
+export function sujetPlateforme(nom: string): Sujet {
   const s = `plateforme-${slug(nom)}`;
   return {
     id: `plateforme:${slug(nom)}`, titre: `Première fois avec ${nom}`, icone: "ShieldPlus",
     pourquoi: `Pour faire vos prises en charge ${nom} exactement comme vous.`,
     questions: [
-      choix(`${s}.canal`, `Comment faites-vous une prise en charge ${nom} ?`, ["Sur son site (portail)", "Depuis mon logiciel (PEC électronique)", "Par email", "Je ne l'utilise pas"]),
-      choix(`${s}.simulation`, "Faites-vous d'abord une simulation (devis) sur la plateforme ?", ["Oui, toujours", "Non", "Seulement si je n'ai pas le tableau de garanties"]),
+      choix(`${s}.canal`, `Comment faites-vous une prise en charge ${nom} ?`, [...OPTIONS_PLATEFORME.canal]),
+      ligne(`${s}.email_pec`, "Adresse e-mail pour les prises en charge (si par e-mail)", "Facultatif"),
+      choix(`${s}.simulation`, "Faites-vous d'abord une simulation (devis) sur la plateforme ?", [...OPTIONS_PLATEFORME.simulation]),
       texte(`${s}.verriers_imposes`, "Verriers ou marques imposés par ce réseau ?", "ex. uniquement Novacel"),
-      choix(`${s}.reglement`, "Comment êtes-vous payé de la part mutuelle ?", ["Automatiquement après télétransmission", "En déposant la facture sur le portail", "En envoyant la facture par email", "Autre"]),
+      choix(`${s}.reglement`, "Comment êtes-vous payé de la part mutuelle ?", [...OPTIONS_PLATEFORME.reglement]),
       texte(`${s}.pieces`, "Pièces à joindre sur cette plateforme ?", "ex. ordonnance, devis signé, carte mutuelle"),
       texte(`${s}.facturation`, "Pour être payé : que faut-il envoyer après la facture, et comment ?", "ex. portail : n° et date de facture ; e-mail : facture + accord + ordonnance"),
       habitude(s),

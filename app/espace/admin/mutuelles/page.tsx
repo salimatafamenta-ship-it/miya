@@ -1,4 +1,5 @@
-import { Eye, EyeOff, Plus, Sparkles, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { ChevronRight, Eye, EyeOff, Plus, Sparkles, Trash2 } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { BoutonConfirmer } from "@/components/BoutonConfirmer";
@@ -7,9 +8,10 @@ import { EXCLUS_PREREMPLISSAGE } from "@/lib/mutuelles-preremplissage";
 import { ChampsRegle, ChoixCibles, nomsDe } from "@/app/espace/mutuelles/Cibles";
 import {
   enregistrerEntreeCommune, enregistrerRegleCommune, preremplirCatalogue, publierEntreeCommune, publierRegleCommune,
-  enregistrerModeEnvoiCommun, rattacherAuCatalogue, supprimerEntreeCommune, supprimerModeEnvoiCommun, supprimerRegleCommune, toutPublier,
+  enregistrerConsignesAcces, preremplirCartesLookOptique, rattacherAuCatalogue, supprimerEntreeCommune, supprimerRegleCommune, toutPublier,
 } from "@/app/espace/mutuelles/actions";
-import { ModesEnvoi, type LigneMode } from "@/app/espace/mutuelles/ModesEnvoi";
+import { ProcessPartages } from "./ProcessPartages";
+import { carteRemplie, reponsesDeBase, type Carte, type Process } from "@/lib/cartes-plateformes";
 
 type Entree = { id: string; nom: string; url: string; domaines: string[]; note: string; a_verifier: boolean; publie: boolean };
 type RegleC = { id: string; titre: string; texte: string; categorie: CategorieRegle; version: number; publie: boolean };
@@ -46,13 +48,22 @@ export default async function MutuellesCreateurPage() {
     plateformes: cibles.filter((x) => x.regle_id === id && x.plateforme_id).map((x) => x.plateforme_id as string),
   });
   // Lot 2 : l'existant (procédures, leçons, documentation) à rattacher au catalogue, une par une
-  const [sf, le, docs, ac, me] = await Promise.all([
+  const [sf, le, docs, ac, ca, pr, autres] = await Promise.all([
     db.from("savoir_faire").select("id, titre, site, acces_id, plateforme_id, mutuelle_id").eq("owner_id", user.id).eq("statut", "valide").order("titre").limit(300),
     db.from("lecons").select("id, agent_id, texte, plateforme_id, mutuelle_id").eq("statut", "validee").like("agent_id", "robot:%").limit(300),
     db.from("documentation_plateforme").select("id, titre, plateforme, acces_id, plateforme_id, mutuelle_id").eq("owner_id", user.id).limit(300),
     db.from("acces").select("id, url").eq("owner_id", user.id),
-    db.from("modes_envoi_pec").select("id, owner_id, plateforme_id, mutuelle_id, mode, email, pieces, note").is("owner_id", null),
+    db.from("cartes_catalogue").select("id, plateforme_id, mutuelle_id, reponses, process_pec_id, process_facturation_id, consignes"),
+    db.from("process_partages").select("id, nom, etape, mode, email, pieces, details").order("nom"),
+    db.from("acces").select("id, nom, type, consignes").eq("owner_id", user.id).is("plateforme_id", null).is("mutuelle_id", null).order("nom"),
   ]);
+  const cartesDispo = !ca.error && !pr.error;
+  const cartes = (ca.data ?? []) as Carte[];
+  const processListe = (pr.data ?? []) as Process[];
+  const processParId = new Map(processListe.map((x) => [x.id, x]));
+  const carteDe = (genre: "plateforme" | "mutuelle", id: string) => cartes.find((c) => (genre === "plateforme" ? c.plateforme_id : c.mutuelle_id) === id);
+  const autresSites = ((autres.data ?? []) as { id: string; nom: string; type: string; consignes: string | null }[])
+    .filter((a) => !/^[⭐🔎]/u.test(a.consignes?.trim() ?? ""));
   const urlAcces = new Map((ac.data ?? []).map((a) => [a.id as string, a.url as string]));
   type ARattacher = { id: string; titre: string; site: string; url: string | null; lien: string };
   const lienDe = (x: { plateforme_id: string | null; mutuelle_id: string | null }) => x.plateforme_id ? `p:${x.plateforme_id}` : x.mutuelle_id ? `m:${x.mutuelle_id}` : "";
@@ -110,8 +121,8 @@ export default async function MutuellesCreateurPage() {
     <div className="page">
       <header className="page-tete">
         <div>
-          <h1>Mutuelles et règles communes</h1>
-          <p className="page-sous">Ce que vous écrivez ici vaut pour tous les magasins. Chaque magasin peut ensuite garder, désactiver ou adapter une règle chez lui : sa version gagne, et il est prévenu quand vous modifiez la règle commune.</p>
+          <h1>Mutuelles et plateformes</h1>
+          <p className="page-sous">Une carte par plateforme ou mutuelle : ses habitudes de base, sa documentation et ce que Miya doit savoir pour naviguer dessus. Ce que vous remplissez ici vaut pour tous les magasins ; chacun le retrouve par défaut dans « Habitudes du magasin » et peut le modifier chez lui.</p>
         </div>
       </header>
 
@@ -119,8 +130,8 @@ export default async function MutuellesCreateurPage() {
         <div className="row between">
           <p>{brouillons ? <><strong>{brouillons} élément(s) en brouillon</strong> : invisibles des magasins tant que vous ne les publiez pas.</> : "Tout est publié."}</p>
           <span className="actions-ligne">
-            <form action={preremplirCatalogue}>
-              <button className="btn secondaire"><Sparkles size={18} aria-hidden />{vide ? "Préremplir depuis Look Optique" : "Compléter depuis Look Optique"}</button>
+            <form action={cartesDispo ? preremplirCartesLookOptique : preremplirCatalogue}>
+              <button className="btn secondaire"><Sparkles size={18} aria-hidden />{vide ? "Préparer depuis Look Optique" : "Compléter depuis Look Optique"}</button>
             </form>
             {brouillons > 0 && (
               <BoutonConfirmer action={toutPublier} className="btn primaire"
@@ -130,8 +141,66 @@ export default async function MutuellesCreateurPage() {
             )}
           </span>
         </div>
-        <p className="muted">Le préremplissage n&apos;ajoute que des brouillons « à vérifier » et ne duplique jamais une entrée existante. Sites écartés car ce ne sont ni des mutuelles ni des plateformes : {EXCLUS_PREREMPLISSAGE.join(", ")}.</p>
+        <p className="muted">Look Optique sert de modèle : ses sites et accès donnent la liste des plateformes et mutuelles (reliées automatiquement à ses accès), ses habitudes déjà répondues et les consignes de ses accès remplissent les cartes. Rien de déjà rempli n&apos;est remplacé ; tout arrive en brouillon « à vérifier ». Sites écartés car ce ne sont ni des mutuelles ni des plateformes : {EXCLUS_PREREMPLISSAGE.join(", ")}.</p>
       </section>
+
+      <section className="carte stack" aria-labelledby="titre-cartes">
+        <div className="section-tete"><h2 id="titre-cartes">Mutuelles et plateformes</h2>
+          <span className="chip">{cartes.filter((c) => carteRemplie(c, processParId)).length} remplie(s) sur {plateformes.length + mutuelles.length}</span></div>
+        {!cartesDispo ? <p className="muted">Disponible après la mise à jour de la base.</p> : <>
+          <details>
+            <summary><strong>Process partagés</strong> · {processListe.length} — décrits une fois, choisis pour plusieurs plateformes (ex. TP+ et SP Santé)</summary>
+            <ProcessPartages process={processListe} />
+          </details>
+          {([["plateforme", "Plateformes de tiers payant", plateformes], ["mutuelle", "Mutuelles", mutuelles]] as const).map(([genre, titre, liste]) => (
+            <div key={genre} className="stack">
+              <h3>{titre}</h3>
+              <div className="cartes-action">
+                {liste.map((e) => {
+                  const c = carteDe(genre, e.id);
+                  const r = c ? reponsesDeBase(c, processParId) : {};
+                  const remplie = carteRemplie(c, processParId);
+                  return (
+                    <Link key={e.id} href={`/espace/admin/mutuelles/carte/${genre}/${e.id}`} className="carte-action carte-sujet">
+                      <div className="section-tete">
+                        <h4>{e.nom}</h4>
+                        <span className={`chip ${remplie ? "succes" : "attention"}`}>{remplie ? "Remplie" : "À remplir"}</span>
+                      </div>
+                      <ul className="reponses-sujet">
+                        {r.canal && <li><small>Prise en charge</small>{r.canal}</li>}
+                        {r.reglement && <li><small>Paiement</small>{r.reglement}</li>}
+                        {!r.canal && !r.reglement && <li className="muted">Habitudes de base, documentation, apprentissage</li>}
+                      </ul>
+                      <span className="muted">{e.publie ? "Publiée" : "Brouillon (invisible des magasins)"}{c?.consignes?.trim() ? " · consignes de navigation" : ""} <ChevronRight size={14} aria-hidden /></span>
+                    </Link>
+                  );
+                })}
+                {!liste.length && <p className="muted">Aucune. Utilisez « Préparer depuis Look Optique » ou ajoutez-en une plus bas.</p>}
+              </div>
+            </div>
+          ))}
+        </>}
+      </section>
+
+      {autresSites.length > 0 && (
+        <section className="carte stack">
+          <div className="section-tete"><h2>Apprentissage Miya : autres sites</h2><span className="chip">{autresSites.length}</span></div>
+          <p className="muted">Vos sites qui ne sont ni une plateforme ni une mutuelle (logiciel, verriers…) : ce que Miya doit savoir pour y naviguer. Les consignes ne sont plus modifiables dans « Sites et accès ».</p>
+          <ul className="mutuelles-liste">
+            {autresSites.map((a) => (
+              <li key={a.id} className="mutuelles-ligne">
+                <details>
+                  <summary><strong>{a.nom}</strong> {a.consignes?.trim() ? <span className="chip succes">Consignes</span> : <span className="muted">aucune consigne</span>}</summary>
+                  <form action={enregistrerConsignesAcces.bind(null, a.id)} className="stack">
+                    <label>Consignes de navigation pour Miya<textarea name="consignes" rows={4} defaultValue={a.consignes ?? ""} placeholder="ex. Menu « Facturation » > « Nouvelle facture tiers payant »" /></label>
+                    <button className="btn primaire petit">Enregistrer</button>
+                  </form>
+                </details>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="carte stack">
         <div className="section-tete"><h2>Règles communes</h2><span className="chip">{regles.length}</span></div>
@@ -197,15 +266,6 @@ export default async function MutuellesCreateurPage() {
           {!liste.length && <p className="muted">Aucune entrée. Utilisez « Préremplir depuis Look Optique » ou « Ajouter ».</p>}
         </section>
       ))}
-
-      <section className="carte stack">
-        <div className="section-tete"><h2>Envoi des prises en charge : mode par défaut</h2><span className="chip">{me.data?.length ?? 0}</span></div>
-        <p className="muted">Sans réglage, Miya fait la prise en charge sur la plateforme. Indiquez ici les exceptions valables pour tous les magasins. Chaque magasin peut ensuite renseigner ses particularités, qui gagnent sur ce défaut.</p>
-        {me.error ? <p className="muted">Disponible après la mise à jour de la base.</p> : (
-          <ModesEnvoi lignes={(me.data ?? []) as LigneMode[]} plateformes={plateformes} mutuelles={mutuelles}
-            enregistrer={enregistrerModeEnvoiCommun} supprimer={supprimerModeEnvoiCommun} libelleAjout="Fixer un mode par défaut" />
-        )}
-      </section>
 
       <section className="carte stack">
         <div className="section-tete"><h2>Ce que Miya a déjà appris : à rattacher au catalogue</h2></div>

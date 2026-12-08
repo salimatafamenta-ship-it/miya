@@ -1,10 +1,33 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { PLATEFORMES, SUJET_PAR_ID, TOUTES_CONNAISSANCES, facturationPlateforme, slug, type Sujet } from "./connaissances";
+import { PLATEFORMES, QUESTIONS_FACULTATIVES, SUJET_PAR_ID, sujetPlateforme, TOUTES_CONNAISSANCES, facturationPlateforme, slug, type Sujet } from "./connaissances";
 import type { Question } from "./questionnaire";
 import { MAILS_TYPES, mailsTypesEnTexte } from "./mails-types";
+import { avecDefauts, chargerDefautsPlateformes } from "./cartes-plateformes";
+
+/** Réglage de base de l'équipe Miya (carte plateforme), utilisé tant que le magasin n'a pas répondu. */
+export const avecReglagesDeBase = (c: Connaissances, defauts: Record<string, string>) =>
+  avecDefauts<Connaissance>(c, defauts, (valeur) => ({ valeur, source: "base", date: "" }));
+
+/**
+ * Le sujet d'un identifiant : les sujets fixes, ou une plateforme / mutuelle ajoutée au catalogue commun
+ * (« plateforme:<nom> ») même si elle n'est pas dans la liste de départ.
+ */
+export async function trouverSujet(db: SupabaseClient, id: string): Promise<Sujet | undefined> {
+  const fixe = SUJET_PAR_ID.get(id);
+  if (fixe || !id.startsWith("plateforme:")) return fixe;
+  try {
+    const cle = id.slice("plateforme:".length);
+    const [p, m] = await Promise.all([
+      db.from("plateformes_tp").select("nom").is("owner_id", null),
+      db.from("mutuelles").select("nom").is("owner_id", null),
+    ]);
+    const nom = [...(p.data ?? []), ...(m.data ?? [])].map((x) => x.nom as string).find((n) => slug(n) === cle);
+    return nom ? sujetPlateforme(nom) : undefined;
+  } catch { return undefined; }
+}
 
 /** Une réponse connue : sa valeur, d'où elle vient, quand. */
-export type Connaissance = { valeur: string | string[]; source: "opticien" | "deduit" | "appris"; date: string };
+export type Connaissance = { valeur: string | string[]; source: "opticien" | "deduit" | "appris" | "base"; date: string };
 export type Connaissances = Record<string, Connaissance>;
 
 const vide = (v: unknown) => v == null || v === "" || (Array.isArray(v) && !v.length);
@@ -22,7 +45,7 @@ export function questionsUtiles(sujet: Sujet, reponses: Record<string, unknown>)
 /** Un sujet est connu quand toutes ses questions utiles ont une réponse (les « habitudes » sont facultatives). */
 export function sujetConnu(sujet: Sujet, c: Connaissances): boolean {
   const reponses = Object.fromEntries(Object.entries(c).map(([k, v]) => [k, v.valeur]));
-  return questionsUtiles(sujet, reponses).filter((q) => !q.id.endsWith(".habitudes")).every((q) => !vide(c[q.id]?.valeur));
+  return questionsUtiles(sujet, reponses).filter((q) => !QUESTIONS_FACULTATIVES.some((f) => q.id.endsWith(f))).every((q) => !vide(c[q.id]?.valeur));
 }
 
 /**
@@ -33,7 +56,9 @@ export async function demanderSiNouveau(db: SupabaseClient, ownerId: string, suj
   if (!sujets.length) return;
   try {
     const { data: m } = await db.from("magasins").select("parametres").eq("owner_id", ownerId).maybeSingle();
-    const c = ((m?.parametres as Record<string, unknown> | null)?.connaissances ?? {}) as Connaissances;
+    // Une plateforme dont la créatrice a rempli la carte n'ouvre pas de questionnaire : son réglage de base s'applique
+    const c = avecReglagesDeBase(((m?.parametres as Record<string, unknown> | null)?.connaissances ?? {}) as Connaissances,
+      await chargerDefautsPlateformes(db));
     const nouveaux = sujets.filter((id) => { const s = SUJET_PAR_ID.get(id); return s && !sujetConnu(s, c); });
     if (!nouveaux.length) return;
     // « unique (owner_id, sujet) » : un sujet déjà demandé (répondu, plus tard, ignoré) n'est pas recréé
@@ -43,15 +68,21 @@ export async function demanderSiNouveau(db: SupabaseClient, ownerId: string, suj
 }
 
 /** Ce que Miya sait, en phrases lisibles pour l'IA (« question : réponse »), rangé par sujet. */
-export function connaissancesEnTexte(parametres: Record<string, unknown> | null | undefined): string {
-  const c = (parametres?.connaissances ?? {}) as Connaissances;
+export function connaissancesEnTexte(parametres: Record<string, unknown> | null | undefined, defauts: Record<string, string> = {}): string {
+  const c = avecReglagesDeBase((parametres?.connaissances ?? {}) as Connaissances, defauts);
   const labels = new Map(TOUTES_CONNAISSANCES.map((q) => [q.id, q.label]));
+  // Plateformes du catalogue absentes de la liste de départ : mêmes questions
+  for (const id of Object.keys(c)) {
+    const m = /^plateforme-([a-z0-9-]+)\.(.+)$/.exec(id);
+    if (m && !labels.has(id)) { const q = sujetPlateforme(m[1]).questions.find((x) => x.id === id); if (q) labels.set(id, q.label); }
+  }
   const lignes: string[] = [];
   for (const [id, k] of Object.entries(c)) {
     if (vide(k?.valeur) || !labels.has(id) || id.startsWith("mail.")) continue;
     const sujet = [...SUJET_PAR_ID.values()].find((s) => s.questions.some((q) => q.id === id));
+    const titre = sujet?.titre ?? (id.startsWith("plateforme-") ? `Plateforme ${id.split(".")[0].slice("plateforme-".length)}` : "");
     const v = Array.isArray(k.valeur) ? k.valeur.join(", ") : k.valeur;
-    lignes.push(`- [${sujet?.titre ?? ""}] ${labels.get(id)} → ${v}${k.source === "deduit" ? " (déduit, à confirmer)" : ""}`);
+    lignes.push(`- [${titre}] ${labels.get(id)} → ${v}${k.source === "deduit" ? " (déduit, à confirmer)" : k.source === "base" ? " (réglage de base de l'équipe Miya)" : ""}`);
   }
   const savoir = lignes.length ? `Ce que Miya sait de ce magasin (réponses de l'opticien, à respecter) :\n${lignes.join("\n")}\n\n` : "";
   return savoir + mailsTypesEnTexte(c);

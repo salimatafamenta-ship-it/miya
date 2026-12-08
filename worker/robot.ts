@@ -32,6 +32,7 @@ import { connaissancesEnTexte, sansConnaissances } from "../lib/connaissances-se
 import { texteReglesMutuelles } from "../lib/mutuelles-serveur";
 import { ouvrirTicketBlocage } from "../lib/tickets-robot";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
+import { chargerDefautsPlateformes } from "../lib/cartes-plateformes";
 import { BUDGET_SORTIE_MINIMALE, BudgetAtteint, categorieMission, estBudgetAtteint, suivreAppel, type Suivi } from "../lib/ia/budget";
 import { compteurs } from "../lib/ia/modeles";
 import { requeteRoutable } from "../lib/ia/relais";
@@ -1306,6 +1307,7 @@ async function executerMission(m: MissionAvecBail) {
     ]);
     // Lot 2 : ce que la créatrice a appris pour la plateforme / mutuelle reliée à ces sites (quel que soit leur nom)
     const catalogue = await savoirsCatalogue(db, m.owner_id, sites.map((s) => s.id));
+    const reglagesDeBase = await chargerDefautsPlateformes(db);
     const savoirs = [...new Map([...(propres ?? []), ...(partages ?? []), ...catalogue.procedures].map((x) => [x.id, x])).values()];
 
     // Consignes apprises sur ce site par d'autres magasins (validées par l'administrateur)
@@ -1374,12 +1376,13 @@ ${connexion}
 - Avant de valider un envoi définitif, vérifie champ par champ que tout correspond aux données de la mission.
 - Termine toujours par terminer_mission avec un compte rendu précis.
 
-Consignes du magasin pour ce site (apprises avec l'opticien, à suivre en priorité) : ${acces.consignes || "aucune"}
+Consignes de navigation de l'équipe Miya pour cette plateforme (à suivre en priorité) : ${catalogue.consignes.filter((c) => c.trim() !== (acces.consignes ?? "").trim()).join("\n") || "aucune"}
+Consignes déjà notées pour ce site : ${acces.consignes || "aucune"}
 Procédures que l'opticien t'a apprises sur ce site (suis-les étape par étape quand la mission correspond) :
 ${(savoirs ?? []).map((s) => `### ${s.titre}\n${s.procedure}`).join("\n\n") || "aucune"}
 Consignes apprises sur ce site dans d'autres magasins : ${(leconsSite ?? []).map((l) => l.texte).join(" ; ") || "aucune"}
 Règles générales du magasin : ${JSON.stringify(sansConnaissances(magasin?.parametres as Record<string, unknown>))}
-${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>)}${reglesMutuelles ? `\n\n${reglesMutuelles}` : ""}${
+${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>, reglagesDeBase)}${reglesMutuelles ? `\n\n${reglesMutuelles}` : ""}${
   catalogue.documents.length ? `\n\n${documentationEnTexte(catalogue.documents)}` : ""}${
   sites.some((x) => estMyEasy(x.url, x.nom)) ? `\n\n${GUIDE_MYEASY}` : ""}`;
 

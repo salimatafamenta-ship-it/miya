@@ -1,27 +1,28 @@
 import Link from "next/link";
 import { Link2, Plus, RotateCcw, Trash2, Wand2 } from "lucide-react";
+import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
+
+const MASQUEE = true;
 import { BoutonConfirmer } from "@/components/BoutonConfirmer";
 import { CATEGORIES_REGLE, suggererLiens } from "@/lib/mutuelles";
 import { chargerCatalogue, chargerRegles } from "@/lib/mutuelles-serveur";
 import { ChampsRegle, ChoixCibles, nomsDe } from "./Cibles";
 import {
-  adapterRegle, ajouterEntreeMagasin, basculerRegleCommune, basculerReglePropre, enregistrerModeEnvoiMagasin, enregistrerReglePropre,
-  garderMaVersion, relierAcces, relierAutomatiquement, reprendreRegleCommune, supprimerEntreeMagasin, supprimerModeEnvoiMagasin,
-  supprimerReglePropre,
+  adapterRegle, ajouterEntreeMagasin, basculerRegleCommune, basculerReglePropre, enregistrerReglePropre, garderMaVersion,
+  relierAcces, relierAutomatiquement, reprendreRegleCommune, supprimerEntreeMagasin, supprimerReglePropre,
 } from "./actions";
-import { ModesEnvoi, type LigneMode } from "./ModesEnvoi";
 
 /** Magasin : règles mutuelles héritées (gardées, adaptées ou désactivées), règles du magasin et liens des accès. */
 export default async function MutuellesMagasinPage() {
   const { supabase, user } = await requireUser();
-  const [cat, { regles, disponible }, accesRes, modesRes] = await Promise.all([
+  // Retirée de Miya : les plateformes se règlent dans « Habitudes du magasin » (cartes). Code et données conservés.
+  if (MASQUEE) redirect("/espace");
+  const [cat, { regles, disponible }, accesRes] = await Promise.all([
     chargerCatalogue(supabase, user.id),
     chargerRegles(supabase, user.id),
     supabase.from("acces").select("id, nom, url, type, plateforme_id, mutuelle_id").eq("owner_id", user.id).order("nom"),
-    supabase.from("modes_envoi_pec").select("id, owner_id, plateforme_id, mutuelle_id, mode, email, pieces, note").or(`owner_id.is.null,owner_id.eq.${user.id}`),
   ]);
-  const modes = (modesRes.error ? [] : modesRes.data ?? []) as LigneMode[];
   if (!cat.disponible || !disponible) {
     return (
       <div className="page">
@@ -143,15 +144,6 @@ export default async function MutuellesMagasinPage() {
             </li>
           ))}
         </ul>
-      </section>
-
-      <section className="carte stack">
-        <div className="section-tete"><h2>Envoi des prises en charge</h2><span className="chip">{modes.filter((l) => l.owner_id).length}</span></div>
-        <p className="muted">Si chez vous une prise en charge ne se fait pas sur la plateforme (par exemple par e-mail), indiquez-le : Miya prépare le devis et vous propose l&apos;e-mail prêt à envoyer, avec les documents du dossier. Rien n&apos;est envoyé sans votre clic.</p>
-        {modesRes.error ? <p className="muted">Disponible très bientôt.</p> : (
-          <ModesEnvoi lignes={modes.filter((l) => l.owner_id)} defauts={modes.filter((l) => !l.owner_id)} plateformes={cat.plateformes} mutuelles={cat.mutuelles}
-            enregistrer={enregistrerModeEnvoiMagasin} supprimer={supprimerModeEnvoiMagasin} libelleAjout="Ajouter une particularité" />
-        )}
       </section>
 
       <section className="carte stack">

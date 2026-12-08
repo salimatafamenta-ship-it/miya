@@ -30,9 +30,7 @@ export default async function FichePlateforme({ params }: { params: Promise<{ id
       <ul>{(comptes ?? []).map((c) => <li key={c.id}>
         {c.interface ? `Interface ${c.interface}` : c.nom} · <Link href={`/espace/acces?modifier=${c.id}`}>Configurer l’accès</Link>
       </li>)}</ul>
-      {admin && acces.consignes && !acces.consignes.startsWith("⭐") && <>
-        <h3>Consignes privées de cet accès</h3><p className="pre">{acces.consignes}</p>
-      </>}
+      {admin && <p className="muted">Les consignes de navigation de Miya se règlent dans <Link href="/espace/admin/mutuelles">Mutuelles et plateformes</Link> (carte de la plateforme, ou « Autres sites »).</p>}
     </section>
     <section className="carte stack"><h2>Compétences et méthodes</h2>
       {methodes?.length ? <ul>{methodes.map((t) => {

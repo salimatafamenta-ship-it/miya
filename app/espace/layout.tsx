@@ -8,7 +8,6 @@ import { seDeconnecter } from "@/app/login/actions";
 import { dateFr, etatAcces, type Abonnement } from "@/lib/abonnements";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { BoutonAide } from "@/components/BoutonAide";
-import { nbReglesAComparer } from "@/lib/mutuelles-serveur";
 
 export default async function EspaceLayout({ children }: { children: React.ReactNode }) {
   const { supabase, user } = await requireUser();
@@ -40,8 +39,6 @@ export default async function EspaceLayout({ children }: { children: React.React
     : { data: null };
   const badge = nonLus ?? 0;
   const badgeATraiter = nbInterventions ?? 0;
-  // Règles communes adaptées par le magasin puis modifiées par le créateur : à comparer
-  const badgeMutuelles = await nbReglesAComparer(supabase, user.id);
 
   // Navigation simplifiée et logique : 5 grands blocs clairs, sans doublons.
   const groupes: GroupeNav[] = admin ? [
@@ -52,14 +49,13 @@ export default async function EspaceLayout({ children }: { children: React.React
     { titre: "Former Miya", liens: [
       { href: "/espace/admin/taches", label: "Actions & Parcours", icone: "taches" },
       { href: "/espace/admin", label: "Règles & Guides", icone: "lecons", exact: true },
-      { href: "/espace/admin/mutuelles", label: "Mutuelles & règles communes", icone: "mutuelles" },
+      { href: "/espace/admin/mutuelles", label: "Mutuelles et plateformes", icone: "mutuelles" },
       { href: "/espace/admin/automatisations", label: "Automatisations", icone: "missions" },
       { href: "/espace/missions", label: "Essais & activité", icone: "essais" },
     ] },
     { titre: "Mon magasin", liens: [
       { href: "/espace/dossiers", label: "Dossiers & Ventes", icone: "dossiers" },
       { href: "/espace/acces", label: "Sites & accès", icone: "acces" },
-      { href: "/espace/mutuelles", label: "Mutuelles du magasin", icone: "mutuelles", badge: badgeMutuelles },
       { href: "/espace/connaissances", label: "Habitudes du magasin", icone: "connaissances" },
       { href: "/espace/admin/magasin-pilote", label: "Autres outils", icone: "magasin", exact: true },
     ] },
@@ -93,7 +89,6 @@ export default async function EspaceLayout({ children }: { children: React.React
     ] },
     { titre: "Configuration", liens: [
       { href: "/espace/acces", label: "Sites et accès", icone: "acces" },
-      { href: "/espace/mutuelles", label: "Mutuelles et règles", icone: "mutuelles", badge: badgeMutuelles },
       { href: "/espace/magasin", label: "Mon magasin", icone: "magasin" },
       { href: "/espace/robot", label: "Robot du magasin", icone: "robot" },
       { href: "/espace/reglages", label: "Paramètres", icone: "parametres" },

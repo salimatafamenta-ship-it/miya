@@ -316,53 +316,200 @@ export async function rattacherAuCatalogue(genre: string, id: string, form: Form
   revalidatePath(PAGE_CREATEUR);
 }
 
-// ---------------- Mode d'envoi des prises en charge ----------------
-// La créatrice fixe le défaut (owner_id null) ; chaque magasin renseigne ses particularités, qui gagnent.
+// ---------------- Créateur : cartes « Mutuelles et plateformes » ----------------
+// Habitudes de base, process partagés, documentation et consignes de navigation. Écriture serveur seulement.
 
-function lireModeEnvoi(form: FormData) {
-  const [g, id] = txt(form, "lien").split(":");
-  if (!["p", "m"].includes(g) || !/^[0-9a-f-]{36}$/i.test(id ?? "")) return null;
-  const mode = ["plateforme", "email", "manuel"].includes(txt(form, "mode")) ? txt(form, "mode") : "plateforme";
+const UUID_RE = /^[0-9a-f-]{36}$/i;
+const cibleCarte = (genre: string, id: string) => UUID_RE.test(id)
+  ? (genre === "plateforme" ? { plateforme_id: id, mutuelle_id: null } : { plateforme_id: null, mutuelle_id: id }) : null;
+const pageCarte = (genre: string, id: string) => `${PAGE_CREATEUR}/carte/${genre === "plateforme" ? "plateforme" : "mutuelle"}/${id}`;
+const consigneReelle = (c: string | null | undefined) => !!c?.trim() && !/^[⭐🔎]/u.test(c.trim());
+
+async function carteExistante(db: ReturnType<typeof createAdminClient>, cible: { plateforme_id: string | null; mutuelle_id: string | null }) {
+  const q = db.from("cartes_catalogue").select("id, reponses, process_pec_id, process_facturation_id, consignes");
+  const { data } = await (cible.plateforme_id ? q.eq("plateforme_id", cible.plateforme_id) : q.eq("mutuelle_id", cible.mutuelle_id as string)).maybeSingle();
+  return data as { id: string; reponses: Record<string, string>; process_pec_id: string | null; process_facturation_id: string | null; consignes: string } | null;
+}
+
+async function ecrireCarte(db: ReturnType<typeof createAdminClient>, cible: { plateforme_id: string | null; mutuelle_id: string | null }, champs: Record<string, unknown>) {
+  const existe = await carteExistante(db, cible);
+  const maj = { ...champs, updated_at: new Date().toISOString() };
+  if (existe) await db.from("cartes_catalogue").update(maj).eq("id", existe.id);
+  else await db.from("cartes_catalogue").insert({ ...cible, ...maj });
+}
+
+export async function enregistrerProcess(id: string | null, form: FormData) {
+  const db = await createur();
+  const etape = txt(form, "etape") === "facturation" ? "facturation" : "pec";
+  const mode = ["portail", "logiciel", "email", "teletransmission", "autre"].includes(txt(form, "mode")) ? txt(form, "mode") : "portail";
   const email = txt(form, "email", 200);
-  return {
-    cible: g === "p" ? { plateforme_id: id, mutuelle_id: null } : { plateforme_id: null, mutuelle_id: id },
-    valeurs: { mode, email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : "", pieces: txt(form, "pieces", 300), note: txt(form, "note", 500), updated_at: new Date().toISOString() },
+  const champs = {
+    nom: txt(form, "nom", 120), etape, mode,
+    email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : "",
+    pieces: [...new Set(form.getAll("pieces").map((x) => String(x).trim().slice(0, 80)).filter(Boolean))].slice(0, 20),
+    details: txt(form, "details", 2000), updated_at: new Date().toISOString(),
   };
+  if (!champs.nom) return;
+  if (id && UUID_RE.test(id)) await db.from("process_partages").update(champs).eq("id", id);
+  else await db.from("process_partages").insert(champs);
+  revalidatePath(PAGE_CREATEUR, "layout");
 }
 
-type DbModes = ReturnType<typeof createAdminClient> | Awaited<ReturnType<typeof requireUser>>["supabase"];
-/** Remplace la ligne existante (même propriétaire, même entrée) ou en crée une. */
-async function ecrireModeEnvoi(db: DbModes, ownerId: string | null, l: NonNullable<ReturnType<typeof lireModeEnvoi>>) {
-  let q = db.from("modes_envoi_pec").select("id");
-  q = ownerId ? q.eq("owner_id", ownerId) : q.is("owner_id", null);
-  q = l.cible.plateforme_id ? q.eq("plateforme_id", l.cible.plateforme_id) : q.eq("mutuelle_id", l.cible.mutuelle_id as string);
-  const { data } = await q.maybeSingle();
-  if (data) await db.from("modes_envoi_pec").update(l.valeurs).eq("id", data.id);
-  else await db.from("modes_envoi_pec").insert({ owner_id: ownerId, ...l.cible, ...l.valeurs });
-}
-
-export async function enregistrerModeEnvoiCommun(form: FormData) {
+export async function supprimerProcess(id: string) {
   const db = await createur();
-  const l = lireModeEnvoi(form);
-  if (l) await ecrireModeEnvoi(db, null, l);
+  // Les cartes qui l'utilisaient le perdent seulement (on delete set null) ; leurs autres réponses restent
+  if (UUID_RE.test(id)) await db.from("process_partages").delete().eq("id", id);
+  revalidatePath(PAGE_CREATEUR, "layout");
+}
+
+/** Habitudes de base d'une carte (mêmes questions que la carte « Première fois avec … » du magasin). */
+export async function enregistrerCarte(genre: string, id: string, form: FormData) {
+  const db = await createur();
+  const cible = cibleCarte(genre, id);
+  if (!cible) return;
+  const reponses: Record<string, string> = {};
+  for (const k of ["canal", "email_pec", "simulation", "verriers_imposes", "reglement", "pieces", "facturation", "habitudes"]) {
+    const v = txt(form, k, 2000);
+    if (v) reponses[k] = v;
+  }
+  const process = (k: string) => (UUID_RE.test(txt(form, k)) ? txt(form, k) : null);
+  await ecrireCarte(db, cible, { reponses, process_pec_id: process("process_pec_id"), process_facturation_id: process("process_facturation_id") });
+  revalidatePath(PAGE_CREATEUR);
+  revalidatePath(pageCarte(genre, id));
+}
+
+/** Consignes de navigation de la plateforme (« Apprentissage Miya »), lues par Miya dans tous les magasins. */
+export async function enregistrerConsignesCarte(genre: string, id: string, form: FormData) {
+  const db = await createur();
+  const cible = cibleCarte(genre, id);
+  if (!cible) return;
+  await ecrireCarte(db, cible, { consignes: txt(form, "consignes", 8000) });
+  revalidatePath(pageCarte(genre, id));
+}
+
+/**
+ * Déplace dans la carte les consignes déjà écrites sur les accès reliés (les vôtres seulement) : elles sont ajoutées
+ * à la carte, puis retirées de l'accès. Les marqueurs techniques (⭐, 🔎) ne sont jamais touchés.
+ */
+export async function deplacerConsignesDansCarte(genre: string, id: string) {
+  const db = await createur();
+  const { user } = await requireUser();
+  const cible = cibleCarte(genre, id);
+  if (!cible) return;
+  const champ = cible.plateforme_id ? "plateforme_id" : "mutuelle_id";
+  const { data: acces } = await db.from("acces").select("id, nom, consignes").eq("owner_id", user.id).eq(champ, id);
+  const aDeplacer = (acces ?? []).filter((a) => consigneReelle(a.consignes as string));
+  if (!aDeplacer.length) return;
+  const existe = await carteExistante(db, cible);
+  const deja = existe?.consignes ?? "";
+  const ajout = aDeplacer.map((a) => String(a.consignes).trim()).filter((c) => !deja.includes(c));
+  await ecrireCarte(db, cible, { consignes: [deja.trim(), ...ajout].filter(Boolean).join("\n\n").slice(0, 8000) });
+  for (const a of aDeplacer) await db.from("acces").update({ consignes: "" }).eq("id", a.id).eq("owner_id", user.id).eq("consignes", a.consignes);
+  revalidatePath(pageCarte(genre, id));
+}
+
+/** Consignes d'un site qui n'est ni une plateforme ni une mutuelle (logiciel, verrier…) : restent sur l'accès. */
+export async function enregistrerConsignesAcces(accesId: string, form: FormData) {
+  const db = await createur();
+  const { user } = await requireUser();
+  if (!UUID_RE.test(accesId)) return;
+  const { data: a } = await db.from("acces").select("consignes").eq("id", accesId).eq("owner_id", user.id).maybeSingle();
+  if (!a || (a.consignes && !consigneReelle(a.consignes as string) && a.consignes.trim())) return; // marqueur technique : ne pas toucher
+  await db.from("acces").update({ consignes: txt(form, "consignes", 8000) }).eq("id", accesId).eq("owner_id", user.id);
   revalidatePath(PAGE_CREATEUR);
 }
 
-export async function supprimerModeEnvoiCommun(id: string) {
+/** Documentation ajoutée directement dans la carte (PDF ou lien), rangée dans la bibliothèque de Miya. */
+export async function ajouterDocumentationCarte(genre: string, id: string, _etat: unknown, form: FormData) {
+  await createur();
+  const cible = cibleCarte(genre, id);
+  if (!cible) return { ok: false, message: "Carte introuvable." };
+  const { supabase, user } = await requireUser();
+  const { lireDocumentation, estPdfDocumentation, BUCKET_DOCUMENTATION } = await import("@/lib/documentation-miya");
+  form.set("portee", "generale");
+  if (!form.get("source")) form.set("source", "Équipe Miya");
+  if (!form.get("nature")) form.set("nature", "guide");
+  const doc = lireDocumentation(form);
+  if (!doc) return { ok: false, message: "Donnez un titre et joignez soit un lien https, soit un PDF (pas les deux)." };
+  const { donnees, fichier } = doc;
+  if (fichier && !await estPdfDocumentation(fichier)) return { ok: false, message: "Choisissez un fichier PDF de 3 Mo maximum." };
+  const docId = crypto.randomUUID();
+  const chemin = fichier ? `${user.id}/${docId}.pdf` : null;
+  if (fichier && chemin) {
+    const { error } = await supabase.storage.from(BUCKET_DOCUMENTATION).upload(chemin, fichier, { contentType: "application/pdf", cacheControl: "0", upsert: false });
+    if (error) return { ok: false, message: "Le dépôt du PDF a échoué." };
+  }
+  const { error } = await supabase.from("documentation_plateforme").insert({ ...donnees, id: docId, owner_id: user.id, fichier: chemin });
+  if (error) {
+    if (chemin) await supabase.storage.from(BUCKET_DOCUMENTATION).remove([chemin]);
+    return { ok: false, message: "Impossible d'ajouter la documentation." };
+  }
+  // Rattachement à la plateforme / mutuelle (colonne écrite par le serveur)
+  await createAdminClient().from("documentation_plateforme").update(cible).eq("id", docId).eq("owner_id", user.id);
+  revalidatePath(pageCarte(genre, id));
+  return { ok: true, message: "Documentation ajoutée." };
+}
+
+/**
+ * Prépare les cartes à partir de Look Optique (le magasin test, aujourd'hui votre propre compte) : catalogue,
+ * liens de vos accès, puis une carte par plateforme / mutuelle avec les réponses déjà données dans « Habitudes du
+ * magasin » et les consignes écrites sur les accès (copiées). Ne remplace jamais ce qui est déjà rempli dans une carte.
+ */
+export async function preremplirCartesLookOptique() {
+  await preremplirCatalogue();
   const db = await createur();
-  await db.from("modes_envoi_pec").delete().eq("id", id).is("owner_id", null);
-  revalidatePath(PAGE_CREATEUR);
-}
-
-export async function enregistrerModeEnvoiMagasin(form: FormData) {
-  const { supabase, user } = await requireUser();
-  const l = lireModeEnvoi(form);
-  if (l) await ecrireModeEnvoi(supabase, user.id, l);
-  revalidatePath(PAGE_MAGASIN);
-}
-
-export async function supprimerModeEnvoiMagasin(id: string) {
-  const { supabase, user } = await requireUser();
-  await supabase.from("modes_envoi_pec").delete().eq("id", id).eq("owner_id", user.id);
-  revalidatePath(PAGE_MAGASIN);
+  const { user } = await requireUser();
+  const [p, m, a, mag, c] = await Promise.all([
+    db.from("plateformes_tp").select("id, nom, domaines").is("owner_id", null),
+    db.from("mutuelles").select("id, nom, domaines").is("owner_id", null),
+    db.from("acces").select("id, url, consignes, plateforme_id, mutuelle_id").eq("owner_id", user.id),
+    db.from("magasins").select("parametres").eq("owner_id", user.id).maybeSingle(),
+    db.from("cartes_catalogue").select("id, plateforme_id, mutuelle_id, reponses, consignes"),
+  ]);
+  if (p.error || m.error || a.error || c.error) return;
+  const plateformes = p.data ?? [], mutuelles = m.data ?? [];
+  // 1. Relier vos accès au catalogue (seulement ceux qui ne le sont pas)
+  const acces = (a.data ?? []).map((x) => ({ ...x }));
+  for (const s of suggererLiens(acces, plateformes, mutuelles)) {
+    await db.from("acces").update({ plateforme_id: s.plateformeId ?? null, mutuelle_id: s.mutuelleId ?? null })
+      .eq("id", s.accesId).eq("owner_id", user.id).is("plateforme_id", null).is("mutuelle_id", null);
+    const x = acces.find((y) => y.id === s.accesId);
+    if (x) { x.plateforme_id = s.plateformeId ?? null; x.mutuelle_id = s.mutuelleId ?? null; }
+  }
+  // 2. Une carte par entrée, à partir des réponses de Look Optique et des consignes de ses accès
+  const connaissances = ((mag.data?.parametres as Record<string, unknown> | null)?.connaissances ?? {}) as Record<string, { valeur: string | string[] }>;
+  const { slug } = await import("@/lib/connaissances");
+  const cartes = c.data ?? [];
+  for (const [genre, liste] of [["plateforme", plateformes], ["mutuelle", mutuelles]] as const) {
+    for (const e of liste) {
+      const cible = cibleCarte(genre, e.id as string)!;
+      const s = slug(e.nom as string);
+      const premier = s.split("-")[0];
+      const reponses: Record<string, string> = {};
+      for (const [k, v] of Object.entries(connaissances)) {
+        const r = /^plateforme-([a-z0-9-]+)\.(.+)$/.exec(k);
+        if (!r || (r[1] !== s && r[1].split("-")[0] !== premier)) continue;
+        const valeur = Array.isArray(v?.valeur) ? v.valeur.join(", ") : String(v?.valeur ?? "");
+        if (valeur.trim()) reponses[r[2]] = valeur;
+      }
+      const consignes = acces.filter((x) => (genre === "plateforme" ? x.plateforme_id : x.mutuelle_id) === e.id && consigneReelle(x.consignes as string))
+        .map((x) => String(x.consignes).trim());
+      const existe = cartes.find((x) => (genre === "plateforme" ? x.plateforme_id : x.mutuelle_id) === e.id);
+      if (!existe) {
+        if (!Object.keys(reponses).length && !consignes.length) continue;
+        await db.from("cartes_catalogue").insert({ ...cible, reponses, consignes: [...new Set(consignes)].join("\n\n").slice(0, 8000) });
+      } else {
+        // Compléter seulement les cases vides
+        const r = { ...(existe.reponses as Record<string, string>) };
+        for (const [k, v] of Object.entries(reponses)) if (!r[k]?.trim()) r[k] = v;
+        const deja = String(existe.consignes ?? "");
+        await db.from("cartes_catalogue").update({
+          reponses: r,
+          consignes: deja.trim() ? deja : [...new Set(consignes)].join("\n\n").slice(0, 8000),
+          updated_at: new Date().toISOString(),
+        }).eq("id", existe.id);
+      }
+    }
+  }
+  revalidatePath(PAGE_CREATEUR, "layout");
 }

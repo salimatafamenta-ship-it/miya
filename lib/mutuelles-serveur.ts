@@ -3,7 +3,10 @@
  * commun publié + ses propres éléments) comme avec le client serveur, toujours filtré par magasin.
  * Tolérant : si les tables n'existent pas encore (migration non appliquée), tout renvoie vide, rien ne casse.
  */
-import { aComparer, modeEnvoiEffectif, reglesEffectives, reglesEnTexte, suggererEntree, type Cible, type LigneModeEnvoi, type Regle, type RegleEffective } from "./mutuelles";
+import { aComparer, reglesEffectives, reglesEnTexte, suggererEntree, type Cible, type Regle, type RegleEffective } from "./mutuelles";
+import { slug } from "./connaissances";
+import { avecReglagesDeBase, type Connaissances } from "./connaissances-serveur";
+import { chargerDefautsPlateformes } from "./cartes-plateformes";
 
 // Client Supabase quelconque (session, serveur ou robot) : seule l'interface de requête est utilisée
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -81,19 +84,27 @@ export async function texteToutesReglesMutuelles(db: Db, ownerId: string) {
 }
 
 /**
- * Mode d'envoi d'une PEC pour ce magasin, à partir des noms donnés par l'assistant (plateforme, organisme).
- * Tolérant : sans catalogue ni réglage (ou avant la mise à jour de la base) → « sur la plateforme », comme aujourd'hui.
+ * Comment ce magasin fait une prise en charge pour cette plateforme / mutuelle : sa réponse dans « Habitudes du
+ * magasin », sinon le réglage de base de la carte (équipe Miya). Par défaut : sur la plateforme (inchangé).
  */
 export async function modeEnvoiPourPec(db: Db, ownerId: string, plateforme: string, organisme: string) {
+  const parDefaut = { mode: "plateforme" as const, email: "", pieces: "", note: "", nom: plateforme };
   try {
     const cat = await chargerCatalogue(db, ownerId);
-    if (!cat.disponible) return { ...modeEnvoiEffectif([], ownerId, null, null), nom: plateforme };
-    const p = suggererEntree({ nom: plateforme }, cat.plateformes, []);
+    if (!cat.disponible) return parDefaut;
     const m = suggererEntree({ nom: organisme }, [], cat.mutuelles) ?? suggererEntree({ nom: plateforme }, [], cat.mutuelles);
-    const { data, error } = await db.from("modes_envoi_pec").select("owner_id, plateforme_id, mutuelle_id, mode, email, pieces, note")
-      .or(`owner_id.is.null,owner_id.eq.${ownerId}`);
-    const lignes = (error ? [] : data ?? []) as LigneModeEnvoi[];
-    const nom = (m && cat.mutuelles.find((x) => x.id === m.id)?.nom) || (p && cat.plateformes.find((x) => x.id === p.id)?.nom) || plateforme;
-    return { ...modeEnvoiEffectif(lignes, ownerId, p?.id ?? null, m?.id ?? null), nom };
-  } catch { return { ...modeEnvoiEffectif([], ownerId, null, null), nom: plateforme }; }
+    const p = suggererEntree({ nom: plateforme }, cat.plateformes, []);
+    const [base, { data: mag }] = await Promise.all([
+      chargerDefautsPlateformes(db),
+      db.from("magasins").select("parametres").eq("owner_id", ownerId).maybeSingle(),
+    ]);
+    const c = avecReglagesDeBase(((mag?.parametres as Record<string, unknown> | null)?.connaissances ?? {}) as Connaissances, base);
+    const val = (nom: string, k: string) => { const v = c[`plateforme-${slug(nom)}.${k}`]?.valeur; return Array.isArray(v) ? v.join(", ") : String(v ?? ""); };
+    // La mutuelle d'abord (plus précise), puis la plateforme
+    const noms = [m && cat.mutuelles.find((x) => x.id === m.id)?.nom, p && cat.plateformes.find((x) => x.id === p.id)?.nom, plateforme]
+      .filter((x): x is string => !!x);
+    const nom = noms.find((n) => val(n, "canal")) ?? noms[0] ?? plateforme;
+    if (val(nom, "canal") !== "Par email") return { ...parDefaut, nom };
+    return { mode: "email" as const, email: val(nom, "email_pec"), pieces: val(nom, "pieces"), note: val(nom, "habitudes"), nom };
+  } catch { return parDefaut; }
 }

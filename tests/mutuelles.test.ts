@@ -79,16 +79,29 @@ test("rattachement de l'existant : proposition par adresse puis par nom, jamais 
   assert.equal(suggererEntree({ nom: "" }, P, M), null);
 });
 
-test("mode d'envoi PEC : la particularité du magasin gagne sur le défaut de la créatrice", async () => {
-  const { modeEnvoiEffectif } = await import("../lib/mutuelles");
-  const L = (owner_id: string | null, p: string | null, m: string | null, mode: "plateforme" | "email" | "manuel", email = "") =>
-    ({ owner_id, plateforme_id: p, mutuelle_id: m, mode, email, pieces: "", note: "" });
-  const lignes = [L(null, "pA", null, "plateforme"), L("M1", "pA", null, "email", "pec@exemple.test"), L(null, null, "mX", "manuel")];
-  assert.equal(modeEnvoiEffectif(lignes, "M1", "pA", null).mode, "email", "magasin M1 : sa particularité");
-  assert.equal(modeEnvoiEffectif(lignes, "M1", "pA", null).email, "pec@exemple.test");
-  assert.equal(modeEnvoiEffectif(lignes, "M2", "pA", null).mode, "plateforme", "autre magasin : le défaut commun");
-  assert.equal(modeEnvoiEffectif(lignes, "M2", "pA", "mX").mode, "manuel", "défaut de la mutuelle plus précis que celui de la plateforme");
-  assert.equal(modeEnvoiEffectif(lignes, "M1", "pA", "mX").mode, "email", "la particularité du magasin passe avant tout défaut");
-  const rien = modeEnvoiEffectif([], "M1", null, null);
-  assert.equal(rien.mode, "plateforme"); assert.equal(rien.source, "aucun");
+test("cartes plateformes : un process partagé remplit les réponses de base, rangées comme celles du magasin", async () => {
+  const { reponsesDeBase, defautsConnaissances, carteRemplie } = await import("../lib/cartes-plateformes");
+  const portail = { id: "f1", nom: "Facturation portail", etape: "facturation" as const, mode: "portail" as const, email: "", pieces: ["Bon de livraison"], details: "" };
+  const mail = { id: "e1", nom: "PEC par e-mail", etape: "pec" as const, mode: "email" as const, email: "pec@exemple.test", pieces: ["Ordonnance", "Devis signé"], details: "" };
+  const process = new Map<string, import("../lib/cartes-plateformes").Process>([[portail.id, portail], [mail.id, mail]]);
+  const carte = { plateforme_id: "p1", mutuelle_id: null, reponses: { simulation: "Non", canal: "Sur son site (portail)" }, process_pec_id: "e1", process_facturation_id: "f1", consignes: "" };
+  const r = reponsesDeBase(carte, process);
+  assert.equal(r.canal, "Par email", "le process choisi gagne sur la saisie directe");
+  assert.equal(r.email_pec, "pec@exemple.test");
+  assert.equal(r.reglement, "En déposant la facture sur le portail");
+  assert.match(r.facturation ?? "", /numéro de facture/, "portail : ce que Miya sait déjà est écrit pour elle");
+  assert.ok(carteRemplie(carte, process));
+  // Le même process pour deux plateformes (TP+ et SP Santé) : une seule saisie
+  const d = defautsConnaissances([carte, { ...carte, plateforme_id: "p2" }], [portail, mail], new Map([["p1", "TP+"], ["p2", "SP Santé"]]));
+  assert.equal(d["plateforme-tp.reglement"], d["plateforme-sp-sante.reglement"]);
+  assert.equal(d["plateforme-sp-sante.simulation"], "Non");
+  assert.equal(Object.keys(defautsConnaissances([carte], [], new Map())).length, 0, "entrée non publiée : rien");
+});
+
+test("réglage de base : la réponse du magasin gagne toujours", async () => {
+  const { avecReglagesDeBase } = await import("../lib/connaissances-serveur");
+  const c = avecReglagesDeBase({ "plateforme-almerys.canal": { valeur: "Par email", source: "opticien", date: "x" } },
+    { "plateforme-almerys.canal": "Sur son site (portail)", "plateforme-almerys.simulation": "Non" });
+  assert.equal(c["plateforme-almerys.canal"].valeur, "Par email");
+  assert.equal(c["plateforme-almerys.simulation"].source, "base");
 });

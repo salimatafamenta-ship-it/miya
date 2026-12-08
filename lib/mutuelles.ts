@@ -163,27 +163,3 @@ export function suggererEntree(
   const m = mutuelles.find(parNom);
   return m ? { genre: "m", id: m.id } : null;
 }
-
-// --- Mode d'envoi des prises en charge : défaut de la créatrice, particularité du magasin ---
-
-export const MODES_ENVOI_PEC = {
-  plateforme: "Sur la plateforme (Miya)",
-  email: "Par e-mail",
-  manuel: "À la main par l'opticien",
-} as const;
-export type ModeEnvoiPec = keyof typeof MODES_ENVOI_PEC;
-export type LigneModeEnvoi = { owner_id: string | null; plateforme_id: string | null; mutuelle_id: string | null; mode: ModeEnvoiPec; email: string; pieces: string; note: string };
-export type ModeEffectif = { mode: ModeEnvoiPec; email: string; pieces: string; note: string; source: "magasin" | "commun" | "aucun" };
-
-/**
- * Ordre : particularité du magasin pour la mutuelle, puis pour la plateforme, puis défaut commun mutuelle, puis
- * plateforme. Sans rien : « sur la plateforme » (fonctionnement actuel, inchangé).
- */
-export function modeEnvoiEffectif(lignes: LigneModeEnvoi[], ownerId: string, plateformeId: string | null, mutuelleId: string | null): ModeEffectif {
-  const cherche = (owner: string | null, champ: "mutuelle_id" | "plateforme_id", id: string | null) =>
-    id ? lignes.find((l) => l.owner_id === owner && l[champ] === id) : undefined;
-  const l = cherche(ownerId, "mutuelle_id", mutuelleId) ?? cherche(ownerId, "plateforme_id", plateformeId)
-    ?? cherche(null, "mutuelle_id", mutuelleId) ?? cherche(null, "plateforme_id", plateformeId);
-  if (!l) return { mode: "plateforme", email: "", pieces: "", note: "", source: "aucun" };
-  return { mode: l.mode, email: l.email, pieces: l.pieces, note: l.note, source: l.owner_id ? "magasin" : "commun" };
-}
