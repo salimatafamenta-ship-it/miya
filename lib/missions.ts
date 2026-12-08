@@ -1,4 +1,5 @@
 import "server-only";
+import { modeEnvoiPourPec } from "@/lib/mutuelles-serveur";
 import { randomUUID } from "node:crypto";
 import { demanderSiNouveau } from "@/lib/connaissances-serveur";
 import { sujetsDe } from "@/lib/connaissances";
@@ -102,6 +103,48 @@ export async function creerMission(db: SupabaseClient, ownerId: string, m: {
  * calcul (monture dans la fourchette, verres au-dessus du prix de base, remise selon le remboursement)
  * → devis dans le logiciel → prise en charge finale avec le bon reste à charge.
  */
+/** Ce magasin n'envoie pas cette PEC sur la plateforme : Miya prépare la fiche et le devis, sans demande en ligne. */
+function consigneHorsPlateforme(nom: string, mode: string) {
+  return `\n\nIMPORTANT — RÈGLE DE CE MAGASIN POUR ${nom} : la prise en charge est faite ${mode === "email" ? "PAR E-MAIL" : "À LA MAIN PAR L'OPTICIEN"}, pas sur la plateforme.
+N'ouvre PAS la plateforme : ignore les étapes 2 et 5. Fais l'étape 1, calcule le devis selon les règles du magasin (sans simulation :
+utilise les garanties lisibles sur la carte ou dans le logiciel), crée le devis (étape 4) et TÉLÉCHARGE le devis en PDF.
+Dans terminer_mission, résume le devis (monture, verres, remise, reste à charge) ; laisse statut_pec et numero vides.`;
+}
+
+/** Tâche pour l'opticien : e-mail prêt à envoyer (il valide) ou demande à faire à la main. */
+async function tachePecHorsPlateforme(db: SupabaseClient, ownerId: string, t: {
+  dossierId: string | null; pecId: string | null; client: string; details: Record<string, unknown>;
+  envoi: { mode: string; email: string; pieces: string; note: string; nom: string };
+}) {
+  const { envoi } = t;
+  const resume = [
+    `Bénéficiaire : ${t.client}`,
+    t.details.numero_adherent ? `N° d'adhérent : ${t.details.numero_adherent}` : "",
+    t.details.organisme ? `Organisme : ${t.details.organisme}` : "",
+    t.details.montant_demande_mutuelle != null ? `Montant demandé à la mutuelle : ${t.details.montant_demande_mutuelle} €` : "",
+  ].filter(Boolean).join("\n");
+  const pieces = envoi.pieces || "ordonnance, devis, carte mutuelle";
+  if (envoi.mode === "email") {
+    await db.from("taches").insert({
+      owner_id: ownerId, dossier_id: t.dossierId, type: "pec", source: "agent",
+      titre: `Prise en charge ${envoi.nom} à envoyer par e-mail — ${t.client}`,
+      detail: `Chez vous, ${envoi.nom} se fait par e-mail. Miya prépare le devis dans le logiciel ; vérifiez puis envoyez.\n` +
+        `Pièces à joindre : ${pieces}. Les documents du dossier sont joints si vous laissez la case cochée.${envoi.note ? `\n${envoi.note}` : ""}`,
+      lien: { pec_id: t.pecId, brouillon: {
+        to: envoi.email, subject: `Demande de prise en charge optique — ${t.client}`,
+        text: `Bonjour,\n\nVeuillez trouver ci-joint notre demande de prise en charge optique.\n\n${resume}\n\nPièces jointes : ${pieces}.\n\nCordialement`,
+      } },
+    });
+  } else {
+    await db.from("taches").insert({
+      owner_id: ownerId, dossier_id: t.dossierId, type: "pec", source: "agent",
+      titre: `Prise en charge ${envoi.nom} à faire à la main — ${t.client}`,
+      detail: `Chez vous, ${envoi.nom} se fait à la main. Miya prépare la fiche client et le devis dans le logiciel.\n${resume}\nPièces : ${pieces}.${envoi.note ? `\n${envoi.note}` : ""}`,
+      lien: { pec_id: t.pecId },
+    });
+  }
+}
+
 function instructionsDossierPec(o: Record<string, unknown>, client: string, plateforme: string, p: Record<string, unknown>) {
   const v = (k: string, d: string) => String(p[k] ?? d) || d;
   return `Dossier de prise en charge complet pour « ${client} ». Données lues sur l'ordonnance et la carte mutuelle : ${JSON.stringify(o)}.
@@ -208,7 +251,7 @@ export async function missionsApresAgent(db: SupabaseClient, ownerId: string, ct
   // Les champs manquants ne bloquent plus : le robot les cherche sur place ou demande la main en direct
   const aVerifier = [...((o.points_a_verifier as string[] | undefined) ?? []), ...((o.champs_manquants as string[] | undefined) ?? [])];
   const consigneDoutes = aVerifier.length
-    ? `\nPoints à vérifier sur place : ${aVerifier.join(" ; ")}. Si tu ne trouves pas l'information ou si tu as un doute, appelle demander_prise_en_main pour que l'opticien te guide en direct.`
+    ? `\nPoints à vérifier sur place : ${aVerifier.join(" ; ")}. Si une information du dossier manque ou si tu as un doute sur une donnée du client, appelle demander_prise_en_main en posant une question claire à l'opticien.`
     : "";
 
   if (agentId === "prise_en_charge") {
@@ -224,16 +267,20 @@ export async function missionsApresAgent(db: SupabaseClient, ownerId: string, ct
       // Une seule mission, dans l'ordre : visite dans le logiciel → simulation → devis → PEC finale.
       // Le devis est calculé sur place (remboursement réel), selon les règles du magasin.
       const regles = (magasin?.parametres ?? {}) as Record<string, unknown>;
+      // Mode d'envoi : défaut fixé par la créatrice, particularité du magasin (ex. « Almerys : par e-mail chez nous »)
+      const envoi = await modeEnvoiPourPec(db, ownerId, plateforme, String(o.organisme ?? ""));
+      const horsPlateforme = envoi.mode !== "plateforme";
       principale = await creerMission(db, ownerId, {
         type: "dossier_pec_complet", titre: `Dossier PEC complet — ${client} (${plateforme})`,
-        acces: "logiciel", autresAcces: [{ acces: "portail_mutuelle", indice: plateforme }],
-        autonomie, dossierId, pecId: pec?.id, donnees: o,
-        instructions: instructionsDossierPec(o, client, plateforme, regles) +
+        acces: "logiciel", autresAcces: horsPlateforme ? [] : [{ acces: "portail_mutuelle", indice: plateforme }],
+        autonomie, dossierId, pecId: pec?.id, donnees: { ...o, ...(horsPlateforme ? { mode_envoi_pec: envoi.mode } : {}) },
+        instructions: instructionsDossierPec(o, client, plateforme, regles) + (horsPlateforme ? consigneHorsPlateforme(envoi.nom, envoi.mode) : "") +
           `\nÉtapes connues sur la plateforme : ${((o.etapes_portail as string[]) ?? []).join(" ; ") || "aucune"}.` +
           (sure ? "" : `\nLa plateforme exacte n'est pas connue (${brute || "non indiquée"}) : lis-la sur la carte mutuelle du client dans le logiciel. Si le site « ${plateforme} » de la mission n'est pas la bonne plateforme, ouvre-le quand même (c'est une recherche) et cherche l'espace professionnel de la plateforme lue sur la carte.`) +
           consigneDoutes,
       });
       if (dossierId) await db.from("dossiers").update({ etape: "devis" }).eq("id", dossierId);
+      if (horsPlateforme) await tachePecHorsPlateforme(db, ownerId, { dossierId, pecId: pec?.id ?? null, client, envoi, details: o });
     } else {
       const { data: pec } = await db.from("prises_en_charge").select("id")
         .eq("owner_id", ownerId).eq("numero_pec", String(o.numero_pec ?? "")).limit(1).maybeSingle();

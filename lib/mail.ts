@@ -124,7 +124,7 @@ export async function releverEmails(ownerId: string): Promise<number> {
 /** Envoie un email depuis la boîte de l'opticien (après validation de sa part). */
 export async function envoyerEmail(
   ownerId: string,
-  msg: { to: string; subject: string; text: string; inReplyTo?: string },
+  msg: { to: string; subject: string; text: string; inReplyTo?: string; pieces?: { filename: string; content: Buffer; contentType?: string }[] },
 ) {
   const ctx = await boite(ownerId);
   if (!ctx) throw new Error("Aucune boîte mail connectée.");
@@ -135,6 +135,7 @@ export async function envoyerEmail(
   });
   await transport.sendMail({
     from: b.email, to: msg.to, subject: msg.subject, text: msg.text,
+    ...(msg.pieces?.length ? { attachments: msg.pieces } : {}),
     ...(msg.inReplyTo ? { inReplyTo: msg.inReplyTo, references: msg.inReplyTo } : {}),
   });
 }

@@ -8,8 +8,8 @@ import Link from "next/link";
 import { ajouterAuStock, envoyerBrouillon, supprimerTache, terminerTache } from "@/app/espace/actions";
 
 export type TacheRow = {
-  id: string; titre: string; detail: string; type: string; created_at: string;
-  lien: { brouillon?: { to: string; subject: string; text: string }; sms?: string; run_id?: string; email_id?: string; mission_id?: string };
+  id: string; titre: string; detail: string; type: string; created_at: string; dossier_id?: string | null;
+  lien: { brouillon?: { to: string; subject: string; text: string }; pec_id?: string | null; sms?: string; run_id?: string; email_id?: string; mission_id?: string };
 };
 
 export function Tache({ t }: { t: TacheRow }) {
@@ -36,6 +36,7 @@ export function Tache({ t }: { t: TacheRow }) {
               <label>Destinataire<input name="to" type="email" defaultValue={b.to} required /></label>
               <label>Objet<input name="subject" defaultValue={b.subject} /></label>
               <label>Message<textarea name="text" rows={6} defaultValue={b.text} /></label>
+              {t.dossier_id && <label className="row inline"><input type="checkbox" name="joindre" defaultChecked={!!t.lien?.pec_id} /> Joindre les documents du dossier</label>}
               <button>Envoyer l'email</button>
             </form>
           )}

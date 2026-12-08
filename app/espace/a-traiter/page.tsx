@@ -9,7 +9,7 @@ export default async function ATraiter() {
   const [missions, dossiers, taches] = await Promise.all([
     supabase.from("missions").select("id,titre,statut,dossier_id,updated_at").in("statut",["a_valider","attente_document","besoin_humain","prise_en_main","pause_budget"]).order("updated_at",{ascending:false}).limit(100),
     supabase.from("dossiers").select("id,titre,attente,updated_at").eq("etape","attente_document").order("updated_at",{ascending:false}).limit(100),
-    supabase.from("taches").select("id,titre,detail,type,lien,created_at").eq("statut","a_faire").order("created_at",{ascending:false}).limit(100),
+    supabase.from("taches").select("id,titre,detail,type,lien,created_at,dossier_id").eq("statut","a_faire").order("created_at",{ascending:false}).limit(100),
   ]);
   const validations=(missions.data??[]).filter(m=>m.statut==="a_valider");
   const interventions=(missions.data??[]).filter(m=>["besoin_humain","prise_en_main","pause_budget"].includes(m.statut));

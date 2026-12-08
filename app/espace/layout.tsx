@@ -166,8 +166,8 @@ export default async function EspaceLayout({ children }: { children: React.React
           </p>
         )}
         {magasin?.mode_demo && !admin && (
-          <Link href="/espace/reglages" className="bandeau-demo">
-            <span className="pastille">Démo</span> Sans intelligence artificielle : vous faites la tâche vous-même pendant l'essai. <span className="muted">Réglages</span>
+          <Link href="/espace/support" className="bandeau-demo">
+            <span className="pastille">Démo</span> Sans intelligence artificielle : vous faites la tâche vous-même pendant l'essai. <span className="muted">Passer en réel : contactez l&apos;équipe Miya</span>
           </Link>
         )}
         {children}

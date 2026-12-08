@@ -66,3 +66,29 @@ test("préremplissage : aucun doublon de nom ni de domaine, plateformes déjà d
   for (const m of MUTUELLES_PREREMPLIES) for (const p of m.plateformes ?? []) assert.ok(PLATEFORMES_PREREMPLIES.some((x) => x.nom === p), p);
   assert.equal(cleNom("  Santéclair "), "santeclair");
 });
+
+test("rattachement de l'existant : proposition par adresse puis par nom, jamais au hasard", async () => {
+  const { suggererEntree } = await import("../lib/mutuelles");
+  const P = [{ id: "pV", nom: "Viamedis", domaines: ["viamedis.net"] }, { id: "pA", nom: "Almerys", domaines: ["almerys.com", "be-ys.com"] }];
+  const M = [{ id: "mC", nom: "CCMO", domaines: ["ccmo.fr"] }];
+  assert.deepEqual(suggererEntree({ url: "https://www.viamedis.net/x", nom: "n'importe" }, P, M), { genre: "p", id: "pV" });
+  assert.deepEqual(suggererEntree({ nom: "www.viamedis.net" }, P, M), { genre: "p", id: "pV" });
+  assert.deepEqual(suggererEntree({ nom: "Site des PEC almerys" }, P, M), { genre: "p", id: "pA" });
+  assert.deepEqual(suggererEntree({ nom: "espace-ps.ccmo.fr" }, P, M), { genre: "m", id: "mC" });
+  assert.equal(suggererEntree({ nom: "MyEasy" }, P, M), null);
+  assert.equal(suggererEntree({ nom: "" }, P, M), null);
+});
+
+test("mode d'envoi PEC : la particularité du magasin gagne sur le défaut de la créatrice", async () => {
+  const { modeEnvoiEffectif } = await import("../lib/mutuelles");
+  const L = (owner_id: string | null, p: string | null, m: string | null, mode: "plateforme" | "email" | "manuel", email = "") =>
+    ({ owner_id, plateforme_id: p, mutuelle_id: m, mode, email, pieces: "", note: "" });
+  const lignes = [L(null, "pA", null, "plateforme"), L("M1", "pA", null, "email", "pec@exemple.test"), L(null, null, "mX", "manuel")];
+  assert.equal(modeEnvoiEffectif(lignes, "M1", "pA", null).mode, "email", "magasin M1 : sa particularité");
+  assert.equal(modeEnvoiEffectif(lignes, "M1", "pA", null).email, "pec@exemple.test");
+  assert.equal(modeEnvoiEffectif(lignes, "M2", "pA", null).mode, "plateforme", "autre magasin : le défaut commun");
+  assert.equal(modeEnvoiEffectif(lignes, "M2", "pA", "mX").mode, "manuel", "défaut de la mutuelle plus précis que celui de la plateforme");
+  assert.equal(modeEnvoiEffectif(lignes, "M1", "pA", "mX").mode, "email", "la particularité du magasin passe avant tout défaut");
+  const rien = modeEnvoiEffectif([], "M1", null, null);
+  assert.equal(rien.mode, "plateforme"); assert.equal(rien.source, "aucun");
+});

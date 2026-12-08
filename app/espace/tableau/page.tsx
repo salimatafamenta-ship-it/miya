@@ -18,7 +18,7 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
     .eq("publie", true).eq("declencheur", "manuel").order("titre");
 
   const [{ data: taches, count: totalTaches, error: erreurTaches }, { data: impayes }, { data: stock }, { count: emailsATraiter }, { data: boite }, { data: enCours }] = await Promise.all([
-    supabase.from("taches").select("id, titre, detail, type, lien, created_at", { count: "exact" }).eq("statut", "a_faire").order("created_at", { ascending: false }).limit(30),
+    supabase.from("taches").select("id, titre, detail, type, lien, created_at, dossier_id", { count: "exact" }).eq("statut", "a_faire").order("created_at", { ascending: false }).limit(30),
     supabase.from("factures").select("montant_ttc, montant_paye, statut").in("statut", ["emise", "payee_partiel", "en_retard"]),
     supabase.from("montures").select("quantite"),
     supabase.from("emails").select("id", { count: "exact", head: true }).eq("statut", "a_traiter"),

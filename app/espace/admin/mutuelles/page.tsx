@@ -2,20 +2,21 @@ import { Eye, EyeOff, Plus, Sparkles, Trash2 } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { BoutonConfirmer } from "@/components/BoutonConfirmer";
-import { CATEGORIES_REGLE, type CategorieRegle } from "@/lib/mutuelles";
+import { CATEGORIES_REGLE, suggererEntree, type CategorieRegle } from "@/lib/mutuelles";
 import { EXCLUS_PREREMPLISSAGE } from "@/lib/mutuelles-preremplissage";
 import { ChampsRegle, ChoixCibles, nomsDe } from "@/app/espace/mutuelles/Cibles";
 import {
   enregistrerEntreeCommune, enregistrerRegleCommune, preremplirCatalogue, publierEntreeCommune, publierRegleCommune,
-  supprimerEntreeCommune, supprimerRegleCommune, toutPublier,
+  enregistrerModeEnvoiCommun, rattacherAuCatalogue, supprimerEntreeCommune, supprimerModeEnvoiCommun, supprimerRegleCommune, toutPublier,
 } from "@/app/espace/mutuelles/actions";
+import { ModesEnvoi, type LigneMode } from "@/app/espace/mutuelles/ModesEnvoi";
 
 type Entree = { id: string; nom: string; url: string; domaines: string[]; note: string; a_verifier: boolean; publie: boolean };
 type RegleC = { id: string; titre: string; texte: string; categorie: CategorieRegle; version: number; publie: boolean };
 
 /** Créateur : catalogue commun des mutuelles / plateformes et règles communes à tous les magasins. */
 export default async function MutuellesCreateurPage() {
-  await requireUser();
+  const { user } = await requireUser();
   const db = createAdminClient();
   const [p, m, l, r, c, v] = await Promise.all([
     db.from("plateformes_tp").select("id, nom, url, domaines, note, a_verifier, publie").is("owner_id", null).order("nom"),
@@ -44,6 +45,22 @@ export default async function MutuellesCreateurPage() {
     mutuelles: cibles.filter((x) => x.regle_id === id && x.mutuelle_id).map((x) => x.mutuelle_id as string),
     plateformes: cibles.filter((x) => x.regle_id === id && x.plateforme_id).map((x) => x.plateforme_id as string),
   });
+  // Lot 2 : l'existant (procédures, leçons, documentation) à rattacher au catalogue, une par une
+  const [sf, le, docs, ac, me] = await Promise.all([
+    db.from("savoir_faire").select("id, titre, site, acces_id, plateforme_id, mutuelle_id").eq("owner_id", user.id).eq("statut", "valide").order("titre").limit(300),
+    db.from("lecons").select("id, agent_id, texte, plateforme_id, mutuelle_id").eq("statut", "validee").like("agent_id", "robot:%").limit(300),
+    db.from("documentation_plateforme").select("id, titre, plateforme, acces_id, plateforme_id, mutuelle_id").eq("owner_id", user.id).limit(300),
+    db.from("acces").select("id, url").eq("owner_id", user.id),
+    db.from("modes_envoi_pec").select("id, owner_id, plateforme_id, mutuelle_id, mode, email, pieces, note").is("owner_id", null),
+  ]);
+  const urlAcces = new Map((ac.data ?? []).map((a) => [a.id as string, a.url as string]));
+  type ARattacher = { id: string; titre: string; site: string; url: string | null; lien: string };
+  const lienDe = (x: { plateforme_id: string | null; mutuelle_id: string | null }) => x.plateforme_id ? `p:${x.plateforme_id}` : x.mutuelle_id ? `m:${x.mutuelle_id}` : "";
+  const aRattacher: { genre: "procedure" | "lecon" | "documentation"; titre: string; liste: ARattacher[]; disponible: boolean }[] = [
+    { genre: "procedure", titre: "Procédures de navigation", disponible: !sf.error, liste: (sf.data ?? []).map((x) => ({ id: x.id, titre: x.titre, site: x.site ?? "", url: x.acces_id ? urlAcces.get(x.acces_id) ?? null : null, lien: lienDe(x) })) },
+    { genre: "lecon", titre: "Leçons validées", disponible: !le.error, liste: (le.data ?? []).map((x) => ({ id: x.id, titre: x.texte, site: String(x.agent_id).replace(/^robot:/, ""), url: null, lien: lienDe(x) })) },
+    { genre: "documentation", titre: "Documentation", disponible: !docs.error, liste: (docs.data ?? []).map((x) => ({ id: x.id, titre: x.titre, site: x.plateforme ?? "", url: x.acces_id ? urlAcces.get(x.acces_id) ?? null : null, lien: lienDe(x) })) },
+  ];
   const brouillons = [...plateformes, ...mutuelles, ...regles].filter((x) => !x.publie).length;
   const vide = !plateformes.length && !mutuelles.length;
 
@@ -180,6 +197,55 @@ export default async function MutuellesCreateurPage() {
           {!liste.length && <p className="muted">Aucune entrée. Utilisez « Préremplir depuis Look Optique » ou « Ajouter ».</p>}
         </section>
       ))}
+
+      <section className="carte stack">
+        <div className="section-tete"><h2>Envoi des prises en charge : mode par défaut</h2><span className="chip">{me.data?.length ?? 0}</span></div>
+        <p className="muted">Sans réglage, Miya fait la prise en charge sur la plateforme. Indiquez ici les exceptions valables pour tous les magasins. Chaque magasin peut ensuite renseigner ses particularités, qui gagnent sur ce défaut.</p>
+        {me.error ? <p className="muted">Disponible après la mise à jour de la base.</p> : (
+          <ModesEnvoi lignes={(me.data ?? []) as LigneMode[]} plateformes={plateformes} mutuelles={mutuelles}
+            enregistrer={enregistrerModeEnvoiCommun} supprimer={supprimerModeEnvoiCommun} libelleAjout="Fixer un mode par défaut" />
+        )}
+      </section>
+
+      <section className="carte stack">
+        <div className="section-tete"><h2>Ce que Miya a déjà appris : à rattacher au catalogue</h2></div>
+        <p className="muted">Une procédure, une leçon ou une documentation rattachée à une plateforme sert à tous les magasins dont l&apos;accès est relié à cette plateforme, quel que soit le nom qu&apos;ils lui ont donné. Une proposition est faite d&apos;après l&apos;adresse ou le nom du site : rien n&apos;est rattaché tant que vous ne cliquez pas.</p>
+        {aRattacher.map((bloc) => {
+          const restants = bloc.liste.filter((x) => !x.lien).length;
+          return (
+            <details key={bloc.genre} open={restants > 0 && bloc.genre === "procedure"}>
+              <summary><strong>{bloc.titre}</strong> · {bloc.liste.length - restants} rattachée(s), {restants} à rattacher</summary>
+              {!bloc.disponible ? <p className="muted">Disponible après la mise à jour de la base.</p> : (
+                <ul className="mutuelles-liste">
+                  {[...bloc.liste].sort((a, b) => Number(!!a.lien) - Number(!!b.lien)).map((x) => {
+                    const propose = x.lien ? null : suggererEntree({ url: x.url, nom: x.site || x.titre }, plateformes, mutuelles);
+                    const valeur = x.lien || (propose ? `${propose.genre}:${propose.id}` : "");
+                    return (
+                      <li key={x.id} className="mutuelles-ligne">
+                        <form action={rattacherAuCatalogue.bind(null, bloc.genre, x.id)} className="row between">
+                          <span><strong>{x.titre.length > 140 ? `${x.titre.slice(0, 140)}…` : x.titre}</strong><br />
+                            <span className="muted">Site : {x.site || "non précisé"}</span>{" "}
+                            {x.lien ? <span className="chip succes">Rattachée</span> : propose ? <span className="chip attention">Proposition</span> : null}
+                          </span>
+                          <span className="actions-ligne">
+                            <select name="lien" defaultValue={valeur} aria-label={`Plateforme ou mutuelle de ${x.titre.slice(0, 60)}`}>
+                              <option value="">Non rattachée</option>
+                              <optgroup label="Plateformes">{plateformes.map((p) => <option key={p.id} value={`p:${p.id}`}>{p.nom}</option>)}</optgroup>
+                              <optgroup label="Mutuelles">{mutuelles.map((m) => <option key={m.id} value={`m:${m.id}`}>{m.nom}</option>)}</optgroup>
+                            </select>
+                            <button className="btn secondaire petit">{x.lien ? "Modifier" : "Rattacher"}</button>
+                          </span>
+                        </form>
+                      </li>
+                    );
+                  })}
+                  {!bloc.liste.length && <li className="muted">Rien pour l&apos;instant.</li>}
+                </ul>
+              )}
+            </details>
+          );
+        })}
+      </section>
     </div>
   );
 }

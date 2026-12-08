@@ -33,7 +33,7 @@ export default async function FicheClient({ params }: { params: Promise<{ id: st
     db.from("dossiers").select("id", { count: "exact", head: true }).eq("owner_id", id),
     db.from("dossiers").select("id", { count: "exact", head: true }).eq("owner_id", id).gte("created_at", depuis),
     db.from("missions").select("id", { count: "exact", head: true }).eq("owner_id", id).gte("created_at", depuis),
-    db.from("acces").select("nom, url").eq("owner_id", id).order("nom"),
+    db.from("acces").select("nom, url, consignes").eq("owner_id", id).order("nom"),
     db.auth.admin.getUserById(id),
   ]);
   if (!m) notFound();
@@ -119,6 +119,10 @@ export default async function FicheClient({ params }: { params: Promise<{ id: st
             <li>Questionnaire d'accueil : {m.onboarding_termine ? "terminé" : "pas terminé"}</li>
             <li>Logiciel : {String(p.logiciel ?? "—")} · robot {m.robot === "local" ? "sur le PC du magasin" : "hébergé"}</li>
             <li>Sites enregistrés : {acces?.length ? acces.map((x) => x.nom).join(", ") : "aucun"}</li>
+            {/* Consignes de navigation écrites par le magasin avant qu'elles soient réservées à la créatrice : gardées, Miya les suit encore */}
+            {(acces ?? []).filter((x) => x.consignes && !/^[⭐🔎]/u.test(x.consignes)).map((x) => (
+              <li key={`consigne-${x.nom}-${x.url}`}>Consigne du magasin sur « {x.nom} » : <span className="pre">{x.consignes}</span></li>
+            ))}
             <li>Compte : {user?.email ?? "—"} · dernière connexion {user?.last_sign_in_at ? dateFr(user.last_sign_in_at) : "jamais"} · inscrit le {dateFr(m.created_at)}</li>
           </ul>
         </section>

@@ -82,23 +82,31 @@ export default async function ReglagesPage({ searchParams }: { searchParams: Pro
         </section>
       )}
 
-      <section className="section" aria-labelledby="titre-fonctionnement">
-        <h2 id="titre-fonctionnement">Fonctionnement de Miya</h2>
-        <ul className="groupe-reglages">
-          <li className="reglage">
-            <span className="ligne-texte">
-              <strong>Mode démo (0 € d’IA — vous gardez la main)</strong>
-              <small>
-                Idéal pour tester sans dépenser de crédits IA : Miya ouvre le site, vous laisse faire et mémorise vos gestes. Les tâches automatiques payantes restent en pause.
-              </small>
-            </span>
-            <span className={`chip${demo ? " attention" : ""}`}>{demo ? "Activé" : "Désactivé"}</span>
-            <form action={basculerModeDemo.bind(null, !demo)}>
-              <button className={`btn ${demo ? "primaire" : "secondaire"} petit`}>{demo ? "Mode démo ACTIVÉ — cliquer pour repasser en réel" : "Activer le mode démo"}</button>
-            </form>
-          </li>
-        </ul>
-      </section>
+      {/* Mode démo : réglé par la créatrice de Miya (page Clients), plus par le magasin lui-même */}
+      {admin ? (
+        <section className="section" aria-labelledby="titre-fonctionnement">
+          <h2 id="titre-fonctionnement">Fonctionnement de Miya</h2>
+          <ul className="groupe-reglages">
+            <li className="reglage">
+              <span className="ligne-texte">
+                <strong>Mode démo (0 € d’IA — vous gardez la main)</strong>
+                <small>
+                  Idéal pour tester sans dépenser de crédits IA : Miya ouvre le site, vous laisse faire et mémorise vos gestes. Les tâches automatiques payantes restent en pause.
+                </small>
+              </span>
+              <span className={`chip${demo ? " attention" : ""}`}>{demo ? "Activé" : "Désactivé"}</span>
+              <form action={basculerModeDemo.bind(null, !demo)}>
+                <button className={`btn ${demo ? "primaire" : "secondaire"} petit`}>{demo ? "Mode démo ACTIVÉ — cliquer pour repasser en réel" : "Activer le mode démo"}</button>
+              </form>
+            </li>
+          </ul>
+        </section>
+      ) : demo ? (
+        <section className="section" aria-labelledby="titre-fonctionnement">
+          <h2 id="titre-fonctionnement">Fonctionnement de Miya</h2>
+          <p className="carte">Votre magasin est en <strong>mode démo</strong> (sans intelligence artificielle), réglé par l&apos;équipe Miya. Pour passer en réel, écrivez-nous depuis <Link href="/espace/support">Support</Link>.</p>
+        </section>
+      ) : null}
 
       <section className="section" aria-labelledby="titre-magasin">
         <h2 id="titre-magasin">Mon magasin</h2>

@@ -6,18 +6,22 @@ import { CATEGORIES_REGLE, suggererLiens } from "@/lib/mutuelles";
 import { chargerCatalogue, chargerRegles } from "@/lib/mutuelles-serveur";
 import { ChampsRegle, ChoixCibles, nomsDe } from "./Cibles";
 import {
-  adapterRegle, ajouterEntreeMagasin, basculerRegleCommune, basculerReglePropre, enregistrerReglePropre, garderMaVersion,
-  relierAcces, relierAutomatiquement, reprendreRegleCommune, supprimerEntreeMagasin, supprimerReglePropre,
+  adapterRegle, ajouterEntreeMagasin, basculerRegleCommune, basculerReglePropre, enregistrerModeEnvoiMagasin, enregistrerReglePropre,
+  garderMaVersion, relierAcces, relierAutomatiquement, reprendreRegleCommune, supprimerEntreeMagasin, supprimerModeEnvoiMagasin,
+  supprimerReglePropre,
 } from "./actions";
+import { ModesEnvoi, type LigneMode } from "./ModesEnvoi";
 
 /** Magasin : règles mutuelles héritées (gardées, adaptées ou désactivées), règles du magasin et liens des accès. */
 export default async function MutuellesMagasinPage() {
   const { supabase, user } = await requireUser();
-  const [cat, { regles, disponible }, accesRes] = await Promise.all([
+  const [cat, { regles, disponible }, accesRes, modesRes] = await Promise.all([
     chargerCatalogue(supabase, user.id),
     chargerRegles(supabase, user.id),
     supabase.from("acces").select("id, nom, url, type, plateforme_id, mutuelle_id").eq("owner_id", user.id).order("nom"),
+    supabase.from("modes_envoi_pec").select("id, owner_id, plateforme_id, mutuelle_id, mode, email, pieces, note").or(`owner_id.is.null,owner_id.eq.${user.id}`),
   ]);
+  const modes = (modesRes.error ? [] : modesRes.data ?? []) as LigneMode[];
   if (!cat.disponible || !disponible) {
     return (
       <div className="page">
@@ -86,14 +90,16 @@ export default async function MutuellesMagasinPage() {
                   </div>
                 </div>
               )}
+{r.categorie !== "navigation" && (
               <details>
                 <summary>Adapter pour mon magasin</summary>
                 <form action={adapterRegle.bind(null, r.communeId as string)} className="stack">
-                  <ChampsRegle titre={r.titre} texte={r.texte} categorie={r.categorie} />
+                  <ChampsRegle sansNavigation titre={r.titre} texte={r.texte} categorie={r.categorie} />
                   <p className="muted">Les mutuelles concernées restent celles de la règle commune. Pour d&apos;autres mutuelles, créez une règle à vous.</p>
                   <button className="btn primaire petit">Enregistrer ma version</button>
                 </form>
               </details>
+              )}
             </li>
           ))}
         </ul>
@@ -104,7 +110,7 @@ export default async function MutuellesMagasinPage() {
         <details open={!propres.length}>
           <summary className="btn secondaire petit"><Plus size={16} aria-hidden />Nouvelle règle</summary>
           <form action={enregistrerReglePropre.bind(null, null)} className="stack">
-            <ChampsRegle />
+            <ChampsRegle sansNavigation />
             <ChoixCibles mutuelles={cat.mutuelles} plateformes={cat.plateformes} />
             <button className="btn primaire">Enregistrer</button>
           </form>
@@ -129,7 +135,7 @@ export default async function MutuellesMagasinPage() {
               <details>
                 <summary>Modifier</summary>
                 <form action={enregistrerReglePropre.bind(null, r.id)} className="stack">
-                  <ChampsRegle titre={r.titre} texte={r.texte} categorie={r.categorie} />
+                  <ChampsRegle sansNavigation titre={r.titre} texte={r.texte} categorie={r.categorie} />
                   <ChoixCibles mutuelles={cat.mutuelles} plateformes={cat.plateformes} mutuellesCochees={r.mutuelles} plateformesCochees={r.plateformes} />
                   <button className="btn primaire petit">Enregistrer</button>
                 </form>
@@ -137,6 +143,15 @@ export default async function MutuellesMagasinPage() {
             </li>
           ))}
         </ul>
+      </section>
+
+      <section className="carte stack">
+        <div className="section-tete"><h2>Envoi des prises en charge</h2><span className="chip">{modes.filter((l) => l.owner_id).length}</span></div>
+        <p className="muted">Si chez vous une prise en charge ne se fait pas sur la plateforme (par exemple par e-mail), indiquez-le : Miya prépare le devis et vous propose l&apos;e-mail prêt à envoyer, avec les documents du dossier. Rien n&apos;est envoyé sans votre clic.</p>
+        {modesRes.error ? <p className="muted">Disponible très bientôt.</p> : (
+          <ModesEnvoi lignes={modes.filter((l) => l.owner_id)} defauts={modes.filter((l) => !l.owner_id)} plateformes={cat.plateformes} mutuelles={cat.mutuelles}
+            enregistrer={enregistrerModeEnvoiMagasin} supprimer={supprimerModeEnvoiMagasin} libelleAjout="Ajouter une particularité" />
+        )}
       </section>
 
       <section className="carte stack">

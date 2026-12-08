@@ -31,13 +31,14 @@ export function ChoixCibles({ mutuelles, plateformes, mutuellesCochees = [], pla
   );
 }
 
-export function ChampsRegle({ titre = "", texte = "", categorie = "general" }: { titre?: string; texte?: string; categorie?: CategorieRegle }) {
+/** sansNavigation : le type « Sur le site » (navigation) est réservé aux règles communes de la créatrice. */
+export function ChampsRegle({ titre = "", texte = "", categorie = "general", sansNavigation = false }: { titre?: string; texte?: string; categorie?: CategorieRegle; sansNavigation?: boolean }) {
   return (
     <>
       <div className="row">
         <label>Titre<input name="titre" defaultValue={titre} required maxLength={160} placeholder="ex. Ordonnance de moins de 3 ans" /></label>
-        <label>Type<select name="categorie" defaultValue={categorie}>
-          {Object.entries(CATEGORIES_REGLE).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        <label>Type<select name="categorie" defaultValue={sansNavigation && categorie === "navigation" ? "general" : categorie}>
+          {Object.entries(CATEGORIES_REGLE).filter(([v]) => !sansNavigation || v !== "navigation").map(([v, l]) => <option key={v} value={v}>{l}</option>)}
         </select></label>
       </div>
       <label>Règle<textarea name="texte" rows={3} defaultValue={texte} maxLength={4000} placeholder="Ce que Miya doit faire ou vérifier, en une ou deux phrases." /></label>

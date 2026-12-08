@@ -3,7 +3,7 @@
  * commun publié + ses propres éléments) comme avec le client serveur, toujours filtré par magasin.
  * Tolérant : si les tables n'existent pas encore (migration non appliquée), tout renvoie vide, rien ne casse.
  */
-import { aComparer, reglesEffectives, reglesEnTexte, type Cible, type Regle, type RegleEffective } from "./mutuelles";
+import { aComparer, modeEnvoiEffectif, reglesEffectives, reglesEnTexte, suggererEntree, type Cible, type LigneModeEnvoi, type Regle, type RegleEffective } from "./mutuelles";
 
 // Client Supabase quelconque (session, serveur ou robot) : seule l'interface de requête est utilisée
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -78,4 +78,22 @@ export async function texteToutesReglesMutuelles(db: Db, ownerId: string) {
     const noms = new Map([...cat.plateformes, ...cat.mutuelles].map((x) => [x.id, x.nom]));
     return reglesEnTexte(regles, noms, cat.mutuelles.map((x) => x.id), cat.plateformes.map((x) => x.id));
   } catch { return ""; }
+}
+
+/**
+ * Mode d'envoi d'une PEC pour ce magasin, à partir des noms donnés par l'assistant (plateforme, organisme).
+ * Tolérant : sans catalogue ni réglage (ou avant la mise à jour de la base) → « sur la plateforme », comme aujourd'hui.
+ */
+export async function modeEnvoiPourPec(db: Db, ownerId: string, plateforme: string, organisme: string) {
+  try {
+    const cat = await chargerCatalogue(db, ownerId);
+    if (!cat.disponible) return { ...modeEnvoiEffectif([], ownerId, null, null), nom: plateforme };
+    const p = suggererEntree({ nom: plateforme }, cat.plateformes, []);
+    const m = suggererEntree({ nom: organisme }, [], cat.mutuelles) ?? suggererEntree({ nom: plateforme }, [], cat.mutuelles);
+    const { data, error } = await db.from("modes_envoi_pec").select("owner_id, plateforme_id, mutuelle_id, mode, email, pieces, note")
+      .or(`owner_id.is.null,owner_id.eq.${ownerId}`);
+    const lignes = (error ? [] : data ?? []) as LigneModeEnvoi[];
+    const nom = (m && cat.mutuelles.find((x) => x.id === m.id)?.nom) || (p && cat.plateformes.find((x) => x.id === p.id)?.nom) || plateforme;
+    return { ...modeEnvoiEffectif(lignes, ownerId, p?.id ?? null, m?.id ?? null), nom };
+  } catch { return { ...modeEnvoiEffectif([], ownerId, null, null), nom: plateforme }; }
 }

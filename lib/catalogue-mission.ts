@@ -1,0 +1,59 @@
+/**
+ * Ce que la créatrice a appris à Miya sur les plateformes / mutuelles du catalogue, pour les sites d'une mission :
+ * procédures de navigation partagées, leçons validées et documentation. Rattaché à la plateforme (et non plus au nom
+ * du site tapé par le magasin) : tous les magasins dont l'accès est relié à cette plateforme en profitent.
+ * Tolérant : avant la mise à jour de la base, tout renvoie vide et l'ancien fonctionnement (par nom de site) continue.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Db = { from: (t: string) => any };
+
+export type DocumentationMission = { id: string; titre: string; url: string | null; fichier: string | null; nature: string };
+export type SavoirsCatalogue = {
+  procedures: { id: string; titre: string; procedure: string }[];
+  lecons: string[];
+  documents: DocumentationMission[];
+};
+
+const VIDE: SavoirsCatalogue = { procedures: [], lecons: [], documents: [] };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Filtre PostgREST « plateforme_id dans P OU mutuelle_id dans M » (identifiants vérifiés). */
+export function filtreCatalogue(plateformes: string[], mutuelles: string[]) {
+  const p = plateformes.filter((x) => UUID.test(x));
+  const m = mutuelles.filter((x) => UUID.test(x));
+  const parties = [
+    ...(p.length ? [`plateforme_id.in.(${p.join(",")})`] : []),
+    ...(m.length ? [`mutuelle_id.in.(${m.join(",")})`] : []),
+  ];
+  return parties.length ? parties.join(",") : null;
+}
+
+export async function savoirsCatalogue(db: Db, ownerId: string, accesIds: string[]): Promise<SavoirsCatalogue> {
+  try {
+    if (!accesIds.length) return VIDE;
+    const { data: liens, error } = await db.from("acces").select("plateforme_id, mutuelle_id").eq("owner_id", ownerId).in("id", accesIds);
+    if (error) return VIDE;
+    const filtre = filtreCatalogue(
+      (liens ?? []).map((l: { plateforme_id: string | null }) => l.plateforme_id).filter(Boolean),
+      (liens ?? []).map((l: { mutuelle_id: string | null }) => l.mutuelle_id).filter(Boolean),
+    );
+    if (!filtre) return VIDE;
+    const [p, l, d] = await Promise.all([
+      db.from("savoir_faire").select("id, titre, procedure").eq("statut", "valide").eq("partage", true).or(filtre).limit(30),
+      db.from("lecons").select("texte").eq("statut", "validee").or(filtre).limit(50),
+      db.from("documentation_plateforme").select("id, titre, url, fichier, nature").or(filtre).order("titre").limit(20),
+    ]);
+    return {
+      procedures: p.error ? [] : (p.data ?? []).filter((x: { procedure: string | null }) => x.procedure),
+      lecons: l.error ? [] : (l.data ?? []).map((x: { texte: string }) => x.texte),
+      documents: d.error ? [] : (d.data ?? []) as DocumentationMission[],
+    };
+  } catch { return VIDE; }
+}
+
+/** Liste courte remise à Miya : elle ouvre seulement le document utile (lire_documentation), pas tous. */
+export function documentationEnTexte(docs: DocumentationMission[]) {
+  if (!docs.length) return "";
+  return "Documentation de la plateforme (préparée par l'équipe Miya ; ouvre seulement celle dont tu as besoin avec lire_documentation) :\n" +
+    docs.map((x) => `- [${x.id}] ${x.titre} (${x.fichier ? "PDF" : "page web"})`).join("\n");
+}

@@ -30,7 +30,7 @@ export default async function FichePlateforme({ params }: { params: Promise<{ id
       <ul>{(comptes ?? []).map((c) => <li key={c.id}>
         {c.interface ? `Interface ${c.interface}` : c.nom} · <Link href={`/espace/acces?modifier=${c.id}`}>Configurer l’accès</Link>
       </li>)}</ul>
-      {acces.consignes && !acces.consignes.startsWith("⭐") && <>
+      {admin && acces.consignes && !acces.consignes.startsWith("⭐") && <>
         <h3>Consignes privées de cet accès</h3><p className="pre">{acces.consignes}</p>
       </>}
     </section>

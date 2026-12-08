@@ -691,8 +691,26 @@ export async function supprimerDoublons() {
 
 export async function envoyerBrouillon(form: FormData) {
   const { supabase, user } = await requireUser();
-  await envoyerEmail(user.id, { to: txt(form, "to"), subject: txt(form, "subject"), text: txt(form, "text") });
-  await supabase.from("taches").update({ statut: "fait" }).eq("id", txt(form, "tache_id"));
+  // La tâche est relue en base (RLS) : on ne fait pas confiance au formulaire pour le dossier ou la PEC
+  const { data: t } = await supabase.from("taches").select("id, dossier_id, lien").eq("id", txt(form, "tache_id")).maybeSingle();
+  const lien = (t?.lien ?? {}) as { pec_id?: string | null };
+  const pieces: { filename: string; content: Buffer; contentType?: string }[] = [];
+  if (t?.dossier_id && form.get("joindre") === "on") {
+    const { data: docs } = await supabase.from("documents").select("nom, type, chemin").eq("dossier_id", t.dossier_id).limit(10);
+    for (const d of docs ?? []) {
+      const { data: f } = await supabase.storage.from("documents").download(d.chemin as string);
+      if (f) pieces.push({ filename: d.nom as string, content: Buffer.from(await f.arrayBuffer()), contentType: (d.type as string) || undefined });
+    }
+  }
+  await envoyerEmail(user.id, { to: txt(form, "to"), subject: txt(form, "subject"), text: txt(form, "text"), pieces });
+  if (t) await supabase.from("taches").update({ statut: "fait" }).eq("id", t.id);
+  if (lien.pec_id) {
+    await supabase.from("prises_en_charge").update({ statut: "envoyee", updated_at: new Date().toISOString() }).eq("id", lien.pec_id);
+  }
+  if (t?.dossier_id) {
+    await supabase.from("observations").insert({ owner_id: user.id, dossier_id: t.dossier_id, auteur: "opticien",
+      texte: `E-mail envoyé à ${txt(form, "to")} : « ${txt(form, "subject")} »${pieces.length ? ` avec ${pieces.length} pièce(s) jointe(s)` : ""}.` });
+  }
   revalidatePath("/espace");
 }
 
@@ -730,14 +748,16 @@ export async function releverMaintenant() {
 const interfaceDe = (form: FormData) => (["1", "2"].includes(txt(form, "interface")) ? Number(txt(form, "interface")) : null);
 
 export async function ajouterAcces(form: FormData) {
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
+  // Les consignes de navigation sont réservées à la créatrice de Miya
+  const consignesAutorisees = user.app_metadata?.role === "admin";
   const url = txt(form, "url");
   if (!/^https:\/\//.test(url)) throw new Error("L'adresse doit commencer par https://");
   const mdp = txt(form, "mot_de_passe");
   const { error } = await supabase.from("acces").insert({
     nom: txt(form, "nom"), type: estTypeAcces(txt(form, "type")) ? txt(form, "type") : "autre", url, identifiant: txt(form, "identifiant"), interface: interfaceDe(form),
     // Vide si Chrome connaît déjà le mot de passe (robot du magasin)
-    mot_de_passe_chiffre: mdp ? chiffrer(mdp) : "", consignes: txt(form, "consignes"),
+    mot_de_passe_chiffre: mdp ? chiffrer(mdp) : "", consignes: consignesAutorisees ? txt(form, "consignes") : "",
   });
   if (error) throw new Error("Impossible d’enregistrer le site.");
   revalidatePath("/espace/acces");
@@ -952,7 +972,7 @@ export async function supprimerAccesCoches(form: FormData) {
 
 /** Modifie un site ; mot de passe laissé vide = inchangé. */
 export async function modifierAcces(form: FormData) {
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
   const id = txt(form, "id");
   const url = txt(form, "url");
   // Revient sur la même vue (cartes / liste, filtres, page) que celle d'où vient la modification
@@ -961,8 +981,11 @@ export async function modifierAcces(form: FormData) {
   if (!/^https:\/\//.test(url)) retour("erreur=adresse");
   const type = estTypeAcces(txt(form, "type")) ? txt(form, "type") : "autre";
   const mdp = txt(form, "mot_de_passe");
+  // Les consignes de navigation sont réservées à la créatrice : celles d'un magasin restent telles quelles
+  const consignesAutorisees = user.app_metadata?.role === "admin";
   const { error } = await supabase.from("acces").update({
-    nom: txt(form, "nom"), type, url, identifiant: txt(form, "identifiant"), consignes: txt(form, "consignes"),
+    nom: txt(form, "nom"), type, url, identifiant: txt(form, "identifiant"),
+    ...(consignesAutorisees ? { consignes: txt(form, "consignes") } : {}),
     interface: interfaceDe(form),
     ...(mdp ? { mot_de_passe_chiffre: chiffrer(mdp) } : {}),
     ...(form.get("effacer_mdp") === "on" && !mdp ? { mot_de_passe_chiffre: "" } : {}),
@@ -1088,6 +1111,8 @@ par ce qu'elles représentent. Ne garde aucune donnée personnelle.`,
 /** Mode démo : aucun appel à Claude, aucun crédit consommé. */
 export async function basculerModeDemo(actif: boolean) {
   const { supabase, user } = await requireUser();
+  // Réglé par la créatrice de Miya (page Clients) : un magasin ne bascule plus lui-même
+  if (user.app_metadata?.role !== "admin") redirect("/espace/reglages");
   // Le mode réel (crédits Claude) est réservé aux magasins abonnés ; le créateur peut toujours basculer
   if (!actif && user.app_metadata?.role !== "admin") {
     const { data: abo } = await supabase.from("abonnements").select("statut").maybeSingle();

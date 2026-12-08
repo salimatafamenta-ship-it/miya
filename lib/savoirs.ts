@@ -57,7 +57,7 @@ export async function missionDepuisSavoir(
     titre: sf.titre,
     instructions: `Exécute la tâche « ${sf.titre} » en suivant exactement cette procédure apprise par le créateur de Miya :\n${complete?.procedure || sf.procedure}\n` +
       (contexte ? `\nInformations données par l'opticien pour ce dossier :\n${contexte}\n` : "") +
-      `Si une étape ne correspond pas à ce que tu vois à l'écran, appelle demander_prise_en_main.`,
+      `Si une étape ne correspond pas à ce que tu vois à l'écran : signaler_blocage_technique si tu as cet outil, sinon demander_prise_en_main.`,
     donnees: { savoir_faire_id: sf.id, origine, ...(vente ? { vente } : {}) },
     statut: origine === "planifie" && mag?.autonomie === "validation" ? "a_valider" : "en_attente",
   }).select("id").single();

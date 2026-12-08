@@ -71,7 +71,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const [{ data: obs }, { data: docs }, { data: taches }, { data: factures }, { data: pecs }, { data: missions }] = await Promise.all([
     supabase.from("observations").select("id, auteur, auteur_nom, agent_id, genre, texte, created_at").eq("dossier_id", id),
     supabase.from("documents").select("id, nom, type, chemin, source, envoye_logiciel, temporaire, expire_le, created_at").eq("dossier_id", id).order("created_at", { ascending: false }),
-    supabase.from("taches").select("id, titre, detail, type, lien, created_at").eq("dossier_id", id).eq("statut", "a_faire"),
+    supabase.from("taches").select("id, titre, detail, type, lien, created_at, dossier_id").eq("dossier_id", id).eq("statut", "a_faire"),
     supabase.from("factures").select("numero, montant_ttc, montant_paye, statut").eq("dossier_id", id),
     supabase.from("prises_en_charge")
       .select("id, organisme, plateforme, numero_pec, montant_demande, montant_accorde, statut, motif, date_validite, created_at")

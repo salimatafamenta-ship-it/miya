@@ -137,3 +137,53 @@ export function suggererLiens(
 export function cleNom(nom: string) {
   return nom.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
+
+/**
+ * Proposition de rattachement d'un élément existant (procédure, leçon, documentation) au catalogue :
+ * d'abord par l'adresse du site, sinon par le nom. Simple proposition : la créatrice valide une par une.
+ */
+export function suggererEntree(
+  el: { url?: string | null; nom?: string | null },
+  plateformes: EntreeCatalogue[], mutuelles: EntreeCatalogue[],
+): { genre: "p" | "m"; id: string } | null {
+  if (el.url) {
+    const p = plateformes.find((x) => correspond(el.url as string, x.domaines));
+    if (p) return { genre: "p", id: p.id };
+    const m = mutuelles.find((x) => correspond(el.url as string, x.domaines));
+    if (m) return { genre: "m", id: m.id };
+  }
+  const n = cleNom(el.nom ?? "");
+  if (n.length < 3) return null;
+  const parNom = (x: EntreeCatalogue) => {
+    const c = cleNom(x.nom);
+    return c.length >= 3 && (n === c || n.split(" ").includes(c) || c.split(" ").includes(n) || x.domaines.some((d) => n.includes(cleNom(d.split(".")[0]))));
+  };
+  const p = plateformes.find(parNom);
+  if (p) return { genre: "p", id: p.id };
+  const m = mutuelles.find(parNom);
+  return m ? { genre: "m", id: m.id } : null;
+}
+
+// --- Mode d'envoi des prises en charge : défaut de la créatrice, particularité du magasin ---
+
+export const MODES_ENVOI_PEC = {
+  plateforme: "Sur la plateforme (Miya)",
+  email: "Par e-mail",
+  manuel: "À la main par l'opticien",
+} as const;
+export type ModeEnvoiPec = keyof typeof MODES_ENVOI_PEC;
+export type LigneModeEnvoi = { owner_id: string | null; plateforme_id: string | null; mutuelle_id: string | null; mode: ModeEnvoiPec; email: string; pieces: string; note: string };
+export type ModeEffectif = { mode: ModeEnvoiPec; email: string; pieces: string; note: string; source: "magasin" | "commun" | "aucun" };
+
+/**
+ * Ordre : particularité du magasin pour la mutuelle, puis pour la plateforme, puis défaut commun mutuelle, puis
+ * plateforme. Sans rien : « sur la plateforme » (fonctionnement actuel, inchangé).
+ */
+export function modeEnvoiEffectif(lignes: LigneModeEnvoi[], ownerId: string, plateformeId: string | null, mutuelleId: string | null): ModeEffectif {
+  const cherche = (owner: string | null, champ: "mutuelle_id" | "plateforme_id", id: string | null) =>
+    id ? lignes.find((l) => l.owner_id === owner && l[champ] === id) : undefined;
+  const l = cherche(ownerId, "mutuelle_id", mutuelleId) ?? cherche(ownerId, "plateforme_id", plateformeId)
+    ?? cherche(null, "mutuelle_id", mutuelleId) ?? cherche(null, "plateforme_id", plateformeId);
+  if (!l) return { mode: "plateforme", email: "", pieces: "", note: "", source: "aucun" };
+  return { mode: l.mode, email: l.email, pieces: l.pieces, note: l.note, source: l.owner_id ? "magasin" : "commun" };
+}

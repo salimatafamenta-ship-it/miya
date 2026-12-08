@@ -18,6 +18,8 @@ const categorie = (f: FormData): CategorieRegle => {
   const c = txt(f, "categorie");
   return (c in CATEGORIES_REGLE ? c : "general") as CategorieRegle;
 };
+/** Côté magasin : le type « Sur le site » (navigation) est réservé à la créatrice. */
+const categorieMagasin = (f: FormData): CategorieRegle => { const c = categorie(f); return c === "navigation" ? "general" : c; };
 const domaines = (f: FormData) => [...new Set(txt(f, "domaines", 1000).split(/[\s,;]+/)
   .map((d) => d.toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/^www\./, ""))
   .filter((d) => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(d)))].slice(0, 20);
@@ -176,7 +178,7 @@ export async function adapterRegle(communeId: string, form: FormData) {
   const { supabase, user } = await requireUser();
   const c = await regleCommunePubliee(supabase, communeId);
   if (!c) return;
-  const champs = { titre: txt(form, "titre", 160) || c.titre, texte: txt(form, "texte"), categorie: categorie(form), base_version: c.version, desactivee: false, updated_at: new Date().toISOString() };
+  const champs = { titre: txt(form, "titre", 160) || c.titre, texte: txt(form, "texte"), categorie: categorieMagasin(form), base_version: c.version, desactivee: false, updated_at: new Date().toISOString() };
   const { data: l } = await supabase.from("regles_mutuelles").select("id").eq("owner_id", user.id).eq("origine_id", communeId).maybeSingle();
   if (l) await supabase.from("regles_mutuelles").update(champs).eq("id", l.id).eq("owner_id", user.id);
   else await supabase.from("regles_mutuelles").insert({ ...champs, owner_id: user.id, origine_id: communeId });
@@ -220,7 +222,7 @@ export async function enregistrerReglePropre(id: string | null, form: FormData) 
   const { supabase, user } = await requireUser();
   const titre = txt(form, "titre", 160);
   if (!titre) return;
-  const champs = { titre, texte: txt(form, "texte"), categorie: categorie(form), updated_at: new Date().toISOString() };
+  const champs = { titre, texte: txt(form, "texte"), categorie: categorieMagasin(form), updated_at: new Date().toISOString() };
   let cible = id;
   if (id) await supabase.from("regles_mutuelles").update(champs).eq("id", id).eq("owner_id", user.id).is("origine_id", null);
   else {
@@ -289,5 +291,78 @@ export async function relierAutomatiquement() {
     await supabase.from("acces").update({ plateforme_id: s.plateformeId ?? null, mutuelle_id: s.mutuelleId ?? null })
       .eq("id", s.accesId).eq("owner_id", user.id).is("plateforme_id", null).is("mutuelle_id", null);
   }
+  revalidatePath(PAGE_MAGASIN);
+}
+
+// ---------------- Créateur : rattacher procédures, leçons et documentation au catalogue ----------------
+
+const TABLES_RATTACHABLES = { procedure: "savoir_faire", lecon: "lecons", documentation: "documentation_plateforme" } as const;
+
+/** Rattache (ou détache) un élément existant à une plateforme (« p:<id> ») ou à une mutuelle (« m:<id> »). Une par une. */
+export async function rattacherAuCatalogue(genre: string, id: string, form: FormData) {
+  const db = await createur();
+  const { user } = await requireUser();
+  const t = TABLES_RATTACHABLES[genre as keyof typeof TABLES_RATTACHABLES];
+  if (!t || !/^[0-9a-f-]{36}$/i.test(id)) return;
+  const [g, cible] = txt(form, "lien").split(":");
+  const valide = /^[0-9a-f-]{36}$/i.test(cible ?? "");
+  let requete = db.from(t).update({
+    plateforme_id: g === "p" && valide ? cible : null,
+    mutuelle_id: g === "m" && valide ? cible : null,
+  }).eq("id", id);
+  // Procédures et documentation : seulement celles de la créatrice (jamais celles d'un magasin)
+  if (t !== "lecons") requete = requete.eq("owner_id", user.id);
+  await requete;
+  revalidatePath(PAGE_CREATEUR);
+}
+
+// ---------------- Mode d'envoi des prises en charge ----------------
+// La créatrice fixe le défaut (owner_id null) ; chaque magasin renseigne ses particularités, qui gagnent.
+
+function lireModeEnvoi(form: FormData) {
+  const [g, id] = txt(form, "lien").split(":");
+  if (!["p", "m"].includes(g) || !/^[0-9a-f-]{36}$/i.test(id ?? "")) return null;
+  const mode = ["plateforme", "email", "manuel"].includes(txt(form, "mode")) ? txt(form, "mode") : "plateforme";
+  const email = txt(form, "email", 200);
+  return {
+    cible: g === "p" ? { plateforme_id: id, mutuelle_id: null } : { plateforme_id: null, mutuelle_id: id },
+    valeurs: { mode, email: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : "", pieces: txt(form, "pieces", 300), note: txt(form, "note", 500), updated_at: new Date().toISOString() },
+  };
+}
+
+type DbModes = ReturnType<typeof createAdminClient> | Awaited<ReturnType<typeof requireUser>>["supabase"];
+/** Remplace la ligne existante (même propriétaire, même entrée) ou en crée une. */
+async function ecrireModeEnvoi(db: DbModes, ownerId: string | null, l: NonNullable<ReturnType<typeof lireModeEnvoi>>) {
+  let q = db.from("modes_envoi_pec").select("id");
+  q = ownerId ? q.eq("owner_id", ownerId) : q.is("owner_id", null);
+  q = l.cible.plateforme_id ? q.eq("plateforme_id", l.cible.plateforme_id) : q.eq("mutuelle_id", l.cible.mutuelle_id as string);
+  const { data } = await q.maybeSingle();
+  if (data) await db.from("modes_envoi_pec").update(l.valeurs).eq("id", data.id);
+  else await db.from("modes_envoi_pec").insert({ owner_id: ownerId, ...l.cible, ...l.valeurs });
+}
+
+export async function enregistrerModeEnvoiCommun(form: FormData) {
+  const db = await createur();
+  const l = lireModeEnvoi(form);
+  if (l) await ecrireModeEnvoi(db, null, l);
+  revalidatePath(PAGE_CREATEUR);
+}
+
+export async function supprimerModeEnvoiCommun(id: string) {
+  const db = await createur();
+  await db.from("modes_envoi_pec").delete().eq("id", id).is("owner_id", null);
+  revalidatePath(PAGE_CREATEUR);
+}
+
+export async function enregistrerModeEnvoiMagasin(form: FormData) {
+  const { supabase, user } = await requireUser();
+  const l = lireModeEnvoi(form);
+  if (l) await ecrireModeEnvoi(supabase, user.id, l);
+  revalidatePath(PAGE_MAGASIN);
+}
+
+export async function supprimerModeEnvoiMagasin(id: string) {
+  const { supabase, user } = await requireUser();
+  await supabase.from("modes_envoi_pec").delete().eq("id", id).eq("owner_id", user.id);
   revalidatePath(PAGE_MAGASIN);
 }
