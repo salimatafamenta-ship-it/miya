@@ -40,29 +40,34 @@ export default async function EspaceLayout({ children }: { children: React.React
   const badge = nonLus ?? 0;
   const badgeATraiter = nbInterventions ?? 0;
 
-  // Navigation simplifiée et logique : 5 grands blocs clairs, sans doublons.
+  // Navigation simplifiée et logique : des blocs clairs, sans doublons.
   const groupes: GroupeNav[] = admin ? [
     { liens: [
       { href: "/espace/admin/assistant", label: "Assistant", icone: "assistant" },
       { href: "/espace/a-traiter", label: "À traiter", icone: "taches", badge: badgeATraiter, exact: true },
     ] },
+    // Former Miya : un seul endroit pour construire (la norme), un seul pour valider.
     { titre: "Former Miya", liens: [
-      { href: "/espace/admin/former", label: "Assembler un dossier", icone: "savoir" },
-      { href: "/espace/admin/taches", label: "Actions & Parcours", icone: "taches" },
-      { href: "/espace/admin", label: "Règles & Guides", icone: "lecons", exact: true },
-      { href: "/espace/admin/mutuelles", label: "Mutuelles et plateformes", icone: "mutuelles" },
-      { href: "/espace/admin/automatisations", label: "Automatisations", icone: "missions" },
-      { href: "/espace/missions", label: "Essais & activité", icone: "essais" },
+      { href: "/espace/admin/former", label: "La norme", icone: "savoir" },
+      { href: "/espace/admin", label: "À valider & règles", icone: "lecons", exact: true },
     ] },
-    { titre: "Mon magasin", liens: [
+    // Le magasin du créateur sert de magasin de test : on y essaie, ses réponses ne sont jamais des valeurs par défaut.
+    { titre: "Magasin de test", liens: [
       { href: "/espace/dossiers", label: "Dossiers & Ventes", icone: "dossiers" },
       { href: "/espace/acces", label: "Sites & accès", icone: "acces" },
-      { href: "/espace/connaissances", label: "Habitudes du magasin", icone: "connaissances" },
+      { href: "/espace/connaissances", label: "Ses réponses", icone: "connaissances" },
+      { href: "/espace/missions", label: "Essais & activité", icone: "essais" },
       { href: "/espace/admin/magasin-pilote", label: "Autres outils", icone: "magasin", exact: true },
     ] },
     { titre: "Configuration", liens: [
       { href: "/espace/admin/parametres", label: "Paramètres & Robots", icone: "parametres" },
       { href: "/espace/admin/consommation", label: "Consommation IA", icone: "consommation" },
+    ] },
+    // Pages que « La norme » remplacera : gardées à portée de main, repliées, tant que la bascule n'est pas faite.
+    { titre: "Anciennes pages", replieParDefaut: true, liens: [
+      { href: "/espace/admin/taches", label: "Actions & Parcours", icone: "taches" },
+      { href: "/espace/admin/mutuelles", label: "Mutuelles et plateformes", icone: "mutuelles" },
+      { href: "/espace/admin/automatisations", label: "Automatisations", icone: "missions" },
     ] },
     { titre: "Gestion Sola Santé", replieParDefaut: true, liens: [
       { href: "/espace/admin/pilotage", label: "Pilotage", icone: "pilotage" },
