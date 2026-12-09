@@ -2085,3 +2085,84 @@ main .encaissement-detail .encaisser :is(input,select) { width:100%; min-width:0
 .mutuelles-comparaison { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; padding: 10px; border-radius: 10px; background: var(--warn-bg); }
 .mutuelles-comparaison h3 { font-size: 14px; margin: 0 0 4px; }
 .mutuelles-comparaison .actions-ligne { grid-column: 1 / -1; }
+
+/* ── Former Miya : questionnaire écran par écran, le dossier comme un puzzle ── */
+.content:has(> .former) { max-width: none; padding-top: 16px; padding-bottom: 16px; }
+.former { display: flex; flex-direction: column; min-height: calc(100dvh - 32px); }
+.former-tete { display: flex; align-items: center; gap: 18px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+.former-progression { flex: 1; display: flex; gap: 4px; max-width: 640px; margin: 0 auto; }
+.former-progression span { flex: 1; height: 6px; border-radius: 999px; background: var(--accent-soft); transition: background .4s var(--ease); }
+.former-progression .fait { background: var(--primary); }
+.former-progression .actuel { background: var(--muted); }
+.former-score { font-size: 14px; font-weight: 600; background: var(--sidebar); border-radius: 999px; padding: 5px 12px; white-space: nowrap; }
+.former-scene { flex: 1; display: flex; align-items: center; justify-content: center; padding: 20px 0; min-height: 0; }
+.former-scene.entree-a { animation: former-entree-a .45s var(--ease) both; }
+.former-scene.entree-b { animation: former-entree-b .45s var(--ease) both; }
+@keyframes former-entree-a { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+@keyframes former-entree-b { from { opacity: 0; transform: translateY(24px); } to { opacity: 1; transform: none; } }
+.former h1 { font-size: 32px; line-height: 1.2; letter-spacing: -.03em; font-weight: 650; margin: 0 0 6px; }
+.former-sur { display: block; margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.former-aide { font-size: 16px; color: var(--muted); margin: 0 0 20px; }
+.former-pied { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 14px; border-top: 1px solid var(--border); }
+.former-pied > .muted { flex: 1; text-align: center; }
+.former-accueil { max-width: 680px; }
+.former-avatar { display: inline-flex; width: 64px; height: 64px; border-radius: 50%; background: var(--primary); color: var(--primary-text); align-items: center; justify-content: center; font-size: 26px; font-weight: 700; margin-bottom: 18px; }
+.former-chiffres { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 28px; }
+.former-chiffres div { background: var(--sidebar); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; }
+.former-chiffres strong { font-size: 26px; }
+.former-chiffres span { color: var(--muted); font-size: 14px; }
+.former-grand { min-height: 52px; padding: 12px 28px; font-size: 16px; }
+.former-question { width: 100%; max-width: 640px; }
+.former-question.large { max-width: 960px; }
+.former-options { display: grid; gap: 10px; }
+.former-question.large .former-options { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.former-option { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 14px; border-radius: 14px; border: 1.5px solid var(--border); background: var(--card); color: var(--text); text-align: left; font: inherit; cursor: pointer; transition: border-color .15s, background .15s; }
+.former-option:hover { border-color: var(--primary); }
+.former-option[aria-pressed=true] { border-color: var(--primary); background: var(--sidebar); }
+.former-option strong { display: block; font-size: 15.5px; line-height: 1.3; }
+.former-option small { display: block; font-size: 13px; color: var(--muted); }
+.former-option small.manque { color: var(--err); }
+.former-touche { flex: none; width: 28px; height: 28px; border-radius: 8px; border: 1.5px solid var(--primary); display: inline-flex; align-items: center; justify-content: center; font-size: 12.5px; font-weight: 700; }
+.former-option[aria-pressed=true] .former-touche { background: var(--primary); color: var(--primary-text); }
+.former-etape { width: 100%; max-width: 1180px; display: flex; flex-wrap: wrap; gap: 24px; align-items: stretch; }
+.former-plateau { flex: 999 1 540px; min-width: 0; }
+.former-pieces { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px 22px; padding: 4px 10px 4px 8px; }
+.former-piece { position: relative; min-height: 92px; padding: 10px 14px 10px 18px; border-radius: 12px; border: 0; text-align: left; display: flex; flex-direction: column; gap: 4px; font: inherit; cursor: pointer; transition: transform .2s var(--ease); }
+.former-piece:hover { transform: translateY(-2px); }
+.former-piece[aria-pressed=true] { outline: 3px solid var(--primary); outline-offset: 3px; }
+.former-piece strong { font-size: 14px; line-height: 1.3; }
+.former-piece small { font-size: 12px; font-weight: 600; opacity: .85; }
+.former-piece small:last-child { margin-top: auto; }
+.former-piece.posee, .former-piece.a_valider { color: var(--text); }
+.former-piece.posee { background: var(--ok-bg); }
+.former-piece.a_valider { background: var(--warn-bg); }
+.former-piece.a_trouver { background: var(--card); border: 2px dashed var(--border); color: var(--muted); }
+.former-piece.posee::before, .former-piece.a_valider::before, .former-piece.posee::after, .former-piece.a_valider::after { content: ""; position: absolute; top: 50%; border-radius: 50%; }
+.former-piece.posee::before, .former-piece.a_valider::before { left: -8px; width: 16px; height: 16px; margin-top: -8px; background: var(--bg); }
+.former-piece.posee::after, .former-piece.a_valider::after { right: -9px; width: 18px; height: 18px; margin-top: -9px; background: inherit; }
+.former-detail { flex: 1 1 320px; max-width: 100%; background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }
+.former-detail h2 { font-size: 19px; line-height: 1.3; margin: 0; }
+.former-detail .btn { margin-top: auto; }
+.former-liaisons { list-style: none; margin: 0; padding: 0; }
+.former-liaisons li { position: relative; padding: 5px 0 5px 26px; }
+.former-liaisons li::before { content: ""; position: absolute; left: 6px; top: 0; bottom: 0; width: 2px; background: var(--border); }
+.former-liaisons li:first-child::before { top: 50%; }
+.former-liaisons li:last-child::before { bottom: 50%; }
+.former-liaisons li:only-child::before { display: none; }
+.former-liaisons li::after { content: ""; position: absolute; left: 1px; top: 50%; margin-top: -6px; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--ok); background: var(--ok); }
+.former-liaisons li.manque::after { border-color: var(--err); background: var(--card); }
+.former-liaisons small { display: block; font-size: 12px; font-weight: 600; color: var(--muted); }
+.former-liaisons strong { display: block; font-size: 14px; overflow-wrap: anywhere; }
+.former-liaisons .former-statut { font-weight: 400; color: var(--ok); }
+.former-liaisons .manque .former-statut { color: var(--err); }
+.former-sert { margin: 0; background: var(--sidebar); border-radius: 10px; padding: 8px 12px; font-size: 13px; color: var(--muted); }
+.former-fin { width: 100%; max-width: 900px; text-align: center; }
+.former-recap { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin-bottom: 16px; text-align: left; }
+.former-recap button { background: var(--sidebar); border: 0; border-radius: 14px; padding: 10px 12px; text-align: left; font: inherit; color: var(--text); cursor: pointer; }
+.former-recap button.complete { background: var(--ok-bg); }
+.former-recap small { display: block; font-size: 12.5px; color: var(--muted); }
+.former-manque { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 12px 16px; margin-bottom: 16px; text-align: left; }
+.former-manque div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.former-manque a { padding: 4px 10px; border-radius: 999px; border: 1.5px dashed var(--border); font-size: 13px; font-weight: 600; }
+@media (max-width: 720px) { .former h1 { font-size: 26px; } .former-chiffres { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (prefers-reduced-motion: reduce) { .former-scene.entree-a, .former-scene.entree-b { animation: none; } }

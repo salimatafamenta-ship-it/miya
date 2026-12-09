@@ -8,8 +8,8 @@ import { restaurerVersionTache } from "../../actions";
 import { AssistantCreationTache } from "./AssistantCreationTache";
 
 /** Catalogue des tâches de Miya : brouillons et tâches publiées pour les opticiens. */
-export default async function TachesMiya({ searchParams }: { searchParams: Promise<{ supprimee?: string; erreur?: string; detail?: string; type?: string; q?: string; site?: string; famille?: string; formation?: string; publication?: string; action?: string }> }) {
-  const { supprimee, erreur, detail, type, q="", site="", famille="", formation="", publication="", action } = await searchParams;
+export default async function TachesMiya({ searchParams }: { searchParams: Promise<{ supprimee?: string; erreur?: string; detail?: string; type?: string; q?: string; site?: string; famille?: string; formation?: string; publication?: string; action?: string; titre?: string; acces?: string }> }) {
+  const { supprimee, erreur, detail, type, q="", site="", famille="", formation="", publication="", action, titre: titreInitial = "", acces: accesInitial = "" } = await searchParams;
   const { supabase, user } = await requireUser();
   const [{ data: taches, error: erreurTaches }, { data: acces }, { data: suppressions }, { data: familles }, { data: essais }] = await Promise.all([
     supabase.from("savoir_faire").select("id, titre, site, declencheur, publie, etapes, procedure, updated_at")
@@ -74,7 +74,7 @@ export default async function TachesMiya({ searchParams }: { searchParams: Promi
 
       {ouvrirAssistant && (
         <FenetreAction key={`assistant-${modeInitial}`} titre="Apprendre une tâche à Miya" retour={retour} large>
-          <AssistantCreationTache acces={acces ?? []} modeInitial={modeInitial} typeInitial={typeInitial} />
+          <AssistantCreationTache acces={acces ?? []} modeInitial={modeInitial} typeInitial={typeInitial} titreInitial={titreInitial.slice(0, 200)} accesInitial={accesInitial} />
         </FenetreAction>
       )}
       {erreurTaches&&<p className="error" role="alert">Impossible de charger la bibliothèque.</p>}

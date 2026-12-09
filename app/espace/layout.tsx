@@ -47,6 +47,7 @@ export default async function EspaceLayout({ children }: { children: React.React
       { href: "/espace/a-traiter", label: "À traiter", icone: "taches", badge: badgeATraiter, exact: true },
     ] },
     { titre: "Former Miya", liens: [
+      { href: "/espace/admin/former", label: "Assembler un dossier", icone: "savoir" },
       { href: "/espace/admin/taches", label: "Actions & Parcours", icone: "taches" },
       { href: "/espace/admin", label: "Règles & Guides", icone: "lecons", exact: true },
       { href: "/espace/admin/mutuelles", label: "Mutuelles et plateformes", icone: "mutuelles" },

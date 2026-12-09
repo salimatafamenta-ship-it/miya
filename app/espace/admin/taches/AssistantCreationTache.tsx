@@ -15,15 +15,20 @@ export function AssistantCreationTache({
   acces,
   modeInitial = "editeur",
   typeInitial = "action",
+  titreInitial = "",
+  accesInitial = "",
 }: {
   acces: AccesOption[];
   modeInitial?: ModeCreation;
   typeInitial?: TypeTache;
+  /** Pré-remplissage quand on arrive depuis « Former Miya » (pièce manquante du puzzle). */
+  titreInitial?: string;
+  accesInitial?: string;
 }) {
   const [typeTache, setTypeTache] = useState<TypeTache>(typeInitial);
   const [mode, setMode] = useState<ModeCreation>(modeInitial);
-  const [titre, setTitre] = useState("");
-  const [accesId, setAccesId] = useState("");
+  const [titre, setTitre] = useState(titreInitial);
+  const [accesId, setAccesId] = useState(acces.some((a) => a.id === accesInitial) ? accesInitial : "");
   const [declencheur, setDeclencheur] = useState(typeInitial === "action" ? "etape" : "manuel");
 
   const choisirType = (t: TypeTache) => {
