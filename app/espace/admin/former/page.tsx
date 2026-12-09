@@ -1,9 +1,11 @@
+import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { etapesDe, LIBELLE_DECLENCHEUR } from "@/lib/taches-miya";
 import { formationTache, type EssaiCatalogue } from "@/lib/catalogue-miya";
-import { carteRemplie, type Carte, type Process } from "@/lib/cartes-plateformes";
+import { carteRemplie, processEnTexte, type Carte, type Process } from "@/lib/cartes-plateformes";
 import { LOGICIELS } from "@/lib/former-miya";
+import { OPTIONS_PLATEFORME } from "@/lib/connaissances";
 import { TableauNorme, type ElementNorme, type GroupeNorme } from "./TableauNorme";
 
 const ACQUIS = new Set(["maitrisee", "test_reussi", "validee"]);
@@ -12,6 +14,7 @@ const sansAccent = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toL
 /** La norme : tout ce que Miya sait, relié. Fiches (à qui elle parle), actions (ce qu'elle fait), parcours (dans quel ordre). */
 export default async function LaNorme() {
   const { supabase, user } = await requireUser();
+  if (user.app_metadata?.role !== "admin") redirect("/espace");
   const db = createAdminClient();
   const [t, a, e, p, m, l, ca, pr] = await Promise.all([
     supabase.from("savoir_faire").select("id, titre, site, declencheur, publie, etapes, procedure").eq("owner_id", user.id).order("titre"),
@@ -51,6 +54,7 @@ export default async function LaNorme() {
     fichesDirectes.set(tache.id, f); briques.set(tache.id, b);
   }
   const existe = new Set(taches.map((x) => x.id as string));
+  const titreDe = new Map(taches.map((x) => [x.id as string, (x.titre as string) ?? "Sans titre"]));
   const versTache = (tache: (typeof taches)[number]): ElementNorme => {
     const formation = formationTache(tache, essais);
     const actions = [...(briques.get(tache.id) ?? [])].filter((id) => existe.has(id));
@@ -61,6 +65,8 @@ export default async function LaNorme() {
       etat: ACQUIS.has(formation.statut) ? "ok" : "todo", libelle: formation.libelle,
       note: tache.publie ? "Publiée aux opticiens" : "Pas encore publiée",
       liens: [...actions.map((id) => `t:${id}`), ...fiches],
+      detail: { genre: "tache", parcours: tache.declencheur !== "etape",
+        etapes: etapesDe(tache).map((x) => ({ texte: x.texte ?? "", action: x.brique ? titreDe.get(x.brique) ?? "Action supprimée" : null, actionId: x.brique && existe.has(x.brique) ? `t:${x.brique}` : null })) },
     };
   };
 
@@ -73,6 +79,8 @@ export default async function LaNorme() {
       id: `${genre === "plateforme" ? "p" : "m"}:${x.id}`, nom: x.nom, href: `/espace/admin/mutuelles/carte/${genre}/${x.id}`,
       etat: remplie ? "ok" : "todo", libelle: remplie ? "Fiche remplie" : "Fiche à remplir",
       note: x.publie ? "Publiée aux opticiens" : "Brouillon", liens: lies,
+      detail: (() => { const c = carteDe(genre, x.id); return { genre: "carte" as const, type: genre, uuid: x.id, reponses: (c?.reponses ?? {}) as Record<string, string>,
+        processPec: c?.process_pec_id ?? null, processFacturation: c?.process_facturation_id ?? null, consignes: c?.consignes ?? "" }; })(),
     };
   };
   const autres = acces.filter((x) => ficheDeAcces.get(x.id) === `a:${x.id}`);
@@ -104,5 +112,7 @@ export default async function LaNorme() {
     logiciel.note = n.length ? "Actions et parcours qui passent par ce logiciel" : "Rien n'est encore appris sur ce logiciel";
   }
 
-  return <TableauNorme fiches={fiches} actions={actions} parcours={parcours} />;
+  const listeProcess = [...process.values()].map((x) => ({ id: x.id, nom: x.nom, etape: x.etape, texte: processEnTexte(x) }));
+  return <TableauNorme fiches={fiches} actions={actions} parcours={parcours} process={listeProcess}
+    options={{ canal: [...OPTIONS_PLATEFORME.canal], simulation: [...OPTIONS_PLATEFORME.simulation], reglement: [...OPTIONS_PLATEFORME.reglement] }} />;
 }

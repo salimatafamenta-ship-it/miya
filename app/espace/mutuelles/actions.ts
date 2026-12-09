@@ -26,6 +26,7 @@ const domaines = (f: FormData) => [...new Set(txt(f, "domaines", 1000).split(/[\
 const urlPropre = (u: string) => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : ""; } catch { return ""; } };
 
 const PAGE_CREATEUR = "/espace/admin/mutuelles";
+const PAGE_NORME = "/espace/admin/former";
 const PAGE_MAGASIN = "/espace/mutuelles";
 type Table = "mutuelles" | "plateformes_tp";
 const table = (k: string): Table => (k === "plateforme" ? "plateformes_tp" : "mutuelles");
@@ -376,6 +377,7 @@ export async function enregistrerCarte(genre: string, id: string, form: FormData
   await ecrireCarte(db, cible, { reponses, process_pec_id: process("process_pec_id"), process_facturation_id: process("process_facturation_id") });
   revalidatePath(PAGE_CREATEUR);
   revalidatePath(pageCarte(genre, id));
+  revalidatePath(PAGE_NORME);
 }
 
 /** Consignes de navigation de la plateforme (« Apprentissage Miya »), lues par Miya dans tous les magasins. */
@@ -385,6 +387,7 @@ export async function enregistrerConsignesCarte(genre: string, id: string, form:
   if (!cible) return;
   await ecrireCarte(db, cible, { consignes: txt(form, "consignes", 8000) });
   revalidatePath(pageCarte(genre, id));
+  revalidatePath(PAGE_NORME);
 }
 
 /**
