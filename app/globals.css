@@ -2189,5 +2189,11 @@ main .encaissement-detail .encaisser :is(input,select) { width:100%; min-width:0
 .norme-panneau fieldset { border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
 .norme-etapes { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
 .norme-relies { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.norme-champ { display: flex; flex-direction: column; gap: 4px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.norme-coches { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow-y: auto; }
+.norme-panneau .norme-coches label, .norme-panneau label.row { flex-direction: row; align-items: center; gap: 8px; }
+.norme-radio { flex-direction: row !important; align-items: flex-start; gap: 8px !important; }
+.norme-reglage { border: 1px solid var(--primary); border-radius: 12px; padding: 12px; background: var(--bg); }
+.norme-ajout { margin-top: 6px; }
 .norme.avec-panneau { padding-right: min(440px, 40vw); max-width: none; }
 @media (max-width: 980px) { .norme-colonnes { grid-template-columns: 1fr; } .norme.avec-panneau { padding-right: 0; } }

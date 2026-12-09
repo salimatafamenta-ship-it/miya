@@ -3,24 +3,25 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ArrowRight, Check, Play, Plus, X } from "lucide-react";
-import { enregistrerCarte, enregistrerConsignesCarte } from "@/app/espace/mutuelles/actions";
+import { ajouterFiche, couperChamp, enregistrerChamp, enregistrerFiche, supprimerChamp } from "./actions";
+import { champsDeFiche, GENRES_FICHE, QUI_REPOND, SEPARATEUR_REPONSES, TYPES_CHAMP, type ChampNorme, type GenreFiche, type QuiRepond, type TypeChamp } from "@/lib/norme";
 
-export type DetailCarte = {
-  genre: "carte"; type: "plateforme" | "mutuelle"; uuid: string; reponses: Record<string, string>;
-  processPec: string | null; processFacturation: string | null; consignes: string;
+export type DetailFiche = {
+  genre: "fiche"; genreFiche: GenreFiche; reponses: Record<string, string>;
+  /** Plateformes et mutuelles : façons de faire partagées et « Où cliquer ». */
+  carte?: { processPec: string | null; processFacturation: string | null; consignes: string };
 };
 export type DetailTache = { genre: "tache"; parcours: boolean; etapes: { texte: string; action: string | null; actionId: string | null }[] };
 export type ProcessNorme = { id: string; nom: string; etape: string; texte: string };
-export type OptionsNorme = { canal: string[]; simulation: string[]; reglement: string[] };
 
 export type ElementNorme = {
   id: string; nom: string; href: string | null;
   etat: "ok" | "todo" | "neutre"; libelle: string; note: string;
   /** Identifiants des éléments dont celui-ci se sert (fiches, actions). */
   liens: string[];
-  detail?: DetailCarte | DetailTache;
+  detail?: DetailFiche | DetailTache;
 };
-export type GroupeNorme = { titre: string; elements: ElementNorme[] };
+export type GroupeNorme = { titre: string; genre?: GenreFiche; elements: ElementNorme[] };
 
 const COLONNES = [
   { cle: "fiches", titre: "Fiches", aide: "À qui Miya parle : logiciels, plateformes, mutuelles, verriers." },
@@ -29,7 +30,7 @@ const COLONNES = [
 ] as const;
 
 /** Le tableau à trois colonnes : on clique sur un élément, tout ce qui lui est relié reste allumé. */
-export function TableauNorme(props: { fiches: GroupeNorme[]; actions: GroupeNorme[]; parcours: GroupeNorme[]; process: ProcessNorme[]; options: OptionsNorme }) {
+export function TableauNorme(props: { fiches: GroupeNorme[]; actions: GroupeNorme[]; parcours: GroupeNorme[]; process: ProcessNorme[]; champs: ChampNorme[]; pret: boolean }) {
   const [choisi, setChoisi] = useState<string | null>(null);
   const tous = useMemo(() => [...props.fiches, ...props.actions, ...props.parcours].flatMap((g) => g.elements), [props]);
   const relies = useMemo(() => {
@@ -81,6 +82,7 @@ export function TableauNorme(props: { fiches: GroupeNorme[]; actions: GroupeNorm
                       </li>
                     ))}
                   </ul>
+                  {props.pret && (g.genre === "logiciel" || g.genre === "verrier" || g.genre === "autre") && <AjoutFiche genre={g.genre} />}
                 </div>
               ))}
               {col.cle === "fiches" && <Link className="btn fantome petit" href="/espace/admin/mutuelles"><Plus size={16} aria-hidden />Ajouter une plateforme ou une mutuelle</Link>}
@@ -101,7 +103,10 @@ export function TableauNorme(props: { fiches: GroupeNorme[]; actions: GroupeNorm
             {element.note && <span className="muted"> {element.note}</span>}
           </p>
 
-          {element.detail?.genre === "carte" && <FicheCarte key={element.id} d={element.detail} nom={element.nom} process={props.process} options={props.options} />}
+          {element.detail?.genre === "fiche" && (props.pret
+            ? <FicheNorme key={element.id} id={element.id} d={element.detail} nom={element.nom} process={props.process} champs={props.champs}
+                memeGenre={tous.filter((x) => x.detail?.genre === "fiche" && x.detail.genreFiche === (element.detail as DetailFiche).genreFiche)} />
+            : <p className="muted">Les champs seront disponibles dès que la mise à jour de la base de données aura été appliquée.</p>)}
 
           {element.detail?.genre === "tache" && (
             <section className="stack">
@@ -144,55 +149,155 @@ export function TableauNorme(props: { fiches: GroupeNorme[]; actions: GroupeNorm
   );
 }
 
-/** La fiche d'une plateforme ou d'une mutuelle, modifiable sur place (mêmes champs que la page complète). */
-function FicheCarte({ d, nom, process, options }: { d: DetailCarte; nom: string; process: ProcessNorme[]; options: OptionsNorme }) {
-  const [fait, setFait] = useState<"" | "fiche" | "consignes">("");
-  const r = d.reponses;
-  const choix = (name: keyof OptionsNorme, label: string) => (
-    <label>{label}<select name={name} defaultValue={r[name] ?? ""}>
-      <option value="">Non renseigné</option>
-      {options[name].map((o) => <option key={o} value={o}>{o}</option>)}
-    </select></label>
+function AjoutFiche({ genre }: { genre: "logiciel" | "verrier" | "autre" }) {
+  const [ouvert, setOuvert] = useState(false);
+  if (!ouvert) return <button type="button" className="btn fantome petit norme-ajout" onClick={() => setOuvert(true)}><Plus size={16} aria-hidden />Ajouter</button>;
+  return (
+    <form className="row norme-ajout" action={async (f) => { await ajouterFiche(genre, f); setOuvert(false); }}>
+      <input name="nom" required maxLength={120} placeholder="Nom" aria-label="Nom de la fiche" autoFocus />
+      <button className="btn primaire petit">Ajouter</button>
+      <button type="button" className="btn fantome petit" onClick={() => setOuvert(false)}>Annuler</button>
+    </form>
   );
+}
+
+const CLASSE_QUI: Record<QuiRepond, string> = { tous: "succes", defaut: "", opticien: "attention" };
+
+/** Une fiche de la norme : ses champs, modifiables sur place, et le réglage de chaque champ. */
+function FicheNorme({ id, d, nom, process, champs, memeGenre }: {
+  id: string; d: DetailFiche; nom: string; process: ProcessNorme[]; champs: ChampNorme[]; memeGenre: ElementNorme[];
+}) {
+  const [fait, setFait] = useState(false);
+  const [regle, setRegle] = useState<string | null>(null);
+  const miens = champsDeFiche(champs, d.genreFiche, id);
+  const r = d.reponses;
   const partage = (name: string, etape: string, valeur: string | null) => (
-    <label>Façon de faire partagée
+    <label>Façon de faire partagée ({etape === "pec" ? "prise en charge" : "facturation"})
       <select name={name} defaultValue={valeur ?? ""}>
         <option value="">Aucune : je précise ci-dessous</option>
         {process.filter((p) => p.etape === etape).map((p) => <option key={p.id} value={p.id}>{p.nom} — {p.texte}</option>)}
       </select>
     </label>
   );
+  const saisie = (c: ChampNorme) => {
+    const name = `c_${c.cle}`;
+    const v = r[c.cle] ?? "";
+    if (c.type === "oui_non" || (c.type === "choix" && !c.plusieurs)) {
+      const options = c.type === "oui_non" ? ["Oui", "Non"] : c.options;
+      return (
+        <select name={name} defaultValue={v} aria-label={c.nom}>
+          <option value="">Non renseigné</option>
+          {v && !options.includes(v) && <option value={v}>{v}</option>}
+          {options.map((o) => <option key={o} value={o}>{o}</option>)}
+        </select>
+      );
+    }
+    if (c.type === "choix") {
+      const coches = v.split(SEPARATEUR_REPONSES);
+      return <span className="norme-coches">{c.options.map((o) => <label key={o} className="row"><input type="checkbox" name={name} value={o} defaultChecked={coches.includes(o)} />{o}</label>)}</span>;
+    }
+    if (c.type === "etapes" || c.type === "carnet") {
+      return <textarea name={name} rows={4} maxLength={4000} defaultValue={v} aria-label={c.nom}
+        placeholder={c.type === "etapes" ? "Une étape par ligne, dans l'ordre" : "Un cas par ligne. À remplir au fil de l'eau."} />;
+    }
+    return <input name={name} maxLength={1000} defaultValue={v} aria-label={c.nom} />;
+  };
   return (
     <>
-      <form className="stack" action={async (f) => { await enregistrerCarte(d.type, d.uuid, f); setFait("fiche"); }} onChange={() => setFait("")}>
-        <p className="muted">Réponse par défaut pour tous les opticiens. Chacun peut la changer pour son magasin.</p>
-        <fieldset className="stack"><legend>Prise en charge</legend>
-          {partage("process_pec_id", "pec", d.processPec)}
-          {choix("canal", "Comment se fait la prise en charge")}
-          <label>Adresse e-mail (si par e-mail)<input name="email_pec" type="email" maxLength={200} defaultValue={r.email_pec} /></label>
-          <label>Pièces à joindre<input name="pieces" maxLength={500} defaultValue={r.pieces} placeholder="ex. ordonnance, devis signé, carte mutuelle" /></label>
-          {choix("simulation", "Simulation (devis) d'abord sur la plateforme ?")}
-          <label>Verriers ou marques imposés<input name="verriers_imposes" maxLength={500} defaultValue={r.verriers_imposes} placeholder="ex. deux ou trois verriers à choisir dans une liste" /></label>
-        </fieldset>
-        <fieldset className="stack"><legend>Facturation</legend>
-          {partage("process_facturation_id", "facturation", d.processFacturation)}
-          {choix("reglement", "Comment le magasin est payé de la part mutuelle")}
-          <label>Ce qu&apos;il faut envoyer après la facture, et comment<input name="facturation" maxLength={1000} defaultValue={r.facturation} /></label>
-        </fieldset>
-        <label>Refus et cas particuliers<textarea name="habitudes" rows={3} maxLength={2000} defaultValue={r.habitudes} placeholder="À remplir au fil de l'eau" /></label>
+      <form className="stack" action={async (f) => { await enregistrerFiche(id, d.genreFiche, f); setFait(true); }} onChange={() => setFait(false)}>
+        {miens.length === 0 && !d.carte && <p className="muted">Cette fiche n&apos;a pas encore de champ.</p>}
+        {miens.map((c) => (
+          <div key={c.id} className="norme-champ">
+            <div className="row between">
+              <strong>{c.nom}</strong>
+              <span className="row">
+                <span className={`chip ${CLASSE_QUI[c.qui]}`}>{QUI_REPOND[c.qui].court}</span>
+                <button type="button" className="link" onClick={() => setRegle(regle === c.id ? null : c.id)}>Régler</button>
+              </span>
+            </div>
+            {c.question && <span className="muted">{c.question}</span>}
+            {c.qui === "opticien"
+              ? <span className="muted">{c.options.length ? `Choix proposés à l'opticien : ${c.options.join(", ")}` : c.type === "oui_non" ? "L'opticien répond oui ou non." : "L'opticien répond librement."}</span>
+              : saisie(c)}
+          </div>
+        ))}
+        {d.carte && (
+          <>
+            {partage("process_pec_id", "pec", d.carte.processPec)}
+            {partage("process_facturation_id", "facturation", d.carte.processFacturation)}
+            <div className="norme-champ">
+              <strong>Où cliquer sur {nom}</strong>
+              <textarea name="consignes" rows={5} maxLength={8000} defaultValue={d.carte.consignes} aria-label={`Où cliquer sur ${nom}`}
+                placeholder={"Une étape par ligne, par exemple :\n1. Menu « Tiers payant »\n2. « Nouvelle demande »\n3. Saisir le n° adhérent sans espaces"} />
+            </div>
+          </>
+        )}
         <span className="actions-ligne">
           <button className="btn primaire petit">Enregistrer la fiche</button>
-          {fait === "fiche" && <span className="chip succes"><Check size={14} aria-hidden />Enregistré</span>}
+          {fait && <span className="chip succes"><Check size={14} aria-hidden />Enregistré</span>}
         </span>
       </form>
-      <form className="stack" action={async (f) => { await enregistrerConsignesCarte(d.type, d.uuid, f); setFait("consignes"); }} onChange={() => setFait("")}>
-        <label>Où cliquer sur {nom}
-          <textarea name="consignes" rows={5} maxLength={8000} defaultValue={d.consignes} placeholder={"Une étape par ligne, par exemple :\n1. Menu « Tiers payant »\n2. « Nouvelle demande »\n3. Saisir le n° adhérent sans espaces"} /></label>
-        <span className="actions-ligne">
-          <button className="btn secondaire petit">Enregistrer « Où cliquer »</button>
-          {fait === "consignes" && <span className="chip succes"><Check size={14} aria-hidden />Enregistré</span>}
-        </span>
-      </form>
+
+      {regle && regle !== "nouveau" && miens.filter((c) => c.id === regle).map((c) => (
+        <ReglageChamp key={c.id} champ={c} genre={d.genreFiche} ficheId={id} memeGenre={memeGenre} fermer={() => setRegle(null)} />
+      ))}
+      {regle === "nouveau"
+        ? <ReglageChamp champ={null} genre={d.genreFiche} ficheId={id} memeGenre={memeGenre} fermer={() => setRegle(null)} />
+        : <button type="button" className="btn secondaire petit" onClick={() => setRegle("nouveau")}><Plus size={16} aria-hidden />Ajouter un champ</button>}
     </>
+  );
+}
+
+/** « Régler ce champ » : son nom, sa question, le type de réponse, les choix, qui répond, dans quelles fiches. */
+function ReglageChamp({ champ, genre, ficheId, memeGenre, fermer }: {
+  champ: ChampNorme | null; genre: GenreFiche; ficheId: string; memeGenre: ElementNorme[]; fermer: () => void;
+}) {
+  const [type, setType] = useState<TypeChamp>(champ?.type ?? "texte");
+  const porteeInitiale = !champ || !champ.fiches.length ? "toutes" : champ.fiches.length === 1 && champ.fiches[0] === ficheId ? "celle_ci" : "choisies";
+  const [portee, setPortee] = useState(porteeInitiale);
+  return (
+    <section className="norme-reglage stack">
+      <div className="row between"><h3>{champ ? `Régler « ${champ.nom} »` : "Nouveau champ"}</h3>
+        <button type="button" className="btn fantome petit" onClick={fermer}><X size={16} aria-hidden />Fermer</button></div>
+      <form className="stack" action={async (f) => { await enregistrerChamp(champ?.id ?? null, genre, ficheId, f); fermer(); }}>
+        <label>Nom du champ<input name="nom" required maxLength={120} defaultValue={champ?.nom} /></label>
+        <label>Question posée<input name="question" maxLength={300} defaultValue={champ?.question} placeholder="Facultatif" /></label>
+        <label>Type de réponse
+          <select name="type" value={type} onChange={(e) => setType(e.target.value as TypeChamp)}>
+            {Object.entries(TYPES_CHAMP).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        </label>
+        {type === "choix" && (
+          <>
+            <label>Choix proposés (un par ligne)<textarea name="options" rows={4} defaultValue={champ?.options.join("\n")} /></label>
+            <label className="row"><input type="checkbox" name="plusieurs" defaultChecked={champ?.plusieurs} />Plusieurs réponses possibles</label>
+          </>
+        )}
+        <fieldset className="stack"><legend>Qui répond ?</legend>
+          {Object.entries(QUI_REPOND).map(([k, v]) => (
+            <label key={k} className="norme-radio"><input type="radio" name="qui" value={k} defaultChecked={(champ?.qui ?? "defaut") === k} />
+              <span><strong>{v.court}</strong><br /><span className="muted">{v.aide}</span></span></label>
+          ))}
+        </fieldset>
+        <fieldset className="stack"><legend>Dans quelles fiches ?</legend>
+          {[["toutes", `Toutes les ${GENRES_FICHE[genre]}`], ["celle_ci", "Cette fiche seulement"], ["choisies", "Je choisis les fiches"]].map(([k, v]) => (
+            <label key={k} className="row"><input type="radio" name="portee" value={k} checked={portee === k} onChange={() => setPortee(k)} />{v}</label>
+          ))}
+          {portee === "choisies" && (
+            <span className="norme-coches">{memeGenre.map((x) => (
+              <label key={x.id} className="row"><input type="checkbox" name="fiches" value={x.id} defaultChecked={champ ? champ.fiches.includes(x.id) : x.id === ficheId} />{x.nom}</label>
+            ))}</span>
+          )}
+        </fieldset>
+        <button className="btn primaire petit">{champ ? "Enregistrer le réglage" : "Ajouter ce champ"}</button>
+      </form>
+      {champ && (
+        <span className="actions-ligne">
+          <form action={async () => { await couperChamp(champ.id); fermer(); }}><button className="btn secondaire petit">Couper en deux</button></form>
+          <form action={async () => { if (window.confirm(`Supprimer le champ « ${champ.nom} » de la norme ?`)) { await supprimerChamp(champ.id); fermer(); } }}>
+            <button className="btn fantome petit">Supprimer ce champ</button></form>
+        </span>
+      )}
+    </section>
   );
 }
