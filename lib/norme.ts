@@ -1,40 +1,75 @@
-// La norme (Former Miya) : les champs de chaque genre de fiche, réglables par la créatrice.
+// La norme (Former Miya) : fiches, champs réglables, actions et parcours, et la logique de leur état.
 // Pas d'import serveur : partagé entre la page, ses actions et l'écran.
 
-export const GENRES_FICHE = { logiciel: "logiciels", plateforme: "plateformes", mutuelle: "mutuelles", verrier: "verriers", autre: "autres sites" } as const;
+export const GENRES_FICHE = { logiciel: "logiciel", plateforme: "plateforme", mutuelle: "mutuelle", verrier: "verrier", autre: "autre site" } as const;
 export type GenreFiche = keyof typeof GENRES_FICHE;
 
-export const TYPES_CHAMP = {
-  texte: "Texte libre", choix: "Choix dans une liste", oui_non: "Oui ou non", etapes: "Liste d'étapes", carnet: "Carnet de cas (au fil de l'eau)",
-} as const;
+export const TYPES_CHAMP = { texte: "Texte libre", choix: "Choix dans une liste", oui_non: "Oui ou non", etapes: "Liste d’étapes", carnet: "Carnet de cas" } as const;
 export type TypeChamp = keyof typeof TYPES_CHAMP;
 
 /** Qui répond : la norme pour tous, la norme par défaut (modifiable), ou l'opticien. */
 export const QUI_REPOND = {
-  tous: { court: "Règle générale", aide: "Vous répondez une fois. Ça vaut pour tous les opticiens, qui ne voient pas la question." },
-  defaut: { court: "Par défaut", aide: "Vous donnez une réponse. L'opticien la reçoit et peut la changer pour son magasin." },
-  opticien: { court: "L'opticien répond", aide: "Pas de réponse dans la norme. Vous préparez les choix, l'opticien répond." },
+  tous: { court: "Règle générale", aide: "Vous répondez une fois ici. Ça vaut pour tous les opticiens, ils ne voient pas la question." },
+  defaut: { court: "Par défaut", aide: "Vous donnez une réponse ici. L’opticien la reçoit et peut la changer pour son magasin." },
+  opticien: { court: "L’opticien répond", aide: "Pas de réponse dans la norme : il répond à l’inscription." },
 } as const;
 export type QuiRepond = keyof typeof QUI_REPOND;
 
 export type ChampNorme = {
   id: string; genre: GenreFiche; cle: string; nom: string; question: string; type: TypeChamp;
   options: string[]; plusieurs: boolean; qui: QuiRepond; fiches: string[]; ordre: number;
+  facultatif: boolean; options_fiche: Record<string, string[]>;
+};
+export type FicheNorme = {
+  /** « p:<uuid> » plateforme, « m:<uuid> » mutuelle, « f:<uuid> » logiciel, verrier ou autre site. */
+  id: string; nom: string; genre: GenreFiche; reponses: Record<string, string>; confirmes: string[];
+  /** Ce que le magasin de test a enregistré comme accès (noms seulement) : jamais une réponse de la norme. */
+  acces: string; supprimable: boolean;
+};
+export type OuAction = "logiciel" | "plateforme" | "verrier" | "dossier";
+export type ActionNorme = {
+  id: string; nom: string; ou: OuAction; nEtapes: number; essayee: boolean;
+  /** Genres de fiches que l'action lit, et logiciels (fiches) pour lesquels son chemin est écrit. */
+  genres: GenreFiche[]; logiciels: string[]; href: string;
+};
+export type GroupeParcours = "Nouvelle vente" | "Bouton du dossier" | "Suivi automatique";
+export type ParcoursNorme = {
+  id: string; nom: string; groupe: GroupeParcours; chaine: string[]; nLibres: number;
+  plans: { id: string; libelle: string; actif: boolean }[]; href: string;
+};
+export type DonneesNorme = {
+  champs: ChampNorme[]; fiches: FicheNorme[]; actions: ActionNorme[]; parcours: ParcoursNorme[];
+  /** Sites du magasin de test pas encore rangés dans une fiche, par genre : [nom, précision]. */
+  connus: Partial<Record<GenreFiche, [string, string][]>>;
+  pret: boolean;
 };
 
-export const SEPARATEUR_REPONSES = " ; ";
+/** Plusieurs réponses à un même champ ; les étapes et les cas, eux, sont rangés une ligne chacun. */
+export const SEP = " ; ";
+export const SEP_LIGNES = "\n";
+export const PROPRE_PORTAIL = "Son propre portail", SELON_CARTE = "Ça dépend de la carte";
 
-/** Les champs d'une fiche, dans l'ordre : ceux de son genre, sauf ceux réservés à d'autres fiches. */
 export function champsDeFiche(champs: readonly ChampNorme[], genre: GenreFiche, ficheId: string): ChampNorme[] {
   return champs.filter((c) => c.genre === genre && (!c.fiches.length || c.fiches.includes(ficheId)))
     .sort((a, b) => a.ordre - b.ordre || a.nom.localeCompare(b.nom, "fr"));
 }
-
-/** Champs qui attendent encore une réponse de la norme (le carnet et les réponses de l'opticien ne bloquent pas). */
-export function champsARemplir(champs: readonly ChampNorme[], reponses: Record<string, string>): ChampNorme[] {
-  return champs.filter((c) => c.qui !== "opticien" && c.type !== "carnet" && !(reponses[c.cle] ?? "").trim());
+/** Champ qui ne bloque jamais une fiche : facultatif, ou carnet rempli au fil de l'eau. */
+export const estLibre = (c: ChampNorme) => c.facultatif || c.type === "carnet";
+export const valeur = (f: FicheNorme, c: ChampNorme) => (f.reponses[c.cle] ?? "").trim();
+export const estVide = (f: FicheNorme, c: ChampNorme) => c.qui !== "opticien" && !valeur(f, c) && !estLibre(c);
+export function estConfirme(f: FicheNorme, c: ChampNorme) {
+  if (c.qui === "opticien") return true;
+  if (!valeur(f, c)) return estLibre(c);
+  return f.confirmes.includes(c.cle);
 }
-
+export type Etat = "pret" | "conf" | "trou";
+export const etatChamp = (f: FicheNorme, c: ChampNorme): Etat => estVide(f, c) ? "trou" : estConfirme(f, c) ? "pret" : "conf";
+export function etatFicheChamps(f: FicheNorme, champs: readonly ChampNorme[]): Etat {
+  const cs = champsDeFiche(champs, f.genre, f.id);
+  if (cs.some((c) => estVide(f, c))) return "trou";
+  return cs.some((c) => !estConfirme(f, c)) ? "conf" : "pret";
+}
+export function lignes(v: string): string[] { return v.split(/\r?\n/).map((x) => x.replace(/^\s*(?:\d+[.)]|[-•›])\s*/, "").trim()).filter(Boolean); }
 export function cleDepuisNom(nom: string): string {
   return nom.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 50) || "champ";
 }
