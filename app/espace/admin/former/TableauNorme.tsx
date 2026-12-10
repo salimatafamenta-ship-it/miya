@@ -508,7 +508,10 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
               return lab2 ? { regl: "", rg: null, toast: `Champ coupé en deux : « ${nom} » et « ${lab2} ». Cliquez sur chacun pour le régler.` } : { toast: "Ce champ a déjà été coupé : réglez sa « précision », à droite." };
             })}>Couper en deux</button>
             <button className="nm-btn" disabled={enCours} onClick={() => {
-              if (UTILISES.includes(c.cle)) return dire(`« ${nom} » est déjà lu par Miya : impossible de le supprimer. Vous pouvez le renommer ou changer qui répond.`);
+              const msg = UTILISES.includes(c.cle)
+                ? `Supprimer « ${nom} » ? Miya se sert de ce champ aujourd’hui. Il disparaît de toutes les fiches ${GENRES_FICHE[g]} de la norme ; les réponses déjà écrites restent gardées, mais vous ne les verrez plus ici.`
+                : `Supprimer « ${nom} » de toutes les fiches ${GENRES_FICHE[g]} ?`;
+              if (!window.confirm(msg)) return;
               agir(async () => { await supprimerChamp(c.id); return { regl: "", rg: null, toast: `Champ « ${nom} » supprimé.` }; });
             }}>Supprimer ce champ</button>
             <button className="nm-lien" onClick={() => maj({ regl: "", rg: null })}>Annuler</button>
@@ -656,7 +659,7 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
           <main className={st.flip ? "nm-inA" : "nm-inB"} style={{ flex: 1, minWidth: 0, minHeight: 0, overflow: "auto", display: "flex", flexDirection: "column" }}>{main}</main>
           {cote(`Fiche ${GENRES_FICHE[g]}`, f.nom, "Cliquez sur une ligne pour la régler : nom, type de réponse, choix, qui répond.", slots, g === "logiciel" ? null : () => maj({ champ: "nom", champLab: "", corr: "", regl: "", chOu: null }), g)}
         </div>
-        {pied("Tout ce que vous enregistrez ici vaut pour tous les opticiens.")}
+        {pied("Tout ce que vous enregistrez ici vaut pour tous les opticiens.", g === "logiciel" ? undefined : <button className="nm-btn" onClick={() => maj({ vue: "inscrit", insc: { ...st.insc, genre: g, fiche: fid } })}>Voir comme l’opticien</button>)}
       </div>
     );
   }
@@ -808,8 +811,40 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
     const csl = il ? chemins(il) : [], nEcrits = csl.filter((c) => c.ecrit).length, el = il ? etatF(il) : "trou";
     const facon = (k: string, nom: string) => { const c = st.insc[k]; return recu(nom, !c ? ATT : `Façon « ${c} » : à relier à sa version de l’action dans la norme, pour qu’il la reçoive par défaut.`, c ? LOOK.trou : LIBRE); };
     const question = (n: string) => <p style={{ margin: "16px 0 6px", fontSize: 15.5, fontWeight: 650 }}>{n}</p>;
-    const ensuite = (["plateforme", "mutuelle", "verrier", "autre"] as GenreFiche[]).map((g) => ({ g, noms: ["Accès", ...d.champs.filter((c) => c.genre === g && c.qui === "opticien" && !c.fiches.length).sort((a, b) => a.ordre - b.ordre).map((c) => c.nom)] }));
-    const TITRE: Record<string, string> = { plateforme: "Pour chaque plateforme qu’il utilise", mutuelle: "Pour chaque mutuelle", verrier: "Pour chaque verrier", autre: "Pour chaque autre site" };
+    const GA: GenreFiche[] = (["plateforme", "mutuelle", "verrier", "autre"] as GenreFiche[]).filter((x) => LISTE[x].length);
+    const gA = GA.includes(st.insc.genre as GenreFiche) ? (st.insc.genre as GenreFiche) : GA[0];
+    const fA = gA ? (LISTE[gA].find((x) => x.id === st.insc.fiche) ?? LISTE[gA][0]) : undefined;
+    const csA = fA ? champsF(fA) : [], vusA = csA.filter((c) => c.qui !== "tous"), susA = csA.filter((c) => c.qui === "tous");
+    const faux = (t: string) => <span key={t} style={{ display: "flex", alignItems: "center", minHeight: 42, padding: "8px 14px", border: "1.5px solid #D5D0C7", borderRadius: 12, background: "#fff", color: "#8A847B", fontSize: 14.5 }}>{t}</span>;
+    const numerotees = (l: string[]) => (
+      <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 5 }}>
+        {l.map((n, i) => (
+          <li key={`${i}-${n}`} style={{ display: "flex", alignItems: "center", gap: 8, background: "#fff", border: "1px solid #D5D0C7", borderRadius: 12, padding: "5px 10px" }}>
+            <span style={{ flex: "none", width: 24, height: 24, borderRadius: "50%", background: "#242321", color: "#fff", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700 }}>{i + 1}</span>
+            <span style={{ flex: 1, minWidth: 0, fontSize: 14.5, lineHeight: 1.35 }}>{n}</span>
+          </li>
+        ))}
+      </ol>
+    );
+    // Une question telle que l'opticien la voit (vu = true), ou une règle que Miya applique sans lui demander
+    const carteA = (c: ChampNorme, vu: boolean) => {
+      const f = fA!, v = valeur(f, c), sel = itemsDe(f, c), o = optsDe(f, c), liste = c.type === "etapes" || c.type === "carnet";
+      const tag = c.qui === "opticien" ? "il répond" : c.qui === "defaut" ? (v ? "déjà rempli, il peut changer" : "pas de réponse par défaut") : v ? "il ne voit pas la question" : estLibre(c) ? "rien pour l’instant" : "à compléter dans la norme";
+      const tfg = c.qui === "opticien" ? "#2B4F8C" : c.qui === "tous" && !v && !estLibre(c) ? "#8A1C13" : v ? "#316445" : GRIS;
+      return (
+        <div key={c.id} style={{ background: vu ? "#fff" : "#F7F5F0", border: `1px solid ${vu ? "#D5D0C7" : "#EAE6DF"}`, borderRadius: 14, padding: "12px 14px" }}>
+          <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10, marginBottom: 8 }}>
+            <span style={{ fontSize: 15, fontWeight: 650, lineHeight: 1.3 }}>{vu ? c.question || `${c.nom} ?` : c.nom}</span>
+            <span style={{ flex: "none", fontSize: 12.5, fontWeight: 600, color: tfg }}>{tag}</span>
+          </div>
+          {liste ? (lignes(v).length ? numerotees(lignes(v)) : vu ? faux(c.type === "carnet" ? "Il ajoute ses cas un par un" : "Il ajoute ses étapes une par une") : <span className="nm-mu">{c.type === "carnet" ? "Aucun cas noté pour l’instant." : "Aucune étape écrite pour l’instant."}</span>)
+            : vu && o.length ? <div className="nm-wrap">{o.map((n) => { const on = c.qui === "defaut" && sel.includes(n); return <span key={n} className="nm-chip" style={{ minHeight: 36, padding: "5px 14px", fontSize: 14, background: on ? "#242321" : "#fff", color: on ? "#fff" : "#191817", border: on ? "1.5px solid #242321" : "1.5px solid #D5D0C7" }}>{n}</span>; })}</div>
+            : vu ? faux(c.qui === "defaut" && v ? v : "Sa réponse")
+            : v ? <span style={{ fontSize: 14.5, lineHeight: 1.4 }}>{v}</span> : <span className="nm-mu">Rien d’écrit dans la norme.</span>}
+        </div>
+      );
+    };
+    const TITRE: Record<string, string> = { plateforme: "Plateformes", mutuelle: "Mutuelles", verrier: "Verriers", autre: "Autres sites" };
     ecranInscrit = (
       <div className="nm-vue">
         <div className="nm-deux" style={{ gap: 28, padding: "16px clamp(16px, 3vw, 44px)", alignItems: "stretch" }}>
@@ -823,14 +858,25 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
             <div className="nm-wrap">{de("verrier", "canal").map((n) => pill("canal", n))}</div>
             {question("3 · Comment faites-vous vos demandes de prise en charge ?")}
             <div className="nm-wrap">{de("plateforme", "canal").map((n) => pill("pec", n))}</div>
-            <p style={{ margin: "22px 0 4px", fontSize: 15.5, fontWeight: 650 }}>Ensuite, fiche par fiche, Miya lui demande seulement ce qui est en bleu</p>
-            <p className="nm-mu" style={{ margin: "0 0 8px", maxWidth: 720 }}>Ce sont les champs réglés sur « L’opticien répond ». Tout le reste, il le reçoit déjà rempli par la norme.</p>
-            {ensuite.map((x) => (
-              <div key={x.g} style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
-                <span style={{ fontSize: 13, fontWeight: 600, color: GRIS, marginRight: 4 }}>{TITRE[x.g]} :</span>
-                {x.noms.map((n) => <span key={n} className="nm-chip" style={{ background: CHOIX.bg, color: CHOIX.fg, border: CHOIX.border, minHeight: 28, fontSize: 13 }}>{n}</span>)}
+            <p style={{ margin: "22px 0 4px", fontSize: 15.5, fontWeight: 650 }}>4 · Ensuite, pour chaque fiche, voici son questionnaire</p>
+            <p className="nm-mu" style={{ margin: "0 0 8px", maxWidth: 720 }}>Choisissez une fiche : vous voyez les questions comme l’opticien les verra, puis ce que Miya sait déjà sans lui demander.</p>
+            <div className="nm-wrap" style={{ marginBottom: 6 }}>{GA.map((x) => pilule(x === gA, TITRE[x], () => poser1({ insc: { ...st.insc, genre: x, fiche: "" }, toast: "" }), { minHeight: 34, padding: "4px 12px", fontSize: 13.5 }))}</div>
+            <div className="nm-wrap" style={{ marginBottom: 12 }}>{LISTE[gA].map((x) => {
+              const on = x.id === fA?.id;
+              return <button key={x.id} className="nm-chip" aria-pressed={on} onClick={() => poser1({ insc: { ...st.insc, fiche: x.id }, toast: "" })} style={{ background: on ? "#F0EDE7" : "#fff", color: "#191817", border: on ? "2px solid #242321" : "1.5px solid #D5D0C7" }}>{x.nom}</button>;
+            })}</div>
+            {fA && (
+              <div style={{ maxWidth: 720, display: "flex", flexDirection: "column", gap: 8, paddingBottom: 8 }}>
+                <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: GRIS }}>Ce que l’opticien voit pour {fA.nom} · {pl(vusA.length + 1, "question")}</p>
+                <div style={{ background: "#fff", border: "1px solid #D5D0C7", borderRadius: 14, padding: "12px 14px" }}>
+                  <p style={{ margin: "0 0 8px", fontSize: 15, fontWeight: 650, lineHeight: 1.3 }}>Votre accès à {fA.nom}</p>
+                  <div style={{ display: "grid", gridTemplateColumns: DEUX, gap: 8 }}>{faux("Identifiant")}{faux("Mot de passe")}</div>
+                </div>
+                {vusA.map((c) => carteA(c, true))}
+                <p style={{ margin: "10px 0 0", fontSize: 13, fontWeight: 600, color: GRIS }}>Ce que Miya sait déjà, sans lui demander · {susA.length}</p>
+                {susA.length ? susA.map((c) => carteA(c, false)) : <p className="nm-mu" style={{ margin: 0 }}>Aucune règle générale pour ce genre de fiche.</p>}
               </div>
-            ))}
+            )}
           </main>
           <aside aria-label="Ce que cet opticien reçoit" className="nm-cote" style={{ width: 420, maxWidth: "42%", padding: "14px 18px", display: "flex", flexDirection: "column", gap: 6, margin: "auto 0" }}>
             <p style={{ margin: "0 0 2px", fontSize: 18, fontWeight: 650, lineHeight: 1.25 }}>Ce que cet opticien reçoit</p>
