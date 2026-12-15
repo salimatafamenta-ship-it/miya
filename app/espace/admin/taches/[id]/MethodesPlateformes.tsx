@@ -19,7 +19,7 @@ export async function MethodesPlateformes({ competence, acces }: {
   const ids = new Set((associations ?? []).map((a) => a.methode_id));
   const options = (minis ?? []).filter((mini) => !!mini.site && !ids.has(mini.id));
   return (
-    <section className="card stack" data-section-tache="general" aria-labelledby="titre-methodes">
+    <section className="card stack" aria-labelledby="titre-methodes">
       <h2 id="titre-methodes">Versions par logiciel ou site (MyEasy, Cosium, Optimum, mutuelles…)</h2>
       <p className="muted">Même logique métier, mais clics adaptés à chaque logiciel. Associez ou créez ici une version spécifique par site.</p>
       {associations?.length ? <ul>{associations.map((a) => {

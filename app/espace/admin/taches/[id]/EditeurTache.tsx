@@ -44,9 +44,9 @@ export function EditeurTache({ id, acces, minis, initial }: {
   return (
     <div className="grille-editeur editeur-tache">
       <section className="card stack editeur-formulaire">
-        <div className="stack" id="general" data-section-tache="general">
-        <h2>L’essentiel de la tâche</h2>
-        <label>Nom de la tâche<input value={t.titre} onChange={(e) => maj({ titre: e.target.value })} /></label>
+        <div className="stack" id="general" data-temps="nom">
+        <h2>Son nom et à quoi elle sert</h2>
+        <label>Son nom<input value={t.titre} onChange={(e) => maj({ titre: e.target.value })} /></label>
         <SelecteurSite
           acces={acces}
           name="acces_id_editeur"
@@ -81,14 +81,14 @@ export function EditeurTache({ id, acces, minis, initial }: {
             {DECLENCHEURS.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
           </select>
         </label>
-        <label>À quoi sert cette tâche ? (en une phrase simple)
+        <label>À quoi ça sert ? (en une phrase simple)
           <textarea rows={3} value={t.description} onChange={(e) => maj({ description: e.target.value })}
             placeholder="Ce que fait la tâche et ce qu'il faut avoir avant (ex. carte mutuelle scannée, devis signé)." />
         </label>
 
         </div>
-        <div className="stack" id="etapes" data-section-tache="etapes">
-        <h2>Étapes à suivre (règles communes) · {t.etapes.filter((e) => e.texte.trim() || e.brique).length}</h2>
+        <div className="stack" id="etapes" data-temps="regles">
+        <h2>Ses règles, dans l’ordre · {t.etapes.filter((e) => e.texte.trim() || e.brique).length}</h2>
         {t.declencheur === "etape"
           ? <p className="muted">Ces règles communes s’appliquent sur tous les logiciels. Vous pouvez ensuite adapter les clics par logiciel (MyEasy, Cosium, Optimum…) dans « Versions par logiciel ».</p>
           : !!minis.length && <p className="muted">Écrivez chaque geste simplement, ou réutilisez une action déjà apprise (même sur un autre site).</p>}
@@ -180,7 +180,7 @@ export function EditeurTache({ id, acces, minis, initial }: {
         </div>
       </section>
 
-      <section className="card stack apercu-robot" data-section-tache="etapes">
+      <section className="card stack apercu-robot" data-temps="regles">
         <h2>Résumé lu par Miya</h2>
         <pre className="pre procedure tache-procedure">{procedureDepuisEtapes(t.etapes, parId) || "Écrivez les étapes pour afficher la procédure."}</pre>
         <p className="muted">Pensez à enregistrer avant de tester.</p>
