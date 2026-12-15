@@ -1,4 +1,4 @@
-import { ArrowLeft, CheckCircle2, CircleCheck, MonitorPlay, Play, Wrench } from "lucide-react";
+import { CheckCircle2, CircleCheck, MonitorPlay, Play, Wrench } from "lucide-react";
 import { BoutonConfirmer } from "@/components/BoutonConfirmer";
 import Link from "next/link";
 import { entrainementAutorise, lireEntrainement } from "@/lib/procedures/entrainement";
@@ -23,7 +23,7 @@ import { ReglesAction } from "./ReglesAction";
 import { VersionsAction } from "./VersionsAction";
 import { validerCommun } from "./versions-actions";
 import type { GroupeVersions } from "./versions-donnees";
-import { lireRegles, nbRegles, proposerRegles, type Lieu } from "@/lib/versions-action";
+import { lireRegles, nbRegles, proposerRegles, SUJETS, type Lieu } from "@/lib/versions-action";
 import { CadreTemps, type Temps } from "./CadreTemps";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
 
@@ -85,13 +85,14 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
   const communValide = Boolean(t.commun_valide_le);
   const versionOrigine = versionsAction?.groupes.flatMap((g) => g.lignes).find((l) => l.origine)?.nom ?? null;
   const ici = parent?.nom ?? versionOrigine;
-  const service = estMere ? "vue" : "service";
+  const service = "service";
   const temps: Temps[] = estMere ? [
     { id: "vue", titre: "Toutes les versions", sous: "La vue d’ensemble de l’action" },
     { id: "nom", numero: 1, titre: "Je la nomme", sous: communValide ? "validé · vaut partout" : "à relire · vaut partout", fait: communValide },
     { id: "montrer", numero: 2, titre: "Je la montre", sous: ici ? `${montree ? "montrée" : "à montrer"} · ${ici}` : "choisir une version", fait: montree },
     { id: "regles", numero: 3, titre: "Miya me questionne", sous: communValide ? `${nRegles} règle${nRegles > 1 ? "s" : ""} · vaut partout` : "à relire · vaut partout", fait: communValide },
     { id: "refaire", numero: 4, titre: "Miya la refait", sous: ici ? `${refaite ? "essayée" : "à essayer"} · ${ici}` : "choisir une version", fait: refaite },
+    { id: "service", titre: "Mise en service", sous: t.publie ? "Active pour les opticiens" : "En préparation", fait: Boolean(t.publie) },
   ] : parent ? [
     { id: "montrer", numero: 2, titre: "Je la montre", sous: `${montree ? "montrée" : "à montrer"} · ${parent.nom}`, fait: montree },
     { id: "refaire", numero: 4, titre: "Miya la refait", sous: `${refaite ? "essayée" : "à essayer"} · ${parent.nom}`, fait: refaite },
@@ -103,33 +104,69 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
     { id: "refaire", numero: 4, titre: "Miya le refait", sous: etatFormation.libelle, fait: refaite },
     { id: "service", titre: "Mise en service", sous: t.publie ? "Active pour les opticiens" : "En préparation", fait: Boolean(t.publie) },
   ];
+  const AIDES: Record<string, string> = {
+    vue: "Les temps 1 et 3 valent partout. Les temps 2 et 4 se font pour chaque version.",
+    nom: "Rempli une seule fois : il vaut pour toutes les versions.",
+    montrer: "Vous faites une fois, Miya regarde. Rien à écrire.",
+    regles: estMere ? "Un sujet vide n’est pas à remplir : Miya demandera le jour où elle en a besoin." : "Les actions du parcours, dans l’ordre.",
+    refaire: "Miya refait seule sur un dossier d’essai et s’arrête là où elle bloque.",
+    service: "Publier, retirer, revenir à un enregistrement d’avant.",
+  };
+  for (const x of temps) x.aide = AIDES[x.id];
   const defaut = estMere ? "vue" : parent ? "montrer" : temps.find((x) => x.numero && !x.fait)?.id ?? "refaire";
   const tempsEtapes = estAction ? "montrer" : "regles";
 
-  const tete = (
+  const retour = parent
+    ? { href: `/espace/admin/taches/${parent.id}`, nom: "Toutes les versions" }
+    : { href: `/espace/admin/taches${retourBibliotheque.query && Object.keys(retourBibliotheque.query).length ? "?" + new URLSearchParams(retourBibliotheque.query).toString() : ""}#${retourBibliotheque.hash}`, nom: "Actions & Parcours" };
+  const fil = (
     <>
-      {parent
-        ? <Link href={`/espace/admin/taches/${parent.id}`} className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />Toutes les versions de « {parent.titre} »</Link>
-        : <Link href={retourBibliotheque} className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />Actions &amp; Parcours</Link>}
-      <header className="page-tete">
-        <div>
-          <h1>{parent ? parent.titre : t.titre}</h1>
-          {parent && <p className="page-sous">Version « {parent.nom} » · ici, seulement ses clics et son essai. <Link href={`/espace/admin/former?fiche=${encodeURIComponent(parent.fiche)}&retour=${t.id}`}>Voir la fiche {parent.nom}</Link></p>}
-          <p className="page-sous actions-ligne">
-            {t.publie ? <span className="chip succes">Active pour les opticiens</span> : <span className="chip">En préparation</span>}
-            <span className={`chip ${testReussiSansIA ? "succes" : ""}`}>{etatFormation.libelle}</span>
-            <span>{etapes.length} étape{etapes.length > 1 ? "s" : ""}{nbBriques > 0 ? ` · ${nbBriques} action${nbBriques > 1 ? "s" : ""} réutilisable${nbBriques > 1 ? "s" : ""}` : ""}</span>
-          </p>
-        </div>
-      </header>
+      <Link href={retourBibliotheque}>Actions &amp; Parcours</Link>
+      {parent && <> · <Link href={`/espace/admin/taches/${parent.id}`}>{parent.titre}</Link> · version « {parent.nom} »</>}
+      {!parent && <> · {estAction ? "action" : "parcours"} « {t.titre} »</>}
+    </>
+  );
+  const etat = (
+    <>
+      {t.publie ? <span className="chip succes">Active pour les opticiens</span> : <span className="chip">En préparation</span>}
+      <span className={`chip ${testReussiSansIA ? "succes" : ""}`}>{etatFormation.libelle}</span>
+    </>
+  );
+  const notices = (
+    <>
       {erreur && ERREURS[erreur] && <p className="error" role="alert">{ERREURS[erreur]}{detail ? ` ${detail}` : ""}</p>}
       {cree && <p className="notice succes" role="status"><CircleCheck size={18} aria-hidden /><span>Procédure enregistrée. Vérifiez ses étapes avant de la tester.</span></p>}
       {restauree && <p className="notice succes" role="status"><CircleCheck size={20} strokeWidth={1.75} aria-hidden /><span className="notice-texte">Version restaurée. La version précédente est conservée dans l&apos;historique.</span></p>}
     </>
   );
+  const reglesVues = Object.keys(regles).length ? regles : proposees;
+  const cote = (
+    <>
+      <small className="pa-sur">{estAction ? "Action" : "Parcours"}{ici ? ` · version « ${ici} »` : ""}</small>
+      <strong className="pa-titre">{parent ? parent.titre : t.titre}</strong>
+      {t.description && <p className="muted">{t.description}</p>}
+      <small className="pa-sur">{estAction ? `Ses étapes${ici ? ` · ${ici}` : ""}` : "Ses actions, dans l’ordre"}</small>
+      {etapes.length ? (
+        <ol className="pa-etapes">{etapes.slice(0, 12).map((e, i) => <li key={i}><span>{i + 1}</span>{e.texte || "Action réutilisée"}</li>)}</ol>
+      ) : <p className="pa-vide">Aucune étape : personne n’a encore montré {parent ? "cette version" : la} à Miya.</p>}
+      {etapes.length > 12 && <small className="muted">… et {etapes.length - 12} autres.</small>}
+      {estMere && (
+        <>
+          <small className="pa-sur">Ses règles · valent pour toutes les versions</small>
+          <ul className="pa-regles">{SUJETS.map((sj) => {
+            const n = reglesVues[sj.id]?.length ?? 0;
+            return <li key={sj.id} className={n ? (communValide ? "ok" : "a-relire") : ""}><a href="#regles">{sj.nom}</a><small>{n ? `${n} règle${n > 1 ? "s" : ""}${communValide ? "" : " à relire"}` : "Miya demandera"}</small></li>;
+          })}</ul>
+        </>
+      )}
+      {parent && <Link href={`/espace/admin/former?fiche=${encodeURIComponent(parent.fiche)}&retour=${t.id}`} className="btn secondaire">Fiche {parent.nom} · site, connexion, détails</Link>}
+      {parent && <p className="muted">Son nom et ses règles se remplissent une fois, dans <Link href={`/espace/admin/taches/${parent.id}`}>l’action</Link>.</p>}
+      {parents.length > 0 && <p className="muted">Sert dans {parents.length} parcours ou action{parents.length > 1 ? "s" : ""} : {parents.slice(0, 4).map((x) => x.titre).join(", ")}.</p>}
+    </>
+  );
 
   return (
-    <CadreTemps temps={temps} defaut={defaut} tete={tete}>
+    <CadreTemps temps={temps} defaut={defaut} fil={fil} etat={etat} notices={notices} cote={cote} retour={retour}>
       {/* Temps 1 et 3 : le même formulaire, dont chaque moitié s'affiche à son temps */}
       <div data-temps={`nom ${tempsEtapes}`}>
         <EditeurTache
@@ -323,7 +360,7 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
 
       {/* Mise en service et historique */}
       <section className="carte stack" data-temps={service} aria-labelledby="titre-service">
-        <h2 id="titre-service">{estMere ? "3 · Mise en service et historique" : "Mise en service"}</h2>
+        <h2 id="titre-service">Mise en service</h2>
         <p className="muted">{t.publie ? "Les opticiens autorisés peuvent s’en servir." : "Les opticiens ne la voient pas encore."}</p>
         <div className="actions-ligne">
           {t.publie ? (

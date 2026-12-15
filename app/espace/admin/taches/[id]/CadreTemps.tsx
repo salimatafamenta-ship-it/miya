@@ -1,18 +1,26 @@
 "use client";
 
-import { Check } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { ArrowLeft, ArrowRight, Check } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
-export type Temps = { id: string; numero?: number; titre: string; sous: string; fait?: boolean };
+export type Temps = { id: string; numero?: number; titre: string; sous: string; fait?: boolean; aide?: string };
 
 /** Anciennes ancres de la page, gardées pour les liens déjà enregistrés. */
-const ALIAS: Record<string, string> = { general: "nom", etapes: "regles", essais: "refaire", versions: "vue", service: "vue" };
+const ALIAS: Record<string, string> = { general: "nom", etapes: "regles", essais: "refaire", versions: "vue" };
 
-/** Cadre de la page d'une action : un temps affiché à la fois, choisi dans la barre du haut. */
-export function CadreTemps({ temps, defaut, tete, children }: {
-  temps: Temps[]; defaut: string; tete: ReactNode; children: ReactNode;
+/**
+ * Plateau d'une action : un écran à la fois, en format paysage, comme les formulaires de Miya.
+ * En haut les temps, au milieu l'écran du temps choisi et son résumé, en bas « Retour » et « Suivant ».
+ */
+export function CadreTemps({ temps, defaut, fil, etat, notices, cote, retour, children }: {
+  temps: Temps[]; defaut: string; fil: ReactNode; etat: ReactNode; notices: ReactNode; cote: ReactNode;
+  retour: { href: string; nom: string }; children: ReactNode;
 }) {
   const [actif, setActif] = useState(defaut);
+  const racine = useRef<HTMLDivElement>(null);
+  const ecran = useRef<HTMLElement>(null);
+  const [haut, setHaut] = useState(0);
   const ids = temps.map((t) => t.id).join(",");
   useEffect(() => {
     const connus = ids.split(",");
@@ -25,28 +33,52 @@ export function CadreTemps({ temps, defaut, tete, children }: {
     window.addEventListener("hashchange", lire);
     return () => window.removeEventListener("hashchange", lire);
   }, [ids]);
+  useLayoutEffect(() => {
+    const mesurer = () => setHaut(Math.max(0, Math.round((racine.current?.getBoundingClientRect().top ?? 0) + window.scrollY)));
+    mesurer();
+    window.addEventListener("resize", mesurer);
+    return () => window.removeEventListener("resize", mesurer);
+  }, []);
+  const aller = (id: string) => {
+    setActif(id);
+    window.history.replaceState(window.history.state, "", `#${id}`);
+    ecran.current?.scrollTo({ top: 0 });
+  };
+  const rang = Math.max(0, temps.findIndex((t) => t.id === actif));
+  const avant = temps[rang - 1], apres = temps[rang + 1];
+  const numerotes = temps.filter((t) => t.numero);
+  const faits = numerotes.filter((t) => t.fait).length;
 
   return (
-    <div className="page editeur-page" data-temps-actif={actif}>
-      {tete}
-      <nav className="temps-nav" aria-label="Les temps de la formation">
+    <div ref={racine} className="pa editeur-page" data-temps-actif={actif} style={{ height: `calc(100dvh - ${haut}px)` }}>
+      <div className="pa-tete">
+        <div className="pa-fil">{fil}</div>
+        {etat}
+        <span className="pa-jauge" aria-hidden><span style={{ width: `${numerotes.length ? (faits / numerotes.length) * 100 : 0}%` }} /></span>
+        <span className="pa-mot">{faits} temps fait{faits > 1 ? "s" : ""} sur {numerotes.length}</span>
+      </div>
+      <nav className="pa-piste temps-nav" aria-label="Les temps de la formation">
         {temps.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            className={`temps-onglet${t.fait ? " fait" : ""}`}
-            aria-current={actif === t.id ? "step" : undefined}
-            onClick={() => {
-              setActif(t.id);
-              window.history.replaceState(window.history.state, "", `#${t.id}`);
-            }}
-          >
+          <button key={t.id} type="button" className={`temps-onglet${t.fait ? " fait" : ""}`} aria-current={actif === t.id ? "step" : undefined} onClick={() => aller(t.id)}>
             <span className="temps-pastille">{t.fait ? <Check size={14} strokeWidth={2.5} aria-hidden /> : t.numero ?? "·"}</span>
             <span className="temps-texte"><strong>{t.titre}</strong><small>{t.sous}</small></span>
           </button>
         ))}
       </nav>
-      {children}
+      <div className="pa-deux">
+        <main ref={ecran} className="pa-main">
+          {notices}
+          {children}
+        </main>
+        <aside className="pa-cote">{cote}</aside>
+      </div>
+      <footer className="pa-pied">
+        {avant
+          ? <button type="button" className="btn secondaire" onClick={() => aller(avant.id)}><ArrowLeft size={18} aria-hidden />Retour</button>
+          : <Link href={retour.href} className="btn secondaire"><ArrowLeft size={18} aria-hidden />{retour.nom}</Link>}
+        <span className="pa-aide muted">{temps[rang]?.aide}</span>
+        {apres && <button type="button" className="btn primaire" onClick={() => aller(apres.id)}>{apres.titre}<ArrowRight size={18} aria-hidden /></button>}
+      </footer>
     </div>
   );
 }
