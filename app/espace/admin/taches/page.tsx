@@ -1,23 +1,21 @@
-import { Plus, Search } from "lucide-react";
-import Link from "next/link";
 import { FenetreAction } from "@/components/FenetreAction";
 import { requireUser } from "@/lib/supabase/server";
-import { LIBELLE_DECLENCHEUR, etapesDe } from "@/lib/taches-miya";
-import { FAMILLES_METIER, STATUTS_FORMATION, formationTache, titreFamille, type EssaiCatalogue } from "@/lib/catalogue-miya";
+import { etapesDe, type Etape } from "@/lib/taches-miya";
+import { formationTache, type EssaiCatalogue } from "@/lib/catalogue-miya";
 import { restaurerVersionTache } from "../../actions";
+import { AccueilActions, type LigneAction, type LigneParcours } from "./AccueilActions";
 import { AssistantCreationTache } from "./AssistantCreationTache";
 
 /** Catalogue des tâches de Miya : brouillons et tâches publiées pour les opticiens. */
 export default async function TachesMiya({ searchParams }: { searchParams: Promise<{ supprimee?: string; erreur?: string; detail?: string; type?: string; q?: string; site?: string; famille?: string; formation?: string; publication?: string; action?: string; titre?: string; acces?: string }> }) {
-  const { supprimee, erreur, detail, type, q="", site="", famille="", formation="", publication="", action, titre: titreInitial = "", acces: accesInitial = "" } = await searchParams;
+  const { supprimee, erreur, detail, type, action, titre: titreInitial = "", acces: accesInitial = "" } = await searchParams;
   const { supabase, user } = await requireUser();
-  const [{ data: taches, error: erreurTaches }, { data: acces }, { data: suppressions }, { data: familles }, { data: essais }] = await Promise.all([
+  const [{ data: taches, error: erreurTaches }, { data: acces }, { data: suppressions }, { data: essais }] = await Promise.all([
     supabase.from("savoir_faire").select("id, titre, site, declencheur, publie, etapes, procedure, updated_at")
-      .eq("owner_id", user.id).order("updated_at", { ascending: false }),
+      .eq("owner_id", user.id).order("titre"),
     supabase.from("acces").select("id, nom, url").order("nom"),
     supabase.from("savoir_faire_versions").select("id, savoir_faire_id, titre, cree_le")
       .eq("motif", "Avant suppression").order("cree_le", { ascending: false }).limit(30),
-    supabase.from("savoir_faire").select("id, famille_metier").eq("owner_id", user.id),
     supabase.from("missions").select("id, type, statut, donnees, resultat, created_at").eq("owner_id", user.id)
       .not("donnees->>savoir_faire_id", "is", null).order("created_at", { ascending: false }).limit(500),
   ]);
@@ -29,116 +27,56 @@ export default async function TachesMiya({ searchParams }: { searchParams: Promi
     vues.add(v.savoir_faire_id); return true;
   }).slice(0, 10);
 
-  const classements = new Map((familles ?? []).map((t) => [t.id, t.famille_metier]));
-  const visibles = (taches ?? []).map((tache) => ({
-    ...tache,
-    famille: classements.get(tache.id),
-    formation: formationTache(tache, (essais ?? []) as EssaiCatalogue[]),
-  })).filter((t) =>
-    (type === "mini" ? t.declencheur === "etape" : type === "principales" ? t.declencheur !== "etape" : true)
-    && (!site || t.site === site)
-    && (!famille || (famille === "non_classee" ? !t.famille : t.famille === famille))
-    && (!formation || t.formation.statut === formation)
-    && (!publication || t.publie === (publication === "publiee"))
-    && (!q || [t.titre, t.site, titreFamille(t.famille)].some((v) =>
-      String(v ?? "").toLocaleLowerCase("fr").includes(q.trim().toLocaleLowerCase("fr")))));
-  const sites = [...new Set((taches ?? []).map((t) => t.site as string | null).filter((s): s is string => !!s))].sort();
-  const filtres = { type: type ?? "", q, site, famille, formation, publication };
-  const lien = (patch: Record<string, string>) => {
-    const p = new URLSearchParams(Object.entries({ ...filtres, ...patch }).filter(([, v]) => v));
-    return "/espace/admin/taches" + (p.size ? "?" + p : "");
-  };
-  const retourFiltre = new URLSearchParams(Object.entries(filtres).filter(([, v]) => v)).toString();
-  const retour=lien({});
+  const { data: liens } = await supabase.from("methodes_competences").select("competence_id, methode_id");
+  const sontVersions = new Set((liens ?? []).map((l) => l.methode_id as string));
+  const lignes = (taches ?? []).map((t) => ({ ...t, etapes: etapesDe(t), formation: formationTache(t, (essais ?? []) as EssaiCatalogue[]) }));
+  const parTitre = (x: { titre: string }, y: { titre: string }) => x.titre.localeCompare(y.titre, "fr");
+  const actions: LigneAction[] = lignes.filter((t) => t.declencheur === "etape" && !sontVersions.has(t.id)).sort(parTitre).map((t) => {
+    const reussi = t.formation.statut === "test_reussi" || t.formation.statut === "maitrisee";
+    return {
+      id: t.id, titre: t.titre, publie: Boolean(t.publie), etat: reussi ? "prete" : t.etapes.length ? "ecrite" : "rien",
+      libelle: reussi ? "essayée" : t.etapes.length ? "écrite, jamais montrée" : "rien de montré",
+      versions: (t.site ? 1 : 0) + (liens ?? []).filter((l) => l.competence_id === t.id).length,
+    };
+  });
+  const idsActions = new Set(actions.map((x) => x.id));
+  const parId = new Map(lignes.map((t) => [t.id as string, t]));
+  // Les actions d'un parcours, dans l'ordre, y compris celles rangées dans une action qu'il réutilise.
+  const deplier = (etapes: Etape[], vues: string[]): string[] => etapes.flatMap((e) => {
+    if (!e.brique || vues.includes(e.brique)) return [];
+    const sous = parId.get(e.brique);
+    const dedans = sous ? deplier(sous.etapes, [...vues, e.brique]) : [];
+    return idsActions.has(e.brique) ? [e.brique, ...dedans] : dedans;
+  });
+  const parcours: LigneParcours[] = lignes.filter((t) => t.declencheur !== "etape").sort(parTitre).map((t) => ({
+    id: t.id, titre: t.titre, publie: Boolean(t.publie), libelle: t.formation.libelle, actions: [...new Set(deplier(t.etapes, [t.id]))],
+  }));
+  const retour = "/espace/admin/taches";
   const ouvrirAssistant = action === "creer" || action === "montrer" || action === "ecrire";
   const modeInitial = action === "montrer" ? "montrer" : action === "ecrire" ? "texte" : "editeur";
   const typeInitial = type === "principales" ? "parcours" : "action";
 
-  return (
-    <div className="page bibliotheque-taches">
-      <header className="page-tete">
-        <div>
-          <h1>Actions &amp; Parcours</h1>
-          <p className="page-sous">
-            Organisez tout ce que Miya sait faire : des <strong>actions réutilisables</strong> adaptables par logiciel (MyEasy, Cosium, mutuelles…) et des <strong>parcours complets</strong> multi-sites.
-          </p>
-        </div>
-        <div className="actions-ligne entete-actions">
-          {user.app_metadata?.role === "admin" && <Link href="/espace/admin/taches/points-de-depart" className="btn secondaire">Situations de départ</Link>}
-          <Link href={lien({action:"creer"})} scroll={false} aria-haspopup="dialog" className="btn primaire"><Plus size={18} aria-hidden/>Apprendre une tâche à Miya</Link>
-        </div>
-      </header>
-
-      {supprimee && <p className="info" role="status">Tâche supprimée. Elle reste restaurable ci-dessous (« Tâches supprimées récemment »).</p>}
+  const notices = (
+    <>
+      {supprimee && <p className="info" role="status">Supprimée. Elle reste restaurable à droite (« Supprimées récemment »).</p>}
       {erreur && <p className="error" role="alert">Action impossible.{detail ? ` ${detail}` : ""}</p>}
-
+      {erreurTaches && <p className="error" role="alert">Impossible de charger les actions et les parcours.</p>}
       {ouvrirAssistant && (
         <FenetreAction key={`assistant-${modeInitial}`} titre="Apprendre une tâche à Miya" retour={retour} large>
           <AssistantCreationTache acces={acces ?? []} modeInitial={modeInitial} typeInitial={typeInitial} titreInitial={titreInitial.slice(0, 200)} accesInitial={accesInitial} />
         </FenetreAction>
       )}
-      {erreurTaches&&<p className="error" role="alert">Impossible de charger la bibliothèque.</p>}
-      <nav className="portail-filtres" aria-label="Type de tâche">
-        {[
-          { href: lien({type:""}), label: "Tout", actif: type !== "mini" && type !== "principales" },
-          { href: lien({type:"mini"}), label: "Actions réutilisables", actif: type === "mini" },
-          { href: lien({type:"principales"}), label: "Parcours complets", actif: type === "principales" },
-        ].map(f => <Link key={f.href} href={f.href} className={`btn ${f.actif ? "primaire" : "secondaire"}`} aria-current={f.actif ? "page" : undefined}>{f.label}</Link>)}
-        <span className="muted">{erreurTaches?"—":visibles.length} élément{visibles.length === 1 ? "" : "s"}</span>
-      </nav>
-      <form className="filtres-sites acces-filtres" action="/espace/admin/taches">
-        {type&&<input type="hidden" name="type" value={type}/>}
-        <div className="recherche-ligne"><label className="champ-recherche"><Search size={18} aria-hidden/><input name="q" defaultValue={q} placeholder="Rechercher par nom, logiciel ou métier…" aria-label="Rechercher une tâche"/></label>
-        <select name="site" defaultValue={site} aria-label="Filtrer par logiciel ou site"><option value="">Tous les logiciels / sites</option>{sites.map(s=><option key={s}>{s}</option>)}</select>
-        <select name="formation" defaultValue={formation} aria-label="Niveau de maîtrise"><option value="">Tous les niveaux</option>
-          {Object.entries(STATUTS_FORMATION).map(([v, libelle]) => <option key={v} value={v}>{libelle}</option>)}
-        </select>
-        <button className="btn secondaire">Filtrer</button>
-        {(q || site || famille || formation || publication) && <Link href={lien({q:"",site:"",famille:"",formation:"",publication:""})} className="btn fantome">Réinitialiser</Link>}</div>
-        <details className="depliable" open={Boolean(famille || publication)}>
-          <summary className="muted">Plus de filtres (famille métier, statut de publication)</summary>
-          <div className="depliable-corps recherche-ligne">
-            <select name="famille" defaultValue={famille} aria-label="Famille métier"><option value="">Toutes les familles métier</option>
-              <option value="non_classee">Non classée</option>{Object.entries(FAMILLES_METIER).map(([v, libelle]) => <option key={v} value={v}>{libelle}</option>)}
-            </select>
-            <select name="publication" defaultValue={publication} aria-label="Statut de publication"><option value="">En préparation et actives</option>
-              <option value="publiee">Actives pour les opticiens</option><option value="brouillon">En préparation</option>
-            </select>
-          </div>
-        </details>
-      </form>
-      <div className="cadre-tableau">
-      <table className="liste-dossiers">
-        <thead><tr><th>Nom</th><th>Logiciel / site</th><th>Utilisation</th><th>Étapes</th><th>Statut</th><th>Maîtrise</th><th>Modifiée</th></tr></thead>
-        <tbody>
-          {visibles.map((t) => (
-            <tr key={t.id} id={`tache-${t.id}`}>
-              <td><Link href={{ pathname: `/espace/admin/taches/${t.id}`, query: { retour: retourFiltre } }}><strong>{t.titre}</strong></Link>
-                <div className="muted">{titreFamille(t.famille)}</div></td>
-              <td>{t.site ?? "Multi-logiciels"}</td>
-              <td className="muted">{t.declencheur === "etape" ? "Action réutilisable" : (LIBELLE_DECLENCHEUR[t.declencheur] ?? t.declencheur)}</td>
-              <td>{etapesDe(t).length}</td>
-              <td>{t.publie ? <span className="chip succes">Active</span> : <span className="chip">En préparation</span>}</td>
-              <td>{t.formation.libelle}{t.formation.date && <div className="muted">{new Date(t.formation.date).toLocaleDateString("fr-FR")}</div>}</td>
-              <td className="muted">{new Date(t.updated_at).toLocaleDateString("fr-FR")}</td>
-            </tr>
-          ))}
-          {!visibles.length && <tr><td colSpan={7} className="muted">{erreurTaches?"Chargement impossible.":q||site?"Aucune tâche ne correspond aux filtres.":"Aucune tâche pour l’instant."}</td></tr>}
-        </tbody>
-      </table>
-      </div>
-
-      {supprimees.length > 0 && (
-        <details className="depliable"><summary>Tâches supprimées récemment ({supprimees.length})</summary><div className="depliable-corps">
-          <p className="muted">Restaurer remet la tâche en brouillon, avec ses étapes au moment de la suppression.</p>
-          <ul className="liste-versions">{supprimees.map((v) => (
-            <li key={v.id} className="row between">
-              <span>{v.titre} <span className="muted">· supprimée le {new Date(v.cree_le).toLocaleString("fr-FR")}</span></span>
-              <form action={restaurerVersionTache.bind(null, v.id)}><button className="btn secondaire petit">Restaurer</button></form>
-            </li>
-          ))}</ul>
-        </div></details>
-      )}
-    </div>
+    </>
   );
+  const corbeille = supprimees.length > 0 && (
+    <details className="depliable"><summary>Supprimées récemment ({supprimees.length})</summary><div className="depliable-corps">
+      <ul className="liste-versions">{supprimees.map((v) => (
+        <li key={v.id} className="row between">
+          <span>{v.titre} <span className="muted">· {new Date(v.cree_le).toLocaleDateString("fr-FR")}</span></span>
+          <form action={restaurerVersionTache.bind(null, v.id)}><button className="btn secondaire petit">Restaurer</button></form>
+        </li>
+      ))}</ul>
+    </div></details>
+  );
+  return <AccueilActions actions={actions} parcours={parcours} notices={notices} supprimees={corbeille} />;
 }
