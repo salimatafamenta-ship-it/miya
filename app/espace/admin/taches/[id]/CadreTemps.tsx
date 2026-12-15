@@ -33,6 +33,8 @@ export function CadreTemps({ temps, defaut, fil, etat, notices, cote, retour, ch
     window.addEventListener("hashchange", lire);
     return () => window.removeEventListener("hashchange", lire);
   }, [ids]);
+  // Ouverte dans la fenêtre d'un parcours : sans le menu de Miya autour
+  useLayoutEffect(() => { if (window.self !== window.top) document.documentElement.classList.add("dans-cadre"); }, []);
   useLayoutEffect(() => {
     const mesurer = () => setHaut(Math.max(0, Math.round((racine.current?.getBoundingClientRect().top ?? 0) + window.scrollY)));
     mesurer();

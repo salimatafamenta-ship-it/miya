@@ -1,8 +1,9 @@
 "use client";
 
-import Link from "next/link";
-import { ArrowLeft, ArrowRight, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { ArrowLeft, ArrowRight, Plus, Trash2, X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Etape, MiniTache } from "@/lib/taches-miya";
 import { CONDITIONS_VENTE } from "@/lib/vente";
 import { estReglesParcours, etiquetteMode } from "@/lib/parcours";
@@ -19,12 +20,39 @@ const MODES: { id: NonNullable<Etape["mode"]>; nom: string; aide: string }[] = [
 ];
 const ETATS = { active: "active", ecrite: "écrite", vide: "rien de montré" } as const;
 
+/** Une action ouverte par-dessus le parcours : on la lit, on la corrige, on ferme, le parcours n'a pas bougé. */
+function FenetreAction({ titre, adresse, fermer }: { titre: string; adresse: string; fermer: () => void }) {
+  useEffect(() => {
+    const touche = (e: KeyboardEvent) => { if (e.key === "Escape") fermer(); };
+    window.addEventListener("keydown", touche);
+    return () => window.removeEventListener("keydown", touche);
+  }, [fermer]);
+  // Posée sur la page entière, pas dans la carte du parcours
+  return createPortal(
+    <div className="pc-fenetre" role="dialog" aria-modal="true" aria-label={titre}>
+      <div className="pc-fenetre-fond" onClick={fermer} />
+      <div className="pc-fenetre-boite">
+        <div className="pc-fenetre-tete">
+          <strong>{titre}</strong>
+          <button type="button" className="btn secondaire petit" onClick={fermer}><X size={16} aria-hidden /> Fermer et revenir au parcours</button>
+        </div>
+        <iframe src={adresse} title={titre} />
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 type Props = { etapes: Etape[]; maj: (etapes: Etape[]) => void; actions: ActionDispo[] };
 
 /** Temps 2 d'un parcours : ses actions, alignées dans l'ordre. Rien à écrire : on choisit, on déplace. */
 export function AlignerParcours({ etapes, maj, actions }: Props) {
   const parId = new Map(actions.map((a) => [a.id, a]));
   const [vu, setVu] = useState(() => Math.max(0, etapes.findIndex((e) => !estReglesParcours(e))));
+  const routeur = useRouter();
+  const [fenetre, setFenetre] = useState<{ titre: string; adresse: string } | null>(null);
+  // À la fermeture, la page relit les actions : un nom corrigé ou une action créée apparaît tout de suite
+  const fermer = () => { setFenetre(null); routeur.refresh(); };
   const e = etapes[vu];
   const majEtape = (p: Partial<Etape>) => maj(etapes.map((x, k) => (k === vu ? { ...x, ...p } : x)));
   const deplacer = (d: -1 | 1) => {
@@ -62,6 +90,7 @@ export function AlignerParcours({ etapes, maj, actions }: Props) {
           })}
           <li><button type="button" className="pc-carte ajouter" onClick={ajouter}><Plus size={18} aria-hidden /> Ajouter une action</button></li>
         </ol>
+        <button type="button" className="pc-lien" onClick={() => setFenetre({ titre: "Nouvelle action", adresse: "/espace/admin/taches?action=creer&type=mini" })}>+ Créer une action qui n’existe pas encore</button>
       </div>
       <div className="pc-detail">
         {!e ? <p className="muted">Ce parcours n’a pas encore d’action. Cliquez sur « Ajouter une action ».</p> : estReglesParcours(e) ? (
@@ -71,7 +100,11 @@ export function AlignerParcours({ etapes, maj, actions }: Props) {
           </>
         ) : (
           <>
-            <span className="regles-q">{action?.titre ?? (e.brique ? "Action introuvable" : "Étape écrite")}</span>
+            <div className="pc-detail-tete">
+              <span className="regles-q">{action?.titre ?? (e.brique ? "Action introuvable" : "Étape écrite")}</span>
+              {action && <button type="button" className="btn primaire petit" onClick={() => setFenetre({ titre: `Action « ${action.titre} »`, adresse: `/espace/admin/taches/${action.id}` })}>Ouvrir l’action</button>}
+            </div>
+            {action && <small className="muted">« Ouvrir l’action » montre ses clics, ses règles et ses versions par-dessus le parcours : vous corrigez, ajoutez ou supprimez, puis vous fermez.</small>}
             <label>Quelle action Miya fait-elle ici ?
               <select value={e.brique ?? ""} onChange={(ev) => { const a = parId.get(ev.target.value); majEtape(a ? { brique: a.id, texte: e.texte.trim() || a.titre } : { brique: undefined }); }}>
                 <option value="">Pas d’action : une étape écrite</option>
@@ -87,10 +120,11 @@ export function AlignerParcours({ etapes, maj, actions }: Props) {
               <button type="button" className="btn fantome petit" disabled={vu === etapes.length - 1} onClick={() => deplacer(1)}>Plus tard <ArrowRight size={16} aria-hidden /></button>
               <button type="button" className="btn fantome petit danger-texte" onClick={retirer}><Trash2 size={16} aria-hidden /> Retirer</button>
             </div>
-            {action && <Link href={`/espace/admin/taches/${action.id}`} className="pc-lien">Ouvrir l’action « {action.titre} » · ses clics et ses règles s’y remplissent une fois</Link>}
+
           </>
         )}
       </div>
+      {fenetre && <FenetreAction titre={fenetre.titre} adresse={fenetre.adresse} fermer={fermer} />}
     </div>
   );
 }

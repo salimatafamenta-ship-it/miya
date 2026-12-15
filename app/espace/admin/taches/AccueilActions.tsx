@@ -14,6 +14,7 @@ export function AccueilActions({ actions, parcours, notices, supprimees }: {
   actions: LigneAction[]; parcours: LigneParcours[]; notices: ReactNode; supprimees: ReactNode;
 }) {
   const [sel, setSel] = useState<{ genre: "action" | "parcours"; id: string } | null>(null);
+  useLayoutEffect(() => { if (window.self !== window.top) document.documentElement.classList.add("dans-cadre"); }, []);
   const racine = useRef<HTMLDivElement>(null);
   const [haut, setHaut] = useState(0);
   useLayoutEffect(() => {
