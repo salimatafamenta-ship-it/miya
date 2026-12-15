@@ -28,7 +28,7 @@ export default async function LaNorme() {
     db.from("mutuelle_plateformes").select("mutuelle_id, plateforme_id"),
     db.from("cartes_catalogue").select("id, plateforme_id, mutuelle_id, reponses, process_pec_id, process_facturation_id, consignes, confirmes"),
     db.from("process_partages").select("id, nom, etape, mode, email, pieces, details"),
-    db.from("champs_norme").select("id, genre, cle, nom, question, type, options, plusieurs, qui, fiches, ordre, facultatif, options_fiche"),
+    db.from("champs_norme").select("id, genre, cle, nom, question, type, options, plusieurs, qui, fiches, ordre, facultatif, options_fiche, onglet"),
     db.from("fiches_norme").select("id, genre, nom, reponses, confirmes").order("nom"),
     supabase.from("planifications").select("id, savoir_faire_id, frequence, heure, jour_semaine, jour_mois, actif, derniere_execution").order("created_at"),
   ]);
@@ -39,7 +39,7 @@ export default async function LaNorme() {
   const essais = (e.data ?? []) as EssaiCatalogue[];
   const cartes = (ca.data ?? []) as (Carte & { confirmes: string[] | null })[];
   const process = new Map(((pr.data ?? []) as Process[]).map((x) => [x.id, x]));
-  const champs = ((ch.data ?? []) as ChampNorme[]).map((c) => ({ ...c, options: c.options ?? [], fiches: c.fiches ?? [], options_fiche: c.options_fiche ?? {} }));
+  const champs = ((ch.data ?? []) as ChampNorme[]).map((c) => ({ ...c, options: c.options ?? [], fiches: c.fiches ?? [], options_fiche: c.options_fiche ?? {}, onglet: c.onglet ?? "" }));
   const plateformes = (p.data ?? []) as { id: string; nom: string }[];
   const mutuelles = (m.data ?? []) as { id: string; nom: string }[];
   const propres = ((fn.data ?? []) as { id: string; genre: "logiciel" | "verrier" | "autre"; nom: string; reponses: Record<string, string> | null; confirmes: string[] | null }[]);

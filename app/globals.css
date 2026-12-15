@@ -2167,47 +2167,68 @@ main .encaissement-detail .encaisser :is(input,select) { width:100%; min-width:0
 @media (max-width: 720px) { .former h1 { font-size: 26px; } .former-chiffres { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (prefers-reduced-motion: reduce) { .former-scene.entree-a, .former-scene.entree-b { animation: none; } }
 
+/* Couleurs de la norme : elles suivent le thème de Miya (clair ou sombre). */
+.nm {
+  --nm-fond: var(--bg); --nm-carte: var(--card); --nm-texte: var(--text); --nm-gris: var(--muted); --nm-gris2: #8A847B; --nm-bord: var(--border); --nm-bord2: var(--hover);
+  --nm-doux: #F0EDE7; --nm-doux2: #F7F5F0; --nm-fort: var(--primary); --nm-sur-fort: var(--primary-text); --nm-point: #C9C2B6; --nm-point2: #A8A196; --nm-rouge: #8A1C13;
+  --nm-ok: #316445; --nm-ok-fond: #DCEBDD; --nm-ok-texte: #1E4A2E; --nm-ok-pale: #F3F8F3; --nm-ok-bord: #BFD9C2;
+  --nm-ambre: #7A4F10; --nm-ambre-fond: #FBE7C2; --nm-ambre-texte: #4A2F07; --nm-ambre-point: #D69A3C;
+  --nm-bleu: #2B4F8C; --nm-bleu-fond: #E4ECF7; --nm-bleu-texte: #17325C; --nm-bleu-pale: #EEF3FA; --nm-bleu-bord: #C5D4EA;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme=light]) .nm {
+  --nm-gris2: #A3A3A3; --nm-doux: #3A3A3A; --nm-doux2: #292929; --nm-point: #7A7A7A; --nm-point2: #8C8C8C; --nm-rouge: #FFB4AC;
+  --nm-ok: #A4D5AD; --nm-ok-fond: #243B2A; --nm-ok-texte: #DDF2E0; --nm-ok-pale: #1F3024; --nm-ok-bord: #3C6246;
+  --nm-ambre: #F0C283; --nm-ambre-fond: #43351F; --nm-ambre-texte: #FBE7C2; --nm-ambre-point: #D69A3C;
+  --nm-bleu: #A9C4EE; --nm-bleu-fond: #23324A; --nm-bleu-texte: #DCE8FA; --nm-bleu-pale: #1E2A3D; --nm-bleu-bord: #3D567F;
+} }
+:root[data-theme=dark] .nm {
+  --nm-gris2: #A3A3A3; --nm-doux: #3A3A3A; --nm-doux2: #292929; --nm-point: #7A7A7A; --nm-point2: #8C8C8C; --nm-rouge: #FFB4AC;
+  --nm-ok: #A4D5AD; --nm-ok-fond: #243B2A; --nm-ok-texte: #DDF2E0; --nm-ok-pale: #1F3024; --nm-ok-bord: #3C6246;
+  --nm-ambre: #F0C283; --nm-ambre-fond: #43351F; --nm-ambre-texte: #FBE7C2; --nm-ambre-point: #D69A3C;
+  --nm-bleu: #A9C4EE; --nm-bleu-fond: #23324A; --nm-bleu-texte: #DCE8FA; --nm-bleu-pale: #1E2A3D; --nm-bleu-bord: #3D567F;
+}
 /* La norme : le même écran que la maquette validée (plateau, fiche, parcours, opticien qui s'inscrit). */
 .content:has(> #norme) { max-width: none; padding: 0; }
-.nm { display: flex; flex-direction: column; min-height: 700px; overflow: hidden; position: relative; background: #FCFBF8; color: #191817; font-size: 15px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+.nm { display: flex; flex-direction: column; min-height: 700px; overflow: hidden; position: relative; background: var(--nm-fond); color: var(--nm-texte); font-size: 15px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
 #norme *, #norme *::before, #norme *::after { box-sizing: border-box; }
-#norme h1, #norme h2 { font-weight: 650; color: #191817; }
+#norme h1, #norme h2 { font-weight: 650; color: var(--nm-texte); }
 #norme button { font: inherit; min-height: 0; line-height: inherit; gap: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit; cursor: pointer; text-align: inherit; box-shadow: none; transition: none; }
 #norme button:hover { box-shadow: none; }
 #norme button:not(.nm-btn):not(.nm-mini):hover { background: transparent; }
 #norme button:active:not(:disabled) { transform: none; }
 #norme button:disabled { opacity: .55; cursor: wait; }
-#norme button:focus-visible, #norme input:focus-visible { outline: 3px solid #242321; outline-offset: 2px; }
-#norme .nm-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 9px 18px; border-radius: 12px; border: 1px solid #D5D0C7; background: #fff; color: #191817; font-size: 14.5px; font-weight: 600; text-align: center; }
-#norme .nm-btn.nm-dark { background: #242321; color: #fff; border-color: #242321; }
-#norme .nm-mu { color: #494540; font-size: 14px; }
-#norme .nm-col, #norme .nm-cote { background: #fff; border: 1px solid #D5D0C7; border-radius: 18px; overflow: auto; }
+#norme button:focus-visible, #norme input:focus-visible { outline: 3px solid var(--nm-fort); outline-offset: 2px; }
+#norme .nm-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 9px 18px; border-radius: 12px; border: 1px solid var(--nm-bord); background: var(--nm-carte); color: var(--nm-texte); font-size: 14.5px; font-weight: 600; text-align: center; }
+#norme .nm-btn.nm-dark { background: var(--nm-fort); color: var(--nm-sur-fort); border-color: var(--nm-fort); }
+#norme .nm-mu { color: var(--nm-gris); font-size: 14px; }
+#norme .nm-col, #norme .nm-cote { background: var(--nm-carte); border: 1px solid var(--nm-bord); border-radius: 18px; overflow: auto; }
 #norme .nm-col { padding: 14px 16px; }
-#norme .nm-grp { margin: 12px 0 6px; font-size: 12.5px; font-weight: 600; color: #494540; }
+#norme .nm-grp { margin: 12px 0 6px; font-size: 12.5px; font-weight: 600; color: var(--nm-gris); }
 #norme .nm-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
+#norme .nm-rub { margin: 8px 0 1px; font-size: 12px; font-weight: 700; letter-spacing: .02em; color: var(--nm-gris); }
 #norme .nm-chip { display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 3px 10px; border-radius: 999px; font-size: 13.5px; font-weight: 600; line-height: 1.2; text-align: left; transition: transform .15s, opacity .25s; }
 #norme button.nm-chip:hover { transform: translateY(-1px); }
-#norme .nm-chip.nm-plus { background: transparent; border: 1.5px dashed #8A847B; color: #494540; }
+#norme .nm-chip.nm-plus { background: transparent; border: 1.5px dashed var(--nm-gris2); color: var(--nm-gris); }
 #norme .nm-dot { flex: none; display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
 #norme .nm-rowp { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 3px 12px; border-radius: 12px; margin-bottom: 5px; text-align: left; transition: transform .15s, opacity .25s; }
 #norme .nm-rowp:hover { transform: translateY(-1px); }
-#norme .nm-fleche { position: absolute; right: -18px; top: 16px; z-index: 2; width: 22px; height: 22px; border-radius: 50%; background: #242321; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 13px; }
-#norme .nm-mini { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 0 6px; border-radius: 8px; border: 1px solid #D5D0C7; background: #fff; color: #191817; font-size: 13px; font-weight: 700; }
-#norme input.nm-champ { width: 100%; min-height: 46px; padding: 10px 14px; border: 1.5px solid #D5D0C7; border-radius: 12px; background: #fff; color: #191817; font: inherit; font-size: 15px; font-weight: 400; box-shadow: none; }
-#norme input.nm-champ:focus { border-color: #242321; box-shadow: none; outline: none; }
-#norme .nm-lien { padding: 8px 0; font-size: 14px; font-weight: 600; color: #494540; text-decoration: underline; text-underline-offset: 3px; }
-#norme .nm-opt:hover { border-color: #242321 !important; }
+#norme .nm-fleche { position: absolute; right: -18px; top: 16px; z-index: 2; width: 22px; height: 22px; border-radius: 50%; background: var(--nm-fort); color: var(--nm-sur-fort); display: flex; align-items: center; justify-content: center; font-size: 13px; }
+#norme .nm-mini { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--nm-bord); background: var(--nm-carte); color: var(--nm-texte); font-size: 13px; font-weight: 700; }
+#norme input.nm-champ { width: 100%; min-height: 46px; padding: 10px 14px; border: 1.5px solid var(--nm-bord); border-radius: 12px; background: var(--nm-carte); color: var(--nm-texte); font: inherit; font-size: 15px; font-weight: 400; box-shadow: none; }
+#norme input.nm-champ:focus { border-color: var(--nm-fort); box-shadow: none; outline: none; }
+#norme .nm-lien { padding: 8px 0; font-size: 14px; font-weight: 600; color: var(--nm-gris); text-decoration: underline; text-underline-offset: 3px; }
+#norme .nm-opt:hover { border-color: var(--nm-fort) !important; }
 #norme .nm-c1 { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #norme .nm-c2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.nm-tete { flex: none; height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 clamp(16px, 2.4vw, 28px); border-bottom: 1px solid #EAE6DF; }
-.nm-jauge { flex: none; display: flex; width: 140px; height: 10px; border-radius: 999px; overflow: hidden; background: #fff; border: 1px solid #D5D0C7; }
+.nm-tete { flex: none; height: 52px; display: flex; align-items: center; gap: 12px; padding: 0 clamp(16px, 2.4vw, 28px); border-bottom: 1px solid var(--nm-bord2); }
+.nm-jauge { flex: none; display: flex; width: 140px; height: 10px; border-radius: 999px; overflow: hidden; background: var(--nm-carte); border: 1px solid var(--nm-bord); }
 .nm-jauge span { display: block; height: 100%; }
-.nm-mot { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: #494540; white-space: nowrap; }
-.nm-toast { position: absolute; top: 62px; right: 24px; z-index: 5; max-width: 480px; margin: 0; background: #242321; color: #fff; border-radius: 14px; padding: 10px 16px; font-size: 14px; line-height: 1.4; }
+.nm-mot { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--nm-gris); white-space: nowrap; }
+.nm-toast { position: absolute; top: 62px; right: 24px; z-index: 5; max-width: 480px; margin: 0; background: var(--nm-fort); color: var(--nm-sur-fort); border-radius: 14px; padding: 10px 16px; font-size: 14px; line-height: 1.4; }
 .nm-vue { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .nm-plateau { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, .95fr) minmax(0, 1.15fr) minmax(0, .9fr); gap: 14px; padding: 12px clamp(16px, 2.4vw, 28px); }
 .nm-deux { flex: 1; min-height: 0; display: flex; }
-.nm-pied { flex: none; min-height: 68px; display: flex; align-items: center; gap: 12px; padding: 10px clamp(16px, 2.4vw, 28px); border-top: 1px solid #EAE6DF; background: #fff; }
+.nm-pied { flex: none; min-height: 68px; display: flex; align-items: center; gap: 12px; padding: 10px clamp(16px, 2.4vw, 28px); border-top: 1px solid var(--nm-bord2); background: var(--nm-carte); }
 .nm-inA { animation: nm-entreeA .4s cubic-bezier(.2, .8, .2, 1); }
 .nm-inB { animation: nm-entreeB .4s cubic-bezier(.2, .8, .2, 1); }
 .nm-pop { animation: nm-pop .5s cubic-bezier(.2, .8, .2, 1); }

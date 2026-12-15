@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, useTransition, type CSSProperties } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, useTransition, type CSSProperties } from "react";
 import { useRouter } from "next/navigation";
 import { basculerPlanification } from "@/app/espace/actions";
 import {
@@ -12,14 +12,14 @@ import { ajouterChamp, confirmerReponses, couperChamp, creerFiches, poserReponse
 // ---------- Couleurs des états (les mêmes que la maquette validée)
 type Look = { bg: string; fg: string; sub: string; dot: string; border: string; mot: string };
 const LOOK: Record<Etat, Look> = {
-  pret: { bg: "#DCEBDD", fg: "#1E4A2E", sub: "#316445", dot: "#316445", border: "1.5px solid #DCEBDD", mot: "prête" },
-  conf: { bg: "#FBE7C2", fg: "#4A2F07", sub: "#7A4F10", dot: "#D69A3C", border: "1.5px solid #FBE7C2", mot: "à relire" },
-  trou: { bg: "#FFFFFF", fg: "#191817", sub: "#8A1C13", dot: "#C9C2B6", border: "1.5px dashed #C9C2B6", mot: "à compléter" },
+  pret: { bg: "var(--nm-ok-fond)", fg: "var(--nm-ok-texte)", sub: "var(--nm-ok)", dot: "var(--nm-ok)", border: "1.5px solid var(--nm-ok-fond)", mot: "prête" },
+  conf: { bg: "var(--nm-ambre-fond)", fg: "var(--nm-ambre-texte)", sub: "var(--nm-ambre)", dot: "var(--nm-ambre-point)", border: "1.5px solid var(--nm-ambre-fond)", mot: "à relire" },
+  trou: { bg: "var(--nm-carte)", fg: "var(--nm-texte)", sub: "var(--nm-rouge)", dot: "var(--nm-point)", border: "1.5px dashed var(--nm-point)", mot: "à compléter" },
 };
-const CHOIX: Look = { bg: "#E4ECF7", fg: "#17325C", sub: "#2B4F8C", dot: "#2B4F8C", border: "1.5px solid #E4ECF7", mot: "au choix de l’opticien" };
-const LIBRE: Look = { bg: "#F7F5F0", fg: "#494540", sub: "#494540", dot: "#A8A196", border: "1.5px solid #EAE6DF", mot: "facultative" };
+const CHOIX: Look = { bg: "var(--nm-bleu-fond)", fg: "var(--nm-bleu-texte)", sub: "var(--nm-bleu)", dot: "var(--nm-bleu)", border: "1.5px solid var(--nm-bleu-fond)", mot: "au choix de l’opticien" };
+const LIBRE: Look = { bg: "var(--nm-doux2)", fg: "var(--nm-gris)", sub: "var(--nm-gris)", dot: "var(--nm-point2)", border: "1.5px solid var(--nm-bord2)", mot: "facultative" };
 const DEUX = "repeat(2, minmax(0, 1fr))", QUATRE = "repeat(4, minmax(0, 1fr))";
-const GRIS = "#494540";
+const GRIS = "var(--nm-gris)";
 
 // ---------- Aides, exemples et précisions des questions connues (les champs ajoutés ont une aide neutre)
 const AIDE: Record<string, string> = {
@@ -194,7 +194,7 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
     const on = st.sel === cle;
     return (
       <button key={cle} className="nm-chip" onClick={() => choisir(cle, on)} aria-pressed={on} title={tip}
-        style={{ background: L.bg, color: L.fg, border: L.border, opacity: dim ? 0.35 : 1, outline: on ? "3px solid #242321" : "none", outlineOffset: 2 }}>
+        style={{ background: L.bg, color: L.fg, border: L.border, opacity: dim ? 0.35 : 1, outline: on ? "3px solid var(--nm-fort)" : "none", outlineOffset: 2 }}>
         <span className="nm-dot" style={{ background: L.dot }} />{n}
       </button>
     );
@@ -207,7 +207,7 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
     const sous = `${p.groupe === "Suivi automatique" ? `${actif[0] ?? "Éteint"} · ` : ""}${pl(ch.length, "action")} · ${ch.length && nE === ch.length ? "toutes essayées" : nE ? pl(nE, "essayée") : "aucune essayée"}`;
     return (
       <button key={pid} className="nm-rowp" onClick={() => choisir(`p:${pid}`, on)} aria-pressed={on}
-        style={{ background: L.bg, color: L.fg, border: L.border, opacity: dim ? 0.35 : 1, outline: on ? "3px solid #242321" : "none", outlineOffset: 2 }}>
+        style={{ background: L.bg, color: L.fg, border: L.border, opacity: dim ? 0.35 : 1, outline: on ? "3px solid var(--nm-fort)" : "none", outlineOffset: 2 }}>
         <span className="nm-dot" style={{ background: L.dot }} />
         <span style={{ flex: 1, minWidth: 0 }}>
           <span style={{ display: "block", fontSize: 14, fontWeight: 650, lineHeight: 1.25 }}>{p.nom}</span>
@@ -265,13 +265,13 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
   // ---------- Petits éléments partagés
   const pilule = (on: boolean, n: string, pick: () => void, style?: CSSProperties) => (
     <button key={n} className="nm-chip" onClick={pick} aria-pressed={on}
-      style={{ minHeight: 38, padding: "5px 14px", fontSize: 14, background: on ? "#242321" : "#FFFFFF", color: on ? "#FFFFFF" : "#191817", border: on ? "1.5px solid #242321" : "1.5px solid #D5D0C7", ...style }}>{n}</button>
+      style={{ minHeight: 38, padding: "5px 14px", fontSize: 14, background: on ? "var(--nm-fort)" : "var(--nm-carte)", color: on ? "var(--nm-sur-fort)" : "var(--nm-texte)", border: on ? "1.5px solid var(--nm-fort)" : "1.5px solid var(--nm-bord)", ...style }}>{n}</button>
   );
   const option = (o: Opt, i: number) => (
     <button key={`${o.n}-${i}`} className="nm-opt" onClick={o.pick} aria-pressed={!!o.on}
-      style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 50, padding: "7px 14px", borderRadius: 14, border: `1.5px solid ${o.on ? "#242321" : "#D5D0C7"}`, background: o.on ? "#F0EDE7" : "#FFFFFF", textAlign: "left" }}>
+      style={{ display: "flex", alignItems: "center", gap: 10, minHeight: 50, padding: "7px 14px", borderRadius: 14, border: `1.5px solid ${o.on ? "var(--nm-fort)" : "var(--nm-bord)"}`, background: o.on ? "var(--nm-doux)" : "var(--nm-carte)", textAlign: "left" }}>
       {o.coche && (
-        <span aria-hidden style={{ flex: "none", width: 20, height: 20, boxSizing: "border-box", borderRadius: 6, border: `1.5px solid ${o.on ? "#242321" : "#8A847B"}`, background: o.on ? "#242321" : "#FFFFFF", color: "#fff", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 700, lineHeight: 1 }}>{o.on ? "✓" : ""}</span>
+        <span aria-hidden style={{ flex: "none", width: 20, height: 20, boxSizing: "border-box", borderRadius: 6, border: `1.5px solid ${o.on ? "var(--nm-fort)" : "var(--nm-gris2)"}`, background: o.on ? "var(--nm-fort)" : "var(--nm-carte)", color: "var(--nm-sur-fort)", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 13, fontWeight: 700, lineHeight: 1 }}>{o.on ? "✓" : ""}</span>
       )}
       <span style={{ flex: 1, minWidth: 0 }}>
         <span style={{ display: "block", fontSize: 15, fontWeight: 600, lineHeight: 1.3 }}>{o.n}</span>
@@ -294,23 +294,24 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
       {droite}
     </footer>
   );
-  type Slot = { cle: string; lab: string; etat: string; L: Look; on: boolean; pick: () => void };
+  type Slot = { cle: string; lab: string; etat: string; L: Look; on: boolean; pick: () => void; grp?: string };
   const cote = (genre: string, nomLong: string, astuce: string, slots: Slot[], ajouter: (() => void) | null, g: GenreFiche) => (
     <aside aria-label="La fiche et ce qui s’en sert" className="nm-cote" style={{ width: 380, maxWidth: "40%", padding: "14px 18px", display: "flex", flexDirection: "column", gap: 4, margin: "auto 0" }}>
       <p style={{ margin: 0, fontSize: 12.5, fontWeight: 600, color: GRIS }}>{genre}</p>
       <p style={{ margin: 0, fontSize: 20, fontWeight: 650, lineHeight: 1.25 }}>{nomLong}</p>
       <p style={{ margin: "0 0 4px", fontSize: 12.5, color: GRIS }}>{astuce}</p>
-      {slots.map((s) => (
-        <button key={s.cle} onClick={s.pick} aria-label={`${s.lab} : régler ce champ`}
-          style={{ flex: "none", width: "100%", boxSizing: "border-box", minHeight: 34, textAlign: "left", display: "flex", alignItems: "center", gap: 10, padding: "5px 12px", borderRadius: 10, background: s.L.bg, border: s.L.border, outline: s.on ? "3px solid #242321" : "none", outlineOffset: 1 }}>
+      {slots.map((s, i) => (<Fragment key={s.cle}>
+        {!!s.grp && s.grp !== slots[i - 1]?.grp && <p className="nm-rub">{s.grp}</p>}
+        <button onClick={s.pick} aria-label={`${s.lab} : régler ce champ`}
+          style={{ flex: "none", width: "100%", boxSizing: "border-box", minHeight: 34, textAlign: "left", display: "flex", alignItems: "center", gap: 10, padding: "5px 12px", borderRadius: 10, background: s.L.bg, border: s.L.border, outline: s.on ? "3px solid var(--nm-fort)" : "none", outlineOffset: 1 }}>
           <span className="nm-dot" style={{ background: s.L.dot }} />
           <span style={{ flex: 1, fontSize: 14, fontWeight: 600, color: s.L.fg }}>{s.lab}</span>
           <span style={{ fontSize: 12.5, color: s.L.sub }}>{s.etat}</span>
         </button>
-      ))}
+      </Fragment>))}
       {ajouter && <button className="nm-chip nm-plus" onClick={ajouter} style={{ flex: "none", alignSelf: "flex-start", marginTop: 2 }}>+ Ajouter un champ</button>}
       <p style={{ margin: "8px 0 4px", fontSize: 13.5, color: GRIS }}>{liensDe(g)}</p>
-      <div className="nm-wrap">{utilesDe(g).map((p) => <span key={p.id} style={{ padding: "3px 10px", borderRadius: 999, background: "#F0EDE7", fontSize: 12.5, fontWeight: 600 }}>{p.nom}</span>)}</div>
+      <div className="nm-wrap">{utilesDe(g).map((p) => <span key={p.id} style={{ padding: "3px 10px", borderRadius: 999, background: "var(--nm-doux)", fontSize: 12.5, fontWeight: 600 }}>{p.nom}</span>)}</div>
     </aside>
   );
   const ecranQuestion = (o: { sur: string; question: string; aide: string; opts: Opt[]; cols?: string; maxW?: string; apres?: React.ReactNode; passer?: [string, () => void] }) => (
@@ -402,7 +403,7 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
       ...vs.map((c): Slot => {
         const o = c.qui === "opticien", e = etatChamp(f, c);
         return {
-          cle: c.cle, lab: c.nom, L: o ? CHOIX : LOOK[e], on: etape === c.cle || (etape === "regl" && st.regl === c.cle),
+          cle: c.cle, lab: c.nom, grp: c.onglet, L: o ? CHOIX : LOOK[e], on: etape === c.cle || (etape === "regl" && st.regl === c.cle),
           etat: o ? CHOIX.mot : estLibre(c) && !valeur(f, c) ? "au fil de l’eau" : e === "pret" ? `${motQui(c.qui)} · confirmé` : e === "conf" ? `${motQui(c.qui)} · à confirmer` : (st.passe[fid] ?? {})[c.cle] ? "plus tard" : "à compléter",
           pick: () => maj({ regl: c.cle, rg: null, corr: "", champ: "", champLab: "" }),
         };
@@ -413,10 +414,10 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
     let main: React.ReactNode;
     if (etape === "relire") {
       const ligne = (lab: string, v: string, etat: string, o: boolean, ok: boolean, corriger?: () => void) => (
-        <div key={lab} style={{ flex: "none", display: "flex", alignItems: "center", gap: 12, background: o ? "#EEF3FA" : ok ? "#F3F8F3" : "#FFFFFF", border: `1px solid ${o ? "#C5D4EA" : ok ? "#BFD9C2" : "#D5D0C7"}`, borderRadius: 12, padding: "3px 8px 3px 14px", minHeight: 42, boxSizing: "border-box" }}>
+        <div key={lab} style={{ flex: "none", display: "flex", alignItems: "center", gap: 12, background: o ? "var(--nm-bleu-pale)" : ok ? "var(--nm-ok-pale)" : "var(--nm-carte)", border: `1px solid ${o ? "var(--nm-bleu-bord)" : ok ? "var(--nm-ok-bord)" : "var(--nm-bord)"}`, borderRadius: 12, padding: "3px 8px 3px 14px", minHeight: 42, boxSizing: "border-box" }}>
           <span style={{ flex: "none", width: 132, fontSize: 13, fontWeight: 600, color: GRIS }}>{lab}</span>
           <span className="nm-c2" style={{ flex: 1, minWidth: 0, fontSize: 14.5, lineHeight: 1.4 }}>{v}</span>
-          <span style={{ flex: "none", fontSize: 12.5, fontWeight: 600, color: o ? "#2B4F8C" : ok ? "#316445" : "#7A4F10" }}>{etat}</span>
+          <span style={{ flex: "none", fontSize: 12.5, fontWeight: 600, color: o ? "var(--nm-bleu)" : ok ? "var(--nm-ok)" : "var(--nm-ambre)" }}>{etat}</span>
           {corriger && <button className="nm-btn" onClick={corriger} aria-label={`Corriger : ${lab}`} style={{ flex: "none", minHeight: 34, padding: "5px 12px", fontSize: 13.5 }}>Corriger</button>}
         </div>
       );
@@ -430,11 +431,12 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
           </p>
           <div style={{ flex: "0 1 auto", minHeight: 0, overflow: "auto", display: "flex", flexDirection: "column", gap: 5 }}>
             {g !== "logiciel" && ligne("Accès", "Chaque opticien enregistre le sien", "choisie par l’opticien", true, true)}
-            {pre.map((c) => {
+            {pre.map((c, i) => {
               const o = c.qui === "opticien", ok = estConfirme(f, c), cur = valeur(f, c);
-              return ligne(c.nom, o ? choixTxt(f, c) : cur ? lisible(c, cur) : "Rien pour l’instant : à remplir au fil de l’eau",
+              const l = ligne(c.nom, o ? choixTxt(f, c) : cur ? lisible(c, cur) : "Rien pour l’instant : à remplir au fil de l’eau",
                 o ? "choisie par l’opticien" : !cur ? "au fil de l’eau" : ok ? `${motQui(c.qui)} · confirmé` : `${motQui(c.qui)} · à confirmer`, o, ok,
                 o ? undefined : () => maj({ corr: c.cle, brouillon: c.type === "texte" && !optsDe(f, c).some((x) => cur.startsWith(x)) ? cur : "" }));
+              return c.onglet && c.onglet !== pre[i - 1]?.onglet ? <Fragment key={c.cle}><p className="nm-rub" style={{ flex: "none" }}>{c.onglet}</p>{l}</Fragment> : l;
             })}
           </div>
           <button className="nm-btn nm-dark" disabled={enCours} style={{ flex: "none", alignSelf: "flex-start", marginTop: 12, minHeight: 50, padding: "11px 26px", fontSize: 15.5 }}
@@ -446,7 +448,7 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
       const premierP = d.parcours.find((p) => chaine(p.id).some((a) => a.genres.includes(g)));
       main = (
         <div style={{ maxWidth: 660, margin: "auto 0" }}>
-          <span className="nm-pop" style={{ display: "inline-flex", alignItems: "center", padding: "10px 18px", borderRadius: 14, background: pret ? "#DCEBDD" : "#FBE7C2", color: pret ? "#1E4A2E" : "#4A2F07", fontWeight: 650, fontSize: 16 }}>{pret ? "Fiche prête" : "Fiche enregistrée"}</span>
+          <span className="nm-pop" style={{ display: "inline-flex", alignItems: "center", padding: "10px 18px", borderRadius: 14, background: pret ? "var(--nm-ok-fond)" : "var(--nm-ambre-fond)", color: pret ? "var(--nm-ok-texte)" : "var(--nm-ambre-texte)", fontWeight: 650, fontSize: 16 }}>{pret ? "Fiche prête" : "Fiche enregistrée"}</span>
           <h1 style={{ fontSize: 32, lineHeight: 1.2, letterSpacing: "-.03em", margin: "18px 0 6px" }}>{pret ? `${f.nom} est prête` : `${f.nom} : il reste ${pl(reste, "réponse")}`}</h1>
           <p style={{ fontSize: 17, color: GRIS, margin: "0 0 22px" }}>
             {!pret ? (g === "logiciel" && cs.some((c) => !c.ecrit) ? "Il manque des chemins pour ce logiciel. Cliquez sur une ligne, à droite, pour ouvrir l’action et écrire son chemin." : "Ce que vous avez confirmé est gardé. Vous pourrez compléter le reste plus tard.")
@@ -486,7 +488,7 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
           {r.type === "choix" && (
             <div>
               <p className="nm-grp" style={{ margin: "0 0 6px" }}>Choix proposés · cliquez sur un choix pour le retirer</p>
-              <div className="nm-wrap">{r.choix.map((n) => <button key={n} className="nm-chip" onClick={() => setRg({ choix: r.choix.filter((y) => y !== n) })} aria-label={`Retirer le choix ${n}`} style={{ background: "#F0EDE7", border: "1.5px solid #F0EDE7", color: "#191817" }}>{n} ×</button>)}</div>
+              <div className="nm-wrap">{r.choix.map((n) => <button key={n} className="nm-chip" onClick={() => setRg({ choix: r.choix.filter((y) => y !== n) })} aria-label={`Retirer le choix ${n}`} style={{ background: "var(--nm-doux)", border: "1.5px solid var(--nm-doux)", color: "var(--nm-texte)" }}>{n} ×</button>)}</div>
               <form style={{ display: "flex", gap: 8, marginTop: 8 }} onSubmit={(e) => { e.preventDefault(); const t = st.brouillon.trim().slice(0, 60); if (!t) return dire("Écrivez d’abord le choix."); poser1({ rg: { ...r, choix: r.choix.includes(t) ? r.choix : [...r.choix, t] }, brouillon: "", toast: "" }); }}>
                 <input className="nm-champ" value={st.brouillon} onChange={(e) => poser1({ brouillon: e.target.value })} placeholder="Ajouter un choix" aria-label="Ajouter un choix" />
                 <button className="nm-btn" style={{ flex: "none", minHeight: 46 }}>+ Ajouter</button>
@@ -585,8 +587,8 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
           apres: <>
             <ol style={{ listStyle: "none", margin: "10px 0 0", padding: 0, display: "flex", flexDirection: "column", gap: 5 }}>
               {steps.map((n, i) => (
-                <li key={`${i}-${n}`} style={{ display: "flex", alignItems: "center", gap: 8, background: "#fff", border: "1px solid #D5D0C7", borderRadius: 12, padding: "4px 8px 4px 10px" }}>
-                  <span style={{ flex: "none", width: 24, height: 24, borderRadius: "50%", background: "#242321", color: "#fff", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700 }}>{i + 1}</span>
+                <li key={`${i}-${n}`} style={{ display: "flex", alignItems: "center", gap: 8, background: "var(--nm-carte)", border: "1px solid var(--nm-bord)", borderRadius: 12, padding: "4px 8px 4px 10px" }}>
+                  <span style={{ flex: "none", width: 24, height: 24, borderRadius: "50%", background: "var(--nm-fort)", color: "var(--nm-sur-fort)", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700 }}>{i + 1}</span>
                   <span style={{ flex: 1, minWidth: 0, fontSize: 14.5, lineHeight: 1.35 }}>{n}</span>
                   <button className="nm-mini" onClick={() => echange(i, i - 1)} aria-label={`Monter l’étape ${i + 1}`}>↑</button>
                   <button className="nm-mini" onClick={() => echange(i, i + 1)} aria-label={`Descendre l’étape ${i + 1}`}>↓</button>
@@ -684,7 +686,7 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
       const L = lookF(x), on = x.id === cibleDe(t)?.id;
       return (
         <button key={x.id} className="nm-chip" aria-pressed={on} onClick={() => poser1({ cible: { ...st.cible, [t]: x.id }, focus: t, toast: "" })}
-          style={{ minHeight: 30, padding: "3px 10px", fontSize: 13, background: L.bg, color: L.fg, border: on ? (focus === t ? "2px solid #242321" : "2px solid #8A847B") : L.border }}>
+          style={{ minHeight: 30, padding: "3px 10px", fontSize: 13, background: L.bg, color: L.fg, border: on ? (focus === t ? "2px solid var(--nm-fort)" : "2px solid var(--nm-gris2)") : L.border }}>
           <span className="nm-dot" style={{ background: L.dot }} />{x.nom}
         </button>
       );
@@ -706,13 +708,13 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
     };
     const fa = facons(gs);
     const lignesFiche: { lab: string; v: string; etat: string; efg: string; fg: string }[] = !cible ? [] : [
-      ...(cible.genre === "logiciel" ? [] : [{ lab: "Accès", v: `Magasin de test : ${cible.acces || "pas encore enregistré"}`, etat: "choisie par l’opticien", efg: "#2B4F8C", fg: "#191817" }]),
+      ...(cible.genre === "logiciel" ? [] : [{ lab: "Accès", v: `Magasin de test : ${cible.acces || "pas encore enregistré"}`, etat: "choisie par l’opticien", efg: "var(--nm-bleu)", fg: "var(--nm-texte)" }]),
       ...champsF(cible).map((c) => {
         const o = c.qui === "opticien", v = valeur(cible, c), e = etatChamp(cible, c);
-        return { lab: c.nom, v: o ? choixTxt(cible, c) : v ? lisible(c, v) : estLibre(c) ? "Rien pour l’instant : au fil de l’eau" : "À compléter dans la fiche", fg: o || v || estLibre(c) ? "#191817" : "#8A1C13",
-          etat: o ? "choisie par l’opticien" : !v ? "" : e === "pret" ? `${motQui(c.qui)} · confirmé` : `${motQui(c.qui)} · à confirmer`, efg: o ? "#2B4F8C" : e === "pret" ? "#316445" : "#7A4F10" };
+        return { lab: c.nom, v: o ? choixTxt(cible, c) : v ? lisible(c, v) : estLibre(c) ? "Rien pour l’instant : au fil de l’eau" : "À compléter dans la fiche", fg: o || v || estLibre(c) ? "var(--nm-texte)" : "var(--nm-rouge)",
+          etat: o ? "choisie par l’opticien" : !v ? "" : e === "pret" ? `${motQui(c.qui)} · confirmé` : `${motQui(c.qui)} · à confirmer`, efg: o ? "var(--nm-bleu)" : e === "pret" ? "var(--nm-ok)" : "var(--nm-ambre)" };
       }),
-      ...chemins(cible).map((c) => { const e = etatChemin(c); return { lab: c.a.nom, v: c.ecrit ? `Chemin écrit en ${pl(c.a.nEtapes, "étape")}` : "Chemin à écrire pour ce logiciel", fg: c.ecrit ? "#191817" : "#8A1C13", etat: e === "pret" ? "essayé" : e === "conf" ? "à essayer" : "", efg: e === "pret" ? "#316445" : "#7A4F10" }; }),
+      ...chemins(cible).map((c) => { const e = etatChemin(c); return { lab: c.a.nom, v: c.ecrit ? `Chemin écrit en ${pl(c.a.nEtapes, "étape")}` : "Chemin à écrire pour ce logiciel", fg: c.ecrit ? "var(--nm-texte)" : "var(--nm-rouge)", etat: e === "pret" ? "essayé" : e === "conf" ? "à essayer" : "", efg: e === "pret" ? "var(--nm-ok)" : "var(--nm-ambre)" }; }),
     ];
     const NOMT: Partial<Record<GenreFiche, string>> = { plateforme: "plateforme", verrier: "verrier", logiciel: "logiciel" };
     const change = focus === "logiciel" ? "seul le chemin change" : "seules les réponses changent";
@@ -743,11 +745,11 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
               {ch.map((a, i) => {
                 const on = st.gsel === a.id, L = LOOK[a.essayee ? "pret" : "conf"];
                 return (
-                  <div key={`${a.id}-${i}`} style={{ position: "relative", display: "flex", alignItems: "center", gap: 6, padding: "3px 8px 3px 10px", borderRadius: 10, background: L.bg, outline: on ? "3px solid #242321" : "none", outlineOffset: 1 }}>
-                    {i > 0 && <span aria-hidden style={{ position: "absolute", left: 15, top: 0, width: 12, height: 6, borderRadius: "0 0 6px 6px", background: "#FCFBF8" }} />}
+                  <div key={`${a.id}-${i}`} style={{ position: "relative", display: "flex", alignItems: "center", gap: 6, padding: "3px 8px 3px 10px", borderRadius: 10, background: L.bg, outline: on ? "3px solid var(--nm-fort)" : "none", outlineOffset: 1 }}>
+                    {i > 0 && <span aria-hidden style={{ position: "absolute", left: 15, top: 0, width: 12, height: 6, borderRadius: "0 0 6px 6px", background: "var(--nm-fond)" }} />}
                     {i < ch.length - 1 && <span aria-hidden style={{ position: "absolute", left: 15, bottom: -6, width: 12, height: 6, borderRadius: "0 0 6px 6px", background: L.bg, zIndex: 1 }} />}
                     <button onClick={() => poser1({ gsel: on ? "" : a.id, focus: "", toast: "" })} aria-pressed={on} style={{ flex: 1, minWidth: 0, display: "flex", alignItems: "center", gap: 9, textAlign: "left", minHeight: 38 }}>
-                      <span style={{ flex: "none", width: 22, height: 22, borderRadius: "50%", background: L.dot, color: a.essayee ? "#FFFFFF" : "#4A2F07", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 11.5, fontWeight: 700 }}>{i + 1}</span>
+                      <span style={{ flex: "none", width: 22, height: 22, borderRadius: "50%", background: L.dot, color: a.essayee ? "var(--nm-sur-fort)" : "var(--nm-ambre-texte)", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 11.5, fontWeight: 700 }}>{i + 1}</span>
                       <span style={{ flex: 1, minWidth: 0 }}>
                         <span style={{ display: "block", fontSize: 14, fontWeight: 650, lineHeight: 1.25, color: L.fg }}>{a.nom}</span>
                         <span className="nm-c1" style={{ fontSize: 12, color: L.sub }}>{OU_ACTION[a.ou]} · {pl(a.nEtapes, "étape")}{a.essayee ? " · essayée" : ""}</span>
@@ -764,7 +766,7 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
           <aside aria-label="Ce que Miya lit dans la fiche" className="nm-cote" style={{ width: 420, maxWidth: "42%", padding: "14px 16px", alignSelf: "flex-start" }}>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               {fa && fa.liste.length > 0 && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 8, paddingBottom: 10, borderBottom: "1px solid #EAE6DF" }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 8, paddingBottom: 10, borderBottom: "1px solid var(--nm-bord2)" }}>
                   <p style={{ margin: 0, fontSize: 16, fontWeight: 650, lineHeight: 1.3 }}>« {fa.titre} » : {fa.liste.length} façons de faire</p>
                   <p style={{ margin: "0 0 2px", fontSize: 13, lineHeight: 1.4, color: GRIS }}>Chaque façon est préparée une fois dans la norme. L’opticien reçoit celle qu’il a choisie à l’inscription ; il peut en changer pour une fiche précise.</p>
                   {fa.liste.map((n) => (
@@ -783,7 +785,7 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
                   <span className="nm-c1" style={{ fontSize: 13.5, lineHeight: 1.4, color: v.fg }}>{v.v}</span>
                 </div>
               ))}
-              <p style={{ margin: "2px 0 0", fontSize: 13, lineHeight: 1.4, color: GRIS, background: "#F0EDE7", borderRadius: 10, padding: "8px 12px" }}>{note}</p>
+              <p style={{ margin: "2px 0 0", fontSize: 13, lineHeight: 1.4, color: GRIS, background: "var(--nm-doux)", borderRadius: 10, padding: "8px 12px" }}>{note}</p>
               {cible && <button className="nm-btn" onClick={() => ouvrirFiche(cible.id)}>{etatF(cible) === "pret" ? "Revoir la fiche " : "Compléter la fiche "}{cible.nom}</button>}
             </div>
           </aside>
@@ -815,12 +817,12 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
     const gA = GA.includes(st.insc.genre as GenreFiche) ? (st.insc.genre as GenreFiche) : GA[0];
     const fA = gA ? (LISTE[gA].find((x) => x.id === st.insc.fiche) ?? LISTE[gA][0]) : undefined;
     const csA = fA ? champsF(fA) : [], vusA = csA.filter((c) => c.qui !== "tous"), susA = csA.filter((c) => c.qui === "tous");
-    const faux = (t: string) => <span key={t} style={{ display: "flex", alignItems: "center", minHeight: 42, padding: "8px 14px", border: "1.5px solid #D5D0C7", borderRadius: 12, background: "#fff", color: "#8A847B", fontSize: 14.5 }}>{t}</span>;
+    const faux = (t: string) => <span key={t} style={{ display: "flex", alignItems: "center", minHeight: 42, padding: "8px 14px", border: "1.5px solid var(--nm-bord)", borderRadius: 12, background: "var(--nm-carte)", color: "var(--nm-gris2)", fontSize: 14.5 }}>{t}</span>;
     const numerotees = (l: string[]) => (
       <ol style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 5 }}>
         {l.map((n, i) => (
-          <li key={`${i}-${n}`} style={{ display: "flex", alignItems: "center", gap: 8, background: "#fff", border: "1px solid #D5D0C7", borderRadius: 12, padding: "5px 10px" }}>
-            <span style={{ flex: "none", width: 24, height: 24, borderRadius: "50%", background: "#242321", color: "#fff", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700 }}>{i + 1}</span>
+          <li key={`${i}-${n}`} style={{ display: "flex", alignItems: "center", gap: 8, background: "var(--nm-carte)", border: "1px solid var(--nm-bord)", borderRadius: 12, padding: "5px 10px" }}>
+            <span style={{ flex: "none", width: 24, height: 24, borderRadius: "50%", background: "var(--nm-fort)", color: "var(--nm-sur-fort)", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 700 }}>{i + 1}</span>
             <span style={{ flex: 1, minWidth: 0, fontSize: 14.5, lineHeight: 1.35 }}>{n}</span>
           </li>
         ))}
@@ -830,15 +832,15 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
     const carteA = (c: ChampNorme, vu: boolean) => {
       const f = fA!, v = valeur(f, c), sel = itemsDe(f, c), o = optsDe(f, c), liste = c.type === "etapes" || c.type === "carnet";
       const tag = c.qui === "opticien" ? "il répond" : c.qui === "defaut" ? (v ? "déjà rempli, il peut changer" : "pas de réponse par défaut") : v ? "il ne voit pas la question" : estLibre(c) ? "rien pour l’instant" : "à compléter dans la norme";
-      const tfg = c.qui === "opticien" ? "#2B4F8C" : c.qui === "tous" && !v && !estLibre(c) ? "#8A1C13" : v ? "#316445" : GRIS;
+      const tfg = c.qui === "opticien" ? "var(--nm-bleu)" : c.qui === "tous" && !v && !estLibre(c) ? "var(--nm-rouge)" : v ? "var(--nm-ok)" : GRIS;
       return (
-        <div key={c.id} style={{ background: vu ? "#fff" : "#F7F5F0", border: `1px solid ${vu ? "#D5D0C7" : "#EAE6DF"}`, borderRadius: 14, padding: "12px 14px" }}>
+        <div key={c.id} style={{ background: vu ? "var(--nm-carte)" : "var(--nm-doux2)", border: `1px solid ${vu ? "var(--nm-bord)" : "var(--nm-bord2)"}`, borderRadius: 14, padding: "12px 14px" }}>
           <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 10, marginBottom: 8 }}>
             <span style={{ fontSize: 15, fontWeight: 650, lineHeight: 1.3 }}>{vu ? c.question || `${c.nom} ?` : c.nom}</span>
             <span style={{ flex: "none", fontSize: 12.5, fontWeight: 600, color: tfg }}>{tag}</span>
           </div>
           {liste ? (lignes(v).length ? numerotees(lignes(v)) : vu ? faux(c.type === "carnet" ? "Il ajoute ses cas un par un" : "Il ajoute ses étapes une par une") : <span className="nm-mu">{c.type === "carnet" ? "Aucun cas noté pour l’instant." : "Aucune étape écrite pour l’instant."}</span>)
-            : vu && o.length ? <div className="nm-wrap">{o.map((n) => { const on = c.qui === "defaut" && sel.includes(n); return <span key={n} className="nm-chip" style={{ minHeight: 36, padding: "5px 14px", fontSize: 14, background: on ? "#242321" : "#fff", color: on ? "#fff" : "#191817", border: on ? "1.5px solid #242321" : "1.5px solid #D5D0C7" }}>{n}</span>; })}</div>
+            : vu && o.length ? <div className="nm-wrap">{o.map((n) => { const on = c.qui === "defaut" && sel.includes(n); return <span key={n} className="nm-chip" style={{ minHeight: 36, padding: "5px 14px", fontSize: 14, background: on ? "var(--nm-fort)" : "var(--nm-carte)", color: on ? "var(--nm-sur-fort)" : "var(--nm-texte)", border: on ? "1.5px solid var(--nm-fort)" : "1.5px solid var(--nm-bord)" }}>{n}</span>; })}</div>
             : vu ? faux(c.qui === "defaut" && v ? v : "Sa réponse")
             : v ? <span style={{ fontSize: 14.5, lineHeight: 1.4 }}>{v}</span> : <span className="nm-mu">Rien d’écrit dans la norme.</span>}
         </div>
@@ -863,12 +865,12 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
             <div className="nm-wrap" style={{ marginBottom: 6 }}>{GA.map((x) => pilule(x === gA, TITRE[x], () => poser1({ insc: { ...st.insc, genre: x, fiche: "" }, toast: "" }), { minHeight: 34, padding: "4px 12px", fontSize: 13.5 }))}</div>
             <div className="nm-wrap" style={{ marginBottom: 12 }}>{LISTE[gA].map((x) => {
               const on = x.id === fA?.id;
-              return <button key={x.id} className="nm-chip" aria-pressed={on} onClick={() => poser1({ insc: { ...st.insc, fiche: x.id }, toast: "" })} style={{ background: on ? "#F0EDE7" : "#fff", color: "#191817", border: on ? "2px solid #242321" : "1.5px solid #D5D0C7" }}>{x.nom}</button>;
+              return <button key={x.id} className="nm-chip" aria-pressed={on} onClick={() => poser1({ insc: { ...st.insc, fiche: x.id }, toast: "" })} style={{ background: on ? "var(--nm-doux)" : "var(--nm-carte)", color: "var(--nm-texte)", border: on ? "2px solid var(--nm-fort)" : "1.5px solid var(--nm-bord)" }}>{x.nom}</button>;
             })}</div>
             {fA && (
               <div style={{ maxWidth: 720, display: "flex", flexDirection: "column", gap: 8, paddingBottom: 8 }}>
                 <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: GRIS }}>Ce que l’opticien voit pour {fA.nom} · {pl(vusA.length + 1, "question")}</p>
-                <div style={{ background: "#fff", border: "1px solid #D5D0C7", borderRadius: 14, padding: "12px 14px" }}>
+                <div style={{ background: "var(--nm-carte)", border: "1px solid var(--nm-bord)", borderRadius: 14, padding: "12px 14px" }}>
                   <p style={{ margin: "0 0 8px", fontSize: 15, fontWeight: 650, lineHeight: 1.3 }}>Votre accès à {fA.nom}</p>
                   <div style={{ display: "grid", gridTemplateColumns: DEUX, gap: 8 }}>{faux("Identifiant")}{faux("Mot de passe")}</div>
                 </div>
@@ -883,7 +885,7 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
             {recu("Ses chemins dans le logiciel", !il ? ATT : !csl.length ? `Fiche ${il.nom} : aucune action ne se fait encore dans un logiciel.` : `Fiche ${il.nom} : ${el === "pret" ? "tous les chemins sont écrits et essayés." : nEcrits === csl.length ? "les chemins sont écrits, encore à essayer." : `${nEcrits} chemin${nEcrits > 1 ? "s" : ""} écrit${nEcrits > 1 ? "s" : ""} sur ${csl.length} : le reste est à écrire dans la norme.`}`, il ? LOOK[el] : LIBRE)}
             {facon("canal", "Commander les verres")}
             {facon("pec", "Tiers payant et prise en charge")}
-            <p style={{ margin: "4px 0 0", fontSize: 13, lineHeight: 1.4, color: GRIS, background: "#F0EDE7", borderRadius: 10, padding: "8px 12px" }}>Sa réponse générale donne la façon par défaut. S’il fait autrement pour un verrier ou une plateforme précise, il le dit dans sa fiche et cette réponse l’emporte.</p>
+            <p style={{ margin: "4px 0 0", fontSize: 13, lineHeight: 1.4, color: GRIS, background: "var(--nm-doux)", borderRadius: 10, padding: "8px 12px" }}>Sa réponse générale donne la façon par défaut. S’il fait autrement pour un verrier ou une plateforme précise, il le dit dans sa fiche et cette réponse l’emporte.</p>
           </aside>
         </div>
         {pied("Tant que l’opticien n’a pas répondu, Miya ne choisit pas à sa place.", <button className="nm-btn" onClick={() => poser1({ insc: {}, toast: "" })}>Tout effacer</button>)}
@@ -918,12 +920,12 @@ export function TableauNorme({ d }: { d: DonneesNorme }) {
         <span style={{ flex: 1 }} />
         {vue === "plateau" && <button className="nm-btn" onClick={() => maj({ vue: "inscrit", sel: "" })} style={{ flex: "none", minHeight: 40, padding: "6px 14px", fontSize: 14, whiteSpace: "nowrap" }}>Voir comme un opticien qui s’inscrit</button>}
         <div className="nm-jauge" aria-hidden>
-          <span style={{ width: `${pcV}%`, background: "#316445", transition: "width .5s" }} />
-          <span style={{ width: `${pcA}%`, background: "#D69A3C", transition: "width .5s" }} />
+          <span style={{ width: `${pcV}%`, background: "var(--nm-ok)", transition: "width .5s" }} />
+          <span style={{ width: `${pcA}%`, background: "var(--nm-ambre-point)", transition: "width .5s" }} />
         </div>
-        <span className="nm-mot"><span className="nm-dot" style={{ background: "#316445" }} />{pcV} % confirmé</span>
-        <span className="nm-mot nm-m2"><span className="nm-dot" style={{ background: "#D69A3C" }} />{pcA} % à relire</span>
-        <span className="nm-mot nm-m3"><span className="nm-dot" style={{ background: "#fff", border: "1.5px dashed #8A847B", boxSizing: "border-box" }} />{pcT} % à compléter</span>
+        <span className="nm-mot"><span className="nm-dot" style={{ background: "var(--nm-ok)" }} />{pcV} % confirmé</span>
+        <span className="nm-mot nm-m2"><span className="nm-dot" style={{ background: "var(--nm-ambre-point)" }} />{pcA} % à relire</span>
+        <span className="nm-mot nm-m3"><span className="nm-dot" style={{ background: "var(--nm-carte)", border: "1.5px dashed var(--nm-gris2)", boxSizing: "border-box" }} />{pcT} % à compléter</span>
       </header>
 
       {st.toast && <p className="nm-toast nm-pop" aria-live="polite">{st.toast}</p>}

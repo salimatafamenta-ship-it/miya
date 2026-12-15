@@ -19,6 +19,8 @@ export type ChampNorme = {
   id: string; genre: GenreFiche; cle: string; nom: string; question: string; type: TypeChamp;
   options: string[]; plusieurs: boolean; qui: QuiRepond; fiches: string[]; ordre: number;
   facultatif: boolean; options_fiche: Record<string, string[]>;
+  /** Rubrique de la fiche (« Connexion », « Demande »…) : range les champs, vide = sans rubrique. */
+  onglet?: string;
 };
 export type FicheNorme = {
   /** « p:<uuid> » plateforme, « m:<uuid> » mutuelle, « f:<uuid> » logiciel, verrier ou autre site. */
