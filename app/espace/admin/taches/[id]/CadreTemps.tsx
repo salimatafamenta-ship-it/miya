@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, Check } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
-export type Temps = { id: string; numero?: number; titre: string; sous: string; fait?: boolean; aide?: string };
+export type Temps = { id: string; numero?: number; titre: string; sous: string; fait?: boolean; aide?: string; ton?: "ok" | "relire" | "faire" };
 
 /** Anciennes ancres de la page, gardées pour les liens déjà enregistrés. */
 const ALIAS: Record<string, string> = { general: "nom", etapes: "regles", essais: "refaire", versions: "vue" };
@@ -59,7 +59,7 @@ export function CadreTemps({ temps, defaut, fil, etat, notices, cote, retour, ch
       </div>
       <nav className="pa-piste temps-nav" aria-label="Les temps de la formation">
         {temps.map((t) => (
-          <button key={t.id} type="button" className={`temps-onglet${t.fait ? " fait" : ""}`} aria-current={actif === t.id ? "step" : undefined} onClick={() => aller(t.id)}>
+          <button key={t.id} type="button" className={`temps-onglet${t.fait ? " fait" : ""}${t.ton ? ` ton-${t.ton}` : ""}`} aria-current={actif === t.id ? "step" : undefined} onClick={() => aller(t.id)}>
             <span className="temps-pastille">{t.fait ? <Check size={14} strokeWidth={2.5} aria-hidden /> : t.numero ?? "·"}</span>
             <span className="temps-texte"><strong>{t.titre}</strong><small>{t.sous}</small></span>
           </button>
@@ -76,8 +76,13 @@ export function CadreTemps({ temps, defaut, fil, etat, notices, cote, retour, ch
         {avant
           ? <button type="button" className="btn secondaire" onClick={() => aller(avant.id)}><ArrowLeft size={18} aria-hidden />Retour</button>
           : <Link href={retour.href} className="btn secondaire"><ArrowLeft size={18} aria-hidden />{retour.nom}</Link>}
-        <span className="pa-aide muted">{temps[rang]?.aide}</span>
-        {apres && <button type="button" className="btn primaire" onClick={() => aller(apres.id)}>{apres.titre}<ArrowRight size={18} aria-hidden /></button>}
+        <span className="pa-aide">
+          <span className="pa-points" aria-hidden>{temps.map((t, i) => <i key={t.id} className={i === rang ? "ici" : i < rang ? "vu" : ""} />)}</span>
+          <span className="muted"><strong>Écran {rang + 1} sur {temps.length}</strong> · {temps[rang]?.aide}</span>
+        </span>
+        {apres
+          ? <button type="button" className="btn primaire" onClick={() => aller(apres.id)}>{apres.numero ? `${apres.numero} · ` : ""}{apres.titre}<ArrowRight size={18} aria-hidden /></button>
+          : <Link href={retour.href} className="btn primaire">Terminé · {retour.nom}</Link>}
       </footer>
     </div>
   );

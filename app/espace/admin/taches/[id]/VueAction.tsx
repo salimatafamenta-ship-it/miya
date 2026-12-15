@@ -87,10 +87,10 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
   const ici = parent?.nom ?? versionOrigine;
   const service = "service";
   const temps: Temps[] = estMere ? [
-    { id: "vue", titre: "Toutes les versions", sous: "La vue d’ensemble de l’action" },
-    { id: "nom", numero: 1, titre: "Je la nomme", sous: communValide ? "validé · vaut partout" : "à relire · vaut partout", fait: communValide },
+    { id: "vue", titre: "Vue d’ensemble", sous: "toutes les versions" },
+    { id: "nom", numero: 1, titre: "Je la nomme", sous: communValide ? "validé · partout" : "à relire · partout", fait: communValide },
     { id: "montrer", numero: 2, titre: "Je la montre", sous: ici ? `${montree ? "montrée" : "à montrer"} · ${ici}` : "choisir une version", fait: montree },
-    { id: "regles", numero: 3, titre: "Miya me questionne", sous: communValide ? `${nRegles} règle${nRegles > 1 ? "s" : ""} · vaut partout` : "à relire · vaut partout", fait: communValide },
+    { id: "regles", numero: 3, titre: "Miya me questionne", sous: communValide ? `${nRegles} règle${nRegles > 1 ? "s" : ""} · partout` : "à relire · partout", fait: communValide },
     { id: "refaire", numero: 4, titre: "Miya la refait", sous: ici ? `${refaite ? "essayée" : "à essayer"} · ${ici}` : "choisir une version", fait: refaite },
     { id: "service", titre: "Mise en service", sous: t.publie ? "Active pour les opticiens" : "En préparation", fait: Boolean(t.publie) },
   ] : parent ? [
@@ -112,7 +112,7 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
     refaire: "Miya refait seule sur un dossier d’essai et s’arrête là où elle bloque.",
     service: "Publier, retirer, revenir à un enregistrement d’avant.",
   };
-  for (const x of temps) x.aide = AIDES[x.id];
+  for (const x of temps) { x.aide = AIDES[x.id]; x.ton = x.fait ? "ok" : x.id === "nom" || (x.id === "regles" && nRegles > 0) ? "relire" : x.numero ? "faire" : undefined; }
   const defaut = estMere ? "vue" : parent ? "montrer" : temps.find((x) => x.numero && !x.fait)?.id ?? "refaire";
   const tempsEtapes = estAction ? "montrer" : "regles";
 
@@ -171,6 +171,7 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
       <div data-temps={`nom ${tempsEtapes}`}>
         <EditeurTache
           tempsEtapes={tempsEtapes}
+          replie={estAction}
           id={t.id}
           acces={acces ?? []}
           minis={(minis ?? []).map((m) => ({ id: m.id, titre: m.titre, etapes: etapesDe(m) }))}
@@ -181,38 +182,11 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
         />
       </div>
 
-      {parents.length > 0 && (
-        <section className="card stack" data-temps="nom" aria-labelledby="titre-parents">
-          <h2 id="titre-parents">Utilisée par {parents.length} parcours ou action{parents.length > 1 ? "s" : ""}</h2>
-          <p className="muted">Ce que vous améliorez ici s&apos;applique tout seul partout où elle sert, sans rien remontrer.</p>
-          <ul>{parents.map((p) => (
-            <li key={p.id}>
-              <Link href={`/espace/admin/taches/${p.id}`}>{p.titre}</Link>{" "}
-              <span className="muted">{p.direct ? "— directement" : `— par une autre action (niveau ${p.niveau})`}</span>
-            </li>
-          ))}</ul>
-        </section>
-      )}
-
-      <section className="card stack" data-temps="nom" aria-labelledby="titre-catalogue">
-        <h2 id="titre-catalogue">Son rangement</h2>
-        <FormulaireActionProtegee action={classerCompetence.bind(null, t.id)} libelle="Enregistrer la famille" attente="Enregistrement…">
-          <label>Famille métier<select name="famille_metier" defaultValue={t.famille_metier ?? ""}>
-            <option value="">Non classée</option>
-            {Object.entries(FAMILLES_METIER).map(([idFamille, nom]) => <option key={idFamille} value={idFamille}>{nom}</option>)}
-          </select></label>
-        </FormulaireActionProtegee>
-        <div className="actions-ligne">
-          {t.acces_id && <Link href={`/espace/acces/${t.acces_id}`} className="btn fantome">Fiche du logiciel ou du site</Link>}
-          <Link href={{ pathname: "/espace/documentation", query: { tache: t.id } }} className="btn fantome">Documentation</Link>
-        </div>
-      </section>
 
       {estMere && (
         <section className="carte stack" data-temps="vue" aria-labelledby="titre-commun">
-          <h2 id="titre-commun">1 · Ce qui vaut pour toutes les versions</h2>
-          <p className="muted">Vous le remplissez une seule fois. {t.description || ""}</p>
-          <ul className="commun-lignes">
+          <h2 id="titre-commun">1 · Ce qui vaut pour toutes les versions <small className="muted">· rempli une seule fois</small></h2>
+                    <ul className="commun-lignes">
             <li><strong>Son nom</strong><span>{t.titre}</span><small className={communValide ? "ok" : "a-relire"}>{communValide ? "validé" : "à relire"}</small><a href="#nom" className="btn secondaire petit">Relire</a></li>
             <li><strong>Ses règles</strong>
               <span>{Object.keys(regles).length ? `${nRegles} règle${nRegles > 1 ? "s" : ""} enregistrée${nRegles > 1 ? "s" : ""}.` : nRegles ? `Miya a rangé ${nRegles} règle${nRegles > 1 ? "s" : ""} depuis ce qui est déjà écrit.` : "Rien d’écrit : Miya demandera le jour où elle en a besoin."}</span>
@@ -228,7 +202,7 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
       {estMere && (
         <section className="carte stack" data-temps="regles" aria-labelledby="titre-regles">
           <h2 id="titre-regles">Miya me questionne</h2>
-          <p className="muted">Les règles de l’action valent pour toutes ses versions. Miya a rangé ce qui était déjà écrit : vous relisez et vous corrigez. Un sujet vide n’est pas à remplir, Miya posera la question le jour où elle en a besoin.</p>
+          <p className="muted">Ses règles valent pour toutes ses versions. Miya a rangé ce qui était déjà écrit : vous relisez.</p>
           <ReglesAction id={t.id} regles={regles} proposees={proposees} validees={communValide} />
         </section>
       )}
@@ -361,7 +335,7 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
       {/* Mise en service et historique */}
       <section className="carte stack" data-temps={service} aria-labelledby="titre-service">
         <h2 id="titre-service">Mise en service</h2>
-        <p className="muted">{t.publie ? "Les opticiens autorisés peuvent s’en servir." : "Les opticiens ne la voient pas encore."}</p>
+        <p className={`notice ${t.publie ? "succes" : ""}`}><CircleCheck size={18} aria-hidden /><span>{t.publie ? "Les opticiens autorisés peuvent s’en servir." : "Les opticiens ne la voient pas encore."}</span></p>
         <div className="actions-ligne">
           {t.publie ? (
             <BoutonConfirmer action={publierTacheMiya.bind(null, t.id, false)} className="btn secondaire"
@@ -371,32 +345,36 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
               message="Publier cette tâche pour les opticiens autorisés ?">Publier pour les opticiens</BoutonConfirmer>
           )}
           <Link href="/espace/admin/automatisations" className="btn fantome">Automatisations{plans?.length ? " (" + plans.length + ")" : ""}</Link>
+          <Link href={{ pathname: "/espace/documentation", query: { tache: t.id } }} className="btn fantome">Documentation</Link>
+          {t.acces_id && <Link href={`/espace/acces/${t.acces_id}`} className="btn fantome">Accès du magasin de test</Link>}
         </div>
-        {!t.declencheur || t.declencheur === "manuel" ? <details className="depliable"><summary>Lancer à la main</summary><div className="depliable-corps stack">
-          <FormulaireActionProtegee action={lancerSavoirFaire.bind(null, t.id)} libelle="Lancer maintenant" attente="Création de la mission…" bouton="btn secondaire" />
-          {!Array.isArray(t.etapes) || !t.etapes.length ? <FormulaireActionProtegee action={mettreAuPropre.bind(null, t.id)} libelle="Mettre au propre avec Miya" attente="Reformulation…" bouton="btn secondaire" /> : null}
-        </div></details> : null}
-      </section>
-
-      {!!versions?.length && (
-        <section className="card stack" data-temps={service} aria-labelledby="titre-versions">
-          <h2 id="titre-versions">Ce qui a été enregistré avant</h2>
-          <p className="muted">Une copie est gardée avant chaque modification. « Restaurer » remet les étapes et réglages de cette copie ; l’état actuel est gardé aussi.</p>
-          <ul className="liste-versions">{versions.map((v) => (
-            <li key={v.id} className="row between">
-              <span>{new Date(v.cree_le).toLocaleString("fr-FR")} · {v.motif} · {etapesDe(v).length} étape(s){v.titre !== t.titre ? ` · « ${v.titre} »` : ""}</span>
-              <form action={restaurerVersionTache.bind(null, v.id)}><button className="btn secondaire petit">Restaurer</button></form>
-            </li>
-          ))}</ul>
-        </section>
-      )}
-
-      <section className="carte stack" data-temps={service}>
-        <h2>Supprimer</h2>
-        <p className="muted">Si elle sert encore ailleurs, la suppression est refusée. Une copie est gardée pour pouvoir la restaurer.</p>
-        <div>
-          <BoutonConfirmer action={supprimerTacheMiya.bind(null, t.id)} className="btn fantome danger-texte"
-            message="Supprimer cette tâche ? Si elle est utilisée par une autre tâche, la suppression sera refusée. Une version est conservée pour restauration.">Supprimer {la}</BoutonConfirmer>
+        <div className="service-grille">
+          {!parent && <details className="depliable"><summary>Son rangement · famille métier</summary><div className="depliable-corps">
+            <FormulaireActionProtegee action={classerCompetence.bind(null, t.id)} libelle="Enregistrer la famille" attente="Enregistrement…">
+          <label>Famille métier<select name="famille_metier" defaultValue={t.famille_metier ?? ""}>
+            <option value="">Non classée</option>
+            {Object.entries(FAMILLES_METIER).map(([idFamille, nom]) => <option key={idFamille} value={idFamille}>{nom}</option>)}
+          </select></label>
+        </FormulaireActionProtegee>
+          </div></details>}
+          {!!versions?.length && <details className="depliable"><summary>Ce qui a été enregistré avant · {versions.length}</summary><div className="depliable-corps">
+            <p className="muted">Une copie est gardée avant chaque modification. « Restaurer » remet les étapes et réglages de cette copie ; l’état actuel est gardé aussi.</p>
+            <ul className="liste-versions">{versions.map((v) => (
+              <li key={v.id} className="row between">
+                <span>{new Date(v.cree_le).toLocaleString("fr-FR")} · {v.motif} · {etapesDe(v).length} étape(s){v.titre !== t.titre ? ` · « ${v.titre} »` : ""}</span>
+                <form action={restaurerVersionTache.bind(null, v.id)}><button className="btn secondaire petit">Restaurer</button></form>
+              </li>
+            ))}</ul>
+          </div></details>}
+          {(!t.declencheur || t.declencheur === "manuel") && <details className="depliable"><summary>Lancer à la main</summary><div className="depliable-corps stack">
+            <FormulaireActionProtegee action={lancerSavoirFaire.bind(null, t.id)} libelle="Lancer maintenant" attente="Création de la mission…" bouton="btn secondaire" />
+            {!Array.isArray(t.etapes) || !t.etapes.length ? <FormulaireActionProtegee action={mettreAuPropre.bind(null, t.id)} libelle="Mettre au propre avec Miya" attente="Reformulation…" bouton="btn secondaire" /> : null}
+          </div></details>}
+          <details className="depliable"><summary>Supprimer {la}</summary><div className="depliable-corps stack">
+            <p className="muted">Si elle sert encore ailleurs, la suppression est refusée. Une copie est gardée pour pouvoir la restaurer.</p>
+            <div><BoutonConfirmer action={supprimerTacheMiya.bind(null, t.id)} className="btn fantome danger-texte"
+              message="Supprimer cette tâche ? Si elle est utilisée par une autre tâche, la suppression sera refusée. Une version est conservée pour restauration.">Supprimer {la}</BoutonConfirmer></div>
+          </div></details>
         </div>
       </section>
     </CadreTemps>

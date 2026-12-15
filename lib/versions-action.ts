@@ -2,10 +2,10 @@ import type { Etape } from "./taches-miya";
 
 /** Où une action peut se faire. Une version par fiche de la norme de ce genre. */
 export const LIEUX = [
-  { id: "logiciel", titre: "Dans le logiciel", un: "un logiciel", sous: "une version par logiciel" },
-  { id: "plateforme", titre: "Sur le site d’une plateforme", un: "une plateforme", sous: "une version par plateforme" },
-  { id: "mutuelle", titre: "Sur le site d’une mutuelle", un: "une mutuelle", sous: "une version par mutuelle" },
-  { id: "verrier", titre: "Sur le site d’un verrier", un: "un verrier", sous: "une version par verrier" },
+  { id: "logiciel", court: "Logiciel", titre: "Dans le logiciel", un: "un logiciel", sous: "une version par logiciel" },
+  { id: "plateforme", court: "Plateforme", titre: "Sur le site d’une plateforme", un: "une plateforme", sous: "une version par plateforme" },
+  { id: "mutuelle", court: "Mutuelle", titre: "Sur le site d’une mutuelle", un: "une mutuelle", sous: "une version par mutuelle" },
+  { id: "verrier", court: "Verrier", titre: "Sur le site d’un verrier", un: "un verrier", sous: "une version par verrier" },
 ] as const;
 export type Lieu = (typeof LIEUX)[number]["id"];
 export const estLieu = (x: string): x is Lieu => LIEUX.some((l) => l.id === x);

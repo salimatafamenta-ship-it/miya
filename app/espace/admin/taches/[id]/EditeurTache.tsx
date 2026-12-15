@@ -8,9 +8,13 @@ import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee"
 import { dedoublonnerSites, SelecteurSite, type AccesOption } from "@/components/SelecteurSite";
 import { creerBriqueProcessus, enregistrerTacheMiya, type TacheMiyaSaisie } from "../../../actions";
 
+function Repli({ actif, titre, children }: { actif: boolean; titre: string; children: React.ReactNode }) {
+  return actif ? <details className="depliable"><summary>{titre}</summary><div className="depliable-corps stack">{children}</div></details> : <>{children}</>;
+}
+
 /** Écrire une tâche détail par détail : une étape = une action à l'écran, avec ses points d'attention. */
-export function EditeurTache({ id, acces, minis, initial, tempsEtapes = "regles" }: {
-  id: string; acces: AccesOption[]; minis: MiniTache[]; initial: TacheMiyaSaisie; tempsEtapes?: string;
+export function EditeurTache({ id, acces, minis, initial, tempsEtapes = "regles", replie = false }: {
+  id: string; acces: AccesOption[]; minis: MiniTache[]; initial: TacheMiyaSaisie; tempsEtapes?: string; replie?: boolean;
 }) {
   const parId = new Map(minis.map((m) => [m.id, m]));
   const [t, setT] = useState<TacheMiyaSaisie>(initial.etapes.length ? initial : { ...initial, etapes: [{ texte: "" }] });
@@ -52,10 +56,10 @@ export function EditeurTache({ id, acces, minis, initial, tempsEtapes = "regles"
           name="acces_id_editeur"
           value={t.acces_id ?? ""}
           onChange={(v) => maj({ acces_id: v || null })}
-          libelle="Logiciel ou site principal"
+          libelle={initial.declencheur === "etape" ? "Son logiciel ou site d’origine" : "Logiciel ou site principal"}
           placeholderVide="Multi-logiciels / aucun site imposé"
         />
-        {sitesUniques.length > 1 && (
+        {sitesUniques.length > 1 && initial.declencheur !== "etape" && (
           <div className="stack">
             <span className="muted">Autres logiciels ou portails utilisés dans ce parcours (facultatif — Miya peut aussi basculer intuitivement) :</span>
             <div className="filtres">
@@ -76,11 +80,11 @@ export function EditeurTache({ id, acces, minis, initial, tempsEtapes = "regles"
             </div>
           </div>
         )}
-        <label>Quand Miya doit-elle le faire ?
+        {initial.declencheur !== "etape" && <label>Quand Miya doit-elle le faire ?
           <select value={t.declencheur} onChange={(e) => maj({ declencheur: e.target.value })}>
             {DECLENCHEURS.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
           </select>
-        </label>
+        </label>}
         <label>À quoi ça sert ? (en une phrase simple)
           <textarea rows={3} value={t.description} onChange={(e) => maj({ description: e.target.value })}
             placeholder="Ce que fait la tâche et ce qu'il faut avoir avant (ex. carte mutuelle scannée, devis signé)." />
@@ -88,7 +92,8 @@ export function EditeurTache({ id, acces, minis, initial, tempsEtapes = "regles"
 
         </div>
         <div className="stack" id="etapes" data-temps={tempsEtapes}>
-        <h2>Ses étapes écrites, dans l’ordre · {t.etapes.filter((e) => e.texte.trim() || e.brique).length}</h2>
+        <Repli actif={replie} titre={`Écrire ou corriger ses étapes à la main · ${t.etapes.filter((e) => e.texte.trim() || e.brique).length}`}>
+        {!replie && <h2>Ses étapes, dans l’ordre · {t.etapes.filter((e) => e.texte.trim() || e.brique).length}</h2>}
         {t.declencheur === "etape"
           ? <p className="muted">Ce sont les clics de cette version. Rien à écrire si vous préférez montrer : Miya les note en vous regardant.</p>
           : !!minis.length && <p className="muted">Écrivez chaque geste simplement, ou réutilisez une action déjà apprise (même sur un autre site).</p>}
@@ -173,6 +178,7 @@ export function EditeurTache({ id, acces, minis, initial, tempsEtapes = "regles"
           })}
         </ol>
         <button type="button" className="btn secondaire" onClick={() => maj({ etapes: [...t.etapes, { texte: "" }] })}><Plus size={20} strokeWidth={1.75} aria-hidden />Ajouter une étape</button>
+        </Repli>
         </div>
         <div className="row editeur-enregistrer">
           <button type="button" className="btn primaire" onClick={enregistrer} disabled={enCours} aria-busy={enCours || undefined}>{enCours ? "Enregistrement…" : "Enregistrer"}</button>
