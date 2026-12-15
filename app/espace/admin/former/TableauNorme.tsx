@@ -88,9 +88,11 @@ const DEPART: St = {
 };
 type Opt = { n: string; d?: string; on?: boolean; coche?: boolean; pick: () => void };
 
-export function TableauNorme({ d }: { d: DonneesNorme }) {
+export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?: string; nouvelle?: GenreFiche } }) {
   const router = useRouter();
-  const [st, setSt] = useState<St>(DEPART);
+  // Lien direct depuis une action : la fiche demandée s'ouvre tout de suite.
+  const [st, setSt] = useState<St>(() => ouvrir?.fiche ? { ...DEPART, vue: "fiche", fiche: ouvrir.fiche, passe: { [ouvrir.fiche]: {} } }
+    : ouvrir?.nouvelle ? { ...DEPART, vue: "fiche", nouv: ouvrir.nouvelle } : DEPART);
   const [enCours, lancer] = useTransition();
   const racine = useRef<HTMLDivElement>(null);
   const [haut, setHaut] = useState(0);

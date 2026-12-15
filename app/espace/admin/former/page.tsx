@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -14,7 +15,8 @@ const sansAccent = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toL
 const pluriel = (n: number, s: string) => `${n} ${s}${n > 1 ? "s" : ""}`;
 
 /** La norme : tout ce que Miya sait, relié. Fiches (avec quoi elle travaille), actions (ce qu'elle fait), parcours (dans quel ordre). */
-export default async function LaNorme() {
+export default async function LaNorme({ searchParams }: { searchParams: Promise<{ fiche?: string; nouvelle?: string; retour?: string }> }) {
+  const { fiche: ficheOuverte, nouvelle, retour } = await searchParams;
   const { supabase, user } = await requireUser();
   if (user.app_metadata?.role !== "admin") redirect("/espace");
   const db = createAdminClient();
@@ -137,5 +139,12 @@ export default async function LaNorme() {
   }
 
   const donnees: DonneesNorme = { champs, fiches, actions, parcours, connus, pret: !ch.error && !fn.error };
-  return <TableauNorme d={donnees} />;
+  const ouvrir = ficheOuverte && fiches.some((f) => f.id === ficheOuverte) ? { fiche: ficheOuverte }
+    : nouvelle && ["logiciel", "plateforme", "mutuelle", "verrier"].includes(nouvelle) ? { nouvelle: nouvelle as GenreFiche } : undefined;
+  return (
+    <>
+      {retour && /^[0-9a-f-]{36}$/.test(retour) && <Link href={`/espace/admin/taches/${retour}`} className="retour">← Retour à l’action</Link>}
+      <TableauNorme d={donnees} ouvrir={ouvrir} />
+    </>
+  );
 }

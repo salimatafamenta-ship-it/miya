@@ -19,7 +19,11 @@ import {
 import { EditeurTache } from "./EditeurTache";
 import { FAMILLES_METIER, formationTache, type EssaiCatalogue } from "@/lib/catalogue-miya";
 import { classerCompetence } from "../catalogue-actions";
-import type { ReactNode } from "react";
+import { ReglesAction } from "./ReglesAction";
+import { VersionsAction } from "./VersionsAction";
+import { validerCommun } from "./versions-actions";
+import type { GroupeVersions } from "./versions-donnees";
+import { lireRegles, nbRegles, proposerRegles, type Lieu } from "@/lib/versions-action";
 import { CadreTemps, type Temps } from "./CadreTemps";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
 
@@ -29,15 +33,20 @@ const ERREURS: Record<string, string> = {
   etapes: "Écrivez au moins une étape (et enregistrez) avant de tester.",
   utilisee: "Cette mini-tâche est encore utilisée par d'autres tâches (liste ci-dessous) : retirez-la d'abord de ces tâches. Rien n'a été supprimé.",
   restauration: "Restauration ou suppression impossible.",
+  version: "Cette version n’a pas pu être ouverte. Rechargez la page et réessayez.",
 };
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Ligne = any;
 
 /** Page d'une action ou d'un parcours de Miya, en 4 temps : je la nomme, je la montre, ses règles, Miya la refait. */
-export function VueAction({ t, userId, acces, missions, minis, plans, toutes, versions, noeudVersions, retourBibliotheque, erreur, detail, restauree, cree }: {
+export function VueAction({ t, userId, acces, missions, minis, plans, toutes, versions, versionsAction, parent, retourBibliotheque, erreur, detail, restauree, cree }: {
   t: Ligne; userId: string; acces: Ligne[] | null; missions: Ligne[] | null; minis: Ligne[] | null; plans: Ligne[] | null;
-  toutes: Ligne[] | null; versions: Ligne[] | null; noeudVersions: ReactNode;
+  toutes: Ligne[] | null; versions: Ligne[] | null;
+  /** Action mère : ses versions par endroit. */
+  versionsAction: { groupes: GroupeVersions[]; choisis: Lieu[] } | null;
+  /** Cette page est la version d’une action, pour une fiche de la norme. */
+  parent: { id: string; titre: string; fiche: string; nom: string } | null;
   retourBibliotheque: { pathname: string; query: Record<string, string>; hash: string };
   erreur?: string; detail?: string; restauree?: string; cree?: string;
 }) {
@@ -69,22 +78,43 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
   const la = estAction ? "l’action" : "le parcours";
   const montree = Boolean(propositionPubliee || propositionEnAttente);
   const refaite = Boolean(propositionPubliee || testReussiSansIA);
-  const temps: Temps[] = [
-    { id: "nom", numero: 1, titre: estAction ? "Je la nomme" : "Je le nomme", sous: "Nom, logiciel, à quoi ça sert", fait: etape1Ok },
-    { id: "montrer", numero: 2, titre: estAction ? "Je la montre" : "Je le montre", sous: montree ? "Montrée à Miya" : "Vous faites, Miya regarde", fait: montree },
-    { id: "regles", numero: 3, titre: "Ses règles", sous: `${etapes.length} consigne${etapes.length > 1 ? "s" : ""} écrite${etapes.length > 1 ? "s" : ""}`, fait: etapes.length > 0 },
-    { id: "refaire", numero: 4, titre: estAction ? "Miya la refait" : "Miya le refait", sous: etatFormation.libelle, fait: refaite },
-    ...(estAction ? [{ id: "versions", titre: "Ses versions", sous: "Par logiciel, plateforme, mutuelle" }] : []),
+  const estMere = estAction && !parent;
+  const regles = lireRegles(t.regles);
+  const proposees = proposerRegles(etapes);
+  const nRegles = nbRegles(Object.keys(regles).length ? regles : proposees);
+  const communValide = Boolean(t.commun_valide_le);
+  const versionOrigine = versionsAction?.groupes.flatMap((g) => g.lignes).find((l) => l.origine)?.nom ?? null;
+  const ici = parent?.nom ?? versionOrigine;
+  const service = estMere ? "vue" : "service";
+  const temps: Temps[] = estMere ? [
+    { id: "vue", titre: "Toutes les versions", sous: "La vue d’ensemble de l’action" },
+    { id: "nom", numero: 1, titre: "Je la nomme", sous: communValide ? "validé · vaut partout" : "à relire · vaut partout", fait: communValide },
+    { id: "montrer", numero: 2, titre: "Je la montre", sous: ici ? `${montree ? "montrée" : "à montrer"} · ${ici}` : "choisir une version", fait: montree },
+    { id: "regles", numero: 3, titre: "Miya me questionne", sous: communValide ? `${nRegles} règle${nRegles > 1 ? "s" : ""} · vaut partout` : "à relire · vaut partout", fait: communValide },
+    { id: "refaire", numero: 4, titre: "Miya la refait", sous: ici ? `${refaite ? "essayée" : "à essayer"} · ${ici}` : "choisir une version", fait: refaite },
+  ] : parent ? [
+    { id: "montrer", numero: 2, titre: "Je la montre", sous: `${montree ? "montrée" : "à montrer"} · ${parent.nom}`, fait: montree },
+    { id: "refaire", numero: 4, titre: "Miya la refait", sous: `${refaite ? "essayée" : "à essayer"} · ${parent.nom}`, fait: refaite },
+    { id: "service", titre: "Mise en service", sous: t.publie ? "Active pour les opticiens" : "En préparation", fait: Boolean(t.publie) },
+  ] : [
+    { id: "nom", numero: 1, titre: "Je le nomme", sous: "Nom, à quoi ça sert", fait: etape1Ok },
+    { id: "montrer", numero: 2, titre: "Je le montre", sous: montree ? "Montré à Miya" : "Vous faites, Miya regarde", fait: montree },
+    { id: "regles", numero: 3, titre: "Ses étapes", sous: `${etapes.length} étape${etapes.length > 1 ? "s" : ""} dans l’ordre`, fait: etapes.length > 0 },
+    { id: "refaire", numero: 4, titre: "Miya le refait", sous: etatFormation.libelle, fait: refaite },
     { id: "service", titre: "Mise en service", sous: t.publie ? "Active pour les opticiens" : "En préparation", fait: Boolean(t.publie) },
   ];
-  const defaut = temps.find((x) => x.numero && !x.fait)?.id ?? "refaire";
+  const defaut = estMere ? "vue" : parent ? "montrer" : temps.find((x) => x.numero && !x.fait)?.id ?? "refaire";
+  const tempsEtapes = estAction ? "montrer" : "regles";
 
   const tete = (
     <>
-      <Link href={retourBibliotheque} className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />Actions &amp; Parcours</Link>
+      {parent
+        ? <Link href={`/espace/admin/taches/${parent.id}`} className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />Toutes les versions de « {parent.titre} »</Link>
+        : <Link href={retourBibliotheque} className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />Actions &amp; Parcours</Link>}
       <header className="page-tete">
         <div>
-          <h1>{t.titre}</h1>
+          <h1>{parent ? parent.titre : t.titre}</h1>
+          {parent && <p className="page-sous">Version « {parent.nom} » · ici, seulement ses clics et son essai. <Link href={`/espace/admin/former?fiche=${encodeURIComponent(parent.fiche)}&retour=${t.id}`}>Voir la fiche {parent.nom}</Link></p>}
           <p className="page-sous actions-ligne">
             {t.publie ? <span className="chip succes">Active pour les opticiens</span> : <span className="chip">En préparation</span>}
             <span className={`chip ${testReussiSansIA ? "succes" : ""}`}>{etatFormation.libelle}</span>
@@ -101,8 +131,9 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
   return (
     <CadreTemps temps={temps} defaut={defaut} tete={tete}>
       {/* Temps 1 et 3 : le même formulaire, dont chaque moitié s'affiche à son temps */}
-      <div data-temps="nom regles">
+      <div data-temps={`nom ${tempsEtapes}`}>
         <EditeurTache
+          tempsEtapes={tempsEtapes}
           id={t.id}
           acces={acces ?? []}
           minis={(minis ?? []).map((m) => ({ id: m.id, titre: m.titre, etapes: etapesDe(m) }))}
@@ -140,9 +171,35 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
         </div>
       </section>
 
+      {estMere && (
+        <section className="carte stack" data-temps="vue" aria-labelledby="titre-commun">
+          <h2 id="titre-commun">1 · Ce qui vaut pour toutes les versions</h2>
+          <p className="muted">Vous le remplissez une seule fois. {t.description || ""}</p>
+          <ul className="commun-lignes">
+            <li><strong>Son nom</strong><span>{t.titre}</span><small className={communValide ? "ok" : "a-relire"}>{communValide ? "validé" : "à relire"}</small><a href="#nom" className="btn secondaire petit">Relire</a></li>
+            <li><strong>Ses règles</strong>
+              <span>{Object.keys(regles).length ? `${nRegles} règle${nRegles > 1 ? "s" : ""} enregistrée${nRegles > 1 ? "s" : ""}.` : nRegles ? `Miya a rangé ${nRegles} règle${nRegles > 1 ? "s" : ""} depuis ce qui est déjà écrit.` : "Rien d’écrit : Miya demandera le jour où elle en a besoin."}</span>
+              <small className={communValide ? "ok" : "a-relire"}>{communValide ? "validé" : "à relire"}</small><a href="#regles" className="btn secondaire petit">Relire</a></li>
+          </ul>
+          {communValide
+            ? <p className="notice succes"><CircleCheck size={18} aria-hidden /><span>Validé le {new Date(t.commun_valide_le).toLocaleDateString("fr-FR")}. Vous pouvez relire à tout moment.</span></p>
+            : <div className="actions-ligne"><form action={validerCommun.bind(null, t.id)}><button className="btn primaire">Tout est bon</button></form><span className="muted">Rien à écrire : vous dites oui, ou vous relisez ligne par ligne avec « Relire ».</span></div>}
+        </section>
+      )}
+      {estMere && versionsAction && <VersionsAction id={t.id} groupes={versionsAction.groupes} choisis={versionsAction.choisis} />}
+
+      {estMere && (
+        <section className="carte stack" data-temps="regles" aria-labelledby="titre-regles">
+          <h2 id="titre-regles">Miya me questionne</h2>
+          <p className="muted">Les règles de l’action valent pour toutes ses versions. Miya a rangé ce qui était déjà écrit : vous relisez et vous corrigez. Un sujet vide n’est pas à remplir, Miya posera la question le jour où elle en a besoin.</p>
+          <ReglesAction id={t.id} regles={regles} proposees={proposees} validees={communValide} />
+        </section>
+      )}
+
       {/* Temps 2 : je la montre */}
       <section className="carte stack" data-temps="montrer" id="validation-procedure" aria-labelledby="titre-montrer">
-        <h2 id="titre-montrer">{estAction ? "Je la montre" : "Je le montre"}</h2>
+        <h2 id="titre-montrer">{estAction ? "Je la montre" : "Je le montre"}{ici ? ` · ${ici}` : ""}</h2>
+        {estMere && !t.acces_id && <p className="notice attention"><span>Cette action n’a pas encore de version choisie. Ouvrez-en une dans <a href="#vue">Toutes les versions</a>, avec « Montrer ».</span></p>}
         <p className="muted">Vous faites {la} une fois, avec un nom fictif. Miya regarde et retient où cliquer. Rien à écrire.</p>
         {entrainement ? (
           <FormulaireActionProtegee action={montrerTacheMiya.bind(null, t.id)} libelle="Je montre à Miya" attente="Ouverture de Miya Live…" icone={<MonitorPlay size={18} aria-hidden />}>
@@ -216,7 +273,7 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
 
       {/* Temps 4 : Miya la refait */}
       <section className="carte stack" data-temps="refaire" aria-labelledby="titre-refaire">
-        <h2 id="titre-refaire">{estAction ? "Miya la refait" : "Miya le refait"}</h2>
+        <h2 id="titre-refaire">{estAction ? "Miya la refait" : "Miya le refait"}{ici ? ` · ${ici}` : ""}</h2>
         <p className="muted">Miya refait {la} seule, sur un dossier d’essai. Elle s’arrête à l’étape qui bloque, et vous ne corrigez que celle-là. Aucun crédit IA n’est utilisé.</p>
         <FormulaireActionProtegee action={testerTacheMiya.bind(null, t.id)} libelle="Tester Miya" attente="Lancement du test…" icone={<Play size={18} aria-hidden />}>
           {entrainement && (
@@ -264,12 +321,9 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
         ))}</ul> : <p className="muted">Aucun essai enregistré.</p>}
       </section>
 
-      {/* Ses versions : une par logiciel, plateforme ou mutuelle */}
-      {estAction && <div data-temps="versions">{noeudVersions}</div>}
-
       {/* Mise en service et historique */}
-      <section className="carte stack" data-temps="service" aria-labelledby="titre-service">
-        <h2 id="titre-service">Mise en service</h2>
+      <section className="carte stack" data-temps={service} aria-labelledby="titre-service">
+        <h2 id="titre-service">{estMere ? "3 · Mise en service et historique" : "Mise en service"}</h2>
         <p className="muted">{t.publie ? "Les opticiens autorisés peuvent s’en servir." : "Les opticiens ne la voient pas encore."}</p>
         <div className="actions-ligne">
           {t.publie ? (
@@ -288,7 +342,7 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
       </section>
 
       {!!versions?.length && (
-        <section className="card stack" data-temps="service" aria-labelledby="titre-versions">
+        <section className="card stack" data-temps={service} aria-labelledby="titre-versions">
           <h2 id="titre-versions">Ce qui a été enregistré avant</h2>
           <p className="muted">Une copie est gardée avant chaque modification. « Restaurer » remet les étapes et réglages de cette copie ; l’état actuel est gardé aussi.</p>
           <ul className="liste-versions">{versions.map((v) => (
@@ -300,7 +354,7 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
         </section>
       )}
 
-      <section className="carte stack" data-temps="service">
+      <section className="carte stack" data-temps={service}>
         <h2>Supprimer</h2>
         <p className="muted">Si elle sert encore ailleurs, la suppression est refusée. Une copie est gardée pour pouvoir la restaurer.</p>
         <div>

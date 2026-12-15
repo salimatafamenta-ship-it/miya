@@ -6,7 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 export type Temps = { id: string; numero?: number; titre: string; sous: string; fait?: boolean };
 
 /** Anciennes ancres de la page, gardées pour les liens déjà enregistrés. */
-const ALIAS: Record<string, string> = { general: "nom", etapes: "regles", essais: "refaire" };
+const ALIAS: Record<string, string> = { general: "nom", etapes: "regles", essais: "refaire", versions: "vue", service: "vue" };
 
 /** Cadre de la page d'une action : un temps affiché à la fois, choisi dans la barre du haut. */
 export function CadreTemps({ temps, defaut, tete, children }: {
@@ -18,7 +18,7 @@ export function CadreTemps({ temps, defaut, tete, children }: {
     const connus = ids.split(",");
     const lire = () => {
       const brut = decodeURIComponent(window.location.hash.slice(1));
-      const id = ALIAS[brut] ?? brut;
+      const id = connus.includes(brut) ? brut : ALIAS[brut] ?? brut;
       if (connus.includes(id)) setActif(id);
     };
     lire();

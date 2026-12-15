@@ -9,8 +9,8 @@ import { dedoublonnerSites, SelecteurSite, type AccesOption } from "@/components
 import { creerBriqueProcessus, enregistrerTacheMiya, type TacheMiyaSaisie } from "../../../actions";
 
 /** Écrire une tâche détail par détail : une étape = une action à l'écran, avec ses points d'attention. */
-export function EditeurTache({ id, acces, minis, initial }: {
-  id: string; acces: AccesOption[]; minis: MiniTache[]; initial: TacheMiyaSaisie;
+export function EditeurTache({ id, acces, minis, initial, tempsEtapes = "regles" }: {
+  id: string; acces: AccesOption[]; minis: MiniTache[]; initial: TacheMiyaSaisie; tempsEtapes?: string;
 }) {
   const parId = new Map(minis.map((m) => [m.id, m]));
   const [t, setT] = useState<TacheMiyaSaisie>(initial.etapes.length ? initial : { ...initial, etapes: [{ texte: "" }] });
@@ -87,10 +87,10 @@ export function EditeurTache({ id, acces, minis, initial }: {
         </label>
 
         </div>
-        <div className="stack" id="etapes" data-temps="regles">
-        <h2>Ses règles, dans l’ordre · {t.etapes.filter((e) => e.texte.trim() || e.brique).length}</h2>
+        <div className="stack" id="etapes" data-temps={tempsEtapes}>
+        <h2>Ses étapes écrites, dans l’ordre · {t.etapes.filter((e) => e.texte.trim() || e.brique).length}</h2>
         {t.declencheur === "etape"
-          ? <p className="muted">Ces règles communes s’appliquent sur tous les logiciels. Vous pouvez ensuite adapter les clics par logiciel (MyEasy, Cosium, Optimum…) dans « Versions par logiciel ».</p>
+          ? <p className="muted">Ce sont les clics de cette version. Rien à écrire si vous préférez montrer : Miya les note en vous regardant.</p>
           : !!minis.length && <p className="muted">Écrivez chaque geste simplement, ou réutilisez une action déjà apprise (même sur un autre site).</p>}
         {t.declencheur !== "etape" && <details className="depliable">
           <summary>+ Créer une nouvelle action réutilisable</summary>
@@ -180,7 +180,7 @@ export function EditeurTache({ id, acces, minis, initial }: {
         </div>
       </section>
 
-      <section className="card stack apercu-robot" data-temps="regles">
+      <section className="card stack apercu-robot" data-temps={tempsEtapes}>
         <h2>Résumé lu par Miya</h2>
         <pre className="pre procedure tache-procedure">{procedureDepuisEtapes(t.etapes, parId) || "Écrivez les étapes pour afficher la procédure."}</pre>
         <p className="muted">Pensez à enregistrer avant de tester.</p>

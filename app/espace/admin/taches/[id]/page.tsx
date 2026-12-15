@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
-import { MethodesPlateformes } from "./MethodesPlateformes";
+import { formationTache, type EssaiCatalogue } from "@/lib/catalogue-miya";
+import { chargerVersions } from "./versions-donnees";
 import { VueAction } from "./VueAction";
 
 /** Page d'une action ou d'un parcours de Miya, en 4 temps : je la nomme, je la montre, ses règles, Miya la refait. */
@@ -29,10 +30,17 @@ export default async function TacheMiya({ params, searchParams }: {
       .eq("savoir_faire_id", id).order("cree_le", { ascending: false }).limit(10),
   ]);
   if (!t) notFound();
+  // Cette page est-elle la version d'une action (créée pour une fiche de la norme) ?
+  const { data: lien } = await supabase.from("methodes_competences").select("competence_id, fiche, plateforme").eq("methode_id", id).maybeSingle();
+  const { data: mere } = lien ? await supabase.from("savoir_faire").select("id, titre").eq("id", lien.competence_id).maybeSingle() : { data: null };
+  const parent = lien && mere ? { id: mere.id as string, titre: mere.titre as string, fiche: lien.fiche as string, nom: lien.plateforme as string } : null;
+  const statut = formationTache(t, (missions ?? []) as EssaiCatalogue[]).statut;
+  const versionsAction = t.declencheur === "etape" && !parent
+    ? await chargerVersions(supabase, t, { reussi: statut === "test_reussi" || statut === "maitrisee" }) : null;
   return (
     <VueAction
       t={t} userId={user.id} acces={acces} missions={missions} minis={minis} plans={plans} toutes={toutes} versions={versions}
-      noeudVersions={t.declencheur === "etape" ? <MethodesPlateformes competence={t.id} acces={acces ?? []} /> : null}
+      versionsAction={versionsAction} parent={parent}
       retourBibliotheque={retourBibliotheque} erreur={erreur} detail={detail} restauree={restauree} cree={cree}
     />
   );
