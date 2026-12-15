@@ -22,7 +22,7 @@ export default async function TacheMiya({ params, searchParams }: {
     supabase.from("acces").select("id, nom, url").order("nom"),
     supabase.from("missions").select("id, titre, type, statut, donnees, created_at, resultat").eq("owner_id", user.id).contains("donnees", { savoir_faire_id: id })
       .order("created_at", { ascending: false }).limit(10),
-    supabase.from("savoir_faire").select("id, titre, etapes, procedure").eq("declencheur", "etape").neq("id", id).order("titre"),
+    supabase.from("savoir_faire").select("id, titre, etapes, procedure, publie").eq("declencheur", "etape").neq("id", id).order("titre"),
     supabase.from("planifications").select("id, frequence, heure, jour_semaine, jour_mois, actif, derniere_execution")
       .eq("savoir_faire_id", id).order("created_at"),
     supabase.from("savoir_faire").select("id, titre, etapes, procedure"),
@@ -30,6 +30,10 @@ export default async function TacheMiya({ params, searchParams }: {
       .eq("savoir_faire_id", id).order("cree_le", { ascending: false }).limit(10),
   ]);
   if (!t) notFound();
+  // Un parcours aligne des actions, jamais la version d'une action : les versions sortent de la liste proposée
+  const { data: liens } = await supabase.from("methodes_competences").select("methode_id");
+  const estVersion = new Set((liens ?? []).map((l) => l.methode_id as string));
+  const actions = (minis ?? []).filter((m) => !estVersion.has(m.id as string));
   // Cette page est-elle la version d'une action (créée pour une fiche de la norme) ?
   const { data: lien } = await supabase.from("methodes_competences").select("competence_id, fiche, plateforme").eq("methode_id", id).maybeSingle();
   const { data: mere } = lien ? await supabase.from("savoir_faire").select("id, titre").eq("id", lien.competence_id).maybeSingle() : { data: null };
@@ -39,7 +43,7 @@ export default async function TacheMiya({ params, searchParams }: {
     ? await chargerVersions(supabase, t, { reussi: statut === "test_reussi" || statut === "maitrisee" }) : null;
   return (
     <VueAction
-      t={t} userId={user.id} acces={acces} missions={missions} minis={minis} plans={plans} toutes={toutes} versions={versions}
+      t={t} userId={user.id} acces={acces} missions={missions} minis={actions} plans={plans} toutes={toutes} versions={versions}
       versionsAction={versionsAction} parent={parent}
       retourBibliotheque={retourBibliotheque} erreur={erreur} detail={detail} restauree={restauree} cree={cree}
     />

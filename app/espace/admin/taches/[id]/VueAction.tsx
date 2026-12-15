@@ -21,10 +21,11 @@ import { FAMILLES_METIER, formationTache, type EssaiCatalogue } from "@/lib/cata
 import { classerCompetence } from "../catalogue-actions";
 import { ReglesAction } from "./ReglesAction";
 import { VersionsAction } from "./VersionsAction";
-import { validerCommun } from "./versions-actions";
+import { validerParcours, validerCommun } from "./versions-actions";
 import type { GroupeVersions } from "./versions-donnees";
 import { lireRegles, nbRegles, proposerRegles, SUJETS, type Lieu } from "@/lib/versions-action";
 import { CadreTemps, type Temps } from "./CadreTemps";
+import { estReglesParcours, etiquetteMode } from "@/lib/parcours";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
 
 const ERREURS: Record<string, string> = {
@@ -86,6 +87,9 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
   const versionOrigine = versionsAction?.groupes.flatMap((g) => g.lignes).find((l) => l.origine)?.nom ?? null;
   const ici = parent?.nom ?? versionOrigine;
   const service = "service";
+  const nSi = etapes.filter((e) => e.mode === "si" || e.mode === "sinon").length;
+  const nAttentes = etapes.filter((e) => e.mode === "attente").length;
+  const titreAction = new Map((minis ?? []).map((m) => [m.id as string, m.titre as string]));
   const temps: Temps[] = estMere ? [
     { id: "vue", titre: "Vue d’ensemble", sous: "toutes les versions" },
     { id: "nom", numero: 1, titre: "Je la nomme", sous: communValide ? "validé · partout" : "à relire · partout", fait: communValide },
@@ -98,23 +102,25 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
     { id: "refaire", numero: 4, titre: "Miya la refait", sous: `${refaite ? "essayée" : "à essayer"} · ${parent.nom}`, fait: refaite },
     { id: "service", titre: "Mise en service", sous: t.publie ? "Active pour les opticiens" : "En préparation", fait: Boolean(t.publie) },
   ] : [
-    { id: "nom", numero: 1, titre: "Je le nomme", sous: "Nom, à quoi ça sert", fait: etape1Ok },
-    { id: "montrer", numero: 2, titre: "Je le montre", sous: montree ? "Montré à Miya" : "Vous faites, Miya regarde", fait: montree },
-    { id: "regles", numero: 3, titre: "Ses étapes", sous: `${etapes.length} étape${etapes.length > 1 ? "s" : ""} dans l’ordre`, fait: etapes.length > 0 },
-    { id: "refaire", numero: 4, titre: "Miya le refait", sous: etatFormation.libelle, fait: refaite },
+    { id: "nom", numero: 1, titre: "Je le nomme", sous: "Nom, quand, à quoi ça sert", fait: Boolean(t.titre && t.description) },
+    { id: "aligner", numero: 2, titre: "J’aligne ses actions", sous: `${nbBriques} action${nbBriques > 1 ? "s" : ""} dans l’ordre`, fait: nbBriques > 0 },
+    { id: "regles", numero: 3, titre: "Miya me questionne", sous: communValide ? "validé" : `${nSi} « si… » · ${nAttentes} attente${nAttentes > 1 ? "s" : ""}`, fait: communValide },
+    { id: "refaire", numero: 4, titre: "Miya le déroule", sous: etatFormation.libelle, fait: refaite },
+    { id: "montrer", titre: "Démonstration", sous: montree ? "Montré à Miya" : "facultatif" },
     { id: "service", titre: "Mise en service", sous: t.publie ? "Active pour les opticiens" : "En préparation", fait: Boolean(t.publie) },
   ];
   const AIDES: Record<string, string> = {
     vue: "Les temps 1 et 3 valent partout. Les temps 2 et 4 se font pour chaque version.",
     nom: "Rempli une seule fois : il vaut pour toutes les versions.",
-    montrer: "Vous faites une fois, Miya regarde. Rien à écrire.",
-    regles: estMere ? "Un sujet vide n’est pas à remplir : Miya demandera le jour où elle en a besoin." : "Les actions du parcours, dans l’ordre.",
+    montrer: estAction ? "Vous faites une fois, Miya regarde. Rien à écrire." : "Facultatif : les clics se montrent dans chaque action.",
+    regles: estMere ? "Un sujet vide n’est pas à remplir : Miya demandera le jour où elle en a besoin." : "Une étape à la fois. Ce qui reste vide, Miya le demandera.",
+    aligner: "Le parcours ne contient aucun clic : il met des actions dans l’ordre.",
     refaire: "Miya refait seule sur un dossier d’essai et s’arrête là où elle bloque.",
     service: "Publier, retirer, revenir à un enregistrement d’avant.",
   };
-  for (const x of temps) { x.aide = AIDES[x.id]; x.ton = x.fait ? "ok" : x.id === "nom" || (x.id === "regles" && nRegles > 0) ? "relire" : x.numero ? "faire" : undefined; }
+  for (const x of temps) { x.aide = AIDES[x.id]; x.ton = x.fait ? "ok" : x.id === "nom" || (x.id === "regles" && (nRegles > 0 || !estAction)) ? "relire" : x.numero ? "faire" : undefined; }
   const defaut = estMere ? "vue" : parent ? "montrer" : temps.find((x) => x.numero && !x.fait)?.id ?? "refaire";
-  const tempsEtapes = estAction ? "montrer" : "regles";
+  const tempsEtapes = estAction ? "montrer" : "aligner regles";
 
   const retour = parent
     ? { href: `/espace/admin/taches/${parent.id}`, nom: "Toutes les versions" }
@@ -147,7 +153,10 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
       {t.description && <p className="muted">{t.description}</p>}
       <small className="pa-sur">{estAction ? `Ses étapes${ici ? ` · ${ici}` : ""}` : "Ses actions, dans l’ordre"}</small>
       {etapes.length ? (
-        <ol className="pa-etapes">{etapes.slice(0, 12).map((e, i) => <li key={i}><span>{i + 1}</span>{e.texte || "Action réutilisée"}</li>)}</ol>
+        <ol className="pa-etapes">{(estAction ? etapes : etapes.filter((e) => !estReglesParcours(e))).slice(0, 12).map((e, i) => {
+          const m = estAction ? null : etiquetteMode(e);
+          return <li key={i}><span>{i + 1}</span><div className="pa-etape-texte">{(!estAction && e.brique && titreAction.get(e.brique)) || e.texte || "Action réutilisée"}{m && <em className={`pc-mode ${m.ton}`}>{m.texte}</em>}</div></li>;
+        })}</ol>
       ) : <p className="pa-vide">Aucune étape : personne n’a encore montré {parent ? "cette version" : la} à Miya.</p>}
       {etapes.length > 12 && <small className="muted">… et {etapes.length - 12} autres.</small>}
       {estMere && (
@@ -172,9 +181,12 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
         <EditeurTache
           tempsEtapes={tempsEtapes}
           replie={estAction}
+          pied={estAction ? undefined : communValide
+            ? <span className="pc-valide"><CircleCheck size={16} aria-hidden /> Relu et validé le {new Date(t.commun_valide_le).toLocaleDateString("fr-FR")}</span>
+            : <><span className="muted">Rien à changer ?</span><form action={validerParcours.bind(null, t.id)}><button className="btn secondaire">Tout est bon</button></form></>}
           id={t.id}
           acces={acces ?? []}
-          minis={(minis ?? []).map((m) => ({ id: m.id, titre: m.titre, etapes: etapesDe(m) }))}
+          minis={(minis ?? []).map((m) => { const e = etapesDe(m); return { id: m.id, titre: m.titre, etapes: e, etat: m.publie ? "active" as const : e.length ? "ecrite" as const : "vide" as const }; })}
           initial={{
             titre: t.titre, description: t.description ?? "", acces_id: t.acces_id, declencheur: t.declencheur ?? "manuel",
             etapes,
@@ -211,7 +223,7 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
       <section className="carte stack" data-temps="montrer" id="validation-procedure" aria-labelledby="titre-montrer">
         <h2 id="titre-montrer">{estAction ? "Je la montre" : "Je le montre"}{ici ? ` · ${ici}` : ""}</h2>
         {estMere && !t.acces_id && <p className="notice attention"><span>Cette action n’a pas encore de version choisie. Ouvrez-en une dans <a href="#vue">Toutes les versions</a>, avec « Montrer ».</span></p>}
-        <p className="muted">Vous faites {la} une fois, avec un nom fictif. Miya regarde et retient où cliquer. Rien à écrire.</p>
+        <p className="muted">{estAction ? `Vous faites ${la} une fois, avec un nom fictif. Miya regarde et retient où cliquer. Rien à écrire.` : "Facultatif. Les clics se montrent dans chaque action, une fois pour toutes. Ici, vous pouvez montrer le parcours entier d’un seul coup si une étape n’a pas d’action."}</p>
         {entrainement ? (
           <FormulaireActionProtegee action={montrerTacheMiya.bind(null, t.id)} libelle="Je montre à Miya" attente="Ouverture de Miya Live…" icone={<MonitorPlay size={18} aria-hidden />}>
             <input type="hidden" name="entrainement" value="1" />

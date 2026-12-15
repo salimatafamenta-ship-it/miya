@@ -7,20 +7,24 @@ import { CONDITIONS_VENTE } from "@/lib/vente";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
 import { dedoublonnerSites, SelecteurSite, type AccesOption } from "@/components/SelecteurSite";
 import { creerBriqueProcessus, enregistrerTacheMiya, type TacheMiyaSaisie } from "../../../actions";
+import { AlignerParcours, QuestionsParcours, type ActionDispo } from "./EtapesParcours";
 
 function Repli({ actif, titre, children }: { actif: boolean; titre: string; children: React.ReactNode }) {
   return actif ? <details className="depliable"><summary>{titre}</summary><div className="depliable-corps stack">{children}</div></details> : <>{children}</>;
 }
 
 /** Écrire une tâche détail par détail : une étape = une action à l'écran, avec ses points d'attention. */
-export function EditeurTache({ id, acces, minis, initial, tempsEtapes = "regles", replie = false }: {
-  id: string; acces: AccesOption[]; minis: MiniTache[]; initial: TacheMiyaSaisie; tempsEtapes?: string; replie?: boolean;
+export function EditeurTache({ id, acces, minis, initial, tempsEtapes = "regles", replie = false, pied }: {
+  id: string; acces: AccesOption[]; minis: ActionDispo[]; initial: TacheMiyaSaisie; tempsEtapes?: string; replie?: boolean;
+  /** Parcours : ce qui s’affiche à côté de « Enregistrer » au temps 3 (le « Tout est bon »). */
+  pied?: React.ReactNode;
 }) {
   const parId = new Map(minis.map((m) => [m.id, m]));
   const [t, setT] = useState<TacheMiyaSaisie>(initial.etapes.length ? initial : { ...initial, etapes: [{ texte: "" }] });
   const [message, setMessage] = useState("");
   const [optionsOuvertes, setOptionsOuvertes] = useState<Record<number, boolean>>({});
   const [enCours, demarrer] = useTransition();
+  const estParcours = initial.declencheur !== "etape";
 
   const maj = (p: Partial<TacheMiyaSaisie>) => { setT((x) => ({ ...x, ...p })); setMessage(""); };
   const majEtape = (i: number, p: Partial<Etape>) => maj({ etapes: t.etapes.map((e, k) => (k === i ? { ...e, ...p } : e)) });
@@ -91,7 +95,19 @@ export function EditeurTache({ id, acces, minis, initial, tempsEtapes = "regles"
         </label>
 
         </div>
-        <div className="stack" id="etapes" data-temps={tempsEtapes}>
+        {estParcours && (
+          <div className="stack" data-temps="aligner">
+            <h2>J’aligne ses actions · {t.etapes.filter((e) => e.brique).length}</h2>
+            <AlignerParcours etapes={t.etapes} maj={(etapes) => maj({ etapes })} actions={minis} />
+          </div>
+        )}
+        {estParcours && (
+          <div className="stack" data-temps="regles">
+            <h2>Miya me questionne</h2>
+            <QuestionsParcours etapes={t.etapes} maj={(etapes) => maj({ etapes })} actions={minis} />
+          </div>
+        )}
+        {!estParcours && <div className="stack" id="etapes" data-temps={tempsEtapes}>
         <Repli actif={replie} titre={`Écrire ou corriger ses étapes à la main · ${t.etapes.filter((e) => e.texte.trim() || e.brique).length}`}>
         {!replie && <h2>Ses étapes, dans l’ordre · {t.etapes.filter((e) => e.texte.trim() || e.brique).length}</h2>}
         {t.declencheur === "etape"
@@ -179,14 +195,15 @@ export function EditeurTache({ id, acces, minis, initial, tempsEtapes = "regles"
         </ol>
         <button type="button" className="btn secondaire" onClick={() => maj({ etapes: [...t.etapes, { texte: "" }] })}><Plus size={20} strokeWidth={1.75} aria-hidden />Ajouter une étape</button>
         </Repli>
-        </div>
+        </div>}
         <div className="row editeur-enregistrer">
           <button type="button" className="btn primaire" onClick={enregistrer} disabled={enCours} aria-busy={enCours || undefined}>{enCours ? "Enregistrement…" : "Enregistrer"}</button>
           {message && <span className="muted" role="status">{message}</span>}
+          {pied && <span className="editeur-pied" data-temps="regles">{pied}</span>}
         </div>
       </section>
 
-      <section className="card stack apercu-robot" data-temps={tempsEtapes}>
+      <section className="card stack apercu-robot" data-temps={estParcours ? "lu" : tempsEtapes}>
         <h2>Résumé lu par Miya</h2>
         <pre className="pre procedure tache-procedure">{procedureDepuisEtapes(t.etapes, parId) || "Écrivez les étapes pour afficher la procédure."}</pre>
         <p className="muted">Pensez à enregistrer avant de tester.</p>

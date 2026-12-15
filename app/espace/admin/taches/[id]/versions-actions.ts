@@ -28,6 +28,14 @@ export async function enregistrerRegles(id: string, form: FormData) {
 }
 
 /** « Tout est bon » : le nom et les règles proposées par Miya sont validés d'un coup. */
+/** Parcours : « Tout est bon » — l'ordre, les « si… » et les attentes sont relus. */
+export async function validerParcours(id: string) {
+  if (!z.uuid().safeParse(id).success) return;
+  const { supabase, user } = await createur();
+  await supabase.from("savoir_faire").update({ commun_valide_le: new Date().toISOString() }).eq("id", id).eq("owner_id", user.id).neq("declencheur", "etape");
+  page(id);
+}
+
 export async function validerCommun(id: string) {
   if (!z.uuid().safeParse(id).success) return;
   const { supabase, user } = await createur();
