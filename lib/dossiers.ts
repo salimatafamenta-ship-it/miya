@@ -31,7 +31,7 @@ export const DEPART_VENTE: { id: string; label: string; etape: string; agent: st
   { id: "ra", label: "Renouvellement adapté (RA)", etape: "pec_a_faire", agent: "adaptation" },
 ];
 
-export const PLATEFORMES_VENTE = ["Je ne sais pas", "Almerys", "Viamedis", "SP Santé", "iSanté", "Actil", "Kalixia", "Itelis", "Santéclair", "Sévéane", "Carte Blanche", "Autre"];
+export const PLATEFORMES_VENTE = ["Je ne sais pas", "Almerys", "Viamedis", "SP Santé", "iSanté", "Actil", "Kalixia", "Itelis", "Santéclair", "Sévéane", "Korelio", "TP+", "Carte Blanche", "Autre"];
 
 /** Ce que Miya reçoit pour lancer la suite d'une nouvelle vente, selon le départ choisi. */
 export function entreeAgentVente(depart: string, v: Record<string, string>): Record<string, string> {
