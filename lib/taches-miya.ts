@@ -25,7 +25,16 @@ export type Etape = {
   acces_id?: string;
   autres_acces_ids?: string[];
   texte: string; attention?: string; brique?: string; proposition_surveillee?: string; condition?: keyof typeof CONDITIONS_VENTE; mode?: "obligatoire" | "facultative" | "si" | "sinon" | "attente" };
-export type MiniTache = { id: string; titre: string; etapes: Etape[] };
+/** regles : les règles validées de l’action, une par ligne, déjà nommées (« Ne jamais faire : … »). */
+export type MiniTache = { id: string; titre: string; etapes: Etape[]; regles?: string[] };
+
+/** Les règles d’une action que ses étapes ne disent pas déjà, en retrait sous son nom. */
+export function blocRegles(regles: readonly string[] | undefined, dejaDit: string, retrait = ""): string {
+  const sans = (x: string) => x.toLocaleLowerCase("fr").replace(/\s+/g, " ").trim();
+  const dit = sans(dejaDit);
+  const neuves = (regles ?? []).filter((r) => { const fond = sans(r.slice(r.indexOf(" : ") + 3)); return fond && !dit.includes(fond); });
+  return neuves.length ? `\n${retrait}   Règles de cette action :\n${neuves.map((r) => `${retrait}   - ${r}`).join("\n")}` : "";
+}
 
 /** Collecte tous les identifiants de sites complémentaires déclarés sur le parcours ou sur ses étapes. */
 export function sitesComplementairesDe(etapes: readonly Etape[], principalId?: string | null): string[] {
@@ -54,7 +63,7 @@ export function procedureDepuisEtapes(etapes: Etape[], minis: Map<string, MiniTa
       const sous = procedureDepuisEtapes(mini.etapes, minis, `${n}.`, [...vues, mini.id]);
       // Le texte de l'étape reste (ex. « reste à charge trop élevé : … »), la mini-tâche détaille le comment
       const avant = mode + (e.texte.trim() ? `${e.texte.trim()} ` : "");
-      return `${retrait}${n}. ${avant}▶ ${mini.titre} :${attention}\n${sous}`;
+      return `${retrait}${n}. ${avant}▶ ${mini.titre} :${attention}\n${sous}${blocRegles(mini.regles, `${sous} ${attention}`, retrait)}`;
     }
     // Raison exacte quand la mini-tâche n'est pas développée (introuvable, boucle ou trop de niveaux)
     const raison = !mini ? "mini-tâche introuvable" : vues.includes(mini.id) ? "boucle de mini-tâches" : "trop de niveaux de mini-tâches";

@@ -64,3 +64,12 @@ test("message des garde-fous de la base", () => {
   assert.equal(messageGardeFou("MIYA_GRAPHE: boucle interdite"), "boucle interdite");
   assert.equal(messageGardeFou("autre erreur"), null);
 });
+
+test("procédure : les règles validées d'une action suivent ses étapes, sans répéter ce qui est déjà dit", () => {
+  const minis = new Map([["a", { id: "a", titre: "Commander", etapes: [{ texte: "Cliquer sur Commander", attention: "Vérifier le montage" }],
+    regles: ["Ne jamais faire : commander sans ordre de l’opticien", "Avant de commencer : vérifier le montage"] }]]);
+  const p = procedureDepuisEtapes([{ texte: "", brique: "a" }], minis);
+  assert.match(p, /Règles de cette action :\n   - Ne jamais faire : commander sans ordre de l’opticien/);
+  assert.doesNotMatch(p, /Avant de commencer : vérifier le montage/);
+  assert.doesNotMatch(procedureDepuisEtapes([{ texte: "", brique: "a" }], new Map([["a", { ...minis.get("a")!, regles: [] }]])), /Règles de cette action/);
+});

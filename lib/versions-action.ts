@@ -22,6 +22,12 @@ export const SUJETS = [
 ] as const;
 export type Regles = Record<string, string[]>;
 
+/** Les règles telles que Miya les lit : une par ligne, précédée de son sujet. */
+export function lignesRegles(brut: unknown): string[] {
+  const r = lireRegles(brut);
+  return SUJETS.flatMap((s) => (r[s.id] ?? []).map((ligne) => `${s.nom} : ${ligne}`));
+}
+
 export function lireRegles(brut: unknown): Regles {
   const r: Regles = {};
   if (!brut || typeof brut !== "object") return r;

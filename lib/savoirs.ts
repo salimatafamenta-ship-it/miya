@@ -1,7 +1,8 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { etapesDe, procedureDepuisEtapes, sitesComplementairesDe, type MiniTache } from "@/lib/taches-miya";
+import { blocRegles, etapesDe, procedureDepuisEtapes, sitesComplementairesDe, type MiniTache } from "@/lib/taches-miya";
+import { lignesRegles } from "@/lib/versions-action";
 import { demanderSiNouveau } from "@/lib/connaissances-serveur";
 import { sujetsDe } from "@/lib/connaissances";
 
@@ -13,11 +14,12 @@ type Savoir = { id: string; titre: string; procedure: string; acces_id: string |
  * des mini-tâches utilisées, pour les ajouter à la mission.
  */
 export async function procedureComplete(db: SupabaseClient, savoirId: string) {
-  const { data: sf } = await db.from("savoir_faire").select("etapes, procedure").eq("id", savoirId).maybeSingle();
+  const { data: sf } = await db.from("savoir_faire").select("etapes, procedure, regles, commun_valide_le").eq("id", savoirId).maybeSingle();
   if (!sf) return null;
-  const { data: rows } = await db.from("savoir_faire").select("id, titre, etapes, procedure, site").eq("declencheur", "etape");
+  const { data: rows } = await db.from("savoir_faire").select("id, titre, etapes, procedure, site, regles, commun_valide_le").eq("declencheur", "etape");
   const minis = new Map<string, MiniTache & { site: string | null }>(
-    (rows ?? []).map((r) => [r.id as string, { id: r.id, titre: r.titre, etapes: etapesDe(r), site: r.site }]));
+    (rows ?? []).map((r) => // Miya ne lit que les règles que le créateur a validées (« Tout est bon »)
+    [r.id as string, { id: r.id, titre: r.titre, etapes: etapesDe(r), site: r.site, regles: r.commun_valide_le ? lignesRegles(r.regles) : [] }]));
   const etapes = etapesDe(sf);
   // Sites des mini-tâches utilisées (y compris les mini-tâches imbriquées)
   const sites = new Set<string>();
@@ -31,7 +33,9 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string) {
     parcourir(m.etapes, [...vues, m.id]);
   });
   parcourir(etapes, []);
-  const procedure = etapes.some((e) => e.brique) ? procedureDepuisEtapes(etapes, minis) : (sf.procedure || procedureDepuisEtapes(etapes));
+  const corps = etapes.some((e) => e.brique) ? procedureDepuisEtapes(etapes, minis) : (sf.procedure || procedureDepuisEtapes(etapes));
+  // Lancée seule, une action porte aussi ses propres règles
+  const procedure = corps + blocRegles(sf.commun_valide_le ? lignesRegles(sf.regles) : [], corps).replace("\n   Règles", "\nRègles").replace(/\n   - /g, "\n- ");
   return { procedure, sites: [...sites], accesIds: [...accesIds] };
 }
 
