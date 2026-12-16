@@ -127,7 +127,7 @@ export function AccueilActions({ actions, parcours, notices, supprimees }: {
                 <li>Dans l’action : son nom, ses règles, et une version par logiciel, plateforme, mutuelle ou verrier.</li>
                 <li>Dans le parcours : l’ordre des actions et les moments où Miya attend.</li>
               </ul>
-              <Link href="/espace/admin/taches/points-de-depart" className="btn secondaire">Situations de départ</Link>
+              <Link href="/espace/admin/taches/points-de-depart" className="btn secondaire">Points de départ</Link>
               {supprimees}
             </>
           )}

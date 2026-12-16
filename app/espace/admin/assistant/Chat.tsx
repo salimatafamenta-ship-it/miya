@@ -8,7 +8,7 @@ import { LIBELLE_OUTIL, type Action, type Bulle } from "@/lib/assistant-admin/af
 
 const SUGGESTIONS = [
   { titre: "Former Miya", href: "/espace/admin/intelligence?espace=former", Icone: GraduationCap },
-  { titre: "Créer un processus", href: "/espace/admin/taches/points-de-depart#processus", Icone: ListChecks },
+  { titre: "Créer un processus", href: "/espace/admin/taches?action=creer&type=principales", Icone: ListChecks },
   { titre: "Consulter les essais", href: "/espace/missions", Icone: FlaskConical },
   { titre: "Analyser les dépenses", href: "/espace/admin/consommation", Icone: Gauge },
   { titre: "Ouvrir le magasin pilote", href: "/espace/admin/magasin-pilote", Icone: Store },

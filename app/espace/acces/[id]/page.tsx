@@ -37,7 +37,7 @@ export default async function FichePlateforme({ params }: { params: Promise<{ id
         const formation = formationTache(t, (essais ?? []) as EssaiCatalogue[]);
         return <li key={t.id}>{admin && t.owner_id === user.id ? <Link href={`/espace/admin/taches/${t.id}`}>{t.titre}</Link> : t.titre} · {formation.libelle}</li>;
       })}</ul> : <p>Aucune méthode disponible pour ce site.</p>}
-      {admin && <Link href="/espace/admin/taches/points-de-depart#methodes">Associer une méthode ou former Miya</Link>}
+      {admin && <Link href="/espace/admin/taches">Associer une méthode ou former Miya</Link>}
     </section>
     {admin && <section className="carte stack"><h2>Derniers essais</h2>
       <ul>{(essais ?? []).slice(0, 10).map((e) => <li key={e.id}>

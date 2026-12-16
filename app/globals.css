@@ -2571,3 +2571,39 @@ html.dans-cadre .cadre-page { grid-column: 1 / -1 !important; width: 100%; }
 .pc-detail-tete { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; } .pc-detail-tete .btn { flex: none; }
 .pc-chaine-zone { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 @media (max-height: 840px) { .pc-detail > small.muted { display: none; } .pc-detail { padding: 10px 14px; gap: 8px; } }
+
+/* Points de départ : la liste, ce qu'il faut avoir, le parcours et l'action de départ */
+.points-depart .pd-cols { grid-template-columns: minmax(230px, .85fr) minmax(0, 1fr) minmax(0, 1.2fr); }
+.points-depart .aa-col { display: flex; flex-direction: column; gap: 8px; border-top: 4px solid var(--pa-bleu) !important; }
+.points-depart .pd-cols > .aa-col:first-child { border-top-color: var(--pa-violet) !important; }
+.points-depart .aa-colt h2 { display: flex; align-items: center; gap: 8px; }
+.pd-num { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--pa-bleu-bg); color: var(--pa-bleu); font-size: 12.5px; font-weight: 700; }
+.pd-form { grid-column: span 2; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.pd-form .action-protegee-champs { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); grid-template-rows: minmax(0, 1fr) auto; gap: 12px 16px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.pd-form .action-protegee-champs > .btn { grid-column: 2; justify-self: end; }
+.pd-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; font-weight: 600; }
+.pd-pieces { display: flex; flex-wrap: wrap; gap: 6px; }
+.pa button.pd-piece { min-height: 32px; padding: 4px 12px; border: 1.5px dashed var(--border); border-radius: 999px; background: var(--bg) !important; color: var(--muted) !important; font: inherit; font-size: 13.5px; font-weight: 600; box-shadow: none; cursor: pointer; }
+.pa button.pd-piece[aria-pressed="true"] { border-style: solid; border-color: transparent; background: var(--pa-bleu-bg) !important; color: var(--pa-bleu) !important; }
+.pa button.pd-piece[aria-pressed="true"]::before { content: "✓ "; }
+.pa button.aa-parc.pd-plus { justify-content: center; border: 1.5px dashed var(--pa-violet); background: var(--pa-violet-bg); color: var(--pa-violet) !important; font-weight: 700; min-height: 44px; }
+.pd-parc { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-radius: 12px; background: var(--pa-violet-bg); color: var(--pa-violet); font-weight: 700; }
+.pd-parc select { max-width: 68%; }
+.pd-nom-fixe { font-size: 18px; font-weight: 650; margin: 0; }
+.pd-actions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pd-actions li > button, .pd-actions li:not(:has(button)) { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; padding: 5px 12px; border: 1.5px solid var(--border); border-left: 4px solid var(--pa-bleu); border-radius: 12px; background: var(--bg) !important; color: var(--text) !important; font: inherit; text-align: left; box-shadow: none; }
+.pd-actions li > button { cursor: pointer; }
+.pd-actions span { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--pa-bleu-bg); color: var(--pa-bleu); font-size: 11.5px; font-weight: 700; }
+.pd-actions em { flex: 1; min-width: 0; font-style: normal; font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pd-actions small { flex: none; font-size: 12px; font-weight: 700; color: var(--muted); }
+.pd-actions li.fait > button, .pd-actions li.fait:not(:has(button)) { opacity: .55; border-style: dashed; border-left-style: solid; border-left-color: var(--muted); } .pd-actions li.fait em { text-decoration: line-through; }
+.pd-actions li.ici > button, .pd-actions li.ici:not(:has(button)) { border-color: var(--ok); border-left-color: var(--ok); background: var(--ok-bg) !important; } .pd-actions li.ici small { color: var(--ok); }
+.pd-lien { font-size: 13.5px; color: var(--pa-bleu); }
+.pd-onglets { display: inline-flex; gap: 2px; padding: 3px; border: 1.5px solid var(--border); border-radius: 999px; background: var(--card); margin-left: auto; }
+.pa .pd-onglets button { border: 0; background: none !important; color: var(--muted) !important; font: inherit; font-size: 13.5px; font-weight: 600; padding: 5px 14px; border-radius: 999px; box-shadow: none; cursor: pointer; min-height: 0; }
+.pa .pd-onglets button[aria-selected="true"] { background: var(--primary) !important; color: var(--primary-text) !important; }
+.pd-compat { flex: 1 1 0; }
+@media (max-width: 980px), (max-height: 620px) { .points-depart .pd-cols { grid-template-columns: minmax(0, 1fr); } .pd-form { grid-column: auto; } .pd-form .action-protegee-champs { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; } .pd-form .action-protegee-champs > .btn { grid-column: auto; } }
+.pd-etat { margin-top: auto; }
+@media (max-height: 840px) { .pa button.pd-piece { min-height: 28px; padding: 2px 10px; font-size: 13px; } .pd-pieces { gap: 5px; } .points-depart .aa-col { gap: 6px; } .points-depart .aa-intro p { font-size: 13.5px; } }
+@media (max-height: 840px) { .points-depart .pd-form input { min-height: 36px; padding-block: 5px; } .points-depart .aa-colt h2 { font-size: 16px; } }

@@ -1,14 +1,13 @@
 import Link from "next/link";
-import { ProcessusIntegre } from "./ProcessusIntegre";
-import { ChoixMiniTaches } from "./ChoixMiniTaches";
+import { PointsDepart, type ParcoursDepart, type PointSaisi } from "./PointsDepart";
+import { DEPART_VENTE } from "@/lib/dossiers";
+import { estReglesParcours } from "@/lib/parcours";
 import { redirect } from "next/navigation";
-import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { type Methode, type PointDepart } from "@/lib/points-depart";
 import { formationTache, methodePourMagasin, type EssaiCatalogue } from "@/lib/catalogue-miya";
 import { etapesDe } from "@/lib/taches-miya";
-import { associerMethodeCompetence, creerBriqueProcessus, enregistrerPointDepart } from "../../../actions";
 
 
 export default async function PointsDepartPage({ searchParams }: { searchParams: Promise<{ q?: string; magasin?: string; site?: string }> }) {
@@ -39,12 +38,12 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
   const plateformesFiltrees = site ? plateformes.filter((p) => p === site) : plateformes;
   const methodes = (liens ?? []) as Methode[];
   const formations = (essais ?? []) as EssaiCatalogue[];
-  const compatibilite = minis.map((m) => {
+  const compatibles = minis.map((m) => {
     const selection = methodePourMagasin(m, minis, methodes, plateformesFiltrees, magasinActif);
     const formation = selection.tache ? formationTache(selection.tache, formations) : null;
     return { m, selection, formation };
   });
-  const statuts = new Map(compatibilite.map((c) => [c.m.id, c]));
+  const statuts = new Map(compatibles.map((c) => [c.m.id, c]));
   const miniParId = new Map(minis.map((m) => [m.id, m]));
   const dependances = (etapes: ReturnType<typeof etapesDe>, visites: Set<string>) => {
     for (const e of etapes) {
@@ -66,99 +65,31 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
     }
     return { t, maitrisees, depend, manquantes };
   });
-  const choixMagasins = (avecGlobal = true) => <>
-    {avecGlobal && <option value="">Tous les magasins</option>}
-    {(magasins ?? []).map((m) => <option key={m.owner_id} value={m.owner_id}>{m.nom}</option>)}
-  </>;
-  const listeMinis = (avecVide = false) => <>
-    {avecVide && <option value="">Choisir…</option>}
-    {minis.map((m) => <option key={m.id} value={m.id}>{m.titre}{m.site ? ` · ${m.site}` : ""}</option>)}
-  </>;
-  const champs = (p?: PointDepart) => <FormulaireActionProtegee action={enregistrerPointDepart.bind(null, p?.id ?? null)} libelle={p ? "Enregistrer" : "Créer le point de départ"} attente="Enregistrement…">
-    <div className="champs-2">
-      <label>Nom<input name="nom" required maxLength={120} defaultValue={p?.nom} /></label>
-      <label>Dossiers concernés<select name="contexte" defaultValue={p?.contexte ?? "tous"}>
-        <option value="tous">Nouveaux et existants</option><option value="nouveau">Nouveaux</option><option value="existant">Existants</option>
-      </select></label>
-      <label>Magasins concernés, laisser vide pour tous<select name="magasins" multiple
-        defaultValue={p?.magasins_ids?.length ? p.magasins_ids : p?.magasin_id ? [p.magasin_id] : []}>{choixMagasins(false)}</select></label>
-      <label>Ordre d’affichage<input type="number" min={0} max={999} name="position" defaultValue={p?.position ?? 0} /></label>
-    </div>
-    <label>Description<textarea name="description" rows={2} maxLength={1500} defaultValue={p?.description} /></label>
-    <label>Étapes déjà réalisées<textarea name="deja_realise" rows={2} maxLength={1500} defaultValue={p?.deja_realise} /></label>
-    <label>Objectif<textarea name="objectif" rows={2} maxLength={1500} defaultValue={p?.objectif} /></label>
-    <label>Informations nécessaires, une par ligne<textarea name="requis" rows={3} defaultValue={p?.requis.join("\n")} /></label>
-    <label>Documents nécessaires, un par ligne<textarea name="documents" rows={3} defaultValue={p?.documents.join("\n")} /></label>
-    <fieldset className="champs-2"><legend>Condition de démarrage (facultative)</legend>
-      <label>Nom exact de l’information nécessaire<input name="condition_champ" maxLength={100} defaultValue={p?.condition_information?.champ} /></label>
-      <label>Valeur attendue<input name="condition_valeur" maxLength={1000} defaultValue={p?.condition_information?.valeur} /></label>
-    </fieldset>
-    <ProcessusIntegre processus={processus.map(({ id, titre }) => ({ id, titre }))}
-      minis={minis.map(({ id, titre }) => ({ id, titre }))} initial={p?.processus_id} />
-    <label><input type="checkbox" name="actif" defaultChecked={p?.actif ?? true} /> Actif</label>
-    <label><input type="checkbox" name="publie" defaultChecked={p?.publie ?? false} /> Publié pour les opticiens</label>
-  </FormulaireActionProtegee>;
-
-  return <main className="page stack">
-    <Link href="/espace/admin/taches" className="retour">Bibliothèque des tâches</Link>
-    <header className="page-tete"><div><h1>Points de départ et processus</h1></div></header>
-    <nav className="actions-ligne" aria-label="Organisation de la bibliothèque">
-      <a href="#nouveau">Points de départ</a><a href="#processus">Processus métier</a>
-      <a href="#minis">Mini-tâches</a><a href="#methodes">Méthodes par plateforme</a><a href="#formation">Formation et compatibilité</a>
-    </nav>
-    {error && <p role="alert" className="error">Le catalogue des nouveaux points de départ n’est pas disponible.</p>}
-    <section className="carte stack" id="nouveau">
-      <h2>Points de départ</h2>
-      <p>Définissez les éléments à recueillir et le processus à suivre.</p>
-      {champs()}
-      {((points ?? []) as PointDepart[]).map((p) => <details className="depliable" key={p.id}><summary>{p.nom} · {p.actif ? p.publie ? "Publié" : "Brouillon" : "Désactivé"}</summary>
-        <div className="depliable-corps">{champs(p)}</div></details>)}
-    </section>
-    <section className="carte stack" id="processus">
-      <h2>Processus métier</h2>
-      <FormulaireActionProtegee action={creerBriqueProcessus} libelle="Créer le processus" attente="Création…">
-        <label>Nom du processus<input name="titre" required maxLength={120} /></label>
-        <details><summary>Rechercher et sélectionner des mini-tâches</summary>
-          <ChoixMiniTaches minis={minis} />
-        </details>
-      </FormulaireActionProtegee>
-      <ul>{processus.filter(filtres).map((t) => <li key={t.id}><Link href={`/espace/admin/taches/${t.id}`}>{t.titre}</Link> · {etapesDe(t).length} étape(s)</li>)}</ul>
-    </section>
-    <section className="carte stack" id="minis">
-      <h2>Mini-tâches</h2>
-      <details className="depliable"><summary>Créer une mini-tâche</summary><div className="depliable-corps">
-        <FormulaireActionProtegee action={creerBriqueProcessus} libelle="Créer la mini-tâche" attente="Création…">
-          <input type="hidden" name="type" value="mini" />
-          <label>Nom<input name="titre" required maxLength={120} /></label>
-          <label>Objectif<textarea name="description" rows={2} maxLength={1500} /></label>
-          <label>Site de la méthode<select name="acces_id"><option value="">Compétence sans plateforme imposée</option>{(acces ?? []).map((a) => <option key={a.id} value={a.id}>{a.nom}</option>)}</select></label>
-          <label>Étapes déjà connues<textarea name="instructions" rows={3} /></label>
-        </FormulaireActionProtegee>
-      </div></details>
-      <ul>{minis.filter(filtres).map((t) => <li key={t.id}><Link href={`/espace/admin/taches/${t.id}`}>{t.titre}</Link>{t.description && ` · ${t.description}`}</li>)}</ul>
-    </section>
-    <section className="carte stack" id="methodes">
-      <h2>Méthodes par plateforme</h2>
-      <FormulaireActionProtegee action={associerMethodeCompetence} libelle="Associer une méthode" attente="Enregistrement…">
-        <label>Compétence réutilisable<select name="competence" required>{listeMinis(true)}</select></label>
-        <label>Mini-tâche décrivant la méthode<select name="methode" required><option value="">Choisir…</option>{minis.filter((m) => m.site).map((m) => <option key={m.id} value={m.id}>{m.titre} · {m.site}</option>)}</select></label>
-        <label>Variante<input name="variante" maxLength={120} /></label>
-        <label><input type="checkbox" name="privee" /> Réserver cette méthode à mon magasin</label>
-      </FormulaireActionProtegee>
-    </section>
-    <section className="carte stack" id="formation">
-      <h2>Formation et compatibilité</h2>
+  const choixMagasins = () => <>{(magasins ?? []).map((m) => <option key={m.owner_id} value={m.owner_id}>{m.nom}</option>)}</>;
+  const titreMini = new Map(minis.map((m) => [m.id as string, m.titre as string]));
+  const parcours: ParcoursDepart[] = processus.map((t) => ({
+    id: t.id, titre: t.titre, declencheur: t.declencheur ?? "manuel", publie: Boolean(t.publie),
+    actions: etapesDe(t).filter((e) => !estReglesParcours(e)).map((e) => (e.brique && titreMini.get(e.brique)) || e.texte.trim()).filter(Boolean).map((x) => x.replace(/[.;]/g, " ").trim().slice(0, 90)),
+  }));
+  const saisis: PointSaisi[] = ((points ?? []) as PointDepart[]).map((p) => ({
+    id: p.id, nom: p.nom, description: p.description ?? "", objectif: p.objectif ?? "", requis: p.requis ?? [], documents: p.documents ?? [], deja_realise: p.deja_realise ?? "",
+    processus_id: p.processus_id, position: p.position ?? 0, contexte: p.contexte ?? "tous", actif: p.actif, publie: p.publie,
+    magasins: p.magasins_ids?.length ? p.magasins_ids : p.magasin_id ? [p.magasin_id] : [], condition: p.condition_information ?? null,
+  }));
+  const compatibilite = (
+    <>
+      <h2>Ce que Miya sait faire, magasin par magasin</h2>
       <form className="champs-2" action="/espace/admin/taches/points-de-depart#formation">
         <label>Nom de la compétence<input name="q" defaultValue={q} /></label>
         <label>Plateforme<select name="site" defaultValue={site}><option value="">Toutes</option>
           {[...new Set(methodes.map((m) => m.plateforme))].map((p) => <option key={p}>{p}</option>)}
         </select></label>
-        <label>Magasin<select name="magasin" defaultValue={magasinActif}>{choixMagasins(false)}</select></label>
+        <label>Magasin<select name="magasin" defaultValue={magasinActif}>{choixMagasins()}</select></label>
         <button className="btn secondaire">Afficher</button>
       </form>
       <h3>Compétences du magasin</h3>
       <div className="cadre-tableau"><table className="liste-dossiers"><thead><tr><th>Compétence</th><th>Méthode</th><th>État</th><th>Dernier essai</th></tr></thead><tbody>
-        {compatibilite.filter(({ m, selection }) =>
+        {compatibles.filter(({ m, selection }) =>
           (!q || m.titre.toLocaleLowerCase("fr").includes(q.trim().toLocaleLowerCase("fr")))
           && (!site || selection.tache?.site === site || methodes.some((l) => l.competence_id === m.id && l.plateforme === site))
         ).map(({ m, selection, formation }) => (
@@ -178,6 +109,7 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
           {manquantes.length > 0 && <div className="muted">À vérifier : {manquantes.join(", ")}</div>}
         </li>)}
       </ul>
-    </section>
-  </main>;
+    </>
+  );
+  return <PointsDepart points={saisis} parcours={parcours} historiques={DEPART_VENTE.map((d) => ({ id: d.id, nom: d.label }))} compatibilite={compatibilite} erreur={Boolean(error)} />;
 }

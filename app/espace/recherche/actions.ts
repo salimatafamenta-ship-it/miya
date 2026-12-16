@@ -11,7 +11,7 @@ const PAGES = [
   ["Sites et accès", "/espace/acces"], ["Robot du magasin", "/espace/robot"], ["Support", "/espace/support"],
 ];
 const PAGES_ADMIN = [
-  ["Assistant créateur", "/espace/admin/assistant"], ["Processus et points de départ", "/espace/admin/taches/points-de-depart"],
+  ["Assistant créateur", "/espace/admin/assistant"], ["Points de départ", "/espace/admin/taches/points-de-depart"],
   ["Mini-tâches et formation", "/espace/admin/taches"], ["Budgets et consommation IA", "/espace/admin/consommation"],
   ["Magasins", "/espace/admin/clients"], ["Robots et versions", "/espace/admin/robots"],
 ];
