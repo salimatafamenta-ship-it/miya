@@ -239,7 +239,7 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
         redirect(`/espace/dossiers/${data.id}`);
       }
       const missionId = await missionDepuisSavoir(supabase, user.id,
-        { id: regle.id, titre: regle.titre, procedure: regle.procedure, acces_id: regle.accesId }, "vente", data.id, contexte, docs.ids, instantane);
+        { id: regle.id, titre: regle.titre, procedure: regle.procedure, acces_id: regle.accesId }, "vente", data.id, contexte, docs.ids, { ...instantane, mutuelle: v.mutuelle });
       await noter(supabase, data.id, `Règle Miya lancée : ${regle.titre}.`, "ia");
       if (missionId) redirect(`/espace/missions/${missionId}`);
       redirect(`/espace/dossiers/${data.id}`);

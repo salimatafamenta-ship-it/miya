@@ -1,4 +1,5 @@
 // Tests des dépendances entre tâches (mini-tâches) — `npm test`
+import { versionPourDossier } from "../lib/versions-action";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { briquesRetirees, messageGardeFou, parentsDe, PROFONDEUR_MAX, verifierEtapes, type Noeud } from "../lib/taches-graphe";
@@ -72,4 +73,18 @@ test("procédure : les règles validées d'une action suivent ses étapes, sans 
   assert.match(p, /Règles de cette action :\n   - Ne jamais faire : commander sans ordre de l’opticien/);
   assert.doesNotMatch(p, /Avant de commencer : vérifier le montage/);
   assert.doesNotMatch(procedureDepuisEtapes([{ texte: "", brique: "a" }], new Map([["a", { ...minis.get("a")!, regles: [] }]])), /Règles de cette action/);
+});
+
+test("Miya prend la version d’une action selon le dossier et le magasin", () => {
+  const v = (methode_id: string, plateforme: string, magasin_id: string | null = null) => ({ competence_id: "pec", methode_id, magasin_id, plateforme });
+  const versions = [v("alm", "Almerys"), v("via", "Viamedis"), v("cos", "Cosium"), v("vide", "Actil")];
+  const pleine = (id: string) => id !== "vide";
+  const d = (plateformes: string[], acces: string[], siteAction: string | null = "MyEasy") => ({ plateformes, acces, siteAction });
+  assert.equal(versionPourDossier(versions, "pec", "look", d(["Almerys"], ["MyEasy"]), pleine)?.methode_id, "alm");
+  assert.equal(versionPourDossier(versions, "pec", "look", d(["Actil"], ["MyEasy"]), pleine), null);
+  assert.equal(versionPourDossier(versions, "pec", "look", d([], ["MyEasy", "Cosium"]), pleine), null);
+  assert.equal(versionPourDossier(versions, "pec", "look", d([], ["cosium.fr"]), pleine)?.methode_id, "cos");
+  assert.equal(versionPourDossier(versions, "pec", "look", d([], ["Almerys", "Viamedis"], null), pleine), null);
+  assert.equal(versionPourDossier([...versions, v("alm2", "Almerys", "look")], "pec", "look", d(["Almerys"], []), pleine)?.methode_id, "alm2");
+  assert.equal(versionPourDossier(versions, "autre", "look", d(["Almerys"], []), pleine), null);
 });

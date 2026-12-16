@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { blocRegles, etapesDe, procedureDepuisEtapes, sitesComplementairesDe, type MiniTache } from "@/lib/taches-miya";
-import { lignesRegles } from "@/lib/versions-action";
+import { lignesRegles, versionPourDossier, type VersionAction } from "@/lib/versions-action";
 import { demanderSiNouveau } from "@/lib/connaissances-serveur";
 import { sujetsDe } from "@/lib/connaissances";
 
@@ -13,13 +13,29 @@ type Savoir = { id: string; titre: string; procedure: string; acces_id: string |
  * (corriger une mini-tâche corrige toutes les tâches qui l'utilisent). Renvoie aussi les sites
  * des mini-tâches utilisées, pour les ajouter à la mission.
  */
-export async function procedureComplete(db: SupabaseClient, savoirId: string) {
+export type ChoixVersion = { magasin: string; plateformes: string[]; acces: string[] };
+
+export async function procedureComplete(db: SupabaseClient, savoirId: string, choix?: ChoixVersion) {
   const { data: sf } = await db.from("savoir_faire").select("etapes, procedure, regles, commun_valide_le").eq("id", savoirId).maybeSingle();
   if (!sf) return null;
   const { data: rows } = await db.from("savoir_faire").select("id, titre, etapes, procedure, site, regles, commun_valide_le").eq("declencheur", "etape");
   const minis = new Map<string, MiniTache & { site: string | null }>(
     (rows ?? []).map((r) => // Miya ne lit que les règles que le créateur a validées (« Tout est bon »)
     [r.id as string, { id: r.id, titre: r.titre, etapes: etapesDe(r), site: r.site, regles: r.commun_valide_le ? lignesRegles(r.regles) : [] }]));
+  // Pour un dossier : chaque action est suivie dans la version du logiciel, de la plateforme ou de la mutuelle
+  // concernés, quand cette version existe et a ses étapes. Le nom et les règles restent ceux de l'action.
+  const versions: string[] = [];
+  if (choix) {
+    const { data: liens } = await db.from("methodes_competences").select("competence_id, methode_id, magasin_id, plateforme");
+    for (const [id, action] of [...minis]) {
+      const v = versionPourDossier((liens ?? []) as VersionAction[], id, choix.magasin,
+        { plateformes: choix.plateformes, acces: choix.acces, siteAction: action.site }, (m) => (minis.get(m)?.etapes.length ?? 0) > 0);
+      const version = v ? minis.get(v.methode_id) : undefined;
+      if (!v || !version) continue;
+      minis.set(id, { ...action, titre: `${action.titre} (version ${v.plateforme})`, etapes: version.etapes, site: version.site });
+      versions.push(`${action.titre} → ${v.plateforme}`);
+    }
+  }
   const etapes = etapesDe(sf);
   // Sites des mini-tâches utilisées (y compris les mini-tâches imbriquées)
   const sites = new Set<string>();
@@ -36,7 +52,7 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string) {
   const corps = etapes.some((e) => e.brique) ? procedureDepuisEtapes(etapes, minis) : (sf.procedure || procedureDepuisEtapes(etapes));
   // Lancée seule, une action porte aussi ses propres règles
   const procedure = corps + blocRegles(sf.commun_valide_le ? lignesRegles(sf.regles) : [], corps).replace("\n   Règles", "\nRègles").replace(/\n   - /g, "\n- ");
-  return { procedure, sites: [...sites], accesIds: [...accesIds] };
+  return { procedure, sites: [...sites], accesIds: [...accesIds], versions };
 }
 
 /** Crée la mission qui fait exécuter un savoir-faire appris par le robot (maintenant ou planifié). */
@@ -45,7 +61,10 @@ export async function missionDepuisSavoir(
   contexte = "", documentIds: string[] = [], vente?: Record<string, unknown>,
 ) {
   const { data: mag } = await db.from("magasins").select("autonomie").eq("owner_id", ownerId).maybeSingle();
-  const complete = await procedureComplete(db, sf.id);
+  const { data: accesMagasin } = await db.from("acces").select("nom").eq("owner_id", ownerId);
+  const nommes = [vente?.plateforme, vente?.mutuelle].filter((x): x is string => typeof x === "string" && x.trim().length > 2 && x !== "Je ne sais pas");
+  const complete = await procedureComplete(db, sf.id,
+    { magasin: ownerId, plateformes: nommes, acces: (accesMagasin ?? []).map((a) => a.nom as string) });
   await demanderSiNouveau(db, ownerId, sujetsDe({ typeMission: "executer_savoir_faire" }));
   // Sites des mini-tâches : les accès du magasin qui portent ce nom
   const autresSet = new Set<string>((complete?.accesIds ?? []).filter((id) => id && id !== sf.acces_id));
@@ -62,7 +81,7 @@ export async function missionDepuisSavoir(
     instructions: `Exécute la tâche « ${sf.titre} » en suivant exactement cette procédure apprise par le créateur de Miya :\n${complete?.procedure || sf.procedure}\n` +
       (contexte ? `\nInformations données par l'opticien pour ce dossier :\n${contexte}\n` : "") +
       `Si une étape ne correspond pas à ce que tu vois à l'écran : signaler_blocage_technique si tu as cet outil, sinon demander_prise_en_main.`,
-    donnees: { savoir_faire_id: sf.id, origine, ...(vente ? { vente } : {}) },
+    donnees: { savoir_faire_id: sf.id, origine, ...(vente ? { vente } : {}), ...(complete?.versions.length ? { versions: complete.versions } : {}) },
     statut: origine === "planifie" && mag?.autonomie === "validation" ? "a_valider" : "en_attente",
   }).select("id").single();
   return (data?.id as string) ?? null;

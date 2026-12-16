@@ -79,3 +79,26 @@ export function memeSite(site: string | null | undefined, fiche: string): boolea
   const a = plat(site ?? ""), b = plat(fiche);
   return a.length > 2 && b.length > 2 && (a.includes(b) || b.includes(a));
 }
+
+export type VersionAction = { competence_id: string; methode_id: string; magasin_id: string | null; plateforme: string };
+/**
+ * La version d'une action à suivre pour un dossier, ou null pour garder l'action telle qu'elle est écrite.
+ * 1) le dossier nomme une plateforme ou une mutuelle qui a sa version ; 2) sinon, le magasin n'a pas le site
+ * de l'action mais a celui d'une seule de ses versions. Une version sans étapes n'est jamais retenue.
+ */
+export function versionPourDossier(
+  versions: readonly VersionAction[], competence: string, magasin: string,
+  dossier: { plateformes: readonly string[]; acces: readonly string[]; siteAction: string | null },
+  aDesEtapes: (methodeId: string) => boolean,
+): VersionAction | null {
+  const candidates = versions.filter((v) => v.competence_id === competence && (v.magasin_id === null || v.magasin_id === magasin) && aDesEtapes(v.methode_id));
+  const unique = (l: VersionAction[]) => {
+    const propres = l.filter((v) => v.magasin_id === magasin);
+    const retenues = propres.length ? propres : l;
+    return retenues.length === 1 ? retenues[0] : null;
+  };
+  const nommees = candidates.filter((v) => dossier.plateformes.some((p) => memeSite(p, v.plateforme)));
+  if (nommees.length) return unique(nommees);
+  if (dossier.siteAction && dossier.acces.some((a) => memeSite(a, dossier.siteAction!))) return null;
+  return unique(candidates.filter((v) => dossier.acces.some((a) => memeSite(a, v.plateforme))));
+}
