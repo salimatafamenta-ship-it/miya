@@ -10,10 +10,10 @@ import { formationTache, methodePourMagasin, type EssaiCatalogue } from "@/lib/c
 import { etapesDe } from "@/lib/taches-miya";
 
 
-export default async function PointsDepartPage({ searchParams }: { searchParams: Promise<{ q?: string; magasin?: string; site?: string }> }) {
+export default async function PointsDepartPage({ searchParams }: { searchParams: Promise<{ q?: string; magasin?: string; site?: string; parcours?: string; debut?: string; action?: string }> }) {
   const { supabase, user } = await requireUser();
   if (user.app_metadata?.role !== "admin") redirect("/espace");
-  const { q = "", magasin, site = "" } = await searchParams;
+  const { q = "", magasin, site = "", parcours: parcoursVoulu, debut: debutVoulu, action: actionVoulue } = await searchParams;
   const admin = createAdminClient();
   const [{ data: points, error }, { data: taches }, { data: acces }, { data: magasins }, { data: liens }] = await Promise.all([
     supabase.from("points_depart").select("*").eq("owner_id", user.id).order("position").order("nom"),
@@ -67,10 +67,20 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
   });
   const choixMagasins = () => <>{(magasins ?? []).map((m) => <option key={m.owner_id} value={m.owner_id}>{m.nom}</option>)}</>;
   const titreMini = new Map(minis.map((m) => [m.id as string, m.titre as string]));
-  const parcours: ParcoursDepart[] = processus.map((t) => ({
-    id: t.id, titre: t.titre, declencheur: t.declencheur ?? "manuel", publie: Boolean(t.publie),
-    actions: etapesDe(t).filter((e) => !estReglesParcours(e)).map((e) => (e.brique && titreMini.get(e.brique)) || e.texte.trim()).filter(Boolean).map((x) => x.replace(/[.;]/g, " ").trim().slice(0, 90)),
-  }));
+  const parcours: ParcoursDepart[] = processus.map((t) => {
+    const lignes = etapesDe(t).filter((e) => !estReglesParcours(e) && (e.texte.trim() || e.brique));
+    return {
+      id: t.id, titre: t.titre, declencheur: t.declencheur ?? "manuel", publie: Boolean(t.publie),
+      actions: lignes.map((e) => ((e.brique && titreMini.get(e.brique)) || e.texte.trim() || "Action").replace(/[.;]/g, " ").trim().slice(0, 90)),
+      briques: lignes.map((e) => e.brique ?? null),
+      // Ce que Miya lit pour proposer les pièces : le texte de l'étape, sa consigne, et les étapes de l'action
+      indices: lignes.map((e) => [e.texte, e.attention, e.brique ? titreMini.get(e.brique) : "", ...(e.brique ? etapesDe(miniParId.get(e.brique) ?? {}).map((x) => `${x.texte} ${x.attention ?? ""}`) : [])].join(" ").toLocaleLowerCase("fr")),
+    };
+  });
+  // Arrivée depuis un parcours ou une action : le point de départ est déjà rempli
+  const cible = parcours.find((x) => x.id === parcoursVoulu);
+  const rang = cible ? (actionVoulue ? Math.max(0, cible.briques.indexOf(actionVoulue)) : Math.min(Math.max(0, Number.parseInt(debutVoulu ?? "0", 10) || 0), Math.max(0, cible.actions.length - 1))) : 0;
+  const depuis = cible ? { parcours: cible.id, debut: rang } : null;
   const saisis: PointSaisi[] = ((points ?? []) as PointDepart[]).map((p) => ({
     id: p.id, nom: p.nom, description: p.description ?? "", objectif: p.objectif ?? "", requis: p.requis ?? [], documents: p.documents ?? [], deja_realise: p.deja_realise ?? "",
     processus_id: p.processus_id, position: p.position ?? 0, contexte: p.contexte ?? "tous", actif: p.actif, publie: p.publie,
@@ -111,5 +121,5 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
       </ul>
     </>
   );
-  return <PointsDepart points={saisis} parcours={parcours} historiques={DEPART_VENTE.map((d) => ({ id: d.id, nom: d.label }))} compatibilite={compatibilite} erreur={Boolean(error)} />;
+  return <PointsDepart points={saisis} parcours={parcours} historiques={DEPART_VENTE.map((d) => ({ id: d.id, nom: d.label }))} compatibilite={compatibilite} erreur={Boolean(error)} depuis={depuis} />;
 }

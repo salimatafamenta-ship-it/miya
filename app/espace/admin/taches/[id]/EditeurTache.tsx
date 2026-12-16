@@ -98,7 +98,7 @@ export function EditeurTache({ id, acces, minis, initial, tempsEtapes = "regles"
         {estParcours && (
           <div className="stack" data-temps="aligner">
             <h2>J’aligne ses actions · {t.etapes.filter((e) => e.brique).length}</h2>
-            <AlignerParcours etapes={t.etapes} maj={(etapes) => maj({ etapes })} actions={minis} />
+            <AlignerParcours id={id} etapes={t.etapes} maj={(etapes) => maj({ etapes })} actions={minis} />
           </div>
         )}
         {estParcours && (

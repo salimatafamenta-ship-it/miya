@@ -2607,3 +2607,8 @@ html.dans-cadre .cadre-page { grid-column: 1 / -1 !important; width: 100%; }
 .pd-etat { margin-top: auto; }
 @media (max-height: 840px) { .pa button.pd-piece { min-height: 28px; padding: 2px 10px; font-size: 13px; } .pd-pieces { gap: 5px; } .points-depart .aa-col { gap: 6px; } .points-depart .aa-intro p { font-size: 13.5px; } }
 @media (max-height: 840px) { .points-depart .pd-form input { min-height: 36px; padding-block: 5px; } .points-depart .aa-colt h2 { font-size: 16px; } }
+.aa-depart, .pd-auto { display: block; padding: 7px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; background: var(--pa-violet-bg); color: var(--pa-violet); text-decoration: none; }
+.aa-depart:hover { text-decoration: underline; } .pd-auto { margin: 0; font-weight: 500; }
+a.pc-lien { font-size: 13px; }
+@media (max-height: 840px) { .pd-actions { gap: 4px; } .pd-actions li > button, .pd-actions li:not(:has(button)) { min-height: 32px; padding-block: 2px; } .points-depart .aa-cs { display: none; } }
+.pa button.pd-piece { min-height: 30px !important; padding: 3px 11px !important; line-height: 1.3; }

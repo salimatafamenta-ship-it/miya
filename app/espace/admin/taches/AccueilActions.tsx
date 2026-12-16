@@ -103,6 +103,8 @@ export function AccueilActions({ actions, parcours, notices, supprimees }: {
               <Link href={`/espace/admin/taches/${action.id}`} className="btn primaire">Ouvrir l’action</Link>
               <small className="pa-sur">Elle sert dans {sertDans(action.id).length} parcours</small>
               {sertDans(action.id).map((p) => <button key={p.id} type="button" className="aa-lien" onClick={() => setSel({ genre: "parcours", id: p.id })}>{p.titre}<span aria-hidden>›</span></button>)}
+              {sertDans(action.id).length > 0 && <small className="pa-sur">Faire commencer Miya à cette action</small>}
+              {sertDans(action.id).slice(0, 4).map((p) => <Link key={p.id} href={`/espace/admin/taches/points-de-depart?parcours=${p.id}&action=${action.id}`} className="aa-depart">+ Point de départ dans « {p.titre} »</Link>)}
               {!sertDans(action.id).length && <p className="muted">Dans aucun parcours : vous l’ajouterez depuis un parcours.</p>}
             </>
           ) : leParcours ? (
@@ -111,6 +113,7 @@ export function AccueilActions({ actions, parcours, notices, supprimees }: {
               <strong className="pa-titre">{leParcours.titre}</strong>
               <p className="muted">{leParcours.libelle}{leParcours.publie ? " · actif pour les opticiens" : ""}</p>
               <Link href={`/espace/admin/taches/${leParcours.id}`} className="btn primaire">Ouvrir le parcours</Link>
+              <Link href={`/espace/admin/taches/points-de-depart?parcours=${leParcours.id}`} className="aa-depart">+ Point de départ pour ce parcours · rempli tout seul</Link>
               <small className="pa-sur">Ses actions, dans l’ordre</small>
               {leParcours.actions.map((id, i) => {
                 const a = nomAction.get(id);

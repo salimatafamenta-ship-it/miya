@@ -46,7 +46,7 @@ function FenetreAction({ titre, adresse, fermer }: { titre: string; adresse: str
 type Props = { etapes: Etape[]; maj: (etapes: Etape[]) => void; actions: ActionDispo[] };
 
 /** Temps 2 d'un parcours : ses actions, alignées dans l'ordre. Rien à écrire : on choisit, on déplace. */
-export function AlignerParcours({ etapes, maj, actions }: Props) {
+export function AlignerParcours({ id, etapes, maj, actions }: Props & { id: string }) {
   const parId = new Map(actions.map((a) => [a.id, a]));
   const [vu, setVu] = useState(() => Math.max(0, etapes.findIndex((e) => !estReglesParcours(e))));
   const routeur = useRouter();
@@ -120,6 +120,7 @@ export function AlignerParcours({ etapes, maj, actions }: Props) {
               <button type="button" className="btn fantome petit" disabled={vu === etapes.length - 1} onClick={() => deplacer(1)}>Plus tard <ArrowRight size={16} aria-hidden /></button>
               <button type="button" className="btn fantome petit danger-texte" onClick={retirer}><Trash2 size={16} aria-hidden /> Retirer</button>
             </div>
+            <a className="pc-lien" href={`/espace/admin/taches/points-de-depart?parcours=${id}&debut=${etapes.slice(0, vu).filter((x) => !estReglesParcours(x) && (x.texte.trim() || x.brique)).length}`}>Faire commencer Miya ici · créer le point de départ, rempli tout seul</a>
 
           </>
         )}
