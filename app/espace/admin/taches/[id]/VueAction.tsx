@@ -1,4 +1,5 @@
 import { CheckCircle2, CircleCheck, MonitorPlay, Play, Wrench } from "lucide-react";
+import { QuestionsMiya, type QuestionPosee } from "./QuestionsMiya";
 import { BoutonConfirmer } from "@/components/BoutonConfirmer";
 import Link from "next/link";
 import { entrainementAutorise, lireEntrainement } from "@/lib/procedures/entrainement";
@@ -41,9 +42,9 @@ const ERREURS: Record<string, string> = {
 type Ligne = any;
 
 /** Page d'une action ou d'un parcours de Miya, en 4 temps : je la nomme, je la montre, ses règles, Miya la refait. */
-export function VueAction({ t, userId, acces, missions, minis, plans, toutes, versions, versionsAction, parent, retourBibliotheque, erreur, detail, restauree, cree }: {
+export function VueAction({ t, userId, acces, missions, minis, plans, toutes, versions, versionsAction, parent, questions = [], retourBibliotheque, erreur, detail, restauree, cree }: {
   t: Ligne; userId: string; acces: Ligne[] | null; missions: Ligne[] | null; minis: Ligne[] | null; plans: Ligne[] | null;
-  toutes: Ligne[] | null; versions: Ligne[] | null;
+  toutes: Ligne[] | null; versions: Ligne[] | null; questions?: QuestionPosee[];
   /** Action mère : ses versions par endroit. */
   versionsAction: { groupes: GroupeVersions[]; choisis: Lieu[] } | null;
   /** Cette page est la version d’une action, pour une fiche de la norme. */
@@ -294,6 +295,9 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
         )}
       </section>
 
+      <QuestionsMiya pageId={id} questions={questions}
+        actions={estAction ? [{ id, titre: t.titre as string }] : etapes.flatMap((e) => e.brique && titreAction.has(e.brique) ? [{ id: e.brique, titre: titreAction.get(e.brique)! }] : [])
+          .filter((a, i, l) => l.findIndex((x) => x.id === a.id) === i)} />
       {/* Temps 4 : Miya la refait */}
       <section className="carte stack" data-temps="refaire" aria-labelledby="titre-refaire">
         <h2 id="titre-refaire">{estAction ? "Miya la refait" : "Miya le refait"}{ici ? ` · ${ici}` : ""}</h2>

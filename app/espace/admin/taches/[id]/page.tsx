@@ -30,6 +30,16 @@ export default async function TacheMiya({ params, searchParams }: {
       .eq("savoir_faire_id", id).order("cree_le", { ascending: false }).limit(10),
   ]);
   if (!t) notFound();
+  // Ce que Miya a demandé à l'opticien pendant de vrais dossiers lancés depuis cette page
+  const { data: lancees } = await supabase.from("missions").select("id").eq("owner_id", user.id).contains("donnees", { savoir_faire_id: id })
+    .order("created_at", { ascending: false }).limit(100);
+  const idsMissions = (lancees ?? []).map((m) => m.id as string);
+  const { data: demandes } = idsMissions.length
+    ? await supabase.from("taches").select("id, detail, created_at, lien").eq("owner_id", user.id).eq("type", "prise_en_main")
+      .in("lien->>mission_id", idsMissions).order("created_at", { ascending: false }).limit(20)
+    : { data: [] };
+  const questions = (demandes ?? []).filter((d) => !(d.lien as Record<string, unknown> | null)?.regle_traitee && String(d.detail ?? "").trim())
+    .slice(0, 6).map((d) => ({ id: d.id as string, texte: String(d.detail).slice(0, 400), le: d.created_at as string }));
   // Un parcours aligne des actions, jamais la version d'une action : les versions sortent de la liste proposée
   const { data: liens } = await supabase.from("methodes_competences").select("methode_id");
   const estVersion = new Set((liens ?? []).map((l) => l.methode_id as string));
@@ -44,7 +54,7 @@ export default async function TacheMiya({ params, searchParams }: {
   return (
     <VueAction
       t={t} userId={user.id} acces={acces} missions={missions} minis={actions} plans={plans} toutes={toutes} versions={versions}
-      versionsAction={versionsAction} parent={parent}
+      versionsAction={versionsAction} parent={parent} questions={questions}
       retourBibliotheque={retourBibliotheque} erreur={erreur} detail={detail} restauree={restauree} cree={cree}
     />
   );

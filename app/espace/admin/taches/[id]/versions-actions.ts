@@ -95,3 +95,29 @@ export async function ouvrirVersion(competence: string, fiche: string, depuis: s
   page(competence);
   redirect(`/espace/admin/taches/${cree.id}#montrer`);
 }
+
+/** Une question que Miya a posée sur un vrai dossier devient une règle de l'action (ou est classée sans règle). */
+export async function regleDepuisQuestion(pageId: string, tacheId: string, form: FormData | null) {
+  if (!z.uuid().safeParse(pageId).success || !z.uuid().safeParse(tacheId).success) return { ok: false, message: "Question inconnue." };
+  const { supabase, user } = await createur();
+  const { data: q } = await supabase.from("taches").select("id, lien").eq("id", tacheId).eq("owner_id", user.id).eq("type", "prise_en_main").maybeSingle();
+  if (!q) return { ok: false, message: "Question inconnue." };
+  let message = "Question classée, sans règle.";
+  if (form) {
+    const actionId = String(form.get("action") ?? ""), sujet = String(form.get("sujet") ?? ""), regle = String(form.get("regle") ?? "").replace(/\s+/g, " ").trim().slice(0, 500);
+    if (!z.uuid().safeParse(actionId).success || !SUJETS.some((s) => s.id === sujet) || !regle) return { ok: false, message: "Écrivez la règle et choisissez l’action." };
+    const { data: a } = await supabase.from("savoir_faire").select("titre, etapes, procedure, regles, commun_valide_le").eq("id", actionId).eq("owner_id", user.id).maybeSingle();
+    if (!a) return { ok: false, message: "Cette action n’est plus disponible." };
+    const actuelles = lireRegles(a.regles);
+    const regles = Object.keys(actuelles).length ? actuelles : proposerRegles(etapesDe(a));
+    if (!(regles[sujet] ?? []).includes(regle)) regles[sujet] = [...(regles[sujet] ?? []), regle];
+    const { error } = await supabase.from("savoir_faire").update({ regles }).eq("id", actionId).eq("owner_id", user.id);
+    if (error) return { ok: false, message: "La règle n’a pas été enregistrée." };
+    page(actionId);
+    message = a.commun_valide_le ? `Règle ajoutée à « ${a.titre} ». Miya la lira dès le prochain dossier.`
+      : `Règle ajoutée à « ${a.titre} ». Miya la lira quand vous aurez dit « Tout est bon » sur cette action.`;
+  }
+  await supabase.from("taches").update({ lien: { ...((q.lien ?? {}) as Record<string, unknown>), regle_traitee: true } }).eq("id", tacheId).eq("owner_id", user.id);
+  page(pageId);
+  return { ok: true, message };
+}
