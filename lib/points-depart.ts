@@ -55,18 +55,36 @@ export type PlanProcessus = {
   formation?: string;
   etapes: (Pick<Etape, "texte" | "attention" | "exception" | "information" | "reussite"> & { mode: string; enfant?: PlanProcessus; blocage?: string })[];
 };
+/** « Miya commence à : <action>. » : écrit par la page Points de départ, relu ici pour sauter vraiment ce qui est déjà fait. */
+export const MARQUE_DEPART = "Miya commence à : ";
+const estRegles = (e: Etape) => !e.brique && /^compl[ée]ment m[ée]tier/i.test(e.texte.trim());
+/** Les étapes d'un parcours qui comptent comme des actions, avec le nom sous lequel le point de départ les cite. */
+export function actionsDepart(etapes: readonly Etape[], titres: ReadonlyMap<string, string>) {
+  return etapes.filter((e) => !estRegles(e) && (e.texte.trim() || e.brique))
+    .map((e) => ({ etape: e, nom: ((e.brique && titres.get(e.brique)) || e.texte.trim() || "Action").replace(/[.;]/g, " ").trim().slice(0, 90) }));
+}
+/** Rang de l'action où Miya commence (0 = tout le parcours). */
+export function debutDepuis(texte: string, noms: readonly string[]) {
+  const i = noms.findIndex((a) => texte.includes(`${MARQUE_DEPART}${a}.`));
+  return i < 0 ? 0 : i;
+}
+
 export function instantaneProcessus(
   processus: TacheProcessus, catalogue: readonly TacheProcessus[], methodes: readonly Methode[],
-  plateformes: readonly string[], magasin: string, vente: ChoixVente | null, informations: Readonly<Record<string, string>> = {},
+  plateformes: readonly string[], magasin: string, vente: ChoixVente | null, informations: Readonly<Record<string, string>> = {}, dejaRealise = "",
 ) {
   const index = new Map(catalogue.map((t) => [t.id, t]));
   const indisponibles = new Set<string>();
+  // Les actions déjà faites avant le point de départ ne sont pas rejouées
+  const etapesParcours = etapesDe(processus);
+  const duParcours = actionsDepart(etapesParcours, new Map(catalogue.map((t) => [t.id, t.titre])));
+  const sautees = new Set(duParcours.slice(0, debutDepuis(dejaRealise, duParcours.map((a) => a.nom))).map((a) => a.etape));
   const parcourir = (t: TacheProcessus, chemin: string[]): PlanProcessus => {
-    const retenues = new Set<string>();
+    const retenues = new Set<string>(t === processus ? [...sautees].flatMap((e) => e.cle ? [e.cle] : []) : []);
     return {
       id: t.id, titre: t.titre, version: t.updated_at, site: t.site,
       formation: etapesDe(t)[0]?.proposition_surveillee,
-      etapes: etapesDe(t).flatMap((e) => {
+      etapes: (t === processus ? etapesParcours.filter((e) => !sautees.has(e)) : etapesDe(t)).flatMap((e) => {
         const etape = { texte: e.texte, attention: e.attention, exception: e.exception, information: e.information,
           reussite: e.reussite, mode: e.mode ?? "obligatoire" };
         if (e.condition_information) {

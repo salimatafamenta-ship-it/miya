@@ -149,3 +149,15 @@ test("le point conserve le rejeu surveillé du processus formé avec un accès c
   const bloque = instantaneProcessus(processus, [], [], [], "look", null).plan;
   assert.match(combinerPlans([bloque], "Recherche").etapes[0].blocage ?? "", /Accès/);
 });
+
+test("un point de départ saute vraiment les actions déjà faites", () => {
+  const t = (id: string, etapes: unknown[], declencheur = "etape") => ({ id, titre: id, site: null, declencheur, procedure: "", etapes, updated_at: "v1" });
+  const catalogue = [t("Connexion", [{ texte: "Se connecter" }]), t("Créer la visite", [{ texte: "Nouvelle visite" }]), t("Facturer", [{ texte: "Facturer" }])];
+  const parcours = t("p", [{ texte: "Complément métier validé : règles" }, { texte: "", brique: "Connexion", cle: "c" },
+    { texte: "", brique: "Créer la visite" }, { texte: "", brique: "Facturer", dependances: ["c"] }], "manuel");
+  const noms = (deja: string) => instantaneProcessus(parcours, catalogue, [], [], "look", null, {}, deja).plan.etapes.map((e) => e.enfant?.titre ?? e.texte);
+  assert.deepEqual(noms(""), ["Complément métier validé : règles", "Connexion", "Créer la visite", "Facturer"]);
+  assert.deepEqual(noms("Déjà fait : Connexion ; Créer la visite. Miya commence à : Facturer."), ["Complément métier validé : règles", "Facturer"]);
+  assert.deepEqual(noms("Déjà fait : autre chose."), ["Complément métier validé : règles", "Connexion", "Créer la visite", "Facturer"]);
+  assert.equal(instantaneProcessus(parcours, catalogue, [], [], "look", null, {}, "Miya commence à : Facturer.").plan.etapes[1].blocage, undefined);
+});

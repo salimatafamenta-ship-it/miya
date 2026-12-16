@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
-import { DOCS_DEPART } from "@/lib/points-depart";
+import { DOCS_DEPART, MARQUE_DEPART as MARQUE, debutDepuis } from "@/lib/points-depart";
 import { enregistrerPointDepart } from "../../../actions";
 
 export type ParcoursDepart = { id: string; titre: string; declencheur: string; publie: boolean; actions: string[]; briques: (string | null)[]; indices: string[] };
@@ -15,10 +15,8 @@ export type PointSaisi = {
 type Historique = { id: string; nom: string };
 
 const INFOS: [string, string][] = [["telephone", "Téléphone"], ["mutuelle", "Mutuelle"], ["plateforme", "Plateforme"], ["notes", "Notes"]];
-const MARQUE = "Miya commence à : ";
 /** « Déjà fait » s'écrit tout seul à partir de l'action choisie ; on le relit pour retrouver cette action. */
 const texteDejaFait = (actions: string[], debut: number) => !actions.length ? "" : `${debut ? `Déjà fait : ${actions.slice(0, debut).join(" ; ")}. ` : ""}${MARQUE}${actions[debut]}.`.slice(0, 1500);
-const debutDepuis = (texte: string, actions: string[]) => { const i = actions.findIndex((a) => texte.includes(`${MARQUE}${a}.`)); return i < 0 ? 0 : i; };
 const NOUVEAU = "nouveau";
 /** Les pièces que Miya propose : celles dont parlent les actions qui restent à faire. Rien d'inventé, tout se relit. */
 const MOTS: { cle: "requis" | "documents"; valeur: string; mots: RegExp }[] = [

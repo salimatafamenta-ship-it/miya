@@ -125,7 +125,7 @@ export async function demarrerPoints(dossier: string, form: FormData) {
     const tache = catalogue.data?.find((t) => t.id === point.processus_id && (t.owner_id === user.id || t.publie));
     if (!tache) return { ok: false, message: "Un processus sélectionné n’est plus disponible." };
     instantanes.push(instantaneProcessus(tache, catalogue.data ?? [], methodes.data ?? [],
-      (acces.data ?? []).map(({ nom }) => nom as string), user.id, champs.vente?.equipement ? champs.vente : null, informations));
+      (acces.data ?? []).map(({ nom }) => nom as string), user.id, champs.vente?.equipement ? champs.vente : null, informations, (point as { deja_realise?: string }).deja_realise ?? ""));
   }
   const parcours: ParcoursPoints = {
     points: points.map(({ id, nom }) => ({ id, nom })), informations, pieces,

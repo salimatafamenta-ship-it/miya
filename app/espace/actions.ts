@@ -157,7 +157,7 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
       const tache = catalogue?.find((t) => t.id === point.processus_id && (t.owner_id === user.id || t.publie));
       if (!tache) return { erreur: "Un processus associé aux points de départ n’est plus disponible." };
       plans.push(instantaneProcessus(tache as TacheProcessus, catalogue as TacheProcessus[], (methodes ?? []) as Methode[],
-        (acces ?? []).map((a) => a.nom as string), user.id, vente, informations));
+        (acces ?? []).map((a) => a.nom as string), user.id, vente, informations, point.deja_realise ?? ""));
     }
     processus = { plan: combinerPlans(plans.map((p) => p.plan), nomDepart), indisponibles: [...new Set(plans.flatMap((p) => p.indisponibles))] };
   }
