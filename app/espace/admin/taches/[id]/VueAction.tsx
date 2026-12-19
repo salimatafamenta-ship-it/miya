@@ -22,9 +22,10 @@ import { FAMILLES_METIER, formationTache, type EssaiCatalogue } from "@/lib/cata
 import { classerCompetence } from "../catalogue-actions";
 import { ReglesAction } from "./ReglesAction";
 import { VersionsAction } from "./VersionsAction";
-import { validerParcours, validerCommun } from "./versions-actions";
+import { relierAccesVersion, validerParcours, validerCommun } from "./versions-actions";
 import type { GroupeVersions } from "./versions-donnees";
-import { lireRegles, nbRegles, proposerRegles, SUJETS, type Lieu } from "@/lib/versions-action";
+import { accesDeLaFiche, lireRegles, nbRegles, proposerRegles, SUJETS, type AccesMagasin, type Lieu } from "@/lib/versions-action";
+import { SelecteurSite } from "@/components/SelecteurSite";
 import { CadreTemps, type Temps } from "./CadreTemps";
 import { estReglesParcours, etiquetteMode } from "@/lib/parcours";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
@@ -32,6 +33,7 @@ import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee"
 const ERREURS: Record<string, string> = {
   procedure: "La proposition ne correspond plus à la tâche. Rechargez la page et vérifiez l’accès.",
   site: "Choisissez d'abord le site de la tâche (et enregistrez).",
+  acces: "Miya n’a pas trouvé un accès unique à ce site dans le magasin. Choisissez-le ci-dessous, dans « Son logiciel ou site d’origine », puis recommencez.",
   etapes: "Écrivez au moins une étape (et enregistrez) avant de tester.",
   utilisee: "Cette mini-tâche est encore utilisée par d'autres tâches (liste ci-dessous) : retirez-la d'abord de ces tâches. Rien n'a été supprimé.",
   restauration: "Restauration ou suppression impossible.",
@@ -77,6 +79,10 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
   const etape3Ok = Boolean(propositionPubliee || t.publie);
 
   const estAction = t.declencheur === "etape";
+  // Version d'une action : l'accès du magasin qui sert à la montrer et à l'essayer (relié à sa fiche, sinon du même nom)
+  const accesMagasin = ((acces ?? []) as (AccesMagasin & { owner_id?: string })[]).filter((a) => !a.owner_id || a.owner_id === userId);
+  const accesRelie = parent ? accesMagasin.find((a) => a.id === t.acces_id) : undefined;
+  const accesTrouves = parent ? accesDeLaFiche(accesMagasin, { cle: parent.fiche, nom: parent.nom }) : [];
   const la = estAction ? "l’action" : "le parcours";
   const montree = Boolean(propositionPubliee || propositionEnAttente);
   const refaite = Boolean(propositionPubliee || testReussiSansIA);
@@ -224,6 +230,28 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
       <section className="carte stack" data-temps="montrer" id="validation-procedure" aria-labelledby="titre-montrer">
         <h2 id="titre-montrer">{estAction ? "Je la montre" : "Je le montre"}{ici ? ` · ${ici}` : ""}</h2>
         {estMere && !t.acces_id && <p className="notice attention"><span>Cette action n’a pas encore de version choisie. Ouvrez-en une dans <a href="#vue">Toutes les versions</a>, avec « Montrer ».</span></p>}
+        {parent && (
+          <div className="stack" id="site-version">
+            {accesRelie
+              ? <p className="notice succes"><CircleCheck size={18} aria-hidden /><span>Reliée à la fiche « {parent.nom} ». Miya utilise l’accès « {accesRelie.nom} » du magasin.</span></p>
+              : accesTrouves.length === 1
+                ? <p className="notice"><span>Reliée à la fiche « {parent.nom} ». Miya prendra l’accès « {accesTrouves[0].nom} » du magasin dès que vous la montrez ou l’essayez.</span></p>
+                : <p className="notice attention"><span>{accesTrouves.length
+                  ? `Plusieurs accès du magasin peuvent servir pour « ${parent.nom} » : ${accesTrouves.slice(0, 4).map((a) => a.nom).join(", ")}. Choisissez celui à utiliser.`
+                  : `Le magasin n’a pas encore d’accès au nom de « ${parent.nom} ». Choisissez-le dans la liste, ou ajoutez-le d’abord dans `}{!accesTrouves.length && <Link href="/espace/acces">Sites &amp; accès</Link>}{!accesTrouves.length && "."}</span></p>}
+            <details className="depliable" open={!accesRelie && accesTrouves.length !== 1}>
+              <summary>Son logiciel ou site d’origine{accesRelie ? ` · ${accesRelie.nom}` : ""}</summary>
+              <div className="depliable-corps">
+                <FormulaireActionProtegee action={relierAccesVersion.bind(null, t.id)} libelle="Relier cet accès" attente="Enregistrement…" bouton="btn secondaire">
+                  <SelecteurSite acces={accesMagasin.map(({ id: idAcces, nom, url }) => ({ id: idAcces, nom, url }))} name="acces_id"
+                    defaultValue={t.acces_id ?? (accesTrouves.length === 1 ? accesTrouves[0].id : "")}
+                    libelle="Son logiciel ou site d’origine" placeholderVide="Choisir l’accès du magasin à utiliser" required />
+                  <p className="muted">C’est l’accès du magasin en cours que Miya ouvre pour cette version. Les étapes déjà enregistrées ne changent pas.</p>
+                </FormulaireActionProtegee>
+              </div>
+            </details>
+          </div>
+        )}
         <p className="muted">{estAction ? `Vous faites ${la} une fois, avec un nom fictif. Miya regarde et retient où cliquer. Rien à écrire.` : "Facultatif. Les clics se montrent dans chaque action, une fois pour toutes. Ici, vous pouvez montrer le parcours entier d’un seul coup si une étape n’a pas d’action."}</p>
         {entrainement ? (
           <FormulaireActionProtegee action={montrerTacheMiya.bind(null, t.id)} libelle="Je montre à Miya" attente="Ouverture de Miya Live…" icone={<MonitorPlay size={18} aria-hidden />}>

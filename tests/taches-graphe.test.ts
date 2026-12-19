@@ -1,5 +1,5 @@
 // Tests des dépendances entre tâches (mini-tâches) — `npm test`
-import { versionPourDossier } from "../lib/versions-action";
+import { accesDeLaFiche, versionPourDossier } from "../lib/versions-action";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { briquesRetirees, messageGardeFou, parentsDe, PROFONDEUR_MAX, verifierEtapes, type Noeud } from "../lib/taches-graphe";
@@ -87,4 +87,33 @@ test("Miya prend la version d’une action selon le dossier et le magasin", () =
   assert.equal(versionPourDossier(versions, "pec", "look", d([], ["Almerys", "Viamedis"], null), pleine), null);
   assert.equal(versionPourDossier([...versions, v("alm2", "Almerys", "look")], "pec", "look", d(["Almerys"], []), pleine)?.methode_id, "alm2");
   assert.equal(versionPourDossier(versions, "autre", "look", d(["Almerys"], []), pleine), null);
+});
+
+test("une version prend l’accès du magasin qui correspond à sa fiche", () => {
+  const P = "11111111-1111-4111-8111-111111111111", M = "22222222-2222-4222-8222-222222222222";
+  const acces = [
+    { id: "a1", nom: "Almerys", url: "https://pro.almerys.com/connexion", plateforme_id: P, mutuelle_id: null },
+    { id: "a2", nom: "almerys.com", url: "https://www.almerys.com", plateforme_id: null, mutuelle_id: null },
+    { id: "a3", nom: "MyEasy Optic", url: "https://login.myeasyoptic.com", plateforme_id: null, mutuelle_id: null },
+    { id: "a4", nom: "Espace pro", url: "https://www.actil.com/pro", plateforme_id: null, mutuelle_id: null },
+    { id: "a5", nom: "TP+", url: null, plateforme_id: null, mutuelle_id: null },
+    { id: "a6", nom: "Groupama", url: null, plateforme_id: null, mutuelle_id: M },
+    { id: "a7", nom: "TPG", url: null, plateforme_id: null, mutuelle_id: null },
+  ];
+  const ids = (fiche: { cle?: string; nom: string }) => accesDeLaFiche(acces, fiche).map((a) => a.id);
+  // L'accès relié à la fiche passe avant un autre du même nom
+  assert.deepEqual(ids({ cle: `p:${P}`, nom: "Almerys" }), ["a1"]);
+  assert.deepEqual(ids({ cle: `m:${M}`, nom: "Mutuelle Groupama" }), ["a6"]);
+  // Sans lien : par le nom, les doublons d'import d'un même site comptant pour un seul
+  assert.deepEqual(ids({ cle: "p:33333333-3333-4333-8333-333333333333", nom: "Almerys" }), ["a1"]);
+  assert.deepEqual(ids({ cle: "f:44444444-4444-4444-8444-444444444444", nom: "MyEasy" }), ["a3"]);
+  // Un nom court ne se reconnaît que s'il est identique
+  assert.deepEqual(ids({ nom: "TP+" }), ["a5"]);
+  // Sinon par l'adresse du site
+  assert.deepEqual(ids({ nom: "Actil" }), ["a4"]);
+  // Deux sites différents possibles : Miya ne choisit pas à la place du créateur
+  assert.deepEqual(ids({ nom: "TPG (Groupama)" }), ["a6", "a7"]);
+  // Aucun accès : rien n'est inventé
+  assert.deepEqual(ids({ nom: "Viamedis" }), []);
+  assert.deepEqual(accesDeLaFiche([], { cle: `p:${P}`, nom: "Almerys" }), []);
 });

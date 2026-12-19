@@ -6,7 +6,7 @@ import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireUser } from "@/lib/supabase/server";
 import { etapesDe } from "@/lib/taches-miya";
-import { estLieu, lireRegles, proposerRegles, SUJETS } from "@/lib/versions-action";
+import { accesDeLaFiche, estLieu, lireRegles, proposerRegles, SUJETS, type AccesMagasin } from "@/lib/versions-action";
 
 async function createur() {
   const r = await requireUser();
@@ -81,9 +81,13 @@ export async function ouvrirVersion(competence: string, fiche: string, depuis: s
     // On reprend les consignes écrites, pas ce qui a été appris sur l'autre site.
     etapes = etapesDe(source ?? {}).map((e) => ({ texte: e.texte, ...(e.attention ? { attention: e.attention } : {}), ...(e.mode ? { mode: e.mode } : {}) }));
   }
+  // La version n'a pas de champ « site » à remplir : elle prend l'accès du magasin qui correspond à sa fiche, s'il n'y en a qu'un
+  const { data: accesMagasin } = await supabase.from("acces").select("id, nom, url, plateforme_id, mutuelle_id").eq("owner_id", user.id);
+  const trouves = accesDeLaFiche((accesMagasin ?? []) as AccesMagasin[], { cle: fiche, nom: f.nom as string });
   const { data: cree, error } = await supabase.from("savoir_faire").insert({
     owner_id: user.id, titre: `${action.titre} · ${f.nom}`.slice(0, 120), description: action.description ?? "", site: f.nom,
     origine: "ecrit", statut: "valide", declencheur: "etape", publie: false, partage: false, etapes,
+    ...(trouves.length === 1 ? { acces_id: trouves[0].id } : {}),
     ...(genre === "p" ? { plateforme_id: idFiche } : genre === "m" ? { mutuelle_id: idFiche } : {}),
   }).select("id").single();
   if (error || !cree) redirect(`/espace/admin/taches/${competence}?erreur=version`);
@@ -94,6 +98,23 @@ export async function ouvrirVersion(competence: string, fiche: string, depuis: s
   }
   page(competence);
   redirect(`/espace/admin/taches/${cree.id}#montrer`);
+}
+
+/** « Son logiciel ou site d'origine » d'une version : l'accès du magasin qui sert à la montrer et à l'essayer. */
+export async function relierAccesVersion(id: string, form: FormData) {
+  const accesId = String(form.get("acces_id") ?? "");
+  if (!z.uuid().safeParse(id).success || !z.uuid().safeParse(accesId).success) return { ok: false, message: "Choisissez l’accès du magasin à utiliser." };
+  const { supabase, user } = await createur();
+  const [{ data: lien }, { data: a }] = await Promise.all([
+    supabase.from("methodes_competences").select("methode_id").eq("methode_id", id).limit(1),
+    supabase.from("acces").select("id, nom").eq("id", accesId).eq("owner_id", user.id).maybeSingle(),
+  ]);
+  if (!lien?.length) return { ok: false, message: "Cette page n’est pas la version d’une action." };
+  if (!a) return { ok: false, message: "Cet accès n’est pas dans les sites de ce magasin." };
+  const { data: maj, error } = await supabase.from("savoir_faire").update({ acces_id: accesId }).eq("id", id).eq("owner_id", user.id).select("id").maybeSingle();
+  if (error || !maj) return { ok: false, message: "L’accès n’a pas pu être relié à cette version." };
+  page(id);
+  return { ok: true, message: `Version reliée à l’accès « ${a.nom} ». Vous pouvez la montrer à Miya.` };
 }
 
 /** Une question que Miya a posée sur un vrai dossier devient une règle de l'action (ou est classée sans règle). */

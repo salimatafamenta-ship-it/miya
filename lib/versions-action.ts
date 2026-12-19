@@ -1,4 +1,5 @@
 import type { Etape } from "./taches-miya";
+import { cleSiteNormalisee } from "./sites";
 
 /** Où une action peut se faire. Une version par fiche de la norme de ce genre. */
 export const LIEUX = [
@@ -78,6 +79,27 @@ const plat = (s: string) => s.toLowerCase().normalize("NFD").replace(/[^a-z0-9]/
 export function memeSite(site: string | null | undefined, fiche: string): boolean {
   const a = plat(site ?? ""), b = plat(fiche);
   return a.length > 2 && b.length > 2 && (a.includes(b) || b.includes(a));
+}
+
+export type AccesMagasin = { id: string; nom: string; url?: string | null; plateforme_id?: string | null; mutuelle_id?: string | null };
+/**
+ * Les accès d'un magasin qui correspondent à la fiche d'une version (« p:<id> » plateforme, « m:<id> » mutuelle,
+ * « f:<id> » logiciel, verrier ou autre site). D'abord l'accès relié à la fiche, sinon celui qui porte son nom,
+ * sinon celui dont l'adresse la nomme. Les doublons d'import d'un même site comptent pour un seul.
+ */
+export function accesDeLaFiche<T extends AccesMagasin>(acces: readonly T[], fiche: { cle?: string | null; nom: string }): T[] {
+  const [genre, id] = [fiche.cle?.[0], fiche.cle?.slice(2)];
+  const cible = plat(fiche.nom);
+  const porteLeNom = (texte: string | null | undefined) => cible.length > 1 && (plat(texte ?? "") === cible || memeSite(texte, fiche.nom));
+  const hote = (url: string | null | undefined) => (url ?? "").replace(/^https?:\/\//i, "").split(/[/?#]/)[0];
+  const relies = id ? acces.filter((a) => (genre === "p" && a.plateforme_id === id) || (genre === "m" && a.mutuelle_id === id)) : [];
+  const parNom = acces.filter((a) => porteLeNom(a.nom));
+  const trouves = relies.length ? relies : parNom.length ? parNom : acces.filter((a) => porteLeNom(hote(a.url)));
+  const vus = new Set<string>();
+  return trouves.filter((a) => {
+    const cle = cleSiteNormalisee(a.nom, a.url);
+    return vus.has(cle) ? false : (vus.add(cle), true);
+  });
 }
 
 export type VersionAction = { competence_id: string; methode_id: string; magasin_id: string | null; plateforme: string };

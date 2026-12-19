@@ -27,6 +27,7 @@ import type { Question } from "@/lib/questionnaire";
 import { DECLENCHEURS, etapesDe, procedureDepuisEtapes, sitesComplementairesDe, type Etape } from "@/lib/taches-miya";
 import { configurationEntrainement, creerPlanRecherche, entrainementAutorise, lireEntrainement, planifierTestTache, sessionEntrainement } from "@/lib/procedures/entrainement";
 import { messageGardeFou, parentsDe, verifierEtapes, type Noeud } from "@/lib/taches-graphe";
+import { accesDeLaFiche, type AccesMagasin } from "@/lib/versions-action";
 
 export type EtatAgent = Resultat | null;
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -1229,10 +1230,28 @@ export async function restaurerVersionTache(versionId: number) {
   redirect(`/espace/admin/taches/${id}?restauree=1`);
 }
 
+/**
+ * La version d'une action n'a pas de champ « site » à l'écran. Sans accès, elle prend celui du magasin qui correspond
+ * à sa fiche (relié à la fiche, sinon du même nom) quand il n'y en a qu'un ; sinon l'accès se choisit dans la version.
+ */
+async function relierAccesSiVersion(supabase: Db, ownerId: string, id: string, sf: { acces_id?: string | null }) {
+  const { data: liens } = await supabase.from("methodes_competences").select("plateforme, fiche").eq("methode_id", id).limit(1);
+  const lien = liens?.[0];
+  if (!lien) return;
+  const { data: acces } = await supabase.from("acces").select("id, nom, url, plateforme_id, mutuelle_id").eq("owner_id", ownerId);
+  const trouves = accesDeLaFiche((acces ?? []) as AccesMagasin[], { cle: lien.fiche as string | null, nom: lien.plateforme as string });
+  const { data: maj } = trouves.length === 1
+    ? await supabase.from("savoir_faire").update({ acces_id: trouves[0].id }).eq("id", id).eq("owner_id", ownerId).is("acces_id", null).select("id").maybeSingle()
+    : { data: null };
+  if (!maj) redirect(`/espace/admin/taches/${id}?erreur=acces`);
+  sf.acces_id = trouves[0].id;
+}
+
 /** Le robot ouvre le site et vous regarde faire : vos gestes remplacent les étapes de cette tâche. */
 export async function montrerTacheMiya(id: string, form?: FormData) {
   const { supabase, user } = await requireCreateur();
   const { data: sf } = await supabase.from("savoir_faire").select("titre, acces_id, procedure, etapes").eq("id", id).eq("owner_id", user.id).maybeSingle();
+  if (sf && !sf.acces_id) await relierAccesSiVersion(supabase, user.id, id, sf);
   if (!sf?.acces_id) redirect(`/espace/admin/taches/${id}?erreur=site`);
   let configuration = null;
   let proposition = null;
@@ -1278,6 +1297,7 @@ export async function corrigerTacheMiya(id: string, form?: FormData) {
   const { supabase, user } = await requireCreateur();
   if (!entrainementAutorise(user.id)) return { ok: false, message: "Apprentissage progressif indisponible pour ce magasin." };
   const { data: sf } = await supabase.from("savoir_faire").select("id, titre, procedure, acces_id, etapes").eq("id", id).eq("owner_id", user.id).maybeSingle();
+  if (sf && !sf.acces_id) await relierAccesSiVersion(supabase, user.id, id, sf);
   if (!sf?.acces_id) redirect(`/espace/admin/taches/${id}?erreur=site`);
   if (!sf.procedure.trim() && !etapesDe(sf).length) redirect(`/espace/admin/taches/${id}?erreur=etapes`);
   const reference = form ? txt(form, "reference_recherche") : "";
@@ -1323,6 +1343,7 @@ export async function publierProcedureSurveillee(id: string, missionId: string) 
 export async function testerTacheMiya(id: string, form?: FormData) {
   const { supabase, user } = await requireCreateur();
   const { data: sf } = await supabase.from("savoir_faire").select("id, titre, procedure, acces_id, etapes").eq("id", id).eq("owner_id", user.id).maybeSingle();
+  if (sf && !sf.acces_id) await relierAccesSiVersion(supabase, user.id, id, sf);
   if (!sf?.acces_id) redirect(`/espace/admin/taches/${id}?erreur=site`);
   const publiee = etapesDe(sf)[0]?.proposition_surveillee;
   const aProcedureEcrite = Boolean(sf.procedure.trim() || etapesDe(sf).length);
