@@ -6,7 +6,8 @@ import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireUser } from "@/lib/supabase/server";
 import { etapesDe } from "@/lib/taches-miya";
-import { accesDeLaFiche, estLieu, lireRegles, proposerRegles, SUJETS, type AccesMagasin } from "@/lib/versions-action";
+import { accesAUtiliser, accesDeLaFiche, estLieu, lireRegles, proposerRegles, SUJETS } from "@/lib/versions-action";
+import { accesDuMagasin } from "@/lib/acces-magasin";
 
 async function createur() {
   const r = await requireUser();
@@ -81,13 +82,13 @@ export async function ouvrirVersion(competence: string, fiche: string, depuis: s
     // On reprend les consignes écrites, pas ce qui a été appris sur l'autre site.
     etapes = etapesDe(source ?? {}).map((e) => ({ texte: e.texte, ...(e.attention ? { attention: e.attention } : {}), ...(e.mode ? { mode: e.mode } : {}) }));
   }
-  // La version n'a pas de champ « site » à remplir : elle prend l'accès du magasin qui correspond à sa fiche, s'il n'y en a qu'un
-  const { data: accesMagasin } = await supabase.from("acces").select("id, nom, url, plateforme_id, mutuelle_id").eq("owner_id", user.id);
-  const trouves = accesDeLaFiche((accesMagasin ?? []) as AccesMagasin[], { cle: fiche, nom: f.nom as string });
+  // La version n'a pas de champ « site » à remplir : elle prend l'accès du magasin qui correspond à sa fiche
+  // (le seul, ou le seul vrai compte s'il y a aussi des favoris).
+  const choisi = accesAUtiliser(accesDeLaFiche(await accesDuMagasin(user.id), { cle: fiche, nom: f.nom as string }));
   const { data: cree, error } = await supabase.from("savoir_faire").insert({
     owner_id: user.id, titre: `${action.titre} · ${f.nom}`.slice(0, 120), description: action.description ?? "", site: f.nom,
     origine: "ecrit", statut: "valide", declencheur: "etape", publie: false, partage: false, etapes,
-    ...(trouves.length === 1 ? { acces_id: trouves[0].id } : {}),
+    ...(choisi ? { acces_id: choisi.id } : {}),
     ...(genre === "p" ? { plateforme_id: idFiche } : genre === "m" ? { mutuelle_id: idFiche } : {}),
   }).select("id").single();
   if (error || !cree) redirect(`/espace/admin/taches/${competence}?erreur=version`);

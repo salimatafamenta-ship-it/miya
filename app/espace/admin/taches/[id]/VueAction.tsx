@@ -24,8 +24,7 @@ import { ReglesAction } from "./ReglesAction";
 import { VersionsAction } from "./VersionsAction";
 import { relierAccesVersion, validerParcours, validerCommun } from "./versions-actions";
 import type { GroupeVersions } from "./versions-donnees";
-import { accesDeLaFiche, lireRegles, nbRegles, proposerRegles, SUJETS, type AccesMagasin, type Lieu } from "@/lib/versions-action";
-import { SelecteurSite } from "@/components/SelecteurSite";
+import { accesAUtiliser, accesDeLaFiche, lireRegles, nbRegles, proposerRegles, SUJETS, type AccesMagasin, type Lieu } from "@/lib/versions-action";
 import { CadreTemps, type Temps } from "./CadreTemps";
 import { estReglesParcours, etiquetteMode } from "@/lib/parcours";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
@@ -80,9 +79,15 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
 
   const estAction = t.declencheur === "etape";
   // Version d'une action : l'accès du magasin qui sert à la montrer et à l'essayer (relié à sa fiche, sinon du même nom)
-  const accesMagasin = ((acces ?? []) as (AccesMagasin & { owner_id?: string })[]).filter((a) => !a.owner_id || a.owner_id === userId);
+  // Les accès du magasin en cours (déjà limités à lui par le serveur) : ceux de la fiche d'abord, puis les autres comptes, puis les favoris.
+  const accesMagasin = (acces ?? []) as AccesMagasin[];
   const accesRelie = parent ? accesMagasin.find((a) => a.id === t.acces_id) : undefined;
   const accesTrouves = parent ? accesDeLaFiche(accesMagasin, { cle: parent.fiche, nom: parent.nom }) : [];
+  const accesPropose = accesAUtiliser(accesTrouves);
+  const idsFiche = new Set(accesTrouves.map((a) => a.id));
+  const autresComptes = accesMagasin.filter((a) => a.compte && !idsFiche.has(a.id));
+  const favoris = accesMagasin.filter((a) => !a.compte && !idsFiche.has(a.id));
+  const genreAcces = (a: AccesMagasin) => (a.compte ? "compte enregistré" : "favori, adresse seule");
   const la = estAction ? "l’action" : "le parcours";
   const montree = Boolean(propositionPubliee || propositionEnAttente);
   const refaite = Boolean(propositionPubliee || testReussiSansIA);
@@ -233,21 +238,43 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
         {parent && (
           <div className="stack" id="site-version">
             {accesRelie
-              ? <p className="notice succes"><CircleCheck size={18} aria-hidden /><span>Reliée à la fiche « {parent.nom} ». Miya utilise l’accès « {accesRelie.nom} » du magasin.</span></p>
-              : accesTrouves.length === 1
-                ? <p className="notice"><span>Reliée à la fiche « {parent.nom} ». Miya prendra l’accès « {accesTrouves[0].nom} » du magasin dès que vous la montrez ou l’essayez.</span></p>
+              ? <p className="notice succes"><CircleCheck size={18} aria-hidden /><span>Reliée à la fiche « {parent.nom} ». Miya utilise l’accès « {accesRelie.nom} » du magasin ({genreAcces(accesRelie)}).</span></p>
+              : accesPropose
+                ? <p className="notice"><span>Reliée à la fiche « {parent.nom} ». Miya prendra l’accès « {accesPropose.nom} » du magasin ({genreAcces(accesPropose)}) dès que vous la montrez ou l’essayez.</span></p>
                 : <p className="notice attention"><span>{accesTrouves.length
-                  ? `Plusieurs accès du magasin peuvent servir pour « ${parent.nom} » : ${accesTrouves.slice(0, 4).map((a) => a.nom).join(", ")}. Choisissez celui à utiliser.`
+                  ? `Plusieurs accès du magasin peuvent servir pour « ${parent.nom} » : ${accesTrouves.slice(0, 4).map((a) => `${a.nom} (${genreAcces(a)})`).join(", ")}. Choisissez celui à utiliser.`
                   : `Le magasin n’a pas encore d’accès au nom de « ${parent.nom} ». Choisissez-le dans la liste, ou ajoutez-le d’abord dans `}{!accesTrouves.length && <Link href="/espace/acces">Sites &amp; accès</Link>}{!accesTrouves.length && "."}</span></p>}
-            <details className="depliable" open={!accesRelie && accesTrouves.length !== 1}>
+            <details className="depliable" open={!accesRelie && !accesPropose}>
               <summary>Son logiciel ou site d’origine{accesRelie ? ` · ${accesRelie.nom}` : ""}</summary>
               <div className="depliable-corps">
-                <FormulaireActionProtegee action={relierAccesVersion.bind(null, t.id)} libelle="Relier cet accès" attente="Enregistrement…" bouton="btn secondaire">
-                  <SelecteurSite acces={accesMagasin.map(({ id: idAcces, nom, url }) => ({ id: idAcces, nom, url }))} name="acces_id"
-                    defaultValue={t.acces_id ?? (accesTrouves.length === 1 ? accesTrouves[0].id : "")}
-                    libelle="Son logiciel ou site d’origine" placeholderVide="Choisir l’accès du magasin à utiliser" required />
-                  <p className="muted">C’est l’accès du magasin en cours que Miya ouvre pour cette version. Les étapes déjà enregistrées ne changent pas.</p>
-                </FormulaireActionProtegee>
+                {accesMagasin.length === 0
+                  ? <p className="notice attention"><span>Aucun site n’est enregistré dans ce magasin. Ajoutez-le d’abord dans <Link href="/espace/acces">Sites &amp; accès</Link>.</span></p>
+                  : (
+                    <FormulaireActionProtegee action={relierAccesVersion.bind(null, t.id)} libelle="Relier cet accès" attente="Enregistrement…" bouton="btn secondaire">
+                      <label className="selecteur-site stack">
+                        <span className="selecteur-site-label">Son logiciel ou site d’origine</span>
+                        <select name="acces_id" required defaultValue={t.acces_id ?? accesPropose?.id ?? ""} aria-label="Son logiciel ou site d’origine">
+                          <option value="">Choisir l’accès du magasin à utiliser</option>
+                          {accesTrouves.length > 0 && (
+                            <optgroup label={`Accès du magasin pour « ${parent.nom} »`}>
+                              {accesTrouves.map((a) => <option key={a.id} value={a.id}>{a.nom} · {genreAcces(a)}</option>)}
+                            </optgroup>
+                          )}
+                          {autresComptes.length > 0 && (
+                            <optgroup label="Autres comptes du magasin (identifiant enregistré)">
+                              {autresComptes.map((a) => <option key={a.id} value={a.id}>{a.nom}</option>)}
+                            </optgroup>
+                          )}
+                          {favoris.length > 0 && (
+                            <optgroup label="Favoris du magasin (adresse seule, sans identifiant)">
+                              {favoris.map((a) => <option key={a.id} value={a.id}>{a.nom}</option>)}
+                            </optgroup>
+                          )}
+                        </select>
+                      </label>
+                      <p className="muted">La fiche « {parent.nom} » dit comment faire, pour tous les magasins. L’accès est le compte du magasin en cours que Miya ouvre pour cette version. Les étapes déjà enregistrées ne changent pas.</p>
+                    </FormulaireActionProtegee>
+                  )}
               </div>
             </details>
           </div>

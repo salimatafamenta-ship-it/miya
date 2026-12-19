@@ -1,5 +1,5 @@
 // Tests des dépendances entre tâches (mini-tâches) — `npm test`
-import { accesDeLaFiche, versionPourDossier } from "../lib/versions-action";
+import { accesAUtiliser, accesDeLaFiche, versionPourDossier } from "../lib/versions-action";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { briquesRetirees, messageGardeFou, parentsDe, PROFONDEUR_MAX, verifierEtapes, type Noeud } from "../lib/taches-graphe";
@@ -116,4 +116,28 @@ test("une version prend l’accès du magasin qui correspond à sa fiche", () =>
   // Aucun accès : rien n'est inventé
   assert.deepEqual(ids({ nom: "Viamedis" }), []);
   assert.deepEqual(accesDeLaFiche([], { cle: `p:${P}`, nom: "Almerys" }), []);
+});
+
+test("entre plusieurs accès d'une même fiche, Miya prend le seul vrai compte et laisse le choix sinon", () => {
+  const M = "22222222-2222-4222-8222-222222222222";
+  // Cas réel : un compte « APGIS » et le favori importé du même site, tous deux reliés à la fiche
+  const apgis = [
+    { id: "favori", nom: "espaceprofessionnel.apgis.com", url: "https://espaceprofessionnel.apgis.com/", mutuelle_id: M, compte: false },
+    { id: "compte", nom: "APGIS", url: "https://espaceprofessionnel.apgis.com/", mutuelle_id: M, compte: true },
+  ];
+  const trouves = accesDeLaFiche(apgis, { cle: `m:${M}`, nom: "APGIS" });
+  assert.deepEqual(trouves.map((a) => a.id), ["compte", "favori"]);
+  assert.equal(accesAUtiliser(trouves)?.id, "compte");
+  // Doublons d'import d'un même site : c'est le vrai compte qui reste, pas le favori
+  const korelio = [
+    { id: "k1", nom: "www.korelio.com", url: "https://www.korelio.com/koreliopri/tieAccueil.do", compte: false },
+    { id: "k2", nom: "KORELIO", url: "https://www.korelio.com/mot-de-passe-perdu.html", compte: true },
+  ];
+  assert.deepEqual(accesDeLaFiche(korelio, { nom: "Korelio" }).map((a) => a.id), ["k2"]);
+  // Un seul accès, même simple favori : il est pris (le créateur se connecte pendant la démonstration)
+  assert.equal(accesAUtiliser([apgis[0]])?.id, "favori");
+  // Deux vrais comptes, ou plusieurs favoris sans compte : personne ne choisit à la place du créateur
+  assert.equal(accesAUtiliser([{ id: "a", nom: "A", compte: true }, { id: "b", nom: "B", compte: true }]), null);
+  assert.equal(accesAUtiliser([{ id: "a", nom: "A", compte: false }, { id: "b", nom: "B" }]), null);
+  assert.equal(accesAUtiliser([]), null);
 });

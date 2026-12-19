@@ -81,7 +81,11 @@ export function memeSite(site: string | null | undefined, fiche: string): boolea
   return a.length > 2 && b.length > 2 && (a.includes(b) || b.includes(a));
 }
 
-export type AccesMagasin = { id: string; nom: string; url?: string | null; plateforme_id?: string | null; mutuelle_id?: string | null };
+export type AccesMagasin = {
+  id: string; nom: string; url?: string | null; plateforme_id?: string | null; mutuelle_id?: string | null;
+  /** Vrai compte (identifiant ou mot de passe enregistré) ; faux pour un simple favori (adresse seule). */
+  compte?: boolean;
+};
 /**
  * Les accès d'un magasin qui correspondent à la fiche d'une version (« p:<id> » plateforme, « m:<id> » mutuelle,
  * « f:<id> » logiciel, verrier ou autre site). D'abord l'accès relié à la fiche, sinon celui qui porte son nom,
@@ -95,11 +99,22 @@ export function accesDeLaFiche<T extends AccesMagasin>(acces: readonly T[], fich
   const relies = id ? acces.filter((a) => (genre === "p" && a.plateforme_id === id) || (genre === "m" && a.mutuelle_id === id)) : [];
   const parNom = acces.filter((a) => porteLeNom(a.nom));
   const trouves = relies.length ? relies : parNom.length ? parNom : acces.filter((a) => porteLeNom(hote(a.url)));
+  // Parmi les doublons d'import d'un même site, le vrai compte passe avant le favori.
   const vus = new Set<string>();
-  return trouves.filter((a) => {
+  return [...trouves.filter((a) => a.compte), ...trouves.filter((a) => !a.compte)].filter((a) => {
     const cle = cleSiteNormalisee(a.nom, a.url);
     return vus.has(cle) ? false : (vus.add(cle), true);
   });
+}
+
+/**
+ * L'accès que Miya prend toute seule pour une fiche : le seul qui correspond ; s'il y en a plusieurs,
+ * le seul qui est un vrai compte. Sinon personne ne choisit à la place du créateur.
+ */
+export function accesAUtiliser<T extends AccesMagasin>(trouves: readonly T[]): T | null {
+  if (trouves.length === 1) return trouves[0];
+  const comptes = trouves.filter((a) => a.compte);
+  return comptes.length === 1 ? comptes[0] : null;
 }
 
 export type VersionAction = { competence_id: string; methode_id: string; magasin_id: string | null; plateforme: string };

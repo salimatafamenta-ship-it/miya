@@ -101,6 +101,18 @@ export function consigneCommande(v: ChoixVente): string | null {
   }
 }
 
+/**
+ * La ligne « correction » écrite dans la mission. Seul un renouvellement adapté exige une nouvelle correction saisie :
+ * pour une demande ordinaire, Miya la lit sur l'ordonnance jointe ou sur la visite du logiciel, sans rien demander d'avance.
+ */
+export function ligneCorrection(o: { od: string; og: string; ra: boolean; piecesJointes: boolean }): string {
+  if (o.od || o.og) return `${o.ra ? "Nouvelle correction" : "Correction"} : OD ${o.od || "non fournie"} ; OG ${o.og || "non fournie"}`;
+  if (o.ra) return "Nouvelle correction : NON FOURNIE — demande-la à l'opticien (demander_prise_en_main) avant de créer quoi que ce soit.";
+  return o.piecesJointes
+    ? "Correction : à lire sur l'ordonnance jointe à la mission. Sans ordonnance lisible, reprends celle de la visite existante dans le logiciel ; s'il n'y en a aucune, demande-la à l'opticien (demander_prise_en_main)."
+    : "Correction : aucune pièce jointe. Reprends l'ordonnance de la visite existante dans le logiciel ; s'il n'y en a aucune, demande-la à l'opticien (demander_prise_en_main) avant de créer la visite.";
+}
+
 export const CONDITIONS_VENTE = {
   lunettes: "Équipement lunettes", lentilles: "Équipement ou sous-dossier lentilles", ra: "Renouvellement avec adaptation",
   derogation: "Dérogation", css: "CMU / CSS", tiers_payant: "Mutuelle avec tiers payant", sans_tiers_payant: "Mutuelle sans tiers payant",
@@ -114,4 +126,10 @@ export function conditionVente(c: Condition, v: ChoixVente): boolean {
     css: v.couverture === COUVERTURES[0], tiers_payant: v.couverture === COUVERTURES[1], sans_tiers_payant: v.couverture === COUVERTURES[2],
     garanties: !!v.garanties, commande_miya: v.commande?.responsable === RESPONSABLES_VERRES[0],
   }[c];
+}
+
+/** Les choix d'une vente tels qu'ils sont gardés dans le dossier et la mission (objet venu de la base, donc à vérifier). */
+export function estChoixVente(v: unknown): v is ChoixVente {
+  return !!v && typeof v === "object" && (EQUIPEMENTS_VENTE as readonly string[]).includes(String((v as { equipement?: unknown }).equipement))
+    && (COUVERTURES as readonly string[]).includes(String((v as { couverture?: unknown }).couverture));
 }

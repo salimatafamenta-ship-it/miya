@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { COUVERTURES, RESPONSABLES_VERRES, TYPES_OPTIQUES, consigneCommande, lireVente, suiteDeVente } from "../lib/vente";
-import { choisirMethode, cleExigence, combinerPlans, conditionsManquantes, exigencesPoints, instantaneProcessus, pointSchema, type Methode, type TacheProcessus } from "../lib/points-depart";
+import { COUVERTURES, RESPONSABLES_VERRES, TYPES_OPTIQUES, consigneCommande, estChoixVente, ligneCorrection, lireVente, suiteDeVente } from "../lib/vente";
+import { choisirMethode, cleExigence, combinerPlans, conditionsManquantes, etapesPourVente, exigencesPoints, instantaneProcessus, pointSchema, type Methode, type TacheProcessus } from "../lib/points-depart";
 
 function formulaire(champs: Record<string, string> = {}) {
   const f = new FormData();
@@ -192,4 +192,48 @@ test("Confier à Miya : sans lancement rien ne part, et les cas à préparer d�
   assert.deepEqual(suiteDeVente(sansTiersPayant, { lancer: true, parcours: false, echecsDocuments: 0 }), { suite: "preparation", motifs: ["vente sans tiers payant"] });
   // Lentilles ou autre : pas de commande de verres, donc pas de consigne
   assert.equal(consigneCommande(lireVente(formulaire({ type: "Lentilles" })).vente!), null);
+});
+
+test("le robot ne reçoit que les blocs « seulement si » du parcours qui concernent la vente", () => {
+  // Les quatre blocs du parcours « Vente · Lunettes ou lentilles avec PEC »
+  const parcours = [
+    { texte: "Connexion" },
+    { texte: "Renouvellement adapté", mode: "si" as const, condition: "ra" as const },
+    { texte: "Lentilles", mode: "si" as const, condition: "lentilles" as const },
+    { texte: "Visite, ordonnance, équipement, demande" },
+    { texte: "Facturation C2S", mode: "si" as const, condition: "css" as const },
+    { texte: "Sans C2S", mode: "sinon" as const, condition: "css" as const },
+  ];
+  const textes = (champs: Record<string, string>) => etapesPourVente(parcours, lireVente(formulaire(champs)).vente!).map((e) => e.texte);
+  // Lunettes, nouvelle ordonnance, mutuelle avec tiers payant : ni RA, ni lentilles, ni facturation C2S
+  assert.deepEqual(textes({ couverture: COUVERTURES[1] }), ["Connexion", "Visite, ordonnance, équipement, demande", "Sans C2S"]);
+  // Client C2S : le bloc de facturation reste, son « sinon » part
+  assert.deepEqual(textes({ couverture: COUVERTURES[0] }), ["Connexion", "Visite, ordonnance, équipement, demande", "Facturation C2S"]);
+  // Vente de lentilles : le bloc lentilles reste
+  assert.deepEqual(textes({ type: "Lentilles", couverture: COUVERTURES[1] }), ["Connexion", "Lentilles", "Visite, ordonnance, équipement, demande", "Sans C2S"]);
+  // Renouvellement adapté : le bloc RA reste
+  assert.ok(textes({ type_optique: TYPES_OPTIQUES[2], couverture: COUVERTURES[1] }).includes("Renouvellement adapté"));
+  // Une étape sans condition n'est jamais retirée
+  assert.equal(etapesPourVente([{ texte: "A" }, { texte: "B", mode: "si" as const }], lireVente(formulaire()).vente!).length, 2);
+});
+
+test("les choix de vente relus depuis la base sont reconnus, tout le reste est refusé", () => {
+  assert.ok(estChoixVente(lireVente(formulaire({ couverture: COUVERTURES[1] })).vente));
+  assert.ok(estChoixVente(JSON.parse(JSON.stringify(lireVente(formulaire({ couverture: COUVERTURES[1] })).vente))));
+  for (const v of [null, undefined, "", {}, { equipement: "Lunettes" }, { equipement: "Lunettes", couverture: "?" }, { equipement: "Vélo", couverture: COUVERTURES[1] }])
+    assert.equal(estChoixVente(v), false);
+});
+
+test("correction : le robot lit l’ordonnance jointe au lieu de la demander à chaque prise en charge", () => {
+  // Saisie par l'opticien : elle est transmise telle quelle
+  assert.equal(ligneCorrection({ od: "-1.25", og: "", ra: false, piecesJointes: true }), "Correction : OD -1.25 ; OG non fournie");
+  assert.equal(ligneCorrection({ od: "+2", og: "+2.25", ra: true, piecesJointes: false }), "Nouvelle correction : OD +2 ; OG +2.25");
+  // Prise en charge ordinaire avec pièces : lire l'ordonnance, sans s'arrêter
+  const avecPieces = ligneCorrection({ od: "", og: "", ra: false, piecesJointes: true });
+  assert.match(avecPieces, /à lire sur l'ordonnance jointe/);
+  assert.doesNotMatch(avecPieces, /NON FOURNIE/);
+  // Sans pièce : reprendre la visite existante avant de demander
+  assert.match(ligneCorrection({ od: "", og: "", ra: false, piecesJointes: false }), /visite existante/);
+  // Renouvellement adapté : la nouvelle correction vient de l'opticien, Miya ne l'invente pas
+  assert.match(ligneCorrection({ od: "", og: "", ra: true, piecesJointes: true }), /NON FOURNIE/);
 });

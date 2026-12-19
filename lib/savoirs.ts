@@ -5,6 +5,8 @@ import { blocRegles, etapesDe, procedureDepuisEtapes, sitesComplementairesDe, ty
 import { lignesRegles, versionPourDossier, type VersionAction } from "@/lib/versions-action";
 import { demanderSiNouveau } from "@/lib/connaissances-serveur";
 import { sujetsDe } from "@/lib/connaissances";
+import { etapesPourVente } from "@/lib/points-depart";
+import { estChoixVente, type ChoixVente } from "@/lib/vente";
 
 type Savoir = { id: string; titre: string; procedure: string; acces_id: string | null };
 
@@ -13,12 +15,18 @@ type Savoir = { id: string; titre: string; procedure: string; acces_id: string |
  * (corriger une mini-tâche corrige toutes les tâches qui l'utilisent). Renvoie aussi les sites
  * des mini-tâches utilisées, pour les ajouter à la mission.
  */
-export type ChoixVersion = { magasin: string; plateformes: string[]; acces: string[] };
+/** vente : les choix de la vente, pour ne garder que les étapes « seulement si / sinon » qui la concernent. */
+export type ChoixVersion = { magasin: string; plateformes: string[]; acces: string[]; vente?: ChoixVente | null };
 
 export async function procedureComplete(db: SupabaseClient, savoirId: string, choix?: ChoixVersion) {
   const { data: sf } = await db.from("savoir_faire").select("etapes, procedure, regles, commun_valide_le").eq("id", savoirId).maybeSingle();
   if (!sf) return null;
   const { data: rows } = await db.from("savoir_faire").select("id, titre, etapes, procedure, site, regles, commun_valide_le").eq("declencheur", "etape");
+  // Pour une vente, les blocs « seulement si / sinon » du parcours qui concernent un autre cas (RA, lentilles,
+  // facturation C2S…) ne sont pas donnés au robot. Le tri ne descend pas à l'intérieur des actions : une étape
+  // conditionnelle au milieu d'une action peut porter la suite de la chaîne (la demande de prise en charge est
+  // rangée derrière « seulement si lunettes »), et la retirer couperait cette suite.
+  const pourVente = (liste: ReturnType<typeof etapesDe>) => choix?.vente ? etapesPourVente(liste, choix.vente) : liste;
   const minis = new Map<string, MiniTache & { site: string | null }>(
     (rows ?? []).map((r) => // Miya ne lit que les règles que le créateur a validées (« Tout est bon »)
     [r.id as string, { id: r.id, titre: r.titre, etapes: etapesDe(r), site: r.site, regles: r.commun_valide_le ? lignesRegles(r.regles) : [] }]));
@@ -36,7 +44,7 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string, ch
       versions.push(`${action.titre} → ${v.plateforme}`);
     }
   }
-  const etapes = etapesDe(sf);
+  const etapes = pourVente(etapesDe(sf));
   // Sites des mini-tâches utilisées (y compris les mini-tâches imbriquées)
   const sites = new Set<string>();
   const accesIds = new Set<string>(sitesComplementairesDe(etapes));
@@ -64,7 +72,7 @@ export async function missionDepuisSavoir(
   const { data: accesMagasin } = await db.from("acces").select("nom").eq("owner_id", ownerId);
   const nommes = [vente?.plateforme, vente?.mutuelle].filter((x): x is string => typeof x === "string" && x.trim().length > 2 && x !== "Je ne sais pas");
   const complete = await procedureComplete(db, sf.id,
-    { magasin: ownerId, plateformes: nommes, acces: (accesMagasin ?? []).map((a) => a.nom as string) });
+    { magasin: ownerId, plateformes: nommes, acces: (accesMagasin ?? []).map((a) => a.nom as string), vente: estChoixVente(vente) ? vente : null });
   await demanderSiNouveau(db, ownerId, sujetsDe({ typeMission: "executer_savoir_faire" }));
   // Sites des mini-tâches : les accès du magasin qui portent ce nom
   const autresSet = new Set<string>((complete?.accesIds ?? []).filter((id) => id && id !== sf.acces_id));

@@ -69,6 +69,14 @@ export function debutDepuis(texte: string, noms: readonly string[]) {
   return i < 0 ? 0 : i;
 }
 
+/**
+ * Les étapes qui valent pour cette vente : une étape « seulement si » ne reste que si sa condition est vraie,
+ * une étape « sinon » que si elle est fausse (même règle que dans instantaneProcessus). Le reste est gardé tel quel.
+ */
+export function etapesPourVente(etapes: readonly Etape[], vente: ChoixVente): Etape[] {
+  return etapes.filter((e) => !e.condition || conditionVente(e.condition, vente) !== (e.mode === "sinon"));
+}
+
 export function instantaneProcessus(
   processus: TacheProcessus, catalogue: readonly TacheProcessus[], methodes: readonly Methode[],
   plateformes: readonly string[], magasin: string, vente: ChoixVente | null, informations: Readonly<Record<string, string>> = {}, dejaRealise = "",

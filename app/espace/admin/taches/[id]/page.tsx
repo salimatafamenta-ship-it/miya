@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
+import { accesDuMagasin } from "@/lib/acces-magasin";
 import { formationTache, type EssaiCatalogue } from "@/lib/catalogue-miya";
 import { chargerVersions } from "./versions-donnees";
 import { VueAction } from "./VueAction";
@@ -17,9 +18,9 @@ export default async function TacheMiya({ params, searchParams }: {
     hash: `tache-${id}`,
   };
   const { supabase, user } = await requireUser();
-  const [{ data: t }, { data: acces }, { data: missions }, { data: minis }, { data: plans }, { data: toutes }, { data: versions }] = await Promise.all([
+  const [{ data: t }, acces, { data: missions }, { data: minis }, { data: plans }, { data: toutes }, { data: versions }] = await Promise.all([
     supabase.from("savoir_faire").select("*").eq("id", id).eq("owner_id", user.id).maybeSingle(),
-    supabase.from("acces").select("id, nom, url, plateforme_id, mutuelle_id, owner_id").order("nom"),
+    accesDuMagasin(user.id),
     supabase.from("missions").select("id, titre, type, statut, donnees, created_at, resultat").eq("owner_id", user.id).contains("donnees", { savoir_faire_id: id })
       .order("created_at", { ascending: false }).limit(10),
     supabase.from("savoir_faire").select("id, titre, etapes, procedure, publie").eq("declencheur", "etape").neq("id", id).order("titre"),

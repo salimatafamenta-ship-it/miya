@@ -16,7 +16,7 @@ import { rangerDocument } from "@/lib/missions";
 import { verifierOperationVente } from "@/lib/vente-garde";
 import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { reprendreSiDocument } from "@/lib/attente";
-import { CONDITIONS_VENTE, RESPONSABLES_VERRES, TYPES_OPTIQUES, consigneCommande, lireVente, suiteDeVente } from "@/lib/vente";
+import { CONDITIONS_VENTE, RESPONSABLES_VERRES, TYPES_OPTIQUES, consigneCommande, ligneCorrection, lireVente, suiteDeVente } from "@/lib/vente";
 import { cleExigence, combinerPlans, conditionsManquantes, exigencesPoints, INFOS_DEPART, instantaneProcessus, pointSchema, pointsDisponibles, type Methode, type TacheProcessus } from "@/lib/points-depart";
 import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
 import { questionDuRobot } from "@/lib/question-robot";
@@ -27,7 +27,8 @@ import type { Question } from "@/lib/questionnaire";
 import { DECLENCHEURS, etapesDe, procedureDepuisEtapes, sitesComplementairesDe, type Etape } from "@/lib/taches-miya";
 import { configurationEntrainement, creerPlanRecherche, entrainementAutorise, lireEntrainement, planifierTestTache, sessionEntrainement } from "@/lib/procedures/entrainement";
 import { messageGardeFou, parentsDe, verifierEtapes, type Noeud } from "@/lib/taches-graphe";
-import { accesDeLaFiche, type AccesMagasin } from "@/lib/versions-action";
+import { accesAUtiliser, accesDeLaFiche } from "@/lib/versions-action";
+import { accesDuMagasin } from "@/lib/acces-magasin";
 
 export type EtatAgent = Resultat | null;
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -228,11 +229,10 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
     // Règle de Miya réglée sur ce départ (ex. « Nouvelle vente RA ») : elle passe avant l'assistant
     const regle = await regleDeVente(supabase, user.id, depart.id);
     if (regle) {
-      const correction = v.od || v.og ? `OD ${v.od || "non fournie"} ; OG ${v.og || "non fournie"}`
-        : "NON FOURNIE — demande-la à l'opticien (demander_prise_en_main) avant de créer quoi que ce soit.";
       const contexte = [`Client : ${titre}`, `Type : ${type}`, v.telephone && `Téléphone : ${v.telephone}`,
         v.mutuelle && `Mutuelle : ${v.mutuelle}`, v.plateforme && `Plateforme : ${v.plateforme}`,
-        `Nouvelle correction : ${correction}`, v.transition === "Oui" && `Transition ${v.couleur || ""}`.trim(),
+        ligneCorrection({ od: v.od, og: v.og, ra: depart.id === "ra", piecesJointes: docs.ids.length > 0 }),
+        v.transition === "Oui" && `Transition ${v.couleur || ""}`.trim(),
         v.notes && `Remarques : ${v.notes}`,
         commandeVerres,
         docs.noms.length && `Documents joints à la mission (ouvrables depuis ton dossier de téléchargement) : ${docs.noms.join(" ; ")}`,
@@ -1238,13 +1238,12 @@ async function relierAccesSiVersion(supabase: Db, ownerId: string, id: string, s
   const { data: liens } = await supabase.from("methodes_competences").select("plateforme, fiche").eq("methode_id", id).limit(1);
   const lien = liens?.[0];
   if (!lien) return;
-  const { data: acces } = await supabase.from("acces").select("id, nom, url, plateforme_id, mutuelle_id").eq("owner_id", ownerId);
-  const trouves = accesDeLaFiche((acces ?? []) as AccesMagasin[], { cle: lien.fiche as string | null, nom: lien.plateforme as string });
-  const { data: maj } = trouves.length === 1
-    ? await supabase.from("savoir_faire").update({ acces_id: trouves[0].id }).eq("id", id).eq("owner_id", ownerId).is("acces_id", null).select("id").maybeSingle()
+  const choisi = accesAUtiliser(accesDeLaFiche(await accesDuMagasin(ownerId), { cle: lien.fiche as string | null, nom: lien.plateforme as string }));
+  const { data: maj } = choisi
+    ? await supabase.from("savoir_faire").update({ acces_id: choisi.id }).eq("id", id).eq("owner_id", ownerId).is("acces_id", null).select("id").maybeSingle()
     : { data: null };
-  if (!maj) redirect(`/espace/admin/taches/${id}?erreur=acces`);
-  sf.acces_id = trouves[0].id;
+  if (!choisi || !maj) redirect(`/espace/admin/taches/${id}?erreur=acces`);
+  sf.acces_id = choisi.id;
 }
 
 /** Le robot ouvre le site et vous regarde faire : vos gestes remplacent les étapes de cette tâche. */
