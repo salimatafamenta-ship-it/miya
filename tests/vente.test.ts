@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { COUVERTURES, RESPONSABLES_VERRES, TYPES_OPTIQUES, lireVente } from "../lib/vente";
+import { COUVERTURES, RESPONSABLES_VERRES, TYPES_OPTIQUES, consigneCommande, lireVente, suiteDeVente } from "../lib/vente";
 import { choisirMethode, cleExigence, combinerPlans, conditionsManquantes, exigencesPoints, instantaneProcessus, pointSchema, type Methode, type TacheProcessus } from "../lib/points-depart";
 
 function formulaire(champs: Record<string, string> = {}) {
@@ -160,4 +160,36 @@ test("un point de départ saute vraiment les actions déjà faites", () => {
   assert.deepEqual(noms("Déjà fait : Connexion ; Créer la visite. Miya commence à : Facturer."), ["Complément métier validé : règles", "Facturer"]);
   assert.deepEqual(noms("Déjà fait : autre chose."), ["Complément métier validé : règles", "Connexion", "Créer la visite", "Facturer"]);
   assert.equal(instantaneProcessus(parcours, catalogue, [], [], "look", null, {}, "Miya commence à : Facturer.").plan.etapes[1].blocage, undefined);
+});
+
+test("Confier à Miya : la demande part vers le robot quel que soit le responsable de la commande des verres", () => {
+  const lance = { lancer: true, parcours: false, echecsDocuments: 0 };
+  for (const responsable of RESPONSABLES_VERRES) {
+    const f = formulaire({ responsable_verres: responsable });
+    if (responsable === RESPONSABLES_VERRES[0]) {
+      f.append("paire", "ordonnance");
+      f.set("paire_ordonnance_transition", "Non");
+      f.set("paire_ordonnance_antireflet", "Classique");
+    }
+    const { vente } = lireVente(f);
+    assert.ok(vente, responsable);
+    assert.deepEqual(suiteDeVente(vente, lance), { suite: "mission" }, responsable);
+    // Le choix est dit en clair au robot, et seule « Miya commande » lui confie une commande
+    const consigne = consigneCommande(vente);
+    assert.ok(consigne?.startsWith("Commande des verres : "), responsable);
+    assert.equal(/AUCUNE commande|aucune commande/.test(consigne ?? ""), responsable !== RESPONSABLES_VERRES[0], responsable);
+  }
+});
+
+test("Confier à Miya : sans lancement rien ne part, et les cas à préparer d’abord restent une tâche", () => {
+  const vente = lireVente(formulaire({ responsable_verres: RESPONSABLES_VERRES[1] })).vente!;
+  assert.deepEqual(suiteDeVente(vente, { lancer: false, parcours: false, echecsDocuments: 0 }), { suite: "aucune" });
+  assert.deepEqual(suiteDeVente(vente, { lancer: true, parcours: true, echecsDocuments: 0 }), { suite: "preparation", motifs: ["point de départ personnalisé"] });
+  assert.deepEqual(suiteDeVente(vente, { lancer: true, parcours: false, echecsDocuments: 2 }), { suite: "preparation", motifs: ["pièce non enregistrée"] });
+  const derogation = lireVente(formulaire({ type_optique: TYPES_OPTIQUES[1] })).vente!;
+  assert.deepEqual(suiteDeVente(derogation, { lancer: true, parcours: false, echecsDocuments: 0 }), { suite: "preparation", motifs: ["dérogation"] });
+  const sansTiersPayant = lireVente(formulaire({ couverture: COUVERTURES[2], rechercher_garanties: "oui", apres_garanties: "validation" })).vente!;
+  assert.deepEqual(suiteDeVente(sansTiersPayant, { lancer: true, parcours: false, echecsDocuments: 0 }), { suite: "preparation", motifs: ["vente sans tiers payant"] });
+  // Lentilles ou autre : pas de commande de verres, donc pas de consigne
+  assert.equal(consigneCommande(lireVente(formulaire({ type: "Lentilles" })).vente!), null);
 });

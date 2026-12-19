@@ -69,6 +69,38 @@ export function lireVente(form: FormData) {
 }
 export type ChoixVente = NonNullable<ReturnType<typeof lireVente>["vente"]>;
 
+/**
+ * Ce que déclenche « lancer » à la création d'une vente. Le responsable de la commande des verres ne retient
+ * jamais la demande : que l'opticien commande, que Miya commande ou que les verres soient déjà commandés,
+ * la prise en charge part quand même vers le robot, avec ce choix écrit dans la mission.
+ */
+export function suiteDeVente(v: ChoixVente, o: { lancer: boolean; parcours: boolean; echecsDocuments: number }) {
+  if (!o.lancer) return { suite: "aucune" } as const;
+  const motifs = [
+    o.parcours && "point de départ personnalisé",
+    (v.garanties || v.couverture === COUVERTURES[2]) && "vente sans tiers payant",
+    o.echecsDocuments > 0 && "pièce non enregistrée",
+    v.typeOptique === TYPES_OPTIQUES[1] && "dérogation",
+  ].filter((m): m is string => !!m);
+  return motifs.length ? { suite: "preparation", motifs } as const : { suite: "mission" } as const;
+}
+
+/** La consigne de commande des verres, dite en clair au robot (elle accompagne les choix enregistrés de la vente). */
+export function consigneCommande(v: ChoixVente): string | null {
+  switch (v.commande?.responsable) {
+    case RESPONSABLES_VERRES[0]:
+      return "Commande des verres : confiée à Miya, pour les paires enregistrées. Elle ne se passe qu’à l’étape de commande, jamais avant l’accord de prise en charge.";
+    case RESPONSABLES_VERRES[1]:
+      return "Commande des verres : l’opticien commande lui-même. Ne passe AUCUNE commande de verres. La demande de prise en charge reste à faire.";
+    case RESPONSABLES_VERRES[2]:
+      return "Commande des verres : les verres sont déjà commandés. Ne passe AUCUNE commande de verres. La demande de prise en charge reste à faire.";
+    case RESPONSABLES_VERRES[3]:
+      return "Commande des verres : en attente. Ne passe aucune commande de verres sans nouvelle consigne de l’opticien.";
+    default:
+      return null;
+  }
+}
+
 export const CONDITIONS_VENTE = {
   lunettes: "Équipement lunettes", lentilles: "Équipement ou sous-dossier lentilles", ra: "Renouvellement avec adaptation",
   derogation: "Dérogation", css: "CMU / CSS", tiers_payant: "Mutuelle avec tiers payant", sans_tiers_payant: "Mutuelle sans tiers payant",

@@ -16,7 +16,7 @@ import { rangerDocument } from "@/lib/missions";
 import { verifierOperationVente } from "@/lib/vente-garde";
 import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { reprendreSiDocument } from "@/lib/attente";
-import { CONDITIONS_VENTE, COUVERTURES, RESPONSABLES_VERRES, TYPES_OPTIQUES, lireVente } from "@/lib/vente";
+import { CONDITIONS_VENTE, RESPONSABLES_VERRES, TYPES_OPTIQUES, consigneCommande, lireVente, suiteDeVente } from "@/lib/vente";
 import { cleExigence, combinerPlans, conditionsManquantes, exigencesPoints, INFOS_DEPART, instantaneProcessus, pointSchema, pointsDisponibles, type Methode, type TacheProcessus } from "@/lib/points-depart";
 import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
 import { questionDuRobot } from "@/lib/question-robot";
@@ -206,9 +206,10 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
     }
   }
 
-  if (form.get("lancer") === "on" && (parcours || vente.garanties || vente.couverture === COUVERTURES[2]
-    || (vente.commande && vente.commande.responsable !== RESPONSABLES_VERRES[3]) || docs.echecs
-    || vente.typeOptique === TYPES_OPTIQUES[1])) {
+  // Le responsable de la commande des verres ne retient plus la demande : elle part vers le robot avec ce choix
+  const suite = suiteDeVente(vente, { lancer: form.get("lancer") === "on", parcours, echecsDocuments: docs.echecs });
+  const commandeVerres = consigneCommande(vente);
+  if (suite.suite === "preparation") {
     const synthese = [
       processus?.indisponibles.length && `Compétences à former ou accès à vérifier : ${processus.indisponibles.join(", ")}.`,
       vente.garanties && (vente.garanties.apres === "directe"
@@ -232,6 +233,7 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
         v.mutuelle && `Mutuelle : ${v.mutuelle}`, v.plateforme && `Plateforme : ${v.plateforme}`,
         `Nouvelle correction : ${correction}`, v.transition === "Oui" && `Transition ${v.couleur || ""}`.trim(),
         v.notes && `Remarques : ${v.notes}`,
+        commandeVerres,
         docs.noms.length && `Documents joints à la mission (ouvrables depuis ton dossier de téléchargement) : ${docs.noms.join(" ; ")}`,
       ].filter(Boolean).join("\n");
       if (!regle.accesId) {
@@ -248,7 +250,8 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
       .filter((f): f is NonNullable<typeof f> => !!f);
     // Pièces déjà rangées dans le dossier ci-dessus : l'assistant ne les conserve pas une 2e fois
     const res = await executerAgent(supabase, user.id, depart.agent,
-      entreeAgentVente(depart.id, { ...v, client: titre, equipement: type }), fichiers, { dossierId: data.id, conserver: false });
+      entreeAgentVente(depart.id, { ...v, notes: [v.notes, commandeVerres].filter(Boolean).join(" "), client: titre, equipement: type }),
+      fichiers, { dossierId: data.id, conserver: false });
     if (res.ok && res.missionId) redirect(`/espace/missions/${res.missionId}`);
     if (!res.ok) {
       await supabase.from("observations").insert({ dossier_id: data.id, auteur: "opticien", texte: `Miya n'a pas pu lancer la suite : ${res.error}` });
