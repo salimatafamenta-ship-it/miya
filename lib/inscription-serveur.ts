@@ -1,0 +1,78 @@
+import "server-only";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { accesDuMagasin } from "@/lib/acces-magasin";
+import { accesDeLaFiche } from "@/lib/versions-action";
+import { reponsesDeBase, type Carte, type Process } from "@/lib/cartes-plateformes";
+import { slug } from "@/lib/connaissances";
+import type { ChampNorme } from "@/lib/norme";
+import type { CatalogueInscription, EtatAcces, FicheInscription } from "@/lib/inscription";
+
+/**
+ * Le catalogue commun tel que l'inscription le lit : les fiches publiées de « La norme » (logiciels, plateformes,
+ * mutuelles, verriers), les questions que l'opticien voit, et, pour le seul magasin courant, si un accès existe
+ * pour chaque site. Rien d'un autre magasin n'est lu : ni ses accès, ni ses réponses, ni ses choix.
+ *
+ * leger : sans l'état des accès ni des façons de faire (suffit pour enregistrer une page).
+ */
+export async function catalogueInscription(ownerId: string, leger = false): Promise<CatalogueInscription> {
+  const db = createAdminClient();
+  const [p, m, lp, ca, pr, ch, fn, liens, acces] = await Promise.all([
+    db.from("plateformes_tp").select("id, nom").is("owner_id", null).eq("publie", true).order("nom"),
+    db.from("mutuelles").select("id, nom").is("owner_id", null).eq("publie", true).order("nom"),
+    db.from("mutuelle_plateformes").select("mutuelle_id, plateforme_id"),
+    db.from("cartes_catalogue").select("plateforme_id, mutuelle_id, reponses, process_pec_id, process_facturation_id, consignes"),
+    db.from("process_partages").select("id, nom, etape, mode, email, pieces, details"),
+    db.from("champs_norme").select("id, genre, cle, nom, question, type, options, plusieurs, qui, fiches, ordre, facultatif, options_fiche, onglet").neq("qui", "tous"),
+    db.from("fiches_norme").select("id, genre, nom, reponses").in("genre", ["logiciel", "verrier"]).order("nom"),
+    leger ? Promise.resolve({ data: [] }) : db.from("methodes_competences").select("methode_id, plateforme, magasin_id"),
+    leger ? Promise.resolve([]) : accesDuMagasin(ownerId),
+  ]);
+  const plateformes = (p.data ?? []) as { id: string; nom: string }[];
+  const mutuelles = (m.data ?? []) as { id: string; nom: string }[];
+  const process = new Map(((pr.data ?? []) as Process[]).map((x) => [x.id, x]));
+  const cartes = (ca.data ?? []) as Carte[];
+  const champs = ((ch.data ?? []) as ChampNorme[]).map((c) => ({ ...c, options: c.options ?? [], fiches: c.fiches ?? [], options_fiche: c.options_fiche ?? {}, onglet: c.onglet ?? "" }));
+
+  // Sites pour lesquels une façon de faire est écrite (version commune, ou propre à ce magasin, avec ses étapes)
+  const versions = ((liens.data ?? []) as { methode_id: string; plateforme: string | null; magasin_id: string | null }[])
+    .filter((l) => !l.magasin_id || l.magasin_id === ownerId);
+  const ecrites = new Set<string>();
+  if (versions.length) {
+    const { data: methodes } = await db.from("savoir_faire").select("id, etapes").in("id", [...new Set(versions.map((l) => l.methode_id))]);
+    const avecEtapes = new Set((methodes ?? []).filter((x) => Array.isArray(x.etapes) && x.etapes.length > 0).map((x) => x.id as string));
+    for (const l of versions) if (l.plateforme && avecEtapes.has(l.methode_id)) ecrites.add(slug(l.plateforme));
+  }
+
+  // De la norme, l'inscription ne lit que ce qui sert à poser les questions : valeurs proposées et conditions
+  const utiles = new Set([...champs.filter((c) => c.qui === "defaut").map((c) => c.cle), "code_securite", "verriers_imposes", "type_demande", "via", "adresse"]);
+  const etatAcces = (cle: string, nom: string): EtatAcces => {
+    if (leger) return "aucun";
+    const trouves = accesDeLaFiche(acces, { cle, nom });
+    return trouves.some((a) => a.compte) ? "compte" : trouves.length ? "favori" : "aucun";
+  };
+  const nomPlateforme = new Map(plateformes.map((x) => [x.id, x.nom]));
+  const catalogue = (genre: "plateforme" | "mutuelle", x: { id: string; nom: string }): FicheInscription => {
+    const carte = cartes.find((c) => (genre === "plateforme" ? c.plateforme_id : c.mutuelle_id) === x.id);
+    const norme: Record<string, string> = {};
+    for (const [k, v] of Object.entries(carte ? reponsesDeBase(carte, process) : {})) if (utiles.has(k) && typeof v === "string" && v.trim()) norme[k] = v;
+    if (genre === "mutuelle" && !norme.via) {
+      const via = (lp.data ?? []).filter((y) => y.mutuelle_id === x.id).map((y) => nomPlateforme.get(y.plateforme_id as string)).filter(Boolean);
+      if (via.length) norme.via = via.join(" ; ");
+    }
+    const id = `${genre === "plateforme" ? "p" : "m"}:${x.id}`;
+    return { id, genre, nom: x.nom, norme, acces: etatAcces(id, x.nom), methode: ecrites.has(slug(x.nom)) };
+  };
+  const propres = (fn.data ?? []) as { id: string; genre: "logiciel" | "verrier"; nom: string; reponses: Record<string, string> | null }[];
+  const propre = (x: (typeof propres)[number]): FicheInscription => {
+    const norme: Record<string, string> = {};
+    for (const [k, v] of Object.entries(x.reponses ?? {})) if (utiles.has(k) && typeof v === "string" && v.trim()) norme[k] = v;
+    return { id: `f:${x.id}`, genre: x.genre, nom: x.nom, norme, acces: etatAcces(`f:${x.id}`, x.nom), methode: ecrites.has(slug(x.nom)) };
+  };
+  return {
+    logiciels: propres.filter((x) => x.genre === "logiciel").map(propre),
+    plateformes: plateformes.map((x) => catalogue("plateforme", x)),
+    mutuelles: mutuelles.map((x) => catalogue("mutuelle", x)),
+    verriers: propres.filter((x) => x.genre === "verrier").map(propre),
+    champs,
+  };
+}

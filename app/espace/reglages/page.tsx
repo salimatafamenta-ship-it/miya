@@ -111,7 +111,7 @@ export default async function ReglagesPage({ searchParams }: { searchParams: Pro
       <section className="section" aria-labelledby="titre-magasin">
         <h2 id="titre-magasin">Mon magasin</h2>
         <ul className="groupe-reglages">
-          <li><Link href="/bienvenue" className="reglage"><span className="ligne-texte"><strong>Questionnaire du magasin</strong><small>Modifier mes réponses au questionnaire (reste à charge, verriers, plateformes, autonomie…)</small></span><ChevronRight size={20} strokeWidth={1.75} aria-hidden /></Link></li>
+          <li><Link href="/bienvenue/configuration" className="reglage"><span className="ligne-texte"><strong>Configuration du magasin</strong><small>Mon magasin, mes outils, mes habitudes et autorisations : voir ce qui manque et le compléter</small></span><ChevronRight size={20} strokeWidth={1.75} aria-hidden /></Link></li>
           <li><Link href="/espace/acces" className="reglage"><span className="ligne-texte"><strong>Sites et accès</strong><small>Accès de l&apos;assistant (logiciel, plateformes, verriers)</small></span><ChevronRight size={20} strokeWidth={1.75} aria-hidden /></Link></li>
           <li><Link href="/espace/magasin" className="reglage"><span className="ligne-texte"><strong>Identité du magasin</strong><small>Coordonnées, SIRET, ADELI, mentions de facture</small></span><ChevronRight size={20} strokeWidth={1.75} aria-hidden /></Link></li>
         </ul>

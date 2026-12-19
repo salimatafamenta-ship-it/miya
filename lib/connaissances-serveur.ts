@@ -3,6 +3,7 @@ import { PLATEFORMES, QUESTIONS_FACULTATIVES, SUJET_PAR_ID, sujetPlateforme, TOU
 import type { Question } from "./questionnaire";
 import { MAILS_TYPES, mailsTypesEnTexte } from "./mails-types";
 import { avecDefauts, chargerDefautsPlateformes } from "./cartes-plateformes";
+import { libelleReponseFiche } from "./inscription";
 
 /** Réglage de base de l'équipe Miya (carte plateforme), utilisé tant que le magasin n'a pas répondu. */
 export const avecReglagesDeBase = (c: Connaissances, defauts: Record<string, string>) =>
@@ -75,12 +76,15 @@ export function connaissancesEnTexte(parametres: Record<string, unknown> | null 
   for (const id of Object.keys(c)) {
     const m = /^plateforme-([a-z0-9-]+)\.(.+)$/.exec(id);
     if (m && !labels.has(id)) { const q = sujetPlateforme(m[1]).questions.find((x) => x.id === id); if (q) labels.set(id, q.label); }
+    // Réponses de fiche venues de l'inscription (suivi du paiement, verriers autorisés, passage d'une mutuelle…)
+    if (!labels.has(id)) { const l = libelleReponseFiche(id); if (l) labels.set(id, l); }
   }
   const lignes: string[] = [];
   for (const [id, k] of Object.entries(c)) {
     if (vide(k?.valeur) || !labels.has(id) || id.startsWith("mail.")) continue;
     const sujet = [...SUJET_PAR_ID.values()].find((s) => s.questions.some((q) => q.id === id));
-    const titre = sujet?.titre ?? (id.startsWith("plateforme-") ? `Plateforme ${id.split(".")[0].slice("plateforme-".length)}` : "");
+    const titre = sujet?.titre ?? (id.startsWith("plateforme-") ? `Plateforme ${id.split(".")[0].slice("plateforme-".length)}`
+      : id.startsWith("verrier-") ? `Verrier ${id.split(".")[0].slice("verrier-".length)}` : "");
     const v = Array.isArray(k.valeur) ? k.valeur.join(", ") : k.valeur;
     lignes.push(`- [${titre}] ${labels.get(id)} → ${v}${k.source === "deduit" ? " (déduit, à confirmer)" : k.source === "base" ? " (réglage de base de l'équipe Miya)" : ""}`);
   }
@@ -90,7 +94,8 @@ export function connaissancesEnTexte(parametres: Record<string, unknown> | null 
 
 /** Paramètres sans le bloc des connaissances (envoyé à part, en texte lisible). */
 export const sansConnaissances = (p: Record<string, unknown> | null | undefined) => {
-  const { connaissances: _c, ...reste } = p ?? {};
+  // « inscription » : où l'opticien en est dans son formulaire, sans intérêt pour le travail
+  const { connaissances: _c, inscription: _i, ...reste } = p ?? {};
   return reste;
 };
 

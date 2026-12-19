@@ -1,0 +1,606 @@
+// Inscription d'un magasin en trois onglets : « Mon magasin », « Mes outils », « Mes habitudes et autorisations ».
+// Les pages sont calculées à partir du catalogue commun (« La norme » du créateur) et des réponses du seul
+// magasin courant. Rien n'est répondu à la place de l'opticien : une proposition reste une proposition tant
+// qu'il ne l'a pas validée, et une question passée ne donne aucune autorisation.
+// Pas d'import serveur : partagé entre la page, son écran, son enregistrement, le robot et les tests.
+import { slug } from "./connaissances";
+import type { ChampNorme } from "./norme";
+
+export type Valeur = string | string[];
+export type Reponses = Record<string, Valeur>;
+
+export type EtatAcces = "compte" | "favori" | "aucun";
+export type GenreInscription = "logiciel" | "plateforme" | "mutuelle" | "verrier";
+export type FicheInscription = {
+  /** Identifiant de la fiche dans la norme (« p:… », « m:… », « f:… ») ; vide pour un nom ajouté par l'opticien. */
+  id: string; genre: GenreInscription; nom: string;
+  /** Ce que la norme du créateur dit de cette fiche : règles générales utiles aux conditions, valeurs proposées. */
+  norme: Record<string, string>;
+  /** Accès du magasin courant pour ce site : jamais son contenu, seulement s'il existe. */
+  acces: EtatAcces;
+  /** Une façon de faire est écrite pour ce site ; sinon il reste « À montrer ». */
+  methode: boolean;
+};
+export type CatalogueInscription = {
+  logiciels: FicheInscription[]; plateformes: FicheInscription[]; mutuelles: FicheInscription[]; verriers: FicheInscription[];
+  /** Champs de la norme que l'opticien voit (« Par défaut » et « L'opticien répond »). */
+  champs: ChampNorme[];
+};
+
+export type TypeQuestion = "texte" | "zone" | "nombre" | "choix" | "multi" | "autonomie";
+export type Question = {
+  id: string; label: string; type: TypeQuestion; aide?: string; options?: string[];
+  /** Champ libre « Autre » à préciser. */
+  autre?: boolean;
+  /** Choix qui excluent tous les autres (« Aucun »). */
+  exclusifs?: string[];
+  colonnes?: number; unite?: string; facultatif?: boolean; large?: boolean; court?: boolean;
+  /** Valeur proposée (réglage du créateur ou réponse générale du magasin) : jamais enregistrée sans validation. */
+  propose?: Valeur; origine?: string;
+};
+export type Bloc =
+  | { type: "acces"; fiche: FicheInscription }
+  | { type: "note"; texte: string }
+  | { type: "grille"; verrier: string }
+  | { type: "fiches" };
+export type Page = {
+  id: string; onglet: 1 | 2 | 3; titre: string; intro?: string; questions: Question[]; blocs?: Bloc[];
+  /** Page d'une fiche (plateforme, mutuelle, verrier) : son nom. */
+  fiche?: string;
+};
+
+export const ONGLETS = [
+  { n: 1, titre: "Mon magasin" },
+  { n: 2, titre: "Mes outils" },
+  { n: 3, titre: "Mes habitudes et autorisations" },
+] as const;
+
+/** Les trois réponses d'autonomie : libellé affiché à l'opticien, valeur enregistrée (celle de « Ce que Miya sait »). */
+export const AUTONOMIE = [
+  { valeur: "Miya le fait seule", court: "Miya seule" },
+  { valeur: "Miya prépare, je valide", court: "Miya prépare, je valide" },
+  { valeur: "Jamais Miya", court: "Je m’en occupe" },
+] as const;
+
+/** Les opérations que l'opticien confie, ou non, à Miya : une réponse par opération, jamais une réponse globale. */
+export const OPERATIONS = [
+  { id: "auto.visite", label: "Créer une visite dans le logiciel" },
+  { id: "auto.devis", label: "Préparer un devis" },
+  { id: "auto.vente", label: "Transformer le devis en vente" },
+  { id: "auto.pec", label: "Envoyer une demande de prise en charge" },
+  { id: "auto.modifier_pec", label: "Modifier une demande de prise en charge" },
+  { id: "auto.annuler_pec", label: "Annuler une prise en charge" },
+  { id: "auto.derogation", label: "Demander une dérogation" },
+  { id: "auto.commande", label: "Commander les verres" },
+  { id: "auto.commande_lentilles", label: "Commander les lentilles" },
+  { id: "auto.relance_fournisseur", label: "Relancer le fournisseur" },
+  { id: "auto.facture", label: "Facturer le dossier" },
+  { id: "auto.teletransmission", label: "Télétransmettre" },
+  { id: "auto.envoi_facture", label: "Envoyer la facture à la mutuelle" },
+  { id: "auto.relance", label: "Relancer une mutuelle qui n’a pas payé" },
+  { id: "auto.lettrage", label: "Enregistrer les paiements reçus" },
+] as const;
+
+export const SECTIONS_GRILLE = ["Panier A · Unifocaux", "Panier A · Progressifs", "Panier B · Unifocaux", "Panier B · Progressifs", "Suppléments"] as const;
+export type SectionGrille = (typeof SECTIONS_GRILLE)[number];
+export type LigneGrille = { libelle: string; reference?: string; indice?: string; traitements?: string; couleurs?: string; prix_ttc_par_verre: string };
+export type Grille = Partial<Record<SectionGrille, LigneGrille[]>>;
+
+const CANAL_PEC = ["Sur son site (portail)", "Depuis mon logiciel (PEC électronique)", "Par email", "Je ne l'utilise pas"];
+const CANAL_COMMANDE = ["Depuis mon logiciel (EDI)", "Sur leur site", "Par email", "Par téléphone / commercial"];
+const REGLEMENT = ["Automatiquement après télétransmission", "En déposant la facture sur le portail", "En envoyant la facture par email"];
+const SUIVI_PAIEMENT = ["Sur son portail", "Par email", "Par courrier", "Retours Noémie dans le logiciel"];
+const NON_UTILISE = /je ne (l['’])?utilise pas|je ne commande pas/i;
+export const RESEAUX = ["Sévéane", "Santéclair", "Kalixia", "Itelis", "Carte Blanche", "Optistya", "Aucun", "À vérifier"];
+const PASSAGE = ["Par son site, en direct", "Par une plateforme", "Selon la carte du client"];
+/** Questions d'une fiche montrées par vue (« trois à cinq questions par vue »). */
+const PAR_VUE = 3;
+
+export const liste = (v: Valeur | undefined): string[] => (Array.isArray(v) ? v : v ? [v] : []).map((x) => String(x).trim()).filter(Boolean);
+export const texte = (v: Valeur | undefined): string => (Array.isArray(v) ? v.join(", ") : v ?? "").trim();
+const repondu = (v: Valeur | undefined) => liste(v).length > 0;
+const prefixeFiche = (f: Pick<FicheInscription, "genre" | "nom">) => `${f.genre === "verrier" ? "verrier" : "plateforme"}-${slug(f.nom)}`;
+export const idGrille = (verrier: string) => `grille:${verrier}`;
+
+const q = (id: string, label: string, type: TypeQuestion, plus: Partial<Question> = {}): Question => ({ id, label, type, ...plus });
+const auto = (id: string): Question => q(id, OPERATIONS.find((o) => o.id === id)?.label ?? id, "autonomie");
+
+/** Une fiche du catalogue, ou la fiche vide d'un nom que l'opticien a ajouté lui-même (« Autre »). */
+function ficheDe(catalogue: FicheInscription[], genre: GenreInscription, nom: string): FicheInscription {
+  return catalogue.find((f) => slug(f.nom) === slug(nom)) ?? { id: "", genre, nom, norme: {}, acces: "aucun", methode: false };
+}
+
+/** Les fiches que le magasin a choisies, dans l'ordre de ses réponses. */
+export function fichesChoisies(cat: CatalogueInscription, rep: Reponses) {
+  const direct = texte(rep.mutuelles_direct) === "Oui";
+  return {
+    plateformes: liste(rep.plateformes).map((n) => ficheDe(cat.plateformes, "plateforme", n)),
+    mutuelles: direct ? liste(rep.mutuelles).map((n) => ficheDe(cat.mutuelles, "mutuelle", n)) : [],
+    verriers: liste(rep.verriers).map((n) => ficheDe(cat.verriers, "verrier", n)),
+  };
+}
+
+function optionsNorme(cat: CatalogueInscription, genre: GenreInscription, cle: string, secours: string[]): string[] {
+  const c = cat.champs.find((x) => x.genre === genre && x.cle === cle);
+  return c?.options?.length ? c.options : secours;
+}
+
+/** Questions qu'une fiche pose à l'opticien : celles de la norme (« Par défaut », « L'opticien répond »), avec leurs conditions. */
+export function questionsFiche(cat: CatalogueInscription, fiche: FicheInscription, rep: Reponses): Question[] {
+  const p = prefixeFiche(fiche);
+  const r = (cle: string) => rep[`${p}.${cle}`];
+  const norme = (cle: string) => (fiche.norme[cle] ?? "").trim();
+  const nonUtilise = NON_UTILISE.test(texte(r("canal")));
+  const questions: Question[] = [];
+
+  if (fiche.genre === "mutuelle") {
+    questions.push(q(`${p}.passage`, `Par où passe une demande pour ${fiche.nom} ?`, "choix", { options: PASSAGE }));
+    const passage = texte(r("passage"));
+    if (passage === PASSAGE[1])
+      questions.push(q(`${p}.passage_plateforme`, "Par quelle plateforme ?", "choix", {
+        options: cat.plateformes.map((x) => x.nom), autre: true,
+        ...(norme("via") ? { propose: norme("via").split(" ; ")[0], origine: "Proposé par l’équipe Miya" } : {}),
+      }));
+    if (passage === PASSAGE[0]) {
+      questions.push(q(`${p}.canal`, `Comment faites-vous la demande chez ${fiche.nom} ?`, "choix", { options: CANAL_PEC.slice(0, 3) }));
+      questions.push(q(`${p}.reglement`, `Comment facturez-vous ${fiche.nom} ?`, "choix", { options: optionsNorme(cat, "plateforme", "reglement", REGLEMENT) }));
+      questions.push(q(`${p}.suivi_paiement`, "Où voyez-vous son paiement ?", "multi", { options: optionsNorme(cat, "plateforme", "suivi_paiement", SUIVI_PAIEMENT) }));
+    }
+  }
+
+  const champs = cat.champs
+    .filter((c) => c.genre === fiche.genre && c.qui !== "tous" && (!c.fiches.length || (!!fiche.id && c.fiches.includes(fiche.id))))
+    .sort((a, b) => a.ordre - b.ordre || a.nom.localeCompare(b.nom, "fr"));
+  for (const c of champs) {
+    if (c.cle === "prix" && fiche.genre === "verrier") continue; // la grille de vente se saisit dans l'onglet 3
+    if (c.cle !== "canal" && nonUtilise) continue; // « Je ne l'utilise pas » : la suite est sans objet
+    if (c.cle === "code_par_qui" && !/^oui/i.test(norme("code_securite"))) continue; // seulement si un code est demandé
+    if (c.cle === "identifiant_type" && (fiche.acces === "compte" || norme("identifiant_type"))) continue; // seulement si utile et inconnu
+    if (c.cle === "simulation" && /devis d.abord/i.test(norme("type_demande"))) continue; // la fiche impose la cotation
+    const restreint = /^oui/i.test(norme("verriers_imposes"));
+    if ((c.cle === "verriers_imposes_2" || c.cle === "verriers_autorises") && !restreint) continue;
+    if (c.cle === "verriers_autorises_2" && (!restreint || !liste(r("verriers_autorises")).includes("Autre"))) continue;
+
+    const options = (fiche.id && c.options_fiche?.[fiche.id]?.length ? c.options_fiche[fiche.id] : c.options) ?? [];
+    const type: TypeQuestion = c.type === "oui_non" ? "choix" : c.type === "choix" ? (c.plusieurs ? "multi" : "choix") : c.type === "texte" ? "texte" : "zone";
+    const question: Question = {
+      id: `${p}.${c.cle}`, label: c.question || c.nom, type,
+      ...(c.facultatif ? { facultatif: true } : {}),
+      ...(type === "choix" || type === "multi" ? { options: c.type === "oui_non" ? ["Oui", "Non"] : c.cle === "verriers_autorises" ? [...options, "Autre"] : options } : {}),
+    };
+    // Proposition : le réglage du créateur pour cette fiche, sinon la réponse générale du magasin
+    const generale = c.cle === "canal" ? texte(fiche.genre === "verrier" ? rep.commande_canal : rep.pec_canal) : "";
+    const propose = c.qui === "defaut" && norme(c.cle) ? norme(c.cle) : generale;
+    if (propose && (question.options ?? [propose]).includes(propose)) {
+      question.propose = type === "multi" ? [propose] : propose;
+      question.origine = c.qui === "defaut" && norme(c.cle) ? "Proposé par l’équipe Miya" : "Votre réponse générale";
+    }
+    questions.push(question);
+  }
+  // Des choix longs prennent toute la largeur : ils tiennent sur une ligne au lieu de s'empiler
+  return questions.map((x) => ((x.options ?? []).join("").length > 60 ? { ...x, large: true } : x));
+}
+
+/** État d'une fiche choisie, tel que l'opticien le lit. */
+export type EtatFiche = "Prête" | "À compléter" | "Accès à renseigner" | "À montrer";
+export function etatFiche(cat: CatalogueInscription, fiche: FicheInscription, rep: Reponses): EtatFiche {
+  const questions = questionsFiche(cat, fiche, rep);
+  if (NON_UTILISE.test(texte(rep[`${prefixeFiche(fiche)}.canal`]))) return "Prête";
+  if (questions.some((x) => !x.facultatif && !repondu(rep[x.id]))) return "À compléter";
+  if (fiche.acces !== "compte") return "Accès à renseigner";
+  if (fiche.genre !== "verrier" && !fiche.methode) return "À montrer";
+  return "Prête";
+}
+
+/** Toutes les pages de l'inscription pour ce magasin : les pages communes, puis une fiche par outil choisi. */
+export function pagesInscription(cat: CatalogueInscription, rep: Reponses): Page[] {
+  const choisies = fichesChoisies(cat, rep);
+  const pages: Page[] = [];
+  const logiciel = texte(rep.logiciel);
+  const adresseConnue = cat.logiciels.find((l) => slug(l.nom) === slug(logiciel))?.norme.adresse ?? "";
+
+  // ---------------------------------------------------------------- 1. Mon magasin
+  pages.push({
+    id: "1A", onglet: 1, titre: "Votre magasin", intro: "Ces coordonnées apparaissent sur vos devis, vos factures et vos courriers.",
+    questions: [
+      q("nom", "Nom commercial du magasin", "texte"),
+      q("telephone", "Téléphone du magasin", "texte"),
+      q("adresse", "Adresse (numéro et rue)", "texte", { large: true }),
+      q("code_postal", "Code postal", "texte", { court: true }),
+      q("ville", "Ville", "texte"),
+      q("email", "E-mail du magasin", "texte", { large: true }),
+    ],
+  });
+  pages.push({
+    id: "1B", onglet: 1, titre: "Votre société", intro: "Miya vous les redemandera avant la première opération qui en a besoin (devis, facture, télétransmission).",
+    questions: [
+      q("orga.societe", "Raison sociale (celle de vos factures)", "texte"),
+      q("siret", "SIRET", "texte"),
+      q("numero_adeli", "N° ADELI ou RPPS de l’opticien", "texte"),
+      q("finess", "N° FINESS (si vous en avez un)", "texte", { facultatif: true }),
+      q("signature", "Signature de vos e-mails", "zone", { facultatif: true, large: true, aide: "Facultatif. Exemple : « L’équipe du magasin »." }),
+    ],
+  });
+  pages.push({
+    id: "1C", onglet: 1, titre: "Votre référent et vos alertes", intro: "La personne que Miya prévient quand elle a besoin d’une réponse.",
+    questions: [
+      q("responsable", "Référent : prénom et nom", "texte"),
+      q("referent_fonction", "Sa fonction", "texte"),
+      q("telephone_contact", "Son téléphone", "texte"),
+      q("referent_email", "Son e-mail", "texte"),
+      q("canal_contact", "Comment Miya vous prévient-elle ?", "choix", {
+        large: true, options: ["Dans Miya seulement", "Dans Miya et par e-mail", "Dans Miya et par WhatsApp"],
+        aide: "L’alerte reste toujours visible dans Miya, même quand le message ne part pas.",
+      }),
+    ],
+  });
+  pages.push({
+    id: "1D", onglet: 1, titre: "Vos horaires et votre organisation",
+    questions: [
+      q("orga.horaires", "Vos horaires d’ouverture, jour par jour", "zone", { aide: "Exemple : lundi fermé ; mardi au samedi 10h-19h." }),
+      q("jours_fermeture", "Jours de fermeture et congés prévus", "zone", { facultatif: true }),
+      q("auto.poste_ouvert", "Miya peut-elle travailler pendant vos heures d’ouverture ?", "choix", { options: ["Oui", "Seulement hors heures d'ouverture"] }),
+      q("orga.magasins", "Combien de magasins avez-vous ?", "nombre", { court: true }),
+      q("rapport_heure", "À quelle heure voulez-vous le bilan du jour ?", "texte", { court: true, aide: "Exemple : 18h30." }),
+      q("rapport_formats", "Sous quelle forme ?", "multi", { options: ["Dans le tableau de bord", "Par e-mail", "En PDF"] }),
+    ],
+  });
+
+  // ---------------------------------------------------------------- 2. Mes outils
+  pages.push({
+    id: "2A", onglet: 2, titre: "Votre logiciel et vos plateformes",
+    questions: [
+      q("logiciel", "Quel logiciel utilisez-vous ?", "choix", { options: cat.logiciels.map((l) => l.nom), autre: true }),
+      q("logiciel_url", "Adresse de connexion du logiciel", "texte", {
+        facultatif: true, aide: "L’adresse que vous tapez dans votre navigateur pour l’ouvrir.",
+        ...(adresseConnue ? { propose: adresseConnue, origine: "Adresse connue de Miya" } : {}),
+      }),
+      q("plateformes", "Quelles plateformes de tiers payant utilisez-vous ?", "multi", {
+        large: true, colonnes: 4, autre: true, options: cat.plateformes.map((x) => x.nom),
+        aide: "Cochez seulement celles que vous utilisez. Rien n’est coché d’avance.",
+      }),
+    ],
+  });
+  pages.push({
+    id: "2B1", onglet: 2, titre: "Vos demandes et vos commandes", intro: "Votre façon de faire en général. Vous indiquerez une exception dans la fiche d’un outil.",
+    questions: [
+      q("pec_canal", "Comment faites-vous vos demandes de prise en charge ?", "choix", { options: optionsNorme(cat, "plateforme", "canal", CANAL_PEC).filter((o) => !NON_UTILISE.test(o)) }),
+      q("commande_canal", "Comment commandez-vous vos verres ?", "choix", { options: optionsNorme(cat, "verrier", "canal", CANAL_COMMANDE) }),
+      q("tiers_payant", "Quel tiers payant pratiquez-vous ?", "choix", { large: true, options: ["Sécu + mutuelle", "Mutuelle uniquement", "Sécu uniquement", "Non"] }),
+    ],
+  });
+  pages.push({
+    id: "2B2", onglet: 2, titre: "Vos mutuelles en direct",
+    questions: [
+      q("mutuelles_direct", "Utilisez-vous aussi des mutuelles en direct, sans plateforme ?", "choix", { large: true, options: ["Oui", "Non", "À compléter"] }),
+      ...(texte(rep.mutuelles_direct) === "Oui"
+        ? [q("mutuelles", "Lesquelles ?", "multi", { large: true, colonnes: 3, autre: true, options: cat.mutuelles.map((x) => x.nom) })] : []),
+    ],
+  });
+  pages.push({
+    id: "2B2R", onglet: 2, titre: "Vos réseaux de soins",
+    questions: [
+      q("reseaux", "De quels réseaux de soins êtes-vous partenaire ?", "multi", {
+        large: true, colonnes: 4, autre: true, options: RESEAUX, exclusifs: ["Aucun", "À vérifier"],
+        aide: "Un réseau est un partenariat du magasin. Ce n’est pas le site où part la demande.",
+      }),
+    ],
+  });
+  pages.push({
+    id: "2B3", onglet: 2, titre: "Vos verriers",
+    questions: [
+      q("verriers", "Avec quels verriers travaillez-vous ?", "multi", { large: true, colonnes: 4, autre: true, options: cat.verriers.map((x) => x.nom) }),
+      ...(liste(rep.verriers).length ? [q("verrier_principal", "Lequel est votre verrier principal ?", "choix", { large: true, options: liste(rep.verriers) })] : []),
+    ],
+  });
+  pages.push({
+    id: "2B4", onglet: 2, titre: `Votre logiciel au quotidien${logiciel ? ` · ${logiciel}` : ""}`,
+    questions: [
+      q("pieces.rangement", "Où rangez-vous les documents des clients ?", "choix", { options: ["Dans la fiche client du logiciel", "Dans un dossier de l'ordinateur", "Dans un cloud (Drive, Dropbox…)", "Plusieurs endroits"] }),
+      q("stock.a_jour", "Le stock de montures est-il à jour dans le logiciel ?", "choix", { options: ["Oui", "Pas vraiment"] }),
+      q("logiciel_edi", "Pouvez-vous commander les verres depuis le logiciel (EDI) ?", "choix", { options: ["Oui", "Non", "Je ne sais pas"] }),
+      q("pec_logiciel", "Avez-vous des crédits de prise en charge dans le logiciel ?", "choix", { options: ["Oui, j'ai des crédits PEC dans mon logiciel", "Non, je passe par le site des plateformes", "Je ne sais pas"] }),
+      q("teletransmission_mode", "Comment télétransmettez-vous ?", "choix", { options: ["En dégradé (pas d'e-CPS ni de carte Vitale lue)", "En SESAM-Vitale avec ma carte ou e-CPS (je tape le code)"] }),
+      q("vente.offre_100", "L’offre 100 % Santé sur le devis", "choix", { options: ["Générée automatiquement par le logiciel", "Je la saisis moi-même"] }),
+    ],
+  });
+  const toutes = [...choisies.plateformes, ...choisies.mutuelles, ...choisies.verriers];
+  pages.push({
+    id: "2C", onglet: 2, titre: "Vos fiches",
+    intro: toutes.length ? "Une fiche par outil choisi. Complétez-les maintenant ou plus tard : Miya vous dira ce qui manque avant l’opération concernée."
+      : "Vous n’avez encore choisi aucune plateforme, mutuelle ni verrier. Revenez aux pages précédentes pour les cocher.",
+    questions: [], blocs: [{ type: "fiches" }],
+  });
+  for (const fiche of toutes) {
+    const questions = questionsFiche(cat, fiche, rep);
+    const vues = Math.max(1, Math.ceil(questions.length / PAR_VUE));
+    for (let i = 0; i < vues; i++) {
+      const blocs: Bloc[] = i === 0 ? [{ type: "acces", fiche }] : [];
+      if (i === 0 && fiche.genre === "plateforme" && /devis d.abord/i.test(fiche.norme.type_demande ?? ""))
+        blocs.push({ type: "note", texte: `${fiche.nom} demande une cotation avant la demande : Miya la fait toujours, ce n’est pas un choix.` });
+      if (i === vues - 1 && fiche.genre === "verrier") blocs.push({ type: "grille", verrier: fiche.nom });
+      pages.push({
+        id: `2C:${prefixeFiche(fiche)}:${i + 1}`, onglet: 2, fiche: fiche.nom,
+        titre: `${fiche.nom}${vues > 1 ? ` · ${i + 1}/${vues}` : ""}`,
+        intro: fiche.genre === "plateforme" ? "Plateforme de tiers payant" : fiche.genre === "mutuelle" ? "Mutuelle en direct" : "Verrier",
+        questions: questions.slice(i * PAR_VUE, (i + 1) * PAR_VUE), blocs,
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------- 3. Mes habitudes et autorisations
+  if (!choisies.verriers.length)
+    pages.push({
+      id: "3A", onglet: 3, titre: "Vos grilles tarifaires", questions: [],
+      blocs: [{ type: "note", texte: "Choisissez d’abord vos verriers dans « Mes outils » : une grille de prix de vente s’ouvrira pour chacun. Sans grille, Miya reprend seulement les prix déjà fixés sur vos devis." }],
+    });
+  for (const v of choisies.verriers)
+    pages.push({
+      id: `3A:${slug(v.nom)}`, onglet: 3, fiche: v.nom, titre: `Grille de prix · ${v.nom}`,
+      intro: "Vos prix de vente TTC par verre. Tout est facultatif : une ligne vide ne compte pas.",
+      questions: [], blocs: [{ type: "grille", verrier: v.nom }],
+    });
+  const remise = texte(rep.regle_remise);
+  const rac = texte(rep.rac_souhaite);
+  pages.push({
+    id: "3B", onglet: 3, titre: "Monture et remises",
+    questions: [
+      q("monture_min", "Monture proposée : prix minimum", "nombre", { unite: "€", court: true }),
+      q("monture_max", "Monture proposée : prix maximum", "nombre", { unite: "€", court: true }),
+      q("regle_remise", "Quelles remises autorisez-vous ?", "choix", { options: ["Aucune remise", "Sur les verres en priorité", "Sur la monture en priorité"] }),
+      ...(remise && remise !== "Aucune remise" ? [q("remise_max", "Remise maximale autorisée", "nombre", { unite: "%", court: true })] : []),
+    ],
+  });
+  pages.push({
+    id: "3B2", onglet: 3, titre: "Reste à charge", intro: "L’objectif est ce que vous visez ; le plafond est ce que Miya ne dépasse jamais.",
+    questions: [
+      q("rac_souhaite", "Quel reste à charge visez-vous pour le client ?", "choix", {
+        large: true,
+        options: ["0 € (aucun reste à charge)", "Un pourcentage du total", "Un montant fixe", "Je garde mes prix, sans ajustement", "Au cas par cas : Miya me demande"],
+      }),
+      ...(/pourcentage|montant/i.test(rac) ? [q("rac_valeur", /pourcentage/i.test(rac) ? "Pourcentage visé" : "Montant visé", "nombre", { unite: /pourcentage/i.test(rac) ? "%" : "€", court: true })] : []),
+      q("prix.rac_max_pourcent", "Plafond de reste à charge (en % du total net)", "nombre", { unite: "%", court: true, aide: "Même plafond pour les lunettes et les lentilles. Toujours 0 € pour un client C2S." }),
+    ],
+  });
+  pages.push({
+    id: "3C", onglet: 3, titre: "Préparer le dossier", intro: "Une réponse par opération. Sans réponse, Miya vous demande avant de le faire.",
+    questions: [
+      auto("auto.visite"), auto("auto.devis"), auto("auto.vente"),
+      q("apres_accord", "Après l’accord de la mutuelle, que fait Miya ?", "choix", {
+        large: true, options: ["Elle continue selon mes autorisations", "Elle s’arrête et me prévient", "Je décide à chaque vente"],
+      }),
+    ],
+  });
+  pages.push({
+    id: "3D", onglet: 3, titre: "Vos prises en charge", intro: "Un accord pour une opération ne vaut pas pour les autres.",
+    questions: [auto("auto.pec"), auto("auto.modifier_pec"), auto("auto.annuler_pec"), auto("auto.derogation")],
+  });
+  pages.push({
+    id: "3E", onglet: 3, titre: "Vos commandes",
+    questions: [
+      auto("auto.commande"), auto("auto.commande_lentilles"), auto("auto.relance_fournisseur"),
+      q("commande.montage", "Qui fait le montage ?", "choix", { options: ["Au magasin", "Par le verrier", "Selon la monture"] }),
+      q("commande.detourage", "Télédétourage", "choix", { options: ["Oui", "Non", "Selon le verrier"] }),
+      q("commande.delai", "Délai habituel de livraison des verres", "nombre", { unite: "jours", court: true }),
+    ],
+  });
+  pages.push({
+    id: "3F", onglet: 3, titre: "Lentilles et C2S",
+    questions: [
+      q("lentilles.quantite", "Combien de boîtes de lentilles prévoyez-vous en général ?", "texte", { aide: "Exemple : 6 mois, 1 an." }),
+      q("lentilles_stock", "Faut-il regarder votre stock avant de commander des lentilles ?", "choix", { options: ["Oui", "Non"] }),
+      q("commande.lentilles", "Vos fournisseurs de lentilles", "multi", {
+        large: true, colonnes: 4, autre: true,
+        options: ["Johnson & Johnson", "Alcon", "CooperVision", "Bausch + Lomb", "Ophtalmic", "Menicon", "Precilens", "LCS"],
+      }),
+      q("c2s_references", "En C2S, quelles montures et quels verres utilisez-vous ?", "zone", { facultatif: true }),
+      q("c2s_commande", "En C2S, quand Miya commande-t-elle ?", "choix", { options: ["Avant la facturation", "Après le paiement de la Sécu"], aide: "Sans objet si vous commandez vous-même." }),
+    ],
+  });
+  pages.push({
+    id: "3G", onglet: 3, titre: "Votre facturation",
+    questions: [
+      q("facturer_quand", "Quand classer un dossier « À facturer » ?", "choix", {
+        large: true, options: ["Dès l’accord", "Quelques jours après l’accord (du lundi au vendredi)", "À réception complète de l’équipement", "Sur ma consigne"],
+      }),
+      ...(/quelques jours/i.test(texte(rep.facturer_quand)) ? [q("facture.jours_apres_accord", "Combien de jours après l’accord ?", "nombre", { unite: "jours", court: true })] : []),
+      q("devis_signe", "Faut-il le devis signé pour facturer ?", "choix", { options: ["Selon ce qu’exige la mutuelle", "Toujours", "Non, sauf si la mutuelle l’exige"] }),
+      auto("auto.facture"), auto("auto.teletransmission"), auto("auto.envoi_facture"),
+    ],
+  });
+  pages.push({
+    id: "3H", onglet: 3, titre: "Paiements et suivi",
+    questions: [
+      q("paiement_frequence", "Tous les combien de jours vérifier les paiements ?", "nombre", { unite: "jours", court: true, aide: "Exemple : 7." }),
+      q("paiement.relance_jours", "Au bout de combien de jours relancer une mutuelle ?", "nombre", { unite: "jours", court: true }),
+      q("paiement.decomptes", "Où voyez-vous vos paiements ?", "multi", { large: true, colonnes: 4, options: SUIVI_PAIEMENT.map((x) => (x === "Sur son portail" ? "Sur les portails" : x)) }),
+      auto("auto.relance"), auto("auto.lettrage"),
+    ],
+  });
+  return pages;
+}
+
+/** Questions sans réponse d'une page (les facultatives et les propositions non validées ne comptent pas comme réponses). */
+export function manquantes(page: Page, rep: Reponses): Question[] {
+  return page.questions.filter((x) => !x.facultatif && !repondu(rep[x.id]));
+}
+
+export type EtatPage = "complete" | "a_completer" | "libre";
+/** Une page sans question obligatoire (fiches, grilles) n'est jamais « à compléter ». */
+export function etatPage(page: Page, rep: Reponses): EtatPage {
+  if (!page.questions.some((x) => !x.facultatif)) return "libre";
+  return manquantes(page, rep).length ? "a_completer" : "complete";
+}
+
+// ---------------------------------------------------------------------------- Enregistrement
+
+const ID_FICHE = /^(plateforme|verrier)-[a-z0-9-]{1,80}\.[a-z0-9_]{1,60}$/;
+const propre = (s: unknown) => String(s ?? "").replace(/\s+$/g, "").replace(/^\s+/g, "").slice(0, 4000);
+
+/** Identifiants fixes de l'inscription (ceux des pages communes), quel que soit le catalogue. */
+export const IDS_FIXES: ReadonlySet<string> = new Set(
+  pagesInscription({ logiciels: [], plateformes: [], mutuelles: [], verriers: [], champs: [] }, {
+    mutuelles_direct: "Oui", verriers: ["x"], regle_remise: "Sur les verres en priorité", rac_souhaite: "Un pourcentage du total",
+    facturer_quand: "Quelques jours après l’accord (du lundi au vendredi)",
+  }).flatMap((p) => p.questions.map((x) => x.id)).filter((id) => !ID_FICHE.test(id)),
+);
+
+function grillePropre(v: unknown): Grille | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const g: Grille = {};
+  for (const section of SECTIONS_GRILLE) {
+    const lignes = (v as Record<string, unknown>)[section];
+    if (!Array.isArray(lignes)) continue;
+    const gardees = lignes.slice(0, 300).map((l) => {
+      const o = (l ?? {}) as Record<string, unknown>;
+      const ligne: LigneGrille = { libelle: propre(o.libelle).slice(0, 200), prix_ttc_par_verre: propre(o.prix_ttc_par_verre).slice(0, 20) };
+      for (const k of ["reference", "indice", "traitements", "couleurs"] as const) if (propre(o[k])) ligne[k] = propre(o[k]).slice(0, 200);
+      return ligne;
+    }).filter((l) => l.libelle || l.prix_ttc_par_verre);
+    if (gardees.length) g[section] = gardees;
+  }
+  return Object.keys(g).length ? g : null;
+}
+
+/** Ne garde que les réponses que l'inscription a le droit d'enregistrer, nettoyées. */
+export function reponsesAdmises(brut: unknown): Record<string, Valeur | Grille | null> {
+  const r: Record<string, Valeur | Grille | null> = {};
+  if (!brut || typeof brut !== "object" || Array.isArray(brut)) return r;
+  for (const [id, v] of Object.entries(brut as Record<string, unknown>)) {
+    if (id.startsWith("grille:") && id.length > 7 && id.length < 120) { r[id] = grillePropre(v); continue; }
+    if (!IDS_FIXES.has(id) && !ID_FICHE.test(id)) continue;
+    r[id] = Array.isArray(v) ? [...new Set(v.slice(0, 80).map(propre).filter(Boolean))] : propre(v);
+  }
+  return r;
+}
+
+type Parametres = Record<string, unknown>;
+export const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+
+/**
+ * Ajoute les réponses d'une page aux réglages du magasin, sans jamais remplacer le reste : seules les
+ * réponses présentées et touchées changent. Une réponse à point (« auto.pec », « plateforme-almerys.canal »)
+ * rejoint « Ce que Miya sait » ; les autres restent des réglages simples. Une réponse vidée est retirée.
+ */
+export function fusionner(parametres: Parametres | null | undefined, modifs: Record<string, Valeur | Grille | null>, date: string): Parametres {
+  const p: Parametres = { ...(parametres ?? {}) };
+  const c = { ...objet(p.connaissances) };
+  const g = { ...objet(p.grilles) };
+  for (const [id, v] of Object.entries(modifs)) {
+    if (id.startsWith("grille:")) {
+      if (v && typeof v === "object" && !Array.isArray(v)) g[id.slice(7)] = v; else delete g[id.slice(7)];
+      continue;
+    }
+    const valeur = v as Valeur | null;
+    const vide = !valeur || !liste(valeur).length;
+    if (id.includes(".")) { if (vide) delete c[id]; else c[id] = { valeur, source: "opticien", date }; }
+    else if (vide) delete p[id]; else p[id] = valeur;
+  }
+  // La même réponse sert partout : réseaux et fourchette de monture, tels que « Ce que Miya sait » les lit déjà
+  if ("reseaux" in modifs) { if (liste(p.reseaux as Valeur).length) c["pec.reseaux"] = { valeur: p.reseaux, source: "opticien", date }; else delete c["pec.reseaux"]; }
+  if (("monture_min" in modifs || "monture_max" in modifs) && p.monture_min && p.monture_max)
+    c["prix.monture_b_fourchette"] = { valeur: `${p.monture_min} € – ${p.monture_max} €`, source: "opticien", date };
+  p.connaissances = c;
+  if (Object.keys(g).length) p.grilles = g; else delete p.grilles;
+  return p;
+}
+
+/** Les réponses du magasin telles que l'inscription les relit : réglages simples, « Ce que Miya sait » et grilles. */
+export function reponsesDepuis(parametres: Parametres | null | undefined, identite: Record<string, string | null | undefined> = {}): { reponses: Reponses; grilles: Record<string, Grille> } {
+  const p = parametres ?? {};
+  const reponses: Reponses = {};
+  for (const [k, v] of Object.entries(p)) {
+    if (typeof v === "string" && v.trim()) reponses[k] = v;
+    else if (Array.isArray(v) && v.every((x) => typeof x === "string")) reponses[k] = v as string[];
+  }
+  for (const [k, v] of Object.entries(objet(p.connaissances))) {
+    const valeur = (v as { valeur?: unknown } | null)?.valeur;
+    if (typeof valeur === "string" && valeur.trim()) reponses[k] = valeur;
+    else if (Array.isArray(valeur) && valeur.length) reponses[k] = valeur.map(String);
+  }
+  // L'identité enregistrée dans « Identité du magasin » fait foi
+  for (const k of ["nom", "siret", "numero_adeli", "finess", "telephone", "email"]) if (identite[k]?.trim()) reponses[k] = identite[k]!.trim();
+  if (!reponses.adresse && identite.adresse?.trim()) reponses.adresse = identite.adresse.trim();
+  return { reponses, grilles: objet(p.grilles) as Record<string, Grille> };
+}
+
+/** Adresse complète pour la colonne du magasin (celle des devis et des factures). */
+export function adresseComplete(rep: Reponses): string {
+  const rue = texte(rep.adresse), suite = [texte(rep.code_postal), texte(rep.ville)].filter(Boolean).join(" ");
+  return suite && !rue.includes(suite) ? [rue, suite].filter(Boolean).join("\n") : rue;
+}
+
+// ---------------------------------------------------------------------------- Ce que Miya en fait
+
+const INSCRIT = (p: Parametres | null | undefined) => Number(objet(p?.inscription).version) >= 2;
+/** Magasin inscrit avec ce formulaire dès sa première connexion (les anciens comptes gardent leur fonctionnement). */
+const NOUVEAU = (p: Parametres | null | undefined) => INSCRIT(p) && objet(p?.inscription).nouveau === true;
+const autorisation = (p: Parametres | null | undefined, id: string) => String((objet(objet(p?.connaissances)[id]).valeur as string | undefined) ?? "");
+
+/**
+ * Niveau général du magasin, déduit des seules réponses données : « totale » uniquement si l'opticien a confié
+ * à Miya chacune des opérations. Une question passée ou « Je m'en occupe » ne vaut jamais autonomie totale.
+ * null : ancien compte, ou magasin qui n'a pas rempli cette inscription : son réglage actuel est conservé.
+ */
+export function autonomieMagasin(parametres: Parametres | null | undefined): "totale" | "validation" | null {
+  if (!NOUVEAU(parametres)) return null;
+  return OPERATIONS.every((o) => autorisation(parametres, o.id) === AUTONOMIE[0].valeur) ? "totale" : "validation";
+}
+
+/**
+ * Les autorisations du magasin, écrites pour le robot. Les réponses données sont toujours dites telles quelles ;
+ * la règle « sans réponse, aucune autorisation » ne vaut que pour un magasin inscrit avec ce formulaire : un
+ * ancien compte qui le rouvre garde son fonctionnement tant qu'il n'a pas répondu.
+ */
+export function consignesAutorisations(parametres: Parametres | null | undefined): string {
+  if (!INSCRIT(parametres)) return "";
+  const lignes: string[] = [], sans: string[] = [];
+  for (const o of OPERATIONS) {
+    const v = autorisation(parametres, o.id);
+    if (v === AUTONOMIE[0].valeur) lignes.push(`- ${o.label} : Miya le fait seule.`);
+    else if (v === AUTONOMIE[1].valeur) lignes.push(`- ${o.label} : prépare tout jusqu'au dernier écran, n'envoie et ne valide rien, puis demande la validation de l'opticien.`);
+    else if (v === AUTONOMIE[2].valeur) lignes.push(`- ${o.label} : l'opticien s'en occupe lui-même. Ne le fais jamais ; préviens-le quand le dossier est prêt pour cette étape.`);
+    else sans.push(o.label.toLowerCase());
+  }
+  if (!lignes.length && !NOUVEAU(parametres)) return "";
+  if (sans.length && NOUVEAU(parametres))
+    lignes.push(`- Sans réponse du magasin (${sans.join(" ; ")}) : aucune autorisation. Ne le fais que si l'opticien l'a demandé pour ce dossier ; sinon demande-lui avant.`);
+  const suite = texte(parametres?.apres_accord as Valeur);
+  if (suite) lignes.push(`- Après l'accord de la mutuelle : ${suite.toLowerCase()}.`);
+  return `Autorisations du magasin, opération par opération (à respecter strictement) :\n${lignes.join("\n")}`;
+}
+
+/**
+ * Les réponses de l'inscription en clair, question par question, pour le robot et les assistants : rangées par
+ * page, avec le libellé affiché à l'opticien. Les grilles de prix restent à part, dans « grilles ».
+ */
+export function reglagesEnClair(cat: CatalogueInscription, rep: Reponses): Record<string, Record<string, string>> {
+  const r: Record<string, Record<string, string>> = {};
+  for (const page of pagesInscription(cat, rep)) {
+    for (const x of page.questions) {
+      if (!repondu(rep[x.id])) continue;
+      const v = x.type === "autonomie" ? (AUTONOMIE.find((a) => a.valeur === texte(rep[x.id]))?.court ?? texte(rep[x.id])) : texte(rep[x.id]);
+      (r[page.fiche ? `${page.fiche} (${page.intro ?? "fiche"})` : page.titre] ??= {})[x.label + (x.unite ? ` (${x.unite})` : "")] = v;
+    }
+  }
+  return r;
+}
+
+/** Libellé d'une réponse de fiche que « Ce que Miya sait » ne connaît pas encore (suivi du paiement, verriers autorisés…). */
+const LIBELLES_FICHE: Record<string, string> = {
+  identifiant_type: "Ce qui sert d'identifiant sur ce site", code_par_qui: "Qui donne le code de sécurité à Miya",
+  suivi_paiement: "Où le magasin voit le paiement", verriers_autorises: "Verriers parmi lesquels le magasin peut choisir",
+  verriers_autorises_2: "Autre verrier autorisé", verriers_imposes_2: "Restriction de verrier", passage: "Par où passe la demande",
+  passage_plateforme: "Plateforme par laquelle passe la demande", detourage: "Le verrier livre-t-il les verres détourés", canal: "Façon de faire la demande ou la commande",
+  compte: "N° de compte client", controle_facture: "Contrôler ses factures", reglement: "Façon de facturer", simulation: "Simulation avant la demande",
+};
+export function libelleReponseFiche(id: string): string | undefined {
+  const m = /^(plateforme|verrier)-[a-z0-9-]+\.([a-z0-9_]+)$/.exec(id);
+  return m ? LIBELLES_FICHE[m[2]] : undefined;
+}
+
+/** Lignes réellement remplies d'une partie de grille (une ligne vide ne compte pas). */
+export const lignesRemplies = (g: Grille | undefined, s: SectionGrille) => (g?.[s] ?? []).filter((l) => l.libelle?.trim() || l.prix_ttc_par_verre?.trim()).length;
+export function tailleGrille(g: Grille | undefined): number {
+  return SECTIONS_GRILLE.reduce((n, s) => n + lignesRemplies(g, s), 0);
+}

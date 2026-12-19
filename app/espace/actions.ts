@@ -10,7 +10,6 @@ import { getAgent } from "@/lib/agents/definitions";
 import { reagirAuCommentaire } from "@/lib/agents/commentaire";
 import { chiffrer, dechiffrer } from "@/lib/crypto";
 import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
-import { TOUTES_QUESTIONS } from "@/lib/questionnaire";
 import { missionDepuisSavoir, procedureComplete } from "@/lib/savoirs";
 import { rangerDocument } from "@/lib/missions";
 import { verifierOperationVente } from "@/lib/vente-garde";
@@ -1580,24 +1579,6 @@ export async function verifierEtReprendreMission(id: string) {
   await supabase.from("missions").update({ statut: "en_attente", tentatives: 0, donnees, updated_at: new Date().toISOString() })
     .eq("id", id).eq("statut", "besoin_humain");
   revalidatePath("/espace/missions");
-}
-
-// ---------------------------------------------------------------- Questionnaire d'accueil
-export async function enregistrerQuestionnaire(json: string) {
-  const { supabase, user } = await requireUser();
-  const valides = new Set(TOUTES_QUESTIONS.map((q) => q.id));
-  const brut = JSON.parse(json) as Record<string, unknown>;
-  const rep = Object.fromEntries(Object.entries(brut).filter(([k]) => valides.has(k)));
-  const s = (k: string) => (typeof rep[k] === "string" ? (rep[k] as string) : "");
-  await supabase.from("magasins").update({
-    parametres: rep,
-    nom: s("nom"), adresse: s("adresse"), siret: s("siret"), numero_adeli: s("numero_adeli"),
-    finess: s("finess"), telephone: s("telephone"), email: s("email"),
-    autonomie: s("autonomie").startsWith("Validation") ? "validation" : "totale",
-    onboarding_termine: true,
-  }).eq("owner_id", user.id);
-  revalidatePath("/espace", "layout");
-  redirect("/espace/reglages?bienvenue=1");
 }
 
 // ---------------------------------------------------------------- Réglages

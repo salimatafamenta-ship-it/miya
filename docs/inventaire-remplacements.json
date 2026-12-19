@@ -123,5 +123,9 @@
       "Ouvrir le site et montrer à Miya"
     ],
     "raison": "Refonte de la création d'apprentissage : le mode démonstration est intégré directement à l'étape 3 de l'assistant guidé unique"
+  },
+  "liens:/bienvenue": {
+    "par": "/bienvenue/configuration",
+    "raison": "Réglages : le lien ouvre « Configuration du magasin », qui montre ce qui manque et mène au formulaire en trois onglets (« Compléter mes réglages »)"
   }
 }

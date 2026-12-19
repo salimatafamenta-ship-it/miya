@@ -1,17 +1,27 @@
 import { requireUser } from "@/lib/supabase/server";
-import { Questionnaire } from "@/components/Questionnaire";
+import { catalogueInscription } from "@/lib/inscription-serveur";
+import { objet, reponsesDepuis } from "@/lib/inscription";
+import { Inscription } from "./Inscription";
 
-export default async function BienvenuePage() {
-  const { supabase } = await requireUser();
-  const { data: m } = await supabase.from("magasins").select("parametres").maybeSingle();
+const chaines = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+/**
+ * Inscription du magasin : trois onglets, des pages courtes, enregistrées une par une. Elle lit le catalogue
+ * commun (« La norme ») et les réponses du seul magasin connecté ; la rouvrir ne remet rien à zéro.
+ */
+export default async function BienvenuePage({ searchParams }: { searchParams: Promise<{ page?: string; reprendre?: string }> }) {
+  const { page, reprendre } = await searchParams;
+  const { supabase, user } = await requireUser();
+  const [{ data: m }, catalogue] = await Promise.all([
+    supabase.from("magasins").select("parametres, nom, adresse, siret, numero_adeli, finess, telephone, email").eq("owner_id", user.id).maybeSingle(),
+    catalogueInscription(user.id),
+  ]);
+  const parametres = (m?.parametres ?? {}) as Record<string, unknown>;
+  const { reponses, grilles } = reponsesDepuis(parametres, (m ?? {}) as Record<string, string | null>);
+  const meta = objet(parametres.inscription);
   return (
-    <main className="content bienvenue-page">
-      <span className="site-wordmark">miya</span><h1>Bienvenue</h1>
-      <p className="muted">
-        Quelques questions pour régler votre assistant sur les habitudes de votre magasin.
-        Comptez 5 minutes ; vous pourrez tout modifier ensuite dans Réglages.
-      </p>
-      <Questionnaire initial={(m?.parametres ?? {}) as Record<string, string | string[]>} />
-    </main>
+    <Inscription catalogue={catalogue} initial={reponses} grillesInitiales={grilles}
+      depart={{ position: typeof meta.position === "string" ? meta.position : "", plusTard: chaines(meta.plus_tard), commence: Number(meta.version) >= 2 }}
+      pageDemandee={page ?? null} reprendre={reprendre === "1"} />
   );
 }
