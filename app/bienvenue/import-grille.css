@@ -1,0 +1,76 @@
+/* Import d'une grille tarifaire (composant ImportGrille). Couleurs : variables du thème uniquement. */
+.igr { border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); color: var(--text); box-shadow: var(--shadow); min-width: 0; max-width: 100%; }
+.igr-tete { padding: 14px 18px 10px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+.igr-titre { margin: 0; font-size: 1.05rem; font-weight: 600; overflow-wrap: anywhere; }
+.igr-corps { padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+
+.igr-etapes { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; flex-wrap: wrap; }
+.igr-etapes li { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px 4px 4px; border: 1px solid var(--border); border-radius: 999px; font-size: 13px; color: var(--muted); background: var(--card); }
+.igr-etapes li.actif { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
+.igr-etapes li.passe { color: var(--text); }
+.igr-num { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 999px; background: var(--sidebar); color: var(--text); font-weight: 600; font-size: 12px; }
+.igr-etapes li.actif .igr-num { background: var(--primary-text); color: var(--primary); }
+
+.igr-choix { display: flex; flex-wrap: wrap; gap: 8px; }
+.igr-fichier { position: relative; overflow: hidden; cursor: pointer; }
+.igr-fichier input[type="file"] { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.igr-fichier:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.igr-coller { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px dashed var(--border); }
+.igr-coller textarea { width: 100%; min-height: 96px; resize: vertical; font-family: inherit; }
+
+.igr-encart { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); }
+.igr-encart.attention { background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.igr-docs { margin: 0; padding-left: 1.3rem; display: flex; flex-direction: column; gap: 6px; }
+.igr-docs li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.igr-doc-nom { overflow-wrap: anywhere; min-width: 0; }
+
+.igr-message { margin: 0; padding: 8px 12px; border-radius: var(--radius-champ); font-size: .92rem; }
+.igr-message.info { background: var(--sidebar); color: var(--text); }
+.igr-message.erreur { background: var(--err-bg); color: var(--err); }
+.igr-note { margin: 0; padding: 6px 10px; border-radius: var(--radius-champ); background: var(--warn-bg); color: var(--warn); font-size: .88rem; }
+
+/* Étape 2 : deux colonnes sur grand écran */
+.igr-grille2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 14px; align-items: start; }
+.igr-question { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.igr-question legend { padding: 0 4px; font-weight: 600; font-size: .95rem; }
+.igr-pastilles { display: flex; flex-wrap: wrap; gap: 6px; }
+main .igr button.igr-pastille, .igr button.igr-pastille { min-height: 36px; height: auto; padding: 5px 13px; border: 1px solid var(--border); border-radius: 999px; background: var(--card); color: var(--text); font-size: 14px; font-weight: 500; line-height: 1.3; text-align: left; box-shadow: none; white-space: normal; }
+main .igr button.igr-pastille:hover, .igr button.igr-pastille:hover { border-color: var(--text); background: var(--card); }
+main .igr button.igr-pastille.actif, .igr button.igr-pastille.actif { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
+.igr-champ { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: var(--muted); min-width: 0; }
+.igr-champ select, .igr-champ input { color: var(--text); width: 100%; min-width: 0; }
+.igr-champ.attention select { border-color: var(--warn); }
+.igr-saisie { display: flex; align-items: center; gap: 6px; }
+.igr-saisie input { flex: 1; min-width: 0; }
+.igr-case { display: inline-flex; align-items: flex-start; gap: 8px; cursor: pointer; font-size: .92rem; }
+.igr-case input { width: 18px; height: 18px; min-height: 0; margin-top: 2px; flex: none; accent-color: var(--primary); }
+.igr-details > summary { cursor: pointer; font-size: .92rem; padding: 4px 0; }
+.igr-details[open] { display: flex; flex-direction: column; gap: 8px; }
+
+/* Étape 3 : relecture, cinq lignes par page */
+.igr-onglets { display: flex; flex-wrap: wrap; gap: 6px; }
+.igr-lignes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.igr-ligne { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; background: var(--card); min-width: 0; }
+.igr-ligne.ecartee { background: var(--bg); }
+.igr-ligne.ecartee .igr-champs { opacity: .55; }
+.igr-champs { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.1fr) minmax(0, .7fr) minmax(0, 1.5fr) minmax(0, 1.6fr) minmax(0, 1fr); gap: 8px; align-items: end; }
+.igr-extrait { margin: 0; font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
+.igr-raisons { margin: 0; padding-left: 1.1rem; font-size: .85rem; color: var(--warn); }
+.igr-pagination { justify-content: center; }
+.igr-vide { padding: 12px 0; }
+
+.igr-bilan { margin: 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: 4px; }
+.igr-pied { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; padding-top: 10px; border-top: 1px solid var(--border); }
+
+@media (max-width: 1100px) {
+  .igr-champs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .igr-grille2 { grid-template-columns: minmax(0, 1fr); }
+  .igr-champs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .igr-etape-titre { display: none; }
+  .igr-etapes li.actif .igr-etape-titre { display: inline; }
+  .igr-tete, .igr-corps { padding-left: 12px; padding-right: 12px; }
+  .igr-pied > *, .igr-pied .row > * { flex: 1 1 auto; }
+}
