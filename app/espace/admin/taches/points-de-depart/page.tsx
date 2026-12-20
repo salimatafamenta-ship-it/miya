@@ -12,7 +12,7 @@ import { conditionsManquantes, type Methode, type PointDepart } from "@/lib/poin
 import { formationTache, methodePourMagasin, type EssaiCatalogue } from "@/lib/catalogue-miya";
 import { etapesDe } from "@/lib/taches-miya";
 import {
-  BROUILLONS, CHOIX_DEPART, PARCOURS, autorisationsDuChoix, autorisationsSansEnvoi, choixDepart, choixPourMagasin, consignesDuChoix, etapeDuChoix, etapeDuDepart, lireChoix,
+  BROUILLONS, CHOIX_DEPART, PARCOURS, autorisationsDuChoix, autorisationsSansEnvoi, blocAutorisationsVente, choixDepart, choixPourMagasin, consignesDuChoix, etapeDuChoix, etapeDuDepart, lireChoix,
   reglagesDuChoix, type ChoixPropose, type LigneBrouillon,
 } from "@/lib/departs";
 import { lignesDeparts } from "@/lib/departs-serveur";
@@ -31,6 +31,9 @@ import {
   resumeEtapes, texteRobot, variantesDuChoix, venteDeVariante, venteType, type ActionCatalogue, type ContexteMagasin, type LienVersion,
   type ParcoursRef, type PointRef,
 } from "@/lib/departs-createur";
+
+/** Les informations de « Nouvelle vente » telles que l'opticien les lit. */
+const NOMS_INFOS: Record<string, string> = { telephone: "Téléphone", mutuelle: "Mutuelle", plateforme: "Plateforme", notes: "Notes" };
 
 type Params = {
   q?: string; magasin?: string; site?: string; parcours?: string; debut?: string; action?: string;
@@ -201,7 +204,7 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
   const lignesAut = autorisations ? autorisationsSansEnvoi(autorisations.lignes, autorisations.preparerSeulement) : [];
   // Ce que le formulaire demande pour ce cas (niveaux réglés sur la ligne reliée)
   const demandesCas = reglagesCas ? niveauxDemandes([reglagesCas], vente).map((n) =>
-    `${n.genre === "document" ? "pièce " : ""}« ${n.nom} » · ${n.requis ? "requis" : n.niveau === "requis_si" ? "requis si la vente le demande" : "facultatif"}`) : [];
+    `${n.genre === "document" ? "pièce " : ""}« ${NOMS_INFOS[n.nom] ?? n.nom} » · ${n.requis ? "requis" : n.niveau === "requis_si" ? "requis si la vente le demande" : "facultatif"}`) : [];
   // Les mêmes règles que le lancement : version (choisirVersion), accès (choisirAcces), réponses du magasin.
   const ctxMagasin: ContexteMagasin = { magasin: magasinActif, acces: accesMagasin, reponses: reponsesMagasin, logiciel: logicielMagasin };
   const ctx: ContexteMagasin = { ...ctxMagasin, lancement: true, plateforme: plateforme || null };
@@ -228,9 +231,12 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
         creer: true,
         message: autorisations?.preparerSeulement && principaleAut
           ? `« ${libelleOperation(principaleAut.operation)} » est réglé sur « Je m’en occupe » pour ce magasin : la mission part, mais Miya prépare sans rien envoyer.` : null,
-        consignes: lignesAut.map((l) => `${l.consigne}${l.exception ? ` (${l.exception})` : ""}`),
+        // Le bloc exact de la mission (blocAutorisationsVente), sans son titre
+        consignes: blocAutorisationsVente(lignesAut).split("\n").slice(1),
       } : null;
-      return [{ id: t.id, titre: t.titre, role: x.role, ...res, resume: resumeEtapes(res.etapes), texte, consignes, garde,
+      // Pour un brouillon, les actions déjà faites ne partent pas : le résumé compte ce que le robot reçoit vraiment
+      const envoyees = mission && r.genre === "point" ? res.etapes.filter((e) => !e.faite) : res.etapes;
+      return [{ id: t.id, titre: t.titre, role: x.role, ...res, resume: resumeEtapes(envoyees), texte, consignes, garde,
         brouillon: r.genre === "point" }];
     });
   const formulaireOpticien = (
@@ -257,7 +263,7 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
   const listeOpticien = proposes.map((x) => ({ id: x.id, numero: x.numero, label: x.label, aide: x.aide, groupe: x.groupe, disponible: x.disponible, raisons: x.raisons ?? [] }));
   const vueOpticien = (
     <VueOpticien formulaire={formulaireOpticien} titre={`${pc.numero}. ${pc.label}${variante.quand ? ` · ${variante.quand}` : ""}`}
-      etat={etatOpticien.etat} raison={etatOpticien.raison} suivis={suivis} brouillon={r.point ? { nom: r.point.nom } : null}
+      etat={etatOpticien.etat} raison={etatOpticien.raison} suivis={suivis} brouillon={r.point ? { nom: r.point.nom, publie: Boolean(vuPoint) } : null}
       liste={listeOpticien} choisi={pc.id} demandes={demandesCas} magasin={nomMagasin} />
   );
 

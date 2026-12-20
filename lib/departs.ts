@@ -385,7 +385,7 @@ export function consignesDuDepart(o: {
   return [
     `Où en est le dossier : ${o.numero}. ${o.nom}.`,
     `Garde-fous (à respecter strictement) :\n${consignesDuChoix(o.id, { commandePartie: o.commandePartie }).map((l) => `- ${l}`).join("\n")}`,
-    ...(o.dejaRealise ? [`Déjà réalisé par le magasin : ${o.dejaRealise}. Vérifie-le dans le logiciel sans le refaire, puis reprends à l’étape suivante.`] : []),
+    ...(o.dejaRealise ? [`Déjà réalisé par le magasin : ${o.dejaRealise.trim().replace(/\.+$/, "")}. Vérifie-le dans le logiciel sans le refaire, puis reprends à l’étape suivante.`] : []),
     ...(o.depart !== undefined ? [consigneDepartParcours(o.depart)] : []),
   ];
 }

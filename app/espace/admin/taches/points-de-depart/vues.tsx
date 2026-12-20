@@ -104,7 +104,8 @@ function Resume({ r }: { r: ParcoursSuivi["resume"] }) {
 export type ChoixListe = { id: string; numero: number; label: string; aide: string; groupe: string; disponible: boolean; raisons: string[] };
 
 /** La liste « Où en est le dossier ? » que l'opticien de ce magasin voit dans « Nouvelle vente » (choixPourMagasin). */
-function ListeOpticien({ liste, choisi, magasin }: { liste: ChoixListe[]; choisi?: string; magasin: string }) {
+function ListeOpticien({ liste, choisi, magasin, ouvert = true }: { liste: ChoixListe[]; choisi?: string; magasin: string; ouvert?: boolean }) {
+  const absents = liste.filter((x) => !x.disponible).length;
   const groupe = (g: "creation" | "deja_commence") => liste.filter((x) => (x.groupe === "creation") === (g === "creation"));
   const ligne = (x: ChoixListe) => (
     <li key={x.id} className={[x.id === choisi ? "pt-liste-choisi" : "", x.disponible ? "" : "pt-liste-absent"].filter(Boolean).join(" ") || undefined}>
@@ -115,8 +116,8 @@ function ListeOpticien({ liste, choisi, magasin }: { liste: ChoixListe[]; choisi
     </li>
   );
   return (
-    <details className="pt-details" open>
-      <summary>La liste que voit l’opticien de {magasin}</summary>
+    <details className="pt-details" open={ouvert}>
+      <summary>La liste que voit l’opticien de {magasin} · {liste.filter((x) => x.disponible).length} proposé(s){absents ? `, ${absents} non proposé(s)` : ""}</summary>
       <ul className="pt-liste-opticien">{groupe("creation").map(ligne)}</ul>
       {groupe("deja_commence").length > 0 && <><small className="pa-sur">J’ai déjà commencé dans mon logiciel</small>
         <ul className="pt-liste-opticien">{groupe("deja_commence").map(ligne)}</ul></>}
@@ -127,7 +128,8 @@ function ListeOpticien({ liste, choisi, magasin }: { liste: ChoixListe[]; choisi
 /** « Voir comme l'opticien » : le formulaire du cas, la liste de « Nouvelle vente » pour ce magasin, puis les étapes réellement retenues. */
 export function VueOpticien({ formulaire, titre, etat, raison, suivis, brouillon, liste, choisi, demandes, magasin }: {
   formulaire: ReactNode; titre: string; etat: EtatDepart; raison: string; suivis: ParcoursSuivi[];
-  brouillon: { nom: string } | null;
+  /** La ligne suivie : un brouillon relié au choix, ou un départ publié (« publie »). */
+  brouillon: { nom: string; publie?: boolean } | null;
   liste: ChoixListe[]; choisi: string;
   /** Ce que le formulaire demande pour ce cas (niveaux réglés sur la ligne reliée). */
   demandes: string[]; magasin: string;
@@ -143,7 +145,7 @@ export function VueOpticien({ formulaire, titre, etat, raison, suivis, brouillon
       <section className="aa-col pt-resultat" aria-labelledby="pt-resultat">
         <div className="aa-colt"><h2 id="pt-resultat">{titre}</h2><PastilleEtat etat={etat} /></div>
         <p className="pt-raison">{raison}</p>
-        {brouillon && <p className="muted">Brouillon utilisé : « {brouillon.nom} ».</p>}
+        {brouillon && <p className="muted">{brouillon.publie ? "Votre départ publié" : "Brouillon utilisé"} : « {brouillon.nom} ».</p>}
         <p className="muted">{demandes.length ? `Demandé dans « Nouvelle vente » pour ce cas : ${demandes.join(" ; ")}.` : "Rien de plus que le formulaire habituel n’est demandé pour ce cas."}</p>
         {!suivis.length && <p className="pa-vide">Aucun parcours écrit n’est relié à ce cas.</p>}
         {suivis.map((s) => (
@@ -201,7 +203,7 @@ export function PretParMagasin({ formulaire, lignes, magasin, lienAcces, lienReg
   return (
     <div className="pt-pret">
       {formulaire}
-      <ListeOpticien liste={liste} magasin={magasin} />
+      <ListeOpticien liste={liste} magasin={magasin} ouvert={liste.some((x) => !x.disponible || x.raisons.length > 0)} />
       <ul className="pt-pret-liste">
         {lignes.map(({ numero, id, titre, bilan }) => (
           <li key={id} className="pt-pret-ligne">
