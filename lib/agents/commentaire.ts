@@ -5,6 +5,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { CHAMPS_IDS, ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
 import { missionDepuisSavoir } from "@/lib/savoirs";
+import { chercherAcces } from "@/lib/missions";
+import { messageAccesManquant } from "@/lib/versions-action";
 import { AGENTS, getAgent } from "./definitions";
 import { appelerClaude, executerAgent, type Fichier } from "./run";
 import { alerterCreateur } from "@/lib/alerte-createur";
@@ -155,9 +157,11 @@ export async function reagirAuCommentaire(
         const { data: sf } = await db.from("savoir_faire").select("id, titre, procedure, site")
           .eq("id", r.tache_miya_id ?? "").eq("publie", true).maybeSingle();
         if (!sf) break;
-        const { data: acces } = await db.from("acces").select("id").eq("nom", sf.site ?? "").limit(1).maybeSingle();
-        if (!acces) { await dire(`Pour « ${sf.titre} », ajoutez d'abord votre accès « ${sf.site} » dans Accès.`); break; }
-        return { missionId: await missionDepuisSavoir(db, ownerId, { ...sf, acces_id: acces.id }, "manuel", dossierId) };
+        // Même recherche d'accès que « Demander à Miya » : les accès de ce magasin seulement, jamais un autre au hasard
+        const choix = await chercherAcces(db, ownerId, { site: sf.site });
+        if (!choix.acces) { await dire(messageAccesManquant(sf.titre, sf.site, choix.motif)); break; }
+        // La mission emporte le dossier (informations, pièces, choix de la vente) et les autorisations du magasin
+        return { missionId: await missionDepuisSavoir(db, ownerId, { ...sf, acces_id: choix.acces.id }, "manuel", dossierId) };
       }
     }
     return {};

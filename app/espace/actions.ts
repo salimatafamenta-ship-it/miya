@@ -11,7 +11,8 @@ import { reagirAuCommentaire } from "@/lib/agents/commentaire";
 import { chiffrer, dechiffrer } from "@/lib/crypto";
 import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
 import { missionDepuisSavoir, procedureComplete } from "@/lib/savoirs";
-import { rangerDocument } from "@/lib/missions";
+import { chercherAcces, rangerDocument } from "@/lib/missions";
+import { messageAccesManquant, siteNomme } from "@/lib/versions-action";
 import { verifierOperationVente } from "@/lib/vente-garde";
 import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { reprendreSiDocument } from "@/lib/attente";
@@ -1425,15 +1426,20 @@ export async function lancerTacheMiya(form: FormData) {
   const { data: sf } = await supabase.from("savoir_faire").select("id, titre, procedure, site, publie")
     .eq("id", txt(form, "tache_id")).eq("publie", true).maybeSingle();
   if (!sf) return;
-  const { data: acces } = await supabase.from("acces").select("id").eq("nom", sf.site ?? "").limit(1).maybeSingle();
-  if (!acces) {
-    if (!dossierId) redirect(`/espace/tableau?manque=${encodeURIComponent(sf.site ?? "")}`);
-    await noter(supabase, dossierId, `Tâche « ${sf.titre} » : ajoutez d'abord votre accès « ${sf.site} » dans Accès.`);
+  // Une seule recherche d'accès : ce magasin seulement, le site de la tâche par son nom, sinon le logiciel du magasin
+  const choix = await chercherAcces(supabase, user.id, { site: sf.site });
+  if (!choix.acces) {
+    if (!dossierId) redirect(`/espace/tableau?manque=${encodeURIComponent(siteNomme(sf.site) ? String(sf.site).trim() : "votre logiciel")}`);
+    await noter(supabase, dossierId, messageAccesManquant(sf.titre, sf.site, choix.motif), "ia");
     revalidatePath(`/espace/dossiers/${dossierId}`);
     return;
   }
-  const missionId = await missionDepuisSavoir(supabase, user.id, { ...sf, acces_id: acces.id }, "manuel", dossierId);
-  if (dossierId) await noter(supabase, dossierId, `Tâche Miya lancée : ${sf.titre}.`);
+  // Depuis un dossier, la mission emporte le dossier ; les autorisations du magasin s'appliquent toujours
+  const missionId = await missionDepuisSavoir(supabase, user.id, { ...sf, acces_id: choix.acces.id }, "manuel", dossierId,
+    "", [], undefined, { autorisations: true });
+  // Pas de mission (le magasin s'en occupe lui-même) : le message est déjà dans le fil du dossier
+  if (dossierId && missionId) await noter(supabase, dossierId, `Tâche Miya lancée : ${sf.titre}.`);
+  if (dossierId) revalidatePath(`/espace/dossiers/${dossierId}`);
   if (missionId) redirect(`/espace/missions/${missionId}`);
 }
 
