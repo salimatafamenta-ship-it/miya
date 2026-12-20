@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useLayoutEffect, useRef, useState, useTransition, type CSSProperties } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { basculerPlanification } from "@/app/espace/actions";
 import {
@@ -132,7 +133,9 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
     const e = [etatFicheChamps(f, d.champs), ...chemins(f).map(etatChemin)];
     return e.includes("trou") ? "trou" : e.includes("conf") ? "conf" : "pret";
   };
-  const lookF = (f: FicheNorme) => (f.genre === "autre" && etatF(f) !== "pret" ? LIBRE : LOOK[etatF(f)]);
+  // Autre site sans rien d'écrit (fournisseur de montures, outil ajouté au catalogue) : jamais « prête »
+  const vide = (f: FicheNorme) => !Object.values(f.reponses ?? {}).some((v) => String(v ?? "").trim());
+  const lookF = (f: FicheNorme) => (f.genre === "autre" && (etatF(f) !== "pret" || vide(f)) ? LIBRE : LOOK[etatF(f)]);
   const etatP = (pid: string): Etat => { const ch = chaine(pid); return ch.length && ch.every((a) => a.essayee) ? "pret" : "conf"; };
   const lecteursDe = (g: GenreFiche) => d.actions.filter((a) => a.genres.includes(g));
   const utilesDe = (g: GenreFiche) => { const l = new Set(lecteursDe(g).map((a) => a.id)); return d.parcours.filter((p) => p.chaine.some((id) => l.has(id))); };
@@ -921,6 +924,8 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
         <span style={{ fontSize: 15, fontWeight: 650, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>{fil}</span>
         <span style={{ flex: 1 }} />
         {vue === "plateau" && <button className="nm-btn" onClick={() => maj({ vue: "inscrit", sel: "" })} style={{ flex: "none", minHeight: 40, padding: "6px 14px", fontSize: 14, whiteSpace: "nowrap" }}>Voir comme un opticien qui s’inscrit</button>}
+        {/* Le suivi des vraies inscriptions n'a pas encore d'entrée dans le menu : on y va d'ici */}
+        {vue === "plateau" && <Link href="/espace/admin/inscriptions" className="nm-btn" style={{ flex: "none", minHeight: 40, padding: "6px 14px", fontSize: 14, whiteSpace: "nowrap" }}>Suivi des inscriptions</Link>}
         <div className="nm-jauge" aria-hidden>
           <span style={{ width: `${pcV}%`, background: "var(--nm-ok)", transition: "width .5s" }} />
           <span style={{ width: `${pcA}%`, background: "var(--nm-ambre-point)", transition: "width .5s" }} />

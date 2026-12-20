@@ -5,9 +5,14 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { CHAMPS_IDS, ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
 import { missionDepuisSavoir } from "@/lib/savoirs";
+import { chercherAcces } from "@/lib/missions";
+import { messageAccesManquant } from "@/lib/versions-action";
 import { AGENTS, getAgent } from "./definitions";
 import { appelerClaude, executerAgent, type Fichier } from "./run";
 import { alerterCreateur } from "@/lib/alerte-createur";
+import { AGENT_CONFIRMATION, confirmationValide, messageConfirmation, questionSuiviPec, reponseSuiviPec, sensibleDeLaDecision, type MissionSuivie, type PecSuivie } from "@/lib/conversation-garde";
+import { estUneReprise, instructionsDeReprise } from "@/lib/reprise-mission";
+import { messagePecDejaEnvoyee, pecDejaEnvoyee } from "@/lib/garde-mission";
 
 const SYSTEM = `Tâche : l'opticien vient d'écrire un commentaire dans le fil d'un dossier client.
 Tu es Miya, son assistante : lis le commentaire avec tout le contexte du dossier et AGIS.
@@ -66,8 +71,21 @@ export async function reagirAuCommentaire(
     return {};
   }
 
-  const { data: d } = await db.from("dossiers").select("titre, type, etape, champs, resume").eq("id", dossierId).maybeSingle();
+  const { data: d } = await db.from("dossiers").select("titre, type, etape, champs, resume").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
   if (!d) return {};
+
+  // « Où en est ma PEC ? » : le dernier résultat enregistré, sans relancer la demande ni appeler l'IA
+  if (questionSuiviPec(commentaire)) {
+    const { data: pec } = await db.from("prises_en_charge")
+      .select("id, statut, numero_pec, organisme, plateforme, montant_demande, montant_accorde, date_validite, motif, details, updated_at")
+      .eq("dossier_id", dossierId).eq("owner_id", ownerId).order("created_at", { ascending: false }).limit(1).maybeSingle();
+    const { data: mission } = pec
+      ? await db.from("missions").select("statut, resultat, donnees").eq("pec_id", pec.id).eq("owner_id", ownerId)
+        .order("created_at", { ascending: false }).limit(1).maybeSingle()
+      : { data: null };
+    await dire(reponseSuiviPec((pec as PecSuivie | null) ?? null, (mission as MissionSuivie | null) ?? null));
+    return {};
+  }
   const titreDossier = d.titre as string;
   const [{ data: obs }, { data: missions }, { data: taches }, { data: docs }, { data: savoirs }] = await Promise.all([
     db.from("observations").select("auteur, agent_id, texte, created_at").eq("dossier_id", dossierId)
@@ -91,12 +109,15 @@ export async function reagirAuCommentaire(
     `Tâches navigateur publiées :\n${(savoirs ?? []).map((s) => `- id ${s.id} : ${s.titre}${s.site ? ` (${s.site})` : ""}`).join("\n") || "aucune"}`,
   ].join("\n\n");
 
+  // « Je confirme » juste après une demande de confirmation de Miya : valable pour cette demande seulement
+  const confirme = confirmationValide(commentaire, obs ?? []);
   let r: z.infer<typeof SCHEMA>;
   try {
     r = await appelerClaude({
       system: SYSTEM, schema: SCHEMA, effort: "medium", fichiers: [],
       suivi: { ownerId, route: "commentaire", categorie: "commentaire" },
-      texte: `${contexte}\n\nNOUVEAU COMMENTAIRE DE L'OPTICIEN :\n${commentaire}`,
+      texte: `${contexte}\n\nNOUVEAU COMMENTAIRE DE L'OPTICIEN :\n${commentaire}` + (confirme
+        ? "\n\nL'opticien confirme la demande juste avant ton message « Confirmation nécessaire » : exécute cette demande-là, et elle seule." : ""),
     });
   } catch (e) {
     const panne = (e instanceof Anthropic.APIError && /credit balance/i.test(e.message)) || e instanceof Anthropic.AuthenticationError;
@@ -110,6 +131,18 @@ export async function reagirAuCommentaire(
     return { erreur: msg };
   }
 
+  // Annuler une PEC, annuler une commande, modifier une facture déjà émise : rien n'est fait sans « Je confirme »
+  const sensible = sensibleDeLaDecision(commentaire, {
+    action: r.action, agentId: r.agent_id, consigne: r.consigne,
+    entrees: Object.fromEntries(r.agent_entrees.map((e) => [e.cle, e.valeur])),
+    tacheTitre: r.action === "tache_miya" ? (savoirs ?? []).find((x) => x.id === r.tache_miya_id)?.titre ?? null : null,
+    typeMission: (missions ?? []).find((m) => m.id === r.mission_id)?.type ?? null,
+  });
+  if (sensible && !confirme) {
+    await dire(messageConfirmation(sensible), AGENT_CONFIRMATION);
+    return {};
+  }
+
   // Champs, étape, tâches : ce que le commentaire dit clairement
   const appris = Object.fromEntries(r.champs_a_modifier.filter((c) => c.valeur.trim()).map((c) => [c.champ, c.valeur.trim()]));
   const maj: Record<string, unknown> = { updated_at: new Date().toISOString() };
@@ -119,10 +152,12 @@ export async function reagirAuCommentaire(
   for (const titre of r.taches_a_creer.filter((t) => t.trim())) {
     await db.from("taches").insert({ owner_id: ownerId, dossier_id: dossierId, titre, type: "autre", source: "agent" });
   }
+  // Action retenue par un garde-fou : Miya a déjà dit pourquoi, sa réponse prévue (« Je lance… ») n'est pas écrite
+  let retenue = false;
   const res = await agir(r);
   // La réponse va dans la conversation, avec le lien pour suivre la mission en direct
   const lien = res.missionId ? `\n/espace/missions/${res.missionId}` : "";
-  if ((r.repondre && r.reponse.trim()) || lien) await dire(`${r.reponse.trim() || "C'est parti."}${lien}`);
+  if (!retenue && ((r.repondre && r.reponse.trim()) || lien)) await dire(`${r.reponse.trim() || "C'est parti."}${lien}`);
   return res;
 
   async function agir(r: z.infer<typeof SCHEMA>): Promise<Reaction> {
@@ -130,22 +165,27 @@ export async function reagirAuCommentaire(
     switch (r.action) {
       case "relancer_mission": {
         if (!mission || !ARRETEES.includes(mission.statut)) break;
-        await db.from("missions").update({ statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString() }).eq("id", mission.id);
+        await reprendre(mission.id, ARRETEES);
         if (r.consigne?.trim()) await db.from("commandes_mission").insert({ mission_id: mission.id, type: "consigne", donnees: { texte: r.consigne.trim() } });
         return { missionId: mission.id };
       }
       case "consigne_mission": {
         if (!mission || !ACTIVES.includes(mission.statut)) break;
         await db.from("commandes_mission").insert({ mission_id: mission.id, type: "consigne", donnees: { texte: (r.consigne || commentaire).trim() } });
-        if (mission.statut === "besoin_humain") {
-          await db.from("missions").update({ statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString() }).eq("id", mission.id);
-        }
+        if (mission.statut === "besoin_humain") await reprendre(mission.id, ["besoin_humain"]);
         return { missionId: mission.id };
       }
       case "agent": {
         const agent = r.agent_id ? getAgent(r.agent_id) : undefined;
         if (!agent) break;
         const entrees = Object.fromEntries(r.agent_entrees.map((e) => [e.cle, e.valeur]));
+        // Une demande de prise en charge déjà envoyée ou accordée : pas de nouvelle demande, c'est dit dans le fil
+        if (agent.id === "prise_en_charge" && !/annul/i.test(entrees.operation ?? "")) {
+          const { data: pecs } = await db.from("prises_en_charge").select("statut, numero_pec, organisme")
+            .eq("dossier_id", dossierId).eq("owner_id", ownerId).order("created_at", { ascending: false });
+          const envoyee = pecDejaEnvoyee(pecs ?? []);
+          if (envoyee) { await dire(messagePecDejaEnvoyee(envoyee), "robot"); retenue = true; return {}; }
+        }
         const fichiers = r.utiliser_documents || agent.fichier === "requis" ? await documentsDuDossier(db, docs ?? []) : [];
         const res = await executerAgent(db, ownerId, agent.id, { client: titreDossier, ...entrees }, fichiers, { dossierId, conserver: false });
         if (!res.ok) { await dire(`${agent.titre} : ${res.error}`); return { erreur: res.error }; }
@@ -155,12 +195,31 @@ export async function reagirAuCommentaire(
         const { data: sf } = await db.from("savoir_faire").select("id, titre, procedure, site")
           .eq("id", r.tache_miya_id ?? "").eq("publie", true).maybeSingle();
         if (!sf) break;
-        const { data: acces } = await db.from("acces").select("id").eq("nom", sf.site ?? "").limit(1).maybeSingle();
-        if (!acces) { await dire(`Pour « ${sf.titre} », ajoutez d'abord votre accès « ${sf.site} » dans Accès.`); break; }
-        return { missionId: await missionDepuisSavoir(db, ownerId, { ...sf, acces_id: acces.id }, "manuel", dossierId) };
+        // Même recherche d'accès que « Demander à Miya » : les accès de ce magasin seulement, jamais un autre au hasard
+        const choix = await chercherAcces(db, ownerId, { site: sf.site });
+        if (!choix.acces) { await dire(messageAccesManquant(sf.titre, sf.site, choix.motif)); retenue = true; break; }
+        // La mission emporte le dossier (informations, pièces, choix de la vente) et les autorisations du magasin
+        const id = await missionDepuisSavoir(db, ownerId, { ...sf, acces_id: choix.acces.id }, "manuel", dossierId);
+        // Pas de mission (le magasin s'en occupe, ou la demande est déjà envoyée) : le motif est déjà dans le fil
+        if (!id) retenue = true;
+        return { missionId: id };
       }
     }
     return {};
+  }
+
+  /**
+   * Remet une mission arrêtée dans la file, une seule fois : le statut est relu et revérifié au moment de l'écrire
+   * (une réponse, un document ajouté et « Prévenir Miya » arrivant ensemble ne font qu'une reprise). Une mission
+   * déjà commencée reçoit en tête la consigne de reprise prudente.
+   */
+  async function reprendre(id: string, depuis: string[]) {
+    const { data: m } = await db.from("missions").select("statut, instructions, journal, donnees").eq("id", id).eq("owner_id", ownerId).maybeSingle();
+    if (!m || !depuis.includes(m.statut as string)) return;
+    await db.from("missions").update({
+      statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
+      ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
+    }).eq("id", id).eq("owner_id", ownerId).eq("statut", m.statut);
   }
 }
 

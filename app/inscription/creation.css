@@ -1,0 +1,5 @@
+/* Création du compte : la case des conditions garde son texte lisible sur plusieurs lignes. */
+.auth .creation-conditions { align-self:stretch; align-items:flex-start; padding:12px 14px; line-height:1.45; font-weight:400; }
+.auth .creation-conditions input { margin-top:1px; }
+.auth .creation-conditions .link { display:inline; min-height:0; padding:0; font-size:inherit; text-decoration:underline; }
+.auth .creation-renvoi .btn { width:100%; justify-content:center; }

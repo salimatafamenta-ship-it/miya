@@ -1,0 +1,4 @@
+/* En-tête de « La norme » sur petit écran : les boutons passent à la ligne au lieu de sortir de l'écran */
+@media (max-width: 900px) {
+  #norme .nm-tete { flex-wrap: wrap; height: auto; min-height: 52px; padding-top: 6px; padding-bottom: 6px; row-gap: 6px; }
+}

@@ -5,6 +5,7 @@ import { FormBoiteMail } from "@/components/FormBoiteMail";
 import { FenetreAction } from "@/components/FenetreAction";
 import { OngletsParametres } from "@/components/OngletsParametres";
 import { basculerModeDemo, basculerPlanif } from "../actions";
+import { reponsesManquantes } from "@/lib/inscription-serveur";
 import {
   BADGE_ABONNEMENT, BADGE_FACTURE, LIBELLE_ABONNEMENT, LIBELLE_FACTURE, dateFr, euros, prixEffectif, ttc,
   type StatutAbonnement, type StatutFacture,
@@ -20,13 +21,14 @@ export default async function ReglagesPage({ searchParams }: { searchParams: Pro
   const { abonnement: alerteAbonnement, action } = await searchParams;
   const { supabase, user } = await requireUser();
   const admin = user.app_metadata?.role === "admin";
-  const [{ data: boite }, { data: planifs }, { data: mag }, { data: abo }, { data: facturesAbo }, { data: plateforme }] = await Promise.all([
+  const [{ data: boite }, { data: planifs }, { data: mag }, { data: abo }, { data: facturesAbo }, { data: plateforme }, manques] = await Promise.all([
     supabase.from("boites_mail").select("email").maybeSingle(),
     supabase.from("taches_planifiees").select("id, type, actif, derniere_execution").order("type"),
     supabase.from("magasins").select("mode_demo").maybeSingle(),
     supabase.from("abonnements").select("statut, essai_fin, prix_mensuel_ht, debut").maybeSingle(),
     supabase.from("factures_abonnement").select("id, numero, periode_debut, montant_ht, taux_tva, statut, echeance").neq("statut", "annulee").order("periode_debut", { ascending: false }).limit(12),
     supabase.from("plateforme_parametres").select("prix_mensuel_ht").eq("id", 1).maybeSingle(),
+    reponsesManquantes(supabase, user.id),
   ]);
   const demo = mag?.mode_demo === true;
   const statutAbo = (abo?.statut ?? "essai") as StatutAbonnement;
@@ -111,6 +113,11 @@ export default async function ReglagesPage({ searchParams }: { searchParams: Pro
       <section className="section" aria-labelledby="titre-magasin">
         <h2 id="titre-magasin">Mon magasin</h2>
         <ul className="groupe-reglages">
+          <li><Link href="/bienvenue?reprendre=1" className="reglage"><span className="ligne-texte"><strong>Compléter les réponses manquantes</strong><small>{manques?.nombre
+            ? `${manques.nombre} question${manques.nombre > 1 ? "s" : ""} sans réponse. Miya ouvre la première ; vos réponses actuelles et vos autorisations ne changent pas.`
+            : manques ? "Toutes les questions ont une réponse. Vous pouvez les relire et les modifier."
+            : "Miya ouvre la première question sans réponse ; vos réponses actuelles et vos autorisations ne changent pas."}</small></span>
+            {!!manques?.nombre && <span className="chip attention">{manques.nombre}</span>}<ChevronRight size={20} strokeWidth={1.75} aria-hidden /></Link></li>
           <li><Link href="/bienvenue/configuration" className="reglage"><span className="ligne-texte"><strong>Configuration du magasin</strong><small>Mon magasin, mes outils, mes habitudes et autorisations : voir ce qui manque et le compléter</small></span><ChevronRight size={20} strokeWidth={1.75} aria-hidden /></Link></li>
           <li><Link href="/espace/acces" className="reglage"><span className="ligne-texte"><strong>Sites et accès</strong><small>Accès de l&apos;assistant (logiciel, plateformes, verriers)</small></span><ChevronRight size={20} strokeWidth={1.75} aria-hidden /></Link></li>
           <li><Link href="/espace/magasin" className="reglage"><span className="ligne-texte"><strong>Identité du magasin</strong><small>Coordonnées, SIRET, ADELI, mentions de facture</small></span><ChevronRight size={20} strokeWidth={1.75} aria-hidden /></Link></li>

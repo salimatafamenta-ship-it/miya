@@ -5,11 +5,12 @@ import { z } from "zod";
 import { requireUser } from "@/lib/supabase/server";
 import { facturationPreparee, garantieConfirmee, lireMontantCentimes, type SuiviVente } from "@/lib/vente-suivi";
 import { RESPONSABLES_VERRES, type ChoixVente } from "@/lib/vente";
+import { etapeCommandee } from "@/lib/accord-pec";
 
 export async function actualiserSuiviVente(id: string, operation: "garanties" | "indisponibles" | "autoriser" | "commande", form: FormData) {
   if (!z.uuid().safeParse(id).success) return { ok: false, message: "Dossier invalide." };
   const { supabase, user } = await requireUser();
-  const { data: dossier } = await supabase.from("dossiers").select("champs, updated_at").eq("id", id).eq("owner_id", user.id).maybeSingle();
+  const { data: dossier } = await supabase.from("dossiers").select("etape, champs, updated_at").eq("id", id).eq("owner_id", user.id).maybeSingle();
   if (!dossier) return { ok: false, message: "Ce dossier n’est pas accessible." };
   const champs = (dossier.champs ?? {}) as { vente?: ChoixVente; vente_suivi?: SuiviVente } & Record<string, unknown>;
   const vente = champs.vente;
@@ -44,6 +45,13 @@ export async function actualiserSuiviVente(id: string, operation: "garanties" | 
   const { data: maj } = await supabase.from("dossiers").update({ champs: { ...champs, vente_suivi: suivi }, updated_at: new Date().toISOString() })
     .eq("id", id).eq("owner_id", user.id).eq("updated_at", dossier.updated_at).select("id").maybeSingle();
   if (!maj) return { ok: false, message: "Le dossier a changé. Rechargez-le avant de réessayer." };
+  // Une commande réellement passée, avec sa référence : c'est la preuve qui fait passer le dossier du devis à « Commandé »
+  const commandee = operation === "commande" ? etapeCommandee(dossier.etape as string | null, { ...champs, vente_suivi: suivi }) : null;
+  if (commandee) {
+    const { data: passe } = await supabase.from("dossiers").update({ etape: commandee }).eq("id", id).eq("owner_id", user.id).eq("etape", "devis").select("id").maybeSingle();
+    if (passe) await supabase.from("observations").insert({ dossier_id: id, auteur: "opticien",
+      texte: "Commande confirmée avec sa référence dans le suivi de la vente : le dossier passe à « Commandé »." });
+  }
   revalidatePath(`/espace/dossiers/${id}`);
   return { ok: true, message: "Suivi de la vente enregistré." };
 }

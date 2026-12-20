@@ -6,6 +6,8 @@ import { sujetsDe } from "@/lib/connaissances";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { genererPdf } from "@/lib/pdf";
 import type { Fichier } from "@/lib/agents/run";
+import { choisirAcces, marquerNonUtilises, reponsesDesFiches, siteNomme, type AccesChoisi, type AccesConnu } from "@/lib/versions-action";
+import { blocAutorisations, gardeMission, messageDejaEnCours, messagePecDejaEnvoyee, missionMemeOperation, operationDuType, pecDejaEnvoyee, STATUTS_EN_COURS } from "@/lib/garde-mission";
 
 type TypeAcces = "logiciel" | "portail_mutuelle" | "verrier";
 
@@ -23,13 +25,41 @@ export async function rangerDocument(
   return (data?.id as string) ?? null;
 }
 
-async function trouverAcces(db: SupabaseClient, ownerId: string, type: TypeAcces, indice?: string | null) {
-  const { data } = await db.from("acces").select("id, nom").eq("owner_id", ownerId).eq("type", type);
-  if (!data?.length) return null;
-  const i = (indice ?? "").toLowerCase();
-  const trouve = data.find((a) => i && (a.nom.toLowerCase().includes(i) || i.includes(a.nom.toLowerCase())));
-  // Logiciel du magasin : un seul en pratique, même s'il a été enregistré deux fois
-  return trouve ?? (data.length === 1 || type === "logiciel" ? data[0] : null);
+type Parametres = Record<string, unknown> | null | undefined;
+
+/**
+ * La recherche d'accès, la même pour tous les lancements : seulement les accès de ce magasin, par type quand la
+ * mission le fixe, par nom de site sinon ; un parcours sans site prend le logiciel du magasin. Ni identifiant
+ * ni mot de passe ne sont lus ici. « parametres » : les réglages du magasin, s'ils sont déjà chargés.
+ */
+export async function chercherAcces(
+  db: SupabaseClient, ownerId: string, demande: { type?: TypeAcces | null; site?: string | null }, parametres?: Parametres,
+): Promise<AccesChoisi<AccesConnu>> {
+  let p = parametres;
+  if (p === undefined) {
+    const { data: mag } = await db.from("magasins").select("parametres").eq("owner_id", ownerId).maybeSingle();
+    p = (mag?.parametres as Record<string, unknown> | null) ?? null;
+  }
+  const { data } = await db.from("acces").select("id, nom, type, url").eq("owner_id", ownerId).order("created_at");
+  const liste = marquerNonUtilises((data ?? []) as AccesConnu[], reponsesDesFiches(p?.connaissances));
+  return choisirAcces(liste, { type: demande.type ?? null, site: demande.site ?? null, logiciel: typeof p?.logiciel === "string" ? p.logiciel : "" });
+}
+
+/** L'accès du magasin pour un type de site et un nom, ou null. */
+export async function trouverAcces(db: SupabaseClient, ownerId: string, type: TypeAcces | null, indice?: string | null, parametres?: Parametres) {
+  return (await chercherAcces(db, ownerId, { type, site: indice }, parametres)).acces;
+}
+
+/**
+ * La mission déjà en cours sur ce dossier pour la même opération (même parcours ou action, même type d'ancienne
+ * mission, ou même opération principale), ou null. Toujours limitée au magasin.
+ */
+export async function missionEnCoursDuDossier(
+  db: SupabaseClient, ownerId: string, dossierId: string, cible: { type: string; savoirFaireId?: string | null; donnees?: unknown },
+): Promise<string | null> {
+  const { data } = await db.from("missions").select("id, type, statut, donnees")
+    .eq("owner_id", ownerId).eq("dossier_id", dossierId).in("statut", [...STATUTS_EN_COURS]);
+  return missionMemeOperation(data ?? [], cible);
 }
 
 /**
@@ -41,26 +71,56 @@ export async function creerMission(db: SupabaseClient, ownerId: string, m: {
   titre: string; instructions: string; donnees?: Record<string, unknown>;
   dossierId: string | null; pecId?: string | null; documentIds?: string[];
   acces: TypeAcces; indiceAcces?: string | null; autonomie: string;
+  /**
+   * L'indice du site principal n'est qu'une supposition (plateforme « à confirmer » remplacée par le nom de la
+   * mutuelle) : il sert à retrouver un accès existant, jamais à en créer un.
+   */
+  indiceIncertain?: boolean;
   /** Autres sites utilisés dans la même mission (ex. le logiciel puis la plateforme de tiers payant) */
-  autresAcces?: { acces: TypeAcces; indice?: string | null }[];
+  autresAcces?: { acces: TypeAcces; indice?: string | null; incertain?: boolean }[];
 }) {
-  const sites = [{ acces: m.acces, indice: m.indiceAcces ?? null }, ...(m.autresAcces ?? [])];
+  // Jamais deux fois la même opération sur un dossier : la mission déjà en cours est rendue (l'archivage d'une
+  // pièce n'est pas concerné : chaque pièce a sa mission)
+  if (m.dossierId && m.type !== "archiver_document" && m.donnees?.demo !== true) {
+    const deja = await missionEnCoursDuDossier(db, ownerId, m.dossierId, { type: m.type, donnees: m.donnees });
+    if (deja) {
+      await db.from("observations").insert({ owner_id: ownerId, dossier_id: m.dossierId, auteur: "ia", agent_id: "robot", texte: messageDejaEnCours(m.titre) });
+      return deja;
+    }
+  }
+  const sites = [{ acces: m.acces, indice: m.indiceAcces ?? null, incertain: m.indiceIncertain === true }, ...(m.autresAcces ?? [])];
   // Première fois sur ce sujet / cette plateforme / ce verrier : fenêtre de questions pour l'opticien
   await demanderSiNouveau(db, ownerId, sujetsDe({
     typeMission: m.type,
     plateforme: sites.filter((x) => x.acces === "portail_mutuelle").map((x) => x.indice).join(" ") || null,
     verrier: sites.filter((x) => x.acces === "verrier").map((x) => x.indice).join(" ") || null,
   }));
-  const trouves = await Promise.all(sites.map((s) => trouverAcces(db, ownerId, s.acces, s.indice)));
+  const { data: mag } = await db.from("magasins").select("robot, parametres").eq("owner_id", ownerId).maybeSingle();
+  const parametres = (mag?.parametres as Record<string, unknown> | null) ?? null;
+  // Ce que le magasin a autorisé pour l'opération que cette mission envoie ou valide (jamais pour une démonstration)
+  const operation = m.donnees?.demo === true ? null : operationDuType(m.type);
+  const garde = operation ? gardeMission({ principale: operation, autres: [] }, parametres, m.autonomie, "manuel", m.titre) : null;
+  if (garde && !garde.creer) {
+    await db.from("taches").insert({
+      owner_id: ownerId, type: "autre", source: "agent", dossier_id: m.dossierId,
+      titre: `${m.titre} : à faire par vous`, detail: garde.message ?? "",
+    });
+    if (m.dossierId) {
+      await db.from("observations").insert({ owner_id: ownerId, dossier_id: m.dossierId, auteur: "ia", agent_id: "robot", texte: garde.message ?? "" });
+    }
+    return null;
+  }
+  const choix = await Promise.all(sites.map((s) => chercherAcces(db, ownerId, { type: s.acces, site: s.indice }, parametres)));
+  const trouves: ({ id: string; nom: string } | null)[] = choix.map((c) => c.acces);
   // Robot du magasin (Chrome avec le compte Google du magasin) : un site manquant est trouvé par Miya
   // elle-même (recherche, puis Chrome remplit le mot de passe) ; elle retient ensuite son adresse.
-  const { data: mag } = await db.from("magasins").select("robot, parametres").eq("owner_id", ownerId).maybeSingle();
   if (mag?.robot === "local") {
-    const logiciel = String((mag.parametres as Record<string, unknown> | null)?.logiciel ?? "").trim();
+    const logiciel = String(parametres?.logiciel ?? "").trim();
     for (const [i, s] of sites.entries()) {
       // Sans nom précis, le logiciel est celui déclaré dans le questionnaire d'accueil
       const indice = s.indice?.trim() || (s.acces === "logiciel" ? logiciel : "");
-      if (trouves[i] || !indice || indice === "Je ne sais pas") continue;
+      // Un site que le magasin dit ne pas utiliser n'est jamais recréé ; un portail supposé n'est jamais inventé
+      if (trouves[i] || choix[i].motif === "indisponible" || !indice || indice === "Je ne sais pas" || s.incertain || !siteNomme(indice)) continue;
       const nom = indice;
       const { data: cree } = await db.from("acces").insert({
         owner_id: ownerId, nom, type: s.acces,
@@ -73,7 +133,15 @@ export async function creerMission(db: SupabaseClient, ownerId: string, m: {
   const manquant = sites.findIndex((_, i) => !trouves[i]);
   if (manquant >= 0) {
     const s = sites[manquant];
-    const quoi = { logiciel: "votre logiciel", portail_mutuelle: `la plateforme ${s.indice ?? "de tiers payant"}`, verrier: `le site du verrier ${s.indice ?? ""}` }[s.acces];
+    // Plateforme pas encore connue (« tiers payant », « Je ne sais pas ») : l'opticien la lit sur la carte du client
+    const plateforme = siteNomme(s.indice) && !s.incertain ? `la plateforme ${s.indice}` : "la plateforme de tiers payant du client (lisez-la sur sa carte mutuelle et notez-la dans le dossier)";
+    const quoi = { logiciel: "votre logiciel", portail_mutuelle: plateforme, verrier: `le site du verrier ${s.indice ?? ""}` }[s.acces];
+    if (choix[manquant].motif === "indisponible") {
+      const texte = `Je n'ai pas pu partir sur « ${m.titre} » : vous avez indiqué ne pas utiliser ${quoi}, ou cet accès est suspendu. Vérifiez-le dans « Sites et accès » (ou votre réponse dans « Mes outils »), puis relancez la mission.`;
+      await db.from("taches").insert({ owner_id: ownerId, type: "acces", source: "agent", dossier_id: m.dossierId, titre: `${m.titre} : vérifiez l'accès à ${quoi}`, detail: texte });
+      if (m.dossierId) await db.from("observations").insert({ owner_id: ownerId, dossier_id: m.dossierId, auteur: "ia", agent_id: "robot", texte });
+      return null;
+    }
     await db.from("taches").insert({
       owner_id: ownerId, type: "acces", source: "agent", dossier_id: m.dossierId,
       titre: `${m.titre} : ajoutez l'accès à ${quoi}`,
@@ -92,8 +160,12 @@ export async function creerMission(db: SupabaseClient, ownerId: string, m: {
   const { data } = await db.from("missions").insert({
     owner_id: ownerId, dossier_id: m.dossierId, pec_id: m.pecId ?? null, acces_id: principal.id,
     autres_acces_ids: autres.map((a) => a.id),
-    type: m.type, titre: m.titre, instructions: m.instructions, donnees: m.donnees ?? {},
-    document_ids: m.documentIds ?? [], statut: m.autonomie === "validation" ? "a_valider" : "en_attente",
+    // Les décisions du magasin pour cette opération suivent les instructions (rien d'ajouté s'il n'y a rien à dire)
+    type: m.type, titre: m.titre, instructions: m.instructions + blocAutorisations(garde?.consignes ?? []), donnees: m.donnees ?? {},
+    document_ids: m.documentIds ?? [],
+    // La réponse du magasin pour cette opération passe avant son réglage général ; sans opération connue, réglage général
+    statut: garde?.principale ? (garde.principale.decision === "valider" ? "a_valider" : "en_attente")
+      : m.autonomie === "validation" ? "a_valider" : "en_attente",
   }).select("id").single();
   return data?.id ?? null;
 }
@@ -210,6 +282,19 @@ export async function missionDemo(db: SupabaseClient, ownerId: string, agentId: 
 }
 
 /**
+ * Une demande de prise en charge à ne pas refaire sur ce dossier : déjà envoyée ou accordée, ou une mission de
+ * demande déjà en cours. Rend le message à écrire dans le fil (et la mission en cours), ou null.
+ */
+async function demandeDejaFaite(db: SupabaseClient, ownerId: string, dossierId: string): Promise<{ message: string; missionId: string | null } | null> {
+  const { data: pecs } = await db.from("prises_en_charge").select("statut, numero_pec, organisme")
+    .eq("owner_id", ownerId).eq("dossier_id", dossierId).order("created_at", { ascending: false });
+  const envoyee = pecDejaEnvoyee(pecs ?? []);
+  if (envoyee) return { message: messagePecDejaEnvoyee(envoyee), missionId: null };
+  const enCours = await missionEnCoursDuDossier(db, ownerId, dossierId, { type: "dossier_pec_complet" });
+  return enCours ? { message: messageDejaEnCours("Demande de prise en charge"), missionId: enCours } : null;
+}
+
+/**
  * Après chaque agent : ce que Claude doit faire lui-même sur le web
  * (envoyer / annuler la PEC, commander les verres, archiver chaque document).
  */
@@ -259,7 +344,12 @@ export async function missionsApresAgent(db: SupabaseClient, ownerId: string, ct
     const brute = String(o.plateforme ?? "");
     const sure = !!brute && brute.length <= 30 && !/confirmer|vérifier|je ne sais|^autre|\(/i.test(brute);
     const plateforme = sure ? brute : String(o.organisme ?? "").trim() || "tiers payant";
-    if (o.operation === "demande") {
+    // Une demande déjà envoyée ou accordée, ou déjà en cours, sur ce dossier : pas de nouvelle demande
+    const dejaEnvoyee = o.operation === "demande" && dossierId ? await demandeDejaFaite(db, ownerId, dossierId) : null;
+    if (dejaEnvoyee) {
+      principale = dejaEnvoyee.missionId;
+      await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot", texte: dejaEnvoyee.message });
+    } else if (o.operation === "demande") {
       const { data: pec } = await db.from("prises_en_charge").insert({
         owner_id: ownerId, dossier_id: dossierId, run_id: ctx.runId, client_nom: client,
         organisme: o.organisme, plateforme, montant_demande: o.montant_demande_mutuelle, details: o,
@@ -272,7 +362,7 @@ export async function missionsApresAgent(db: SupabaseClient, ownerId: string, ct
       const horsPlateforme = envoi.mode !== "plateforme";
       principale = await creerMission(db, ownerId, {
         type: "dossier_pec_complet", titre: `Dossier PEC complet — ${client} (${plateforme})`,
-        acces: "logiciel", autresAcces: horsPlateforme ? [] : [{ acces: "portail_mutuelle", indice: plateforme }],
+        acces: "logiciel", autresAcces: horsPlateforme ? [] : [{ acces: "portail_mutuelle", indice: plateforme, incertain: !sure }],
         autonomie, dossierId, pecId: pec?.id, donnees: { ...o, ...(horsPlateforme ? { mode_envoi_pec: envoi.mode } : {}) },
         instructions: instructionsDossierPec(o, client, plateforme, regles) + (horsPlateforme ? consigneHorsPlateforme(envoi.nom, envoi.mode) : "") +
           `\nÉtapes connues sur la plateforme : ${((o.etapes_portail as string[]) ?? []).join(" ; ") || "aucune"}.` +
@@ -287,10 +377,19 @@ export async function missionsApresAgent(db: SupabaseClient, ownerId: string, ct
       if (pec) await db.from("prises_en_charge").update({ statut: "annulation_demandee", motif: o.motif_annulation ?? "" }).eq("id", pec.id);
       principale = await creerMission(db, ownerId, {
         type: "annuler_pec", titre: `Annulation de la prise en charge n° ${o.numero_pec ?? "?"} — ${client}`,
-        acces: "portail_mutuelle", indiceAcces: plateforme, autonomie, dossierId, pecId: pec?.id ?? null, donnees: o,
+        acces: "portail_mutuelle", indiceAcces: plateforme, indiceIncertain: !sure, autonomie, dossierId, pecId: pec?.id ?? null, donnees: o,
         instructions: `Sur la plateforme ${plateforme}, retrouve la prise en charge n° ${o.numero_pec ?? "(chercher par bénéficiaire)"} de « ${client} » et annule-la. Motif : ${o.motif_annulation ?? "non précisé"}. Si l'annulation en ligne est impossible, utilise la messagerie de la plateforme avec ce message : ${o.message_mutuelle ?? ""}. Télécharge la confirmation d'annulation si elle est proposée.${consigneDoutes}`,
       });
     }
+  }
+
+  // La même opération déjà en cours sur ce dossier : ni facture, ni bon de commande, ni mission en double
+  const AUTRES: Record<string, string> = { facturation: "facturer_logiciel", commande_verres: "commander_verres", adaptation: "adaptation_ordonnance" };
+  const dejaEnCours = AUTRES[agentId] && dossierId ? await missionEnCoursDuDossier(db, ownerId, dossierId, { type: AUTRES[agentId], donnees: o }) : null;
+  if (dejaEnCours) {
+    await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot",
+      texte: messageDejaEnCours({ facturation: "Facturation", commande_verres: "Commande de verres", adaptation: "Renouvellement adapté" }[agentId] ?? agentId) });
+    return dejaEnCours;
   }
 
   // Facture : enregistrée, puis saisie et télétransmise dans le logiciel du magasin par le robot
@@ -348,7 +447,9 @@ Dans terminer_mission, indique l'ancienne correction lue et la nouvelle correcti
       acces: "verrier", indiceAcces: verrier, autonomie, dossierId, documentIds: docId ? [docId] : [], donnees: o,
       instructions: `Sur le site de commande ${verrier}, passe la commande de verres avec exactement ces données : ${JSON.stringify(o)}. Référence de commande : ${o.reference_commande}. Valide la commande et relève le numéro de commande et la date de livraison annoncée.${consigneDoutes}`,
     });
-    if (dossierId) await db.from("dossiers").update({ etape: "commande" }).eq("id", dossierId);
+    // Une mission de commande ne vaut pas commande (cahier, « Retour après accord ») : le dossier reste à son étape.
+    // Il passe à « Commandé » quand la référence est confirmée dans le suivi de la vente ; le passage sur une
+    // commande terminée avec son numéro dépend du robot (worker/robot.ts, lot Robot) et de son redéploiement.
   }
   return principale;
 }

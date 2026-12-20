@@ -73,6 +73,7 @@ export default async function EspaceLayout({ children }: { children: React.React
       { href: "/espace/admin/pilotage", label: "Pilotage", icone: "pilotage" },
       { href: "/espace/admin/tickets", label: "Tickets", icone: "tickets", badge },
       { href: "/espace/admin/clients", label: "Clients", icone: "clients" },
+      { href: "/espace/admin/inscriptions", label: "Suivi des inscriptions", icone: "magasin" },
       { href: "/espace/admin/facturation", label: "Abonnements et facturation", icone: "facturation" },
       { href: "/espace/admin/marketing", label: "Marketing", icone: "marketing" },
     ] },

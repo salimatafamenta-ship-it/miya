@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { accesDuMagasin } from "@/lib/acces-magasin";
 import { etapesDe } from "@/lib/taches-miya";
 import { formationTache, type EssaiCatalogue } from "@/lib/catalogue-miya";
 import { reponsesDeBase, type Carte, type Process } from "@/lib/cartes-plateformes";
@@ -9,6 +10,7 @@ import { CATEGORIES } from "@/lib/categories-acces";
 import { SEP, type ActionNorme, type ChampNorme, type DonneesNorme, type FicheNorme, type GenreFiche, type GroupeParcours, type OuAction, type ParcoursNorme } from "@/lib/norme";
 import { quand, type Plan } from "../taches/[id]/Planification";
 import { TableauNorme } from "./TableauNorme";
+import "./former.css";
 
 const ACQUIS = new Set(["maitrisee", "test_reussi", "validee"]);
 const sansAccent = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -22,7 +24,8 @@ export default async function LaNorme({ searchParams }: { searchParams: Promise<
   const db = createAdminClient();
   const [t, a, e, p, m, l, ca, pr, ch, fn, pl] = await Promise.all([
     supabase.from("savoir_faire").select("id, titre, site, declencheur, publie, etapes, procedure").eq("owner_id", user.id).order("titre"),
-    supabase.from("acces").select("id, nom, type, plateforme_id, mutuelle_id").eq("owner_id", user.id).order("nom"),
+    // Fiche reliée à chaque accès : lue côté serveur, limitée au magasin de la créatrice (le compte connecté ne peut pas lire ces colonnes)
+    accesDuMagasin(user.id),
     supabase.from("missions").select("id, type, statut, donnees, resultat, created_at").eq("owner_id", user.id)
       .not("donnees->>savoir_faire_id", "is", null).order("created_at", { ascending: false }).limit(500),
     db.from("plateformes_tp").select("id, nom").is("owner_id", null).order("nom"),
@@ -37,7 +40,7 @@ export default async function LaNorme({ searchParams }: { searchParams: Promise<
   if (t.error) return <p className="error" role="alert">Impossible de charger ce que Miya sait déjà faire.</p>;
 
   const taches = t.data ?? [];
-  const acces = a.data ?? [];
+  const acces = a;
   const essais = (e.data ?? []) as EssaiCatalogue[];
   const cartes = (ca.data ?? []) as (Carte & { confirmes: string[] | null })[];
   const process = new Map(((pr.data ?? []) as Process[]).map((x) => [x.id, x]));
@@ -135,7 +138,7 @@ export default async function LaNorme({ searchParams }: { searchParams: Promise<
     if (!nom || vus.has(nom.toLowerCase())) continue;
     vus.add(nom.toLowerCase());
     if (x.type === "verrier") connus.verrier!.push([nom, "Déjà dans « Sites & accès »"]);
-    else if (x.type !== "logiciel") connus.autre!.push([nom, titreType.get(x.type) ?? "À classer"]);
+    else if (x.type !== "logiciel") connus.autre!.push([nom, titreType.get(x.type ?? "") ?? "À classer"]);
   }
 
   const donnees: DonneesNorme = { champs, fiches, actions, parcours, connus, pret: !ch.error && !fn.error };
