@@ -17,6 +17,7 @@ import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { reprendreSiDocument } from "@/lib/attente";
 import { CONDITIONS_VENTE, RESPONSABLES_VERRES, TYPES_OPTIQUES, consigneCommande, ligneCorrection, lireVente, suiteDeVente } from "@/lib/vente";
 import { cleExigence, combinerPlans, conditionsManquantes, exigencesPoints, INFOS_DEPART, instantaneProcessus, pointSchema, pointsDisponibles, type Methode, type TacheProcessus } from "@/lib/points-depart";
+import { conditionInformation, lectureTolerante, reglagesSchema, repartirReglages } from "@/lib/departs-createur";
 import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
 import { questionDuRobot } from "@/lib/question-robot";
 import { estTypeAcces, type TypeAcces } from "@/lib/categories-acces";
@@ -1626,17 +1627,36 @@ export async function enregistrerPointDepart(id: string | null, form: FormData) 
   const champ = txt(form, "condition_champ");
   const valeur = txt(form, "condition_valeur");
   const magasinsIds = [...new Set(form.getAll("magasins").map(String))].filter(Boolean);
+  // Ce qui est déjà enregistré : un champ, une pièce ou un réglage que le formulaire ne présente pas garde sa valeur.
+  const { data: existant } = id ? await supabase.from("points_depart").select("requis, documents, condition_information")
+    .eq("id", id).eq("owner_id", user.id).maybeSingle() : { data: null };
+  let niveaux: ReturnType<typeof repartirReglages> | null = null;
+  if (form.has("reglages")) {
+    let brut: unknown = null;
+    try { brut = JSON.parse(txt(form, "reglages")); } catch { /* refusé juste après */ }
+    const saisis = reglagesSchema.safeParse(brut);
+    if (!saisis.success) return { ok: false, message: "Vérifiez le niveau de chaque champ et de chaque pièce." };
+    niveaux = repartirReglages(existant ?? { requis: [], documents: [], condition_information: null }, saisis.data);
+  }
+  const etapeEntree = form.has("etape_entree") ? txt(form, "etape_entree") || null : undefined;
   const lu = pointSchema.safeParse({
     nom: txt(form, "nom"), description: txt(form, "description"), objectif: txt(form, "objectif"), processus_id: processusId,
-    requis: lignesExigences("requis"), documents: lignesExigences("documents"), deja_realise: txt(form, "deja_realise"),
+    requis: niveaux?.requis ?? lignesExigences("requis"), documents: niveaux?.documents ?? lignesExigences("documents"), deja_realise: txt(form, "deja_realise"),
     position: txt(form, "position"), magasin_id: null, magasins_ids: magasinsIds, actif: form.has("actif"), publie: form.has("publie"),
-    contexte: txt(form, "contexte"), condition_information: champ || valeur ? { champ, valeur } : null,
+    contexte: txt(form, "contexte"), condition_information: champ || valeur ? { champ, valeur } : null, etape_entree: etapeEntree,
   });
   if (!lu.success) return { ok: false, message: "Vérifiez le nom, le processus et les prérequis du point de départ." };
   const p = lu.data;
   if (p.condition_information && !p.requis.includes(p.condition_information.champ)) {
     return { ok: false, message: "La condition doit utiliser une information nécessaire de ce point de départ." };
   }
+  // « Facultatif » et « Requis si… » vont dans condition_information. Sans condition, on ne les écrit que si
+  // « Nouvelle vente » sait les lire sans bloquer la vente ; sinon les réglages déjà enregistrés sont gardés.
+  const finsEcrites = Boolean(niveaux) && (Boolean(p.condition_information) || lectureTolerante(conditionsManquantes));
+  const finsVoulues = Boolean(niveaux && (niveaux.fins.facultatifs.length || Object.keys(niveaux.fins.requis_si).length));
+  const ligne = { ...p, condition_information: conditionInformation(existant?.condition_information, p.condition_information ?? null, finsEcrites ? niveaux!.fins : undefined) };
+  const enAttente = finsVoulues && !finsEcrites
+    ? " « Facultatif » et « Requis si… » ne sont pas encore enregistrés : « Nouvelle vente » ne sait pas encore les lire sans bloquer la vente." : "";
   if (magasinsIds.length) {
     const { data: magasins } = await createAdminClient().from("magasins").select("owner_id").in("owner_id", magasinsIds);
     if (new Set(magasins?.map((magasin) => magasin.owner_id)).size !== magasinsIds.length) {
@@ -1686,7 +1706,7 @@ export async function enregistrerPointDepart(id: string | null, form: FormData) 
     if (erreurs.length) return { ok: false, message: erreurs.join(" ") };
     brouillons.push({ id: processusId, titre, description: txt(form, "processus_description").slice(0, 1500),
       etapes, procedure: procedureDepuisEtapes(etapes, new Map(noeuds.map((n) => [n.id, n]))), declencheur: "manuel", publie: p.publie });
-    const { error } = await supabase.rpc("composer_point_depart", { p_point: p, p_id: id, p_briques: brouillons });
+    const { error } = await supabase.rpc("composer_point_depart", { p_point: ligne, p_id: id, p_briques: brouillons });
     if (error) return { ok: false, message: "Le point de départ et ses nouvelles tâches n’ont pas été enregistrés." };
   } else {
     const { data: t } = await supabase.from("savoir_faire").select("id, publie, declencheur, procedure, etapes").eq("id", p.processus_id)
@@ -1694,13 +1714,13 @@ export async function enregistrerPointDepart(id: string | null, form: FormData) 
     if (!t || (p.publie && (!etapesDe(t).length || (!t.publie && !(magasinsIds.length === 1 && magasinsIds[0] === user.id))))) {
       return { ok: false, message: "Pour publier ce départ, choisissez un processus renseigné et publié, ou limitez-le à votre magasin." };
     }
-    const action = id ? supabase.from("points_depart").update(p).eq("id", id).eq("owner_id", user.id) : supabase.from("points_depart").insert(p);
+    const action = id ? supabase.from("points_depart").update(ligne).eq("id", id).eq("owner_id", user.id) : supabase.from("points_depart").insert(ligne);
     const { data, error } = await action.select("id").maybeSingle();
     if (error || !data) return { ok: false, message: "Point de départ non enregistré. Vérifiez la disponibilité du catalogue." };
   }
   revalidatePath("/espace/admin/taches/points-de-depart");
   revalidatePath("/espace/vente");
-  return { ok: true, message: "Point de départ enregistré." };
+  return { ok: true, message: `Point de départ enregistré.${enAttente}` };
 }
 
 export async function creerBriqueProcessus(form: FormData) {
