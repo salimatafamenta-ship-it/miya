@@ -3,6 +3,9 @@
 // ni par la position : renommer ou réordonner un parcours ou un brouillon ne casse rien.
 import type { Etape } from "./dossiers";
 import { consigneDecision, decisionPour, type Decision, type IdOperation } from "./autorisations";
+import { ETAPES_DEPART_CONFIGURATION, consigneDepartParcours, type PointExigences } from "./points-depart";
+import { siteNomme } from "./versions-action";
+import type { OperationsMission } from "./garde-mission";
 
 /** Les 15 parcours publiés par la créatrice, dans l'ordre du cahier. */
 export const PARCOURS = {
@@ -256,21 +259,118 @@ export function brouillonPourMagasin(b: LigneBrouillon | null | undefined, magas
     && (!b.magasins_ids?.length || b.magasins_ids.includes(magasin));
 }
 
+/** Valeur de « Où en est le dossier ? » pour un point de départ publié par la créatrice : « point:<identifiant> ». */
+export const PREFIXE_POINT = "point:";
+
+/** Une ligne « points_depart » telle que la lisent « Nouvelle vente » et l'espace créateur (brouillon relié ou départ publié). */
+export type LignePoint = LigneBrouillon & PointExigences & {
+  description?: string | null; publie?: boolean | null; contexte?: string | null; position?: number | null; etape_entree?: string | null;
+};
+
+/** Ce que la ligne reliée à un choix règle : informations et pièces demandées, étape du dossier à la création. */
+export type ReglagesChoix = {
+  id: string; nom: string; requis: string[]; documents: string[]; condition_information: unknown; etape_entree: string | null;
+};
+
+export type ChoixPropose = {
+  /** Un des sept choix (« devis »…), ou « point:<identifiant> » pour un départ publié par la créatrice. */
+  id: string; numero: number; label: string; aide: string; garde: string; groupe: ChoixDepart["groupe"];
+  disponible: boolean;
+  /** Choix 5 : les réponses possibles à « La commande est-elle déjà partie ? ». */
+  commandePartie?: { oui: boolean; non: boolean };
+  /** La ligne qui règle ce choix : "" pour un choix à une ligne ; « oui » et « non » pour les deux lignes du choix 5. */
+  lignes: Partial<Record<"" | "oui" | "non", ReglagesChoix>>;
+  /** Départ publié par la créatrice : identifiant de sa ligne (il suit le chemin des anciens « points »). */
+  point?: string;
+};
+
+const reglagesDe = (l: LignePoint): ReglagesChoix => ({
+  id: l.id, nom: l.nom, requis: [...(l.requis ?? [])], documents: [...(l.documents ?? [])],
+  condition_information: l.condition_information ?? null, etape_entree: l.etape_entree ?? null,
+});
+const rempli = (x: string | null | undefined) => (x ?? "").trim();
+/** Une ligne proposée dans « Nouvelle vente » : valable pour ce magasin, et pas réservée à « Dossier existant ». */
+const pourNouvelleVente = (l: LignePoint | null | undefined, magasin: string): l is LignePoint =>
+  brouillonPourMagasin(l, magasin) && (l.contexte ?? "tous") !== "existant";
+
 /**
- * Les sept choix tels que l'écran peut les proposer à ce magasin. Un choix relié à un brouillon retiré (inactif)
- * n'est plus proposé pour les prochaines ventes ; les anciennes ventes ne changent pas. Le choix 5 reste proposé
- * tant qu'un de ses deux brouillons existe, avec les réponses possibles à « La commande est-elle déjà partie ? ».
+ * La liste « Où en est le dossier ? » telle que l'opticien de ce magasin la voit dans « Nouvelle vente », et telle
+ * que la créatrice la regarde dans « Points de départ » : une seule source pour l'écran, le serveur et l'aperçu.
+ * - Les sept choix du code, dans l'ordre. Les choix 3, 4 et 7 prennent le libellé et l'aide de leur ligne reliée
+ *   (nom, description) quand ils sont remplis, sinon le texte du code. Le choix 5 garde son texte et sa question
+ *   « La commande est-elle déjà partie ? » : chacune de ses deux lignes règle sa réponse.
+ * - Une ligne retirée, réservée à d'autres magasins ou réglée sur « Dossier existant » rend son choix indisponible.
+ * - Puis chaque autre départ actif et publié, visible du magasin, pour « Nouvelle vente » ou « Les deux », sous
+ *   « J'ai déjà commencé dans mon logiciel », par position puis par nom. Les cinq brouillons n'y sont jamais.
  */
-export function choixDisponibles(lignes: readonly LigneBrouillon[], magasin: string) {
-  const dispo = (cle: keyof typeof BROUILLONS) => brouillonPourMagasin(lignes.find((l) => l.id === BROUILLONS[cle]), magasin);
-  return CHOIX_DEPART.map((c) => {
-    const relies = (c.brouillons ?? []).filter(dispo);
-    return {
-      id: c.id, numero: c.numero, label: c.label, aide: c.aide, garde: c.garde, groupe: c.groupe,
-      disponible: !c.brouillons || relies.length > 0,
-      ...(c.id === "commande" ? { commandePartie: { oui: dispo("commande_passee"), non: dispo("commande_a_passer") } } : {}),
-    };
+export function choixPourMagasin(lignes: readonly LignePoint[], magasin: string): ChoixPropose[] {
+  const parId = new Map(lignes.map((l) => [l.id, l]));
+  const ligne = (cle: keyof typeof BROUILLONS) => {
+    const l = parId.get(BROUILLONS[cle]);
+    return pourNouvelleVente(l, magasin) ? l : null;
+  };
+  const base = CHOIX_DEPART.map((c): ChoixPropose => {
+    const commun = { id: c.id, numero: c.numero, garde: c.garde, groupe: c.groupe };
+    if (c.id === "commande") {
+      const oui = ligne("commande_passee"), non = ligne("commande_a_passer");
+      return { ...commun, label: c.label, aide: c.aide, disponible: !!(oui || non), commandePartie: { oui: !!oui, non: !!non },
+        lignes: { ...(oui ? { oui: reglagesDe(oui) } : {}), ...(non ? { non: reglagesDe(non) } : {}) } };
+    }
+    const l = c.brouillons?.length ? ligne(c.brouillons[0]) : null;
+    return { ...commun, label: rempli(l?.nom) || c.label, aide: rempli(l?.description) || c.aide,
+      disponible: !c.brouillons || !!l, lignes: l ? { "": reglagesDe(l) } : {} };
   });
+  const brouillons = new Set<string>(Object.values(BROUILLONS));
+  const publies = lignes
+    .filter((l) => !brouillons.has(l.id) && !!l.publie && pourNouvelleVente(l, magasin))
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || a.nom.localeCompare(b.nom, "fr"));
+  return [...base, ...publies.map((l, i): ChoixPropose => ({
+    id: `${PREFIXE_POINT}${l.id}`, numero: CHOIX_DEPART.length + i + 1, label: rempli(l.nom), aide: rempli(l.description), garde: "",
+    groupe: "deja_commence", disponible: true, lignes: { "": reglagesDe(l) }, point: l.id,
+  }))];
+}
+
+/** Les sept choix (et les départs publiés) tels que l'écran peut les proposer à ce magasin. Voir choixPourMagasin. */
+export const choixDisponibles = choixPourMagasin;
+
+/** La ligne qui règle le choix pour cette vente (choix 5 : selon la réponse ; « Je ne sais pas » suit « Oui »). */
+export function reglagesDuChoix(c: Pick<ChoixPropose, "id" | "lignes">, commandePartie = ""): ReglagesChoix | null {
+  return (c.id === "commande" ? c.lignes[commandePartie === "non" ? "non" : "oui"] : c.lignes[""]) ?? null;
+}
+
+/** Le choix envoyé par le formulaire : un des sept, ou un départ publié (« point:<identifiant> »). */
+export function lireChoix(valeur: string): { choix: string; point: string | null } {
+  const v = valeur.trim();
+  return v.startsWith(PREFIXE_POINT) ? { choix: "", point: v.slice(PREFIXE_POINT.length) } : { choix: v, point: null };
+}
+
+/** Étape du dossier à la création : celle réglée sur la ligne du départ si elle est valable, sinon `defaut`. */
+export function etapeDuDepart<T extends string>(ligne: { etape_entree?: string | null } | null | undefined, defaut: T): Etape | T {
+  const e = ligne?.etape_entree ?? "";
+  return (ETAPES_DEPART_CONFIGURATION as readonly string[]).includes(e) ? e as Etape : defaut;
+}
+
+/** Le nom du choix tel qu'il est écrit dans le dossier et pour le robot (« Accord déjà reçu », « … · commande à passer »). */
+export function nomDuChoix(label: string, o: { ra?: boolean; commandePartie?: boolean | null } = {}): string {
+  return `${label}${o.ra ? " · Renouvellement adapté" : ""}${o.commandePartie === true ? " · commande déjà partie" : o.commandePartie === false ? " · commande à passer" : ""}`;
+}
+
+/**
+ * Les consignes de départ que « Nouvelle vente » écrit pour le robot, et que « Voir comme l'opticien » montre : « Où en
+ * est le dossier », les garde-fous du choix, le « déjà réalisé » de la ligne reliée et, pour un choix relié à un
+ * brouillon, la consigne « Point de départ ». `depart` : undefined hors brouillon (aucune consigne de point de départ),
+ * null quand le « déjà réalisé » ne cite aucune action (Miya vérifie chaque action).
+ */
+export function consignesDuDepart(o: {
+  id: ChoixDepart["id"]; numero: number; nom: string; commandePartie?: boolean | null; dejaRealise?: string | null;
+  depart?: { debut: string; faites: string[] } | null;
+}): string[] {
+  return [
+    `Où en est le dossier : ${o.numero}. ${o.nom}.`,
+    `Garde-fous (à respecter strictement) :\n${consignesDuChoix(o.id, { commandePartie: o.commandePartie }).map((l) => `- ${l}`).join("\n")}`,
+    ...(o.dejaRealise ? [`Déjà réalisé par le magasin : ${o.dejaRealise}. Vérifie-le dans le logiciel sans le refaire, puis reprends à l’étape suivante.`] : []),
+    ...(o.depart !== undefined ? [consigneDepartParcours(o.depart)] : []),
+  ];
 }
 
 /**
@@ -375,4 +475,50 @@ export function autorisationsSansEnvoi(lignes: readonly AutorisationVente[], san
   if (!sansEnvoi) return [...lignes];
   return lignes.map((l) => l.decision !== "seule" ? l
     : { ...l, decision: "valider", consigne: consigneDecision(l.operation, "valider"), exception: "préparer sans envoyer : rien ne part pour cette vente" });
+}
+
+/** Comment le robot demande la validation de l'opticien (même consigne que les autorisations du magasin). */
+export const CONSIGNE_VALIDATION = "Pour demander la validation : arrête-toi sur le dernier écran sans cliquer sur l'envoi ni sur la validation, " +
+  "puis appelle attendre_validation_humaine si tu as cet outil, sinon demander_prise_en_main, en disant ce qui est prêt.";
+
+/**
+ * Le bloc « Autorisations pour cette vente » écrit dans la mission. Il est le seul bloc d'autorisations d'une vente
+ * lancée depuis « Nouvelle vente » : ses décisions sont toujours au moins aussi prudentes que celles du magasin.
+ */
+export function blocAutorisationsVente(lignes: readonly AutorisationVente[]): string {
+  if (!lignes.length) return "";
+  const valider = lignes.some((l) => l.decision === "valider");
+  return `Autorisations pour cette vente (à respecter strictement) :\n${lignes.map((l) => `- ${l.consigne}${l.exception ? ` (${l.exception})` : ""}`).join("\n")}` +
+    (valider ? `\n- ${CONSIGNE_VALIDATION}` : "");
+}
+
+/**
+ * Ce que l'opticien lit quand le parcours d'un départ ne peut pas être lancé faute d'accès : un accès absent, ou un
+ * accès présent que le magasin a déclaré non utilisé (« Je ne l'utilise pas ») ou suspendu.
+ */
+export function refusAcces(site: string | null | undefined, motif: string): string {
+  const quoi = siteNomme(site) ? `« ${(site ?? "").trim()} »` : "votre logiciel";
+  const suite = "ou choisissez « Enregistrer en brouillon » pour créer le dossier sans rien lancer.";
+  if (motif === "indisponible") {
+    return `Miya ne peut pas lancer ce départ : votre accès à ${quoi} est indiqué comme non utilisé ou suspendu. Vérifiez-le dans « Sites et accès » (ou votre réponse dans « Mes outils »), ${suite}`;
+  }
+  return `Miya ne peut pas lancer ce départ : il manque votre accès à ${quoi}. Ajoutez-le dans « Sites et accès », ${suite}`;
+}
+
+/**
+ * Les options de missionDepuisSavoir pour une vente lancée depuis « Nouvelle vente ».
+ * - Quand la vente apporte ses propres autorisations, la garde du magasin n'écrit plus de second bloc : il pouvait
+ *   dire « autorisé, Miya le fait seule » alors que la vente demande de préparer sans envoyer, de faire valider, ou
+ *   réserve la commande à l'opticien, et juger le choix 4 sur la demande de prise en charge déjà faite. Le cas
+ *   « Je m'en occupe » sur l'opération principale reste couvert : la vente passe alors en préparation sans envoi.
+ * - Pour un choix relié à un brouillon, la procédure envoyée commence à l'action de reprise, sous la consigne
+ *   « Point de départ » (sans repère : la consigne demande de vérifier chaque action, en tête de la procédure).
+ */
+export function optionsMissionVente(o: { autorisations: boolean; brouillon: boolean; depart: { debut: string; faites: string[] } | null }): {
+  operations?: OperationsMission; pointDeDepart?: { actionsFaites: number; consigne: string };
+} {
+  return {
+    ...(o.autorisations ? { operations: { principale: null, autres: [] } } : {}),
+    ...(o.brouillon ? { pointDeDepart: { actionsFaites: o.depart?.faites.length ?? 0, consigne: consigneDepartParcours(o.depart) } } : {}),
+  };
 }

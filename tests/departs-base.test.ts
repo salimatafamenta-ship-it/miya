@@ -1,0 +1,205 @@
+// « Où en est le dossier ? » lit les points de départ créés dans Miya : une seule liste pour « Nouvelle vente »,
+// son contrôle serveur et l'espace créateur, et ce que la mission d'une vente dit au robot.
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  BROUILLONS, CONSIGNE_VALIDATION, autorisationsDuChoix, autorisationsSansEnvoi, blocAutorisationsVente, choixPourMagasin, consignesDuDepart,
+  etapeDuChoix, etapeDuDepart, lireChoix, nomDuChoix, optionsMissionVente, reglagesDuChoix, refusAcces, type LignePoint,
+} from "../lib/departs";
+import { conditionsManquantes, departDansParcours, exigencesPoints, facultativesPoints, niveauxDemandes, sansActionsFaites } from "../lib/points-depart";
+import { consignesRobot, lectureTolerante, texteRobot, type ActionCatalogue } from "../lib/departs-createur";
+import { gardeMission } from "../lib/garde-mission";
+import { COUVERTURES, RESPONSABLES_VERRES, TYPES_OPTIQUES, type ChoixVente } from "../lib/vente";
+import type { Etape } from "../lib/taches-miya";
+
+const MOI = "11111111-1111-4111-8111-111111111111";
+const AUTRE = "22222222-2222-4222-8222-222222222222";
+const ligne = (id: string, o: Partial<LignePoint> = {}): LignePoint => ({
+  id, nom: "Brouillon", description: null, processus_id: "p", deja_realise: null, actif: true, publie: false,
+  magasin_id: null, magasins_ids: null, requis: [], documents: [], condition_information: null, contexte: "tous", position: 0, etape_entree: null, ...o,
+});
+const brouillons = (o: Partial<Record<keyof typeof BROUILLONS, Partial<LignePoint>>> = {}) =>
+  (Object.keys(BROUILLONS) as (keyof typeof BROUILLONS)[]).map((cle) => ligne(BROUILLONS[cle], { nom: cle, ...o[cle] }));
+const parId = (l: ReturnType<typeof choixPourMagasin>) => Object.fromEntries(l.map((c) => [c.id, c]));
+
+test("choix : sans réglage, les sept choix gardent le texte du code ; un nom ou une aide vidés reviennent au code", () => {
+  const vides = parId(choixPourMagasin(brouillons({ accord_recu: { nom: "  ", description: "" } }), MOI));
+  assert.deepEqual(Object.keys(vides), ["devis", "pec", "pec_envoyee", "accord_recu", "commande", "facturer", "facture"]);
+  assert.equal(vides.accord_recu.label, "Accord déjà reçu");
+  assert.equal(vides.accord_recu.aide, "Accord, visite correspondante, montants, date et validité.");
+  // Aucune ligne (lecture impossible) : seuls les choix d'origine restent proposés, rien n'est deviné
+  const rien = choixPourMagasin([], MOI);
+  assert.deepEqual(rien.filter((c) => c.disponible).map((c) => c.id), ["devis", "pec", "facturer"]);
+});
+
+test("choix : bout en bout, ce que la créatrice change dans « Points de départ » change la liste de l'opticien", () => {
+  const lignes = [
+    ...brouillons({
+      pec_envoyee: { nom: "Demande déjà envoyée", description: "Miya retrouve la demande sur la plateforme." },
+      accord_recu: { actif: false }, // retiré
+      facture_emise: { contexte: "existant" }, // réservé aux dossiers existants
+      commande_a_passer: { magasins_ids: [AUTRE] }, // réservé à un autre magasin
+    }),
+    ligne("aaaaaaaa-0000-4000-8000-000000000001", { nom: "Lentilles à renouveler", description: "Suivi du renouvellement.", publie: true, position: 2 }),
+    ligne("aaaaaaaa-0000-4000-8000-000000000002", { nom: "B · copie pas encore publiée", publie: false }),
+    ligne("aaaaaaaa-0000-4000-8000-000000000003", { nom: "Autre magasin", publie: true, magasin_id: AUTRE }),
+    ligne("aaaaaaaa-0000-4000-8000-000000000004", { nom: "Dossier existant seulement", publie: true, contexte: "existant" }),
+    ligne("aaaaaaaa-0000-4000-8000-000000000005", { nom: "Annulation retirée", publie: true, actif: false }),
+    ligne("aaaaaaaa-0000-4000-8000-000000000006", { nom: "A · réservé à mon magasin", publie: true, position: 2, magasins_ids: [MOI] }),
+  ];
+  const liste = choixPourMagasin(lignes, MOI);
+  const c = parId(liste);
+  // Texte modifié dans Miya : libellé et aide du choix 3
+  assert.equal(c.pec_envoyee.label, "Demande déjà envoyée");
+  assert.equal(c.pec_envoyee.aide, "Miya retrouve la demande sur la plateforme.");
+  assert.equal(c.pec_envoyee.numero, 3);
+  // Ligne retirée, ligne « Dossier existant » : le choix n'est plus proposé
+  assert.equal(c.accord_recu.disponible, false);
+  assert.equal(c.facture.disponible, false);
+  // Choix 5 : chaque réponse suit sa ligne ; « Non » réservé à un autre magasin
+  assert.deepEqual(c.commande.commandePartie, { oui: true, non: false });
+  assert.equal(c.commande.label, "À commander ou commande en cours");
+  // Départs publiés de plus : sous « J'ai déjà commencé », par position puis par nom, numérotés après les sept choix
+  const publies = liste.filter((x) => x.point);
+  assert.deepEqual(publies.map((x) => x.label), ["A · réservé à mon magasin", "Lentilles à renouveler"]);
+  assert.deepEqual(publies.map((x) => x.numero), [8, 9]);
+  assert.ok(publies.every((x) => x.groupe === "deja_commence" && x.disponible && x.id === `point:${x.point}`));
+  assert.equal(publies[1].aide, "Suivi du renouvellement.");
+  // Jamais : la copie non publiée, le départ d'un autre magasin, le départ « Dossier existant », le départ retiré
+  for (const nom of ["B · copie pas encore publiée", "Autre magasin", "Dossier existant seulement", "Annulation retirée"]) {
+    assert.ok(!liste.some((x) => x.label === nom), nom);
+  }
+  // L'autre magasin ne voit pas « réservé à mon magasin », mais voit le choix 5 « Non »
+  const autre = parId(choixPourMagasin(lignes, AUTRE));
+  assert.ok(!Object.values(autre).some((x) => x.label === "A · réservé à mon magasin"));
+  assert.ok(Object.values(autre).some((x) => x.label === "Autre magasin"));
+  assert.deepEqual(autre.commande.commandePartie, { oui: true, non: true });
+});
+
+test("choix : un brouillon publié par erreur n'ajoute pas de bouton, il reste le choix qu'il règle", () => {
+  const liste = choixPourMagasin(brouillons({ accord_recu: { publie: true } }), MOI);
+  assert.equal(liste.length, 7);
+  assert.equal(parId(liste).accord_recu.disponible, true);
+});
+
+test("choix : la ligne qui règle chaque choix, et la valeur envoyée par le formulaire", () => {
+  const c = parId(choixPourMagasin(brouillons(), MOI));
+  assert.equal(reglagesDuChoix(c.accord_recu)?.id, BROUILLONS.accord_recu);
+  assert.equal(reglagesDuChoix(c.commande, "oui")?.id, BROUILLONS.commande_passee);
+  assert.equal(reglagesDuChoix(c.commande, "")?.id, BROUILLONS.commande_passee); // « Je ne sais pas » suit « Oui »
+  assert.equal(reglagesDuChoix(c.commande, "non")?.id, BROUILLONS.commande_a_passer);
+  assert.equal(reglagesDuChoix(c.devis), null);
+  assert.deepEqual(lireChoix("accord_recu"), { choix: "accord_recu", point: null });
+  assert.deepEqual(lireChoix("point:abc"), { choix: "", point: "abc" });
+});
+
+test("étape du dossier : celle réglée sur le départ si elle est valable, sinon celle du choix", () => {
+  assert.equal(etapeDuDepart({ etape_entree: "a_facturer" }, etapeDuChoix("accord_recu")), "a_facturer");
+  assert.equal(etapeDuDepart({ etape_entree: null }, etapeDuChoix("accord_recu")), "devis");
+  assert.equal(etapeDuDepart({ etape_entree: "inventee" }, etapeDuChoix("facture")), "facture");
+  assert.equal(etapeDuDepart(null, etapeDuChoix("commande", { commandePartie: true })), "commande");
+  assert.equal(etapeDuDepart({ etape_entree: "paye" }, "processus"), "processus"); // hors des étapes proposées à la création
+});
+
+const vente = (o: Partial<ChoixVente> = {}): ChoixVente => ({
+  equipement: "Lunettes", typeOptique: TYPES_OPTIQUES[0], avecLentilles: false, couverture: COUVERTURES[1], garanties: null,
+  commande: { responsable: RESPONSABLES_VERRES[3], paires: [], correctionAutorisee: false }, ...o,
+} as ChoixVente);
+
+test("niveaux : requis, requis si… selon la vente, facultatif ; sans réglage fin, les colonnes comme avant", () => {
+  const point = { requis: ["mutuelle"], documents: ["Accord PEC"], condition_information: { reglages: {
+    facultatifs: ["info:notes", "doc:Devis signé"], requis_si: { "info:telephone": "lentilles", "doc:Ordonnance": "lunettes", "info:x": "inconnue" },
+  } } };
+  assert.deepEqual(exigencesPoints([point], vente()), { informations: ["mutuelle"], documents: ["Accord PEC", "Ordonnance"] });
+  assert.deepEqual(facultativesPoints([point], vente()), { informations: ["telephone", "notes"], documents: ["Devis signé"] });
+  assert.deepEqual(exigencesPoints([point], vente({ equipement: "Lentilles" })), { informations: ["mutuelle", "telephone"], documents: ["Accord PEC"] });
+  // Sans vente connue, « Requis si… » n'exige rien
+  assert.deepEqual(exigencesPoints([point]), { informations: ["mutuelle"], documents: ["Accord PEC"] });
+  // Le niveau le plus fort l'emporte entre deux départs
+  const n = niveauxDemandes([{ condition_information: { reglages: { facultatifs: ["info:mutuelle"] } } }, { requis: ["mutuelle"] }]);
+  assert.deepEqual(n, [{ genre: "information", nom: "mutuelle", niveau: "requis", requis: true }]);
+  // Ancien départ : seulement ses colonnes
+  assert.deepEqual(exigencesPoints([{ requis: ["mutuelle", "plateforme"], documents: ["Accord PEC"] }], vente()), { informations: ["mutuelle", "plateforme"], documents: ["Accord PEC"] });
+});
+
+test("conditions : un départ qui n'a que des réglages fins ne bloque plus la vente, l'écran créateur les réactive", () => {
+  assert.deepEqual(conditionsManquantes([{ nom: "Fin", condition_information: { reglages: { facultatifs: ["info:notes"] } } as never }], {}), []);
+  assert.deepEqual(conditionsManquantes([{ nom: "Cond", condition_information: { champ: "Paiement", valeur: "Reçu" } }], {}), ["Cond"]);
+  assert.equal(lectureTolerante(conditionsManquantes), true);
+});
+
+// Un parcours de trois actions : « Miya commence à : Envoyer. » coupe la première
+const etapes: Etape[] = [{ texte: "", brique: "a1" }, { texte: "Complément métier : règles" }, { texte: "", brique: "a2" }, { texte: "", brique: "a3" }];
+const titres = new Map([["a1", "Se connecter"], ["a2", "Envoyer"], ["a3", "Suivre"]]);
+
+test("point de départ : la procédure envoyée commence à l'action de reprise", () => {
+  const depart = departDansParcours(etapes, titres, "Déjà fait : Se connecter. Miya commence à : Envoyer.");
+  assert.deepEqual(depart, { debut: "Envoyer", faites: ["Se connecter"] });
+  assert.deepEqual(sansActionsFaites(etapes, 1).map((e) => e.brique ?? e.texte), ["Complément métier : règles", "a2", "a3"]);
+  assert.deepEqual(sansActionsFaites(etapes, 0), etapes);
+  // L'espace créateur montre le même texte que la mission : consigne en tête, puis les actions restantes
+  const catalogue = new Map<string, ActionCatalogue>([...titres].map(([id, titre]) => [id, { id, titre, site: null, etapes: [{ texte: `geste de ${titre}` }], essayee: true }]));
+  const ctx = { magasin: MOI, acces: [] };
+  const texte = texteRobot({ id: "p", etapes }, catalogue, [], ctx, { dejaRealise: "Miya commence à : Envoyer.", brouillon: true });
+  assert.match(texte, /^Point de départ \(plus fort que l'ordre de la procédure\) : commence directement à l'action « Envoyer »/);
+  assert.ok(!texte.includes("Se connecter\n") && !texte.includes("geste de Se connecter"), texte);
+  assert.ok(texte.includes("geste de Envoyer") && texte.includes("geste de Suivre"));
+  // Hors brouillon, rien n'est coupé
+  assert.ok(texteRobot({ id: "p", etapes }, catalogue, [], ctx, {}).includes("geste de Se connecter"));
+  // Options de la mission : la coupe et la consigne en tête ; sans repère, la consigne générale en tête
+  assert.deepEqual(optionsMissionVente({ autorisations: false, brouillon: true, depart }).pointDeDepart?.actionsFaites, 1);
+  assert.match(optionsMissionVente({ autorisations: false, brouillon: true, depart: null }).pointDeDepart?.consigne ?? "", /vérifie dans le logiciel/);
+  assert.equal(optionsMissionVente({ autorisations: false, brouillon: false, depart: null }).pointDeDepart, undefined);
+});
+
+test("robot : « Voir comme l'opticien » écrit exactement les consignes de départ de la vente", () => {
+  const dejaRealise = "Miya commence à : Envoyer.";
+  const depart = departDansParcours(etapes, titres, dejaRealise);
+  const vente = consignesDuDepart({ id: "pec_envoyee", numero: 3, nom: nomDuChoix("Demande déjà envoyée"), dejaRealise, depart });
+  const createur = consignesRobot("pec_envoyee", { dejaRealise, brouillon: true, parcours: { etapes }, titres, label: "Demande déjà envoyée" });
+  assert.deepEqual(createur, vente);
+  assert.equal(vente[0], "Où en est le dossier : 3. Demande déjà envoyée.");
+  assert.equal(nomDuChoix("À commander", { commandePartie: false }), "À commander · commande à passer");
+});
+
+const magasin = (reponses: Record<string, string>) => ({
+  inscription: { version: 2, nouveau: true }, connaissances: Object.fromEntries(Object.entries(reponses).map(([k, v]) => [k, { valeur: v, source: "inscription", date: "2026-12-19" }])),
+});
+
+test("autorisations : « Préparer sans envoyer » et les choix de la vente ne sont jamais contredits par celles du magasin", () => {
+  const p = magasin({ "auto.pec": "Miya le fait seule", "auto.commande": "Miya le fait seule", "auto.vente": "Miya le fait seule" });
+  const aut = autorisationsDuChoix("pec", { equipement: "Lunettes", commande: "miya" }, p);
+  const sansEnvoi = autorisationsSansEnvoi(aut.lignes, true);
+  const bloc = blocAutorisationsVente(sansEnvoi);
+  assert.ok(!bloc.includes("Miya le fait seule"), bloc);
+  assert.ok(bloc.includes(CONSIGNE_VALIDATION));
+  // La garde du magasin n'ajoute plus de second bloc pour une vente
+  const options = optionsMissionVente({ autorisations: true, brouillon: false, depart: null });
+  const garde = gardeMission(options.operations!, p, null, "vente", "Vente");
+  assert.equal(garde.creer, true);
+  assert.deepEqual(garde.consignes, []);
+  // Sans les options, la garde aurait écrit « autorisé, Miya le fait seule »
+  assert.ok(gardeMission({ principale: "auto.pec", autres: ["auto.commande"] }, p, null, "vente").consignes.some((c) => c.includes("Miya le fait seule")));
+  // L'opticien commande lui-même : la commande n'apparaît dans aucune autorisation de la vente
+  const opticien = autorisationsDuChoix("pec", { equipement: "Lunettes", commande: "opticien" }, p);
+  assert.ok(!blocAutorisationsVente(opticien.lignes).includes("Commander les verres"));
+});
+
+test("autorisations : « Accord déjà reçu » n'est jamais jugé sur l'envoi de la demande de prise en charge", () => {
+  const p = magasin({ "auto.pec": "Jamais Miya", "auto.vente": "Miya le fait seule" }); // « Je m’en occupe »
+  const aut = autorisationsDuChoix("accord_recu", { equipement: "Lunettes" }, p);
+  assert.equal(aut.preparerSeulement, false);
+  assert.ok(!aut.lignes.some((l) => l.operation === "auto.pec"));
+  // Avec les options de la vente, la garde ne refuse plus la mission
+  const garde = gardeMission(optionsMissionVente({ autorisations: true, brouillon: true, depart: null }).operations!, p, null, "vente", "Vente");
+  assert.equal(garde.creer, true);
+  // (sans elles, elle la refusait au nom de la demande de prise en charge)
+  assert.equal(gardeMission({ principale: "auto.pec", autres: [] }, p, null, "vente").creer, false);
+});
+
+test("accès : un accès déclaré non utilisé n'est pas annoncé comme manquant", () => {
+  assert.match(refusAcces("Almerys", "indisponible"), /votre accès à « Almerys » est indiqué comme non utilisé ou suspendu/);
+  assert.match(refusAcces("Almerys", "absent"), /il manque votre accès à « Almerys »\. Ajoutez-le dans « Sites et accès »/);
+  assert.match(refusAcces(null, "absent"), /il manque votre accès à votre logiciel/);
+  for (const m of ["absent", "indisponible"]) assert.ok(!refusAcces("Almerys", m).includes("Réglages › Accès"));
+});

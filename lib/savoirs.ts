@@ -8,7 +8,7 @@ import { chargerDefautsPlateformes } from "@/lib/cartes-plateformes";
 import { contexteDossier, MAX_PIECES_MISSION, nomsDuDossier, venteDuDossier, type PecMission } from "@/lib/contexte-dossier";
 import { gardeMission, instructionsSavoir, messageDejaEnCours, messagePecDejaEnvoyee, operationsDuSavoir, pecDejaEnvoyee, type OperationsMission } from "@/lib/garde-mission";
 import { sujetsDe } from "@/lib/connaissances";
-import { etapesPourVente } from "@/lib/points-depart";
+import { etapesPourVente, sansActionsFaites } from "@/lib/points-depart";
 import { estChoixVente, type ChoixVente } from "@/lib/vente";
 import { missionEnCoursDuDossier, trouverAcces } from "@/lib/missions";
 
@@ -27,6 +27,8 @@ type Savoir = { id: string; titre: string; procedure: string; acces_id: string |
 export type ChoixVersion = {
   magasin: string; plateformes: string[]; acces: string[]; vente?: ChoixVente | null;
   mutuelles?: string[]; logiciels?: string[]; reponses?: Record<string, string>;
+  /** Point de départ d'une vente : les premières actions du parcours, déjà faites par le magasin, ne sont pas reprises. */
+  actionsFaites?: number;
 };
 
 // La mise en texte d'un dossier pour le robot : une seule fonction, utilisée par tous les lancements.
@@ -67,7 +69,7 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string, ch
       versions.push({ action: id, texte: `${action.titre} → ${v.plateforme}` });
     }
   }
-  const etapes = pourVente(etapesDe(sf));
+  const etapes = pourVente(sansActionsFaites(etapesDe(sf), choix?.actionsFaites ?? 0));
   // Sites des mini-tâches utilisées (y compris les mini-tâches imbriquées)
   const sites = new Set<string>();
   const accesIds = new Set<string>(sitesComplementairesDe(etapes));
@@ -83,7 +85,8 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string, ch
     parcourir(m.etapes, [...vues, m.id]);
   });
   parcourir(etapes, []);
-  const corps = etapes.some((e) => e.brique) ? procedureDepuisEtapes(etapes, minis) : (sf.procedure || procedureDepuisEtapes(etapes));
+  // Une procédure coupée au point de départ se réécrit depuis les étapes, même sans action reliée
+  const corps = etapes.some((e) => e.brique) || choix?.actionsFaites ? procedureDepuisEtapes(etapes, minis) : (sf.procedure || procedureDepuisEtapes(etapes));
   // Lancée seule, une action porte aussi ses propres règles
   const procedure = corps + blocRegles(sf.commun_valide_le ? lignesRegles(sf.regles) : [], corps).replace("\n   Règles", "\nRègles").replace(/\n   - /g, "\n- ");
   return {
@@ -133,6 +136,10 @@ export async function missionDepuisSavoir(
      * Opérations du parcours d'où vient l'action (étape lancée seule) : les autorisations du magasin s'appliquent à
      * celles-ci plutôt qu'à l'action, qui n'en nomme aucune.
      */ operations?: OperationsMission | null;
+    /**
+     * Point de départ d'une vente « J'ai déjà commencé » : les premières actions du parcours, déjà faites par le
+     * magasin, ne sont pas envoyées au robot, et la consigne de départ est écrite en tête de la procédure.
+     */ pointDeDepart?: { actionsFaites: number; consigne: string };
   } = {},
 ) {
   // Jamais deux fois la même opération sur un dossier : la mission déjà en cours est rendue, rien n'est créé
@@ -157,7 +164,7 @@ export async function missionDepuisSavoir(
     magasin: ownerId, plateformes: noms.plateformes, mutuelles: noms.mutuelles, reponses,
     acces: (accesMagasin ?? []).map((a) => a.nom as string),
     logiciels: (accesMagasin ?? []).filter((a) => a.type === "logiciel").map((a) => a.nom as string),
-    vente: estChoixVente(choixVente) ? choixVente : null,
+    vente: estChoixVente(choixVente) ? choixVente : null, actionsFaites: options.pointDeDepart?.actionsFaites ?? 0,
   });
   const operations = operationsDuSavoir({ id: sf.id, declencheur: complete?.declencheur });
   // Une demande de prise en charge déjà envoyée ou accordée sur ce dossier : pas de nouvelle demande
@@ -193,7 +200,7 @@ export async function missionDepuisSavoir(
     document_ids: pieces,
     titre: sf.titre,
     instructions: instructionsSavoir({
-      titre: sf.titre, procedure: complete?.procedure || sf.procedure, contexte: texte, source: contexte ? "opticien" : "dossier",
+      titre: sf.titre, procedure: [options.pointDeDepart?.consigne, complete?.procedure || sf.procedure].filter(Boolean).join("\n"), contexte: texte, source: contexte ? "opticien" : "dossier",
       autorisations: garde?.consignes, methodes: complete?.methodes,
     }),
     donnees: { savoir_faire_id: sf.id, origine, ...(choixVente ? { vente: choixVente } : {}), ...(complete?.versions.length ? { versions: complete.versions } : {}) },

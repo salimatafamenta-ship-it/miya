@@ -2,8 +2,8 @@
 // les réglages fins d'un départ, les étapes retenues pour un cas donné et le premier obstacle d'un parcours
 // pour un magasin. Fonctions pures : aucune lecture, aucune écriture.
 import { z } from "zod";
-import { CHOIX_DEPART, brouillonPourMagasin, cibleDuChoix, consigneApresAccord, consignesDuChoix, type ChoixDepart, type CibleDepart, type LigneBrouillon } from "./departs";
-import { MARQUE_DEPART, actionsDepart, consigneDepartParcours, debutDepuis, departDansParcours, etapesPourVente } from "./points-depart";
+import { CHOIX_DEPART, brouillonPourMagasin, cibleDuChoix, consigneApresAccord, consignesDuDepart, nomDuChoix, type ChoixDepart, type CibleDepart, type LigneBrouillon } from "./departs";
+import { MARQUE_DEPART, actionsDepart, consigneDepartParcours, debutDepuis, departDansParcours, etapesPourVente, reglagesFins, sansActionsFaites } from "./points-depart";
 import { blocRegles, procedureDepuisEtapes, type Etape, type MiniTache } from "./taches-miya";
 import { COUVERTURES, CONDITIONS_VENTE, RESPONSABLES_VERRES, TYPES_OPTIQUES, type ChoixVente } from "./vente";
 import { accesDeLaFiche, choisirAcces, choisirVersion, marquerNonUtilises, siteNomme, type AccesConnu, type VersionAction } from "./versions-action";
@@ -167,11 +167,8 @@ export const reglagesSchema = z.record(
 
 type Fins = { facultatifs: string[]; requis_si: Record<string, CleCondition> };
 const objet = (x: unknown): Record<string, unknown> => (x && typeof x === "object" && !Array.isArray(x) ? x as Record<string, unknown> : {});
-function lireFins(conditionInformation: unknown): Fins {
-  const r = objet(objet(conditionInformation).reglages);
-  const si = Object.entries(objet(r.requis_si)).filter((e): e is [string, CleCondition] => typeof e[1] === "string" && Object.hasOwn(CONDITIONS_VENTE, e[1]));
-  return { facultatifs: Array.isArray(r.facultatifs) ? r.facultatifs.filter((x): x is string => typeof x === "string") : [], requis_si: Object.fromEntries(si) };
-}
+/** La même lecture que « Nouvelle vente » (reglagesFins, lib/points-depart.ts). */
+const lireFins = (conditionInformation: unknown): Fins => reglagesFins(conditionInformation);
 
 type PointRegle = { requis?: readonly string[] | null; documents?: readonly string[] | null; condition_information?: unknown };
 /**
@@ -346,9 +343,9 @@ export type EtapeRetenue = {
 const visible = (e: Etape) => Boolean(e.texte.trim() || e.brique);
 
 /**
- * Les étapes du parcours qui valent pour ce cas (conditions de la vente, comme procedureComplete). Le robot reçoit
- * tout le parcours, y compris les actions que le point de départ dit déjà faites : elles sont seulement repérées,
- * et la consigne « Point de départ » lui dit de ne pas les refaire.
+ * Les étapes du parcours qui valent pour ce cas (conditions de la vente, comme procedureComplete). Les actions que le
+ * point de départ dit déjà faites sont repérées (« faites ») : une vente lancée depuis « Nouvelle vente » ne les
+ * envoie pas au robot, la procédure commence à l'action de reprise (sansActionsFaites).
  */
 function etapesDuCas(parcours: { etapes: readonly Etape[] }, catalogue: ReadonlyMap<string, ActionCatalogue>, o: { vente?: ChoixVente | null; dejaRealise?: string }) {
   const titres = new Map([...catalogue].map(([id, a]) => [id, a.titre]));
@@ -416,7 +413,12 @@ export function resumeEtapes(etapes: readonly EtapeRetenue[]) {
  */
 export function texteRobot(
   parcours: { id: string; etapes: readonly Etape[]; procedure?: string | null; regles?: string[] }, catalogue: ReadonlyMap<string, ActionCatalogue>,
-  liens: readonly LienVersion[], ctx: ContexteMagasin, o: { vente?: ChoixVente | null; dejaRealise?: string } = {},
+  liens: readonly LienVersion[], ctx: ContexteMagasin,
+  o: {
+    vente?: ChoixVente | null; dejaRealise?: string;
+    /** Choix relié à un brouillon : comme creerVente, la procédure commence à l'action de reprise, sous la consigne « Point de départ ». */
+    brouillon?: boolean;
+  } = {},
 ): string {
   const minis = new Map<string, MiniTache>();
   for (const a of catalogue.values()) {
@@ -424,17 +426,21 @@ export function texteRobot(
     const suivie = lieu.version ? catalogue.get(lieu.methodeId) ?? a : a;
     minis.set(a.id, { id: a.id, titre: lieu.version ? `${a.titre} (version ${lieu.plateforme})` : a.titre, etapes: suivie.etapes, regles: a.regles ?? [] });
   }
-  const { gardees } = etapesDuCas(parcours, catalogue, o);
-  const corps = gardees.some((e) => e.brique) ? procedureDepuisEtapes([...gardees], minis) : (parcours.procedure || procedureDepuisEtapes([...gardees]));
-  return corps + blocRegles(parcours.regles ?? [], corps).replace("\n   Règles", "\nRègles").replace(/\n   - /g, "\n- ");
+  const { gardees: toutes } = etapesDuCas(parcours, catalogue, o);
+  // Même découpage que missionDepuisSavoir (option pointDeDepart) : les actions déjà faites ne partent pas
+  const depart = o.brouillon ? departDansParcours(parcours.etapes, new Map([...catalogue].map(([id, a]) => [id, a.titre])), o.dejaRealise ?? "") : null;
+  const restantes = new Set(sansActionsFaites(parcours.etapes, depart?.faites.length ?? 0));
+  const gardees = toutes.filter((e) => restantes.has(e));
+  const corps = gardees.some((e) => e.brique) || depart ? procedureDepuisEtapes([...gardees], minis) : (parcours.procedure || procedureDepuisEtapes([...gardees]));
+  const texte = corps + blocRegles(parcours.regles ?? [], corps).replace("\n   Règles", "\nRègles").replace(/\n   - /g, "\n- ");
+  return o.brouillon ? `${consigneDepartParcours(depart)}\n${texte}` : texte;
 }
 
 /**
- * Les lignes que « Nouvelle vente » écrit dans la mission pour un choix, au-dessus des étapes : « Où en est le
- * dossier », les garde-fous du choix (consignesDuChoix), le « déjà réalisé » du brouillon, la consigne « Point de
- * départ » (départDansParcours) et la suite après l'accord selon le réglage du magasin (consigneApresAccord).
- * Mêmes textes que creerVente, pour que la créatrice lise ce que le robot lit. Les autorisations du magasin, le
- * client et la fiche de la vente s'y ajoutent au lancement.
+ * Les lignes que « Nouvelle vente » écrit dans la mission pour un choix, au-dessus des étapes : la même fonction que
+ * creerVente (consignesDuDepart : « Où en est le dossier », garde-fous, « déjà réalisé », point de départ), puis la
+ * suite après l'accord selon le réglage du magasin (consigneApresAccord), pour que la créatrice lise ce que le robot
+ * lit. Les autorisations de la vente, le client et la fiche de la vente s'y ajoutent au lancement.
  */
 export function consignesRobot(choix: ChoixDepart["id"], o: {
   commandePartie?: boolean | null; dejaRealise?: string | null; brouillon: boolean;
@@ -443,13 +449,16 @@ export function consignesRobot(choix: ChoixDepart["id"], o: {
   ra?: boolean;
   /** Réponse du magasin à « Après l'accord de la mutuelle » (habitudesVente(...).apresAccord). */
   apresAccord?: string | null;
+  /** Le libellé que l'opticien voit (choixPourMagasin) ; sinon celui du code. */
+  label?: string;
 }): string[] {
   const c = CHOIX_DEPART.find((x) => x.id === choix);
-  const suite = o.commandePartie === true ? " · commande déjà partie" : o.commandePartie === false ? " · commande à passer" : "";
-  const lignes = c ? [`Où en est le dossier : ${c.numero}. ${c.label}${o.ra ? " · Renouvellement adapté" : ""}${suite}.`] : [];
-  lignes.push(`Garde-fous (à respecter strictement) :\n${consignesDuChoix(choix, { commandePartie: o.commandePartie }).map((l) => `- ${l}`).join("\n")}`);
-  if (o.dejaRealise) lignes.push(`Déjà réalisé par le magasin : ${o.dejaRealise}. Vérifie-le dans le logiciel sans le refaire, puis reprends à l’étape suivante.`);
-  if (o.brouillon && o.parcours) lignes.push(consigneDepartParcours(departDansParcours(o.parcours.etapes, o.titres ?? new Map(), o.dejaRealise ?? "")));
+  if (!c) return [];
+  const depart = o.brouillon && o.parcours ? departDansParcours(o.parcours.etapes, o.titres ?? new Map(), o.dejaRealise ?? "") : undefined;
+  const lignes = consignesDuDepart({
+    id: choix, numero: c.numero, nom: nomDuChoix(o.label ?? c.label, { ra: o.ra, commandePartie: o.commandePartie }),
+    commandePartie: o.commandePartie, dejaRealise: o.dejaRealise, depart,
+  });
   const apres = consigneApresAccord(choix, o.apresAccord);
   if (apres) lignes.push(apres);
   return lignes;
