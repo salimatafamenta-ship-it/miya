@@ -8,6 +8,7 @@ import { PARCOURS } from "../lib/departs";
 import { etapeCommandee, ligneAccord, preuveDeCommande } from "../lib/accord-pec";
 import { BLOC_REPRISE, ENTETE_REPRISE, estUneReprise, instructionsDeReprise } from "../lib/reprise-mission";
 import { decouperAdresse, identiteDansParametres } from "../lib/identite-magasin";
+import { reglagesEnClair, reponsesDepuis } from "../lib/inscription";
 import { detailsApresEnvoi } from "../lib/envoi-pec";
 import { etatEnvoi } from "../lib/statut-demande";
 import { preuveDeDepot } from "../lib/etat-dossier";
@@ -130,7 +131,7 @@ test("Mon magasin : seule la correction est reportée dans les réglages, tout l
     connaissances: { "auto.pec": { valeur: "Miya prépare, je valide", source: "opticien", date: "2026-12-19" } },
     grilles: { Essilor: { x: 1 } }, inscription: { version: 2, nouveau: true },
   };
-  const avant = { nom: "Look Optique Paris", siret: "111", adresse: "1 rue A\n75001 Paris", telephone: "", email: "a@b.fr", mentions_facture: "" };
+  const avant = { nom: "Look Optique Paris", siret: "111", adresse: "1 rue A\n75001 Paris", telephone: "", email: "a@b.fr" };
   const apres = { ...avant, siret: "222", adresse: "12 rue de la Paix, 75002 Paris", telephone: "0102030405" };
   const p = identiteDansParametres(parametres, avant, apres, "2026-12-20")!;
   assert.equal(p.siret, "222");
@@ -148,6 +149,21 @@ test("Mon magasin : seule la correction est reportée dans les réglages, tout l
   assert.equal(vide.adresse, "Centre commercial");
   assert.equal("code_postal" in vide || "ville" in vide, false);
   assert.deepEqual(decouperAdresse("3 bd Voltaire 75011 Paris"), { adresse: "3 bd Voltaire", code_postal: "75011", ville: "Paris" });
+});
+test("Mon magasin : le texte en clair lu par le robot reprend la correction, les mentions de facture n'y vont pas", () => {
+  const catalogue = { logiciels: [], plateformes: [], mutuelles: [], verriers: [], champs: [] };
+  const parametres = { nom: "Look Optique Paris", telephone: "0100000000", adresse: "1 rue A", code_postal: "75001", ville: "Paris" };
+  // Comme dans majMagasin : toutes les valeurs du formulaire, mentions de facture comprises
+  const avant: Record<string, string> = { telephone: "0100000000", mentions_facture: "" };
+  const apres: Record<string, string> = { ...avant, telephone: "0611111111", mentions_facture: "IBAN FR76 0000" };
+  const p = identiteDansParametres(parametres, avant, apres, "2026-12-20")!;
+  // majMagasin refait « reglages_magasin » ainsi : la nouvelle valeur seulement, aucune trace de l'ancienne
+  const clair = reglagesEnClair(catalogue, reponsesDepuis(p).reponses);
+  assert.equal(clair["Votre magasin"]["Téléphone du magasin"], "0611111111");
+  assert.equal(JSON.stringify(clair).includes("0100000000"), false);
+  assert.equal("mentions_facture" in p, false, "l'IBAN ne part pas dans les réglages envoyés à chaque mission");
+  const iban: Record<string, string> = { ...avant, mentions_facture: "IBAN" };
+  assert.equal(identiteDansParametres(parametres, avant, iban, "d"), null);
 });
 
 // ---------------------------------------------------------------- (A) Preuve de dépôt écrite par le site

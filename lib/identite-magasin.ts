@@ -3,8 +3,11 @@
 // Fonctions pures : aucune lecture de base ici.
 import { fusionner } from "./inscription";
 
-/** Les champs de « Mon magasin », dans l'ordre de l'écran. */
-export const CHAMPS_MAGASIN = ["nom", "adresse", "siret", "numero_adeli", "finess", "telephone", "email", "mentions_facture"] as const;
+/**
+ * Les champs de « Mon magasin » reportés dans les réglages, dans l'ordre de l'écran. Les mentions de facture
+ * (IBAN, conditions de paiement) n'y vont pas : elles restent dans leur colonne, hors du texte de chaque mission.
+ */
+export const CHAMPS_MAGASIN = ["nom", "adresse", "siret", "numero_adeli", "finess", "telephone", "email"] as const;
 export type IdentiteMagasin = Partial<Record<(typeof CHAMPS_MAGASIN)[number], string | null>>;
 
 const texte = (v: unknown) => (typeof v === "string" ? v.trim() : "");

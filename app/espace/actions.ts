@@ -17,6 +17,8 @@ import { detailsApresEnvoi } from "@/lib/envoi-pec";
 import { etapeCommandee, ligneAccord } from "@/lib/accord-pec";
 import { estUneReprise, instructionsDeReprise } from "@/lib/reprise-mission";
 import { identiteDansParametres } from "@/lib/identite-magasin";
+import { reglagesEnClair, reponsesDepuis } from "@/lib/inscription";
+import { catalogueInscription } from "@/lib/inscription-serveur";
 import { verifierOperationVente } from "@/lib/vente-garde";
 import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { reprendreSiDocument } from "@/lib/attente";
@@ -1465,6 +1467,11 @@ export async function lancerTacheMiya(form: FormData) {
   if (dossierId && missionId) await noter(supabase, dossierId, `Tâche Miya lancée : ${sf.titre}.`);
   if (dossierId) revalidatePath(`/espace/dossiers/${dossierId}`);
   if (missionId) redirect(`/espace/missions/${missionId}`);
+  // Depuis le tableau de bord, sans mission : la tâche « à faire par vous » et son motif sont dans la liste de tâches
+  if (!dossierId) {
+    revalidatePath("/espace", "layout");
+    redirect("/espace/a-traiter");
+  }
 }
 
 // ---------------------------------------------------------------- Missions du robot navigateur
@@ -1628,6 +1635,13 @@ export async function majMagasin(form: FormData) {
   const reglages = avant && !error
     ? identiteDansParametres(avant.parametres as Record<string, unknown> | null, avant, valeurs, new Date().toISOString())
     : null;
+  // Le texte en clair des réponses (« reglages_magasin »), lu lui aussi par le robot, est refait avec la correction :
+  // une seule valeur partout. Catalogue illisible : l'ancien texte est gardé tel quel.
+  if (reglages?.reglages_magasin && typeof reglages.reglages_magasin === "object") {
+    try {
+      reglages.reglages_magasin = reglagesEnClair(await catalogueInscription(user.id, true), reponsesDepuis(reglages).reponses);
+    } catch { /* texte d'avant gardé */ }
+  }
   if (reglages) await supabase.from("magasins").update({ parametres: reglages }).eq("owner_id", user.id);
   revalidatePath("/espace", "layout");
 }

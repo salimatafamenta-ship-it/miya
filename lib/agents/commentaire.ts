@@ -199,7 +199,10 @@ export async function reagirAuCommentaire(
         const choix = await chercherAcces(db, ownerId, { site: sf.site });
         if (!choix.acces) { await dire(messageAccesManquant(sf.titre, sf.site, choix.motif)); retenue = true; break; }
         // La mission emporte le dossier (informations, pièces, choix de la vente) et les autorisations du magasin
-        return { missionId: await missionDepuisSavoir(db, ownerId, { ...sf, acces_id: choix.acces.id }, "manuel", dossierId) };
+        const id = await missionDepuisSavoir(db, ownerId, { ...sf, acces_id: choix.acces.id }, "manuel", dossierId);
+        // Pas de mission (le magasin s'en occupe, ou la demande est déjà envoyée) : le motif est déjà dans le fil
+        if (!id) retenue = true;
+        return { missionId: id };
       }
     }
     return {};
