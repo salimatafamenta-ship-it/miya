@@ -44,6 +44,8 @@ export function operationsDuSavoir(sf: { id?: string | null; declencheur?: strin
     ?? { principale: null, autres: OPERATIONS.map((o) => o.id) };
 }
 export const operationDuType = (type: string): string | null => PAR_TYPE[type] ?? null;
+/** Les opérations d'un des 15 parcours publiés, ou null pour tout autre identifiant. */
+export const operationsDuParcours = (id: string | null | undefined): OperationsMission | null => PAR_PARCOURS[id ?? ""] ?? null;
 
 export type GardeMission = {
   /** false : aucune mission n'est créée, l'opticien s'occupe lui-même de l'opération principale. */

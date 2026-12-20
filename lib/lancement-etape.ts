@@ -2,6 +2,7 @@
 // Fonctions pures : aucune lecture de base ici.
 import { etapesSuivies, type EtapeSuivie } from "./processus/suivi";
 import type { PlanProcessus } from "./points-depart";
+import { operationsDuParcours, type OperationsMission } from "./garde-mission";
 
 /**
  * Comment lancer une étape du parcours :
@@ -15,6 +16,29 @@ export function modeLancementEtape(etape: Pick<EtapeSuivie, "methode" | "blocage
   if (etape.blocage) return "bloquee";
   if (!etape.methode) return "confirmation";
   return pilote && etape.methode.formation ? "surveille" : "ordinaire";
+}
+
+/**
+ * Ce qu'engage une action lancée seule depuis une étape : les opérations du parcours publié le plus proche qui la
+ * contient (une action « Demander la prise en charge » du parcours « Lunettes avec PEC » engage l'envoi de la PEC).
+ * null si l'action n'est dans aucun parcours publié. L'enveloppe qui réunit plusieurs points de départ porte
+ * l'identifiant de son premier parcours : elle ne compte pas.
+ */
+export function operationsDeLEtape(plan: PlanProcessus, actionId: string): OperationsMission | null {
+  let trouve: OperationsMission | null = null;
+  const parcourir = (p: PlanProcessus, proche: OperationsMission | null, profondeur: number): boolean => {
+    if (profondeur > 8) return false;
+    const enveloppe = p.etapes.some((e) => e.enfant?.id === p.id);
+    const ici = (enveloppe ? null : operationsDuParcours(p.id)) ?? proche;
+    for (const e of p.etapes) {
+      if (!e.enfant) continue;
+      if (e.enfant.id === actionId) { trouve = operationsDuParcours(e.enfant.id) ?? ici; return true; }
+      if (parcourir(e.enfant, ici, profondeur + 1)) return true;
+    }
+    return false;
+  };
+  parcourir(plan, null, 0);
+  return trouve;
 }
 
 /** Statuts d'une mission qui empêchent d'en lancer une autre sur le même dossier (garde « une mission déjà active »). */

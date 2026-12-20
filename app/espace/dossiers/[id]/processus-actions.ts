@@ -8,7 +8,8 @@ import { entrainementAutorise, lireEntrainement, verifierOrigineAcces } from "@/
 import { etapesDe } from "@/lib/taches-miya";
 import { cleExigence, combinerPlans, conditionsManquantes, exigencesPoints, instantaneProcessus, pointsDisponibles, type ParcoursPoints, type PlanProcessus } from "@/lib/points-depart";
 import type { ChoixVente } from "@/lib/vente";
-import { bilanRecalcul, informationsDuMoment, MISSION_ACTIVE, modeLancementEtape, planRecalcule } from "@/lib/lancement-etape";
+import { bilanRecalcul, informationsDuMoment, MISSION_ACTIVE, modeLancementEtape, operationsDeLEtape, planRecalcule } from "@/lib/lancement-etape";
+import type { OperationsMission } from "@/lib/garde-mission";
 import { missionDepuisSavoir } from "@/lib/savoirs";
 import { chercherAcces } from "@/lib/missions";
 import { messageAccesManquant } from "@/lib/versions-action";
@@ -57,7 +58,8 @@ export async function avancerProcessus(dossier: string, idEtape: string, form: F
   const reference = String(form.get("reference") ?? "").trim();
   if (mode === "ordinaire") {
     if (reference.length > 200) return { ok: false, message: "La référence est trop longue." };
-    return lancerEtapeOrdinaire(supabase, user.id, dossier, idEtape, etape.methode, reference, mission ?? null);
+    return lancerEtapeOrdinaire(supabase, user.id, dossier, idEtape, etape.methode, reference, mission ?? null,
+      operationsDeLEtape(plan, etape.methode.id));
   }
   if (!reference || reference.length > 200) return { ok: false, message: "Saisissez la référence à rechercher." };
   const methode = etape.methode;
@@ -110,6 +112,7 @@ type Db = Awaited<ReturnType<typeof requireUser>>["supabase"];
 async function lancerEtapeOrdinaire(
   supabase: Db, ownerId: string, dossier: string, idEtape: string, methode: { id: string; titre: string },
   reference: string, mission: { id: string; statut: string; donnees: unknown; updated_at: string } | null,
+  operations: OperationsMission | null,
 ) {
   if (mission) {
     if ((mission.donnees as { entrainement_rejeu?: unknown } | null)?.entrainement_rejeu) {
@@ -132,7 +135,8 @@ async function lancerEtapeOrdinaire(
   const missionId = await missionDepuisSavoir(supabase, ownerId,
     { id: action.id as string, titre: action.titre as string, procedure: (action.procedure as string | null) ?? "", acces_id: choix.acces.id },
     "manuel", dossier, "", [], undefined,
-    { id: idEtape, complement: reference ? `Référence à rechercher pour cette étape : ${reference}` : "" });
+    // Les autorisations du magasin portent sur l'opération du parcours : « Je m'en occupe » → aucune mission
+    { id: idEtape, complement: reference ? `Référence à rechercher pour cette étape : ${reference}` : "", operations });
   revalidatePath(`/espace/dossiers/${dossier}`);
   if (!missionId) return { ok: false, message: "Miya n’a pas lancé cette étape : le motif est écrit dans la conversation du dossier." };
   redirect(`/espace/missions/${missionId}`);

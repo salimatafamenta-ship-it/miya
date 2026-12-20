@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bilanRecalcul, informationsDuMoment, modeLancementEtape, planRecalcule } from "../lib/lancement-etape";
+import { bilanRecalcul, informationsDuMoment, modeLancementEtape, operationsDeLEtape, planRecalcule } from "../lib/lancement-etape";
 import { etapesSuivies } from "../lib/processus/suivi";
 import type { PlanProcessus } from "../lib/points-depart";
-import { messageDejaEnCours, messagePecDejaEnvoyee, missionMemeOperation, pecDejaEnvoyee } from "../lib/garde-mission";
+import { gardeMission, messageDejaEnCours, messagePecDejaEnvoyee, missionMemeOperation, pecDejaEnvoyee } from "../lib/garde-mission";
+import { combinerPlans } from "../lib/points-depart";
 import { PARCOURS } from "../lib/departs";
 import { etapeCommandee, ligneAccord, preuveDeCommande } from "../lib/accord-pec";
 import { BLOC_REPRISE, ENTETE_REPRISE, estUneReprise, instructionsDeReprise } from "../lib/reprise-mission";
@@ -27,6 +28,26 @@ test("étape de parcours : rejeu surveillé au pilote, mission ordinaire ailleur
   assert.equal(modeLancementEtape({}, true), "confirmation");
   assert.equal(modeLancementEtape({ methode, blocage: "Accès à la plateforme manquant." }, false), "bloquee");
   assert.equal(modeLancementEtape({ methode, blocage: "x" }, true), "bloquee");
+});
+test("étape lancée seule : « Je m'en occupe » pour l'opération de son parcours, aucune mission", () => {
+  const action = (id: string, titre: string): PlanProcessus => ({ id, titre, version: "1", site: null, etapes: [{ texte: "Ouvrir", mode: "obligatoire" }] });
+  const vente: PlanProcessus = { id: PARCOURS.vente_pec, titre: "Lunettes avec PEC", version: "1", site: null, etapes: [
+    { texte: "Devis", mode: "obligatoire", enfant: action("act-devis", "Faire le devis") },
+    { texte: "PEC", mode: "obligatoire", enfant: action("act-pec", "Demander la prise en charge") },
+  ] };
+  const facturer: PlanProcessus = { id: PARCOURS.facturer, titre: "Facturer", version: "1", site: null, etapes: [
+    { texte: "Facture", mode: "obligatoire", enfant: action("act-fact", "Facturer le dossier") },
+  ] };
+  // Deux points de départ réunis : l'enveloppe porte l'identifiant du premier parcours, elle ne compte pas
+  const plan = combinerPlans([facturer, vente], "Parcours du dossier");
+  assert.equal(operationsDeLEtape(plan, "act-pec")?.principale, "auto.pec");
+  assert.equal(operationsDeLEtape(plan, "act-fact")?.principale, "auto.facture");
+  assert.equal(operationsDeLEtape(plan, "inconnue"), null);
+  const magasin = { inscription: { version: 2, nouveau: true }, connaissances: { "auto.pec": { valeur: "Jamais Miya", source: "opticien", date: "d" } } };
+  const g = gardeMission(operationsDeLEtape(plan, "act-pec")!, magasin, "totale", "manuel", "Demander la prise en charge");
+  assert.equal(g.creer, false);
+  assert.match(g.message ?? "", /Je ne lance pas « Demander la prise en charge »/);
+  assert.equal(gardeMission(operationsDeLEtape(plan, "act-fact")!, magasin, "totale", "manuel").creer, true);
 });
 
 // ---------------------------------------------------------------- Parcours bloqué : recalcul
