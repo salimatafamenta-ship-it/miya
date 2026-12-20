@@ -132,7 +132,7 @@ export function VueConfiguration({ catalogue, magasin: m, robots }: { catalogue:
       titre,
       lignes: fiches.length ? fiches.map(ligneFiche)
         : [{ nom: "Aucun choisi", etat: titre.startsWith("Mutuelles") ? "Facultatif" : "À compléter", classe: (titre.startsWith("Mutuelles") ? "" : "attention") as Ligne["classe"],
-            lien: completer(titre.startsWith("Plateformes") ? "2A" : titre.startsWith("Mutuelles") ? "2B2" : "2B3") }],
+            lien: completer(titre.startsWith("Plateformes") || titre.startsWith("Mutuelles") ? "2A2" : "2B3") }],
     })),
     {
       titre: "Les tarifs",
