@@ -6,7 +6,7 @@ import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee"
 import { etapesSuivies, prochaineEtape } from "@/lib/processus/suivi";
 import { avancerProcessus, recalculerParcours } from "./processus-actions";
 import { entrainementAutorise } from "@/lib/procedures/entrainement";
-import { formulaireEtape } from "@/lib/formulaire-etape";
+import { formulaireEtape, refusDuMagasin } from "@/lib/formulaire-etape";
 import { sansEmoji } from "@/lib/affichage-texte";
 import { OngletsDossier } from "./OngletsDossier";
 import { SupprimerDossier } from "./SupprimerDossier";
@@ -204,7 +204,12 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const etapesProcessus = processus ? etapesSuivies(id, processus.plan, { pilote, confirmees }) : [];
   const statutProcessus = new Map(missions.map((m) => [m.id, m.statut]));
   const suivante = prochaineEtape(etapesProcessus, statutProcessus, confirmees);
-  const formulaire = suivante ? formulaireEtape(suivante, pilote) : null;
+  // Hors pilote, une étape que le magasin fait lui-même (« Je m’en occupe ») se confirme au lieu de se lancer
+  const magasin = processus && suivante?.methode && !suivante.blocage && !pilote
+    ? (await supabase.from("magasins").select("autonomie, parametres").eq("owner_id", user.id).maybeSingle()).data : null;
+  const refus = processus && suivante && magasin
+    ? refusDuMagasin(processus.plan, suivante, magasin.parametres as Record<string, unknown> | null, magasin.autonomie as string | null) : null;
+  const formulaire = suivante ? formulaireEtape(suivante, pilote, refus) : null;
   const etatDuParcours = etatParcours({ etapes: etapesProcessus, statuts: statutProcessus, confirmees, missionsDossier: missions.map((m) => m.statut) });
   const etapeBloquee = etapesProcessus.find((e) => e.blocage && !confirmees.has(e.id) && statutProcessus.get(e.id) !== "terminee");
   const resolution = etapeBloquee?.blocage ? resolutionBlocage(etapeBloquee.blocage) : null;
@@ -328,6 +333,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
                 action={avancerProcessus.bind(null, id, suivante.id)}
                 libelle={formulaire.bouton}
                 attente="Enregistrement…">
+                {formulaire.refus && <p className="etape-refus">{formulaire.refus}</p>}
                 {statutProcessus.has(suivante.id) && <label><input type="checkbox" name="relire" required /> J’ai vérifié le résultat du précédent essai.</label>}
                 {formulaire.reference ? <label>{formulaire.reference.libelle}<input name="reference" required={formulaire.reference.requise} maxLength={200} autoComplete="off" /></label>
                   : <>

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { etapesPerdues, etapesSuivies, prochaineEtape } from "../lib/processus/suivi";
 import { modeLancementEtape, planRecalcule } from "../lib/lancement-etape";
 import { combinerPlans, type PlanProcessus } from "../lib/points-depart";
-import { formulaireEtape } from "../lib/formulaire-etape";
+import { formulaireEtape, refusDuMagasin } from "../lib/formulaire-etape";
+import { AUTONOMIE } from "../lib/inscription";
 import { PARCOURS } from "../lib/departs";
 
 const DOSSIER = "22222222-2222-4222-8222-222222222222";
@@ -118,4 +119,29 @@ test("formulaire de l'étape suivante : « Lancer l’étape » et référence f
   assert.deepEqual(formulaireEtape({ methode: { ...methode, formation: "demo" } }, true), { bouton: "Lancer le rejeu surveillé", reference: { libelle: "Référence à rechercher", requise: true } });
   assert.deepEqual(formulaireEtape({}, false), { bouton: "Confirmer l’étape", reference: null });
   assert.deepEqual(formulaireEtape({}, true), { bouton: "Confirmer l’étape", reference: null });
+});
+
+test("étape refusée d'avance (« Je m’en occupe ») hors pilote : « Confirmer l’étape », avec la raison", () => {
+  const plan = parcours(ecrite);
+  const etape = etapesSuivies(DOSSIER, plan, { pilote: false, confirmees: AUCUNE })[1];
+  const jamais = { connaissances: { "auto.pec": { valeur: AUTONOMIE[2].valeur } } };
+  const refus = refusDuMagasin(plan, etape, jamais, null);
+  assert.match(refus ?? "", /« Je m’en occupe » pour « Envoyer une demande de prise en charge »/);
+  assert.match(refus ?? "", /Mes habitudes et autorisations/);
+  assert.deepEqual(formulaireEtape(etape, false, refus), { bouton: "Confirmer l’étape", reference: null, refus });
+  // Le pilote n'est jamais concerné, même avec une raison calculée
+  assert.deepEqual(formulaireEtape(etape, true, refus), { bouton: "Lancer le rejeu surveillé", reference: { libelle: "Référence à rechercher", requise: true } });
+  // « Miya prépare, je valide », « Miya le fait seule », aucune réponse : l'étape se lance
+  for (const parametres of [{ connaissances: { "auto.pec": { valeur: AUTONOMIE[1].valeur } } }, { connaissances: { "auto.pec": { valeur: AUTONOMIE[0].valeur } } }, {}, null]) {
+    assert.equal(refusDuMagasin(plan, etape, parametres, null), null);
+    assert.equal(formulaireEtape(etape, false, refusDuMagasin(plan, etape, parametres, null)).bouton, "Lancer l’étape");
+  }
+  // « Je m’en occupe » sur une autre opération que celle de l'étape : l'étape se lance
+  assert.equal(refusDuMagasin(plan, etape, { connaissances: { "auto.commande": { valeur: AUTONOMIE[2].valeur } } }, null), null);
+  // Action hors de tout parcours publié : aucune opération connue, rien n'est refusé d'avance (comme à la création)
+  const libre: PlanProcessus = { ...parcours(ecrite), id: "tache-du-magasin" };
+  const etapeLibre = etapesSuivies(DOSSIER, libre, { pilote: false, confirmees: AUCUNE })[1];
+  assert.equal(refusDuMagasin(libre, etapeLibre, jamais, null), null);
+  // Étape sans action : rien à refuser
+  assert.equal(refusDuMagasin(plan, etapesSuivies(DOSSIER, plan, { pilote: false, confirmees: AUCUNE })[0], jamais, null), null);
 });

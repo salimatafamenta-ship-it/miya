@@ -14,6 +14,7 @@ import { missionDepuisSavoir } from "@/lib/savoirs";
 import { chercherAcces } from "@/lib/missions";
 import { messageAccesManquant } from "@/lib/versions-action";
 import { instructionsDeReprise } from "@/lib/reprise-mission";
+import { refusDuMagasin } from "@/lib/formulaire-etape";
 import { z } from "zod";
 
 export async function avancerProcessus(dossier: string, idEtape: string, form: FormData) {
@@ -39,10 +40,14 @@ export async function avancerProcessus(dossier: string, idEtape: string, form: F
     return { ok: false, message: "Vérifiez d’abord les actions déjà réalisées dans la mission." };
   }
   const confirmation = form.get("confirmer") === "on";
-  if (confirmation && !etape.methode && !etape.blocage) {
+  // Hors pilote, une étape à action que le magasin fait lui-même (« Je m’en occupe ») se confirme aussi à la main
+  const parLeMagasin = confirmation && !!etape.methode && !etape.blocage && !entrainementAutorise(user.id)
+    && await refusLu(supabase, user.id, plan, etape);
+  if (confirmation && !etape.blocage && (!etape.methode || parLeMagasin)) {
     const { error } = await supabase.from("observations").insert({
       id: idEtape, dossier_id: dossier, auteur: "opticien", agent_id: "suivi_processus",
-      texte: form.get("ignorer") === "on" && etape.mode === "facultative"
+      texte: parLeMagasin ? `Étape faite par l’opticien (« Je m’en occupe ») et confirmée : ${etape.libelle}`
+        : form.get("ignorer") === "on" && etape.mode === "facultative"
         ? `Étape facultative passée : ${etape.libelle}` : `Étape confirmée par l’opticien : ${etape.libelle}`,
     });
     if (error && error.code !== "23505") return { ok: false, message: "La confirmation n’a pas été enregistrée." };
@@ -105,6 +110,12 @@ export async function avancerProcessus(dossier: string, idEtape: string, form: F
 }
 
 type Db = Awaited<ReturnType<typeof requireUser>>["supabase"];
+
+/** Les autorisations du magasin connecté refusent-elles de lancer cette étape (« Je m’en occupe ») ? */
+async function refusLu(supabase: Db, ownerId: string, plan: PlanProcessus, etape: { methode?: { id: string; titre: string } }) {
+  const { data: mag } = await supabase.from("magasins").select("autonomie, parametres").eq("owner_id", ownerId).maybeSingle();
+  return !!mag && !!refusDuMagasin(plan, etape, mag.parametres as Record<string, unknown> | null, mag.autonomie as string | null);
+}
 
 /**
  * Lancement ordinaire d'une étape (tout magasin autre que le pilote) : la mission de cette seule action, sur ce
