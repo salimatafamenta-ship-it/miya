@@ -7,6 +7,7 @@ import {
   type CatalogueInscription, type FicheInscription, type MagasinInscription, type Reponses,
 } from "../lib/inscription";
 import { connaissancesEnTexte, sansConnaissances } from "../lib/connaissances-serveur";
+import { messageErreurAuth, verifierCreation } from "../lib/creation-compte";
 import type { ChampNorme } from "../lib/norme";
 
 const champ = (genre: string, cle: string, qui: "defaut" | "opticien", plus: Partial<ChampNorme> = {}): ChampNorme => ({
@@ -341,4 +342,21 @@ test("les questions ajoutées gardent les identifiants déjà enregistrés et ce
   // … et toutes arrivent au robot en clair, avec leur libellé
   const clair = reglagesEnClair(CATALOGUE, { "commande.secours": "Verrier Exemple" });
   assert.equal(clair["Vos habitudes de commande"]["Vos fournisseurs de secours"], "Verrier Exemple");
+});
+
+test("création du compte : confirmation, conditions et erreurs en français", () => {
+  const ok = { email: "magasin@exemple.fr", password: "motdepasse1", confirmation: "motdepasse1", conditions: true };
+  assert.equal(verifierCreation(ok), null);
+  assert.match(String(verifierCreation({ ...ok, confirmation: "autre" })), /différents/);
+  assert.match(String(verifierCreation({ ...ok, conditions: false })), /conditions d’utilisation/);
+  assert.match(String(verifierCreation({ ...ok, password: "court", confirmation: "court" })), /au moins 8/);
+  assert.match(String(verifierCreation({ ...ok, email: "pas-une-adresse" })), /pas valide/);
+  assert.match(messageErreurAuth({ code: "user_already_exists", message: "User already registered" }), /existe déjà/);
+  assert.match(messageErreurAuth({ message: "User already registered" }), /existe déjà/);
+  assert.match(messageErreurAuth({ code: "weak_password", message: "Password should be at least 6 characters." }), /trop simple/);
+  assert.match(messageErreurAuth({ code: "over_email_send_rate_limit", message: "email rate limit exceeded", status: 429 }), /Patientez/);
+  // Un message inconnu n'est jamais montré en anglais
+  const inconnu = messageErreurAuth({ message: "Something unexpected happened" });
+  assert.doesNotMatch(inconnu, /Something/);
+  assert.match(inconnu, /n’a pas abouti/);
 });
