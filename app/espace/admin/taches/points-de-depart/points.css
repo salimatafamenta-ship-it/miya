@@ -1,0 +1,88 @@
+/* Points de départ (espace créateur) : les sept choix, « Voir comme l'opticien », « Prêt ou pas, par magasin »
+   et « Actions à former ». Complète les règles .pd-* et .aa-* de globals.css, sans les changer. */
+
+.pt-tete { flex-wrap: wrap; row-gap: 6px; }
+.pt-onglets { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.pa .pt-onglets button { white-space: nowrap; }
+
+/* Une rubrique à la fois : elle défile seule dans la page. */
+.pt-rubrique { flex: 1 1 0 !important; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 14px; }
+
+/* Le détail d'un choix ou d'un départ occupe les deux colonnes de droite. */
+.points-depart .pd-cols > .pt-detail { grid-column: span 2; }
+.pt-detail .aa-colt { flex-wrap: wrap; }
+.pt-def { display: grid; grid-template-columns: minmax(140px, auto) minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 14px; }
+.pt-def dt { color: var(--muted); font-weight: 600; }
+.pt-def dd { margin: 0; overflow-wrap: anywhere; }
+.pt-variante { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--border); border-left: 4px solid var(--pa-violet); border-radius: 12px; background: var(--bg); font-size: 14px; }
+.pt-variante p { margin: 0; }
+.pt-variante-tete { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.pt-alerte { color: var(--err); font-weight: 600; }
+.pt-relie { margin: 0; padding: 7px 12px; border-radius: 10px; background: var(--pa-violet-bg); color: var(--pa-violet); font-size: 13.5px; font-weight: 600; }
+
+/* Gestion d'un départ */
+.pt-gestion { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px dashed var(--border); }
+.pt-boutons { display: flex; flex-wrap: wrap; gap: 8px; }
+main .btn.pt-danger, main button.pt-danger { color: var(--err); border-color: var(--err); }
+main .btn.primaire.pt-danger { background: var(--err); color: var(--primary-text); }
+.pt-confirmer { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--err-bg); font-size: 14px; }
+
+/* Niveau de chaque champ et de chaque pièce */
+.pt-niveaux { display: flex; flex-direction: column; gap: 6px; }
+.pt-niveau { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13.5px; font-weight: 600; }
+.pt-niveau span { flex: 1 1 90px; min-width: 0; overflow-wrap: anywhere; }
+.pt-niveau select { flex: 1 1 215px; min-width: 0; }
+.pt-niveau select:nth-of-type(2) { flex-basis: 100%; }
+
+/* Voir comme l'opticien */
+.pt-vue { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(260px, .7fr) minmax(0, 1.6fr); gap: 16px; }
+.pt-cas-form, .pt-magasin-form { display: flex; flex-direction: column; gap: 8px; }
+.pt-cas-form label, .pt-magasin-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13.5px; font-weight: 600; }
+.pt-resultat { display: flex; flex-direction: column; gap: 10px; }
+.pt-raison { margin: 0; font-size: 14px; }
+.pt-suivi { display: flex; flex-direction: column; gap: 6px; }
+.pt-suivi h3 { font-size: 15px; margin: 4px 0 0; }
+.pt-suivi p { margin: 0; font-size: 13.5px; }
+.pt-etapes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pt-etapes .pt-etapes { margin: 6px 0 0 14px; padding-left: 10px; border-left: 2px solid var(--border); }
+.pt-etapes > li { display: flex; flex-direction: column; gap: 4px; }
+.pt-etape { display: flex; align-items: flex-start; gap: 8px; }
+.pt-rang { flex: none; display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 5px; border-radius: 999px; background: var(--pa-bleu-bg); color: var(--pa-bleu); font-size: 11.5px; font-weight: 700; }
+.pt-etape-texte { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.pt-etape-texte small { color: var(--muted); font-size: 12.5px; }
+.pt-etape-texte small.pt-alerte { color: var(--err); }
+.pt-reperes { display: flex; flex-wrap: wrap; gap: 5px; margin-left: 32px; }
+.pt-reperes .chip { white-space: normal; }
+
+/* Prêt ou pas, par magasin */
+.pt-pret { display: flex; flex-direction: column; gap: 12px; }
+.pt-magasin-form { flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.pt-magasin-form label { flex: 1 1 220px; min-width: 0; }
+.pt-pret-liste { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 10px; }
+.pt-pret-ligne { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); }
+.pt-pret-tete { display: flex; align-items: center; gap: 8px; font-weight: 650; overflow-wrap: anywhere; }
+.pt-pret-ligne .pt-reperes { margin-left: 0; }
+.pt-obstacle { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 10px; border-radius: 10px; background: var(--warn-bg); font-size: 13.5px; }
+.pt-pret-ok { margin: 0; color: var(--ok); font-weight: 600; font-size: 13.5px; }
+.pt-details { padding: 10px 14px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); }
+.pt-details summary { cursor: pointer; font-weight: 650; }
+.pt-details[open] { display: flex; flex-direction: column; gap: 10px; }
+
+/* Actions à former */
+.pt-former-zone { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; }
+.pt-former li { display: flex; flex-direction: column; gap: 2px; padding: 7px 10px; border: 1px dashed var(--border); border-radius: 10px; font-size: 14px; }
+.pt-former li a { font-weight: 600; }
+.pt-former small { color: var(--muted); font-size: 12.5px; }
+
+@media (max-width: 980px), (max-height: 620px) {
+  .points-depart .pd-cols > .pt-detail { grid-column: auto; }
+  .pt-vue, .pt-former-zone { grid-template-columns: minmax(0, 1fr); flex: none; }
+  .pt-def { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .pt-def dd { margin-bottom: 6px; }
+}
+.pa button.pt-fermer { flex: none; min-height: 0; padding: 0; font-size: 13px; white-space: nowrap; }
+/* Sur un petit écran, les quatre rubriques restent toutes visibles, sur deux lignes. */
+@media (max-width: 700px) {
+  .pt-onglets { display: grid; grid-template-columns: 1fr 1fr; width: 100%; margin-left: 0; border-radius: 16px; }
+  .pa .pt-onglets button { white-space: normal; padding: 6px 8px; border-radius: 12px; }
+}
