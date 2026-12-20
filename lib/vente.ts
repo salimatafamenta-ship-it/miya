@@ -366,6 +366,19 @@ export const CONSIGNE_SANS_ENVOI =
   "ne passe AUCUNE commande, ne crée, n'émets et n'envoie AUCUNE facture, ne valide aucun écran d'envoi. " +
   "Prépare tout jusqu'au dernier écran sans valider, puis arrête-toi et préviens l'opticien (demander_prise_en_main) en lui disant ce qui est prêt.";
 
+/**
+ * « Début souhaité » autre que « Immédiatement » : écrit EN TÊTE du contexte de la mission. Le site retient aussi la
+ * mission (« à valider ») : l'opticien la lance le moment venu. Ce texte protège si le robot la prend malgré tout.
+ */
+export function consigneDebut(d: { quand: string; valeur: string }): string | null {
+  if (!d.quand || d.quand === "maintenant") return null;
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(d.valeur);
+  const quand = d.quand === "date" ? `le ${m ? `${dateFr(m[1])} à ${m[2]}` : d.valeur}`
+    : d.quand === "evenement" ? `l'événement « ${d.valeur} »` : "la réception des pièces nécessaires";
+  return `DÉBUT SOUHAITÉ — consigne de l'opticien, plus forte que la procédure : n'agis pas avant ${quand}. ` +
+    "Si ce moment n'est pas atteint, ou si tu ne peux pas le vérifier, ne fais rien et préviens l'opticien (demander_prise_en_main).";
+}
+
 const libelleDe = (l: readonly { id: string; label: string }[], id: string) => l.find((x) => x.id === id)?.label ?? id;
 const joindre = (morceaux: (string | false | null | undefined)[], sep = ", ") => morceaux.filter(Boolean).join(sep);
 

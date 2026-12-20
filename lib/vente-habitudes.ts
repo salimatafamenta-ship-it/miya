@@ -90,11 +90,12 @@ export type EcartHabitude = { champ: string; label: string; vente: string; habit
  * Ce que l'opticien a changé pour cette vente par rapport aux habitudes de son magasin (« exception pour cette
  * vente »). Une valeur laissée vide suit l'habitude : ce n'est pas une exception. Le réglage du magasin ne change jamais.
  */
-export function ecartsHabitudes(h: HabitudesVente, vente: ChoixVente, fiche: FicheVente): EcartHabitude[] {
+export function ecartsHabitudes(h: HabitudesVente, vente: ChoixVente, fiche: FicheVente, envoye: { responsable?: boolean } = {}): EcartHabitude[] {
   const ecarts: EcartHabitude[] = [];
   const noter = (champ: string, label: string, v: string, hab: string) => { if (v && hab && v !== hab) ecarts.push({ champ, label, vente: v, habitude: hab }); };
   if (h.reprises.includes("couverture")) noter("couverture", "Financement", vente.couverture, h.couverture);
-  if (h.reprises.includes("responsable") && vente.commande) noter("responsable", "Qui commande", vente.commande.responsable, h.responsable);
+  // « Qui commande » non envoyé (sous-page non proposée) : la valeur par défaut n'est pas un choix de l'opticien
+  if (h.reprises.includes("responsable") && vente.commande && envoye.responsable !== false) noter("responsable", "Qui commande", vente.commande.responsable, h.responsable);
   const c = fiche.apresAccord.classement;
   if (c.quand && h.classement.quand && (c.quand !== h.classement.quand || (c.quand === "jours" && c.valeur !== h.classement.valeur)))
     ecarts.push({ champ: "classement", label: "Classement « À facturer »", vente: libelleClassement(c), habitude: libelleClassement(h.classement) });

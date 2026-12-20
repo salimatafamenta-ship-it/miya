@@ -175,6 +175,11 @@ test("habitudes du magasin : valeurs de départ reprises, sans réponse les vale
   assert.deepEqual(ecarts.map((e) => e.champ), ["couverture", "classement", "budget"]);
   // Magasin sans réponse : rien n'est une exception
   assert.deepEqual(ecartsHabitudes(vide, vente, fiche()), []);
+  // « Devis » ou « Facturé » : « Qui commande » n'est pas proposé ; sa valeur par défaut n'est jamais une exception
+  const sansCommande = lireVente(formulaire({ couverture: COUVERTURES[2], rechercher_garanties: "non" })).vente!;
+  assert.equal(sansCommande.commande?.responsable, RESPONSABLES_VERRES[3]);
+  assert.deepEqual(ecartsHabitudes(h, sansCommande, fiche(), { responsable: false }).map((e) => e.champ), []);
+  assert.deepEqual(ecartsHabitudes(h, sansCommande, fiche(), { responsable: true }).map((e) => e.champ), ["responsable"]);
 });
 
 test("organismes : tout le catalogue commun, mutuelles en direct comprises, ceux du magasin d’abord ; liste fixe en repli", () => {

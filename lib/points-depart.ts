@@ -70,6 +70,32 @@ export function debutDepuis(texte: string, noms: readonly string[]) {
 }
 
 /**
+ * Où Miya commence dans le parcours relié à un point de départ « J'ai déjà commencé » : l'action citée par
+ * « Miya commence à : … » dans le « déjà réalisé » et les actions qui la précèdent (faites par le magasin).
+ * null : aucun repère (ou repère sur la première action), tout le parcours reste à suivre.
+ */
+export function departDansParcours(etapes: readonly Etape[], titres: ReadonlyMap<string, string>, dejaRealise: string) {
+  const actions = actionsDepart(etapes, titres);
+  const i = debutDepuis(dejaRealise, actions.map((a) => a.nom));
+  return i > 0 ? { debut: actions[i].nom, faites: actions.slice(0, i).map((a) => a.nom) } : null;
+}
+
+/**
+ * La consigne « point de départ » écrite pour le robot. La procédure du parcours lui arrive entière (elle est
+ * recalculée à la création de la mission) : cette consigne lui dit, par leur nom, quelles actions sont déjà faites.
+ */
+export function consigneDepartParcours(depart: { debut: string; faites: string[] } | null): string {
+  if (depart) {
+    return `Point de départ (plus fort que l'ordre de la procédure) : commence directement à l'action « ${depart.debut} ». ` +
+      `Les actions qui la précèdent (${depart.faites.map((n) => `« ${n} »`).join(", ")}) sont déjà faites par le magasin : ne les refais pas, ` +
+      "vérifie seulement dans le logiciel et sur la plateforme qu'elles existent.";
+  }
+  return "Point de départ : le magasin a déjà fait une partie de ce parcours. " +
+    "Avant chaque action de la procédure, vérifie dans le logiciel et sur la plateforme si elle est déjà faite : si oui, ne la refais pas et passe à la suivante. " +
+    "Aucune demande, commande ou facture déjà faite n'est rejouée.";
+}
+
+/**
  * Les étapes qui valent pour cette vente : une étape « seulement si » ne reste que si sa condition est vraie,
  * une étape « sinon » que si elle est fausse (même règle que dans instantaneProcessus). Le reste est gardé tel quel.
  */

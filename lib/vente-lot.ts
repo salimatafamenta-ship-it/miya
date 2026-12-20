@@ -19,6 +19,8 @@ export type LigneLot = {
   equipement: (typeof EQUIPEMENTS_LOT)[number];
   mutuelle?: string;
   plateforme?: string;
+  /** Nom lu sur la carte quand la plateforme est « Autre ». */
+  plateformeAutre?: string;
   /** « Où en est le dossier ? » pour cette ligne ; sinon celui du lot. */
   choix?: string;
   pieces: PieceLot[];
@@ -55,6 +57,7 @@ export function formulaireDeLigne(commun: Readonly<Record<string, string>>, l: L
   f.set("type", l.equipement);
   if (l.mutuelle?.trim()) f.set("mutuelle", l.mutuelle.trim());
   if (l.plateforme?.trim()) f.set("plateforme", l.plateforme.trim());
+  if (l.plateformeAutre?.trim()) f.set("plateforme_autre", l.plateformeAutre.trim());
   if (l.choix) f.set("choix", l.choix);
   if (!f.get("choix")) f.set("choix", "pec");
   // Ni commande de verres ni sous-dossier lentilles dans un lot : la ligne lentilles est son propre dossier
@@ -102,6 +105,8 @@ export type ResultatLigne = {
   dossierId?: string; missionId?: string;
   /** Ce qui s'est passé, en clair pour l'opticien (mission confiée, préparation seule, ce qui manque…). */
   message: string;
+  /** « deja_cree » sans mission ni préparation : l'envoi précédent s'est arrêté après la création du dossier. */
+  incomplet?: boolean;
 };
 
 /** Les lignes prêtes qui n'ont pas encore de dossier : renvoyer le lot ne renvoie jamais une ligne déjà créée. */
