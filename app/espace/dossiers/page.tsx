@@ -13,7 +13,11 @@ import "./liste.css";
 
 const LIMITE = LIMITE_DOSSIERS;
 
-const date = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(iso));
+/** Date lisible ; une valeur illisible est affichée telle quelle au lieu de faire échouer toute la page. */
+const date = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(d);
+};
 const euros = (v?: string) => {
   if (v == null || v === "") return null;
   const n = Number(String(v).replace(",", "."));
@@ -29,6 +33,9 @@ function EtapeChip({ etape }: { etape: string }) {
 type Suivi = { etat: EtatDossier; plateforme: string | null; file: FileDossier };
 type Dossier = Omit<CarteDossier, "suivi"> & { type: string; parent_id: string | null; suivi: Suivi | null };
 
+/** Mission à valider ou en pause : les boutons « Valider et lancer » et « Reprendre » sont sur la page des missions. */
+const LIEN_MISSION: Record<string, string> = { a_valider: "Valider la mission", pause_budget: "Voir la mission en pause" };
+
 /** Ce que fait Miya sur le dossier : elle attend l'opticien (motif et lien vers la conversation), travaille, ou attend son tour. */
 function Miya({ id, file, dejaDit = "" }: { id: string; file: FileDossier; dejaDit?: string }) {
   if (!file) return null;
@@ -39,6 +46,7 @@ function Miya({ id, file, dejaDit = "" }: { id: string; file: FileDossier; dejaD
   return (
     <span className="suivi-miya attend">
       {!dejaDit.includes(motif.replace(/…$/, "")) && <span>{motif}</span>}
+      {LIEN_MISSION[file.statut] && <Link href="/espace/missions?vue=intervention" className="lien-conversation"><ChevronRight size={16} strokeWidth={1.75} aria-hidden />{LIEN_MISSION[file.statut]}</Link>}
       <Link href={`/espace/dossiers/${id}#conversation`} className="lien-conversation"><MessageCircle size={16} strokeWidth={1.75} aria-hidden />Répondre dans la conversation</Link>
     </span>
   );
@@ -156,7 +164,8 @@ export default async function DossiersPage({ searchParams }: {
           <span className="notice-texte">L&apos;état de traitement, la plateforme et la file de Miya n&apos;ont pas pu être chargés. La liste des dossiers reste complète.</span></p>
       )}
 
-      <form className="filtres-dossiers" action="/espace/dossiers">
+      {/* La clé reconstruit le formulaire quand l'adresse change (« Réinitialiser », menu) : les listes affichent les filtres réels */}
+      <form key={[nom, q, etape, clos ?? "", filtrePlateforme, filtreEtat].join("|")} className="filtres-dossiers" action="/espace/dossiers">
         <input type="hidden" name="vue" value={vue} />
         <div className="recherches">
           <label className="champ-recherche">
