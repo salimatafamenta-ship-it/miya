@@ -21,7 +21,7 @@ const ESSAYEE = new Set(["maitrisee", "test_reussi", "validee"]);
  */
 export async function catalogueInscription(ownerId: string, leger = false): Promise<CatalogueInscription> {
   const db = createAdminClient();
-  const [p, m, lp, ca, pr, ch, fn, liens, acces] = await Promise.all([
+  const [p, m, lp, ca, pr, ch, fn, liens, acces, autres] = await Promise.all([
     db.from("plateformes_tp").select("id, nom").is("owner_id", null).eq("publie", true).order("nom"),
     db.from("mutuelles").select("id, nom").is("owner_id", null).eq("publie", true).order("nom"),
     db.from("mutuelle_plateformes").select("mutuelle_id, plateforme_id"),
@@ -31,6 +31,7 @@ export async function catalogueInscription(ownerId: string, leger = false): Prom
     db.from("fiches_norme").select("id, genre, nom, reponses").in("genre", ["logiciel", "verrier"]).order("nom"),
     leger ? Promise.resolve({ data: [] }) : db.from("methodes_competences").select("methode_id, plateforme, magasin_id"),
     leger ? Promise.resolve([]) : accesDuMagasin(ownerId),
+    listesAutres(db),
   ]);
   const plateformes = (p.data ?? []) as { id: string; nom: string }[];
   const mutuelles = (m.data ?? []) as { id: string; nom: string }[];
@@ -89,7 +90,25 @@ export async function catalogueInscription(ownerId: string, leger = false): Prom
     mutuelles: mutuelles.map((x) => catalogue("mutuelle", x)),
     verriers: propres.filter((x) => x.genre === "verrier").map(propre),
     champs,
+    ...autres,
   };
+}
+
+/**
+ * Fournisseurs de montures et autres outils : fiches « autre » de la norme, rangées par leur rubrique.
+ * Des noms seulement (ni adresse, ni accès, ni note). Listes vides si la colonne « rubrique » n'existe pas
+ * encore ou si la lecture échoue : l'inscription continue sans elles.
+ */
+async function listesAutres(db: ReturnType<typeof createAdminClient>): Promise<{ montures: string[]; outils: string[] }> {
+  try {
+    const { data, error } = await db.from("fiches_norme").select("nom, rubrique").eq("genre", "autre").in("rubrique", ["montures", "outil"]).order("nom");
+    if (error || !data) return { montures: [], outils: [] };
+    const noms = (rubrique: string) => [...new Set((data as { nom: string | null; rubrique: string | null }[])
+      .filter((x) => x.rubrique === rubrique && x.nom?.trim()).map((x) => x.nom!.trim()))];
+    return { montures: noms("montures"), outils: noms("outil") };
+  } catch {
+    return { montures: [], outils: [] };
+  }
 }
 
 /**

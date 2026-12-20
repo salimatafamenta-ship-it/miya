@@ -383,3 +383,30 @@ test("les mutuelles se cochent à côté des plateformes, et l'ancienne réponse
   // Un enregistrement qui ne touche pas aux mutuelles garde l'ancienne réponse
   assert.equal(fusionner({ mutuelles_direct: "Non" }, { plateformes: ["Almerys"] }, DATE).mutuelles_direct, "Non");
 });
+
+test("fournisseurs de montures et autres outils : listes de la norme, rien de coché, réponses transmises à Miya", () => {
+  const cat: CatalogueInscription = { ...CATALOGUE, montures: ["CAZAL", "Luxottica"], outils: ["AmeliPro", "CDO"] };
+  const page = pagesInscription(cat, {}).find((p) => p.questions.some((q) => q.id === "stock.fournisseurs"))!;
+  const [fournisseurs, outils] = ["stock.fournisseurs", "autres_outils"].map((id) => page.questions.find((q) => q.id === id)!);
+  assert.ok(outils, "les deux questions sont sur la même page");
+  assert.equal(fournisseurs.label, "Quels fournisseurs de montures utilisez-vous ?");
+  assert.equal(outils.label, "Quels autres outils utilisez-vous ?");
+  for (const q of [fournisseurs, outils]) { assert.equal(q.type, "multi"); assert.ok(q.autre && q.facultatif); assert.equal(q.propose, undefined, "rien de coché d'avance"); }
+  assert.deepEqual(fournisseurs.options, ["CAZAL", "Luxottica"]);
+  assert.deepEqual(outils.options, ["AmeliPro", "CDO"]);
+  // Sans les listes (colonne absente, lecture échouée) : la page reste, avec « Autre » seulement
+  const sans = pagesInscription(CATALOGUE, {}).find((p) => p.id === page.id)!;
+  assert.deepEqual(sans.questions.find((q) => q.id === "stock.fournisseurs")!.options, []);
+  assert.ok(IDS_FIXES.has("autres_outils"));
+  // Les réponses arrivent à Miya : « Ce que Miya sait » (même identifiant qu'avant) et réglages en clair
+  const p = fusionner({}, reponsesAdmises({ "stock.fournisseurs": ["CAZAL", "Maison Exemple"], autres_outils: ["AmeliPro"] }), DATE);
+  assert.match(connaissancesEnTexte(p), /Vos fournisseurs de montures principaux → CAZAL, Maison Exemple/);
+  assert.deepEqual(p.autres_outils, ["AmeliPro"]);
+  const clair = reglagesEnClair(cat, reponsesDepuis(p).reponses);
+  assert.equal(clair[page.titre]["Quels autres outils utilisez-vous ?"], "AmeliPro");
+  assert.equal(clair[page.titre]["Quels fournisseurs de montures utilisez-vous ?"], "CAZAL, Maison Exemple");
+  // Une ancienne réponse en texte libre se relit comme une liste, sans rien réécrire
+  const ancien = { connaissances: { "stock.fournisseurs": { valeur: "Luxottica, Maison Exemple", source: "opticien", date: DATE } } };
+  assert.deepEqual(reponsesDepuis(ancien).reponses["stock.fournisseurs"], ["Luxottica", "Maison Exemple"]);
+  assert.equal((ancien.connaissances["stock.fournisseurs"]).valeur, "Luxottica, Maison Exemple");
+});

@@ -413,7 +413,8 @@ function ChampQuestion({ q, valeur, maj, visee = false }: { q: Question; valeur:
       onBlur={(e) => maj([...choisis.filter((x) => options.includes(x) && !exclusifs.includes(x)), ...e.target.value.split(",").map((t) => t.trim()).filter(Boolean)])} />
   );
   const accord = q.feminin ? "e" : "";
-  const compteur = choisis.length ? `${choisis.length} sélectionné${accord}${choisis.length > 1 ? "s" : ""}` : "Aucune sélection";
+  // Un choix exclusif (« Aucune en direct ») s'affiche tel quel : ce n'est pas « 1 sélectionnée »
+  const compteur = exclusif ? choisis[0] : choisis.length ? `${choisis.length} sélectionné${accord}${choisis.length > 1 ? "s" : ""}` : "Aucune sélection";
 
   // Liste à cocher sur plusieurs colonnes, avec son compteur (maquette de la créatrice)
   if (q.colonnes)

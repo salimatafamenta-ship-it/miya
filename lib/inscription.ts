@@ -27,6 +27,8 @@ export type CatalogueInscription = {
   logiciels: FicheInscription[]; plateformes: FicheInscription[]; mutuelles: FicheInscription[]; verriers: FicheInscription[];
   /** Champs de la norme que l'opticien voit (« Par défaut » et « L'opticien répond »). */
   champs: ChampNorme[];
+  /** Noms des fournisseurs de montures et des autres outils de la norme (fiches « autre ») : des noms seulement, sans méthode. */
+  montures?: string[]; outils?: string[];
 };
 
 export type TypeQuestion = "texte" | "zone" | "nombre" | "choix" | "multi" | "autonomie";
@@ -321,9 +323,16 @@ export function pagesInscription(cat: CatalogueInscription, rep: Reponses): Page
     ],
   });
   pages.push({
-    id: "2B3F", onglet: 2, titre: "Vos montures",
+    id: "2B3F", onglet: 2, titre: "Vos montures et vos autres outils",
     questions: [
-      q("stock.fournisseurs", "Vos fournisseurs de montures principaux", "zone", { facultatif: true, large: true, aide: "Les noms suffisent. Leurs accès se renseignent dans « Sites et accès », jamais ici." }),
+      // Même identifiant que « Ce que Miya sait » : une seule réponse partout (une ancienne réponse en texte se relit dans la liste)
+      q("stock.fournisseurs", "Quels fournisseurs de montures utilisez-vous ?", "multi", {
+        facultatif: true, large: true, colonnes: 4, autre: true, libelleAutre: "Autre fournisseur", options: cat.montures ?? [],
+        aide: "Les noms suffisent. Leurs accès se renseignent dans « Sites et accès », jamais ici.",
+      }),
+      q("autres_outils", "Quels autres outils utilisez-vous ?", "multi", {
+        facultatif: true, large: true, colonnes: 4, autre: true, libelleAutre: "Autre outil", options: cat.outils ?? [],
+      }),
       q("vente.monture_saisie", "Saisie de la monture sur le devis", "choix", { large: true, options: ["Depuis le stock (code-barre)", "Saisie manuelle", "Les deux"] }),
     ],
   });
@@ -582,6 +591,9 @@ export function reponsesDepuis(parametres: Parametres | null | undefined, identi
   if (ancien === "Non") reponses.mutuelles = ["Aucune en direct"];
   else if (ancien === "À compléter" && !liste(reponses.mutuelles).length) reponses.mutuelles = ["À compléter"];
   delete reponses.mutuelles_direct;
+  // Fournisseurs de montures : une ancienne réponse en texte libre se relit comme une liste de noms (rien n'est enregistré ici)
+  const fournisseurs = reponses["stock.fournisseurs"];
+  if (typeof fournisseurs === "string") reponses["stock.fournisseurs"] = fournisseurs.split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean);
   // L'identité enregistrée dans « Identité du magasin » fait foi
   for (const k of ["nom", "siret", "numero_adeli", "finess", "telephone", "email"]) if (identite[k]?.trim()) reponses[k] = identite[k]!.trim();
   if (!reponses.adresse && identite.adresse?.trim()) reponses.adresse = identite.adresse.trim();

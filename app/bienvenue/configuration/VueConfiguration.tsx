@@ -1,6 +1,6 @@
 import Link from "next/link";
 import {
-  AUTONOMIE, OPERATIONS, etatFiche, etatPage, etatsOrganisme, fichesChoisies, liste, manquantes, nombreManquantes, pagesInscription, reponsesDepuis, tailleGrille, texte,
+  AUTONOMIE, OPERATIONS, etatFiche, etatPage, etatsOrganisme, fichesChoisies, liste, manquantes, nombreManquantes, pagesInscription, reponsesDepuis, SANS_MUTUELLE, tailleGrille, texte,
   type CatalogueInscription, type EtatFiche, type FicheInscription,
 } from "@/lib/inscription";
 import { slug } from "@/lib/connaissances";
@@ -78,6 +78,12 @@ export function VueConfiguration({ catalogue, magasin: m, robots }: { catalogue:
       lien: etat === "À compléter" && premiere ? completer(premiere.id) : !nonUtilise && e.acces !== "compte" ? ACCES : undefined,
     };
   };
+  // Mutuelles : « Aucune en direct » est une réponse, « À compléter » n'en est pas encore une
+  const sansMutuelle = liste(rep.mutuelles).find((n) => SANS_MUTUELLE.includes(n));
+  const ligneSansMutuelle: Ligne = sansMutuelle === "Aucune en direct"
+    ? { nom: "Aucune en direct", etat: "Complet", classe: "succes" }
+    : { nom: "Aucune choisie", etat: sansMutuelle ? "À compléter" : "Facultatif", classe: sansMutuelle ? "attention" : "", lien: completer("2A2") };
+  const outilsChoisis = [...liste(rep["stock.fournisseurs"]), ...liste(rep.autres_outils)];
   const organismes: [string, FicheInscription[]][] = [["Plateformes de tiers payant", choisies.plateformes], ["Mutuelles en direct", choisies.mutuelles], ["Verriers", choisies.verriers]];
 
   // Tarifs
@@ -131,9 +137,17 @@ export function VueConfiguration({ catalogue, magasin: m, robots }: { catalogue:
     ...organismes.map(([titre, fiches]) => ({
       titre,
       lignes: fiches.length ? fiches.map(ligneFiche)
-        : [{ nom: "Aucun choisi", etat: titre.startsWith("Mutuelles") ? "Facultatif" : "À compléter", classe: (titre.startsWith("Mutuelles") ? "" : "attention") as Ligne["classe"],
-            lien: completer(titre.startsWith("Plateformes") || titre.startsWith("Mutuelles") ? "2A2" : "2B3") }],
+        : titre.startsWith("Mutuelles") ? [ligneSansMutuelle]
+        : [{ nom: titre.startsWith("Plateformes") ? "Aucune choisie" : "Aucun choisi", etat: "À compléter", classe: "attention" as const,
+            lien: completer(titre.startsWith("Plateformes") ? "2A2" : "2B3") }],
     })),
+    {
+      // Des noms seulement : aucune méthode n'est écrite pour ces sites, ils restent « À montrer »
+      titre: "Fournisseurs de montures et autres outils",
+      lignes: outilsChoisis.length
+        ? outilsChoisis.map((nom): Ligne => ({ nom, etat: "À montrer", classe: "", detail: "Noté pour Miya. L’équipe Miya doit lui montrer ce site avant qu’elle s’en serve." }))
+        : [{ nom: "Aucun choisi", etat: "Facultatif", classe: "", lien: completer("2B3F") }],
+    },
     {
       titre: "Les tarifs",
       lignes: [
