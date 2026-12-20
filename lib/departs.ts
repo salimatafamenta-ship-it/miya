@@ -365,3 +365,14 @@ export function autorisationsDuChoix(
   const p = principale ? lignes.find((l) => l.operation === principale)! : null;
   return { principale: p, lignes, preparerSeulement: p?.decision === "jamais" };
 }
+
+/**
+ * « Préparer sans envoyer » (bouton choisi, ou opération principale réglée sur « Je m'en occupe ») : aucune ligne ne
+ * peut dire « autorisé, Miya le fait seule », sinon elle contredirait l'interdiction écrite en tête de la mission.
+ * « Miya le fait seule » devient « Miya prépare, je valide » ; « jamais » reste « jamais ».
+ */
+export function autorisationsSansEnvoi(lignes: readonly AutorisationVente[], sansEnvoi: boolean): AutorisationVente[] {
+  if (!sansEnvoi) return [...lignes];
+  return lignes.map((l) => l.decision !== "seule" ? l
+    : { ...l, decision: "valider", consigne: consigneDecision(l.operation, "valider"), exception: "préparer sans envoyer : rien ne part pour cette vente" });
+}

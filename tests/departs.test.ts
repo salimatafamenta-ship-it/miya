@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BROUILLONS, CAS_PARTICULIERS, CHOIX_DEPART, PARCOURS, choixDepart, choixDepuisAncien, cibleDuChoix, consigneApresAccord } from "../lib/departs";
+import { BROUILLONS, CAS_PARTICULIERS, CHOIX_DEPART, PARCOURS, autorisationsDuChoix, autorisationsSansEnvoi, choixDepart, choixDepuisAncien, cibleDuChoix, consigneApresAccord } from "../lib/departs";
 import { DEPART_VENTE, ETAPES } from "../lib/dossiers";
 
 test("départs : sept choix, dans l'ordre, Devis et PEC à faire en premier", () => {
@@ -57,4 +57,21 @@ test("après l'accord : la réponse du magasin est écrite pour Miya, seulement 
   assert.equal(consigneApresAccord("pec", ""), null);
   assert.equal(consigneApresAccord("pec", undefined), null);
   for (const id of ["devis", "commande", "facturer", "facture"] as const) assert.equal(consigneApresAccord(id, "Elle continue selon mes autorisations"), null);
+});
+
+test("préparer sans envoyer : aucune autorisation ne dit « Miya le fait seule » (pilote sans réponse, autonomie totale)", () => {
+  const a = autorisationsDuChoix("pec", { equipement: "Lunettes", commande: "miya" }, {}, "totale");
+  assert.ok(a.lignes.some((l) => l.decision === "seule"), "cas de départ : le pilote autorise tout");
+  const sans = autorisationsSansEnvoi(a.lignes, true);
+  assert.equal(sans.length, a.lignes.length);
+  for (const l of sans) {
+    assert.notEqual(l.decision, "seule", l.operation);
+    assert.doesNotMatch(l.consigne, /Miya le fait seule/, l.operation);
+  }
+  assert.ok(sans.filter((l) => l.exception?.startsWith("préparer sans envoyer")).length > 0);
+  // « Jamais » reste « jamais » ; hors « sans envoi », rien ne change
+  const jamais = autorisationsDuChoix("pec", { equipement: "Lunettes" }, { connaissances: { "auto.pec": { valeur: "Jamais Miya" } } }, "totale");
+  const pec = autorisationsSansEnvoi(jamais.lignes, true).find((l) => l.operation === "auto.pec");
+  assert.equal(pec?.decision, jamais.lignes.find((l) => l.operation === "auto.pec")?.decision);
+  assert.deepEqual(autorisationsSansEnvoi(a.lignes, false), a.lignes);
 });

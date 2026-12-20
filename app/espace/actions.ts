@@ -16,7 +16,7 @@ import { verifierOperationVente } from "@/lib/vente-garde";
 import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { reprendreSiDocument } from "@/lib/attente";
 import { CONDITIONS_VENTE, CONSIGNE_SANS_ENVOI, COUVERTURES, MODE_SANS_ENVOI, RESPONSABLES_VERRES, TYPES_OPTIQUES, champsDepuisFiche, consigneCommande, ligneCorrection, lignesFiche, lireFiche, lireVente, modeDeVente, pieceRangee, sansVides, suiteDeVente, titreDeVente, TYPES_PIECE_VENTE } from "@/lib/vente";
-import { autorisationsDuChoix, consigneApresAccord, consignesDuChoix, etapeDuChoix, lireDepart, type CibleDepart, type LigneBrouillon } from "@/lib/departs";
+import { autorisationsDuChoix, autorisationsSansEnvoi, consigneApresAccord, consignesDuChoix, etapeDuChoix, lireDepart, type CibleDepart, type LigneBrouillon } from "@/lib/departs";
 import { brouillonDuMagasin } from "@/lib/departs-serveur";
 import { libelleOperation } from "@/lib/autorisations";
 import { ecartsHabitudes, habitudesVente } from "@/lib/vente-habitudes";
@@ -213,6 +213,8 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
   const lancer = mode !== "brouillon";
   // « Préparer sans envoyer », ou opération principale réglée sur « Je m'en occupe » : rien ne part
   const sansEnvoi = lancer && (mode === "preparer" || !!autorisations?.preparerSeulement);
+  // Sans envoi, aucune ligne ne dit « Miya le fait seule » : ni dans la mission, ni dans le dossier
+  const lignesAut = autorisations ? autorisationsSansEnvoi(autorisations.lignes, sansEnvoi) : null;
 
   // Avant de créer quoi que ce soit : le parcours à suivre existe-t-il pour ce magasin, avec son accès ?
   let regle: RegleVente | null = null;
@@ -230,7 +232,7 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     point: { id: points[0]?.id ?? cible?.point ?? depart?.id ?? cible?.parcours, nom: nomDepart, dejaRealise: points[0]?.deja_realise ?? brouillon?.deja_realise ?? undefined },
     points: points.map((p) => ({ id: p.id, nom: p.nom, dejaRealise: p.deja_realise })), informations,
     processus, plateforme: v.plateforme, fiche: sansVides(fiche) ?? {}, exceptions,
-    ...(autorisations ? { autorisations: autorisations.lignes.map(({ operation, decision, exception }) => ({ operation, decision, ...(exception ? { exception } : {}) })) } : {}),
+    ...(lignesAut ? { autorisations: lignesAut.map(({ operation, decision, exception }) => ({ operation, decision, ...(exception ? { exception } : {}) })) } : {}),
     ...(lot ? { lot } : {}),
   };
   const verificationDocuments = processus !== null && exigences.documents.length > 0;
@@ -310,7 +312,7 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     choix && `Où en est le dossier : ${choix.numero}. ${nomDepart}.`,
     choix && `Garde-fous (à respecter strictement) :\n${consignesDuChoix(choix.id, { commandePartie: choisi?.commandePartie }).map((l) => `- ${l}`).join("\n")}`,
     brouillon?.deja_realise && `Déjà réalisé par le magasin : ${brouillon.deja_realise}. Vérifie-le dans le logiciel sans le refaire, puis reprends à l’étape suivante.`,
-    autorisations && `Autorisations pour cette vente (à respecter strictement) :\n${autorisations.lignes.map((l) => `- ${l.consigne}${l.exception ? ` (${l.exception})` : ""}`).join("\n")}`,
+    lignesAut && `Autorisations pour cette vente (à respecter strictement) :\n${lignesAut.map((l) => `- ${l.consigne}${l.exception ? ` (${l.exception})` : ""}`).join("\n")}`,
     choix && consigneApresAccord(choix.id, habitudes.apresAccord),
     `Client : ${titre}`, `Type : ${type}`,
     ...lignesFiche(fiche),
@@ -340,7 +342,7 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
   const fichiers = (await Promise.all(pieces.map((p) => fichierDepuisFile(p.fichier))))
     .filter((f): f is NonNullable<typeof f> => !!f);
   // Pièces déjà rangées dans le dossier ci-dessus : l'assistant ne les conserve pas une 2e fois
-  const consignes = [v.notes, commandeVerres, ...(autorisations?.lignes.map((l) => l.consigne) ?? [])].filter(Boolean).join(" ");
+  const consignes = [v.notes, commandeVerres, ...(lignesAut?.map((l) => l.consigne) ?? [])].filter(Boolean).join(" ");
   const res = await executerAgent(supabase, ownerId, depart.agent,
     entreeAgentVente(depart.id, { ...v, notes: consignes, client: titre, equipement: type }),
     fichiers, { dossierId: data.id, conserver: false });
