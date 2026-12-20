@@ -22,6 +22,6 @@ export default async function BienvenuePage({ searchParams }: { searchParams: Pr
   return (
     <Inscription catalogue={catalogue} initial={reponses} grillesInitiales={grilles}
       depart={{ position: typeof meta.position === "string" ? (meta.position === "2B2" ? "2A2" : meta.position) : "", plusTard: chaines(meta.plus_tard), commence: Number(meta.version) >= 2 }}
-      pageDemandee={page ?? null} reprendre={reprendre === "1"} />
+      pageDemandee={page ?? null} reprendre={reprendre === "1"} magasin={typeof m?.nom === "string" ? m.nom : ""} />
   );
 }
