@@ -64,13 +64,21 @@ export function confirmationValide(commentaire: string, fil: readonly { auteur: 
   return !!precedent && precedent.auteur === "ia" && precedent.agent_id === AGENT_CONFIRMATION;
 }
 
-/** « Où en est ma PEC ? » : une question sur la demande, sans rien demander de faire. */
+/**
+ * « Où en est ma PEC ? » : une vraie question sur la demande, sans rien demander de faire ni rien apporter.
+ * Un message qui donne une information (« Statut : accord reçu, n° 45879 ») n'est pas une question : il suit le
+ * chemin normal, qui enregistre ce qu'il apprend.
+ */
 export function questionSuiviPec(texte: string): boolean {
-  const t = simple(texte);
+  const t = simple(texte).trim();
   const question = /\b(ou en est|ou en sont|ou ca en est|statut|etat|des nouvelles|avancement|on en est ou|ca en est ou)\b/.test(t);
   const sujet = /\b(pec|prise en charge|demande|accord|mutuelle)\b/.test(t);
   const ordre = /\b(relance|renvoie|renvoyer|envoie|envoyer|refai|refaire|annul|lance|lancer|fais|faire|recommence|modifi|corrig)/.test(t);
-  return question && sujet && !ordre;
+  // Forme de question : un point d'interrogation final, ou une tournure interrogative en tête
+  const forme = /\?\s*$/.test(t) || /^(ou en|ou ca en|on en est|ca en est|des nouvelles\s*$)/.test(t);
+  // Une information apportée : un chiffre, deux-points, ou une réponse déjà reçue
+  const information = /\d|:|\b(recue?|accordee?s?|refusee?s?|arrivee?)\b/.test(t);
+  return question && sujet && !ordre && forme && !information;
 }
 
 export type PecSuivie = {

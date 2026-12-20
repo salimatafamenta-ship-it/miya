@@ -201,6 +201,14 @@ test("« Où en est ma PEC ? » : le dernier résultat, rien n'est relancé", ()
   assert.equal(questionSuiviPec("Quel est le statut de la demande ?"), true);
   assert.equal(questionSuiviPec("Relance la PEC, où en est-elle ?"), false, "un ordre n'est pas une simple question");
   assert.equal(questionSuiviPec("Le n° adhérent est 123"), false);
+  assert.equal(questionSuiviPec("Des nouvelles de la mutuelle ?"), true);
+  assert.equal(questionSuiviPec("Où en est l'accord ?"), true);
+  // Un message qui apporte une information n'est pas une question : il est lu et enregistré normalement
+  assert.equal(questionSuiviPec("Statut de la demande : accordée, n° A123, 250 € accordés"), false);
+  assert.equal(questionSuiviPec("Des nouvelles de la mutuelle : l'accord est arrivé, n° 12345"), false);
+  assert.equal(questionSuiviPec("Etat de la PEC : refusée, motif devis incomplet"), false);
+  assert.equal(questionSuiviPec("Statut : accord reçu de la mutuelle, n° 45879, 150 €"), false);
+  assert.equal(questionSuiviPec("état de la demande accordée hier"), false, "sans forme de question");
   const t = reponseSuiviPec(
     { statut: "envoyee", organisme: "Harmonie", plateforme: "Almerys", numero_pec: null, montant_demande: 320, details: {}, updated_at: "2026-12-18T10:00:00Z" },
     { statut: "terminee", resultat: { resume: "Demande déposée sur Almerys." } },
