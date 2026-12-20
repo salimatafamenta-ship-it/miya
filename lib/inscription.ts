@@ -601,14 +601,18 @@ export function reponsesDepuis(parametres: Parametres | null | undefined, identi
   for (const k of ["nom", "siret", "numero_adeli", "finess", "telephone", "email"]) if (identite[k]?.trim()) reponses[k] = identite[k]!.trim();
   // L'adresse d'« Identité du magasin » (celle des devis) fait foi, sauf si elle commence par la rue relue dans les réglages
   // (le formulaire l'a écrite lui-même) : une ancienne rue des réglages ne la remplace jamais. Sur une seule ligne : un champ texte n'en a qu'une.
+  // Une colonne qui ne contient que « code postal ville » (écrite sans rue par une version précédente) n'est pas une rue.
   const colonne = identite.adresse?.trim(), rue = texte(reponses.adresse);
-  if (colonne && !(rue && colonne.startsWith(rue))) reponses.adresse = colonne.replace(/\s*\n\s*/g, ", ");
+  if (colonne && colonne !== suiteAdresse(reponses) && !(rue && colonne.startsWith(rue))) reponses.adresse = colonne.replace(/\s*\n\s*/g, ", ");
   return { reponses, grilles: objet(p.grilles) as Record<string, Grille> };
 }
 
+/** « Code postal ville », comme l'écrit la colonne de l'adresse. */
+const suiteAdresse = (rep: Reponses) => [texte(rep.code_postal), texte(rep.ville)].filter(Boolean).join(" ");
+
 /** Adresse complète pour la colonne du magasin (celle des devis et des factures). */
 export function adresseComplete(rep: Reponses): string {
-  const rue = texte(rep.adresse), suite = [texte(rep.code_postal), texte(rep.ville)].filter(Boolean).join(" ");
+  const rue = texte(rep.adresse), suite = suiteAdresse(rep);
   return suite && !rue.includes(suite) ? [rue, suite].filter(Boolean).join("\n") : rue;
 }
 
@@ -697,7 +701,10 @@ export function appliquerEnvoi(magasin: MagasinInscription, envoi: EnvoiInscript
   const sortie = envoi?.sortie === "terminer" || envoi?.sortie === "quitter" || envoi?.sortie === "acces" ? envoi.sortie : null;
   // L'identité déjà enregistrée fait foi : un ancien compte dont l'adresse n'est que dans « Identité du magasin » la garde
   // Une rue tapée dans le formulaire passe avant la colonne ; une rue vidée reste vide
-  const identite: Record<string, string | null | undefined> = { adresse: "adresse" in modifs ? "" : magasin.adresse };
+  // Une colonne qui ne contient que l'ancien « code postal ville » des réglages n'est pas une rue, même après un changement de code postal
+  const colonne = magasin.adresse?.trim() ?? "", avantP = objet(magasin.parametres);
+  const sansRue = !!colonne && colonne === suiteAdresse({ code_postal: avantP.code_postal as Valeur, ville: avantP.ville as Valeur });
+  const identite: Record<string, string | null | undefined> = { adresse: "adresse" in modifs || sansRue ? "" : magasin.adresse };
   for (const k of COLONNES_IDENTITE) identite[k] = k in modifs ? texte(modifs[k] as Valeur) : magasin[k];
   const { reponses } = reponsesDepuis(p, identite);
 
@@ -722,11 +729,12 @@ export function appliquerEnvoi(magasin: MagasinInscription, envoi: EnvoiInscript
   const maj: Record<string, unknown> = { parametres: p };
   for (const k of COLONNES_IDENTITE) if (k in modifs) maj[k] = texte(modifs[k] as Valeur);
   // Colonne de l'adresse (devis, factures) : réécrite seulement avec une rue connue (une ville seule n'est pas une rue), et jamais
-  // par-dessus une adresse corrigée dans « Identité du magasin » que le formulaire n'a pas écrite (rue non retapée)
-  const colonne = magasin.adresse?.trim() ?? "", rueAvant = texte(objet(magasin.parametres).adresse as Valeur);
-  if (["adresse", "code_postal", "ville"].some((k) => k in modifs) && texte(reponses.adresse)
-    && ("adresse" in modifs || !colonne || (!!rueAvant && colonne.startsWith(rueAvant))))
-    maj.adresse = adresseComplete(reponses);
+  // par-dessus une adresse corrigée dans « Identité du magasin » que le formulaire n'a pas écrite (rue non retapée).
+  // Une colonne sans rue (ancien « code postal ville ») suit le code postal et la ville tant qu'aucune rue n'est connue.
+  const rueAvant = texte(avantP.adresse as Valeur), nouvelle = adresseComplete(reponses);
+  if (["adresse", "code_postal", "ville"].some((k) => k in modifs) && nouvelle
+    && (texte(reponses.adresse) ? "adresse" in modifs || !colonne || sansRue || (!!rueAvant && colonne.startsWith(rueAvant)) : sansRue))
+    maj.adresse = nouvelle;
   const niveau = autonomieMagasin(p);
   if (niveau) maj.autonomie = niveau;
   if (sortie) maj.onboarding_termine = true;

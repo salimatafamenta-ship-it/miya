@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   AUTONOMIE, OPERATIONS, autonomieMagasin, consignesAutorisations, etatFiche, etatPage, fichesChoisies, fusionner, pagesInscription,
   questionsFiche, reglagesEnClair, reponsesAdmises, reponsesDepuis, adresseComplete, libelleReponseFiche, tailleGrille,
-  appliquerEnvoi, premiereManquante, nombreManquantes, IDS_FIXES,
+  appliquerEnvoi, premiereManquante, nombreManquantes, manquantes, IDS_FIXES,
   type CatalogueInscription, type FicheInscription, type MagasinInscription, type Reponses,
 } from "../lib/inscription";
 import { connaissancesEnTexte, sansConnaissances } from "../lib/connaissances-serveur";
@@ -341,6 +341,33 @@ test("une ville seule n'est pas une rue : la colonne de l'adresse attend la rue"
   assert.doesNotMatch(JSON.stringify((magasin.parametres as Record<string, unknown>).reglages_magasin), /Adresse \(numéro et rue\)/);
   assert.equal(envoyer({ adresse: "12 rue de la Paix" }).adresse, "12 rue de la Paix\n75011 Paris");
   assert.equal(relire().adresse, "12 rue de la Paix");
+});
+
+test("une colonne « 75011 Paris » écrite sans rue par la version précédente n'est pas relue comme la rue", () => {
+  // Version précédente : rue passée, code postal et ville remplis, colonne écrite avec « code postal ville » seulement
+  let magasin: MagasinInscription = {
+    parametres: { code_postal: "75011", ville: "Paris", inscription: { version: 2, nouveau: true } },
+    onboarding_termine: false, nom: "Look Optique Paris", adresse: "75011 Paris",
+  };
+  const relire = () => reponsesDepuis(magasin.parametres, magasin as unknown as Record<string, string | null>).reponses;
+  assert.equal(relire().adresse, undefined, "la rue reste sans réponse");
+  const page1A = pagesInscription(CATALOGUE, relire()).find((x) => x.id === "1A")!;
+  assert.ok(manquantes(page1A, relire()).some((x) => x.id === "adresse"), "et elle est proposée comme manquante");
+  // Le code postal change : la colonne suit, rien n'est envoyé au robot comme rue
+  let r = appliquerEnvoi(magasin, { reponses: { code_postal: "75012" }, position: "1B", vue: "1A" }, CATALOGUE, DATE);
+  assert.equal(r.maj.adresse, "75012 Paris");
+  const clair = JSON.stringify((r.maj.parametres as Record<string, unknown>).reglages_magasin);
+  assert.doesNotMatch(clair, /Adresse \(numéro et rue\)/);
+  assert.match(clair, /Code postal":"75012/);
+  magasin = { ...magasin, ...r.maj } as MagasinInscription;
+  assert.equal(relire().adresse, undefined);
+  // La rue enfin tapée complète la colonne
+  r = appliquerEnvoi(magasin, { reponses: { adresse: "12 rue de la Paix" }, position: "1B", vue: "1A" }, CATALOGUE, DATE);
+  assert.equal(r.maj.adresse, "12 rue de la Paix\n75012 Paris");
+  // Une adresse complète corrigée dans « Identité du magasin » n'est jamais prise pour une colonne sans rue
+  const corrige = { ...magasin, adresse: "14 rue Neuve\n75012 Paris" };
+  assert.equal(reponsesDepuis(corrige.parametres, corrige as unknown as Record<string, string | null>).reponses.adresse, "14 rue Neuve, 75012 Paris");
+  assert.equal("adresse" in appliquerEnvoi(corrige, { reponses: { ville: "Paris" }, position: "1B", vue: "1A" }, CATALOGUE, DATE).maj, false);
 });
 
 test("rouvrir le formulaire sans rien toucher ne change aucune réponse", () => {
