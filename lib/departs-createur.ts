@@ -122,7 +122,10 @@ export function obstacleLancement(o: {
   if (choix.acces) return null;
   // Ancien compte dont le logiciel n'est pas rangé : son seul accès, s'il n'est rangé dans aucune autre catégorie
   if (!site && choix.motif === "absent" && o.acces.length === 1 && (!o.acces[0].type || o.acces[0].type === "autre")) return null;
-  return `Il manque ${site && siteNomme(site) ? `l’accès « ${site} »` : "l’accès au logiciel"} de ce magasin : « Nouvelle vente » refuse de lancer ce départ (Réglages › Accès).`;
+  const quoi = site && siteNomme(site) ? `l’accès « ${site} »` : "l’accès au logiciel";
+  // Même distinction que refusAcces (ce que l'opticien lit) : accès absent, ou présent mais déclaré non utilisé ou suspendu
+  if (choix.motif === "indisponible") return `${quoi[0].toUpperCase()}${quoi.slice(1)} de ce magasin est indiqué comme non utilisé ou suspendu : « Nouvelle vente » refuse de lancer ce départ (« Sites et accès » du magasin).`;
+  return `Il manque ${quoi} de ce magasin : « Nouvelle vente » refuse de lancer ce départ (« Sites et accès » du magasin).`;
 }
 
 /** Une vente type pour interroger les règles de « Nouvelle vente » : mutuelle avec tiers payant, commande en attente. */
@@ -335,7 +338,7 @@ export type EtapeRetenue = {
   gestes?: number;
   /** Pourquoi l'action n'est pas dépliée : introuvable, boucle, trop de niveaux. Le robot ne la reçoit pas non plus. */
   arret?: string; introuvable?: boolean;
-  /** Action que le point de départ dit déjà faite par le magasin : le robot la reçoit, avec la consigne de ne pas la refaire. */
+  /** Action que le point de départ dit déjà faite par le magasin : pour une vente, la mission commence après elle (elle n'est pas envoyée). */
   faite?: boolean;
   enfants: EtapeRetenue[];
 };

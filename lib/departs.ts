@@ -282,6 +282,8 @@ export type ChoixPropose = {
   lignes: Partial<Record<"" | "oui" | "non", ReglagesChoix>>;
   /** Départ publié par la créatrice : identifiant de sa ligne (il suit le chemin des anciens « points »). */
   point?: string;
+  /** Ce qui n'est pas proposé à ce magasin, et pourquoi (montré à la créatrice ; jamais à l'opticien). */
+  raisons?: string[];
 };
 
 const reglagesDe = (l: LignePoint): ReglagesChoix => ({
@@ -292,6 +294,16 @@ const rempli = (x: string | null | undefined) => (x ?? "").trim();
 /** Une ligne proposée dans « Nouvelle vente » : valable pour ce magasin, et pas réservée à « Dossier existant ». */
 const pourNouvelleVente = (l: LignePoint | null | undefined, magasin: string): l is LignePoint =>
   brouillonPourMagasin(l, magasin) && (l.contexte ?? "tous") !== "existant";
+
+/** Pourquoi une ligne reliée n'est pas proposée à ce magasin dans « Nouvelle vente » ; null si elle l'est. */
+export function raisonNonProposee(l: LignePoint | null | undefined, magasin: string): string | null {
+  if (!l) return "le brouillon relié est introuvable";
+  if (!l.actif) return `« ${l.nom} » est retiré`;
+  if (!l.processus_id) return `« ${l.nom} » n’a pas de parcours`;
+  if ((l.magasin_id && l.magasin_id !== magasin) || (l.magasins_ids?.length && !l.magasins_ids.includes(magasin))) return `« ${l.nom} » est réservé à d’autres magasins`;
+  if ((l.contexte ?? "tous") === "existant") return `« ${l.nom} » est réglé sur « Dossier existant »`;
+  return null;
+}
 
 /**
  * La liste « Où en est le dossier ? » telle que l'opticien de ce magasin la voit dans « Nouvelle vente », et telle
@@ -309,16 +321,21 @@ export function choixPourMagasin(lignes: readonly LignePoint[], magasin: string)
     const l = parId.get(BROUILLONS[cle]);
     return pourNouvelleVente(l, magasin) ? l : null;
   };
+  const raison = (cle: keyof typeof BROUILLONS) => raisonNonProposee(parId.get(BROUILLONS[cle]), magasin);
   const base = CHOIX_DEPART.map((c): ChoixPropose => {
     const commun = { id: c.id, numero: c.numero, garde: c.garde, groupe: c.groupe };
     if (c.id === "commande") {
       const oui = ligne("commande_passee"), non = ligne("commande_a_passer");
+      const raisons = [
+        ...(oui ? [] : [`« Oui » et « Je ne sais pas » : ${raison("commande_passee")}`]), ...(non ? [] : [`« Non » : ${raison("commande_a_passer")}`]),
+      ];
       return { ...commun, label: c.label, aide: c.aide, disponible: !!(oui || non), commandePartie: { oui: !!oui, non: !!non },
-        lignes: { ...(oui ? { oui: reglagesDe(oui) } : {}), ...(non ? { non: reglagesDe(non) } : {}) } };
+        lignes: { ...(oui ? { oui: reglagesDe(oui) } : {}), ...(non ? { non: reglagesDe(non) } : {}) }, ...(raisons.length ? { raisons } : {}) };
     }
     const l = c.brouillons?.length ? ligne(c.brouillons[0]) : null;
+    const r = c.brouillons?.length && !l ? raison(c.brouillons[0]) : null;
     return { ...commun, label: rempli(l?.nom) || c.label, aide: rempli(l?.description) || c.aide,
-      disponible: !c.brouillons || !!l, lignes: l ? { "": reglagesDe(l) } : {} };
+      disponible: !c.brouillons || !!l, lignes: l ? { "": reglagesDe(l) } : {}, ...(r ? { raisons: [r] } : {}) };
   });
   const brouillons = new Set<string>(Object.values(BROUILLONS));
   const publies = lignes

@@ -55,7 +55,7 @@ function Etapes({ etapes }: { etapes: readonly EtapeRetenue[] }) {
               {e.geste ? <span>{e.texte}</span>
                 : <strong>{e.action ? <Link href={lienAction(e.action.lieux[0]?.methodeId ?? e.action.id)}>{e.texte}</Link> : e.texte}</strong>}
               {(e.mode === "si" || e.mode === "sinon") && e.condition && <small>{e.mode === "si" ? "Seulement si" : "Sinon, c’est-à-dire sauf si"} : {e.condition}</small>}
-              {e.faite && <small className="pt-faite-note">Déjà faite par le magasin : le robot la reçoit, avec la consigne de vérifier qu’elle existe sans la refaire</small>}
+              {e.faite && <small className="pt-faite-note">Déjà faite par le magasin : pour une vente, la mission ne la contient pas ; Miya commence à l’action suivante</small>}
               {e.mode === "attente" && <small>Miya attend avant de continuer</small>}
               {e.mode === "facultative" && <small>Étape facultative</small>}
               {e.action && <small>{e.gestes ? `${e.gestes} geste(s) écrit(s)` : "Aucun geste écrit : le robot ne reçoit que le nom de l’action"}</small>}
@@ -77,8 +77,10 @@ export type ParcoursSuivi = {
   resume: ReturnType<typeof resumeEtapes>;
   /** Mission : le texte des étapes tel que le robot le reçoit. */
   texte?: string;
-  /** Mission : ce que gardeMission décide pour ce magasin. */
+  /** Mission : les autorisations de la vente écrites dans la mission (le seul bloc d'autorisations), et la note « Je m'en occupe ». */
   garde?: { creer: boolean; message: string | null; consignes: string[] } | null;
+  /** Choix relié à un brouillon : la procédure envoyée commence à l'action de reprise. */
+  brouillon?: boolean;
   /** Mission : « Où en est le dossier », les garde-fous du choix, le point de départ d'un brouillon et la suite après l'accord, écrits au-dessus des étapes. */
   consignes?: string[];
 };
@@ -99,10 +101,36 @@ function Resume({ r }: { r: ParcoursSuivi["resume"] }) {
   );
 }
 
-/** « Voir comme l'opticien » : le formulaire du cas, puis les étapes réellement retenues. */
-export function VueOpticien({ formulaire, titre, etat, raison, suivis, brouillon }: {
+export type ChoixListe = { id: string; numero: number; label: string; aide: string; groupe: string; disponible: boolean; raisons: string[] };
+
+/** La liste « Où en est le dossier ? » que l'opticien de ce magasin voit dans « Nouvelle vente » (choixPourMagasin). */
+function ListeOpticien({ liste, choisi, magasin }: { liste: ChoixListe[]; choisi?: string; magasin: string }) {
+  const groupe = (g: "creation" | "deja_commence") => liste.filter((x) => (x.groupe === "creation") === (g === "creation"));
+  const ligne = (x: ChoixListe) => (
+    <li key={x.id} className={[x.id === choisi ? "pt-liste-choisi" : "", x.disponible ? "" : "pt-liste-absent"].filter(Boolean).join(" ") || undefined}>
+      <span className="pt-rang">{x.numero}</span>
+      <span className="pt-etape-texte"><strong>{x.label}</strong>{x.aide && <small>{x.aide}</small>}
+        {!x.disponible && <small className="pt-alerte">Pas proposé à ce magasin{x.raisons.length ? ` : ${x.raisons.join(" ; ")}` : ""}.</small>}
+        {x.disponible && x.raisons.length > 0 && <small className="muted">En partie : {x.raisons.join(" ; ")}.</small>}</span>
+    </li>
+  );
+  return (
+    <details className="pt-details" open>
+      <summary>La liste que voit l’opticien de {magasin}</summary>
+      <ul className="pt-liste-opticien">{groupe("creation").map(ligne)}</ul>
+      {groupe("deja_commence").length > 0 && <><small className="pa-sur">J’ai déjà commencé dans mon logiciel</small>
+        <ul className="pt-liste-opticien">{groupe("deja_commence").map(ligne)}</ul></>}
+    </details>
+  );
+}
+
+/** « Voir comme l'opticien » : le formulaire du cas, la liste de « Nouvelle vente » pour ce magasin, puis les étapes réellement retenues. */
+export function VueOpticien({ formulaire, titre, etat, raison, suivis, brouillon, liste, choisi, demandes, magasin }: {
   formulaire: ReactNode; titre: string; etat: EtatDepart; raison: string; suivis: ParcoursSuivi[];
   brouillon: { nom: string } | null;
+  liste: ChoixListe[]; choisi: string;
+  /** Ce que le formulaire demande pour ce cas (niveaux réglés sur la ligne reliée). */
+  demandes: string[]; magasin: string;
 }) {
   return (
     <div className="pt-vue">
@@ -110,16 +138,20 @@ export function VueOpticien({ formulaire, titre, etat, raison, suivis, brouillon
         <div className="aa-colt"><h2 id="pt-cas">Le cas à regarder</h2></div>
         <p className="muted aa-cs">Lecture seule : rien n’est lancé, aucune mission n’est créée.</p>
         {formulaire}
+        <ListeOpticien liste={liste} choisi={choisi} magasin={magasin} />
       </section>
       <section className="aa-col pt-resultat" aria-labelledby="pt-resultat">
         <div className="aa-colt"><h2 id="pt-resultat">{titre}</h2><PastilleEtat etat={etat} /></div>
         <p className="pt-raison">{raison}</p>
         {brouillon && <p className="muted">Brouillon utilisé : « {brouillon.nom} ».</p>}
+        <p className="muted">{demandes.length ? `Demandé dans « Nouvelle vente » pour ce cas : ${demandes.join(" ; ")}.` : "Rien de plus que le formulaire habituel n’est demandé pour ce cas."}</p>
         {!suivis.length && <p className="pa-vide">Aucun parcours écrit n’est relié à ce cas.</p>}
         {suivis.map((s) => (
           <div key={`${s.role}-${s.id}`} className="pt-suivi">
             <h3>{s.role === "avant" ? "Dérogation à obtenir d’abord, depuis le dossier (« Nouvelle vente » ne la lance pas) : " : "Parcours : "}<Link href={lienAction(s.id)}>{s.titre}</Link></h3>
             {s.garde && !s.garde.creer && <p className="pt-obstacle"><strong>Pour ce magasin, aucune mission ne part.</strong> {s.garde.message}</p>}
+            {s.garde?.creer && s.garde.message && <p className="pt-obstacle">{s.garde.message}</p>}
+            {s.brouillon && s.dejaFaites.length > 0 && <p className="muted">La mission commence à l’action de reprise : les actions déjà faites ne lui sont pas envoyées.</p>}
             {s.dejaFaites.length > 0 && <p className="muted">Déjà fait par le magasin, à vérifier sans le refaire : {s.dejaFaites.join(" ; ")}.</p>}
             {s.ecartees > 0 && <p className="muted">{s.ecartees} étape(s) écartée(s) : leur condition ne concerne pas cette vente.</p>}
             <Resume r={s.resume} />
@@ -127,7 +159,7 @@ export function VueOpticien({ formulaire, titre, etat, raison, suivis, brouillon
               <details className="pt-details">
                 <summary>Ce que « Nouvelle vente » écrit au robot pour ce choix, au-dessus des étapes</summary>
                 <pre className="pt-texte">{s.consignes.join("\n")}</pre>
-                <small className="muted">Au lancement s’y ajoutent les autorisations du magasin (plus bas), le client et la fiche de la vente.</small>
+                <small className="muted">Au lancement s’y ajoutent les autorisations de la vente (plus bas), le client et la fiche de la vente.</small>
               </details>
             )}
             {s.etapes.length ? (
@@ -139,7 +171,7 @@ export function VueOpticien({ formulaire, titre, etat, raison, suivis, brouillon
             ) : <p className="pa-vide">Aucune étape retenue pour ce cas.</p>}
             {s.garde && s.garde.consignes.length > 0 && (
               <details className="pt-details">
-                <summary>Autorisations du magasin écrites dans la mission</summary>
+                <summary>Autorisations pour cette vente, écrites dans la mission</summary>
                 <ul className="pt-consignes">{s.garde.consignes.map((c) => <li key={c}>{c.replace(/^- /, "")}</li>)}</ul>
               </details>
             )}
@@ -160,13 +192,16 @@ export function VueOpticien({ formulaire, titre, etat, raison, suivis, brouillon
 export type LignePret = { numero: number; id: string; titre: string | null; bilan: BilanParcours | null };
 
 /** « Prêt ou pas, par magasin » : les 15 parcours publiés, leurs quatre repères et le premier obstacle. */
-export function PretParMagasin({ formulaire, lignes, magasin, lienAcces, lienReglages, competences }: {
+export function PretParMagasin({ formulaire, lignes, magasin, lienAcces, lienReglages, competences, liste }: {
   formulaire: ReactNode; lignes: LignePret[]; magasin: string; lienAcces: string; lienReglages: string; competences: ReactNode;
+  /** « Où en est le dossier ? » tel que « Nouvelle vente » le propose à ce magasin (choixPourMagasin). */
+  liste: ChoixListe[];
 }) {
   const compte = (n: number, total: number) => (total ? `${n}/${total}` : "—");
   return (
     <div className="pt-pret">
       {formulaire}
+      <ListeOpticien liste={liste} magasin={magasin} />
       <ul className="pt-pret-liste">
         {lignes.map(({ numero, id, titre, bilan }) => (
           <li key={id} className="pt-pret-ligne">

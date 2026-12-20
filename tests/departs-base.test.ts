@@ -222,3 +222,23 @@ test("plusieurs dossiers : une ligne attend ce que le point de départ du lot ex
   // Sans point de départ réglé, rien ne change
   assert.equal(controlerLot([complete])[0].etat, "pret");
 });
+
+test("écran créateur : la créatrice lit pourquoi un choix n'est pas proposé à un magasin", async () => {
+  const { obstacleLancement } = await import("../lib/departs-createur");
+  const l = parId(choixPourMagasin(brouillons({
+    accord_recu: { actif: false, nom: "Accord reçu" }, facture_emise: { contexte: "existant", nom: "Facture" },
+    pec_envoyee: { magasins_ids: [AUTRE], nom: "PEC envoyée" }, commande_a_passer: { processus_id: null, nom: "À passer" },
+  }), MOI));
+  assert.deepEqual(l.accord_recu.raisons, ["« Accord reçu » est retiré"]);
+  assert.deepEqual(l.facture.raisons, ["« Facture » est réglé sur « Dossier existant »"]);
+  assert.deepEqual(l.pec_envoyee.raisons, ["« PEC envoyée » est réservé à d’autres magasins"]);
+  // Choix 5 : proposé en partie, la réponse « Non » manque et la raison le dit
+  assert.equal(l.commande.disponible, true);
+  assert.deepEqual(l.commande.raisons, ["« Non » : « À passer » n’a pas de parcours"]);
+  assert.equal(l.devis.raisons, undefined);
+  assert.deepEqual(parId(choixPourMagasin([], MOI)).accord_recu.raisons, ["le brouillon relié est introuvable"]);
+  // Accès déclaré non utilisé : la créatrice lit la même distinction que l'opticien, avec « Sites et accès »
+  const base = { magasin: MOI, genre: "parcours" as const, site: "Almerys", reponses: {}, logiciel: "" };
+  assert.match(obstacleLancement({ ...base, acces: [] })!, /Il manque l’accès « Almerys » .*« Sites et accès »/);
+  assert.ok(!obstacleLancement({ ...base, acces: [] })!.includes("Réglages › Accès"));
+});
