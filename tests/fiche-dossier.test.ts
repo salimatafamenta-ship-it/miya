@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   NON_RENSEIGNE, blocageMission, classementDossier, classerDocument, documentsManquants, echeanceDossier,
-  etapesFacture, etatParcours, prochaineAction, vuesEquipement, vuesPriseEnCharge,
+  etapesFacture, etatParcours, prochaineAction, resolutionBlocage, vuesEquipement, vuesPriseEnCharge,
 } from "../lib/fiche-dossier";
 
 const valeur = (lignes: { label: string; valeur: string }[], label: string) => lignes.find((l) => l.label === label)?.valeur;
@@ -146,4 +146,14 @@ test("facturation : émission, envoi, télétransmission, règlements, relances 
   const mission = etapesFacture({ numero: "FA-3", statut: "emise", details: { teletransmission: true } }, { mission: { statut: "terminee", resultat: { numero: "LOT-9" } } });
   assert.equal(valeur(mission, "Télétransmission"), "Mission « Facturer et télétransmettre » terminée · n° LOT-9");
   assert.equal(valeur(etapesFacture({ numero: "FA-4", statut: "emise", details: { teletransmission: false } }), "Télétransmission"), "Non prévue pour cette facture");
+});
+
+test("parcours bloqué : un bouton qui résout ce qui manque", () => {
+  assert.deepEqual(resolutionBlocage("Accès à la plateforme manquant."), { libelle: "Ajouter l’accès manquant", href: "/espace/acces" });
+  assert.deepEqual(resolutionBlocage("Méthode compatible ou accès manquant.").href, "/espace/acces");
+  assert.equal(resolutionBlocage("Information manquante pour évaluer la condition · mutuelle.").onglet, "vue-ensemble");
+  assert.equal(resolutionBlocage("Pièce manquante : ordonnance").onglet, "documents");
+  const autre = resolutionBlocage("Les choix de vente nécessaires à cette condition manquent dans le dossier.");
+  assert.equal(autre.onglet, "conversation");
+  assert.equal(autre.saisie, true);
 });

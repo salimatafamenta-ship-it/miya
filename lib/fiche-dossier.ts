@@ -363,3 +363,27 @@ export function etapesFacture(f: FactureFiche, o: {
     : ligne("Relances", "Aucune relance enregistrée");
   return [emission, envoi, teletransmission, reglements, relances];
 }
+
+// ---------------------------------------------------------------- Parcours bloqué : le bouton qui résout
+
+export type Resolution = {
+  libelle: string;
+  /** Rubrique de la fiche à ouvrir, ou page de Miya (`href`) quand la solution est ailleurs. */
+  onglet?: "vue-ensemble" | "documents" | "conversation";
+  href?: string;
+  /** Placer le curseur dans la zone d'écriture de la conversation. */
+  saisie?: boolean;
+};
+
+/**
+ * Ce que l'opticien peut faire pour débloquer une étape du parcours, d'après le motif écrit par
+ * `lib/points-depart.ts` (accès manquant, information manquante, choix de vente absents…).
+ * Sans motif reconnu : écrire à Miya dans la conversation du dossier.
+ */
+export function resolutionBlocage(blocage: string): Resolution {
+  const b = blocage.toLowerCase();
+  if (/acc[eè]s/.test(b)) return { libelle: "Ajouter l’accès manquant", href: "/espace/acces" };
+  if (/information manquante/.test(b)) return { libelle: "Compléter les informations du dossier", onglet: "vue-ensemble" };
+  if (/document|pi[eè]ce/.test(b)) return { libelle: "Ajouter le document", onglet: "documents" };
+  return { libelle: "Écrire à Miya", onglet: "conversation", saisie: true };
+}
