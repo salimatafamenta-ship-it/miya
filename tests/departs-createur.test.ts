@@ -5,7 +5,7 @@ import { conditionsManquantes } from "../lib/points-depart";
 import { suiteDeVente } from "../lib/vente";
 import {
   actionsAFormer, bilanAction, bilanParcours, conditionInformation, etapesRetenues, etatDepart, lectureTolerante, lireReglages,
-  reglagesSchema, repartirReglages, resoudreCible, variantesDuChoix, venteDeVariante, venteType,
+  reglagesSchema, repartirReglages, resoudreCible, resumeEtapes, texteRobot, variantesDuChoix, venteDeVariante, venteType,
   type ActionCatalogue, type LienVersion, type ParcoursRef, type PointRef,
 } from "../lib/departs-createur";
 
@@ -163,46 +163,80 @@ const leParcours = { id: "p", titre: "Vente avec PEC", publie: true, etapes: [
   { texte: "", brique: "accord" },
 ] };
 
-test("vue opticien : étapes retenues pour le cas, actions imbriquées comprises", () => {
-  const r = etapesRetenues(leParcours, catalogue, liens, { magasin: "m", acces, plateforme: "Almerys" }, { vente: venteType("Lunettes") });
-  assert.deepEqual(r.etapes.map((e) => e.texte), ["Créer la visite", "Vérifier le devis", "Demander la prise en charge", "Saisir l’accord"]);
+const L = { magasin: "m", acces, lancement: true } as const;
+
+test("vue opticien : étapes retenues pour le cas, actions imbriquées comprises, numérotées comme pour le robot", () => {
+  const r = etapesRetenues(leParcours, catalogue, liens, { ...L, plateforme: "Almerys" }, { vente: venteType("Lunettes") });
+  assert.deepEqual(r.etapes.map((e) => e.texte), ["Créer la visite", "Complément métier validé : règles", "Vérifier le devis", "Demander la prise en charge", "Saisir l’accord"]);
   assert.equal(r.ecartees, 1);
-  // L'action « Créer la visite » appelle « Chercher le client » : elle apparaît en dessous.
-  assert.deepEqual(r.etapes[0].enfants.map((e) => [e.rang, e.texte]), [["1.1", "Chercher le client"]]);
+  // L'action « Créer la visite » appelle « Chercher le client » entre deux gestes : tout est là, dans l'ordre.
+  assert.deepEqual(r.etapes[0].enfants.map((e) => [e.rang, e.texte, Boolean(e.geste)]), [["1.1", "ouvrir", true], ["1.2", "Chercher le client", false], ["1.3", "saisir", true]]);
   assert.equal(r.etapes[0].gestes, 2);
   // La version Almerys est suivie : écrite, essayée, accès présent.
-  const pec = r.etapes[2].action!;
-  assert.deepEqual(pec.lieux.map((l) => [l.methodeId, l.site, l.ecrite, l.essayee, l.disponible]), [["pec-almerys", "Almerys", true, true, true]]);
-  assert.equal(r.etapes[2].gestes, 2);
+  const pec = r.etapes[3].action!;
+  assert.deepEqual(pec.lieux.map((l) => [l.methodeId, l.site, l.plateforme, l.ecrite, l.essayee, l.disponible]), [["pec-almerys", "Almerys", "Almerys", true, true, true]]);
+  assert.equal(r.etapes[3].gestes, 2);
   // « Saisir l’accord » n'a aucune étape écrite : ce n'est pas caché.
-  assert.equal(r.etapes[3].action!.ecrite, false);
+  assert.equal(r.etapes[4].action!.ecrite, false);
+  const resume = resumeEtapes(r.etapes);
+  assert.deepEqual([resume.actions, resume.directes, resume.imbriquees], [4, 3, 1]);
+  assert.deepEqual(resume.sansEtapes.map((a) => a.id), ["accord"]);
 });
 
-test("vue opticien : lentilles et autre plateforme changent les étapes retenues", () => {
-  const lentilles = etapesRetenues(leParcours, catalogue, liens, { magasin: "m", acces, plateforme: "Almerys" }, { vente: venteType("Lentilles") });
-  assert.deepEqual(lentilles.etapes.map((e) => e.texte), ["Créer la visite", "Vérifier le devis", "Lentilles : autre circuit", "Saisir l’accord"]);
-  // Viamedis : la version existe mais n'est pas écrite, et l'accès n'est qu'une adresse.
-  const v = etapesRetenues(leParcours, catalogue, liens, { magasin: "m", acces, plateforme: "Viamedis" }, { vente: venteType("Lunettes") }).etapes[2].action!;
-  assert.deepEqual(v.lieux.map((l) => [l.methodeId, l.ecrite, l.disponible, l.sansIdentifiant]), [["pec-viamedis", false, true, true]]);
-  // Une plateforme sans version : la mission prendrait la seule version dont le magasin a le site. L'écran le signale.
-  const autre = etapesRetenues(leParcours, catalogue, liens, { magasin: "m", acces, plateforme: "Itelis" }, { vente: venteType("Lunettes") }).etapes[2].action!;
-  assert.deepEqual(autre.lieux.map((l) => [l.methodeId, l.site, l.autreSite]), [["pec-almerys", "Almerys", true]]);
-  // Sans aucune version utilisable : l'action telle qu'elle est écrite (ici, rien).
-  const seule = etapesRetenues(leParcours, catalogue, [], { magasin: "m", acces, plateforme: "Itelis" }, { vente: venteType("Lunettes") }).etapes[2].action!;
-  assert.deepEqual(seule.lieux.map((l) => [l.methodeId, l.version, l.ecrite]), [["pec", false, false]]);
+test("vue opticien : chaque action porte le numéro que le robot lit dans sa mission", () => {
+  const ctx = { ...L, plateforme: "Almerys" };
+  const r = etapesRetenues(leParcours, catalogue, liens, ctx, { vente: venteType("Lunettes") });
+  const texte = texteRobot(leParcours, catalogue, liens, ctx, { vente: venteType("Lunettes") });
+  const aplatir = (l: typeof r.etapes): typeof r.etapes => l.flatMap((e) => [e, ...aplatir(e.enfants)]);
+  for (const e of aplatir(r.etapes).filter((x) => x.action)) assert.match(texte, new RegExp(`^\\s*${e.rang.replace(/\./g, "\\.")}\\. ▶ ${e.action!.titre}`, "m"));
+  // La version suivie est nommée comme dans la mission, et ses gestes remplacent ceux de l'action.
+  assert.match(texte, /4\. ▶ Demander la prise en charge \(version Almerys\) :\n {3}4\.1\. a\n {3}4\.2\. b/);
+  // L'étape « seulement si » qui ne concerne pas cette vente n'est pas envoyée.
+  assert.doesNotMatch(texte, /Lentilles : autre circuit/);
+});
+
+test("vue opticien : la version suivie est celle que choisit la mission", () => {
+  const lentilles = etapesRetenues(leParcours, catalogue, liens, { ...L, plateforme: "Almerys" }, { vente: venteType("Lentilles") });
+  assert.deepEqual(lentilles.etapes.map((e) => e.texte), ["Créer la visite", "Complément métier validé : règles", "Vérifier le devis", "Lentilles : autre circuit", "Saisir l’accord"]);
+  // Viamedis : sa version existe mais n'est pas écrite. La mission garde l'action telle qu'elle est écrite et le dit.
+  const v = etapesRetenues(leParcours, catalogue, liens, { ...L, plateforme: "Viamedis" }, { vente: venteType("Lunettes") }).etapes[3].action!;
+  assert.deepEqual(v.lieux.map((l) => [l.methodeId, l.version, l.ecrite]), [["pec", false, false]]);
+  assert.deepEqual(v.lieux[0].ecartees?.map((e) => [e.plateforme, e.methodeId]), [["Viamedis", "pec-viamedis"]]);
+  assert.match(v.lieux[0].ecartees![0].motif, /pas encore d'étapes/);
+  // Une plateforme sans version : jamais la version d'un autre site, l'action telle qu'elle est écrite.
+  const autre = etapesRetenues(leParcours, catalogue, liens, { ...L, plateforme: "Itelis" }, { vente: venteType("Lunettes") }).etapes[3].action!;
+  assert.deepEqual(autre.lieux.map((l) => [l.methodeId, l.version]), [["pec", false]]);
+  // Le magasin a répondu qu'il n'utilise pas Almerys : la version n'est pas suivie.
+  const nonUtilisee = bilanAction(catalogue.get("pec")!, catalogue, liens, { ...L, plateforme: "Almerys", reponses: { "plateforme-almerys.canal": "Je ne l'utilise pas" } });
+  assert.deepEqual(nonUtilisee.lieux.map((l) => [l.methodeId, l.ecartees?.[0]?.plateforme]), [["pec", "Almerys"]]);
+  // Sans plateforme nommée : la version du logiciel du magasin, s'il en a une écrite.
+  const cat = new Map(catalogue).set("pec-myeasy", A("pec-myeasy", "Demander la prise en charge", { site: "MyEasy" }));
+  const parLogiciel = bilanAction(catalogue.get("pec")!, cat, [...liens, { competence_id: "pec", methode_id: "pec-myeasy", magasin_id: null, plateforme: "MyEasy", fiche: "f:9" }],
+    { ...L, acces: [{ ...acces[0], type: "logiciel" }, acces[1]] });
+  assert.deepEqual(parLogiciel.lieux.map((l) => [l.methodeId, l.parLogiciel, l.disponible]), [["pec-myeasy", true, true]]);
+});
+
+test("vue opticien : l'accès d'un site que le magasin n'utilise pas n'est pas pris", () => {
+  const cat = new Map(catalogue).set("suivi", A("suivi", "Suivre la demande", { site: "Almerys" }));
+  const b = bilanAction(cat.get("suivi")!, cat, liens, { ...L, reponses: { "plateforme-almerys.canal": "Je ne l'utilise pas" } });
+  assert.deepEqual(b.lieux.map((l) => [l.disponible, l.nonUtilise]), [[false, true]]);
+  const p = bilanParcours({ id: "s", titre: "Suivi", publie: true, etapes: [{ texte: "", brique: "suivi" }] }, cat, liens, { ...L, reponses: { "plateforme-almerys.canal": "Je ne l'utilise pas" } });
+  assert.equal(p.obstacle?.genre, "acces");
+  assert.match(p.obstacle!.texte, /n’utilise pas « Almerys »/);
 });
 
 test("vue opticien : un point de départ saute les actions déjà faites", () => {
-  const r = etapesRetenues(leParcours, catalogue, liens, { magasin: "m", acces, plateforme: "Almerys" },
+  const r = etapesRetenues(leParcours, catalogue, liens, { ...L, plateforme: "Almerys" },
     { vente: venteType("Lunettes"), dejaRealise: "Déjà fait : Créer la visite ; Vérifier le devis. Miya commence à : Demander la prise en charge." });
   assert.deepEqual(r.dejaFaites, ["Créer la visite", "Vérifier le devis"]);
-  assert.deepEqual(r.etapes.map((e) => e.texte), ["Demander la prise en charge", "Saisir l’accord"]);
+  // La ligne de règles du parcours n'est jamais « déjà faite » : le robot la reçoit toujours.
+  assert.deepEqual(r.etapes.map((e) => e.texte), ["Complément métier validé : règles", "Demander la prise en charge", "Saisir l’accord"]);
 });
 
 test("vue opticien : action introuvable ou qui s'appelle elle-même, sans boucle infinie", () => {
   const r = etapesRetenues({ id: "x", etapes: [{ texte: "Ancienne action", brique: "disparue" }, { texte: "", brique: "boucle" }] }, catalogue, liens, { magasin: "m", acces });
   assert.equal(r.etapes[0].introuvable, true);
-  assert.equal(r.etapes[1].enfants[0].arret, "Cette action s’appelle elle-même : elle n’est pas reprise ici.");
+  assert.equal(r.etapes[1].enfants[0].arret, "Cette action s’appelle elle-même : elle n’est pas reprise ici, ni pour le robot.");
 });
 
 test("prêt ou pas : sans plateforme, on regarde les sites du magasin", () => {
@@ -227,6 +261,8 @@ test("prêt ou pas : le premier obstacle suit l'ordre des étapes, le bloquant d
   assert.deepEqual([sansLogiciel.obstacle?.genre, sansLogiciel.obstacle?.site], ["acces", "MyEasy"]);
   // Parcours pas en service : c'est le premier obstacle, avant tout le reste.
   assert.equal(bilanParcours({ ...leParcours, publie: false }, catalogue, liens, { magasin: "m", acces }).obstacle?.genre, "publication");
+  // Le magasin s'occupe lui-même de l'opération principale : aucune mission ne serait créée, c'est dit d'abord.
+  assert.deepEqual([bilanParcours(leParcours, catalogue, liens, { magasin: "m", acces }, "Je ne lance pas…").obstacle?.genre], ["autorisation"]);
   assert.equal(bilanParcours({ ...leParcours, etapes: [] }, catalogue, liens, { magasin: "m", acces }).obstacle?.genre, "vide");
   assert.equal(bilanParcours({ ...leParcours, etapes: [{ texte: "x", brique: "disparue" }] }, catalogue, liens, { magasin: "m", acces }).obstacle?.genre, "introuvable");
   // Tout est écrit et accessible, mais jamais essayé : l'obstacle le dit, sans bloquer.

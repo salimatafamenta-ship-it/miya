@@ -4,9 +4,9 @@
 import { z } from "zod";
 import { cibleDuChoix, type ChoixDepart, type CibleDepart } from "./departs";
 import { actionsDepart, debutDepuis, etapesPourVente } from "./points-depart";
-import type { Etape } from "./taches-miya";
+import { blocRegles, procedureDepuisEtapes, type Etape, type MiniTache } from "./taches-miya";
 import { COUVERTURES, CONDITIONS_VENTE, RESPONSABLES_VERRES, TYPES_OPTIQUES, type ChoixVente } from "./vente";
-import { accesDeLaFiche, memeSite, versionPourDossier, type AccesMagasin } from "./versions-action";
+import { accesDeLaFiche, choisirAcces, choisirVersion, marquerNonUtilises, type AccesConnu, type VersionAction } from "./versions-action";
 
 // ------------------------------------------------------------------ Ce que lance un choix
 
@@ -191,28 +191,77 @@ export type ActionCatalogue = {
   id: string; titre: string; site: string | null; etapes: Etape[];
   /** Un essai a réussi sur la version actuelle (formationTache : « Test réussi » ou « Maîtrisée »). */
   essayee: boolean;
+  /** Règles validées (« Tout est bon »), telles que le robot les lit. */
+  regles?: string[];
 };
 export type LienVersion = { competence_id: string; methode_id: string; magasin_id: string | null; plateforme: string; fiche?: string | null };
 export type ContexteMagasin = {
-  magasin: string; acces: readonly AccesMagasin[];
-  /** La plateforme du dossier. Sans plateforme, on regarde tous les sites du magasin. */
+  magasin: string;
+  /** Les accès du magasin (ni identifiant ni mot de passe) : nom, adresse, genre, fiche reliée, vrai compte ou favori. */
+  acces: readonly AccesConnu[];
+  /**
+   * Vrai : ce que ferait la mission d'un dossier qui nomme cette plateforme (ou rien), avec les mêmes règles que le
+   * lancement (choisirVersion, choisirAcces). Faux : tous les sites du magasin, pour voir s'il est prêt partout.
+   */
+  lancement?: boolean;
   plateforme?: string | null;
+  mutuelle?: string | null;
+  /** Réponses du magasin sur ses plateformes (« portail », « depuis mon logiciel », « je ne l'utilise pas »…). */
+  reponses?: Readonly<Record<string, string>>;
+  /** Le logiciel déclaré par le magasin. */
+  logiciel?: string | null;
 };
 export type LieuAction = {
   /** La méthode suivie à cet endroit : l'action elle-même ou une de ses versions. */
   methodeId: string; version: boolean; site: string | null;
+  /** Le nom de la version suivie (« Almerys »), tel que le robot le lit. */
+  plateforme?: string;
   ecrite: boolean; essayee: boolean; disponible: boolean;
   /** L'accès du magasin n'est qu'une adresse, sans identifiant ni mot de passe. */
   sansIdentifiant: boolean;
-  /** Le dossier nomme une plateforme qui n'a pas sa version : la mission prendrait celle de cet autre site. */
-  autreSite?: boolean;
+  /** Le magasin a répondu qu'il n'utilise pas ce site : son accès n'est pas pris. */
+  nonUtilise?: boolean;
+  /** Version du logiciel du magasin, prise faute de plateforme nommée. */
+  parLogiciel?: boolean;
+  /** Versions que le dossier nommait mais que la mission ne suit pas, avec la raison (dite aussi au robot). */
+  ecartees?: { plateforme: string; motif: string; methodeId: string | null }[];
 };
 export type BilanAction = { id: string; titre: string; lieux: LieuAction[]; ecrite: boolean; essayee: boolean; disponible: boolean };
 
-/** Les endroits où le magasin ferait cette action, avec pour chacun : écrite, essayée, accès présent. */
+const aDesEtapes = (catalogue: ReadonlyMap<string, ActionCatalogue>) => (m: string) => (catalogue.get(m)?.etapes.length ?? 0) > 0;
+
+/**
+ * Les endroits où le magasin ferait cette action, avec pour chacun : écrite, essayée, accès présent.
+ * En lancement, c'est exactement le choix de la mission : la version que choisirVersion retient (sinon l'action
+ * telle qu'elle est écrite), et l'accès que choisirAcces prend pour son site.
+ */
 export function bilanAction(action: ActionCatalogue, catalogue: ReadonlyMap<string, ActionCatalogue>, liens: readonly LienVersion[], ctx: ContexteMagasin): BilanAction {
+  const liste = marquerNonUtilises(ctx.acces, ctx.reponses ?? {});
+  const bilan = (lieux: LieuAction[]): BilanAction => ({
+    id: action.id, titre: action.titre, lieux,
+    ecrite: lieux.every((l) => l.ecrite), essayee: lieux.every((l) => l.essayee), disponible: lieux.every((l) => l.disponible),
+  });
+  if (ctx.lancement) {
+    const c = choisirVersion(liens as VersionAction[], action.id, ctx.magasin, {
+      plateformes: ctx.plateforme ? [ctx.plateforme] : [], mutuelles: ctx.mutuelle ? [ctx.mutuelle] : [],
+      acces: ctx.acces.map((a) => a.nom), logiciels: ctx.acces.filter((a) => a.type === "logiciel").map((a) => a.nom),
+      siteAction: action.site, reponses: ctx.reponses,
+    }, aDesEtapes(catalogue));
+    const suivie = (c.version && catalogue.get(c.version.methode_id)) || action;
+    // La mission ajoute l'accès du site de la méthode suivie (trouverAcces) : la même recherche ici.
+    const site = suivie.site;
+    const pris = site ? choisirAcces(liste, { site, logiciel: ctx.logiciel ?? "" }) : null;
+    return bilan([{
+      methodeId: suivie.id, version: Boolean(c.version), site, plateforme: c.version?.plateforme,
+      ecrite: suivie.etapes.some(visible), essayee: suivie.essayee,
+      disponible: !pris || Boolean(pris.acces), sansIdentifiant: Boolean(pris?.acces && !pris.acces.compte),
+      nonUtilise: pris?.motif === "indisponible", parLogiciel: c.raison === "logiciel",
+      ecartees: c.ecartees.map((e) => ({ ...e, methodeId: liens.find((l) => l.competence_id === action.id && l.plateforme === e.plateforme)?.methode_id ?? null })),
+    }]);
+  }
   const versions = liens.filter((l) => l.competence_id === action.id && (l.magasin_id === null || l.magasin_id === ctx.magasin));
-  const acces = (site: string | null, fiche?: string | null) => (site ? accesDeLaFiche(ctx.acces, { cle: fiche, nom: site }) : []);
+  // Un accès que le magasin dit ne pas utiliser ne compte pas.
+  const acces = (site: string | null, fiche?: string | null) => (site ? accesDeLaFiche(liste, { cle: fiche, nom: site }).filter((a) => !a.indisponible) : []);
   const lieu = (methode: ActionCatalogue | undefined, site: string | null, version: boolean, fiche?: string | null): LieuAction => {
     const trouves = acces(site, fiche);
     return {
@@ -220,80 +269,125 @@ export function bilanAction(action: ActionCatalogue, catalogue: ReadonlyMap<stri
       disponible: !site || trouves.length > 0, sansIdentifiant: trouves.length > 0 && !trouves.some((a) => a.compte),
     };
   };
-  const deVersion = (l: LienVersion) => lieu(catalogue.get(l.methode_id), l.plateforme, true, l.fiche);
+  const deVersion = (l: LienVersion) => ({ ...lieu(catalogue.get(l.methode_id), l.plateforme, true, l.fiche), plateforme: l.plateforme });
   const propre = lieu(action, action.site, false);
-  let lieux: LieuAction[];
-  if (ctx.plateforme) {
-    // Même choix que la mission : la version du site nommé par le dossier, sinon l'action telle qu'elle est écrite.
-    const v = versionPourDossier(versions, action.id, ctx.magasin,
-      { plateformes: [ctx.plateforme], acces: ctx.acces.map((a) => a.nom), siteAction: action.site }, (m) => (catalogue.get(m)?.etapes.length ?? 0) > 0);
-    const retenue = v && versions.find((l) => l.methode_id === v.methode_id);
-    // Une version créée pour ce site mais pas encore écrite : c'est elle qu'il faut écrire, on la montre telle quelle
-    // plutôt que la méthode d'un autre site que la mission prendrait à sa place.
-    const vide = versions.find((l) => memeSite(ctx.plateforme, l.plateforme) && !(catalogue.get(l.methode_id)?.etapes.length));
-    const nommee = retenue && memeSite(ctx.plateforme, retenue.plateforme);
-    lieux = [nommee ? deVersion(retenue) : vide ? deVersion(vide) : retenue ? { ...deVersion(retenue), autreSite: true } : propre];
-  } else {
-    const accessibles = versions.filter((l) => acces(l.plateforme, l.fiche).length > 0).map(deVersion);
-    // Aucun des sites de ses versions chez ce magasin : c'est l'accès qui manque, pas la méthode.
-    const toutes = versions.map(deVersion);
-    const aucunSite: LieuAction = { ...(toutes.find((l) => l.ecrite) ?? toutes[0] ?? propre), site: versions.map((l) => l.plateforme).join(", "),
-      essayee: toutes.some((l) => l.essayee), disponible: false, sansIdentifiant: false };
-    lieux = !accessibles.length ? [action.site || !versions.length ? propre : aucunSite]
-      : [...(action.site && propre.disponible ? [propre] : []), ...accessibles];
-  }
-  return { id: action.id, titre: action.titre, lieux, ecrite: lieux.every((l) => l.ecrite), essayee: lieux.every((l) => l.essayee), disponible: lieux.every((l) => l.disponible) };
+  const accessibles = versions.filter((l) => acces(l.plateforme, l.fiche).length > 0).map(deVersion);
+  // Aucun des sites de ses versions chez ce magasin : c'est l'accès qui manque, pas la méthode.
+  const toutes = versions.map(deVersion);
+  const aucunSite: LieuAction = { ...(toutes.find((l) => l.ecrite) ?? toutes[0] ?? propre), site: versions.map((l) => l.plateforme).join(", "),
+    essayee: toutes.some((l) => l.essayee), disponible: false, sansIdentifiant: false };
+  return bilan(!accessibles.length ? [action.site || !versions.length ? propre : aucunSite]
+    : [...(action.site && propre.disponible ? [propre] : []), ...accessibles]);
 }
 
 export type EtapeRetenue = {
+  /** Numéro de l'étape tel que le robot le lit (« 2.3.1 ») : les gestes écrits comptent dans la numérotation. */
   rang: string; texte: string;
   /** « seulement si… », « Miya attend »… : ce qui change le déroulé de l'étape. */
   mode?: Etape["mode"]; condition?: string;
+  /** Un geste écrit à l'intérieur d'une action (pas une action). */
+  geste?: boolean;
   action?: BilanAction;
   /** Gestes écrits dans la méthode suivie (hors actions imbriquées). */
   gestes?: number;
-  /** Pourquoi l'action n'est pas dépliée : introuvable, boucle, trop de niveaux. */
+  /** Pourquoi l'action n'est pas dépliée : introuvable, boucle, trop de niveaux. Le robot ne la reçoit pas non plus. */
   arret?: string; introuvable?: boolean;
   enfants: EtapeRetenue[];
 };
 
 const visible = (e: Etape) => Boolean(e.texte.trim() || e.brique);
 
+/** Les étapes du parcours qui valent pour ce cas : déjà faites sautées (point de départ), conditions de la vente. */
+function etapesDuCas(parcours: { etapes: readonly Etape[] }, catalogue: ReadonlyMap<string, ActionCatalogue>, o: { vente?: ChoixVente | null; dejaRealise?: string }) {
+  const titres = new Map([...catalogue].map(([id, a]) => [id, a.titre]));
+  const lignes = actionsDepart(parcours.etapes, titres);
+  const debut = debutDepuis(o.dejaRealise ?? "", lignes.map((l) => l.nom));
+  const sautees = new Set(lignes.slice(0, debut).map((l) => l.etape));
+  const restantes = parcours.etapes.filter((e) => !sautees.has(e));
+  const gardees = o.vente ? etapesPourVente(restantes, o.vente) : restantes;
+  return { gardees, dejaFaites: lignes.slice(0, debut).map((l) => l.nom), ecartees: restantes.filter(visible).length - gardees.filter(visible).length };
+}
+
 /**
- * Les étapes d'un parcours qui valent pour ce cas, dans l'ordre : les actions déjà faites avant le point de départ
- * sont sautées, les étapes « seulement si / sinon » qui ne concernent pas la vente sont écartées, et chaque action
- * est dépliée jusqu'aux actions qu'elle appelle elle-même. Lecture seule : rien n'est lancé.
+ * Les étapes d'un parcours qui valent pour ce cas, dans l'ordre où le robot les reçoit : les actions déjà faites
+ * avant le point de départ sont sautées, les étapes « seulement si / sinon » qui ne concernent pas la vente sont
+ * écartées (au premier niveau, comme le lancement), et chaque action est dépliée dans la méthode que la mission
+ * suivrait, jusqu'aux actions qu'elle appelle elle-même (six niveaux au plus, comme le robot). Lecture seule.
  */
 export function etapesRetenues(
   parcours: { id: string; etapes: readonly Etape[] }, catalogue: ReadonlyMap<string, ActionCatalogue>, liens: readonly LienVersion[],
   ctx: ContexteMagasin, o: { vente?: ChoixVente | null; dejaRealise?: string } = {},
 ): { etapes: EtapeRetenue[]; dejaFaites: string[]; ecartees: number } {
-  const titres = new Map([...catalogue].map(([id, a]) => [id, a.titre]));
-  const lignes = actionsDepart(parcours.etapes, titres);
-  const debut = debutDepuis(o.dejaRealise ?? "", lignes.map((l) => l.nom));
-  const restantes = lignes.slice(debut).map((l) => l.etape);
-  const gardees = o.vente ? etapesPourVente(restantes, o.vente) : restantes;
+  const { gardees, dejaFaites, ecartees } = etapesDuCas(parcours, catalogue, o);
+  const bilans = new Map<string, BilanAction>();
+  const bilanDe = (a: ActionCatalogue) => bilans.get(a.id) ?? (bilans.set(a.id, bilanAction(a, catalogue, liens, ctx)), bilans.get(a.id)!);
   const deplier = (etapes: readonly Etape[], prefixe: string, vues: readonly string[]): EtapeRetenue[] => etapes.filter(visible).map((e, i) => {
     const base = { rang: `${prefixe}${i + 1}`, mode: e.mode, condition: e.condition ? CONDITIONS_VENTE[e.condition] : undefined };
     const action = e.brique ? catalogue.get(e.brique) : undefined;
-    if (!e.brique) return { ...base, texte: e.texte.trim(), enfants: [] };
-    if (!action) return { ...base, texte: e.texte.trim() || "Action", arret: "Cette action est introuvable.", introuvable: true, enfants: [] };
+    if (!e.brique) return { ...base, texte: e.texte.trim(), geste: prefixe !== "", enfants: [] };
+    if (!action) return { ...base, texte: e.texte.trim() || "Action", arret: "Cette action est introuvable : le robot ne reçoit que son nom.", introuvable: true, enfants: [] };
     const texte = e.texte.trim() && e.texte.trim() !== action.titre ? `${e.texte.trim()} · ${action.titre}` : action.titre;
-    if (vues.includes(action.id)) return { ...base, texte, arret: "Cette action s’appelle elle-même : elle n’est pas reprise ici.", enfants: [] };
-    if (vues.length >= 6) return { ...base, texte, arret: "Trop de niveaux d’actions imbriquées.", enfants: [] };
-    const bilan = bilanAction(action, catalogue, liens, ctx);
-    // Avec une plateforme, une seule méthode est suivie : on déplie celle-là. Sinon, l'action telle qu'elle est écrite.
-    const suivie = (ctx.plateforme && catalogue.get(bilan.lieux[0].methodeId)?.etapes.length ? catalogue.get(bilan.lieux[0].methodeId)! : action).etapes.filter(visible);
+    if (vues.includes(action.id)) return { ...base, texte, arret: "Cette action s’appelle elle-même : elle n’est pas reprise ici, ni pour le robot.", enfants: [] };
+    if (vues.length >= 6) return { ...base, texte, arret: "Trop de niveaux d’actions imbriquées : le robot ne reçoit que son nom.", enfants: [] };
+    const bilan = bilanDe(action);
+    // En lancement, une seule méthode est suivie : on déplie celle-là. Sinon, l'action telle qu'elle est écrite.
+    const suivie = ((ctx.lancement && catalogue.get(bilan.lieux[0].methodeId)) || action).etapes.filter(visible);
     return { ...base, texte, action: bilan, gestes: suivie.filter((x) => !x.brique).length,
-      enfants: deplier(suivie.filter((x) => x.brique), `${base.rang}.`, [...vues, action.id]) };
+      enfants: deplier(suivie, `${base.rang}.`, [...vues, action.id]) };
   });
-  return { etapes: deplier(gardees, "", [parcours.id]), dejaFaites: lignes.slice(0, debut).map((l) => l.nom), ecartees: restantes.length - gardees.length };
+  return { etapes: deplier(gardees, "", []), dejaFaites, ecartees };
 }
+
+/** Le compte de ce que le robot reçoit : actions du parcours, actions appelées par une autre, actions sans étape écrite. */
+export function resumeEtapes(etapes: readonly EtapeRetenue[]) {
+  const actions = aplatir(etapes).filter((e) => e.action);
+  const sans = new Map<string, { id: string; titre: string; rangs: string[] }>();
+  for (const e of actions) {
+    const lieu = e.action!.lieux[0];
+    if (e.action!.ecrite) continue;
+    const cle = lieu?.methodeId ?? e.action!.id;
+    const deja = sans.get(cle);
+    if (deja) deja.rangs.push(e.rang);
+    else sans.set(cle, { id: cle, titre: `${e.action!.titre}${lieu?.version && lieu.plateforme ? ` (version ${lieu.plateforme})` : ""}`, rangs: [e.rang] });
+  }
+  return {
+    actions: actions.length, directes: actions.filter((e) => !e.rang.includes(".")).length,
+    imbriquees: actions.filter((e) => e.rang.includes(".")).length,
+    gestes: aplatir(etapes).filter((e) => e.geste).length,
+    sansEtapes: [...sans.values()], arrets: aplatir(etapes).filter((e) => e.arret).length,
+  };
+}
+
+/**
+ * Le texte des étapes tel que la mission l'écrit pour le robot (procedureComplete) : chaque action remplacée par
+ * la version que choisirVersion retient, ses règles validées en retrait. Sans les informations du dossier ni les
+ * autorisations du magasin, ajoutées au lancement.
+ */
+export function texteRobot(
+  parcours: { id: string; etapes: readonly Etape[]; procedure?: string | null; regles?: string[] }, catalogue: ReadonlyMap<string, ActionCatalogue>,
+  liens: readonly LienVersion[], ctx: ContexteMagasin, o: { vente?: ChoixVente | null; dejaRealise?: string } = {},
+): string {
+  const minis = new Map<string, MiniTache>();
+  for (const a of catalogue.values()) {
+    const lieu = bilanAction(a, catalogue, liens, { ...ctx, lancement: true }).lieux[0];
+    const suivie = lieu.version ? catalogue.get(lieu.methodeId) ?? a : a;
+    minis.set(a.id, { id: a.id, titre: lieu.version ? `${a.titre} (version ${lieu.plateforme})` : a.titre, etapes: suivie.etapes, regles: a.regles ?? [] });
+  }
+  const { gardees } = etapesDuCas(parcours, catalogue, o);
+  const corps = gardees.some((e) => e.brique) ? procedureDepuisEtapes([...gardees], minis) : (parcours.procedure || procedureDepuisEtapes([...gardees]));
+  return corps + blocRegles(parcours.regles ?? [], corps).replace("\n   Règles", "\nRègles").replace(/\n   - /g, "\n- ");
+}
+
+/** Comment chaque étape d'un dossier ouvert par un point de départ se lance (modeLancementEtape). */
+export const LIBELLE_LANCEMENT: Record<"bloquee" | "confirmation" | "surveille" | "ordinaire", string> = {
+  bloquee: "Bloquée", confirmation: "L’opticien la confirme lui-même",
+  surveille: "Rejeu surveillé (magasin pilote)", ordinaire: "Miya la lance en mission",
+};
 
 // ------------------------------------------------------------------ Prêt ou pas, par magasin
 
 export type Obstacle = {
-  genre: "publication" | "vide" | "introuvable" | "ecrire" | "acces" | "essayer";
+  genre: "publication" | "autorisation" | "vide" | "introuvable" | "ecrire" | "acces" | "essayer";
   texte: string;
   /** L'action (ou la version) à ouvrir, le site qui manque. */
   methodeId?: string; site?: string;
@@ -310,10 +404,12 @@ const aplatir = (etapes: readonly EtapeRetenue[]): EtapeRetenue[] => etapes.flat
  * Où en est un parcours pour un magasin : mis en service ou non, et pour chacune de ses actions (imbriquées
  * comprises) si la méthode est écrite, essayée avec succès, et si le magasin a l'accès. Le premier obstacle est
  * le premier point bloquant dans l'ordre des étapes ; un simple « jamais essayée » ne vient qu'ensuite.
+ * « refus » : le message de gardeMission quand le magasin a répondu « Je m'en occupe » pour l'opération principale
+ * du parcours (aucune mission ne serait créée).
  */
 export function bilanParcours(
   parcours: { id: string; titre: string; publie: boolean; etapes: readonly Etape[] }, catalogue: ReadonlyMap<string, ActionCatalogue>,
-  liens: readonly LienVersion[], ctx: ContexteMagasin,
+  liens: readonly LienVersion[], ctx: ContexteMagasin, refus?: string | null,
 ): BilanParcours {
   const toutes = aplatir(etapesRetenues(parcours, catalogue, liens, ctx).etapes);
   const vues = new Set<string>();
@@ -323,12 +419,15 @@ export function bilanParcours(
   let obstacle: Obstacle | null = null;
   const introuvable = toutes.find((e) => e.introuvable);
   if (!parcours.publie) obstacle = { genre: "publication", texte: "Ce parcours n’est pas mis en service : les opticiens n’y ont pas accès." };
+  else if (refus) obstacle = { genre: "autorisation", texte: refus };
   else if (!toutes.length) obstacle = { genre: "vide", texte: "Ce parcours n’a pas encore d’étape." };
   else if (introuvable) obstacle = { genre: "introuvable", texte: `L’étape « ${introuvable.texte} » appelle une action qui n’existe plus.` };
   for (const a of obstacle ? [] : actions) for (const l of a.lieux) {
     if (obstacle) break;
     if (!l.ecrite) obstacle = { genre: "ecrire", methodeId: l.methodeId, texte: `« ${a.titre} »${pour(l)} n’a pas encore d’étape écrite.` };
-    else if (!l.disponible) obstacle = { genre: "acces", site: l.site ?? undefined, texte: `Ce magasin n’a pas d’accès à « ${l.site} », dont « ${a.titre} » a besoin.` };
+    else if (!l.disponible) obstacle = { genre: "acces", site: l.site ?? undefined, texte: l.nonUtilise
+      ? `Le magasin a répondu qu’il n’utilise pas « ${l.site} », dont « ${a.titre} » a besoin : Miya ne prend pas cet accès.`
+      : `Ce magasin n’a pas d’accès à « ${l.site} », dont « ${a.titre} » a besoin.` };
   }
   for (const a of obstacle ? [] : actions) for (const l of a.lieux) {
     if (!obstacle && !l.essayee) obstacle = { genre: "essayer", methodeId: l.methodeId, texte: `« ${a.titre} »${pour(l)} est écrite mais n’a jamais été essayée avec succès.` };
