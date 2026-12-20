@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BROUILLONS, CHOIX_DEPART, PARCOURS, choixDepart } from "../lib/departs";
-import { conditionsManquantes } from "../lib/points-depart";
+import { conditionsManquantes, consigneDepartParcours, departDansParcours } from "../lib/points-depart";
 import { suiteDeVente } from "../lib/vente";
 import {
-  actionsAFormer, bilanAction, bilanParcours, conditionInformation, etapesRetenues, etatDepart, lectureTolerante, lireReglages,
-  reglagesSchema, repartirReglages, resoudreCible, resumeEtapes, texteRobot, variantesDuChoix, venteDeVariante, venteType,
+  actionsAFormer, bilanAction, bilanParcours, composerDejaRealise, conditionInformation, consignesRobot, etapesRetenues, etatDepart,
+  lectureTolerante, lireReglages, obstacleLancement, reglagesSchema, repartirReglages, repereDepart, resoudreCible, resumeEtapes,
+  texteLibre, texteRobot, variantesDuChoix, venteDeVariante, venteType,
   type ActionCatalogue, type LienVersion, type ParcoursRef, type PointRef,
 } from "../lib/departs-createur";
 
@@ -22,10 +23,13 @@ const points: PointRef[] = [
 ];
 
 test("créateur : chaque choix a ses cas, reliés par identifiant", () => {
-  assert.deepEqual(CHOIX_DEPART.map((c) => variantesDuChoix(c).length), [1, 4, 1, 1, 2, 1, 1]);
-  const [aPasser, passee] = variantesDuChoix(choixDepart("commande")!);
+  assert.deepEqual(CHOIX_DEPART.map((c) => variantesDuChoix(c).length), [1, 4, 1, 1, 3, 1, 1]);
+  // Les trois réponses de « Nouvelle vente » : oui, non, je ne sais pas (suivi d'abord, comme cibleDuChoix).
+  const [passee, aPasser, doute] = variantesDuChoix(choixDepart("commande")!);
+  assert.deepEqual([passee.commandePartie, aPasser.commandePartie, doute.commandePartie], [true, false, null]);
   assert.equal(aPasser.cible.point, BROUILLONS.commande_a_passer);
   assert.equal(passee.cible.point, BROUILLONS.commande_passee);
+  assert.equal(doute.cible.point, BROUILLONS.commande_passee);
   const pec = variantesDuChoix(choixDepart("pec")!);
   assert.deepEqual(pec.map((v) => v.cle), ["lunettes", "lentilles", "ra", "derogation"]);
   assert.equal(pec[1].cible.parcours, PARCOURS.lentilles);
@@ -44,6 +48,8 @@ test("créateur : le brouillon et son parcours sont retrouvés par identifiant, 
 test("créateur : un départ d'origine suit le parcours qui porte son déclencheur, celui en service d'abord", () => {
   const deux = [P("a", "Essai", { declencheur: "pec", publie: false, updated_at: "2026-12-19" }), P("b", "En service", { declencheur: "pec", updated_at: "2026-12-01" })];
   assert.equal(resoudreCible({ depart: "pec" }, deux, []).parcours?.id, "b");
+  // Dans le magasin de la créatrice, comme regleDeVente : son parcours le plus récent, même pas encore en service.
+  assert.equal(resoudreCible({ depart: "pec" }, deux, [], { proprietaire: true }).parcours?.id, "a");
   assert.equal(resoudreCible({ depart: "facturer" }, deux, []).parcours, null);
   assert.equal(resoudreCible({ depart: "pec", avant: PARCOURS.derogation }, parcours, []).avant?.titre, "Dérogation");
 });
@@ -61,12 +67,17 @@ test("créateur : l'état d'un départ répète ce que fait Nouvelle vente", () 
   assert.match(sans.raison, /assistant d’origine/);
   // Une dérogation n'envoie rien : le dossier est préparé.
   assert.equal(etatDepart(resoudreCible({ depart: "pec", avant: PARCOURS.derogation }, parcours, points), suite("derogation", false)).etat, "preparation");
-  // Un brouillon relié : aujourd'hui, Nouvelle vente prépare le dossier sans mission.
-  const brouillon = etatDepart(resoudreCible({ point: BROUILLONS.pec_envoyee }, parcours, points), suite("lunettes", true));
-  assert.equal(brouillon.etat, "preparation");
-  assert.match(brouillon.raison, /Aucune mission/);
-  // Si Nouvelle vente lance un jour ces départs, l'écran suit sans autre changement.
-  assert.equal(etatDepart(resoudreCible({ point: BROUILLONS.pec_envoyee }, parcours, points), "mission").etat, "mission");
+  // Un brouillon relié : la nouvelle vente lance une mission avec son parcours (les anciens « points » seuls préparent).
+  const brouillon = etatDepart(resoudreCible({ point: BROUILLONS.pec_envoyee }, parcours, points), suite("lunettes", false));
+  assert.equal(brouillon.etat, "mission");
+  assert.match(brouillon.raison, /Suivi des PEC.*l’action où Miya commence/);
+  // Pour un magasin, un obstacle au lancement (accès manquant) exige une intervention.
+  assert.equal(etatDepart(resoudreCible({ point: BROUILLONS.pec_envoyee }, parcours, points), "mission", { obstacle: "Il manque l’accès" }).etat, "intervention");
+  // Parcours relié pas mis en service : refusé chez les opticiens, essayable dans le magasin de la créatrice.
+  const brouillonParcours = parcours.map((x) => (x.id === PARCOURS.suivi_pec ? { ...x, publie: false } : x));
+  const rp = resoudreCible({ point: BROUILLONS.pec_envoyee }, brouillonParcours, points);
+  assert.equal(etatDepart(rp, "mission").etat, "intervention");
+  assert.equal(etatDepart(rp, "mission", { proprietaire: true }).etat, "mission");
 });
 
 test("créateur : un départ retiré, sans parcours ou sans action exige une intervention", () => {
@@ -225,12 +236,57 @@ test("vue opticien : l'accès d'un site que le magasin n'utilise pas n'est pas p
   assert.match(p.obstacle!.texte, /n’utilise pas « Almerys »/);
 });
 
-test("vue opticien : un point de départ saute les actions déjà faites", () => {
-  const r = etapesRetenues(leParcours, catalogue, liens, { ...L, plateforme: "Almerys" },
-    { vente: venteType("Lunettes"), dejaRealise: "Déjà fait : Créer la visite ; Vérifier le devis. Miya commence à : Demander la prise en charge." });
+test("vue opticien : un point de départ repère les actions déjà faites, que le robot reçoit quand même", () => {
+  const dejaRealise = "Déjà fait : Créer la visite ; Vérifier le devis. Miya commence à : Demander la prise en charge.";
+  const ctx = { ...L, plateforme: "Almerys" };
+  const r = etapesRetenues(leParcours, catalogue, liens, ctx, { vente: venteType("Lunettes"), dejaRealise });
   assert.deepEqual(r.dejaFaites, ["Créer la visite", "Vérifier le devis"]);
-  // La ligne de règles du parcours n'est jamais « déjà faite » : le robot la reçoit toujours.
-  assert.deepEqual(r.etapes.map((e) => e.texte), ["Complément métier validé : règles", "Demander la prise en charge", "Saisir l’accord"]);
+  // La mission reçoit tout le parcours (procedureComplete) : les actions faites restent, repérées, numérotées pareil.
+  assert.deepEqual(r.etapes.map((e) => [e.rang, e.texte, Boolean(e.faite)]), [
+    ["1", "Créer la visite", true], ["2", "Complément métier validé : règles", false], ["3", "Vérifier le devis", true],
+    ["4", "Demander la prise en charge", false], ["5", "Saisir l’accord", false]]);
+  assert.match(texteRobot(leParcours, catalogue, liens, ctx, { vente: venteType("Lunettes"), dejaRealise }), /^1\. ▶ Créer la visite/m);
+  // Et la consigne « Point de départ » que la nouvelle vente écrit au-dessus, mot pour mot.
+  const titres = new Map([...catalogue].map(([id, a]) => [id, a.titre]));
+  const lignes = consignesRobot("pec_envoyee", { dejaRealise, brouillon: true, parcours: leParcours, titres });
+  assert.match(lignes[0], /^Garde-fous \(à respecter strictement\) :\n- La demande a déjà été envoyée/);
+  assert.equal(lignes[1], `Déjà réalisé par le magasin : ${dejaRealise}. Vérifie-le dans le logiciel sans le refaire, puis reprends à l’étape suivante.`);
+  assert.equal(lignes[2], consigneDepartParcours(departDansParcours(leParcours.etapes, titres, dejaRealise)));
+  assert.match(lignes[2], /commence directement à l'action « Demander la prise en charge »/);
+  // Choix 5 : les garde-fous changent avec la réponse sur la commande.
+  assert.match(consignesRobot("commande", { commandePartie: null, brouillon: false })[0], /ne sait pas si la commande est partie/);
+});
+
+test("paramétrage : « Miya commence à » s'écrit en choisissant l'action, sans effacer le texte de la créatrice", () => {
+  const actions = ["Créer la visite", "Vérifier le devis", "Demander la prise en charge"];
+  const texte = composerDejaRealise("La demande est partie du logiciel.", actions, 2);
+  assert.equal(texte, "La demande est partie du logiciel. Déjà fait : Créer la visite ; Vérifier le devis. Miya commence à : Demander la prise en charge.");
+  // Le lancement retrouve l'action, avec la même règle que departDansParcours.
+  assert.deepEqual(repereDepart(texte, actions), { debut: 2, orpheline: false });
+  assert.equal(texteLibre(texte), "La demande est partie du logiciel.");
+  // Changer d'action garde le texte libre ; changer le texte garde l'action.
+  assert.equal(composerDejaRealise(texteLibre(texte), actions, 0), "La demande est partie du logiciel. Miya commence à : Créer la visite.");
+  assert.equal(texteLibre(composerDejaRealise("abc ", actions, 1)), "abc ");
+  // Un ancien texte sans phrase est gardé tel quel ; une phrase qui ne cite aucune action est signalée.
+  assert.equal(composerDejaRealise("Ancien texte", actions, null), "Ancien texte");
+  assert.deepEqual(repereDepart("Miya commence à : Action renommée.", actions), { debut: null, orpheline: true });
+  assert.equal(texteLibre("Miya commence à : Action renommée."), "");
+  // Jamais plus de 1500 caractères, la phrase toujours entière.
+  assert.ok(composerDejaRealise("x".repeat(2000), actions, 2).length <= 1500);
+  assert.match(composerDejaRealise("x".repeat(2000), actions, 2), /Miya commence à : Demander la prise en charge\.$/);
+});
+
+test("lancement : un brouillon qui ne vaut pas pour le magasin, ou un accès manquant, fait refuser la vente", () => {
+  const b = { id: BROUILLONS.pec_envoyee, nom: "x", processus_id: PARCOURS.suivi_pec, deja_realise: null, actif: true, magasin_id: null, magasins_ids: ["autre"] };
+  const base = { magasin: "m", genre: "point" as const, site: null, acces: [{ ...acces[0], type: "logiciel" }, ...acces.slice(1)], reponses: {}, logiciel: "MyEasy" };
+  assert.match(obstacleLancement({ ...base, brouillon: b })!, /ne vaut pas pour ce magasin/);
+  assert.equal(obstacleLancement({ ...base, brouillon: { ...b, magasins_ids: null } }), null);
+  assert.match(obstacleLancement({ ...base, brouillon: { ...b, magasins_ids: null }, site: "Itelis" })!, /l’accès « Itelis »/);
+  // Sans site, l'accès au logiciel : rangé comme logiciel, sinon le seul accès non rangé d'un ancien compte.
+  assert.match(obstacleLancement({ ...base, genre: "depart", acces })!, /l’accès au logiciel/);
+  assert.equal(obstacleLancement({ ...base, genre: "depart", acces: [acces[0]] }), null);
+  // Un site que le magasin dit ne pas utiliser n'est pas pris.
+  assert.match(obstacleLancement({ ...base, genre: "depart", site: "Almerys", reponses: { "plateforme-almerys.canal": "Je ne l'utilise pas" } })!, /Almerys/);
 });
 
 test("vue opticien : action introuvable ou qui s'appelle elle-même, sans boucle infinie", () => {

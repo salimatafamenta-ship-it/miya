@@ -3,10 +3,10 @@
 import Link from "next/link";
 import { useLayoutEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
-import { DOCS_DEPART, ETAPES_DEPART_CONFIGURATION, MARQUE_DEPART as MARQUE, debutDepuis } from "@/lib/points-depart";
+import { DOCS_DEPART, ETAPES_DEPART_CONFIGURATION } from "@/lib/points-depart";
 import { CONDITIONS_VENTE } from "@/lib/vente";
 import { ETAPE_LIBELLE } from "@/lib/dossiers";
-import { EMPLACEMENTS, LIBELLE_ETAT, NIVEAUX, cleChamp, type EtatDepart, type Niveau, type Reglages } from "@/lib/departs-createur";
+import { EMPLACEMENTS, LIBELLE_ETAT, NIVEAUX, cleChamp, composerDejaRealise, repereDepart, texteLibre, type EtatDepart, type Niveau, type Reglages } from "@/lib/departs-createur";
 import { enregistrerPointDepart } from "../../../actions";
 import { dupliquerPointDepart, retirerPointDepart, supprimerPointDepart, type RetourGestion } from "./actions";
 
@@ -33,13 +33,19 @@ export type ChoixVue = {
     parcours: { id: string; titre: string; publie: boolean } | null;
     avant: { id: string; titre: string } | null;
     brouillon: { id: string; trouve: boolean } | null;
+    /** Étape du dossier à sa création (etapeDuChoix). */
+    etape: string;
+    /** Brouillon : l'action où Miya commence (null : début du parcours, chaque action vérifiée). */
+    commence?: string | null;
+    /** Garde-fous écrits au robot pour ce cas (consignesDuChoix). */
+    consignes: string[];
   }[];
 };
 type Vue = "choix" | "opticien" | "magasin" | "former";
 
 const INFOS: [string, string][] = [["telephone", "Téléphone"], ["mutuelle", "Mutuelle"], ["plateforme", "Plateforme"], ["notes", "Notes"]];
-/** « Déjà fait » s'écrit tout seul à partir de l'action choisie ; on le relit pour retrouver cette action. */
-const texteDejaFait = (actions: string[], debut: number) => !actions.length ? "" : `${debut ? `Déjà fait : ${actions.slice(0, debut).join(" ; ")}. ` : ""}${MARQUE}${actions[debut]}.`.slice(0, 1500);
+/** « Déjà fait » s'écrit tout seul à partir de l'action choisie, après le texte de la créatrice ; on le relit pour retrouver cette action. */
+const texteDejaFait = (actions: string[], debut: number, libre = "") => (!actions.length ? libre : composerDejaRealise(libre, actions, debut));
 const NOUVEAU = "nouveau";
 /** Les pièces que Miya propose : celles dont parlent les actions qui restent à faire. Rien d'inventé, tout se relit. */
 const MOTS: { cle: "requis" | "documents"; valeur: string; mots: RegExp }[] = [
@@ -89,7 +95,7 @@ function Gestion({ point, modifier, choisir }: { point: PointSaisi; modifier: ()
           </div>
         </div>
       )}
-      {point.actif ? <small className="muted">« Retirer » masque ce départ pour les prochaines ventes. Les dossiers déjà créés ne changent pas.</small>
+      {point.actif ? <small className="muted">« Retirer » masque {point.relie ? `le ${point.relie} sur « Nouvelle vente »` : "ce départ"} pour les prochaines ventes. Les dossiers déjà créés ne changent pas.</small>
         : <small className="muted">Retiré : il n’est plus proposé. « Remettre » le propose de nouveau selon son état.</small>}
       {retour && <p className={retour.ok ? "action-protegee-info" : "error"} role={retour.ok ? "status" : "alert"}>{retour.message}</p>}
     </div>
@@ -140,7 +146,9 @@ export function PointsDepart({ points, parcours, choix, vues, vueInitiale, regla
   const maj = (x: Partial<PointSaisi>) => p && setBrouillons({ ...brouillons, [sel]: { ...p, ...x } });
   const leParcours = parcours.find((x) => x.id === p?.processus_id);
   const actions = leParcours?.actions ?? [];
-  const debut = p ? debutDepuis(p.deja_realise, actions) : 0;
+  const repere = repereDepart(p?.deja_realise ?? "", actions);
+  const debut = repere.debut ?? 0;
+  const libre = texteLibre(p?.deja_realise ?? "");
   const etat = !p ? "" : !p.actif ? "retire" : p.publie ? "visible" : "brouillon";
   const niveaux = p ? niveauxDe(p) : {};
   const fixerNiveau = (cle: string, niveau: Niveau, si?: string) => {
@@ -234,12 +242,15 @@ export function PointsDepart({ points, parcours, choix, vues, vueInitiale, regla
                       return (
                         <div key={v.cle || "seul"} className="pt-variante">
                           <div className="pt-variante-tete">{v.quand ? <strong>{v.quand}</strong> : <strong>Ce que Miya lance</strong>}<span className={`chip ${v.etat === "mission" ? "succes" : v.etat === "preparation" ? "attention" : "danger"}`}>{LIBELLE_ETAT[v.etat]}</span></div>
-                          {v.avant && <p>D’abord : <Link href={`/espace/admin/taches/${v.avant.id}`}>{v.avant.titre}</Link></p>}
+                          {v.avant && <p>Dérogation à obtenir d’abord, depuis le dossier : <Link href={`/espace/admin/taches/${v.avant.id}`}>{v.avant.titre}</Link></p>}
                           <p>Parcours relié : {v.parcours ? <><Link href={`/espace/admin/taches/${v.parcours.id}`}>{v.parcours.titre}</Link>{v.parcours.publie ? "" : " (pas encore mis en service)"}</> : <em>aucun</em>}</p>
                           {v.brouillon && (b
                             ? <p>Brouillon utilisé : <button type="button" className="link" onClick={() => choisir(b.id)}>{b.nom}</button> <small className="muted">({etatPoint(b)})</small></p>
                             : <p className="pt-alerte">Le brouillon relié à ce choix est introuvable dans votre catalogue.</p>)}
+                          {v.commence !== undefined && <p>Miya commence à : {v.commence ?? <em>début du parcours, chaque action vérifiée avant d’être faite</em>}</p>}
+                          {v.etape && <p>Étape du dossier à la création : {v.etape}</p>}
                           <small className="muted">{v.raison}</small>
+                          {v.consignes.length > 0 && <details><summary>Garde-fous écrits au robot</summary><ul>{v.consignes.map((x) => <li key={x}>{x}</li>)}</ul></details>}
                         </div>
                       );
                     })}
@@ -265,7 +276,7 @@ export function PointsDepart({ points, parcours, choix, vues, vueInitiale, regla
                     <section className="aa-col" aria-labelledby="pd-avoir">
                       <div className="aa-colt"><h2 id="pd-avoir"><span className="pd-num">2</span>Ce qu’il faut avoir</h2>
                         {sel !== NOUVEAU && <button type="button" className="link pt-fermer" onClick={() => setEdition(false)}>Fermer</button>}</div>
-                      {p.relie && <p className="pt-relie">Sert au {p.relie}.</p>}
+                      {p.relie && <p className="pt-relie">Sert au {p.relie}. Pour ce choix, « Nouvelle vente » lit le parcours, l’action où Miya commence et le texte « déjà fait » ; « Retirer » masque le choix. Les niveaux ci-dessous, l’emplacement et l’étape du dossier sont enregistrés, mais « Nouvelle vente » pose ses propres questions pour ce choix.</p>}
                       <label>Libellé<input name="nom" required maxLength={120} value={p.nom} onChange={(e) => { setCorrige(true); maj({ nom: e.target.value }); }} placeholder="Ex. Accord reçu, verres à commander" /></label>
                       <label>Aide courte<input name="description" maxLength={300} value={p.description} onChange={(e) => maj({ description: e.target.value })} placeholder="Une phrase sous le libellé (facultatif)" /></label>
                       <label>Emplacement<select name="contexte" value={p.contexte} onChange={(e) => maj({ contexte: e.target.value })}>
@@ -279,7 +290,7 @@ export function PointsDepart({ points, parcours, choix, vues, vueInitiale, regla
                       <input type="hidden" name="reglages" value={JSON.stringify(presentes)} />
                       <textarea name="requis" hidden readOnly value={p.requis.join("\n")} />
                       <textarea name="documents" hidden readOnly value={p.documents.join("\n")} />
-                      <textarea name="deja_realise" hidden readOnly value={texteDejaFait(actions, debut)} />
+                      <textarea name="deja_realise" hidden readOnly value={p.deja_realise} />
                       <input type="hidden" name="objectif" value={p.objectif} /><input type="hidden" name="processus" value={p.processus_id} />
                       <input type="hidden" name="position" value={p.position} />
                       <input type="hidden" name="condition_champ" value={p.condition?.champ ?? ""} /><input type="hidden" name="condition_valeur" value={p.condition?.valeur ?? ""} />
@@ -289,17 +300,23 @@ export function PointsDepart({ points, parcours, choix, vues, vueInitiale, regla
                     <section className="aa-col" aria-labelledby="pd-suite">
                       <div className="aa-colt"><h2 id="pd-suite"><span className="pd-num">3</span>Le parcours, et où Miya reprend</h2></div>
                       <div className="pd-parc"><span>Parcours</span>
-                        <select aria-label="Parcours que Miya suit" value={p.processus_id} onChange={(e) => (auto ? reproposer(parcours.find((x) => x.id === e.target.value), 0) : maj({ processus_id: e.target.value, deja_realise: "" }))}>
+                        <select aria-label="Parcours que Miya suit" value={p.processus_id} onChange={(e) => (auto ? reproposer(parcours.find((x) => x.id === e.target.value), 0) : maj({ processus_id: e.target.value, deja_realise: libre }))}>
                           {parcours.map((x) => <option key={x.id} value={x.id}>{x.titre}</option>)}
                         </select>
                       </div>
                       <p className="muted aa-cs">Cliquez sur l’action de reprise : celle où Miya commence. Celles d’avant sont « déjà faites ».</p>
                       <ol className="pd-actions">{actions.map((a, i) => (
                         <li key={i} className={i < debut ? "fait" : i === debut ? "ici" : ""}>
-                          <button type="button" onClick={() => (auto ? reproposer(leParcours, i) : maj({ deja_realise: texteDejaFait(actions, i) }))}><span>{i + 1}</span><em>{a}</em><small>{i < debut ? "déjà fait" : i === debut ? "Miya commence ici" : "ensuite"}</small></button>
+                          <button type="button" aria-pressed={repere.debut === i} onClick={() => (auto ? reproposer(leParcours, i) : maj({ deja_realise: texteDejaFait(actions, i, libre) }))}><span>{i + 1}</span><em>{a}</em><small>{repere.debut === null ? "" : i < debut ? "déjà fait" : i === debut ? "Miya commence ici" : "ensuite"}</small></button>
                         </li>
                       ))}</ol>
                       {!actions.length && <p className="muted">Ce parcours n’a pas encore d’action.</p>}
+                      {repere.orpheline && <p className="pt-alerte">La phrase « Miya commence à … » enregistrée ne cite aucune action de ce parcours : Miya ne saura pas où commencer. Cliquez sur l’action de reprise.</p>}
+                      {actions.length > 0 && repere.debut === null && !repere.orpheline && <p className="muted">Aucune action de reprise choisie : Miya part du début du parcours et vérifie chaque action avant de la faire.</p>}
+                      <label>Ce que le magasin a déjà fait (en plus des actions ci-dessus)
+                        <textarea rows={3} maxLength={1200} value={libre} placeholder="Ex. La demande a été envoyée depuis le logiciel ; la référence est sur la fiche du client."
+                          onChange={(e) => maj({ deja_realise: composerDejaRealise(e.target.value, actions, repere.debut) })} /></label>
+                      {p.deja_realise && <p className="pt-phrase"><strong>Lu par Miya au lancement :</strong> {p.deja_realise}</p>}
                       {leParcours && <Link href={`/espace/admin/taches/${leParcours.id}`} className="pd-lien">Ouvrir le parcours « {leParcours.titre} »</Link>}
                       <label>Étape du dossier à la création<select name="etape_entree" value={p.etape_entree ?? ""} onChange={(e) => maj({ etape_entree: e.target.value || null })}>
                         <option value="">Celle que prévoit le parcours</option>

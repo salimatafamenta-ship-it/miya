@@ -2,28 +2,38 @@
 // les réglages fins d'un départ, les étapes retenues pour un cas donné et le premier obstacle d'un parcours
 // pour un magasin. Fonctions pures : aucune lecture, aucune écriture.
 import { z } from "zod";
-import { cibleDuChoix, type ChoixDepart, type CibleDepart } from "./departs";
-import { actionsDepart, debutDepuis, etapesPourVente } from "./points-depart";
+import { brouillonPourMagasin, cibleDuChoix, consignesDuChoix, type ChoixDepart, type CibleDepart, type LigneBrouillon } from "./departs";
+import { MARQUE_DEPART, actionsDepart, consigneDepartParcours, debutDepuis, departDansParcours, etapesPourVente } from "./points-depart";
 import { blocRegles, procedureDepuisEtapes, type Etape, type MiniTache } from "./taches-miya";
 import { COUVERTURES, CONDITIONS_VENTE, RESPONSABLES_VERRES, TYPES_OPTIQUES, type ChoixVente } from "./vente";
-import { accesDeLaFiche, choisirAcces, choisirVersion, marquerNonUtilises, type AccesConnu, type VersionAction } from "./versions-action";
+import { accesDeLaFiche, choisirAcces, choisirVersion, marquerNonUtilises, siteNomme, type AccesConnu, type VersionAction } from "./versions-action";
 
 // ------------------------------------------------------------------ Ce que lance un choix
 
 export type ParcoursRef = { id: string; titre: string; publie: boolean; declencheur: string; nbActions: number; updated_at?: string };
 export type PointRef = { id: string; nom: string; actif: boolean; publie: boolean; processus_id: string };
-export type VarianteDepart = { cle: string; quand: string; cible: CibleDepart };
+export type VarianteDepart = {
+  cle: string; quand: string; cible: CibleDepart;
+  /** Réponse à « La commande est-elle déjà partie ? » (choix 5) : oui, non, ou null pour « Je ne sais pas ». */
+  commandePartie?: boolean | null;
+};
 
-/** Les cas d'un choix : « PEC à faire » dépend de l'équipement, « À commander » de la réponse sur la commande. */
+/**
+ * Les cas d'un choix : « PEC à faire » dépend de l'équipement, « À commander » des trois réponses que
+ * « Nouvelle vente » propose à « La commande est-elle déjà partie ? » (oui, non, je ne sais pas).
+ */
 export function variantesDuChoix(c: ChoixDepart): VarianteDepart[] {
-  const v = (cle: string, quand: string, o: Parameters<typeof cibleDuChoix>[1]): VarianteDepart => ({ cle, quand, cible: cibleDuChoix(c.id, o) ?? {} });
+  const v = (cle: string, quand: string, o: NonNullable<Parameters<typeof cibleDuChoix>[1]>): VarianteDepart => ({
+    cle, quand, cible: cibleDuChoix(c.id, o) ?? {}, ...(c.id === "commande" ? { commandePartie: o.commandePartie ?? null } : {}),
+  });
   if (c.id === "pec") return [
     v("lunettes", "Lunettes", {}), v("lentilles", "Lentilles seules", { lentillesSeules: true }),
     v("ra", "Renouvellement adapté (RA)", { ra: true }), v("derogation", "Dérogation requise", { derogation: true }),
   ];
   if (c.id === "commande") return [
-    v("a_passer", "La commande n’est pas encore partie", { commandePartie: false }),
-    v("passee", "La commande est déjà partie, ou vous ne savez pas", { commandePartie: true }),
+    v("passee", "Oui : la commande est déjà partie", { commandePartie: true }),
+    v("a_passer", "Non : la commande n’est pas encore partie", { commandePartie: false }),
+    v("doute", "Je ne sais pas si la commande est partie", { commandePartie: null }),
   ];
   return [v("", "", {})];
 }
@@ -40,8 +50,10 @@ export type CibleResolue = {
 /**
  * Le parcours et le brouillon réellement visés. Pour un départ d'origine, c'est le parcours qui porte ce
  * déclencheur : celui qui est en service d'abord (les opticiens ne suivent que celui-là), le plus récent sinon.
+ * « proprietaire » : le magasin regardé est celui de la créatrice ; comme regleDeVente, ses propres parcours
+ * passent alors avant ceux en service, le plus récent d'abord.
  */
-export function resoudreCible(cible: CibleDepart, parcours: readonly ParcoursRef[], points: readonly PointRef[]): CibleResolue {
+export function resoudreCible(cible: CibleDepart, parcours: readonly ParcoursRef[], points: readonly PointRef[], o: { proprietaire?: boolean } = {}): CibleResolue {
   const parId = (id?: string) => (id ? parcours.find((p) => p.id === id) ?? null : null);
   const avant = parId(cible.avant);
   if (cible.point) {
@@ -50,7 +62,7 @@ export function resoudreCible(cible: CibleDepart, parcours: readonly ParcoursRef
   }
   if (cible.parcours) return { genre: "parcours", point: null, parcours: parId(cible.parcours), avant };
   const candidats = parcours.filter((p) => p.declencheur === cible.depart)
-    .sort((a, b) => Number(b.publie) - Number(a.publie) || (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));
+    .sort((a, b) => (o.proprietaire ? 0 : Number(b.publie) - Number(a.publie)) || (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));
   return { genre: "depart", point: null, parcours: candidats[0] ?? null, avant };
 }
 
@@ -60,26 +72,57 @@ export const LIBELLE_ETAT: Record<EtatDepart, string> = {
 };
 
 /**
- * Ce que fait vraiment un départ quand l'opticien le confie à Miya. « suite » est la réponse du code de
- * « Nouvelle vente » (suiteDeVente) pour ce cas : l'écran ne devine rien, il la répète.
+ * Ce que fait vraiment un départ quand l'opticien le confie à Miya, d'après le lancement de « Nouvelle vente »
+ * (creerVente). « suite » est la réponse de suiteDeVente pour ce cas : l'écran ne devine rien, il la répète.
+ * Depuis la nouvelle vente, un choix relié à un brouillon lance une mission avec le parcours du brouillon, comme
+ * un départ d'origine. « obstacle » : ce qui, pour un magasin donné, fait refuser la vente (brouillon qui ne vaut
+ * pas pour lui, accès manquant) ; l'opticien doit alors intervenir. « proprietaire » : le magasin de la créatrice,
+ * qui peut essayer un parcours pas encore mis en service.
  */
-export function etatDepart(r: CibleResolue, suite: "mission" | "preparation"): { etat: EtatDepart; raison: string } {
+export function etatDepart(r: CibleResolue, suite: "mission" | "preparation", o: { obstacle?: string | null; proprietaire?: boolean } = {}): { etat: EtatDepart; raison: string } {
   const intervention = (raison: string) => ({ etat: "intervention" as const, raison });
   if (r.genre === "point") {
-    if (!r.point) return intervention("Le brouillon relié à ce choix est introuvable.");
-    if (!r.point.actif) return intervention("Ce départ est retiré : il n’est plus proposé pour les prochaines ventes. Les anciens dossiers ne changent pas.");
+    if (!r.point) return intervention("Le brouillon relié à ce choix est introuvable : « Nouvelle vente » ne propose pas ce choix.");
+    if (!r.point.actif) return intervention("Ce départ est retiré : « Nouvelle vente » ne propose plus ce choix pour les prochaines ventes. Les anciens dossiers ne changent pas.");
   }
   if (r.genre !== "depart") {
-    if (!r.parcours) return intervention(r.genre === "point" ? "Le parcours de ce brouillon est introuvable." : "Le parcours prévu pour ce cas est introuvable.");
+    if (!r.parcours) return intervention(r.genre === "point" ? "Le parcours de ce brouillon est introuvable : la vente est refusée, rien ne part." : "Le parcours prévu pour ce cas est introuvable.");
     if (!r.parcours.nbActions) return intervention(`Le parcours « ${r.parcours.titre} » n’a pas encore d’action.`);
   }
   if (suite === "preparation") {
     return { etat: "preparation", raison: "Le dossier est créé avec la tâche « Préparer la suite de la vente » et la liste des étapes. Aucune mission ne part vers le robot." };
   }
+  if (o.obstacle) return intervention(o.obstacle);
   if (r.parcours?.nbActions) {
-    return { etat: "mission", raison: `Une mission part vers le robot avec le parcours « ${r.parcours.titre} »${r.parcours.publie ? "." : ", pour vos essais seulement. Ce parcours n’est pas mis en service : chez les opticiens, c’est l’assistant d’origine de Miya qui crée la mission."}` };
+    if (!r.parcours.publie && r.genre === "point" && !o.proprietaire) {
+      return intervention(`Le parcours « ${r.parcours.titre} » n’est pas mis en service : chez les opticiens, la vente est refusée (« il manque le parcours relié à ce point de départ »). Seul votre propre magasin peut l’essayer.`);
+    }
+    const point = r.genre === "point" ? ", avec les garde-fous du choix et l’action où Miya commence" : "";
+    return { etat: "mission", raison: `Une mission part vers le robot avec le parcours « ${r.parcours.titre} »${point}${r.parcours.publie ? "." : r.genre === "parcours"
+      ? ", pour vos essais seulement. Ce parcours n’est pas mis en service : chez les opticiens, Miya suit le parcours de vente avec PEC."
+      : ", pour vos essais seulement. Ce parcours n’est pas mis en service : chez les opticiens, c’est l’assistant d’origine de Miya qui crée la mission."}` };
   }
   return { etat: "mission", raison: "Aucun parcours écrit n’est relié à ce départ : l’assistant d’origine de Miya lit les pièces et crée la mission." };
+}
+
+/**
+ * Ce qui fait refuser la vente pour ce magasin avant toute création, avec les mêmes règles que « Nouvelle vente »
+ * (brouillonDuMagasin, puis regleDuDepart et chercherAcces) : un brouillon qui ne vaut pas pour lui, ou l'accès au
+ * site du parcours (sans site : son logiciel) qui manque. null : rien ne bloque.
+ */
+export function obstacleLancement(o: {
+  magasin: string; genre: CibleResolue["genre"]; brouillon?: LigneBrouillon | null;
+  site: string | null; acces: readonly AccesConnu[]; reponses: Readonly<Record<string, string>>; logiciel: string;
+}): string | null {
+  if (o.genre === "point" && !brouillonPourMagasin(o.brouillon, o.magasin)) {
+    return "Ce brouillon ne vaut pas pour ce magasin (retiré, ou réservé à d’autres magasins) : « Nouvelle vente » ne lui propose pas ce choix.";
+  }
+  const site = (o.site ?? "").trim();
+  const choix = choisirAcces(marquerNonUtilises(o.acces, o.reponses), { site: site || null, logiciel: o.logiciel });
+  if (choix.acces) return null;
+  // Ancien compte dont le logiciel n'est pas rangé : son seul accès, s'il n'est rangé dans aucune autre catégorie
+  if (!site && choix.motif === "absent" && o.acces.length === 1 && (!o.acces[0].type || o.acces[0].type === "autre")) return null;
+  return `Il manque ${site && siteNomme(site) ? `l’accès « ${site} »` : "l’accès au logiciel"} de ce magasin : « Nouvelle vente » refuse de lancer ce départ (Réglages › Accès).`;
 }
 
 /** Une vente type pour interroger les règles de « Nouvelle vente » : mutuelle avec tiers payant, commande en attente. */
@@ -292,25 +335,30 @@ export type EtapeRetenue = {
   gestes?: number;
   /** Pourquoi l'action n'est pas dépliée : introuvable, boucle, trop de niveaux. Le robot ne la reçoit pas non plus. */
   arret?: string; introuvable?: boolean;
+  /** Action que le point de départ dit déjà faite par le magasin : le robot la reçoit, avec la consigne de ne pas la refaire. */
+  faite?: boolean;
   enfants: EtapeRetenue[];
 };
 
 const visible = (e: Etape) => Boolean(e.texte.trim() || e.brique);
 
-/** Les étapes du parcours qui valent pour ce cas : déjà faites sautées (point de départ), conditions de la vente. */
+/**
+ * Les étapes du parcours qui valent pour ce cas (conditions de la vente, comme procedureComplete). Le robot reçoit
+ * tout le parcours, y compris les actions que le point de départ dit déjà faites : elles sont seulement repérées,
+ * et la consigne « Point de départ » lui dit de ne pas les refaire.
+ */
 function etapesDuCas(parcours: { etapes: readonly Etape[] }, catalogue: ReadonlyMap<string, ActionCatalogue>, o: { vente?: ChoixVente | null; dejaRealise?: string }) {
   const titres = new Map([...catalogue].map(([id, a]) => [id, a.titre]));
   const lignes = actionsDepart(parcours.etapes, titres);
   const debut = debutDepuis(o.dejaRealise ?? "", lignes.map((l) => l.nom));
-  const sautees = new Set(lignes.slice(0, debut).map((l) => l.etape));
-  const restantes = parcours.etapes.filter((e) => !sautees.has(e));
-  const gardees = o.vente ? etapesPourVente(restantes, o.vente) : restantes;
-  return { gardees, dejaFaites: lignes.slice(0, debut).map((l) => l.nom), ecartees: restantes.filter(visible).length - gardees.filter(visible).length };
+  const faites = new Set(lignes.slice(0, debut).map((l) => l.etape));
+  const gardees = o.vente ? etapesPourVente(parcours.etapes, o.vente) : [...parcours.etapes];
+  return { gardees, faites, dejaFaites: lignes.slice(0, debut).map((l) => l.nom), ecartees: parcours.etapes.filter(visible).length - gardees.filter(visible).length };
 }
 
 /**
  * Les étapes d'un parcours qui valent pour ce cas, dans l'ordre où le robot les reçoit : les actions déjà faites
- * avant le point de départ sont sautées, les étapes « seulement si / sinon » qui ne concernent pas la vente sont
+ * avant le point de départ sont repérées (« faite »), les étapes « seulement si / sinon » qui ne concernent pas la vente sont
  * écartées (au premier niveau, comme le lancement), et chaque action est dépliée dans la méthode que la mission
  * suivrait, jusqu'aux actions qu'elle appelle elle-même (six niveaux au plus, comme le robot). Lecture seule.
  */
@@ -318,11 +366,11 @@ export function etapesRetenues(
   parcours: { id: string; etapes: readonly Etape[] }, catalogue: ReadonlyMap<string, ActionCatalogue>, liens: readonly LienVersion[],
   ctx: ContexteMagasin, o: { vente?: ChoixVente | null; dejaRealise?: string } = {},
 ): { etapes: EtapeRetenue[]; dejaFaites: string[]; ecartees: number } {
-  const { gardees, dejaFaites, ecartees } = etapesDuCas(parcours, catalogue, o);
+  const { gardees, faites, dejaFaites, ecartees } = etapesDuCas(parcours, catalogue, o);
   const bilans = new Map<string, BilanAction>();
   const bilanDe = (a: ActionCatalogue) => bilans.get(a.id) ?? (bilans.set(a.id, bilanAction(a, catalogue, liens, ctx)), bilans.get(a.id)!);
   const deplier = (etapes: readonly Etape[], prefixe: string, vues: readonly string[]): EtapeRetenue[] => etapes.filter(visible).map((e, i) => {
-    const base = { rang: `${prefixe}${i + 1}`, mode: e.mode, condition: e.condition ? CONDITIONS_VENTE[e.condition] : undefined };
+    const base = { rang: `${prefixe}${i + 1}`, mode: e.mode, condition: e.condition ? CONDITIONS_VENTE[e.condition] : undefined, ...(faites.has(e) ? { faite: true } : {}) };
     const action = e.brique ? catalogue.get(e.brique) : undefined;
     if (!e.brique) return { ...base, texte: e.texte.trim(), geste: prefixe !== "", enfants: [] };
     if (!action) return { ...base, texte: e.texte.trim() || "Action", arret: "Cette action est introuvable : le robot ne reçoit que son nom.", introuvable: true, enfants: [] };
@@ -359,9 +407,9 @@ export function resumeEtapes(etapes: readonly EtapeRetenue[]) {
 }
 
 /**
- * Le texte des étapes tel que la mission l'écrit pour le robot (procedureComplete) : chaque action remplacée par
- * la version que choisirVersion retient, ses règles validées en retrait. Sans les informations du dossier ni les
- * autorisations du magasin, ajoutées au lancement.
+ * Le texte des étapes tel que la mission l'écrit pour le robot (procedureComplete) : tout le parcours, chaque action
+ * remplacée par la version que choisirVersion retient, ses règles validées en retrait. Sans les informations du
+ * dossier ni les autorisations du magasin, ajoutées au lancement (voir consignesRobot pour le point de départ).
  */
 export function texteRobot(
   parcours: { id: string; etapes: readonly Etape[]; procedure?: string | null; regles?: string[] }, catalogue: ReadonlyMap<string, ActionCatalogue>,
@@ -378,11 +426,58 @@ export function texteRobot(
   return corps + blocRegles(parcours.regles ?? [], corps).replace("\n   Règles", "\nRègles").replace(/\n   - /g, "\n- ");
 }
 
-/** Comment chaque étape d'un dossier ouvert par un point de départ se lance (modeLancementEtape). */
-export const LIBELLE_LANCEMENT: Record<"bloquee" | "confirmation" | "surveille" | "ordinaire", string> = {
-  bloquee: "Bloquée", confirmation: "L’opticien la confirme lui-même",
-  surveille: "Rejeu surveillé (magasin pilote)", ordinaire: "Miya la lance en mission",
-};
+/**
+ * Les lignes que « Nouvelle vente » écrit dans la mission pour un choix, au-dessus des étapes : les garde-fous du
+ * choix (consignesDuChoix), le « déjà réalisé » du brouillon et la consigne « Point de départ » (départDansParcours).
+ * Mêmes textes que creerVente, pour que la créatrice lise ce que le robot lit.
+ */
+export function consignesRobot(choix: ChoixDepart["id"], o: {
+  commandePartie?: boolean | null; dejaRealise?: string | null; brouillon: boolean;
+  parcours?: { etapes: readonly Etape[] } | null; titres?: ReadonlyMap<string, string>;
+}): string[] {
+  const lignes = [`Garde-fous (à respecter strictement) :\n${consignesDuChoix(choix, { commandePartie: o.commandePartie }).map((l) => `- ${l}`).join("\n")}`];
+  if (o.dejaRealise) lignes.push(`Déjà réalisé par le magasin : ${o.dejaRealise}. Vérifie-le dans le logiciel sans le refaire, puis reprends à l’étape suivante.`);
+  if (o.brouillon && o.parcours) lignes.push(consigneDepartParcours(departDansParcours(o.parcours.etapes, o.titres ?? new Map(), o.dejaRealise ?? "")));
+  return lignes;
+}
+
+// ------------------------------------------------------------------ « Déjà réalisé » d'un départ
+
+/** La phrase écrite par l'écran : « Déjà fait : A ; B. Miya commence à : C. » (les noms d'action n'ont jamais de point). */
+const PHRASE_DEPART = new RegExp(`\\s?(?:Déjà fait : [^.]*\\.\\s*)?${MARQUE_DEPART.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^.]*\\.`, "g");
+
+/**
+ * Où Miya commence d'après le « déjà réalisé » : le rang de l'action citée par « Miya commence à : … », null s'il
+ * n'y a pas de phrase. « orpheline » : une phrase qui ne cite aucune action du parcours (renommée, autre parcours) ;
+ * le lancement ne la reconnaît pas et Miya repart alors du début en vérifiant chaque action.
+ */
+export function repereDepart(texte: string, actions: readonly string[]): { debut: number | null; orpheline: boolean } {
+  const i = actions.findIndex((a) => texte.includes(`${MARQUE_DEPART}${a}.`));
+  if (i >= 0) return { debut: i, orpheline: false };
+  return { debut: null, orpheline: texte.includes(MARQUE_DEPART) };
+}
+
+/**
+ * Ce que la créatrice a écrit elle-même dans le « déjà réalisé », sans la phrase que l'écran ajoute. Le texte est
+ * rendu tel quel (espaces compris) : il se relit pendant la saisie.
+ */
+export function texteLibre(texte: string): string {
+  return texte.replace(PHRASE_DEPART, "");
+}
+
+/**
+ * Le « déjà réalisé » à enregistrer : le texte libre de la créatrice, puis la phrase « Déjà fait : … Miya commence
+ * à : <action>. » que le lancement relit (debut null : pas de phrase, tout le parcours reste à vérifier).
+ */
+export function composerDejaRealise(libre: string, actions: readonly string[], debut: number | null): string {
+  const l = libre.replace(/^\s+/, "");
+  const marque = debut === null || !actions[debut] ? "" : `${MARQUE_DEPART}${actions[debut]}.`;
+  const faites = marque && debut ? `Déjà fait : ${actions.slice(0, debut).join(" ; ")}. ` : "";
+  const phrase = faites.length + marque.length > 1500 ? marque : `${faites}${marque}`;
+  // La phrase passe toujours en entier : c'est le texte libre qui est raccourci si besoin.
+  const place = 1500 - phrase.length - (l && phrase ? 1 : 0);
+  return [l.slice(0, Math.max(0, place)), phrase].filter(Boolean).join(" ");
+}
 
 // ------------------------------------------------------------------ Prêt ou pas, par magasin
 

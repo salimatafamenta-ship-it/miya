@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { LIBELLE_ETAT, LIBELLE_LANCEMENT, resumeEtapes, type BilanAction, type BilanParcours, type EtapeRetenue, type EtatDepart } from "@/lib/departs-createur";
+import { LIBELLE_ETAT, resumeEtapes, type BilanAction, type BilanParcours, type EtapeRetenue, type EtatDepart } from "@/lib/departs-createur";
 
 // Les trois rubriques calculées sur le serveur : « Voir comme l'opticien », « Prêt ou pas, par magasin » et
 // « Actions à former ». Lecture seule : rien n'est lancé, aucune mission n'est créée.
@@ -48,13 +48,14 @@ function Etapes({ etapes }: { etapes: readonly EtapeRetenue[] }) {
   return (
     <ol className="pt-etapes">
       {etapes.map((e) => (
-        <li key={e.rang} className={e.geste ? "pt-geste" : e.action && !e.action.ecrite ? "pt-a-former" : undefined}>
+        <li key={e.rang} className={[e.geste ? "pt-geste" : e.action && !e.action.ecrite ? "pt-a-former" : "", e.faite ? "pt-faite" : ""].filter(Boolean).join(" ") || undefined}>
           <div className="pt-etape">
             <span className="pt-rang">{e.rang}</span>
             <span className="pt-etape-texte">
               {e.geste ? <span>{e.texte}</span>
                 : <strong>{e.action ? <Link href={lienAction(e.action.lieux[0]?.methodeId ?? e.action.id)}>{e.texte}</Link> : e.texte}</strong>}
               {(e.mode === "si" || e.mode === "sinon") && e.condition && <small>{e.mode === "si" ? "Seulement si" : "Sinon, c’est-à-dire sauf si"} : {e.condition}</small>}
+              {e.faite && <small className="pt-faite-note">Déjà faite par le magasin : le robot la reçoit, avec la consigne de vérifier qu’elle existe sans la refaire</small>}
               {e.mode === "attente" && <small>Miya attend avant de continuer</small>}
               {e.mode === "facultative" && <small>Étape facultative</small>}
               {e.action && <small>{e.gestes ? `${e.gestes} geste(s) écrit(s)` : "Aucun geste écrit : le robot ne reçoit que le nom de l’action"}</small>}
@@ -78,8 +79,8 @@ export type ParcoursSuivi = {
   texte?: string;
   /** Mission : ce que gardeMission décide pour ce magasin. */
   garde?: { creer: boolean; message: string | null; consignes: string[] } | null;
-  /** Point de départ : chaque étape du dossier, et comment elle se lance. */
-  lancements?: { libelle: string; mode: keyof typeof LIBELLE_LANCEMENT; blocage: string | null }[];
+  /** Mission : les garde-fous du choix et, pour un brouillon, le point de départ, écrits au-dessus des étapes. */
+  consignes?: string[];
 };
 
 /** Ce que le robot reçoit, en une phrase : les 15 actions annoncées ne sont pas toutes reliées au parcours. */
@@ -117,24 +118,11 @@ export function VueOpticien({ formulaire, titre, etat, raison, suivis, brouillon
         {!suivis.length && <p className="pa-vide">Aucun parcours écrit n’est relié à ce cas.</p>}
         {suivis.map((s) => (
           <div key={`${s.role}-${s.id}`} className="pt-suivi">
-            <h3>{s.role === "avant" ? "D’abord : " : "Parcours : "}<Link href={lienAction(s.id)}>{s.titre}</Link></h3>
+            <h3>{s.role === "avant" ? "Dérogation à obtenir d’abord, depuis le dossier (« Nouvelle vente » ne la lance pas) : " : "Parcours : "}<Link href={lienAction(s.id)}>{s.titre}</Link></h3>
             {s.garde && !s.garde.creer && <p className="pt-obstacle"><strong>Pour ce magasin, aucune mission ne part.</strong> {s.garde.message}</p>}
-            {s.dejaFaites.length > 0 && <p className="muted">Déjà fait, non rejoué : {s.dejaFaites.join(" ; ")}.</p>}
+            {s.dejaFaites.length > 0 && <p className="muted">Déjà fait par le magasin, à vérifier sans le refaire : {s.dejaFaites.join(" ; ")}.</p>}
             {s.ecartees > 0 && <p className="muted">{s.ecartees} étape(s) écartée(s) : leur condition ne concerne pas cette vente.</p>}
             <Resume r={s.resume} />
-            {s.lancements && (
-              <details className="pt-details" open>
-                <summary>Dans le dossier, étape par étape</summary>
-                <p className="muted">Ce départ ne lance pas tout le parcours : le dossier le garde, et chaque étape se lance à part.</p>
-                <ol className="pt-lancements">
-                  {s.lancements.map((l, i) => (
-                    <li key={i}><span>{l.libelle}</span>
-                      <span className={`chip ${l.mode === "ordinaire" || l.mode === "surveille" ? "succes" : l.mode === "bloquee" ? "danger" : "attention"}`}>{LIBELLE_LANCEMENT[l.mode]}</span>
-                      {l.blocage && <small className="pt-alerte">{l.blocage}</small>}</li>
-                  ))}
-                </ol>
-              </details>
-            )}
             {s.etapes.length ? (
               <div className="pt-arbre">
                 {/* Les gestes sont masqués par défaut : la case les montre, sans rien recharger. */}
@@ -142,6 +130,12 @@ export function VueOpticien({ formulaire, titre, etat, raison, suivis, brouillon
                 <Etapes etapes={s.etapes} />
               </div>
             ) : <p className="pa-vide">Aucune étape retenue pour ce cas.</p>}
+            {s.consignes && s.consignes.length > 0 && (
+              <details className="pt-details" open>
+                <summary>Ce que « Nouvelle vente » écrit au robot pour ce choix</summary>
+                <pre className="pt-texte">{s.consignes.join("\n")}</pre>
+              </details>
+            )}
             {s.garde && s.garde.consignes.length > 0 && (
               <details className="pt-details">
                 <summary>Autorisations du magasin écrites dans la mission</summary>

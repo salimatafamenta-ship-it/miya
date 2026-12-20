@@ -11,19 +11,18 @@ import { accesDuMagasin } from "@/lib/acces-magasin";
 import { conditionsManquantes, type Methode, type PointDepart } from "@/lib/points-depart";
 import { formationTache, methodePourMagasin, type EssaiCatalogue } from "@/lib/catalogue-miya";
 import { etapesDe } from "@/lib/taches-miya";
-import { BROUILLONS, CHOIX_DEPART, PARCOURS, choixDepart } from "@/lib/departs";
+import { BROUILLONS, CHOIX_DEPART, PARCOURS, choixDepart, consignesDuChoix, etapeDuChoix, type LigneBrouillon } from "@/lib/departs";
 import { suiteDeVente } from "@/lib/vente";
-import { instantaneProcessus, type TacheProcessus } from "@/lib/points-depart";
-import { etapesSuivies } from "@/lib/processus/suivi";
-import { modeLancementEtape } from "@/lib/lancement-etape";
+import { ETAPE_LIBELLE } from "@/lib/dossiers";
+import { actionsDepart, departDansParcours } from "@/lib/points-depart";
 import { gardeMission, operationsDuSavoir } from "@/lib/garde-mission";
 import { lignesRegles, reponsesDesFiches } from "@/lib/versions-action";
 import { avecReglagesDeBase, type Connaissances } from "@/lib/connaissances-serveur";
 import { chargerDefautsPlateformes } from "@/lib/cartes-plateformes";
-import { entrainementAutorise } from "@/lib/procedures/entrainement";
 import {
-  actionsAFormer, bilanParcours, etapesRetenues, etatDepart, lectureTolerante, lireReglages, resoudreCible, resumeEtapes, texteRobot,
-  variantesDuChoix, venteDeVariante, venteType, type ActionCatalogue, type ContexteMagasin, type LienVersion, type ParcoursRef, type PointRef,
+  actionsAFormer, bilanParcours, consignesRobot, etapesRetenues, etatDepart, lectureTolerante, lireReglages, obstacleLancement, resoudreCible,
+  resumeEtapes, texteRobot, variantesDuChoix, venteDeVariante, venteType, type ActionCatalogue, type ContexteMagasin, type LienVersion,
+  type ParcoursRef, type PointRef,
 } from "@/lib/departs-createur";
 
 type Params = {
@@ -84,18 +83,26 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
   const pointRefs: PointRef[] = lignesPoints.map((p) => ({ id: p.id, nom: p.nom, actif: p.actif, publie: p.publie, processus_id: p.processus_id }));
 
   // ------------------------------------------------ Les sept choix, tels que l'opticien les verra
+  // Comme « Nouvelle vente » : un choix n'envoie jamais les anciens « points » personnalisés (parcours: false) ; un
+  // brouillon relié lance une mission avec son parcours, ses garde-fous et l'action où Miya commence.
+  const etapesParId = new Map(processus.map((t) => [t.id as string, etapesDe(t)]));
   const choix: ChoixVue[] = CHOIX_DEPART.map((c) => ({
     id: c.id, numero: c.numero, label: c.label, aide: c.aide, garde: c.garde, groupe: c.groupe, origine: Boolean(c.depart),
     variantes: variantesDuChoix(c).map((v) => {
       const r = resoudreCible(v.cible, parcoursRefs, pointRefs);
-      const suite = suiteDeVente(venteDeVariante(v.cle), { lancer: true, parcours: r.genre === "point", echecsDocuments: 0 }).suite;
+      const suite = suiteDeVente(venteDeVariante(v.cle), { lancer: true, parcours: false, echecsDocuments: 0 }).suite;
       const e = etatDepart(r, suite === "mission" ? "mission" : "preparation");
+      const ligne = r.point ? lignesPoints.find((x) => x.id === r.point!.id) : undefined;
+      const depart = ligne && r.parcours ? departDansParcours(etapesParId.get(r.parcours.id) ?? [], titres, ligne.deja_realise ?? "") : null;
       return {
         cle: v.cle, quand: v.quand, etat: e.etat, raison: e.raison,
         parcours: r.parcours && { id: r.parcours.id, titre: r.parcours.titre, publie: r.parcours.publie },
         avant: r.avant && { id: r.avant.id, titre: r.avant.titre },
         // Le brouillon relié par son identifiant ; « trouve » est faux s'il n'existe plus dans votre catalogue.
         brouillon: v.cible.point ? { id: v.cible.point, trouve: Boolean(r.point) } : null,
+        etape: ETAPE_LIBELLE[etapeDuChoix(c.id, { commandePartie: v.commandePartie })] ?? "",
+        commence: r.genre === "point" ? (depart?.debut ?? null) : undefined,
+        consignes: consignesDuChoix(c.id, { commandePartie: v.commandePartie }),
       };
     }),
   }));
@@ -114,11 +121,13 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
   }));
 
   const parcours: ParcoursDepart[] = processus.map((t) => {
-    const lignes = etapesDe(t).filter((e) => !estReglesParcours(e) && (e.texte.trim() || e.brique));
+    // Les noms exacts que le lancement relit dans « Miya commence à : … » (actionsDepart, departDansParcours).
+    const lignesActions = actionsDepart(etapesDe(t), titres);
+    const lignes = lignesActions.map((l) => l.etape);
     const miniParId = new Map(minis.map((m) => [m.id, m]));
     return {
       id: t.id, titre: t.titre, declencheur: t.declencheur ?? "manuel", publie: Boolean(t.publie),
-      actions: lignes.map((e) => ((e.brique && titres.get(e.brique)) || e.texte.trim() || "Action").replace(/[.;]/g, " ").trim().slice(0, 90)),
+      actions: lignesActions.map((l) => l.nom),
       briques: lignes.map((e) => e.brique ?? null),
       // Ce que Miya lit pour proposer les pièces : le texte de l'étape, sa consigne, et les étapes de l'action
       indices: lignes.map((e) => [e.texte, e.attention, e.brique ? titres.get(e.brique) : "", ...(e.brique ? etapesDe(miniParId.get(e.brique) ?? {}).map((x) => `${x.texte} ${x.attention ?? ""}`) : [])].join(" ").toLocaleLowerCase("fr")),
@@ -136,20 +145,27 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
   const c = choixDepart(sp.choix) ?? CHOIX_DEPART[1];
   const equipement = sp.equipement === "Lentilles" ? "Lentilles" : "Lunettes";
   const typeOptique = sp.type === "ra" || sp.type === "derogation" ? sp.type : "ordonnance";
-  const commande = sp.commande === "a_passer" ? "a_passer" : "passee";
+  const commande = sp.commande === "a_passer" || sp.commande === "doute" ? sp.commande : "passee";
   const plateforme = sitesConnus.includes(sp.plateforme ?? "") ? sp.plateforme! : "";
   const cle = c.id === "pec" ? (equipement === "Lentilles" ? "lentilles" : typeOptique === "ordonnance" ? "lunettes" : typeOptique) : c.id === "commande" ? commande : "";
   const variantes = variantesDuChoix(c);
   const variante = variantes.find((v) => v.cle === cle) ?? variantes[0];
-  const r = resoudreCible(variante.cible, parcoursRefs, pointRefs);
+  // Le magasin de la créatrice suit ses propres parcours d'abord, même pas encore en service (regleDeVente).
+  const proprietaire = magasinActif === user.id;
+  const r = resoudreCible(variante.cible, parcoursRefs, pointRefs, { proprietaire });
   const vente = c.id === "pec" ? venteDeVariante(variante.cle) : venteType(equipement, equipement === "Lentilles" ? "ordonnance" : typeOptique);
-  const suiteOpticien = suiteDeVente(vente, { lancer: true, parcours: r.genre === "point", echecsDocuments: 0 }).suite;
-  const etatOpticien = etatDepart(r, suiteOpticien === "mission" ? "mission" : "preparation");
+  const suiteOpticien = suiteDeVente(vente, { lancer: true, parcours: false, echecsDocuments: 0 }).suite;
+  const pointSuivi = r.point ? lignesPoints.find((p) => p.id === r.point!.id) : undefined;
+  // Ce qui ferait refuser la vente à ce magasin : brouillon qui ne vaut pas pour lui, accès au site du parcours.
+  const obstacle = suiteOpticien === "mission" && (r.genre === "point" || r.parcours) ? obstacleLancement({
+    magasin: magasinActif, genre: r.genre, brouillon: (pointSuivi ?? null) as LigneBrouillon | null,
+    site: (r.parcours && processus.find((t) => t.id === r.parcours!.id)?.site) || null,
+    acces: accesMagasin, reponses: reponsesDesFiches(parametresMagasin?.connaissances as Connaissances | undefined), logiciel: logicielMagasin,
+  }) : null;
+  const etatOpticien = etatDepart(r, suiteOpticien === "mission" ? "mission" : "preparation", { obstacle, proprietaire });
   // Les mêmes règles que le lancement : version (choisirVersion), accès (choisirAcces), réponses du magasin.
   const ctxMagasin: ContexteMagasin = { magasin: magasinActif, acces: accesMagasin, reponses: reponsesMagasin, logiciel: logicielMagasin };
   const ctx: ContexteMagasin = { ...ctxMagasin, lancement: true, plateforme: plateforme || null };
-  const pointSuivi = r.point ? lignesPoints.find((p) => p.id === r.point!.id) : undefined;
-  const pilote = entrainementAutorise(magasinActif);
   const suivis: ParcoursSuivi[] = [r.avant && { ref: r.avant, role: "avant" as const }, r.parcours && { ref: r.parcours, role: "principal" as const }]
     .flatMap((x) => {
       const t = x && processus.find((p) => p.id === x.ref.id);
@@ -162,13 +178,12 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
         ? gardeMission(operationsDuSavoir({ id: t.id, declencheur: t.declencheur }), parametresMagasin, autonomieMagasin, "vente", t.titre) : null;
       const texte = garde?.creer ? texteRobot({ id: t.id, etapes: etapesDe(t), procedure: t.procedure,
         regles: t.commun_valide_le ? lignesRegles(t.regles) : [] }, catalogue, liens, ctx, { vente, dejaRealise }) : undefined;
-      // Point de départ : le dossier garde le parcours, et chaque étape se lance à part (modeLancementEtape).
-      const lancements = principal && r.genre === "point" && etatOpticien.etat === "preparation"
-        ? etapesSuivies("apercu", instantaneProcessus(t as TacheProcessus, tachesListe as TacheProcessus[], methodes, plateformes, magasinActif, vente, {}, dejaRealise).plan)
-          .map((e) => ({ libelle: e.libelle, mode: modeLancementEtape(e, pilote), blocage: e.blocage ?? null }))
+      // Au-dessus des étapes : les garde-fous du choix, le « déjà réalisé » et le point de départ (creerVente).
+      const consignes = principal && etatOpticien.etat === "mission"
+        ? consignesRobot(c.id, { commandePartie: variante.commandePartie, dejaRealise, brouillon: r.genre === "point", parcours: { etapes: etapesDe(t) }, titres })
         : undefined;
-      return [{ id: t.id, titre: t.titre, role: x.role, ...res, resume: resumeEtapes(res.etapes), texte,
-        garde: garde && { creer: garde.creer, message: garde.message, consignes: garde.consignes }, lancements }];
+      return [{ id: t.id, titre: t.titre, role: x.role, ...res, resume: resumeEtapes(res.etapes), texte, consignes,
+        garde: garde && { creer: garde.creer, message: garde.message, consignes: garde.consignes } }];
     });
   const formulaireOpticien = (
     <form className="pt-cas-form" action="/espace/admin/taches/points-de-depart">
@@ -186,7 +201,7 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
         <option value="ordonnance">Nouvelle ordonnance</option><option value="ra">Renouvellement adapté (RA)</option><option value="derogation">Dérogation requise</option>
       </select></label>
       <label>La commande est-elle déjà partie ?<select name="commande" defaultValue={commande}>
-        <option value="passee">Oui, ou je ne sais pas</option><option value="a_passer">Non</option>
+        <option value="passee">Oui</option><option value="a_passer">Non</option><option value="doute">Je ne sais pas</option>
       </select></label>
       <button className="btn primaire">Voir les étapes</button>
     </form>
