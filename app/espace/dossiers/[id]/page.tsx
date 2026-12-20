@@ -287,7 +287,9 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             <FileWarning size={20} strokeWidth={1.75} aria-hidden />
             <span className="notice-texte">Parcours bloqué à « {etapeBloquee.libelle} » : {etapeBloquee.blocage}</span>
             {resolution.href ? <Link href={resolution.href} className="btn primaire">{resolution.libelle}</Link>
-              : <VersOnglet onglet={resolution.onglet ?? "conversation"} saisie={resolution.saisie} className="btn primaire">{resolution.libelle}</VersOnglet>}
+              : resolution.onglet ? <VersOnglet onglet={resolution.onglet} saisie={resolution.saisie} className="btn primaire">{resolution.libelle}</VersOnglet>
+              : <span className="chip attention">{resolution.libelle}</span>}
+            <small className="parcours-recalcul">Ce parcours a été calculé à l’ouverture du dossier : une fois le problème corrigé, il ne se met pas à jour tout seul. Miya doit le recalculer.</small>
           </div>}
           {vente?.point && <>
           <p>{vente.point.nom} · {vente.equipement}{vente.typeOptique && ` · ${vente.typeOptique}`} · {vente.couverture}</p>
@@ -348,11 +350,12 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
       )}
 
       <div className="zone-direct"><DirectDossier dossierId={d.id} initial={idDirect && etatDirect ? { id: idDirect, etat: etatDirect } : null} /></div>
-      {idDirect && <p className="notice rappel-direct" role="status">
+      {/* Toujours présent, montré par dossier.css seulement quand l'écran en direct existe et qu'il est caché */}
+      <p className="notice rappel-direct" role="status">
         <MonitorPlay size={20} strokeWidth={1.75} aria-hidden />
         <span className="notice-texte">Une mission de Miya est en cours sur ce dossier.</span>
         <VersOnglet onglet="vue-ensemble" className="btn secondaire petit">Suivre Miya en direct</VersOnglet>
-      </p>}
+      </p>
 
       {/* ---------------- Vue d'ensemble ---------------- */}
       <section className="carte resume-dossier ou-en-est" id="vue-ensemble" data-section-dossier="vue-ensemble">
