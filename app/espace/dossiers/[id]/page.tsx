@@ -337,7 +337,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
                 {statutProcessus.has(suivante.id) && <label><input type="checkbox" name="relire" required /> J’ai vérifié le résultat du précédent essai.</label>}
                 {formulaire.reference ? <label>{formulaire.reference.libelle}<input name="reference" required={formulaire.reference.requise} maxLength={200} autoComplete="off" /></label>
                   : <>
-                    <label><input type="checkbox" name="confirmer" required /> Je confirme avoir vérifié cette étape.</label>
+                    <label><input type="checkbox" name="confirmer" required /> {formulaire.refus ? "Je confirme avoir fait cette étape moi-même." : "Je confirme avoir vérifié cette étape."}</label>
                     {suivante.mode === "facultative" && <label><input type="checkbox" name="ignorer" /> Marquer cette étape facultative comme passée.</label>}
                   </>}
               </FormulaireActionProtegee>}
