@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useLayoutEffect, useRef, useState, useTransition, type CSSProperties } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { basculerPlanification } from "@/app/espace/actions";
 import {
@@ -923,6 +924,8 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
         <span style={{ fontSize: 15, fontWeight: 650, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 }}>{fil}</span>
         <span style={{ flex: 1 }} />
         {vue === "plateau" && <button className="nm-btn" onClick={() => maj({ vue: "inscrit", sel: "" })} style={{ flex: "none", minHeight: 40, padding: "6px 14px", fontSize: 14, whiteSpace: "nowrap" }}>Voir comme un opticien qui s’inscrit</button>}
+        {/* Le suivi des vraies inscriptions n'a pas encore d'entrée dans le menu : on y va d'ici */}
+        {vue === "plateau" && <Link href="/espace/admin/inscriptions" className="nm-btn" style={{ flex: "none", minHeight: 40, padding: "6px 14px", fontSize: 14, whiteSpace: "nowrap" }}>Suivi des inscriptions</Link>}
         <div className="nm-jauge" aria-hidden>
           <span style={{ width: `${pcV}%`, background: "var(--nm-ok)", transition: "width .5s" }} />
           <span style={{ width: `${pcA}%`, background: "var(--nm-ambre-point)", transition: "width .5s" }} />

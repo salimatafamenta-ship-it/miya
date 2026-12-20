@@ -10,6 +10,7 @@ import { CATEGORIES } from "@/lib/categories-acces";
 import { SEP, type ActionNorme, type ChampNorme, type DonneesNorme, type FicheNorme, type GenreFiche, type GroupeParcours, type OuAction, type ParcoursNorme } from "@/lib/norme";
 import { quand, type Plan } from "../taches/[id]/Planification";
 import { TableauNorme } from "./TableauNorme";
+import "./former.css";
 
 const ACQUIS = new Set(["maitrisee", "test_reussi", "validee"]);
 const sansAccent = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
