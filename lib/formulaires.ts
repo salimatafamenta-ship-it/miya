@@ -14,6 +14,8 @@ export type Reponses = Record<string, Valeur>;
 export type ChampBase = {
   id: string; label: string; type: string; aide?: string; options?: string[]; autre?: boolean; exclusifs?: string[];
   colonnes?: number; unite?: string; facultatif?: boolean; large?: boolean; court?: boolean;
+  /** Choix unique présenté en liste déroulante (le logiciel) : sa forme ne se règle pas. */
+  deroulant?: boolean;
 };
 /** Un bloc (une page courte) : mêmes noms que « Page » de l'inscription. Ses autres propriétés doivent être facultatives. */
 export type BlocBase<C extends ChampBase = ChampBase> = { id: string; onglet: number; titre: string; intro?: string; questions: C[]; blocs?: unknown[] };
@@ -272,11 +274,12 @@ function champOrigineRegle(c: ChampBase, r: ReglageChamp | undefined, verrou: bo
     }
     if (r.autre !== undefined) { if (r.autre) s.autre = true; else if (!verrou) delete s.autre; }
     if (r.colonnes) s.colonnes = r.colonnes;
-    if (r.forme) s.forme = r.forme;
+    if (r.forme && !c.deroulant) s.forme = r.forme;
   }
   s = avecLargeur(s, r.largeur);
   if (r.facultatif !== undefined && !verrou) { if (r.facultatif) s.facultatif = true; else delete s.facultatif; }
-  if (r.consigne) s.consigne = r.consigne;
+  // Une question d'autorisation ne porte jamais de consigne libre : l'autorisation reste celle de Miya
+  if (r.consigne && !autonomie) s.consigne = r.consigne;
   return s;
 }
 
@@ -443,6 +446,11 @@ export function validerReglages(base: BaseFormulaire, brut: unknown): { reglages
         delete rc.optionsAjoutees; delete rc.optionsRetirees; delete rc.ordreOptions; delete rc.autre;
         problemes.push(`« ${c.label} » : les réponses d’autorisation restent celles de Miya.`);
       }
+      if (c.type === "autonomie" && rc.consigne) {
+        delete rc.consigne;
+        problemes.push(`« ${c.label} » : une question d’autorisation ne prend pas de consigne, l’opticien seul décide de ce que Miya peut faire.`);
+      }
+      if (c.deroulant && rc.forme) delete rc.forme;
       if (rc.bloc && !blocsConnus.has(rc.bloc)) { delete rc.bloc; problemes.push(`« ${c.label} » devait aller dans un bloc qui n’existe plus : elle reste à sa place.`); }
       for (const k of ["optionsRetirees", "ordreOptions"] as const) {
         if (rc[k]) { rc[k] = rc[k]!.filter((o) => (c.options ?? []).includes(o) || (rc.optionsAjoutees ?? []).includes(o)); if (!rc[k]!.length) delete rc[k]; }
@@ -518,6 +526,11 @@ export function problemesPublication(base: BaseFormulaire, reglages: Reglages): 
     }
   }
   for (const b of vue) if (b.etat === "ajoute" && !b.masque && !b.champs.some((c) => !c.masque)) p.push(`Le bloc « ${b.bloc.titre} » est vide : ajoutez-y une question, ou supprimez-le.`);
+  // Un onglet sans aucune page affichée laisserait l'opticien devant un onglet qui ne mène nulle part
+  for (const g of base.groupes) {
+    const affiches = vue.filter((b) => b.groupe === g.n && !b.masque && (b.champs.some((c) => !c.masque) || (b.bloc.blocs ?? []).length > 0));
+    if (!affiches.length) p.push(`L’onglet « ${g.titre} » n’a plus aucune page : remettez-y au moins une question.`);
+  }
   return p;
 }
 
@@ -690,12 +703,19 @@ export function reglerChamp(base: BaseFormulaire, reglages: Reglages, champId: s
     const avant: Largeur = origine.large ? "large" : origine.court ? "courte" : "normale";
     ecart("largeur", patch.largeur, patch.largeur === avant);
   }
-  if (patch.forme !== undefined) ecart("forme", patch.forme ?? undefined, !patch.forme);
+  if (patch.forme !== undefined) {
+    if (origine.deroulant && patch.forme) return refus(reglages, "Cette question reste une liste déroulante : sa forme ne se change pas.");
+    ecart("forme", patch.forme ?? undefined, !patch.forme);
+  }
   if (patch.facultatif !== undefined) {
     if (verrou && patch.facultatif !== !!origine.facultatif) return refus(reglages, "Miya a besoin de cette réponse : facultative ou obligatoire ne se change pas.");
     ecart("facultatif", patch.facultatif, patch.facultatif === !!origine.facultatif);
   }
-  if (patch.consigne !== undefined) { const c = ligne(patch.consigne, BORNES.consigne); ecart("consigne", c, !c); }
+  if (patch.consigne !== undefined) {
+    const c = ligne(patch.consigne, BORNES.consigne);
+    if (c && origine.type === "autonomie") return refus(reglages, "Une question d’autorisation ne prend pas de consigne : l’opticien seul décide de ce que Miya peut faire.");
+    ecart("consigne", c, !c);
+  }
   if (Object.keys(rc).length) r.champs[champId] = rc; else delete r.champs[champId];
   return ok(base, r);
 }
@@ -926,7 +946,8 @@ export function differences(base: BaseFormulaire, avant: Reglages, apres: Reglag
 /**
  * Inscription du magasin : ce que Miya lit pour travailler ne se masque pas et ne perd aucun choix d'origine.
  * Identité du magasin, référent et alertes, outils (logiciel, plateformes, mutuelles, verriers, réseaux),
- * façons de faire générales (lues par les fiches), prix et remises (lus par la vente), facturation, et toutes
+ * façons de faire générales (lues par les fiches), crédits PEC du logiciel et télétransmission (lus par les
+ * missions et le guide MyEasy), prix et remises (lus par la vente), facturation, et toutes
  * les autorisations (« auto.* », qui restent de toute façon celles du code). Les pages « Vos fiches » et
  * « Vos grilles tarifaires » restent aussi : elles portent les fiches et les grilles.
  */
@@ -934,6 +955,7 @@ export const VERROUILLES_INSCRIPTION: readonly string[] = [
   "nom", "telephone", "adresse", "code_postal", "ville", "email", "orga.societe", "siret", "numero_adeli", "finess",
   "responsable", "telephone_contact", "referent_email", "canal_contact",
   "logiciel", "plateformes", "mutuelles", "verriers", "verrier_principal", "reseaux", "tiers_payant", "pec_canal", "commande_canal",
+  "pec_logiciel", "teletransmission_mode",
   "monture_min", "monture_max", "regle_remise", "remise_max", "rac_souhaite", "rac_valeur", "prix.rac_max_pourcent",
   "apres_accord", "facturer_quand", "facture.jours_apres_accord", "auto.*", "2C", "3A",
 ];

@@ -734,7 +734,8 @@ export function reglagesEnClair(cat: CatalogueInscription, rep: Reponses, memoir
       rubrique[cle] = v;
       const rc = reglages?.champs[x.id];
       if (rc?.label && rc.label !== x.label) rubrique[cle + POSEE] = rc.label;
-      if (rc?.consigne) rubrique[cle + CONSIGNE] = rc.consigne;
+      // Jamais de consigne libre à côté d'une autorisation : elle reste celle que l'opticien a choisie
+      if (rc?.consigne && x.type !== "autonomie") rubrique[cle + CONSIGNE] = rc.consigne;
     }
   }
 
