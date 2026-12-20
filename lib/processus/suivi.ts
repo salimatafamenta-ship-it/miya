@@ -87,6 +87,26 @@ export function etapesPerdues(
   return etapesSuivies(dossier, ancien, options).filter((e) => faites.has(e.id) && nouvelles.get(e.id) !== e.libelle).map((e) => e.libelle);
 }
 
+/** Écriture stable d'une valeur : clés triées, clés sans valeur omises (la base range les clés à sa façon). */
+function canonique(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonique).join(",")}]`;
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canonique(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v) ?? "null";
+}
+
+/**
+ * Recalcul : le parcours recalculé est-il le même que celui enregistré (mêmes étapes, mêmes blocages, mêmes
+ * processus indisponibles) ? Alors rien n'est réécrit et aucun bilan n'est ajouté à la conversation.
+ */
+export function parcoursInchange(
+  ancien: { plan: PlanProcessus; indisponibles?: readonly string[] }, nouveau: { plan: PlanProcessus; indisponibles: readonly string[] },
+): boolean {
+  return canonique(ancien.plan) === canonique(nouveau.plan) && canonique(ancien.indisponibles ?? []) === canonique(nouveau.indisponibles);
+}
+
 export function prochaineEtape(etapes: readonly EtapeSuivie[], missions: ReadonlyMap<string, string>, confirmees: ReadonlySet<string>) {
   return etapes.find((e) => !confirmees.has(e.id) && missions.get(e.id) !== "terminee");
 }

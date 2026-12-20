@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { etapesPerdues, etapesSuivies, prochaineEtape } from "../lib/processus/suivi";
+import { etapesPerdues, etapesSuivies, parcoursInchange, prochaineEtape } from "../lib/processus/suivi";
 import { modeLancementEtape, planRecalcule } from "../lib/lancement-etape";
 import { combinerPlans, type PlanProcessus } from "../lib/points-depart";
 import { formulaireEtape, refusDuMagasin } from "../lib/formulaire-etape";
@@ -109,6 +109,25 @@ test("recalcul : une étape déjà faite qui changerait de nom n'est pas perdue 
   const unique = etapesSuivies(DOSSIER, parcours(ecrite), { pilote: false, confirmees: AUCUNE })[1];
   const realisee = new Set([unique.id]);
   assert.deepEqual(etapesPerdues(DOSSIER, parcours(ecrite), parcours({ ...ecrite, formation: "demo-2" }), realisee, { pilote: false, confirmees: realisee }), []);
+});
+
+test("recalcul sans changement : rien n'est réécrit, aucun bilan en double dans la conversation", () => {
+  const bloque: PlanProcessus = { ...parcours(ecrite), etapes: [...parcours(ecrite).etapes, { texte: "Commander les verres", mode: "obligatoire", blocage: "méthode manquante" }] };
+  const faites = new Set<string>();
+  // Le plan recalculé à l'identique reçoit la version de l'ancien : les clés n'arrivent pas dans le même ordre
+  const recalcule = planRecalcule(bloque, structuredClone(bloque), DOSSIER, faites).plan!;
+  // La base rend aussi les clés dans son propre ordre
+  const relu = JSON.parse(JSON.stringify({ version: bloque.version, etapes: bloque.etapes, site: bloque.site, titre: bloque.titre, id: bloque.id })) as PlanProcessus;
+  assert.equal(parcoursInchange({ plan: relu, indisponibles: [] }, { plan: recalcule, indisponibles: [] }), true);
+  // Ancien enregistrement sans la liste des indisponibles
+  assert.equal(parcoursInchange({ plan: relu }, { plan: recalcule, indisponibles: [] }), true);
+  // Le blocage disparaît : changement, le bilan est écrit
+  const debloque: PlanProcessus = { ...bloque, etapes: bloque.etapes.map((e) => ({ ...e, blocage: undefined })) };
+  assert.equal(parcoursInchange({ plan: relu, indisponibles: [] }, { plan: debloque, indisponibles: [] }), false);
+  // Un processus devenu indisponible, ou une étape renommée : changement
+  assert.equal(parcoursInchange({ plan: relu, indisponibles: [] }, { plan: recalcule, indisponibles: ["Lunettes avec PEC"] }), false);
+  const renomme: PlanProcessus = { ...bloque, etapes: bloque.etapes.map((e, i) => (i === 0 ? { ...e, texte: "Préparer le dossier client" } : e)) };
+  assert.equal(parcoursInchange({ plan: relu, indisponibles: [] }, { plan: renomme, indisponibles: [] }), false);
 });
 
 // ---------------------------------------------------------------- 2. Étape suivante hors pilote

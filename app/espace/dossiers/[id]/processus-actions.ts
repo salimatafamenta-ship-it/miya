@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
-import { etapesPerdues, etapesSuivies, prochaineEtape } from "@/lib/processus/suivi";
+import { etapesPerdues, etapesSuivies, parcoursInchange, prochaineEtape } from "@/lib/processus/suivi";
 import { entrainementAutorise, lireEntrainement, verifierOrigineAcces } from "@/lib/procedures/entrainement";
 import { etapesDe } from "@/lib/taches-miya";
 import { cleExigence, combinerPlans, conditionsManquantes, exigencesPoints, instantaneProcessus, pointsDisponibles, type ParcoursPoints, type PlanProcessus } from "@/lib/points-depart";
@@ -262,6 +262,8 @@ export async function recalculerParcours(dossier: string) {
     return { ok: false, message: `Le parcours a changé depuis les étapes déjà faites (${perdues.join(", ")}) : Miya ne le remplace pas, pour ne pas perdre leur suivi. Écrivez à Miya dans la conversation du dossier.` };
   }
   const processus = { plan: r.plan, indisponibles: [...new Set(instantanes.flatMap(({ indisponibles }) => indisponibles))] };
+  // Rien n'a changé : le bilan s'affiche sous le bouton seulement, sans réécrire le dossier ni la conversation
+  if (parcoursInchange(ancien, processus)) return { ok: true, message: bilanRecalcul(dossier, r.plan, faites) };
   // Fusion : seul le parcours change, toutes les autres clés du dossier restent
   const suite = depuisPoints
     ? { ...champs, parcours_points: { ...champs.parcours_points!, processus } }
