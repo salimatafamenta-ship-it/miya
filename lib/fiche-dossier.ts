@@ -94,6 +94,13 @@ export const MISSION_LIBELLE: Record<string, string> = {
   terminee: "terminée", echec: "échec", besoin_humain: "besoin de vous", attente_document: "en attente de document",
   annulee: "annulée", pause_budget: "en pause (budget)",
 };
+/** Le même état, dit dans une phrase : « Une mission a besoin de vous. » plutôt que « est besoin de vous ». */
+const MISSION_PHRASE: Record<string, string> = {
+  a_valider: "attend votre validation", en_attente: "attend son tour", en_cours: "est en cours", prise_en_main: "est entre vos mains",
+  terminee: "est terminée", echec: "a échoué", besoin_humain: "a besoin de vous", attente_document: "attend un document",
+  annulee: "a été annulée", pause_budget: "est en pause (budget atteint)",
+};
+const phraseMission = (statut: string) => MISSION_PHRASE[statut] ?? `est ${MISSION_LIBELLE[statut] ?? statut}`;
 
 /**
  * Où en est le parcours : « Parcours prêt » (rien de lancé) se distingue d'une « Mission lancée ».
@@ -113,14 +120,14 @@ export function etatParcours(o: {
     // Une mission plus ancienne qui attend l'opticien bloque aussi le dossier (un vieil échec ou une annulation, non)
     const attend = missions.find((s) => MISSION_BLOQUEE.includes(s) && s !== "echec" && s !== "annulee");
     if (attend) {
-      return { cle: "bloque", libelle: "Parcours bloqué", ton: "attention", detail: `Une mission est ${MISSION_LIBELLE[attend] ?? attend}.` };
+      return { cle: "bloque", libelle: "Parcours bloqué", ton: "attention", detail: `Une mission ${phraseMission(attend)}.` };
     }
     if (MISSION_ACTIVE.includes(derniere)) {
       return { cle: "lancee", libelle: "Mission lancée", ton: derniere === "a_valider" || derniere === "prise_en_main" ? "attention" : "",
         detail: `Mission ${MISSION_LIBELLE[derniere] ?? derniere}.` };
     }
     if (MISSION_BLOQUEE.includes(derniere)) {
-      return { cle: "bloque", libelle: "Parcours bloqué", ton: "attention", detail: `La dernière mission est ${MISSION_LIBELLE[derniere] ?? derniere}.` };
+      return { cle: "bloque", libelle: "Parcours bloqué", ton: "attention", detail: `La dernière mission ${phraseMission(derniere)}.` };
     }
     return { cle: "termine", libelle: "Mission terminée", ton: "succes", detail: "La dernière mission est terminée." };
   }
@@ -132,7 +139,7 @@ export function etatParcours(o: {
   const statut = o.statuts.get(suivante.id);
   if (statut && MISSION_BLOQUEE.includes(statut)) {
     return { cle: "bloque", libelle: "Parcours bloqué", ton: "attention",
-      detail: `« ${suivante.libelle} » : la mission est ${MISSION_LIBELLE[statut] ?? statut}.` };
+      detail: `« ${suivante.libelle} » : la mission ${phraseMission(statut)}.` };
   }
   if (statut) {
     return { cle: "lancee", libelle: "Mission lancée", ton: statut === "a_valider" || statut === "prise_en_main" ? "attention" : "",
