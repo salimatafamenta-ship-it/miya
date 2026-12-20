@@ -53,9 +53,9 @@ test("seuls les outils choisis ont une fiche, et rien n'est choisi d'avance", ()
   assert.equal(pagesInscription(CATALOGUE, {}).filter((p) => p.fiche).length, 0);
   const c = fichesChoisies(CATALOGUE, {});
   assert.deepEqual([c.plateformes.length, c.mutuelles.length, c.verriers.length], [0, 0, 0]);
-  const rep: Reponses = { plateformes: ["Almerys"], verriers: ["Hephilens", "Verrier Maison"], mutuelles: ["APGIS"], mutuelles_direct: "Non" };
+  const rep: Reponses = { plateformes: ["Almerys"], verriers: ["Hephilens", "Verrier Maison"], mutuelles: ["Aucune en direct"] };
   const fiches = [...new Set(pagesInscription(CATALOGUE, rep).filter((p) => p.fiche).map((p) => p.fiche))];
-  assert.deepEqual(fiches, ["Almerys", "Hephilens", "Verrier Maison"], "une mutuelle n'a de fiche que si le magasin travaille en direct");
+  assert.deepEqual(fiches, ["Almerys", "Hephilens", "Verrier Maison"], "« Aucune en direct » n'est pas une mutuelle");
   // Un verrier ajouté par l'opticien (« Autre ») a une fiche, et sa grille de prix
   assert.ok(pagesInscription(CATALOGUE, rep).some((p) => p.id === "3A:verrier-maison"));
 });
@@ -207,7 +207,8 @@ test("les réponses arrivent au robot en clair", () => {
     "plateforme-almerys.canal": "Par email", "verrier-hephilens.compte": "C-204",
   };
   const clair = reglagesEnClair(CATALOGUE, rep);
-  assert.equal(clair["Votre logiciel et vos plateformes"]["Quel logiciel utilisez-vous ?"], "MyEasy");
+  assert.equal(clair["Votre logiciel"]["Quel logiciel utilisez-vous ?"], "MyEasy");
+  assert.equal(clair["Vos plateformes et vos mutuelles"]["Quelles plateformes de tiers payant utilisez-vous ?"], "Almerys");
   assert.equal(clair["Vos prises en charge"]["Envoyer une demande de prise en charge"], "Miya prépare, je valide");
   assert.equal(clair["Reste à charge"]["Plafond de reste à charge (en % du total net) (%)"], "10");
   assert.equal(clair["Almerys (Plateforme de tiers payant)"]["Question canal"], "Par email");
@@ -232,4 +233,26 @@ test("relire les réponses : identité du magasin, adresse et grilles", () => {
   const pages = pagesInscription(CATALOGUE, { verriers: ["Hephilens"] });
   assert.equal(etatPage(pages.find((x) => x.id === "3A:hephilens")!, {}), "libre");
   assert.equal(etatPage(pages.find((x) => x.id === "1A")!, {}), "a_completer");
+});
+
+test("les mutuelles se cochent à côté des plateformes, et l'ancienne réponse « en direct » se relit dans la liste", () => {
+  const pages = pagesInscription(CATALOGUE, {});
+  const page = pages.find((p) => p.questions.some((q) => q.id === "plateformes"))!;
+  assert.ok(page.questions.some((q) => q.id === "mutuelles"), "plateformes et mutuelles sont sur la même page");
+  assert.ok(!pages.some((p) => p.questions.some((q) => q.id === "mutuelles_direct")), "la question préalable n'est plus posée");
+  // Une mutuelle cochée, du catalogue ou ajoutée (« Autre »), a sa fiche sans autre condition
+  assert.deepEqual(fichesChoisies(CATALOGUE, { mutuelles: ["APGIS", "Ma Mutuelle"] }).mutuelles.map((f) => f.nom), ["APGIS", "Ma Mutuelle"]);
+  assert.equal(fichesChoisies(CATALOGUE, { mutuelles: ["À compléter"] }).mutuelles.length, 0);
+  // Un ancien « Non » reste un « non » tant que la liste n'a pas été enregistrée ; rien n'est coché à la place de l'opticien
+  assert.deepEqual(reponsesDepuis({ mutuelles_direct: "Non", mutuelles: ["APGIS"] }).reponses.mutuelles, ["Aucune en direct"]);
+  assert.deepEqual(reponsesDepuis({ mutuelles_direct: "À compléter" }).reponses.mutuelles, ["À compléter"]);
+  assert.deepEqual(reponsesDepuis({ mutuelles_direct: "Oui", mutuelles: ["APGIS"] }).reponses.mutuelles, ["APGIS"]);
+  assert.equal(reponsesDepuis({}).reponses.mutuelles, undefined);
+  // Une fois la liste enregistrée, elle fait foi et les autres réglages ne bougent pas
+  const p = fusionner({ mutuelles_direct: "Non", plateformes: ["Almerys"] }, { mutuelles: ["APGIS"] }, DATE);
+  assert.equal(p.mutuelles_direct, undefined);
+  assert.deepEqual(p.plateformes, ["Almerys"]);
+  assert.deepEqual(reponsesDepuis(p).reponses.mutuelles, ["APGIS"]);
+  // Un enregistrement qui ne touche pas aux mutuelles garde l'ancienne réponse
+  assert.equal(fusionner({ mutuelles_direct: "Non" }, { plateformes: ["Almerys"] }, DATE).mutuelles_direct, "Non");
 });

@@ -110,12 +110,14 @@ function ficheDe(catalogue: FicheInscription[], genre: GenreInscription, nom: st
   return catalogue.find((f) => slug(f.nom) === slug(nom)) ?? { id: "", genre, nom, norme: {}, acces: "aucun", methode: false };
 }
 
+/** Réponses de la liste des mutuelles qui ne désignent pas une mutuelle. */
+export const SANS_MUTUELLE = ["Aucune en direct", "À compléter"];
+
 /** Les fiches que le magasin a choisies, dans l'ordre de ses réponses. */
 export function fichesChoisies(cat: CatalogueInscription, rep: Reponses) {
-  const direct = texte(rep.mutuelles_direct) === "Oui";
   return {
     plateformes: liste(rep.plateformes).map((n) => ficheDe(cat.plateformes, "plateforme", n)),
-    mutuelles: direct ? liste(rep.mutuelles).map((n) => ficheDe(cat.mutuelles, "mutuelle", n)) : [],
+    mutuelles: liste(rep.mutuelles).filter((n) => !SANS_MUTUELLE.includes(n)).map((n) => ficheDe(cat.mutuelles, "mutuelle", n)),
     verriers: liste(rep.verriers).map((n) => ficheDe(cat.verriers, "verrier", n)),
   };
 }
@@ -248,16 +250,26 @@ export function pagesInscription(cat: CatalogueInscription, rep: Reponses): Page
 
   // ---------------------------------------------------------------- 2. Mes outils
   pages.push({
-    id: "2A", onglet: 2, titre: "Votre logiciel et vos plateformes",
+    id: "2A", onglet: 2, titre: "Votre logiciel",
     questions: [
       q("logiciel", "Quel logiciel utilisez-vous ?", "choix", { options: cat.logiciels.map((l) => l.nom), autre: true }),
       q("logiciel_url", "Adresse de connexion du logiciel", "texte", {
         facultatif: true, aide: "L’adresse que vous tapez dans votre navigateur pour l’ouvrir.",
         ...(adresseConnue ? { propose: adresseConnue, origine: "Adresse connue de Miya" } : {}),
       }),
+    ],
+  });
+  // Plateformes et mutuelles sur la même page : la liste cochée fait foi, sans question préalable
+  pages.push({
+    id: "2A2", onglet: 2, titre: "Vos plateformes et vos mutuelles",
+    questions: [
       q("plateformes", "Quelles plateformes de tiers payant utilisez-vous ?", "multi", {
         large: true, colonnes: 4, autre: true, options: cat.plateformes.map((x) => x.nom),
         aide: "Cochez seulement celles que vous utilisez. Rien n’est coché d’avance.",
+      }),
+      q("mutuelles", "Et quelles mutuelles gérez-vous en direct ?", "multi", {
+        large: true, colonnes: 4, autre: true, options: [...cat.mutuelles.map((x) => x.nom), ...SANS_MUTUELLE], exclusifs: SANS_MUTUELLE,
+        aide: "En direct : sur le site de la mutuelle, sans passer par une plateforme.",
       }),
     ],
   });
@@ -267,14 +279,6 @@ export function pagesInscription(cat: CatalogueInscription, rep: Reponses): Page
       q("pec_canal", "Comment faites-vous vos demandes de prise en charge ?", "choix", { options: optionsNorme(cat, "plateforme", "canal", CANAL_PEC).filter((o) => !NON_UTILISE.test(o)) }),
       q("commande_canal", "Comment commandez-vous vos verres ?", "choix", { options: optionsNorme(cat, "verrier", "canal", CANAL_COMMANDE) }),
       q("tiers_payant", "Quel tiers payant pratiquez-vous ?", "choix", { large: true, options: ["Sécu + mutuelle", "Mutuelle uniquement", "Sécu uniquement", "Non"] }),
-    ],
-  });
-  pages.push({
-    id: "2B2", onglet: 2, titre: "Vos mutuelles en direct",
-    questions: [
-      q("mutuelles_direct", "Utilisez-vous aussi des mutuelles en direct, sans plateforme ?", "choix", { large: true, options: ["Oui", "Non", "À compléter"] }),
-      ...(texte(rep.mutuelles_direct) === "Oui"
-        ? [q("mutuelles", "Lesquelles ?", "multi", { large: true, colonnes: 3, autre: true, options: cat.mutuelles.map((x) => x.nom) })] : []),
     ],
   });
   pages.push({
@@ -440,7 +444,7 @@ const propre = (s: unknown) => String(s ?? "").replace(/\s+$/g, "").replace(/^\s
 /** Identifiants fixes de l'inscription (ceux des pages communes), quel que soit le catalogue. */
 export const IDS_FIXES: ReadonlySet<string> = new Set(
   pagesInscription({ logiciels: [], plateformes: [], mutuelles: [], verriers: [], champs: [] }, {
-    mutuelles_direct: "Oui", verriers: ["x"], regle_remise: "Sur les verres en priorité", rac_souhaite: "Un pourcentage du total",
+    verriers: ["x"], regle_remise: "Sur les verres en priorité", rac_souhaite: "Un pourcentage du total",
     facturer_quand: "Quelques jours après l’accord (du lundi au vendredi)",
   }).flatMap((p) => p.questions.map((x) => x.id)).filter((id) => !ID_FICHE.test(id)),
 );
@@ -498,6 +502,8 @@ export function fusionner(parametres: Parametres | null | undefined, modifs: Rec
   }
   // La même réponse sert partout : réseaux et fourchette de monture, tels que « Ce que Miya sait » les lit déjà
   if ("reseaux" in modifs) { if (liste(p.reseaux as Valeur).length) c["pec.reseaux"] = { valeur: p.reseaux, source: "opticien", date }; else delete c["pec.reseaux"]; }
+  // La liste des mutuelles fait foi dès qu'elle est enregistrée : l'ancienne réponse « en direct : oui ou non » ne la contredit plus
+  if ("mutuelles" in modifs) delete p.mutuelles_direct;
   if (("monture_min" in modifs || "monture_max" in modifs) && p.monture_min && p.monture_max)
     c["prix.monture_b_fourchette"] = { valeur: `${p.monture_min} € – ${p.monture_max} €`, source: "opticien", date };
   p.connaissances = c;
@@ -518,6 +524,11 @@ export function reponsesDepuis(parametres: Parametres | null | undefined, identi
     if (typeof valeur === "string" && valeur.trim()) reponses[k] = valeur;
     else if (Array.isArray(valeur) && valeur.length) reponses[k] = valeur.map(String);
   }
+  // L'ancienne question « Utilisez-vous aussi des mutuelles en direct ? » n'est plus posée : sa réponse se relit dans la liste
+  const ancien = texte(reponses.mutuelles_direct);
+  if (ancien === "Non") reponses.mutuelles = ["Aucune en direct"];
+  else if (ancien === "À compléter" && !liste(reponses.mutuelles).length) reponses.mutuelles = ["À compléter"];
+  delete reponses.mutuelles_direct;
   // L'identité enregistrée dans « Identité du magasin » fait foi
   for (const k of ["nom", "siret", "numero_adeli", "finess", "telephone", "email"]) if (identite[k]?.trim()) reponses[k] = identite[k]!.trim();
   if (!reponses.adresse && identite.adresse?.trim()) reponses.adresse = identite.adresse.trim();
