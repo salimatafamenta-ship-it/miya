@@ -1,5 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { instructionsDeReprise } from "./reprise-mission";
+import { missionARelancer } from "./reprise-document";
 
 type Attente = { documents: string[]; raison?: string; depuis: string; etape_avant?: string; mission_id?: string; relances?: number };
 const JOUR = 86400_000;
@@ -23,17 +25,25 @@ export async function reprendreSiDocument(db: SupabaseClient, dossierId: string,
   await db.from("dossiers").update({ etape: a.etape_avant ?? "pec_a_faire", attente: null, updated_at: new Date().toISOString() }).eq("id", dossierId);
   await db.from("taches").update({ statut: "fait" }).eq("dossier_id", dossierId).eq("statut", "a_faire").or("titre.like.📄 Document manquant%,titre.like.Document manquant%");
   await db.from("taches").update({ statut: "fait" }).eq("dossier_id", dossierId).eq("statut", "a_faire").or("titre.like.🔔 Relance%,titre.like.Relance J+%");
+  // Seule la mission qui attendait ce document repart (jamais une mission arrêtée par l'opticien, terminée ou en
+  // cours), avec la consigne de reprise prudente en tête : elle a déjà commencé
+  let relancee = !a.mission_id;
   if (a.mission_id) {
-    const { data: m } = await db.from("missions").select("document_ids, statut").eq("id", a.mission_id).maybeSingle();
-    if (m && ["attente_document", "annulee"].includes(m.statut as string)) {
-      await db.from("missions").update({
+    const { data: m } = await db.from("missions").select("document_ids, statut, resultat, instructions")
+      .eq("id", a.mission_id).eq("owner_id", d.owner_id).maybeSingle();
+    if (m && missionARelancer(m, d.etape as string)) {
+      const { data: ok } = await db.from("missions").update({
         statut: "en_attente", tentatives: 0, document_ids: [...new Set([...(m.document_ids ?? []), ...docs])],
-        updated_at: new Date().toISOString(),
-      }).eq("id", a.mission_id);
+        instructions: instructionsDeReprise(m.instructions as string | null), updated_at: new Date().toISOString(),
+      }).eq("id", a.mission_id).eq("owner_id", d.owner_id).eq("statut", m.statut).select("id").maybeSingle();
+      relancee = !!ok;
     }
   }
+  const liste = (a.documents ?? []).join(", ");
   await db.from("observations").insert({ owner_id: d.owner_id, dossier_id: dossierId, auteur: "ia",
-    texte: `Document reçu : Miya reprend là où elle s'était arrêtée (${(a.documents ?? []).join(", ")}).` });
+    texte: relancee
+      ? `Document reçu : Miya reprend là où elle s'était arrêtée (${liste}).`
+      : `Document reçu (${liste}) : le dossier revient à son étape d'avant. La mission arrêtée ne repart pas d'elle-même : relancez-la depuis sa page si besoin.` });
   return true;
 }
 
