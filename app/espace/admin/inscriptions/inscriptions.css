@@ -1,0 +1,37 @@
+/* Suivi des inscriptions (créatrice) : une carte par magasin, deux colonnes sur grand écran. */
+.suivi-liste { display: flex; flex-direction: column; gap: 1rem; }
+.suivi-carte { padding: 1.1rem 1.25rem; display: flex; flex-direction: column; gap: .9rem; min-width: 0; }
+.suivi-tete { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .5rem 1rem; }
+.suivi-nom { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.suivi-nom h2 { margin: 0; font-size: 1.15rem; line-height: 1.3; overflow-wrap: anywhere; }
+.suivi-nom .muted { font-size: 13px; overflow-wrap: anywhere; }
+.suivi-puces { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; }
+.suivi-corps { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem 1.5rem; }
+.suivi-faits { margin: 0; display: flex; flex-direction: column; gap: .55rem; }
+.suivi-faits > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: .75rem; align-items: baseline; }
+.suivi-faits dt { color: var(--muted); font-size: 13px; }
+.suivi-faits dd { margin: 0; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.suivi-faits dd small { display: block; font-size: 12px; margin-top: 2px; }
+.suivi-organismes summary { cursor: pointer; font-size: 14px; }
+.suivi-organismes ul { list-style: none; margin: .5rem 0 0; padding: 0; display: flex; flex-direction: column; gap: .35rem; }
+.suivi-organismes li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem .6rem; padding-bottom: .35rem; border-bottom: 1px solid var(--border); }
+.suivi-organismes li:last-child { border-bottom: none; }
+.suivi-etats { display: flex; flex-wrap: wrap; gap: .3rem; }
+.suivi-a-faire { min-width: 0; padding-left: 1.5rem; border-left: 1px solid var(--border); }
+.suivi-a-faire h3 { margin: 0 0 .35rem; font-size: 14px; font-weight: 600; }
+.suivi-a-faire h3 + p, .suivi-a-faire p { margin: 0 0 .4rem; font-size: 13px; }
+.suivi-a-faire ul { list-style: none; margin: 0 0 .9rem; padding: 0; display: flex; flex-direction: column; gap: .4rem; font-size: 14px; line-height: 1.45; }
+.suivi-rubriques li { overflow-wrap: anywhere; }
+.suivi-etapes li { display: flex; align-items: baseline; gap: .6rem; }
+.suivi-etapes li .chip { flex: none; }
+.suivi-etapes li > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 900px) {
+  .suivi-corps { grid-template-columns: minmax(0, 1fr); }
+  .suivi-a-faire { padding-left: 0; border-left: none; padding-top: .9rem; border-top: 1px solid var(--border); }
+}
+@media (max-width: 480px) {
+  .suivi-carte { padding: .9rem; }
+  .suivi-faits > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .suivi-etapes li { flex-direction: column; gap: .2rem; }
+}

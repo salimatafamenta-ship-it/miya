@@ -18,8 +18,10 @@ const ESSAYEE = new Set(["maitrisee", "test_reussi", "validee"]);
  * pour chaque site. Rien d'un autre magasin n'est lu : ni ses accès, ni ses réponses, ni ses choix.
  *
  * leger : sans l'état des accès ni des façons de faire (suffit pour enregistrer une page).
+ * ownerId null : le catalogue commun seul (suivi des inscriptions côté créatrice) : aucun accès, et seules les
+ * façons de faire communes à tous les magasins comptent.
  */
-export async function catalogueInscription(ownerId: string, leger = false): Promise<CatalogueInscription> {
+export async function catalogueInscription(ownerId: string | null, leger = false): Promise<CatalogueInscription> {
   const db = createAdminClient();
   const [p, m, lp, ca, pr, ch, fn, liens, acces, autres] = await Promise.all([
     db.from("plateformes_tp").select("id, nom").is("owner_id", null).eq("publie", true).order("nom"),
@@ -30,7 +32,7 @@ export async function catalogueInscription(ownerId: string, leger = false): Prom
     db.from("champs_norme").select("id, genre, cle, nom, question, type, options, plusieurs, qui, fiches, ordre, facultatif, options_fiche, onglet").neq("qui", "tous"),
     db.from("fiches_norme").select("id, genre, nom, reponses").in("genre", ["logiciel", "verrier"]).order("nom"),
     leger ? Promise.resolve({ data: [] }) : db.from("methodes_competences").select("methode_id, plateforme, magasin_id"),
-    leger ? Promise.resolve([]) : accesDuMagasin(ownerId),
+    leger || !ownerId ? Promise.resolve([]) : accesDuMagasin(ownerId),
     listesAutres(db),
   ]);
   const plateformes = (p.data ?? []) as { id: string; nom: string }[];
@@ -50,7 +52,7 @@ export async function catalogueInscription(ownerId: string, leger = false): Prom
     const avecEtapes = new Set(methodes.filter((x) => Array.isArray(x.etapes) && x.etapes.length > 0).map((x) => x.id));
     for (const l of versions) if (l.plateforme && avecEtapes.has(l.methode_id)) ecrites.add(slug(l.plateforme));
     // Essayée : seuls comptent les essais de l'auteur de la façon de faire et ceux de ce magasin, jamais ceux d'un autre
-    const auteurs = [...new Set([ownerId, ...methodes.map((x) => x.owner_id).filter((x): x is string => !!x)])];
+    const auteurs = [...new Set([...(ownerId ? [ownerId] : []), ...methodes.map((x) => x.owner_id).filter((x): x is string => !!x)])];
     const { data: essais } = avecEtapes.size
       ? await db.from("missions").select("id, type, statut, donnees, resultat, created_at").in("owner_id", auteurs)
           .not("donnees->>savoir_faire_id", "is", null).order("created_at", { ascending: false }).limit(500)
