@@ -12,8 +12,13 @@ import "./tableau.css";
 
 const euros = (n: number) => n.toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
 
-/** Rubrique de la fiche dossier où l'on demande une tâche à Miya (carte « Demander à Miya », vue d'ensemble). */
-const RUBRIQUE_DEMANDER = "vue-ensemble";
+/**
+ * Rubrique de la fiche dossier où l'on demande la suite à Miya : la conversation du dossier (« Écrivez à Miya ce qu'il faut
+ * faire sur ce dossier »), à l'écran dès l'arrivée. La carte « Demander à Miya » de la vue d'ensemble n'a pas d'ancre.
+ */
+const RUBRIQUE_DEMANDER = "conversation";
+/** Nombre de dossiers montrés par la recherche « Dossier existant » ; un de plus est lu pour savoir s'il y en a d'autres. */
+const RESULTATS = 8;
 const nettoyer = (s: string) => s.replace(/[%_,()*"\\]/g, "").trim();
 const jour = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(iso));
 
@@ -25,7 +30,7 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
   const { data: trouves, error: erreurRecherche } = recherche.length >= 2
     ? await supabase.from("dossiers").select("id, titre, type, etape, parent_id, updated_at")
       .or(`titre.ilike.%${recherche}%,champs->>numero_pec.ilike.%${recherche}%`)
-      .order("updated_at", { ascending: false }).limit(8)
+      .order("updated_at", { ascending: false }).limit(RESULTATS + 1)
     : { data: null, error: null };
   // Les tâches de Miya publiées « à la demande » : ce que l'opticien peut lancer d'ici
   const { data: tachesMiya } = await supabase.from("savoir_faire").select("id, titre, site, description")
@@ -104,9 +109,11 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
                 <p className="muted">Aucun dossier ne correspond à « {recherche} ». Pour un nouveau client, passez par <Link href="/espace/vente">Nouvelle vente</Link>.</p>
               ) : (
                 <>
-                  <h3>{trouves.length} dossier{trouves.length > 1 ? "s" : ""} pour « {recherche} »</h3>
+                  <h3>{trouves.length > RESULTATS
+                    ? `Les ${RESULTATS} dossiers les plus récents pour « ${recherche} »`
+                    : `${trouves.length} dossier${trouves.length > 1 ? "s" : ""} pour « ${recherche} »`}</h3>
                   <ul className="lignes">
-                    {trouves.map((d) => (
+                    {trouves.slice(0, RESULTATS).map((d) => (
                       <li key={d.id}>
                         <span className="ligne-texte">
                           <strong>{d.titre}</strong>
@@ -116,7 +123,7 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
                       </li>
                     ))}
                   </ul>
-                  <p className="muted"><Link href={`/espace/dossiers?nom=${encodeURIComponent(recherche)}&clos=1`}>Voir ces dossiers dans la liste</Link></p>
+                  <p className="muted"><Link href={`/espace/dossiers?q=${encodeURIComponent(recherche)}&clos=1`}>{trouves.length > RESULTATS ? "Voir tous ces dossiers dans la liste" : "Voir ces dossiers dans la liste"}</Link></p>
                 </>
               )}
           </div>
@@ -183,7 +190,7 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
               </form>
             ))}
           </div>
-        ) : <p className="muted">Aucune tâche disponible pour l&apos;instant. Pour un client, passez par <Link href="/espace/vente">Nouvelle vente</Link> ou sa fiche dossier.</p>}
+        ) : <p className="muted">Aucune tâche du magasin n&apos;est encore prête à lancer pour votre magasin. Les tâches sans client, comme le contrôle des prises en charge en attente, apparaîtront ici dès qu&apos;elles seront disponibles. Pour un client, passez par <Link href="/espace/vente">Nouvelle vente</Link> ou sa fiche dossier.</p>}
       </section>
 
       <details className="depliable">

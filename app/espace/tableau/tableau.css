@@ -1,8 +1,9 @@
 /* Tableau de bord : les trois entrées « Confier une tâche à Miya » (mêmes cartes que le reste du tableau). */
 .tableau-confier .confier-entrees { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
 .tableau-confier .carte-action { scroll-margin-top: 88px; }
-.tableau-confier .confier-recherche { display: flex; gap: 8px; align-items: center; margin-top: auto; padding-top: 4px; min-width: 0; }
-.tableau-confier .confier-recherche .champ-recherche { flex: 1 1 0; }
+.tableau-confier .confier-recherche { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: auto; padding-top: 4px; min-width: 0; }
+/* Assez large pour lire « Nom ou n° de PEC » : le bouton passe dessous quand la carte est étroite */
+.tableau-confier .confier-recherche .champ-recherche { flex: 1 1 240px; min-width: 0; }
 .tableau-confier .confier-recherche button { flex: none; }
 .tableau-confier .confier-resultats { display: flex; flex-direction: column; gap: 8px; }
 .tableau-confier .confier-resultats h3, .tableau-confier .confier-resultats p { margin: 0; }
@@ -16,6 +17,4 @@
   .tableau-confier .carte-action .tuile-icone { grid-row: 1 / span 2; margin: 0; }
   .tableau-confier .carte-action > :not(.tuile-icone) { grid-column: 2; }
   .tableau-confier .carte-action .confier-recherche { grid-column: 1 / -1; margin-top: 8px; }
-  .tableau-confier .confier-recherche { flex-wrap: wrap; }
-  .tableau-confier .confier-recherche .champ-recherche { flex-basis: 180px; }
 }
