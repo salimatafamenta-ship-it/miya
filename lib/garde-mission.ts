@@ -90,6 +90,61 @@ export function gardeMission(
   return { creer: true, statut: attendre ? "a_valider" : "en_attente", consignes, message: null, principale };
 }
 
+/**
+ * Statuts d'une mission qui n'est pas finie : elle tourne, attend le robot, une validation, une réponse, un document
+ * ou du budget. Pour un même dossier, une autre mission de la même opération n'est pas créée tant qu'elle existe.
+ */
+export const STATUTS_EN_COURS = ["en_attente", "a_valider", "en_cours", "prise_en_main", "besoin_humain", "attente_document", "pause_budget"] as const;
+export type MissionDuDossier = { id: string; type: string; statut: string; donnees?: unknown };
+
+/** L'opération principale qu'une mission envoie ou valide (parcours publié ou ancienne mission d'assistant), ou null. */
+function operationDeMission(m: { type: string; savoirFaireId?: string | null }): string | null {
+  return m.type === "executer_savoir_faire" ? (m.savoirFaireId ? PAR_PARCOURS[m.savoirFaireId]?.principale ?? null : null) : operationDuType(m.type);
+}
+const savoirDe = (donnees: unknown): string | null => {
+  const id = donnees && typeof donnees === "object" ? (donnees as { savoir_faire_id?: unknown }).savoir_faire_id : null;
+  return typeof id === "string" ? id : null;
+};
+
+/**
+ * La mission déjà en cours sur ce dossier pour la même opération, ou null : même parcours ou même action, même
+ * type d'ancienne mission, ou même opération principale (une demande de prise en charge lancée par un parcours et
+ * par l'assistant). L'archivage d'un document n'est jamais retenu : chaque pièce a sa propre mission.
+ */
+export function missionMemeOperation(
+  missions: readonly MissionDuDossier[], cible: { type: string; savoirFaireId?: string | null },
+): string | null {
+  if (cible.type === "archiver_document") return null;
+  const operation = operationDeMission(cible);
+  const trouvee = missions.find((m) => {
+    if (!(STATUTS_EN_COURS as readonly string[]).includes(m.statut) || m.type === "archiver_document") return false;
+    const savoir = savoirDe(m.donnees);
+    if (cible.type === "executer_savoir_faire" && m.type === "executer_savoir_faire") {
+      if (cible.savoirFaireId && savoir === cible.savoirFaireId) return true;
+    } else if (m.type === cible.type) return true;
+    return !!operation && operationDeMission({ type: m.type, savoirFaireId: savoir }) === operation;
+  });
+  return trouvee?.id ?? null;
+}
+
+/** Ce que l'opticien lit quand Miya ne lance pas une deuxième fois la même opération. */
+export const messageDejaEnCours = (titre: string) =>
+  `« ${titre} » est déjà en cours sur ce dossier : je ne lance pas la même opération une deuxième fois. Suivez la mission en cours.`;
+
+/**
+ * Une demande de prise en charge du dossier déjà envoyée ou accordée : une nouvelle demande n'est pas créée.
+ * Rend cette demande, ou null s'il n'y en a pas.
+ */
+export function pecDejaEnvoyee<P extends { statut?: string | null }>(pecs: readonly P[]): P | null {
+  return pecs.find((p) => p.statut === "envoyee" || p.statut === "accordee") ?? null;
+}
+export function messagePecDejaEnvoyee(p: { statut?: string | null; numero_pec?: string | null; organisme?: string | null }): string {
+  const quoi = p.statut === "accordee" ? "accordée" : "envoyée";
+  return `Une demande de prise en charge est déjà ${quoi} pour ce dossier` +
+    `${p.organisme ? ` (${p.organisme}${p.numero_pec ? `, n° ${p.numero_pec}` : ""})` : p.numero_pec ? ` (n° ${p.numero_pec})` : ""}` +
+    " : je n'en crée pas une nouvelle. Pour la refaire, annulez d'abord celle-ci, ou dites-moi ce qui doit changer.";
+}
+
 /** Le bloc des autorisations, tel qu'il est écrit dans les instructions d'une mission ("" s'il n'y a rien à dire). */
 export const blocAutorisations = (consignes: readonly string[]): string =>
   consignes.length ? `\nAutorisations du magasin pour cette mission (à respecter strictement) :\n${consignes.join("\n")}\n` : "";
