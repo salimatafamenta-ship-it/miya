@@ -1638,7 +1638,8 @@ export async function lancerTacheMiya(form: FormData) {
   // Une seule recherche d'accès : ce magasin seulement, le site de la tâche par son nom, sinon le logiciel du magasin
   const choix = await chercherAcces(supabase, user.id, { site: sf.site });
   if (!choix.acces) {
-    if (!dossierId) redirect(`/espace/tableau?manque=${encodeURIComponent(siteNomme(sf.site) ? String(sf.site).trim() : "votre logiciel")}`);
+    // Le motif et la tâche permettent au tableau de bord d'afficher le message exact (accès absent, ou non utilisé)
+    if (!dossierId) redirect(`/espace/tableau?manque=${encodeURIComponent(siteNomme(sf.site) ? String(sf.site).trim() : "votre logiciel")}&motif=${encodeURIComponent(choix.motif)}&tache=${encodeURIComponent(String(sf.id))}`);
     await noter(supabase, dossierId, messageAccesManquant(sf.titre, sf.site, choix.motif), "ia");
     revalidatePath(`/espace/dossiers/${dossierId}`);
     return;
