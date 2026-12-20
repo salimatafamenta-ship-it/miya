@@ -22,6 +22,11 @@ type Props = {
   magasin?: string;
   /** Enregistrement d'une page ; par défaut, celui du magasin connecté. */
   enregistrer?: (json: string) => Promise<{ ok: boolean; erreur?: string; vers?: string }>;
+  /**
+   * « Voir comme l'opticien » (espace créateur) : le vrai formulaire, sans aucun enregistrement. Les pages se
+   * suivent, rien n'est envoyé (ni « Suivant », ni « Terminer », ni la fermeture de l'onglet).
+   */
+  apercu?: boolean;
 };
 
 const CLASSE_ETAT: Record<EtatFiche, string> = { "Prête": "succes", "À compléter": "attention", "Accès à renseigner": "attention", "À montrer": "" };
@@ -29,7 +34,11 @@ const ACCES = { compte: "Accès enregistré", favori: "Adresse enregistrée, san
 /** Adresse de l'enregistrement de secours (fermeture de l'onglet en cours de saisie). */
 const SECOURS = "/bienvenue/enregistrer";
 
-export function Inscription({ catalogue, initial, grillesInitiales, depart, pageDemandee, reprendre, magasin = "", enregistrer = enregistrerInscription }: Props) {
+/** L'enregistrement remplacé dans l'aperçu de la créatrice : rien ne part. */
+const sansEnregistrer = async (): Promise<{ ok: boolean; erreur?: string; vers?: string }> => ({ ok: true });
+
+export function Inscription({ catalogue, initial, grillesInitiales, depart, pageDemandee, reprendre, magasin = "", enregistrer: enregistrerPage = enregistrerInscription, apercu = false }: Props) {
+  const enregistrer = apercu ? sansEnregistrer : enregistrerPage;
   const [rep, setRep] = useState<Reponses>(initial);
   const [grilles, setGrilles] = useState<Record<string, Grille>>(grillesInitiales);
   const pages = useMemo(() => pagesInscription(catalogue, rep), [catalogue, rep]);
@@ -125,11 +134,12 @@ export function Inscription({ catalogue, initial, grillesInitiales, depart, page
       const r = await enregistrer(JSON.stringify({ reponses, position: cible ?? page.id, vue: page.id, plusTard: !!o.plusTard, sortie: o.sortie ?? null } satisfies EnvoiInscription));
       if (!r?.ok) { setMessage({ texte: r?.erreur ?? "L’enregistrement n’a pas abouti. Réessayez.", erreur: true }); return; }
       touchees.current.clear();
+      if (apercu && (o.sortie || !cible)) { setMessage({ texte: "Aperçu : rien n’est enregistré, l’opticien quitterait ici le formulaire." }); return; }
       if (r.vers) { setMessage({ texte: "Réponses enregistrées" }); window.location.assign(r.vers); return; }
       if (Object.keys(confirmees).length) { repRef.current = tout; setRep(tout); }
       setVues((v) => new Set(v).add(page.id));
       if (cible) { setPageId(cible); setEcran("page"); setVisee(null); }
-      setMessage({ texte: "Réponses enregistrées" });
+      setMessage({ texte: apercu ? "Aperçu : rien n’est enregistré" : "Réponses enregistrées" });
     } catch {
       setMessage({ texte: "L’enregistrement n’a pas abouti. Vérifiez votre connexion puis réessayez.", erreur: true });
     } finally { setEnvoi(false); envoiRef.current = false; }
@@ -139,11 +149,13 @@ export function Inscription({ catalogue, initial, grillesInitiales, depart, page
   const versOnglet = (n: number) => aller(pages.find((p) => p.onglet === n)!.id);
 
   const nomMagasin = texte(rep.nom) || magasin;
+  const marqueApercu = apercu && <p><span className="chip attention" role="note">Aperçu de l’équipe Miya : rien n’est enregistré</span></p>;
   const titre = (
     <div className="insc-titre">
       <div>
         <h1>Configurons votre magasin</h1>
         <p className="muted">Vous pourrez modifier vos réponses dans les réglages du magasin.</p>
+        {marqueApercu}
       </div>
       {ecran === "page" && <span className="insc-etape">Étape {page.onglet} sur {ONGLETS.length}</span>}
     </div>
@@ -165,7 +177,7 @@ export function Inscription({ catalogue, initial, grillesInitiales, depart, page
                 <div className="row">
                   <button onClick={() => setEcran("page")}>Reprendre où j’en étais</button>
                   <button className="secondary" onClick={() => setEcran("rubriques")}>Voir les rubriques à compléter</button>
-                  <a className="btn secondary" href="/bienvenue/configuration">Configuration du magasin</a>
+                  {!apercu && <a className="btn secondary" href="/bienvenue/configuration">Configuration du magasin</a>}
                 </div>
               </>
             ) : (
@@ -327,7 +339,7 @@ function ChampQuestion({ q, valeur, maj, visee = false }: { q: Question; valeur:
   );
   const proposition = propose.length > 0 && <small className="insc-propose">{q.origine ?? "Proposé"} : « {propose.join(", ")} ». « Suivant » le valide.</small>;
 
-  if (q.type === "texte" || q.type === "nombre" || q.type === "zone") {
+  if (q.type === "texte" || q.type === "nombre" || q.type === "zone" || q.type === "date") {
     // Le texte s'affiche tel qu'il est tapé (espaces compris) : les espaces du début et de la fin sont retirés à l'enregistrement
     const v = typeof valeur === "string" ? valeur : texte(valeur);
     return (
@@ -336,7 +348,7 @@ function ChampQuestion({ q, valeur, maj, visee = false }: { q: Question; valeur:
         <span className="insc-saisie">
           {q.type === "zone"
             ? <textarea rows={2} value={v} placeholder={propose[0] ?? ""} onChange={(e) => maj(e.target.value)} />
-            : <input type="text" inputMode={q.type === "nombre" ? "decimal" : undefined} value={v} placeholder={propose[0] ?? ""}
+            : <input type={q.type === "date" ? "date" : "text"} inputMode={q.type === "nombre" ? "decimal" : undefined} value={v} placeholder={propose[0] ?? ""}
                 onChange={(e) => maj(q.type === "nombre" ? e.target.value.replace(/[^0-9.,]/g, "") : e.target.value)} />}
           {q.unite && <span className="insc-unite">{q.unite}</span>}
         </span>
@@ -382,6 +394,29 @@ function ChampQuestion({ q, valeur, maj, visee = false }: { q: Question; valeur:
 
   if (q.type === "choix") {
     const autre = q.autre && (autreOuvert || hors.length > 0);
+    // Forme « Cases à cocher » réglée par la créatrice : les mêmes choix, en grille de cases (une seule réponse)
+    if (q.forme === "cases")
+      return (
+        <div className={`${classe} insc-q-cases`} role="radiogroup" aria-label={q.label} data-question={q.id}>
+          {entete}
+          <div className="insc-cases" style={{ "--colonnes": q.colonnes ?? 3 } as React.CSSProperties}>
+            {[...options, ...(q.autre ? [] : hors)].map((o) => (
+              <button key={o} type="button" role="radio" aria-checked={choisis[0] === o}
+                className={`secondary insc-case${choisis[0] === o ? " actif" : ""}${propose[0] === o ? " propose" : ""}`}
+                onClick={() => { setAutreOuvert(false); maj(choisis[0] === o ? "" : o); }}>
+                <span className="insc-coche" aria-hidden>{choisis[0] === o && <Check size={14} strokeWidth={3} />}</span><span>{o}</span>
+              </button>
+            ))}
+            {q.autre && (
+              <button type="button" role="radio" aria-checked={!!autre} className={`secondary insc-case${autre ? " actif" : ""}`} onClick={() => { setAutreOuvert(!autre); maj(""); }}>
+                <span className="insc-coche" aria-hidden>{autre && <Check size={14} strokeWidth={3} />}</span><span>Autre</span>
+              </button>
+            )}
+          </div>
+          {autre && <input type="text" className="insc-autre" autoFocus placeholder="Précisez" value={libre} onChange={(e) => { setAutreOuvert(true); maj(e.target.value); }} />}
+          {proposition}
+        </div>
+      );
     return (
       <div className={classe} role="radiogroup" aria-label={q.label} data-question={q.id}>
         {entete}
@@ -413,9 +448,11 @@ function ChampQuestion({ q, valeur, maj, visee = false }: { q: Question; valeur:
     if (autre) { setAutreOuvert(false); maj(choisis.filter((x) => options.includes(x))); }
     else { setAutreOuvert(true); if (exclusif) maj([]); }
   };
-  const champAutre = q.autre && (!q.colonnes || autre) && (
-    <input type="text" className="insc-autre" key={exclusif ? "exclusif" : "libre"} autoFocus={!!q.colonnes}
-      aria-label={`${q.libelleAutre ?? "Autre"} : précisez`} placeholder={q.colonnes ? "Précisez (séparez par des virgules)" : "Autre : précisez (séparez par des virgules)"} defaultValue={hors.join(", ")}
+  // Cases sur plusieurs colonnes : la présentation d'origine d'une liste à colonnes, ou la forme « Cases à cocher » choisie
+  const enCases = q.forme === "cases" || (!!q.colonnes && q.forme !== "pastilles");
+  const champAutre = q.autre && (!enCases || autre) && (
+    <input type="text" className="insc-autre" key={exclusif ? "exclusif" : "libre"} autoFocus={enCases}
+      aria-label={`${q.libelleAutre ?? "Autre"} : précisez`} placeholder={enCases ? "Précisez (séparez par des virgules)" : "Autre : précisez (séparez par des virgules)"} defaultValue={hors.join(", ")}
       onBlur={(e) => maj([...choisis.filter((x) => options.includes(x) && !exclusifs.includes(x)), ...e.target.value.split(",").map((t) => t.trim()).filter(Boolean)])} />
   );
   const accord = q.feminin ? "e" : "";
@@ -423,14 +460,14 @@ function ChampQuestion({ q, valeur, maj, visee = false }: { q: Question; valeur:
   const compteur = exclusif ? choisis[0] : choisis.length ? `${choisis.length} sélectionné${accord}${choisis.length > 1 ? "s" : ""}` : "Aucune sélection";
 
   // Liste à cocher sur plusieurs colonnes, avec son compteur (maquette de la créatrice)
-  if (q.colonnes)
+  if (enCases)
     return (
       <div className={`${classe} insc-q-cases`} role="group" aria-label={q.label} data-question={q.id}>
         <div className="insc-cases-tete">
           <span className="insc-label grand">{q.label}{q.facultatif && <small> · facultatif</small>}</span>
           <span className="insc-compte" aria-live="polite">{compteur}</span>
         </div>
-        <div className="insc-cases" style={{ "--colonnes": q.colonnes } as React.CSSProperties}>
+        <div className="insc-cases" style={{ "--colonnes": q.colonnes ?? 3 } as React.CSSProperties}>
           {options.map((o) => (
             <button key={o} type="button" role="checkbox" aria-checked={choisis.includes(o)}
               className={`secondary insc-case${choisis.includes(o) ? " actif" : ""}${propose.includes(o) ? " propose" : ""}`} onClick={() => basculer(o)}>
