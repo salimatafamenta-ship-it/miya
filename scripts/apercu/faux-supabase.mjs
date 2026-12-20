@@ -93,6 +93,22 @@ const serveur = createServer(async (req, res) => {
   const m = /^\/rest\/v1\/([a-z_]+)$/.exec(url.pathname);
   if (!m) return json(404, { message: "inconnu" });
   const table = m[1];
+  // Formulaires de la créatrice : table lue et écrite par le serveur seul (clé secrète), gardée en mémoire.
+  // APERCU_SANS_FORMULAIRES=1 simule la base d'avant la migration (table absente).
+  if (table === "formulaires") {
+    if (process.env.APERCU_SANS_FORMULAIRES === "1") return json(404, { code: "PGRST205", message: "Could not find the table 'public.formulaires' in the schema cache" });
+    if (!(req.headers.apikey ?? "").startsWith("faux-secret")) return json(200, []);
+    if (req.method === "POST") {
+      let o = {}; try { o = JSON.parse(corps || "{}"); } catch { /* vide */ }
+      const recues = Array.isArray(o) ? o : [o];
+      for (const x of recues) {
+        const ligne = (DONNEES.formulaires ??= []).find((f) => f.cle === x.cle);
+        if (ligne) Object.assign(ligne, x); else DONNEES.formulaires.push({ publie: {}, brouillon: {}, precedent: null, publie_le: null, precedent_le: null, ...x });
+      }
+      const l = recues.map((x) => DONNEES.formulaires.find((f) => f.cle === x.cle));
+      return json(201, (req.headers.accept ?? "").includes("vnd.pgrst.object") ? l[0] : l);
+    }
+  }
   if (req.method !== "GET" && req.method !== "HEAD") {
     // Écritures ignorées : on renvoie ce qui a été envoyé (avec un id) pour que l'interface continue
     let o = {}; try { o = JSON.parse(corps || "{}"); } catch { /* vide */ }
