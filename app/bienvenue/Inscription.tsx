@@ -146,7 +146,8 @@ export function Inscription({ catalogue, initial, grillesInitiales, depart, page
   }
 
   const aCompleter = (n: number) => pages.filter((p) => p.onglet === n && etatPage(p, rep) === "a_completer").length;
-  const versOnglet = (n: number) => aller(pages.find((p) => p.onglet === n)!.id);
+  // Un onglet sans aucune page (toutes ses questions déplacées ailleurs) : le clic ne fait rien plutôt que d'échouer
+  const versOnglet = (n: number) => { const p = pages.find((x) => x.onglet === n); if (p) aller(p.id); };
 
   const nomMagasin = texte(rep.nom) || magasin;
   const marqueApercu = apercu && <p><span className="chip attention" role="note">Aperçu de l’équipe Miya : rien n’est enregistré</span></p>;

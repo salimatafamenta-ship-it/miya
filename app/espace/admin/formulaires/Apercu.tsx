@@ -64,6 +64,21 @@ export function ApercuChamp({ q, valeur, maj, choisi, choisir }: { q: Champ; val
       </div>
     );
 
+  // Choix unique en liste déroulante (le logiciel), comme dans le vrai formulaire
+  if (q.type === "choix" && q.deroulant)
+    return (
+      <div className={classe} onClickCapture={choisir}>
+        <label className="insc-liste">
+          {entete}
+          <select value={choisis[0] ?? ""} onChange={(e) => maj(e.target.value)}>
+            <option value="">Choisir…</option>
+            {options.map((o) => <option key={o} value={o}>{o}</option>)}
+            {q.autre && <option value="__autre__">Autre (à préciser)</option>}
+          </select>
+        </label>
+      </div>
+    );
+
   const multi = q.type === "multi";
   const exclusifs = q.exclusifs ?? [];
   const basculer = (o: string) => {

@@ -266,6 +266,7 @@ export function Editeur({ cle, titre, base, initial, disponible, probleme, magas
                 <h2 id="fm-confirmation">Publier ces modifications ?</h2>
                 <p className="muted">Ce qui change pour les opticiens :</p>
                 <ul className="fm-liste">{modifs.map((l, i) => <li key={i}>{l}</li>)}</ul>
+                <p className="muted">Pour un magasin déjà inscrit, une consigne ou un libellé nouveau n’est transmis à Miya qu’au prochain enregistrement de son formulaire par le magasin.</p>
                 {bloquants.length > 0 && (
                   <div className="fm-bloquants" role="alert">
                     <strong>À corriger avant de publier :</strong>
@@ -294,6 +295,7 @@ export function Editeur({ cle, titre, base, initial, disponible, probleme, magas
                 <h2 id="fm-confirmation">Revenir à la version précédente ?</h2>
                 <p>{etat.precedentLe ? `La version publiée le ${dateCourte(etat.precedentLe)}` : "Le formulaire d’origine"} redevient la version publiée, et votre brouillon. Ce qui change pour les opticiens :</p>
                 <ul className="fm-liste">{(differences(base, etat.publie, etat.precedent).length ? differences(base, etat.publie, etat.precedent) : ["Aucune différence visible."]).map((l, i) => <li key={i}>{l}</li>)}</ul>
+                <p className="muted">Pour un magasin déjà inscrit, une consigne ou un libellé nouveau n’est transmis à Miya qu’au prochain enregistrement de son formulaire par le magasin.</p>
                 {modifs.length > 0 && <p className="warn">Votre brouillon non publié ({pluriel(modifs.length, "modification")}) sera remplacé.</p>}
                 <div className="row">
                   <button type="button" disabled={occupe} onClick={() => action(revenirVersionPrecedente, "Version précédente rétablie")}>Revenir à la version précédente</button>
@@ -448,8 +450,10 @@ function ReglerChamp({ base, vue, c, bloc, lecture, geste, r, apresSuppression }
             <button type="submit" className="petit" disabled={lecture || !nouveau.trim()}>Ajouter</button>
           </form>
           <label className="case"><input type="checkbox" checked={!!q.autre} disabled={lecture || (c.verrouille && !!c.origine?.autre)} onChange={(e) => regler({ autre: e.target.checked })} />Proposer « Autre », à préciser</label>
-          <Choix titre="Forme" valeur={q.forme ?? (q.type === "multi" && q.colonnes ? "cases" : "pastilles")} options={FORMES} desactive={lecture} choisir={(f) => regler({ forme: f })} />
-          {(q.forme === "cases" || (q.forme !== "pastilles" && q.type === "multi" && q.colonnes)) && (
+          {q.deroulant
+            ? <p className="muted">Présentée en liste déroulante à l’opticien : sa forme ne se change pas.</p>
+            : <Choix titre="Forme" valeur={q.forme ?? (q.type === "multi" && q.colonnes ? "cases" : "pastilles")} options={FORMES} desactive={lecture} choisir={(f) => regler({ forme: f })} />}
+          {!q.deroulant && (q.forme === "cases" || (q.forme !== "pastilles" && q.type === "multi" && q.colonnes)) && (
             <Choix titre="Colonnes" valeur={q.colonnes ?? 3} options={[1, 2, 3, 4].map((n) => ({ id: n, titre: String(n) }))} desactive={lecture} choisir={(n) => regler({ colonnes: n })} />
           )}
         </div>
@@ -476,8 +480,10 @@ function ReglerChamp({ base, vue, c, bloc, lecture, geste, r, apresSuppression }
         </div>
       )}
 
-      <Texte label="Ce que Miya doit en faire" zone valeur={q.consigne ?? ""} desactive={lecture} valider={(v) => regler({ consigne: v })}
-        aide="Une consigne en clair, que Miya lira avec la réponse de l’opticien. Exemple : « Reprendre ce nom sur les devis »." />
+      {q.type === "autonomie"
+        ? <p className="muted">Question d’autorisation : pas de consigne pour Miya ici, l’opticien seul décide de ce que Miya peut faire.</p>
+        : <Texte label="Ce que Miya doit en faire" zone valeur={q.consigne ?? ""} desactive={lecture} valider={(v) => regler({ consigne: v })}
+            aide="Une consigne en clair, que Miya lira avec la réponse de l’opticien. Exemple : « Reprendre ce nom sur les devis »." />}
 
       <label className="fm-champ">
         <span>Placer dans le bloc</span>
