@@ -3,9 +3,14 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { accesDuMagasin } from "@/lib/acces-magasin";
 import { accesDeLaFiche } from "@/lib/versions-action";
 import { reponsesDeBase, type Carte, type Process } from "@/lib/cartes-plateformes";
+import { formationTache, type EssaiCatalogue, type TacheCatalogue } from "@/lib/catalogue-miya";
 import { slug } from "@/lib/connaissances";
 import type { ChampNorme } from "@/lib/norme";
-import type { CatalogueInscription, EtatAcces, FicheInscription } from "@/lib/inscription";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { nombreManquantes, pagesInscription, premiereManquante, reponsesDepuis, type CatalogueInscription, type EtatAcces, type FicheInscription } from "@/lib/inscription";
+
+/** États de formation qui valent « essayée » : la façon de faire a été rejouée ou validée, pas seulement écrite. */
+const ESSAYEE = new Set(["maitrisee", "test_reussi", "validee"]);
 
 /**
  * Le catalogue commun tel que l'inscription le lit : les fiches publiées de « La norme » (logiciels, plateformes,
@@ -36,11 +41,21 @@ export async function catalogueInscription(ownerId: string, leger = false): Prom
   // Sites pour lesquels une façon de faire est écrite (version commune, ou propre à ce magasin, avec ses étapes)
   const versions = ((liens.data ?? []) as { methode_id: string; plateforme: string | null; magasin_id: string | null }[])
     .filter((l) => !l.magasin_id || l.magasin_id === ownerId);
-  const ecrites = new Set<string>();
+  const ecrites = new Set<string>(), essayees = new Set<string>();
   if (versions.length) {
-    const { data: methodes } = await db.from("savoir_faire").select("id, etapes").in("id", [...new Set(versions.map((l) => l.methode_id))]);
-    const avecEtapes = new Set((methodes ?? []).filter((x) => Array.isArray(x.etapes) && x.etapes.length > 0).map((x) => x.id as string));
+    const ids = [...new Set(versions.map((l) => l.methode_id))];
+    const { data } = await db.from("savoir_faire").select("id, owner_id, titre, site, etapes, procedure, publie").in("id", ids);
+    const methodes = (data ?? []) as (TacheCatalogue & { owner_id: string | null })[];
+    const avecEtapes = new Set(methodes.filter((x) => Array.isArray(x.etapes) && x.etapes.length > 0).map((x) => x.id));
     for (const l of versions) if (l.plateforme && avecEtapes.has(l.methode_id)) ecrites.add(slug(l.plateforme));
+    // Essayée : seuls comptent les essais de l'auteur de la façon de faire et ceux de ce magasin, jamais ceux d'un autre
+    const auteurs = [...new Set([ownerId, ...methodes.map((x) => x.owner_id).filter((x): x is string => !!x)])];
+    const { data: essais } = avecEtapes.size
+      ? await db.from("missions").select("id, type, statut, donnees, resultat, created_at").in("owner_id", auteurs)
+          .not("donnees->>savoir_faire_id", "is", null).order("created_at", { ascending: false }).limit(500)
+      : { data: [] };
+    const acquises = new Set(methodes.filter((x) => avecEtapes.has(x.id) && ESSAYEE.has(formationTache(x, (essais ?? []) as EssaiCatalogue[]).statut)).map((x) => x.id));
+    for (const l of versions) if (l.plateforme && acquises.has(l.methode_id)) essayees.add(slug(l.plateforme));
   }
 
   // De la norme, l'inscription ne lit que ce qui sert à poser les questions : valeurs proposées et conditions
@@ -60,13 +75,13 @@ export async function catalogueInscription(ownerId: string, leger = false): Prom
       if (via.length) norme.via = via.join(" ; ");
     }
     const id = `${genre === "plateforme" ? "p" : "m"}:${x.id}`;
-    return { id, genre, nom: x.nom, norme, acces: etatAcces(id, x.nom), methode: ecrites.has(slug(x.nom)) };
+    return { id, genre, nom: x.nom, norme, acces: etatAcces(id, x.nom), methode: ecrites.has(slug(x.nom)), essayee: essayees.has(slug(x.nom)) };
   };
   const propres = (fn.data ?? []) as { id: string; genre: "logiciel" | "verrier"; nom: string; reponses: Record<string, string> | null }[];
   const propre = (x: (typeof propres)[number]): FicheInscription => {
     const norme: Record<string, string> = {};
     for (const [k, v] of Object.entries(x.reponses ?? {})) if (utiles.has(k) && typeof v === "string" && v.trim()) norme[k] = v;
-    return { id: `f:${x.id}`, genre: x.genre, nom: x.nom, norme, acces: etatAcces(`f:${x.id}`, x.nom), methode: ecrites.has(slug(x.nom)) };
+    return { id: `f:${x.id}`, genre: x.genre, nom: x.nom, norme, acces: etatAcces(`f:${x.id}`, x.nom), methode: ecrites.has(slug(x.nom)), essayee: essayees.has(slug(x.nom)) };
   };
   return {
     logiciels: propres.filter((x) => x.genre === "logiciel").map(propre),
@@ -75,4 +90,25 @@ export async function catalogueInscription(ownerId: string, leger = false): Prom
     verriers: propres.filter((x) => x.genre === "verrier").map(propre),
     champs,
   };
+}
+
+/**
+ * « Compléter les réponses manquantes » : combien de questions du formulaire sont encore sans réponse pour ce
+ * magasin, et où est la première. Lecture seule, limitée au magasin demandé ; null si elle n'a pas abouti
+ * (la page qui l'affiche continue sans le compteur).
+ */
+export async function reponsesManquantes(db: SupabaseClient, ownerId: string): Promise<{ nombre: number; premiere: { page: string; question: string } | null } | null> {
+  try {
+    const [{ data: m }, catalogue] = await Promise.all([
+      db.from("magasins").select("parametres, nom, adresse, siret, numero_adeli, finess, telephone, email").eq("owner_id", ownerId).maybeSingle(),
+      catalogueInscription(ownerId),
+    ]);
+    if (!m) return null;
+    const { reponses } = reponsesDepuis(m.parametres as Record<string, unknown> | null, m as Record<string, string | null>);
+    const pages = pagesInscription(catalogue, reponses);
+    return { nombre: nombreManquantes(pages, reponses), premiere: premiereManquante(pages, reponses) };
+  } catch (e) {
+    console.error("Inscription : réponses manquantes illisibles", e);
+    return null;
+  }
 }

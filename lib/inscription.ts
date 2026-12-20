@@ -20,6 +20,8 @@ export type FicheInscription = {
   acces: EtatAcces;
   /** Une façon de faire est écrite pour ce site ; sinon il reste « À montrer ». */
   methode: boolean;
+  /** Cette façon de faire a déjà été essayée avec succès par l'équipe Miya (écrite ne veut pas dire essayée). */
+  essayee?: boolean;
 };
 export type CatalogueInscription = {
   logiciels: FicheInscription[]; plateformes: FicheInscription[]; mutuelles: FicheInscription[]; verriers: FicheInscription[];
@@ -197,6 +199,15 @@ export function etatFiche(cat: CatalogueInscription, fiche: FicheInscription, re
   if (fiche.acces !== "compte") return "Accès à renseigner";
   if (fiche.genre !== "verrier" && !fiche.methode) return "À montrer";
   return "Prête";
+}
+
+/**
+ * Les trois choses à ne pas confondre pour un organisme choisi : sa fiche existe dans le catalogue commun, le
+ * magasin a enregistré son accès, et la façon de faire a été essayée. Aucune ne vaut pour les deux autres.
+ */
+export type EtatsOrganisme = { fiche: "disponible" | "absente"; acces: EtatAcces; methode: "essayee" | "ecrite" | "a_montrer" };
+export function etatsOrganisme(fiche: FicheInscription): EtatsOrganisme {
+  return { fiche: fiche.id ? "disponible" : "absente", acces: fiche.acces, methode: !fiche.methode ? "a_montrer" : fiche.essayee ? "essayee" : "ecrite" };
 }
 
 /** Toutes les pages de l'inscription pour ce magasin : les pages communes, puis une fiche par outil choisi. */

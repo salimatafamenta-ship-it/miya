@@ -1,11 +1,24 @@
 import Link from "next/link";
 import {
-  AUTONOMIE, OPERATIONS, etatFiche, etatPage, fichesChoisies, liste, manquantes, pagesInscription, reponsesDepuis, tailleGrille, texte,
+  AUTONOMIE, OPERATIONS, etatFiche, etatPage, etatsOrganisme, fichesChoisies, liste, manquantes, nombreManquantes, pagesInscription, reponsesDepuis, tailleGrille, texte,
   type CatalogueInscription, type EtatFiche, type FicheInscription,
 } from "@/lib/inscription";
 import { slug } from "@/lib/connaissances";
+import { Bandeau } from "../Bandeau";
 
-type Ligne = { nom: string; etat: string; classe: "succes" | "attention" | ""; detail?: string; lien?: { href: string; texte: string } };
+type Classe = "succes" | "attention" | "";
+type Ligne = {
+  nom: string; etat: string; classe: Classe; detail?: string; lien?: { href: string; texte: string };
+  /** Organisme : fiche, accès et méthode, chacun avec son état (aucun ne vaut pour les autres). */
+  etats?: { texte: string; classe: Classe }[];
+};
+const ETAT_FICHE = { disponible: { texte: "Fiche disponible", classe: "succes" }, absente: { texte: "Fiche à créer par l’équipe Miya", classe: "" } } as const;
+const ETAT_ACCES = {
+  compte: { texte: "Accès configuré", classe: "succes" }, favori: { texte: "Accès à renseigner (adresse seule)", classe: "attention" }, aucun: { texte: "Accès à renseigner", classe: "attention" },
+} as const;
+const ETAT_METHODE = {
+  essayee: { texte: "Méthode essayée", classe: "succes" }, ecrite: { texte: "Méthode écrite, pas encore essayée", classe: "" }, a_montrer: { texte: "À montrer", classe: "" },
+} as const;
 const CLASSE: Record<EtatFiche, Ligne["classe"]> = { "Prête": "succes", "À compléter": "attention", "Accès à renseigner": "attention", "À montrer": "" };
 const completer = (page: string) => ({ href: `/bienvenue?page=${encodeURIComponent(page)}`, texte: "Compléter" });
 const ACCES = { href: "/espace/acces", texte: "Sites et accès" };
@@ -47,14 +60,22 @@ export function VueConfiguration({ catalogue, magasin: m, robots }: { catalogue:
   const ligneFiche = (f: FicheInscription): Ligne => {
     const etat = etatFiche(catalogue, f, rep);
     const premiere = pages.find((p) => p.fiche === f.nom && p.onglet === 2);
-    const detail =
-      etat === "À compléter" ? "Des questions de sa fiche sont sans réponse."
-      : etat === "Accès à renseigner" ? "Miya n’a pas votre identifiant pour ce site."
-      : etat === "À montrer" ? "Miya n’a pas encore appris ce site : l’équipe Miya doit le lui montrer avant le premier dossier."
-      : undefined;
+    const e = etatsOrganisme(f);
+    const nonUtilise = etat === "Prête" && /je ne (l['’])?utilise pas|je ne commande pas/i.test(texte(rep[`${f.genre === "verrier" ? "verrier" : "plateforme"}-${slug(f.nom)}.canal`]));
+    const manque = [
+      etat === "À compléter" ? "des questions de sa fiche sont sans réponse" : "",
+      !nonUtilise && e.acces !== "compte" ? "Miya n’a pas votre identifiant pour ce site" : "",
+      !nonUtilise && e.methode === "a_montrer" && f.genre !== "verrier" ? "l’équipe Miya doit lui montrer ce site avant le premier dossier" : "",
+      !nonUtilise && e.methode === "ecrite" ? "sa méthode n’a pas encore été essayée : le premier dossier sera à vérifier" : "",
+    ].filter(Boolean);
+    const detail = nonUtilise ? "Vous avez indiqué ne pas l’utiliser." : manque.length ? `Il manque : ${manque.join(" ; ")}.` : undefined;
     return {
       nom: f.nom, etat, classe: CLASSE[etat], detail,
-      lien: etat === "À compléter" && premiere ? completer(premiere.id) : etat === "Accès à renseigner" ? ACCES : undefined,
+      etats: [
+        ETAT_FICHE[e.fiche], ETAT_ACCES[e.acces], ETAT_METHODE[e.methode],
+        { texte: etat === "À compléter" ? "Réponses à compléter" : "Réponses complètes", classe: etat === "À compléter" ? "attention" : "succes" },
+      ],
+      lien: etat === "À compléter" && premiere ? completer(premiere.id) : !nonUtilise && e.acces !== "compte" ? ACCES : undefined,
     };
   };
   const organismes: [string, FicheInscription[]][] = [["Plateformes de tiers payant", choisies.plateformes], ["Mutuelles en direct", choisies.mutuelles], ["Verriers", choisies.verriers]];
@@ -153,20 +174,27 @@ export function VueConfiguration({ catalogue, magasin: m, robots }: { catalogue:
     },
   ];
   const aRegler = lignes.flatMap((g) => g.lignes).filter((l) => l.classe === "attention").length;
+  const sansReponse = nombreManquantes(pages, rep);
   const plusTard = liste((parametres.inscription as { plus_tard?: string[] } | undefined)?.plus_tard).length;
 
   return (
     <main className="insc insc-config">
-      <header className="insc-tete">
-        <span className="site-wordmark">miya</span>
-        <h1>Configuration du magasin</h1>
-      </header>
+      <Bandeau magasin={texte(rep.nom)}>
+        <Link className="link insc-quitter" href="/espace">Aller à mon espace</Link>
+      </Bandeau>
       <section className="insc-config-corps">
+        <div className="insc-titre">
+          <div>
+            <h1>Configuration du magasin</h1>
+            <p className="muted">Ce que Miya a de votre magasin, ligne par ligne, avec ce qui manque et où le compléter.</p>
+          </div>
+        </div>
         <div className="insc-config-resume">
           <div>
             <h2>{aRegler ? `${aRegler} point${aRegler > 1 ? "s" : ""} à régler` : "Tout est renseigné"}</h2>
             <p className="muted">
               Vos réponses sont enregistrées. Vous pouvez commencer maintenant : avant chaque opération, Miya vous dit ce qui lui manque.
+              {sansReponse > 0 ? ` ${sansReponse} question${sansReponse > 1 ? "s" : ""} sans réponse.` : ""}
               {plusTard > 0 ? ` ${plusTard} page${plusTard > 1 ? "s" : ""} laissée${plusTard > 1 ? "s" : ""} pour plus tard.` : ""}
             </p>
           </div>
@@ -182,9 +210,13 @@ export function VueConfiguration({ catalogue, magasin: m, robots }: { catalogue:
               <h3>{g.titre}</h3>
               <ul>
                 {g.lignes.map((l) => (
-                  <li key={l.nom}>
-                    <div><strong>{l.nom}</strong>{l.detail && <small className="muted">{l.detail}</small>}</div>
-                    <span className={`chip ${l.classe}`}>{l.etat}</span>
+                  <li key={l.nom} className={l.etats ? "organisme" : undefined}>
+                    <div>
+                      <strong>{l.nom}</strong>
+                      {l.etats && <span className="insc-config-etats">{l.etats.map((e) => <span key={e.texte} className={`chip ${e.classe}`}>{e.texte}</span>)}</span>}
+                      {l.detail && <small className="muted">{l.detail}</small>}
+                    </div>
+                    {!l.etats && <span className={`chip ${l.classe}`}>{l.etat}</span>}
                     {l.lien ? <Link className="btn secondary petit" href={l.lien.href}>{l.lien.texte}</Link> : <span />}
                   </li>
                 ))}
