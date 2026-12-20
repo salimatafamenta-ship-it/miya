@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BROUILLONS, CHOIX_DEPART, PARCOURS, choixDepart } from "../lib/departs";
+import { BROUILLONS, CHOIX_DEPART, PARCOURS, choixDepart, consigneApresAccord } from "../lib/departs";
 import { conditionsManquantes, consigneDepartParcours, departDansParcours } from "../lib/points-depart";
 import { suiteDeVente } from "../lib/vente";
 import {
@@ -259,12 +259,21 @@ test("vue opticien : un point de départ repère les actions déjà faites, que 
   // Et la consigne « Point de départ » que la nouvelle vente écrit au-dessus, mot pour mot.
   const titres = new Map([...catalogue].map(([id, a]) => [id, a.titre]));
   const lignes = consignesRobot("pec_envoyee", { dejaRealise, brouillon: true, parcours: leParcours, titres });
-  assert.match(lignes[0], /^Garde-fous \(à respecter strictement\) :\n- La demande a déjà été envoyée/);
-  assert.equal(lignes[1], `Déjà réalisé par le magasin : ${dejaRealise}. Vérifie-le dans le logiciel sans le refaire, puis reprends à l’étape suivante.`);
-  assert.equal(lignes[2], consigneDepartParcours(departDansParcours(leParcours.etapes, titres, dejaRealise)));
-  assert.match(lignes[2], /commence directement à l'action « Demander la prise en charge »/);
-  // Choix 5 : les garde-fous changent avec la réponse sur la commande.
-  assert.match(consignesRobot("commande", { commandePartie: null, brouillon: false })[0], /ne sait pas si la commande est partie/);
+  assert.equal(lignes[0], "Où en est le dossier : 3. PEC envoyée, réponse attendue.");
+  assert.match(lignes[1], /^Garde-fous \(à respecter strictement\) :\n- La demande a déjà été envoyée/);
+  assert.equal(lignes[2], `Déjà réalisé par le magasin : ${dejaRealise}. Vérifie-le dans le logiciel sans le refaire, puis reprends à l’étape suivante.`);
+  assert.equal(lignes[3], consigneDepartParcours(departDansParcours(leParcours.etapes, titres, dejaRealise)));
+  assert.match(lignes[3], /commence directement à l'action « Demander la prise en charge »/);
+  assert.equal(lignes.length, 4);
+  // Choix 5 : les garde-fous et « Où en est le dossier » changent avec la réponse sur la commande.
+  const doute = consignesRobot("commande", { commandePartie: null, brouillon: false });
+  assert.match(doute[1], /ne sait pas si la commande est partie/);
+  assert.match(consignesRobot("commande", { commandePartie: true, brouillon: false })[0], / · commande déjà partie\.$/);
+  // Le réglage du magasin « Après l'accord » arrive au robot pour les choix 2 à 4, comme dans creerVente.
+  const arret = consignesRobot("accord_recu", { brouillon: false, apresAccord: "Il s’arrête" });
+  assert.equal(arret.at(-1), consigneApresAccord("accord_recu", "Il s’arrête"));
+  assert.match(arret.at(-1)!, /arrête-toi et préviens l'opticien/);
+  assert.equal(consignesRobot("facture", { brouillon: false, apresAccord: "Il s’arrête" }).length, 2);
 });
 
 test("paramétrage : « Miya commence à » s'écrit en choisissant l'action, sans effacer le texte de la créatrice", () => {

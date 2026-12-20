@@ -79,7 +79,7 @@ export type ParcoursSuivi = {
   texte?: string;
   /** Mission : ce que gardeMission décide pour ce magasin. */
   garde?: { creer: boolean; message: string | null; consignes: string[] } | null;
-  /** Mission : les garde-fous du choix et, pour un brouillon, le point de départ, écrits au-dessus des étapes. */
+  /** Mission : « Où en est le dossier », les garde-fous du choix, le point de départ d'un brouillon et la suite après l'accord, écrits au-dessus des étapes. */
   consignes?: string[];
 };
 
@@ -127,6 +127,7 @@ export function VueOpticien({ formulaire, titre, etat, raison, suivis, brouillon
               <details className="pt-details">
                 <summary>Ce que « Nouvelle vente » écrit au robot pour ce choix, au-dessus des étapes</summary>
                 <pre className="pt-texte">{s.consignes.join("\n")}</pre>
+                <small className="muted">Au lancement s’y ajoutent les autorisations du magasin (plus bas), le client et la fiche de la vente.</small>
               </details>
             )}
             {s.etapes.length ? (

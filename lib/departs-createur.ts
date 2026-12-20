@@ -2,7 +2,7 @@
 // les réglages fins d'un départ, les étapes retenues pour un cas donné et le premier obstacle d'un parcours
 // pour un magasin. Fonctions pures : aucune lecture, aucune écriture.
 import { z } from "zod";
-import { brouillonPourMagasin, cibleDuChoix, consignesDuChoix, type ChoixDepart, type CibleDepart, type LigneBrouillon } from "./departs";
+import { CHOIX_DEPART, brouillonPourMagasin, cibleDuChoix, consigneApresAccord, consignesDuChoix, type ChoixDepart, type CibleDepart, type LigneBrouillon } from "./departs";
 import { MARQUE_DEPART, actionsDepart, consigneDepartParcours, debutDepuis, departDansParcours, etapesPourVente } from "./points-depart";
 import { blocRegles, procedureDepuisEtapes, type Etape, type MiniTache } from "./taches-miya";
 import { COUVERTURES, CONDITIONS_VENTE, RESPONSABLES_VERRES, TYPES_OPTIQUES, type ChoixVente } from "./vente";
@@ -430,17 +430,28 @@ export function texteRobot(
 }
 
 /**
- * Les lignes que « Nouvelle vente » écrit dans la mission pour un choix, au-dessus des étapes : les garde-fous du
- * choix (consignesDuChoix), le « déjà réalisé » du brouillon et la consigne « Point de départ » (départDansParcours).
- * Mêmes textes que creerVente, pour que la créatrice lise ce que le robot lit.
+ * Les lignes que « Nouvelle vente » écrit dans la mission pour un choix, au-dessus des étapes : « Où en est le
+ * dossier », les garde-fous du choix (consignesDuChoix), le « déjà réalisé » du brouillon, la consigne « Point de
+ * départ » (départDansParcours) et la suite après l'accord selon le réglage du magasin (consigneApresAccord).
+ * Mêmes textes que creerVente, pour que la créatrice lise ce que le robot lit. Les autorisations du magasin, le
+ * client et la fiche de la vente s'y ajoutent au lancement.
  */
 export function consignesRobot(choix: ChoixDepart["id"], o: {
   commandePartie?: boolean | null; dejaRealise?: string | null; brouillon: boolean;
   parcours?: { etapes: readonly Etape[] } | null; titres?: ReadonlyMap<string, string>;
+  /** Renouvellement adapté (cible « ra ») : précisé dans « Où en est le dossier ». */
+  ra?: boolean;
+  /** Réponse du magasin à « Après l'accord de la mutuelle » (habitudesVente(...).apresAccord). */
+  apresAccord?: string | null;
 }): string[] {
-  const lignes = [`Garde-fous (à respecter strictement) :\n${consignesDuChoix(choix, { commandePartie: o.commandePartie }).map((l) => `- ${l}`).join("\n")}`];
+  const c = CHOIX_DEPART.find((x) => x.id === choix);
+  const suite = o.commandePartie === true ? " · commande déjà partie" : o.commandePartie === false ? " · commande à passer" : "";
+  const lignes = c ? [`Où en est le dossier : ${c.numero}. ${c.label}${o.ra ? " · Renouvellement adapté" : ""}${suite}.`] : [];
+  lignes.push(`Garde-fous (à respecter strictement) :\n${consignesDuChoix(choix, { commandePartie: o.commandePartie }).map((l) => `- ${l}`).join("\n")}`);
   if (o.dejaRealise) lignes.push(`Déjà réalisé par le magasin : ${o.dejaRealise}. Vérifie-le dans le logiciel sans le refaire, puis reprends à l’étape suivante.`);
   if (o.brouillon && o.parcours) lignes.push(consigneDepartParcours(departDansParcours(o.parcours.etapes, o.titres ?? new Map(), o.dejaRealise ?? "")));
+  const apres = consigneApresAccord(choix, o.apresAccord);
+  if (apres) lignes.push(apres);
   return lignes;
 }
 

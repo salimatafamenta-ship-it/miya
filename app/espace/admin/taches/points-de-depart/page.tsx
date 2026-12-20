@@ -16,6 +16,7 @@ import { suiteDeVente } from "@/lib/vente";
 import { ETAPE_LIBELLE } from "@/lib/dossiers";
 import { actionsDepart, departDansParcours } from "@/lib/points-depart";
 import { gardeMission, operationsDuSavoir } from "@/lib/garde-mission";
+import { habitudesVente } from "@/lib/vente-habitudes";
 import { lignesRegles, reponsesDesFiches } from "@/lib/versions-action";
 import { avecReglagesDeBase, type Connaissances } from "@/lib/connaissances-serveur";
 import { chargerDefautsPlateformes } from "@/lib/cartes-plateformes";
@@ -180,9 +181,11 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
         ? gardeMission(operationsDuSavoir({ id: t.id, declencheur: t.declencheur }), parametresMagasin, autonomieMagasin, "vente", t.titre) : null;
       const texte = garde?.creer ? texteRobot({ id: t.id, etapes: etapesDe(t), procedure: t.procedure,
         regles: t.commun_valide_le ? lignesRegles(t.regles) : [] }, catalogue, liens, ctx, { vente, dejaRealise }) : undefined;
-      // Au-dessus des étapes : les garde-fous du choix, le « déjà réalisé » et le point de départ (creerVente).
+      // Au-dessus des étapes : « Où en est le dossier », les garde-fous du choix, le « déjà réalisé », le point de départ
+      // et la suite après l'accord réglée par le magasin (creerVente).
       const consignes = principal && missionPrevue
-        ? consignesRobot(c.id, { commandePartie: variante.commandePartie, dejaRealise, brouillon: r.genre === "point", parcours: { etapes: etapesDe(t) }, titres })
+        ? consignesRobot(c.id, { commandePartie: variante.commandePartie, dejaRealise, brouillon: r.genre === "point", parcours: { etapes: etapesDe(t) }, titres,
+          ra: variante.cible.depart === "ra", apresAccord: habitudesVente(parametresMagasin).apresAccord })
         : undefined;
       return [{ id: t.id, titre: t.titre, role: x.role, ...res, resume: resumeEtapes(res.etapes), texte, consignes,
         garde: garde && { creer: garde.creer, message: garde.message, consignes: garde.consignes } }];
