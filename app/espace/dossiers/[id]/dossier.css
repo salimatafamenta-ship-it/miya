@@ -1,0 +1,132 @@
+/* Fiche dossier : en-tête compact, six vrais onglets, une rubrique à la fois.
+   Couleurs uniquement par les variables du thème (clair et sombre). */
+
+/* ---------- Une rubrique à la fois, à toutes les largeurs ---------- */
+.fiche-dossier[data-section-active] [data-section-dossier] { display: none; }
+.fiche-dossier[data-section-active="vue-ensemble"] [data-section-dossier="vue-ensemble"],
+.fiche-dossier[data-section-active="equipements"] [data-section-dossier="equipements"],
+.fiche-dossier[data-section-active="conversation"] [data-section-dossier="conversation"],
+.fiche-dossier[data-section-active="documents"] [data-section-dossier="documents"],
+.fiche-dossier[data-section-active="prise-en-charge"] [data-section-dossier="prise-en-charge"],
+.fiche-dossier[data-section-active="facturation"] [data-section-dossier="facturation"] { display: flex; flex-direction: column; }
+/* L'écran du robot en direct : dans la vue d'ensemble et la conversation ; ailleurs, un simple rappel */
+.fiche-dossier .zone-direct { display: none; }
+.fiche-dossier:is([data-section-active="vue-ensemble"], [data-section-active="conversation"]) .zone-direct { display: block; }
+.fiche-dossier .rappel-direct { display: flex; }
+.fiche-dossier:is([data-section-active="vue-ensemble"], [data-section-active="conversation"]) .rappel-direct { display: none; }
+.fiche-dossier { gap: 16px; }
+
+/* ---------- En-tête ---------- */
+.fiche-dossier .fil-dossier { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 14px; color: var(--muted); min-width: 0; }
+.fiche-dossier .fil-dossier .retour { min-height: 36px; }
+.fiche-dossier .fil-dossier .fil-courant { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.fiche-dossier .tete-dossier { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; }
+.fiche-dossier .tete-dossier > div:first-child { min-width: 0; flex: 1 1 320px; }
+.fiche-dossier .tete-titre { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.fiche-dossier .tete-titre h1 { margin: 0; overflow-wrap: anywhere; }
+.fiche-dossier .tete-sous { margin: 4px 0 0; display: flex; flex-wrap: wrap; gap: 4px 8px; font-size: 14px; color: var(--muted); }
+.fiche-dossier .tete-sous span + span::before { content: "/"; margin-right: 8px; color: var(--border); }
+.fiche-dossier .tete-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fiche-dossier .tete-actions form { margin: 0; }
+.fiche-dossier .seulement-etroit { display: none; }
+@media (max-width: 1100px) {
+  .fiche-dossier .seulement-large { display: none; }
+  .fiche-dossier .seulement-etroit { display: flex; }
+}
+
+/* Petit menu (« Changer d'étape », « Plus ») */
+.fiche-dossier .menu-dossier { position: relative; }
+.fiche-dossier .menu-dossier-panneau { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 260px; max-width: min(340px, calc(100vw - 32px));
+  display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); box-shadow: var(--shadow-lg); }
+.fiche-dossier .menu-dossier-panneau[hidden] { display: none; }
+.fiche-dossier .menu-dossier-panneau form { display: flex; flex-direction: column; gap: 8px; margin: 0; }
+.fiche-dossier .menu-dossier-panneau button, .fiche-dossier .menu-dossier-panneau .btn { width: 100%; justify-content: flex-start; }
+.fiche-dossier .menu-dossier-panneau select { width: 100%; }
+@media (max-width: 600px) {
+  .fiche-dossier .menu-dossier { position: static; }
+  .fiche-dossier .tete-actions { position: relative; width: 100%; }
+  .fiche-dossier .menu-dossier-panneau { left: 0; right: 0; max-width: none; }
+}
+
+/* ---------- Bandeau « Instructions de la vente » / « Parcours du dossier » ---------- */
+.fiche-dossier .bandeau-parcours > summary { gap: 8px 16px; flex-wrap: wrap; justify-content: flex-start; }
+.fiche-dossier .bandeau-parcours > summary .bandeau-resume { flex: 1 1 240px; min-width: 0; font-weight: 400; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.fiche-dossier .bandeau-parcours > summary svg { margin-left: auto; }
+.fiche-dossier .bandeau-parcours .depliable-corps { gap: 16px; }
+.fiche-dossier .bandeau-parcours ol { margin: 0; padding-left: 20px; }
+.fiche-dossier .parcours-bloque { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+
+/* ---------- Mission qui attend l'opticien ---------- */
+.fiche-dossier .blocage-mission .blocage-etape { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.fiche-dossier .blocage-mission .actions-ligne form { margin: 0; }
+
+/* ---------- Onglets ---------- */
+.fiche-dossier .onglets-dossier { align-items: center; }
+.fiche-dossier .onglets-dossier a { position: relative; gap: 6px; border: 1px solid var(--border); color: var(--text); background: var(--card); }
+.fiche-dossier .onglets-dossier a[aria-current="location"] { background: var(--primary); color: var(--primary-text); border-color: var(--primary); }
+.fiche-dossier .onglets-dossier a.onglet-sous-dossiers { margin-left: auto; border-color: transparent; background: transparent; color: var(--muted); }
+.fiche-dossier .onglets-dossier a.onglet-sous-dossiers:hover { color: var(--text); background: var(--hover); }
+.fiche-dossier .onglet-pastille { width: 8px; height: 8px; border-radius: 999px; background: var(--warn); flex: none; }
+.fiche-dossier .onglets-dossier a[aria-current="location"] .onglet-pastille { background: var(--primary-text); }
+.fiche-dossier [data-section-dossier] { scroll-margin-top: 136px; }
+
+/* ---------- Vue d'ensemble ---------- */
+.fiche-dossier .ou-en-est { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px 24px; }
+.fiche-dossier .ou-en-est h2 { margin: 0; }
+.fiche-dossier .ou-en-est dl { margin: 8px 0 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; font-size: 14px; }
+.fiche-dossier .ou-en-est dt { color: var(--muted); }
+.fiche-dossier .ou-en-est dd { margin: 0; overflow-wrap: anywhere; }
+.fiche-dossier .vue-colonnes { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
+.fiche-dossier .vue-colonnes > * { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+/* Ces deux blocs de la vue d'ensemble sont des grilles, pas des colonnes simples */
+.fiche-dossier.fiche-dossier[data-section-active="vue-ensemble"] .vue-colonnes { display: grid; }
+.fiche-dossier.fiche-dossier[data-section-active="vue-ensemble"] .ou-en-est { display: grid; }
+.fiche-dossier .infos-resume { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.fiche-dossier .infos-resume li { display: flex; justify-content: space-between; gap: 12px; }
+.fiche-dossier .infos-resume li span:last-child { font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.fiche-dossier .infos-resume li.infos-fort { padding: 8px 12px; border-radius: var(--radius-champ); background: var(--sidebar); }
+.fiche-dossier .valeur-absente { color: var(--muted); font-weight: 400 !important; font-style: italic; }
+@media (max-width: 1100px) {
+  .fiche-dossier .vue-colonnes { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .fiche-dossier .ou-en-est { grid-template-columns: minmax(0, 1fr); }
+  .fiche-dossier .ou-en-est dl { grid-template-columns: minmax(0, 1fr); }
+  .fiche-dossier .ou-en-est dd { margin-bottom: 4px; }
+}
+
+/* ---------- Conversation ---------- */
+.fiche-dossier .apercu-fil .bulles { max-height: 360px; }
+.fiche-dossier .messages-precedents { align-self: center; }
+.fiche-dossier .saisie .saisie-aide { margin: 0; font-size: 13px; color: var(--muted); }
+.fiche-dossier .saisie.note-seule { border-style: dashed; background: var(--bg); }
+.fiche-dossier .saisie .saisie-erreur { margin: 0; color: var(--err); font-size: 14px; }
+
+/* ---------- Vues courtes (équipements, prise en charge, facturation) ---------- */
+.fiche-dossier .vues-courtes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.fiche-dossier .vue-courte { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px 16px; background: var(--bg); min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.fiche-dossier .vue-courte h3 { margin: 0; }
+.fiche-dossier .lignes-info { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; font-size: 14px; }
+.fiche-dossier .lignes-info dt { color: var(--muted); }
+.fiche-dossier .lignes-info dd { margin: 0; overflow-wrap: anywhere; }
+.fiche-dossier .lignes-info dd small { display: block; color: var(--muted); font-size: 13px; }
+@media (max-width: 600px) {
+  .fiche-dossier .lignes-info { grid-template-columns: minmax(0, 1fr); }
+  .fiche-dossier .lignes-info dd { margin-bottom: 6px; }
+}
+
+/* ---------- Documents ---------- */
+.fiche-dossier .filtres-documents { display: flex; flex-wrap: wrap; gap: 8px; }
+.fiche-dossier .filtres-documents button[aria-pressed="true"] { background: var(--primary); color: var(--primary-text); border-color: var(--primary); }
+.fiche-dossier .doc-genre { margin-left: 4px; }
+.fiche-dossier .doc-manquant { border-style: dashed !important; }
+
+/* ---------- Prise en charge ---------- */
+.fiche-dossier .pec-organisme { display: flex; flex-direction: column; gap: 4px; }
+.fiche-dossier .pec-organisme h3 { margin: 8px 0 0; }
+.fiche-dossier .pec-envoi { margin: 0; font-size: 14px; }
+
+/* ---------- Facturation ---------- */
+.fiche-dossier .facture-fiche { border-top: 1px solid var(--border); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.fiche-dossier .facture-fiche:first-of-type { border-top: 0; padding-top: 0; }
+.fiche-dossier .facture-tete { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
