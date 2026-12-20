@@ -4,10 +4,10 @@ import { useMemo, useRef, useState } from "react";
 import {
   AUTONOMIE, ONGLETS, SECTIONS_GRILLE, etatFiche, etatPage, fichesChoisies, idGrille, lignesRemplies, liste, manquantes, pagesInscription, tailleGrille, texte,
   type CatalogueInscription, type EtatFiche, type FicheInscription, type Grille, type LigneGrille, type Page, type Question, type Reponses,
-  type SectionGrille, type Valeur,
+  type EnvoiInscription, type SectionGrille, type Valeur,
 } from "@/lib/inscription";
 import { slug } from "@/lib/connaissances";
-import { enregistrerInscription, type EnvoiInscription } from "./actions";
+import { enregistrerInscription } from "./actions";
 
 type Depart = { position: string; plusTard: string[]; commence: boolean };
 type Props = {

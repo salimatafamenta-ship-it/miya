@@ -35,6 +35,12 @@ export type Question = {
   /** Choix qui excluent tous les autres (« Aucun »). */
   exclusifs?: string[];
   colonnes?: number; unite?: string; facultatif?: boolean; large?: boolean; court?: boolean;
+  /** Choix unique présenté en liste déroulante (logiciel). */
+  deroulant?: boolean;
+  /** Accord du compteur d'une liste à cocher : « 3 sélectionnées » (plateformes, mutuelles). */
+  feminin?: boolean;
+  /** Libellé de la case « Autre » d'une liste à cocher (« Autre plateforme »). */
+  libelleAutre?: string;
   /** Valeur proposée (réglage du créateur ou réponse générale du magasin) : jamais enregistrée sans validation. */
   propose?: Valeur; origine?: string;
 };
@@ -49,10 +55,11 @@ export type Page = {
   fiche?: string;
 };
 
+/** court : le libellé de la pastille, en haut du formulaire. */
 export const ONGLETS = [
-  { n: 1, titre: "Mon magasin" },
-  { n: 2, titre: "Mes outils" },
-  { n: 3, titre: "Mes habitudes et autorisations" },
+  { n: 1, titre: "Mon magasin", court: "Mon magasin" },
+  { n: 2, titre: "Mes outils", court: "Mes outils" },
+  { n: 3, titre: "Mes habitudes et autorisations", court: "Autorisations" },
 ] as const;
 
 /** Les trois réponses d'autonomie : libellé affiché à l'opticien, valeur enregistrée (celle de « Ce que Miya sait »). */
@@ -250,14 +257,14 @@ export function pagesInscription(cat: CatalogueInscription, rep: Reponses): Page
   pages.push({
     id: "2A", onglet: 2, titre: "Votre logiciel et vos plateformes",
     questions: [
-      q("logiciel", "Quel logiciel utilisez-vous ?", "choix", { options: cat.logiciels.map((l) => l.nom), autre: true }),
-      q("logiciel_url", "Adresse de connexion du logiciel", "texte", {
-        facultatif: true, aide: "L’adresse que vous tapez dans votre navigateur pour l’ouvrir.",
-        ...(adresseConnue ? { propose: adresseConnue, origine: "Adresse connue de Miya" } : {}),
+      q("logiciel", "Quel logiciel utilisez-vous ?", "choix", { options: cat.logiciels.map((l) => l.nom), autre: true, deroulant: true }),
+      q("logiciel_url", "Adresse du logiciel", "texte", {
+        facultatif: true,
+        ...(adresseConnue ? { propose: adresseConnue, origine: `Adresse proposée pour ${logiciel}` } : {}),
       }),
-      q("plateformes", "Quelles plateformes de tiers payant utilisez-vous ?", "multi", {
-        large: true, colonnes: 4, autre: true, options: cat.plateformes.map((x) => x.nom),
-        aide: "Cochez seulement celles que vous utilisez. Rien n’est coché d’avance.",
+      q("plateformes", "Quelles plateformes utilisez-vous ?", "multi", {
+        large: true, colonnes: 4, autre: true, libelleAutre: "Autre plateforme", feminin: true, options: cat.plateformes.map((x) => x.nom),
+        aide: "Rien n’est coché d’avance. Vous ne verrez ensuite que les questions utiles aux outils sélectionnés.",
       }),
     ],
   });
@@ -272,16 +279,16 @@ export function pagesInscription(cat: CatalogueInscription, rep: Reponses): Page
   pages.push({
     id: "2B2", onglet: 2, titre: "Vos mutuelles en direct",
     questions: [
-      q("mutuelles_direct", "Utilisez-vous aussi des mutuelles en direct, sans plateforme ?", "choix", { large: true, options: ["Oui", "Non", "À compléter"] }),
+      q("mutuelles_direct", "Utilisez-vous aussi des mutuelles en direct ?", "choix", { large: true, options: ["Oui", "Non", "À compléter"], aide: "En direct : sur le site de la mutuelle, sans passer par une plateforme." }),
       ...(texte(rep.mutuelles_direct) === "Oui"
-        ? [q("mutuelles", "Lesquelles ?", "multi", { large: true, colonnes: 3, autre: true, options: cat.mutuelles.map((x) => x.nom) })] : []),
+        ? [q("mutuelles", "Lesquelles ?", "multi", { large: true, colonnes: 4, autre: true, libelleAutre: "Autre mutuelle", feminin: true, options: cat.mutuelles.map((x) => x.nom) })] : []),
     ],
   });
   pages.push({
     id: "2B2R", onglet: 2, titre: "Vos réseaux de soins",
     questions: [
-      q("reseaux", "De quels réseaux de soins êtes-vous partenaire ?", "multi", {
-        large: true, colonnes: 4, autre: true, options: RESEAUX, exclusifs: ["Aucun", "À vérifier"],
+      q("reseaux", "De quels réseaux êtes-vous partenaire ?", "multi", {
+        large: true, colonnes: 4, autre: true, libelleAutre: "Autre réseau", options: RESEAUX, exclusifs: ["Aucun", "À vérifier"],
         aide: "Un réseau est un partenariat du magasin. Ce n’est pas le site où part la demande.",
       }),
     ],
@@ -289,8 +296,15 @@ export function pagesInscription(cat: CatalogueInscription, rep: Reponses): Page
   pages.push({
     id: "2B3", onglet: 2, titre: "Vos verriers",
     questions: [
-      q("verriers", "Avec quels verriers travaillez-vous ?", "multi", { large: true, colonnes: 4, autre: true, options: cat.verriers.map((x) => x.nom) }),
+      q("verriers", "Avec quels verriers travaillez-vous ?", "multi", { large: true, colonnes: 4, autre: true, libelleAutre: "Autre verrier", options: cat.verriers.map((x) => x.nom) }),
       ...(liste(rep.verriers).length ? [q("verrier_principal", "Lequel est votre verrier principal ?", "choix", { large: true, options: liste(rep.verriers) })] : []),
+    ],
+  });
+  pages.push({
+    id: "2B3F", onglet: 2, titre: "Vos montures",
+    questions: [
+      q("stock.fournisseurs", "Vos fournisseurs de montures principaux", "zone", { facultatif: true, large: true, aide: "Les noms suffisent. Leurs accès se renseignent dans « Sites et accès », jamais ici." }),
+      q("vente.monture_saisie", "Saisie de la monture sur le devis", "choix", { large: true, options: ["Depuis le stock (code-barre)", "Saisie manuelle", "Les deux"] }),
     ],
   });
   pages.push({
@@ -306,7 +320,7 @@ export function pagesInscription(cat: CatalogueInscription, rep: Reponses): Page
   });
   const toutes = [...choisies.plateformes, ...choisies.mutuelles, ...choisies.verriers];
   pages.push({
-    id: "2C", onglet: 2, titre: "Vos fiches",
+    id: "2C", onglet: 2, titre: "Voulez-vous compléter les fiches choisies ?",
     intro: toutes.length ? "Une fiche par outil choisi. Complétez-les maintenant ou plus tard : Miya vous dira ce qui manque avant l’opération concernée."
       : "Vous n’avez encore choisi aucune plateforme, mutuelle ni verrier. Revenez aux pages précédentes pour les cocher.",
     questions: [], blocs: [{ type: "fiches" }],
@@ -363,7 +377,7 @@ export function pagesInscription(cat: CatalogueInscription, rep: Reponses): Page
     ],
   });
   pages.push({
-    id: "3C", onglet: 3, titre: "Préparer le dossier", intro: "Une réponse par opération. Sans réponse, Miya vous demande avant de le faire.",
+    id: "3C", onglet: 3, titre: "Préparer le dossier", intro: "Que confiez-vous à Miya ? Une réponse par opération. Sans réponse, Miya vous demande avant de le faire.",
     questions: [
       auto("auto.visite"), auto("auto.devis"), auto("auto.vente"),
       q("apres_accord", "Après l’accord de la mutuelle, que fait Miya ?", "choix", {
@@ -379,9 +393,15 @@ export function pagesInscription(cat: CatalogueInscription, rep: Reponses): Page
     id: "3E", onglet: 3, titre: "Vos commandes",
     questions: [
       auto("auto.commande"), auto("auto.commande_lentilles"), auto("auto.relance_fournisseur"),
+    ],
+  });
+  pages.push({
+    id: "3E2", onglet: 3, titre: "Vos habitudes de commande",
+    questions: [
       q("commande.montage", "Qui fait le montage ?", "choix", { options: ["Au magasin", "Par le verrier", "Selon la monture"] }),
       q("commande.detourage", "Télédétourage", "choix", { options: ["Oui", "Non", "Selon le verrier"] }),
       q("commande.delai", "Délai habituel de livraison des verres", "nombre", { unite: "jours", court: true }),
+      q("commande.secours", "Vos fournisseurs de secours", "texte", { facultatif: true, aide: "Ceux que Miya peut vous proposer quand le fournisseur habituel ne peut pas livrer. Elle ne commande jamais ailleurs sans vous." }),
     ],
   });
   pages.push({
@@ -405,7 +425,18 @@ export function pagesInscription(cat: CatalogueInscription, rep: Reponses): Page
       }),
       ...(/quelques jours/i.test(texte(rep.facturer_quand)) ? [q("facture.jours_apres_accord", "Combien de jours après l’accord ?", "nombre", { unite: "jours", court: true })] : []),
       q("devis_signe", "Faut-il le devis signé pour facturer ?", "choix", { options: ["Selon ce qu’exige la mutuelle", "Toujours", "Non, sauf si la mutuelle l’exige"] }),
+      q("facture.signature_devis", "Signature du devis normalisé", "choix", {
+        large: true, options: ["Lien envoyé au client (signature sur son téléphone)", "Sur tablette ou écran dans Miya, en magasin", "Envoyé à l'opticien qui fait signer", "Papier, puis scan"],
+      }),
+    ],
+  });
+  pages.push({
+    id: "3G2", onglet: 3, titre: "Facturer et télétransmettre", intro: "Qui émet la facture, qui télétransmet et comment la facture part.",
+    questions: [
       auto("auto.facture"), auto("auto.teletransmission"), auto("auto.envoi_facture"),
+      q("facture.exemplaire", "Facture envoyée à la mutuelle", "choix", {
+        options: ["Pas besoin (télétransmission)", "Sur le portail", "Par email", "Par courrier"], aide: "Votre habitude. La fiche d’une plateforme peut prévoir autre chose.",
+      }),
     ],
   });
   pages.push({
@@ -585,6 +616,74 @@ export function reglagesEnClair(cat: CatalogueInscription, rep: Reponses): Recor
   }
   return r;
 }
+
+// ---------------------------------------------------------------------------- Enregistrer une page
+
+export type EnvoiInscription = {
+  /** Seulement les réponses présentées et touchées sur la page quittée. */
+  reponses: Record<string, unknown>;
+  /** Page où l'opticien arrive (pour « Reprendre où j'en étais »). */
+  position: string;
+  /** Page quittée, et si elle l'a été par « Compléter plus tard ». */
+  vue?: string; plusTard?: boolean;
+  sortie?: "terminer" | "quitter" | "acces" | null;
+};
+
+const COLONNES_IDENTITE = ["nom", "siret", "numero_adeli", "finess", "telephone", "email"] as const;
+/** Ce que l'enregistrement lit du magasin : ses réglages et son identité. Jamais son niveau d'autonomie. */
+export type MagasinInscription = { parametres?: Parametres | null; onboarding_termine?: boolean | null; adresse?: string | null }
+  & Partial<Record<(typeof COLONNES_IDENTITE)[number], string | null>>;
+
+/**
+ * Ce qu'un envoi du formulaire change dans la ligne du magasin : les réponses touchées s'ajoutent aux réglages,
+ * rien d'autre n'est remplacé ni effacé, et une question passée reste sans réponse. Un compte déjà inscrit avant
+ * ce formulaire garde tout : ses anciennes réponses, son identité et son niveau d'autonomie (jamais réécrit ici).
+ */
+export function appliquerEnvoi(magasin: MagasinInscription, envoi: EnvoiInscription, catalogue: CatalogueInscription, maintenant: string) {
+  const modifs = reponsesAdmises(envoi?.reponses);
+  const p = fusionner(magasin.parametres, modifs, maintenant);
+  const avant = objet(p.inscription);
+  const sortie = envoi?.sortie === "terminer" || envoi?.sortie === "quitter" || envoi?.sortie === "acces" ? envoi.sortie : null;
+  // L'identité déjà enregistrée fait foi : un ancien compte dont l'adresse n'est que dans « Identité du magasin » la garde
+  const identite: Record<string, string | null | undefined> = { adresse: "adresse" in modifs && !texte(modifs.adresse as Valeur) ? "" : magasin.adresse };
+  for (const k of COLONNES_IDENTITE) identite[k] = k in modifs ? texte(modifs[k] as Valeur) : magasin[k];
+  const { reponses } = reponsesDepuis(p, identite);
+
+  // Pages laissées pour plus tard : gardées tant qu'il leur manque une réponse
+  const plusTard = new Set<string>(Array.isArray(avant.plus_tard) ? avant.plus_tard.filter((x): x is string => typeof x === "string") : []);
+  if (envoi?.plusTard && typeof envoi.vue === "string") plusTard.add(envoi.vue.slice(0, 160));
+  const incompletes = new Set(pagesInscription(catalogue, reponses).filter((x) => etatPage(x, reponses) === "a_completer").map((x) => x.id));
+  const { vues: _anciennesVues, ...resteAvant } = avant;
+  p.inscription = {
+    ...resteAvant, version: 2,
+    // Un magasin qui s'inscrit avec ce formulaire : sans réponse, aucune autorisation. Un ancien compte garde son fonctionnement.
+    nouveau: avant.version ? avant.nouveau === true : !magasin.onboarding_termine,
+    position: String(envoi?.position ?? "").slice(0, 160), plus_tard: [...plusTard].filter((id) => incompletes.has(id)).slice(0, 200),
+    commence_le: avant.commence_le ?? maintenant, maj_le: maintenant, ...(sortie === "terminer" ? { termine_le: maintenant } : {}),
+  };
+
+  // Ce que le robot et les assistants lisent : les réponses en clair et les autorisations, opération par opération
+  p.reglages_magasin = reglagesEnClair(catalogue, reponses);
+  const autorisations = consignesAutorisations(p);
+  if (autorisations) p.autorisations_miya = autorisations; else delete p.autorisations_miya;
+
+  const maj: Record<string, unknown> = { parametres: p };
+  for (const k of COLONNES_IDENTITE) if (k in modifs) maj[k] = texte(modifs[k] as Valeur);
+  if (["adresse", "code_postal", "ville"].some((k) => k in modifs)) maj.adresse = adresseComplete(reponses);
+  const niveau = autonomieMagasin(p);
+  if (niveau) maj.autonomie = niveau;
+  if (sortie) maj.onboarding_termine = true;
+  return { maj, sortie };
+}
+
+/** La première question sans réponse du formulaire : sa page et son identifiant (« Compléter les réponses manquantes »). */
+export function premiereManquante(pages: Page[], rep: Reponses): { page: string; question: string } | null {
+  for (const p of pages) { const m = manquantes(p, rep)[0]; if (m) return { page: p.id, question: m.id }; }
+  return null;
+}
+
+/** Nombre de questions sans réponse, toutes pages confondues. */
+export const nombreManquantes = (pages: Page[], rep: Reponses) => pages.reduce((n, p) => n + manquantes(p, rep).length, 0);
 
 /** Libellé d'une réponse de fiche que « Ce que Miya sait » ne connaît pas encore (suivi du paiement, verriers autorisés…). */
 const LIBELLES_FICHE: Record<string, string> = {

@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {
   AUTONOMIE, OPERATIONS, autonomieMagasin, consignesAutorisations, etatFiche, etatPage, fichesChoisies, fusionner, pagesInscription,
   questionsFiche, reglagesEnClair, reponsesAdmises, reponsesDepuis, adresseComplete, libelleReponseFiche, tailleGrille,
-  type CatalogueInscription, type FicheInscription, type Reponses,
+  appliquerEnvoi, premiereManquante, nombreManquantes, IDS_FIXES,
+  type CatalogueInscription, type FicheInscription, type MagasinInscription, type Reponses,
 } from "../lib/inscription";
 import { connaissancesEnTexte, sansConnaissances } from "../lib/connaissances-serveur";
 import type { ChampNorme } from "../lib/norme";
@@ -232,4 +233,112 @@ test("relire les réponses : identité du magasin, adresse et grilles", () => {
   const pages = pagesInscription(CATALOGUE, { verriers: ["Hephilens"] });
   assert.equal(etatPage(pages.find((x) => x.id === "3A:hephilens")!, {}), "libre");
   assert.equal(etatPage(pages.find((x) => x.id === "1A")!, {}), "a_completer");
+});
+
+// ---------------------------------------------------------------------------- Un ancien compte passe par le formulaire
+
+/** Un compte inscrit avec l'ancien questionnaire, qui a aussi répondu dans « Ce que Miya sait ». */
+const ANCIEN: MagasinInscription & { autonomie: string } = {
+  nom: "Magasin d'avant", adresse: "3 quai du Port, 13000 Marseille", siret: "11111111111111", numero_adeli: "139999999", finess: null,
+  telephone: "04 00 00 00 00", email: "bonjour@exemple.test", onboarding_termine: true, autonomie: "totale",
+  parametres: {
+    nom: "Magasin d'avant", logiciel: "MyEasy", logiciel_url: "https://logiciel.exemple", plateformes: ["Almerys", "Santéclair"], reseaux: ["Kalixia"],
+    autonomie: "Totale : Miya fait tout seule et me tient informé", reste_a_charge: "Minimum 5 % du total", remise_max: "10", coef_montures: "2.8",
+    canal_contact: "WhatsApp", responsable: "Camille", verriers: ["Hephilens"], verrier_principal: "Hephilens", remarques: "Fermé le lundi.",
+    cle_d_un_autre_ecran: { a: [1, 2] },
+    connaissances: {
+      "auto.pec": { valeur: "Miya le fait seule", source: "opticien", date: "2026-11-02" },
+      "prix.rac_max_pourcent": { valeur: "5", source: "opticien", date: "2026-11-02" },
+      "mail.devis": { valeur: "Bonjour,", source: "opticien", date: "2026-11-02" },
+      "plateforme-almerys.canal": { valeur: "Par email", source: "deduit", date: "2026-11-03" },
+    },
+  },
+};
+const copie = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
+/** Rejoue un envoi comme le fait l'enregistrement : la ligne du magasin reçoit les colonnes rendues. */
+const passer = (m: typeof ANCIEN, envoi: Parameters<typeof appliquerEnvoi>[1], date = DATE) => {
+  const { maj, sortie } = appliquerEnvoi(m, envoi, CATALOGUE, date);
+  return { magasin: { ...m, ...maj } as typeof ANCIEN, maj, sortie };
+};
+
+test("un ancien compte garde toutes ses réponses et son autonomie après un passage par le formulaire", () => {
+  const depart = copie(ANCIEN);
+  // Il ouvre « Compléter les réponses manquantes », répond à deux questions, en passe une, puis termine
+  let { magasin, maj } = passer(depart, { reponses: { code_postal: "13000", ville: "Marseille" }, position: "1B", vue: "1A" });
+  assert.equal("autonomie" in maj, false, "le niveau d'autonomie n'est jamais réécrit pour un ancien compte");
+  assert.equal(maj.adresse, "3 quai du Port, 13000 Marseille", "l'adresse d'« Identité du magasin » n'est pas remplacée par le seul code postal");
+  ({ magasin, maj } = passer(magasin, { reponses: {}, position: "1C", vue: "1B", plusTard: true }));
+  assert.equal("autonomie" in maj, false);
+  ({ magasin, maj } = passer(magasin, { reponses: { "auto.commande": AUTONOMIE[2].valeur, tiers_payant: "Sécu + mutuelle" }, position: "3E", vue: "3E", sortie: "terminer" }));
+  assert.equal("autonomie" in maj, false);
+  assert.equal(magasin.autonomie, "totale");
+
+  const avant = ANCIEN.parametres as Record<string, unknown>, apres = magasin.parametres as Record<string, unknown>;
+  // Chaque ancienne réponse est là, à l'identique, y compris celles que le formulaire ne connaît pas
+  for (const [k, v] of Object.entries(avant)) if (k !== "connaissances") assert.deepEqual(apres[k], v, k);
+  const c0 = avant.connaissances as Record<string, unknown>, c1 = apres.connaissances as Record<string, unknown>;
+  for (const [k, v] of Object.entries(c0)) assert.deepEqual(c1[k], v, k);
+  // Les nouvelles réponses s'ajoutent
+  assert.equal(apres.code_postal, "13000");
+  assert.equal(apres.tiers_payant, "Sécu + mutuelle");
+  assert.deepEqual(c1["auto.commande"], { valeur: AUTONOMIE[2].valeur, source: "opticien", date: DATE });
+  // L'identité n'a pas bougé, le compte n'est pas recréé, et il n'est pas traité comme un nouveau magasin
+  for (const k of ["nom", "siret", "numero_adeli", "telephone", "email"] as const) assert.equal(magasin[k], ANCIEN[k], k);
+  const suivi = apres.inscription as Record<string, unknown>;
+  assert.equal(suivi.nouveau, false);
+  assert.equal(suivi.version, 2);
+  assert.ok(suivi.termine_le);
+  assert.deepEqual(suivi.plus_tard, ["1B"], "la page passée reste à compléter : aucune réponse n'y a été mise");
+  assert.equal("orga.societe" in c1, false, "une question passée reste sans réponse");
+  // Ses autorisations : seulement ce qu'il a dit, jamais la règle « sans réponse, aucune autorisation » des nouveaux magasins
+  assert.match(String(apres.autorisations_miya), /Envoyer une demande de prise en charge : Miya le fait seule\./);
+  assert.match(String(apres.autorisations_miya), /Commander les verres : l'opticien s'en occupe lui-même/);
+  assert.doesNotMatch(String(apres.autorisations_miya), /Sans réponse du magasin/);
+  assert.deepEqual(depart, ANCIEN, "la ligne de départ n'est pas modifiée en place");
+});
+
+test("rouvrir le formulaire sans rien toucher ne change aucune réponse", () => {
+  const { magasin, maj } = passer(copie(ANCIEN), { reponses: {}, position: "2A", vue: "1A" });
+  assert.deepEqual(Object.keys(maj), ["parametres"], "ni identité, ni adresse, ni autonomie, ni fin d'inscription");
+  const { inscription: _i, reglages_magasin: _r, autorisations_miya: _a, ...reste } = magasin.parametres as Record<string, unknown>;
+  assert.deepEqual(reste, ANCIEN.parametres);
+});
+
+test("un nouveau magasin : une page passée ne donne aucune autorisation", () => {
+  const neuf: MagasinInscription = { parametres: {}, onboarding_termine: false, nom: "Nouveau magasin" };
+  const { maj } = appliquerEnvoi(neuf, { reponses: {}, position: "3D", vue: "3C", plusTard: true }, CATALOGUE, DATE);
+  assert.equal(maj.autonomie, "validation");
+  const p = maj.parametres as Record<string, unknown>;
+  assert.equal((p.inscription as Record<string, unknown>).nouveau, true);
+  assert.deepEqual(p.connaissances, {});
+  assert.match(String(p.autorisations_miya), /Sans réponse du magasin .* aucune autorisation/);
+  assert.equal("onboarding_termine" in maj, false, "passer une page ne termine pas l'inscription");
+});
+
+test("« Compléter les réponses manquantes » vise la première question sans réponse", () => {
+  const { reponses } = reponsesDepuis(ANCIEN.parametres, ANCIEN as unknown as Record<string, string | null>);
+  const pages = pagesInscription(CATALOGUE, reponses);
+  // Nom, téléphone, adresse et e-mail sont connus : la première question manquante est le code postal
+  assert.deepEqual(premiereManquante(pages, reponses), { page: "1A", question: "code_postal" });
+  assert.ok(nombreManquantes(pages, reponses) > 10);
+  const tout: Reponses = {};
+  for (const p of pagesInscription(CATALOGUE, {})) for (const q of p.questions) tout[q.id] = "x";
+  assert.equal(premiereManquante(pagesInscription(CATALOGUE, {}), tout), null);
+});
+
+test("les questions ajoutées gardent les identifiants déjà enregistrés et ceux de « Ce que Miya sait »", () => {
+  // Identifiants en production depuis le 19 décembre : aucun ne disparaît
+  for (const id of ["nom", "adresse", "code_postal", "ville", "orga.societe", "responsable", "canal_contact", "logiciel", "logiciel_url", "plateformes", "pec_canal",
+    "commande_canal", "tiers_payant", "mutuelles_direct", "mutuelles", "reseaux", "verriers", "verrier_principal", "pieces.rangement", "stock.a_jour", "logiciel_edi",
+    "monture_min", "monture_max", "regle_remise", "remise_max", "rac_souhaite", "rac_valeur", "prix.rac_max_pourcent", "apres_accord", "commande.montage",
+    "commande.detourage", "commande.delai", "lentilles.quantite", "c2s_commande", "facturer_quand", "facture.jours_apres_accord", "devis_signe", "paiement_frequence",
+    "paiement.relance_jours", "paiement.decomptes", ...OPERATIONS.map((o) => o.id)]) assert.ok(IDS_FIXES.has(id), id);
+  // Questions ajoutées : celles que « Ce que Miya sait » pose déjà gardent le même identifiant (une seule réponse partout)
+  for (const id of ["stock.fournisseurs", "vente.monture_saisie", "commande.secours", "facture.signature_devis", "facture.exemplaire"]) assert.ok(IDS_FIXES.has(id), id);
+  const texte = connaissancesEnTexte(fusionner({}, reponsesAdmises({ "facture.exemplaire": "Sur le portail", "stock.fournisseurs": "Maison Exemple" }), DATE));
+  assert.match(texte, /Facture envoyée à la mutuelle → Sur le portail/);
+  assert.match(texte, /Vos fournisseurs de montures principaux → Maison Exemple/);
+  // … et toutes arrivent au robot en clair, avec leur libellé
+  const clair = reglagesEnClair(CATALOGUE, { "commande.secours": "Verrier Exemple" });
+  assert.equal(clair["Vos habitudes de commande"]["Vos fournisseurs de secours"], "Verrier Exemple");
 });
