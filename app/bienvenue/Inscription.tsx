@@ -198,7 +198,7 @@ export function Inscription({ catalogue, initial, grillesInitiales, depart, page
         {titre}
         <nav className="insc-onglets" aria-label="Rubriques de l’inscription">
           {ONGLETS.map((o) => (
-            <button key={o.n} type="button" className={o.n === page.onglet ? "actif" : ""} aria-current={o.n === page.onglet ? "step" : undefined}
+            <button key={o.n} type="button" className={o.n === page.onglet ? "secondary actif" : "secondary"} aria-current={o.n === page.onglet ? "step" : undefined}
               disabled={envoi} title={o.titre} onClick={() => o.n !== page.onglet && versOnglet(o.n)}>
               <span className="insc-numero">{o.n}</span>{o.court}
               {aCompleter(o.n) > 0 && <span className="insc-reste" title="Pages à compléter">{aCompleter(o.n)}</span>}
@@ -224,7 +224,7 @@ export function Inscription({ catalogue, initial, grillesInitiales, depart, page
                       const etat = etatPage(p, rep);
                       const point = etat === "complete" ? "fait" : etat === "a_completer" && vues.has(p.id) ? "reste" : "";
                       return (
-                        <button key={p.id} type="button" className={p.id === page.id ? "actif" : ""} disabled={envoi} onClick={() => (p.id !== page.id ? aller(p.id) : setSommaire(false))}>
+                        <button key={p.id} type="button" className={p.id === page.id ? "secondary actif" : "secondary"} disabled={envoi} onClick={() => (p.id !== page.id ? aller(p.id) : setSommaire(false))}>
                           <span className={`insc-point ${point}`} aria-hidden />
                           <span>{p.titre}</span>
                         </button>
@@ -345,7 +345,7 @@ function ChampQuestion({ q, valeur, maj, visee = false }: { q: Question; valeur:
         {entete}
         <div className="insc-pastilles">
           {AUTONOMIE.map((a) => (
-            <button key={a.valeur} type="button" role="radio" aria-checked={choisis[0] === a.valeur} className={`insc-pastille${choisis[0] === a.valeur ? " actif" : ""}`}
+            <button key={a.valeur} type="button" role="radio" aria-checked={choisis[0] === a.valeur} className={`secondary insc-pastille${choisis[0] === a.valeur ? " actif" : ""}`}
               onClick={() => maj(choisis[0] === a.valeur ? "" : a.valeur)}>{a.court}</button>
           ))}
         </div>
@@ -382,10 +382,10 @@ function ChampQuestion({ q, valeur, maj, visee = false }: { q: Question; valeur:
         <div className="insc-pastilles">
           {[...options, ...(q.autre ? [] : hors)].map((o) => (
             <button key={o} type="button" role="radio" aria-checked={choisis[0] === o}
-              className={`insc-pastille${choisis[0] === o ? " actif" : ""}${propose[0] === o ? " propose" : ""}`}
+              className={`secondary insc-pastille${choisis[0] === o ? " actif" : ""}${propose[0] === o ? " propose" : ""}`}
               onClick={() => { setAutreOuvert(false); maj(choisis[0] === o ? "" : o); }}>{o}</button>
           ))}
-          {q.autre && <button type="button" role="radio" aria-checked={!!autre} className={`insc-pastille${autre ? " actif" : ""}`}
+          {q.autre && <button type="button" role="radio" aria-checked={!!autre} className={`secondary insc-pastille${autre ? " actif" : ""}`}
             onClick={() => { setAutreOuvert(!autre); maj(""); }}>Autre</button>}
         </div>
         {autre && <input type="text" className="insc-autre" autoFocus placeholder="Précisez" value={hors[0] ?? ""} onChange={(e) => maj(e.target.value)} />}
@@ -426,12 +426,12 @@ function ChampQuestion({ q, valeur, maj, visee = false }: { q: Question; valeur:
         <div className="insc-cases" style={{ "--colonnes": q.colonnes } as React.CSSProperties}>
           {options.map((o) => (
             <button key={o} type="button" role="checkbox" aria-checked={choisis.includes(o)}
-              className={`insc-case${choisis.includes(o) ? " actif" : ""}${propose.includes(o) ? " propose" : ""}`} onClick={() => basculer(o)}>
+              className={`secondary insc-case${choisis.includes(o) ? " actif" : ""}${propose.includes(o) ? " propose" : ""}`} onClick={() => basculer(o)}>
               <span className="insc-coche" aria-hidden>{choisis.includes(o) && <Check size={14} strokeWidth={3} />}</span><span>{o}</span>
             </button>
           ))}
           {q.autre && (
-            <button type="button" role="checkbox" aria-checked={autre} className={`insc-case${autre ? " actif" : ""}`} onClick={basculerAutre}>
+            <button type="button" role="checkbox" aria-checked={autre} className={`secondary insc-case${autre ? " actif" : ""}`} onClick={basculerAutre}>
               <span className="insc-coche" aria-hidden>{autre && <Check size={14} strokeWidth={3} />}</span><span>{q.libelleAutre ?? "Autre"}</span>
             </button>
           )}
@@ -448,7 +448,7 @@ function ChampQuestion({ q, valeur, maj, visee = false }: { q: Question; valeur:
       <div className="insc-pastilles">
         {options.map((o) => (
           <button key={o} type="button" role="checkbox" aria-checked={choisis.includes(o)}
-            className={`insc-pastille${choisis.includes(o) ? " actif" : ""}${propose.includes(o) ? " propose" : ""}`}
+            className={`secondary insc-pastille${choisis.includes(o) ? " actif" : ""}${propose.includes(o) ? " propose" : ""}`}
             onClick={() => basculer(o)}>{o}</button>
         ))}
       </div>
@@ -496,7 +496,7 @@ function EditeurGrille({ grille, maj }: { grille: Grille; maj: (g: Grille) => vo
     <div className="insc-grille">
       <div className="insc-pastilles" role="tablist" aria-label="Partie de la grille">
         {SECTIONS_GRILLE.map((s) => (
-          <button key={s} type="button" role="tab" aria-selected={s === section} className={`insc-pastille${s === section ? " actif" : ""}`}
+          <button key={s} type="button" role="tab" aria-selected={s === section} className={`secondary insc-pastille${s === section ? " actif" : ""}`}
             onClick={() => { setSection(s); setPageLignes(0); }}>{s}{lignesRemplies(grille, s) ? ` (${lignesRemplies(grille, s)})` : ""}</button>
         ))}
       </div>

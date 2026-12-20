@@ -421,7 +421,7 @@ export function pagesInscription(cat: CatalogueInscription, rep: Reponses): Page
     ],
   });
   pages.push({
-    id: "3F", onglet: 3, titre: "Lentilles et C2S",
+    id: "3F", onglet: 3, titre: "Vos lentilles",
     questions: [
       q("lentilles.quantite", "Combien de boîtes de lentilles prévoyez-vous en général ?", "texte", { aide: "Exemple : 6 mois, 1 an." }),
       q("lentilles_stock", "Faut-il regarder votre stock avant de commander des lentilles ?", "choix", { options: ["Oui", "Non"] }),
@@ -429,6 +429,12 @@ export function pagesInscription(cat: CatalogueInscription, rep: Reponses): Page
         large: true, colonnes: 4, autre: true,
         options: ["Johnson & Johnson", "Alcon", "CooperVision", "Bausch + Lomb", "Ophtalmic", "Menicon", "Precilens", "LCS"],
       }),
+    ],
+  });
+  // Page coupée en deux pour tenir sur un écran (« 3F » garde les lentilles : une ancienne position y revient)
+  pages.push({
+    id: "3F2", onglet: 3, titre: "Vos dossiers C2S", intro: "Complémentaire santé solidaire : l’équipement pris en charge sans reste à charge.",
+    questions: [
       q("c2s_references", "En C2S, quelles montures et quels verres utilisez-vous ?", "zone", { facultatif: true }),
       q("c2s_commande", "En C2S, quand Miya commande-t-elle ?", "choix", { options: ["Avant la facturation", "Après le paiement de la Sécu"], aide: "Sans objet si vous commandez vous-même." }),
     ],

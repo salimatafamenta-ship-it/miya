@@ -98,7 +98,8 @@ export function VueConfiguration({ catalogue, magasin: m, robots }: { catalogue:
     {
       titre: "Le magasin",
       lignes: [
-        { nom: "Mode", etat: m?.mode_demo ? "Démonstration" : "Réel", classe: "", detail: m?.mode_demo ? "En démonstration, Miya n’envoie rien : elle montre ce qu’elle ferait." : "En réel, Miya agit selon vos autorisations." },
+        { nom: "Mode", etat: m?.mode_demo ? "Démonstration" : "Réel", classe: "", detail: m?.mode_demo ? "En démonstration, Miya n’envoie rien : elle montre ce qu’elle ferait." : "En réel, Miya agit selon vos autorisations.",
+          lien: { href: "/espace/reglages", texte: "Réglages" } },
         {
           nom: "Identité", etat: manqueIdentite.length ? "À compléter" : "Complète", classe: manqueIdentite.length ? "attention" : "succes",
           detail: manqueIdentite.length ? `${ilManque(manqueIdentite)} Miya en a besoin avant un devis ou une facture.` : [texte(rep.nom), texte(rep.ville)].filter(Boolean).join(" · "),
