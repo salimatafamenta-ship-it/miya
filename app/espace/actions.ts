@@ -11,7 +11,14 @@ import { reagirAuCommentaire } from "@/lib/agents/commentaire";
 import { chiffrer, dechiffrer } from "@/lib/crypto";
 import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
 import { missionDepuisSavoir, procedureComplete } from "@/lib/savoirs";
-import { rangerDocument } from "@/lib/missions";
+import { chercherAcces, missionEnCoursDuDossier, rangerDocument } from "@/lib/missions";
+import { messageAccesManquant, siteNomme } from "@/lib/versions-action";
+import { detailsApresEnvoi } from "@/lib/envoi-pec";
+import { etapeCommandee, ligneAccord } from "@/lib/accord-pec";
+import { estUneReprise, instructionsDeReprise } from "@/lib/reprise-mission";
+import { identiteDansParametres } from "@/lib/identite-magasin";
+import { reglagesEnClair, reponsesDepuis } from "@/lib/inscription";
+import { catalogueInscription } from "@/lib/inscription-serveur";
 import { verifierOperationVente } from "@/lib/vente-garde";
 import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { reprendreSiDocument } from "@/lib/attente";
@@ -548,28 +555,42 @@ export async function enregistrerPec(runId: string) {
 
 /** Suivi : envoyée, accordée (n°, montant, validité), refusée (motif → apprentissage), annulée. */
 export async function majPec(form: FormData) {
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
   const id = txt(form, "pec_id");
   const statut = txt(form, "statut");
   const motif = txt(form, "motif");
+  const numero = txt(form, "numero_pec");
   const montant = txt(form, "montant_accorde").replace(",", ".");
+  const { data: avant } = await supabase.from("prises_en_charge").select("details").eq("id", id).eq("owner_id", user.id).maybeSingle();
+  if (!avant) return;
   const { data: pec } = await supabase.from("prises_en_charge")
     .update({
       statut, motif,
-      ...(txt(form, "numero_pec") ? { numero_pec: txt(form, "numero_pec") } : {}),
+      ...(numero ? { numero_pec: numero } : {}),
       ...(montant ? { montant_accorde: Number(montant) } : {}),
       ...(txt(form, "date_validite") ? { date_validite: txt(form, "date_validite") } : {}),
+      // Envoyée : l'état d'envoi est noté, et la preuve de dépôt seulement si un numéro est saisi (fusion des détails)
+      ...(statut === "envoyee" ? { details: detailsApresEnvoi(avant.details, numero, new Date().toISOString()) } : {}),
       updated_at: new Date().toISOString(),
     })
-    .eq("id", id).select("dossier_id, run_id, client_nom, organisme").single();
+    .eq("id", id).eq("owner_id", user.id).select("dossier_id, run_id, client_nom, organisme").single();
   if (!pec) return;
+
+  // Un accord ne vaut pas commande : le dossier ne passe à « Commandé » que si une commande est confirmée
+  // avec sa référence dans le suivi de la vente
+  const { data: dossier } = statut === "accordee" && pec.dossier_id
+    ? await supabase.from("dossiers").select("etape, champs").eq("id", pec.dossier_id).eq("owner_id", user.id).maybeSingle()
+    : { data: null };
+  const commandee = dossier ? etapeCommandee(dossier.etape as string | null, dossier.champs) : null;
 
   const libelle: Record<string, string> = {
     envoyee: "envoyée", accordee: "ACCORDÉE", refusee: "REFUSÉE", annulee: "annulée",
   };
-  await noter(supabase, pec.dossier_id, `PEC ${pec.organisme} ${libelle[statut] ?? statut}` +
-    (txt(form, "numero_pec") ? ` — n° ${txt(form, "numero_pec")}` : "") +
-    (montant ? ` — ${montant} € accordés` : "") + (motif ? ` — motif : ${motif}` : "") + ".");
+  await noter(supabase, pec.dossier_id, statut === "accordee"
+    ? ligneAccord({ organisme: pec.organisme, numero, montant }, !!commandee, dossier?.etape as string | null | undefined)
+    : `PEC ${pec.organisme} ${libelle[statut] ?? statut}` +
+      (numero ? ` — n° ${numero}` : "") +
+      (montant ? ` — ${montant} € accordés` : "") + (motif ? ` — motif : ${motif}` : "") + ".");
 
   // Un refus nourrit l'amélioration continue (sans donnée personnelle dans la leçon finale)
   if (statut === "refusee") {
@@ -583,8 +604,8 @@ export async function majPec(form: FormData) {
       detail: `Motif : ${motif || "non précisé"}\nCorriger et renvoyer la demande, ou préparer une dérogation.`,
     });
   }
-  if (statut === "accordee" && pec.dossier_id) {
-    await supabase.from("dossiers").update({ etape: "commande" }).eq("id", pec.dossier_id).eq("etape", "devis");
+  if (commandee && pec.dossier_id) {
+    await supabase.from("dossiers").update({ etape: commandee }).eq("id", pec.dossier_id).eq("owner_id", user.id).eq("etape", "devis");
   }
   if (pec.dossier_id) revalidatePath(`/espace/dossiers/${pec.dossier_id}`);
 }
@@ -1425,16 +1446,32 @@ export async function lancerTacheMiya(form: FormData) {
   const { data: sf } = await supabase.from("savoir_faire").select("id, titre, procedure, site, publie")
     .eq("id", txt(form, "tache_id")).eq("publie", true).maybeSingle();
   if (!sf) return;
-  const { data: acces } = await supabase.from("acces").select("id").eq("nom", sf.site ?? "").limit(1).maybeSingle();
-  if (!acces) {
-    if (!dossierId) redirect(`/espace/tableau?manque=${encodeURIComponent(sf.site ?? "")}`);
-    await noter(supabase, dossierId, `Tâche « ${sf.titre} » : ajoutez d'abord votre accès « ${sf.site} » dans Accès.`);
+  // Une seule recherche d'accès : ce magasin seulement, le site de la tâche par son nom, sinon le logiciel du magasin
+  const choix = await chercherAcces(supabase, user.id, { site: sf.site });
+  if (!choix.acces) {
+    if (!dossierId) redirect(`/espace/tableau?manque=${encodeURIComponent(siteNomme(sf.site) ? String(sf.site).trim() : "votre logiciel")}`);
+    await noter(supabase, dossierId, messageAccesManquant(sf.titre, sf.site, choix.motif), "ia");
     revalidatePath(`/espace/dossiers/${dossierId}`);
     return;
   }
-  const missionId = await missionDepuisSavoir(supabase, user.id, { ...sf, acces_id: acces.id }, "manuel", dossierId);
-  if (dossierId) await noter(supabase, dossierId, `Tâche Miya lancée : ${sf.titre}.`);
+  // Jamais deux fois la même opération sur un dossier : la mission déjà en cours est ouverte
+  const deja = dossierId ? await missionEnCoursDuDossier(supabase, user.id, dossierId, { type: "executer_savoir_faire", savoirFaireId: sf.id }) : null;
+  if (deja) {
+    await noter(supabase, dossierId, `« ${sf.titre} » est déjà en cours sur ce dossier : je ne la lance pas une deuxième fois.`, "ia");
+    redirect(`/espace/missions/${deja}`);
+  }
+  // Depuis un dossier, la mission emporte le dossier ; les autorisations du magasin s'appliquent toujours
+  const missionId = await missionDepuisSavoir(supabase, user.id, { ...sf, acces_id: choix.acces.id }, "manuel", dossierId,
+    "", [], undefined, { autorisations: true });
+  // Pas de mission (le magasin s'en occupe lui-même) : le message est déjà dans le fil du dossier
+  if (dossierId && missionId) await noter(supabase, dossierId, `Tâche Miya lancée : ${sf.titre}.`);
+  if (dossierId) revalidatePath(`/espace/dossiers/${dossierId}`);
   if (missionId) redirect(`/espace/missions/${missionId}`);
+  // Depuis le tableau de bord, sans mission : la tâche « à faire par vous » et son motif sont dans la liste de tâches
+  if (!dossierId) {
+    revalidatePath("/espace", "layout");
+    redirect("/espace/a-traiter");
+  }
 }
 
 // ---------------------------------------------------------------- Missions du robot navigateur
@@ -1549,7 +1586,7 @@ export async function etatMission(id: string): Promise<EtatMission | null> {
  */
 export async function relancerMission(id: string) {
   const { supabase, user } = await requireUser();
-  const { data: m } = await supabase.from("missions").select("id, statut").eq("id", id).maybeSingle();
+  const { data: m } = await supabase.from("missions").select("id, statut, instructions, journal, donnees").eq("id", id).maybeSingle();
   if (!m) return;
   if (m.statut === "pause_budget") {
     const { data: dispo, error } = await createAdminClient().rpc("ia_disponible", { p_owner: user.id, p_operation: m.id });
@@ -1558,8 +1595,12 @@ export async function relancerMission(id: string) {
       redirect("/espace/missions?info=budget");
     }
   }
-  await supabase.from("missions").update({ statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString() })
-    .eq("id", id).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget", "annulee"]);
+  // Mission déjà commencée : consulter d'abord l'état réel, ne jamais recommencer un dépôt au résultat incertain.
+  // Le statut lu est revérifié : deux reprises simultanées n'en font qu'une.
+  await supabase.from("missions").update({
+    statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
+    ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
+  }).eq("id", id).eq("statut", m.statut).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget", "annulee"]);
   revalidatePath("/espace/missions");
   revalidatePath(`/espace/missions/${id}`);
 }
@@ -1570,14 +1611,16 @@ export async function relancerMission(id: string) {
  */
 export async function verifierEtReprendreMission(id: string) {
   const { supabase, user } = await requireUser();
-  const { data: m } = await supabase.from("missions").select("statut, donnees").eq("id", id).maybeSingle();
+  const { data: m } = await supabase.from("missions").select("statut, donnees, instructions").eq("id", id).maybeSingle();
   if (!m || m.statut !== "besoin_humain") return;
   const donnees = { ...((m.donnees ?? {}) as Record<string, unknown>) };
   const reprise = donnees.reprise as Record<string, unknown> | undefined;
   if (!reprise?.attente_verification) return;
   donnees.reprise = { ...reprise, attente_verification: false, verifiee: true, verifiee_par: user.id, verifiee_le: new Date().toISOString() };
-  await supabase.from("missions").update({ statut: "en_attente", tentatives: 0, donnees, updated_at: new Date().toISOString() })
-    .eq("id", id).eq("statut", "besoin_humain");
+  // Reprise prudente : l'état réel d'abord, jamais un dépôt au résultat incertain recommencé
+  await supabase.from("missions").update({
+    statut: "en_attente", tentatives: 0, donnees, instructions: instructionsDeReprise(m.instructions as string | null), updated_at: new Date().toISOString(),
+  }).eq("id", id).eq("statut", "besoin_humain");
   revalidatePath("/espace/missions");
 }
 
@@ -1585,7 +1628,21 @@ export async function verifierEtReprendreMission(id: string) {
 export async function majMagasin(form: FormData) {
   const { supabase, user } = await requireUser();
   const champs = ["nom", "adresse", "siret", "numero_adeli", "finess", "telephone", "email", "mentions_facture"];
-  await supabase.from("magasins").update(Object.fromEntries(champs.map((c) => [c, txt(form, c)]))).eq("owner_id", user.id);
+  const valeurs = Object.fromEntries(champs.map((c) => [c, txt(form, c)]));
+  const { data: avant } = await supabase.from("magasins").select("nom, adresse, siret, numero_adeli, finess, telephone, email, mentions_facture, parametres").eq("owner_id", user.id).maybeSingle();
+  const { error } = await supabase.from("magasins").update(valeurs).eq("owner_id", user.id);
+  // La correction est aussi reportée dans les réglages que le robot lit, par fusion : seuls les champs changés
+  const reglages = avant && !error
+    ? identiteDansParametres(avant.parametres as Record<string, unknown> | null, avant, valeurs, new Date().toISOString())
+    : null;
+  // Le texte en clair des réponses (« reglages_magasin »), lu lui aussi par le robot, est refait avec la correction :
+  // une seule valeur partout. Catalogue illisible : l'ancien texte est gardé tel quel.
+  if (reglages?.reglages_magasin && typeof reglages.reglages_magasin === "object") {
+    try {
+      reglages.reglages_magasin = reglagesEnClair(await catalogueInscription(user.id, true), reponsesDepuis(reglages).reponses);
+    } catch { /* texte d'avant gardé */ }
+  }
+  if (reglages) await supabase.from("magasins").update({ parametres: reglages }).eq("owner_id", user.id);
   revalidatePath("/espace", "layout");
 }
 

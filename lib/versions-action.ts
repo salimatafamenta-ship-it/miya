@@ -117,25 +117,202 @@ export function accesAUtiliser<T extends AccesMagasin>(trouves: readonly T[]): T
   return comptes.length === 1 ? comptes[0] : null;
 }
 
-export type VersionAction = { competence_id: string; methode_id: string; magasin_id: string | null; plateforme: string };
 /**
- * La version d'une action à suivre pour un dossier, ou null pour garder l'action telle qu'elle est écrite.
- * 1) le dossier nomme une plateforme ou une mutuelle qui a sa version ; 2) sinon, le magasin n'a pas le site
- * de l'action mais a celui d'une seule de ses versions. Une version sans étapes n'est jamais retenue.
+ * L'accès du magasin à utiliser pour une mission, ou pourquoi il n'y en a pas. Une seule règle pour tous les
+ * lancements : un site nommé doit porter ce nom (ou son adresse) ; sans site nommé, seul le logiciel du magasin
+ * est pris, jamais un portail ni un fournisseur au hasard ; un accès indisponible ou suspendu n'est jamais pris.
  */
-export function versionPourDossier(
-  versions: readonly VersionAction[], competence: string, magasin: string,
-  dossier: { plateformes: readonly string[]; acces: readonly string[]; siteAction: string | null },
+export type AccesConnu = AccesMagasin & { type?: string | null; indisponible?: boolean };
+export type AccesChoisi<T> = { acces: T | null; motif: "trouve" | "logiciel" | "absent" | "indisponible" };
+/** Ce qui ne nomme aucun site : champ vide ou réponse d'attente du formulaire. */
+const SANS_NOM = /^(je ne sais pas|autre|tiers payant|[àa] confirmer|non indiqu[ée]e?)?$/i;
+export const siteNomme = (site: string | null | undefined): boolean => !SANS_NOM.test((site ?? "").trim());
+
+export function choisirAcces<T extends AccesConnu>(
+  liste: readonly T[], demande: { type?: string | null; site?: string | null; logiciel?: string | null },
+): AccesChoisi<T> {
+  const site = (demande.site ?? "").trim();
+  const nomme = siteNomme(site);
+  const libres = (l: readonly T[]) => l.filter((a) => !a.indisponible);
+  if (nomme) {
+    const trouves = accesDeLaFiche(demande.type ? liste.filter((a) => a.type === demande.type) : liste, { nom: site });
+    const utilisables = libres(trouves);
+    if (utilisables.length) return { acces: utilisables[0], motif: "trouve" };
+    if (trouves.length) return { acces: null, motif: "indisponible" };
+  }
+  // Le logiciel du magasin : demandé sans nom, ou sous le nom que le magasin a déclaré comme son logiciel.
+  const pourLogiciel = demande.type === "logiciel" || (!demande.type && (!nomme || memeSite(demande.logiciel, site)));
+  if (pourLogiciel) {
+    const logiciels = liste.filter((a) => a.type === "logiciel");
+    const utilisables = libres(logiciels);
+    if (utilisables.length) return { acces: utilisables.find((a) => memeSite(a.nom, demande.logiciel ?? "")) ?? utilisables[0], motif: "logiciel" };
+    if (logiciels.length) return { acces: null, motif: "indisponible" };
+  }
+  return { acces: null, motif: "absent" };
+}
+
+/** Les réponses du magasin sur ses plateformes, mutuelles et verriers, mises à plat (« plateforme-<nom>.canal » → texte). */
+export function reponsesDesFiches(connaissances: unknown): Record<string, string> {
+  const r: Record<string, string> = {};
+  if (!connaissances || typeof connaissances !== "object") return r;
+  for (const [id, k] of Object.entries(connaissances as Record<string, { valeur?: unknown } | null>)) {
+    if (!/^(plateforme|verrier)-/.test(id)) continue;
+    const v = k?.valeur;
+    const texte = Array.isArray(v) ? v.join(", ") : typeof v === "string" ? v : "";
+    if (texte.trim()) r[id] = texte.trim();
+  }
+  return r;
+}
+
+/**
+ * Marque comme indisponibles les accès des sites que le magasin dit ne pas utiliser (« Je ne l'utilise pas »,
+ * « Je ne commande pas chez lui »). Le logiciel du magasin n'est jamais concerné.
+ */
+export function marquerNonUtilises<T extends AccesConnu>(liste: readonly T[], reponses: Readonly<Record<string, string>>): T[] {
+  const refuses = Object.entries(reponses)
+    .filter(([id, v]) => id.endsWith(".canal") && /je ne (l['’])?utilise pas|je ne commande pas/i.test(v))
+    .map(([id]) => id.replace(/^(plateforme|verrier)-/, "").slice(0, -".canal".length));
+  if (!refuses.length) return [...liste];
+  const vise = (nom: string) => refuses.some((s) => (plat(s).length > 1 && plat(s) === plat(nom)) || memeSite(nom, s));
+  return liste.map((a) => (a.type !== "logiciel" && !a.indisponible && vise(a.nom) ? { ...a, indisponible: true } : a));
+}
+
+/** Ce que l'opticien lit quand l'accès manque : quoi ajouter, et où. */
+export function messageAccesManquant(titre: string, site: string | null | undefined, motif: AccesChoisi<unknown>["motif"]): string {
+  const quoi = siteNomme(site) ? `« ${(site ?? "").trim()} »` : "votre logiciel";
+  if (motif === "indisponible") {
+    return `Je n'ai pas lancé « ${titre} » : votre accès à ${quoi} est indiqué comme non utilisé ou suspendu. ` +
+      "Vérifiez-le dans « Sites et accès » (ou votre réponse dans « Mes outils »), puis relancez.";
+  }
+  return `Je n'ai pas lancé « ${titre} » : il me manque votre accès à ${quoi}. Ajoutez-le dans « Sites et accès », puis relancez.`;
+}
+
+export type VersionAction = {
+  competence_id: string; methode_id: string; magasin_id: string | null; plateforme: string;
+  /** Fiche de la norme de cette version : « p:<id> » plateforme, « m:<id> » mutuelle, « f:<id> » logiciel ou autre site. */
+  fiche?: string | null;
+};
+
+/** Façon de faire la demande chez une plateforme ou une mutuelle, d'après la réponse du magasin (« canal »). */
+export type MethodeCanal = "portail" | "logiciel" | "email" | "non_utilise";
+export function methodeDuCanal(reponse: string | null | undefined): MethodeCanal | null {
+  const r = (reponse ?? "").toLowerCase();
+  if (/je ne (l['’])?utilise pas/.test(r)) return "non_utilise";
+  if (/e-?mail|courriel/.test(r)) return "email";
+  if (/logiciel/.test(r)) return "logiciel";
+  if (/portail|site/.test(r)) return "portail";
+  return null;
+}
+
+export type DossierVersion = {
+  /** Plateformes nommées par la vente, le dossier ou la carte du client. */
+  plateformes: readonly string[];
+  /** Mutuelles nommées par la vente ou le dossier : leur version n'est suivie que si aucune plateforme n'est nommée. */
+  mutuelles?: readonly string[];
+  /** Noms de tous les accès du magasin : servent seulement à savoir s'il a le site de l'action. */
+  acces: readonly string[];
+  /** Noms des accès « logiciel » du magasin : le seul repli possible quand le dossier ne nomme rien. */
+  logiciels?: readonly string[];
+  siteAction: string | null;
+  /** Réponses du magasin, ou réglage de base de la carte : « plateforme-<nom>.canal », « .passage », « .passage_plateforme ». */
+  reponses?: Readonly<Record<string, string>>;
+};
+export type ChoixDeVersion = {
+  version: VersionAction | null;
+  /** Pourquoi cette version : nommée par le dossier, ou logiciel du magasin. */
+  raison: "nommee" | "logiciel" | null;
+  /** Versions que le dossier nommait mais qui ne sont pas suivies, avec la raison en clair. */
+  ecartees: { plateforme: string; motif: string }[];
+};
+
+/**
+ * La version d'une action à suivre pour un dossier, et pourquoi.
+ * 1) Une plateforme nommée par la vente, le dossier ou la carte, qui a sa version. La réponse du magasin choisit
+ *    la méthode : « Je ne l'utilise pas » l'écarte ; « depuis mon logiciel » et « par e-mail » écartent le portail.
+ * 2) Sans plateforme nommée, la mutuelle nommée, sauf si le magasin a dit qu'elle passe par une plateforme ou
+ *    « selon la carte du client ». Une méthode de mutuelle en direct n'est jamais imposée quand une plateforme est prévue.
+ * 3) Sinon, la version du logiciel du magasin, s'il n'a pas le site de l'action. Jamais une plateforme, une
+ *    mutuelle ou un fournisseur parce qu'un compte y existe. Une version sans étapes n'est jamais retenue.
+ * Quand la version nommée par le dossier existe mais ne peut pas servir (pas encore montrée, e-mail, non utilisée),
+ * l'action reste telle qu'elle est écrite : seule la réponse « depuis mon logiciel » mène à la version du logiciel.
+ */
+export function choisirVersion(
+  versions: readonly VersionAction[], competence: string, magasin: string, dossier: DossierVersion,
   aDesEtapes: (methodeId: string) => boolean,
-): VersionAction | null {
-  const candidates = versions.filter((v) => v.competence_id === competence && (v.magasin_id === null || v.magasin_id === magasin) && aDesEtapes(v.methode_id));
+): ChoixDeVersion {
+  const toutes = versions.filter((v) => v.competence_id === competence && (v.magasin_id === null || v.magasin_id === magasin));
+  const candidates = toutes.filter((v) => aDesEtapes(v.methode_id));
   const unique = (l: VersionAction[]) => {
     const propres = l.filter((v) => v.magasin_id === magasin);
     const retenues = propres.length ? propres : l;
     return retenues.length === 1 ? retenues[0] : null;
   };
-  const nommees = candidates.filter((v) => dossier.plateformes.some((p) => memeSite(p, v.plateforme)));
-  if (nommees.length) return unique(nommees);
-  if (dossier.siteAction && dossier.acces.some((a) => memeSite(a, dossier.siteAction!))) return null;
-  return unique(candidates.filter((v) => dossier.acces.some((a) => memeSite(a, v.plateforme))));
+  const meme = (a: string, b: string) => (plat(a).length > 1 && plat(a) === plat(b)) || memeSite(a, b);
+  const nommeePar = (noms: readonly string[]) => (v: VersionAction) => noms.some((n) => meme(n, v.plateforme));
+  // Réponse du magasin pour un nom : la clé exacte d'abord, sinon celle qui désigne le même site
+  const reponse = (nom: string, cle: string): string => {
+    const cles = Object.keys(dossier.reponses ?? {}).filter((k) => k.startsWith("plateforme-") && k.endsWith(`.${cle}`));
+    const sujet = (k: string) => k.slice("plateforme-".length, -(cle.length + 1));
+    const k = cles.find((x) => plat(sujet(x)) === plat(nom)) ?? cles.find((x) => memeSite(sujet(x), nom));
+    return k ? String(dossier.reponses?.[k] ?? "").trim() : "";
+  };
+  const ecartees: ChoixDeVersion["ecartees"] = [];
+  const ecarter = (v: VersionAction, motif: string) => { if (!ecartees.some((e) => e.plateforme === v.plateforme)) ecartees.push({ plateforme: v.plateforme, motif }); };
+  const selonCanal = (v: VersionAction) => {
+    const m = methodeDuCanal(reponse(v.plateforme, "canal"));
+    if (m === "non_utilise") ecarter(v, "le magasin a répondu qu'il ne l'utilise pas");
+    else if (m === "logiciel") ecarter(v, "le magasin fait cette demande depuis son logiciel, pas sur le site");
+    else if (m === "email") ecarter(v, "le magasin fait cette demande par e-mail, pas sur le site");
+    return m === null || m === "portail";
+  };
+  const rendre = (l: VersionAction[], raison: ChoixDeVersion["raison"]): ChoixDeVersion => {
+    const version = unique(l);
+    return { version, raison: version ? raison : null, ecartees };
+  };
+
+  const mutuelles = (dossier.mutuelles ?? []).filter(siteNomme);
+  const plateformes = dossier.plateformes.filter(siteNomme);
+  // Le magasin a dit que cette mutuelle passe par une plateforme : c'est elle qui est prévue, faute de mieux sur la carte
+  if (!plateformes.length) {
+    for (const m of mutuelles) {
+      const p = /par une plateforme/i.test(reponse(m, "passage")) ? reponse(m, "passage_plateforme") : "";
+      if (siteNomme(p) && !plateformes.some((x) => meme(x, p))) plateformes.push(p);
+    }
+  }
+  // Une version nommée : méthode du magasin d'abord, puis étapes montrées
+  const prete = (v: VersionAction) => {
+    if (candidates.includes(v)) return true;
+    ecarter(v, "cette version n'a pas encore d'étapes (à montrer dans le portail créateur)");
+    return false;
+  };
+  const parLogiciel = (l: VersionAction[]) => l.some((v) => methodeDuCanal(reponse(v.plateforme, "canal")) === "logiciel");
+  const generique: ChoixDeVersion = { version: null, raison: null, ecartees };
+  if (plateformes.length) {
+    const visees = toutes.filter(nommeePar(plateformes));
+    const retenues = visees.filter((v) => selonCanal(v) && prete(v));
+    if (retenues.length) return rendre(retenues, "nommee");
+    for (const v of toutes.filter(nommeePar(mutuelles))) ecarter(v, `une plateforme est prévue pour ce dossier (${plateformes.join(", ")})`);
+    if (visees.length && !parLogiciel(visees)) return generique;
+  } else if (mutuelles.length) {
+    const visees = toutes.filter(nommeePar(mutuelles));
+    const retenues = visees.filter((v) => {
+      const passage = reponse(v.plateforme, "passage");
+      if (/par une plateforme|selon la carte/i.test(passage)) { ecarter(v, "le magasin a répondu que cette mutuelle passe par une plateforme, à lire sur la carte du client"); return false; }
+      return selonCanal(v) && prete(v);
+    });
+    if (retenues.length) return rendre(retenues, "nommee");
+    if (visees.length && !parLogiciel(visees)) return generique;
+  }
+  if (dossier.siteAction && dossier.acces.some((a) => memeSite(a, dossier.siteAction!))) return { version: null, raison: null, ecartees };
+  const logiciels = dossier.logiciels ?? [];
+  const genre = (v: VersionAction) => (v.fiche ?? "").slice(0, 2);
+  return rendre(candidates.filter((v) => genre(v) !== "p:" && genre(v) !== "m:" && logiciels.some((a) => memeSite(a, v.plateforme))), "logiciel");
+}
+
+/** La version d'une action à suivre pour un dossier, ou null pour garder l'action telle qu'elle est écrite. */
+export function versionPourDossier(
+  versions: readonly VersionAction[], competence: string, magasin: string, dossier: DossierVersion,
+  aDesEtapes: (methodeId: string) => boolean,
+): VersionAction | null {
+  return choisirVersion(versions, competence, magasin, dossier, aDesEtapes).version;
 }
