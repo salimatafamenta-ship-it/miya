@@ -59,6 +59,7 @@
 .fiche-dossier .bandeau-parcours .depliable-corps { gap: 16px; }
 .fiche-dossier .bandeau-parcours ol { margin: 0; padding-left: 20px; }
 .fiche-dossier .parcours-bloque { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.fiche-dossier .parcours-bloque .notice-texte { flex: 1 1 220px; min-width: 0; }
 .fiche-dossier .parcours-bloque .parcours-recalcul { flex: 1 1 100%; font-size: 13px; color: var(--muted); }
 
 /* ---------- Mission qui attend l'opticien ---------- */
@@ -82,7 +83,7 @@
 .fiche-dossier .onglets-dossier a.onglet-sous-dossiers:hover { color: var(--text); background: var(--hover); }
 .fiche-dossier .onglet-pastille { width: 8px; height: 8px; border-radius: 999px; background: var(--warn); flex: none; }
 .fiche-dossier .onglets-dossier a[aria-current="location"] .onglet-pastille { background: var(--primary-text); }
-.fiche-dossier [data-section-dossier] { scroll-margin-top: 136px; }
+.fiche-dossier [data-section-dossier], .fiche-dossier .zone-direct { scroll-margin-top: 136px; }
 
 /* ---------- Vue d'ensemble ---------- */
 .fiche-dossier .ou-en-est { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px 24px; }

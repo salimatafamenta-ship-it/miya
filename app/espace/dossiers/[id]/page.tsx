@@ -354,7 +354,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
       <p className="notice rappel-direct" role="status">
         <MonitorPlay size={20} strokeWidth={1.75} aria-hidden />
         <span className="notice-texte">Une mission de Miya est en cours sur ce dossier.</span>
-        <VersOnglet onglet="vue-ensemble" className="btn secondaire petit">Suivre Miya en direct</VersOnglet>
+        <VersOnglet onglet="vue-ensemble" cible=".fiche-dossier .zone-direct" className="btn secondaire petit">Suivre Miya en direct</VersOnglet>
       </p>
 
       {/* ---------------- Vue d'ensemble ---------------- */}

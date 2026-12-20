@@ -135,10 +135,18 @@ export function CadreDossier({ dossierId, dernierMessage, children }: {
   return <Ctx.Provider value={valeur}><div className="page fiche-dossier" data-section-active={actif}>{children}</div></Ctx.Provider>;
 }
 
-/** Bouton qui ouvre un onglet de la fiche (« Répondre à Miya », « Voir tout le fil », « Ajouter le document »…). */
-export function VersOnglet({ onglet, saisie, className = "btn secondaire", children }: {
-  onglet: OngletId; saisie?: boolean; className?: string; children: ReactNode;
+/**
+ * Bouton qui ouvre un onglet de la fiche (« Répondre à Miya », « Voir tout le fil », « Ajouter le document »…).
+ * `cible` : sélecteur du bloc à montrer une fois l'onglet affiché (ex. l'écran de Miya en direct).
+ */
+export function VersOnglet({ onglet, saisie, cible, className = "btn secondaire", children }: {
+  onglet: OngletId; saisie?: boolean; cible?: string; className?: string; children: ReactNode;
 }) {
   const { aller } = useDossier();
-  return <a href={`#${onglet}`} className={className} onClick={(e) => { e.preventDefault(); aller(onglet, { saisie }); }}>{children}</a>;
+  return <a href={`#${onglet}`} className={className} onClick={(e) => {
+    e.preventDefault();
+    aller(onglet, { saisie });
+    // Après l'affichage de l'onglet (le bloc est caché avant)
+    if (cible) requestAnimationFrame(() => document.querySelector(cible)?.scrollIntoView({ block: "start" }));
+  }}>{children}</a>;
 }
