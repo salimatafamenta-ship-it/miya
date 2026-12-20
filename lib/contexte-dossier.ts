@@ -3,6 +3,7 @@
 import { CHAMPS, ETAPE_LIBELLE } from "./dossiers";
 import { consigneCommande, estChoixVente } from "./vente";
 import { siteNomme } from "./versions-action";
+import { etatEnvoi } from "./statut-demande";
 
 export type DossierMission = { titre: string; type?: string | null; etape?: string | null; champs?: unknown };
 export type PecMission = {
@@ -43,12 +44,31 @@ export function nomsDuDossier(champs: unknown, pec?: PecMission | null): { plate
     if (t.length > 2 && siteNomme(t) && !liste.some((x) => x.toLowerCase() === t.toLowerCase())) liste.push(t);
   };
   const mutuelles: string[] = [], plateformes: string[] = [];
-  ajouter(mutuelles, c.mutuelle); ajouter(mutuelles, vente.mutuelle); ajouter(mutuelles, pec?.organisme);
-  ajouter(plateformes, vente.plateforme);
+  const infos = informationsDuDepart(c);
+  const info = (cle: string) => infos.find(([k]) => k.toLowerCase() === cle)?.[1];
+  ajouter(mutuelles, c.mutuelle); ajouter(mutuelles, vente.mutuelle); ajouter(mutuelles, info("mutuelle")); ajouter(mutuelles, pec?.organisme);
+  ajouter(plateformes, vente.plateforme); ajouter(plateformes, info("plateforme"));
   // Une demande à plateforme incertaine garde le nom de la mutuelle à cette place : ce n'est pas une plateforme nommée
   if (!mutuelles.some((m) => m.toLowerCase() === dit(pec?.plateforme).toLowerCase())) ajouter(plateformes, pec?.plateforme);
   return { plateformes, mutuelles };
 }
+
+/**
+ * Les informations demandées au départ du parcours et saisies par l'opticien (« Points de départ » d'un dossier
+ * existant, ou départ de la vente) : paires clé, valeur non vides, sans doublon de clé.
+ */
+export function informationsDuDepart(champs: unknown): [string, string][] {
+  const c = objet(champs);
+  const r: [string, string][] = [];
+  for (const source of [objet(objet(c.parcours_points).informations), objet(objet(c.vente).informations)]) {
+    for (const [k, v] of Object.entries(source)) {
+      const cle = k.trim(), valeur = dit(v);
+      if (cle && valeur && !r.some(([x]) => x.toLowerCase() === cle.toLowerCase())) r.push([cle, valeur]);
+    }
+  }
+  return r;
+}
+const NOM_INFO: Record<string, string> = { telephone: "Téléphone", mutuelle: "Mutuelle", plateforme: "Plateforme", notes: "Notes" };
 
 /** Les choix de la vente tels qu'ils partent dans « donnees.vente », avec la mutuelle du dossier. */
 export function venteDuDossier(champs: unknown): Record<string, unknown> | undefined {
@@ -63,9 +83,11 @@ export function lignePec(pec: PecMission | null | undefined): string | null {
   if (!pec) return null;
   const euros = (v: unknown) => (dit(v) ? `${dit(v)} €` : "");
   const etat = dit(objet(pec.details).etat_envoi);
+  // Le même libellé que l'écran : sans preuve de dépôt, un envoi n'est jamais « Envoyé »
+  const envoi = ETAT_ENVOI[etat] ? etatEnvoi({ statut: dit(pec.statut), details: pec.details }).libelle : null;
   const details = [
     `statut « ${STATUT_PEC[pec.statut ?? ""] ?? (dit(pec.statut) || "inconnu")} »`,
-    ETAT_ENVOI[etat] && `envoi « ${ETAT_ENVOI[etat]} »`,
+    envoi && `envoi « ${envoi} »`,
     dit(pec.numero_pec) && `n° ${dit(pec.numero_pec)}`,
     dit(pec.organisme) && `organisme ${dit(pec.organisme)}`,
     siteNomme(pec.plateforme) && `plateforme ${dit(pec.plateforme)}`,
@@ -99,6 +121,7 @@ export function contexteDossier(d: { dossier: DossierMission; pec?: PecMission |
       ? "recherche des garanties demandée, puis facturation" : "recherche des garanties demandée, puis attendre l'accord de l'opticien avant de facturer"),
   ].filter(Boolean).join(" ; ") : "";
   const depart = dit(objet(vente.point).nom);
+  const infos = informationsDuDepart(champs).map(([k, v]) => `- ${NOM_INFO[k.toLowerCase()] ?? k} : ${v}`);
   const pieces = d.pieces ?? [];
   return [
     `Client : ${d.dossier.titre}`,
@@ -107,6 +130,7 @@ export function contexteDossier(d: { dossier: DossierMission; pec?: PecMission |
     `Mutuelle : ${mutuelles.join(", ") || "non indiquée dans le dossier (à lire sur la carte du client ou dans le logiciel)"}`,
     `Plateforme de tiers payant : ${plateformes.join(", ") || "non indiquée dans le dossier (à lire sur la carte du client, sans en choisir une au hasard)"}`,
     remplis.length ? `Champs du dossier :\n${remplis.join("\n")}` : "",
+    infos.length ? `Informations données au départ du parcours :\n${infos.join("\n")}` : "",
     choix && `Choix de la vente : ${choix}.`,
     depart && `Point de départ choisi à la vente : ${depart}.`,
     v ? consigneCommande(v) : null,

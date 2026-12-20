@@ -60,6 +60,22 @@ test("noms du dossier : « Je ne sais pas » ne nomme rien, la mutuelle mise à 
   assert.deepEqual(nomsDuDossier({}, { organisme: "AXA", plateforme: "Almerys" }), { plateformes: ["Almerys"], mutuelles: ["AXA"] });
 });
 
+test("informations du départ : elles partent au robot, et la plateforme saisie choisit la version", () => {
+  const champs = { parcours_points: { informations: { plateforme: "Almerys", "N° adhérent": "123", notes: "" } }, vente: { informations: { mutuelle: "MCA" } } };
+  assert.deepEqual(nomsDuDossier(champs), { plateformes: ["Almerys"], mutuelles: ["MCA"] });
+  const t = contexteDossier({ dossier: { titre: "DURAND Léa", champs } });
+  assert.match(t, /Plateforme de tiers payant : Almerys/);
+  assert.match(t, /Informations données au départ du parcours :\n- Plateforme : Almerys\n- N° adhérent : 123\n- Mutuelle : MCA/);
+  assert.doesNotMatch(t, /Notes/, "une information vide n'est pas écrite");
+  assert.doesNotMatch(contexteDossier({ dossier: { titre: "X", champs: {} } }), /Informations données au départ/);
+  assert.deepEqual(nomsDuDossier({ parcours_points: { informations: { plateforme: "Je ne sais pas" } } }).plateformes, []);
+});
+
+test("dernière PEC : notée envoyée sans preuve, le robot lit « Envoi à vérifier », comme l'écran", () => {
+  assert.match(lignePec({ statut: "envoyee", details: { etat_envoi: "envoye" } }) ?? "", /envoi « Envoi à vérifier »/);
+  assert.match(lignePec({ statut: "envoyee", details: { etat_envoi: "envoye", preuve: { type: "numero", valeur: "D1", date: "2026-12-20" } } }) ?? "", /envoi « Envoyé »/);
+});
+
 test("dernière PEC : l'état de l'envoi est dit, un envoi à vérifier ne se refait pas", () => {
   const l = lignePec({ statut: "a_envoyer", details: { etat_envoi: "envoi_a_verifier" } }) ?? "";
   assert.match(l, /envoi « Envoi à vérifier »/);
