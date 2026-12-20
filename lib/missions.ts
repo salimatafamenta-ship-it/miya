@@ -6,6 +6,8 @@ import { sujetsDe } from "@/lib/connaissances";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { genererPdf } from "@/lib/pdf";
 import type { Fichier } from "@/lib/agents/run";
+import { choisirAcces, marquerNonUtilises, reponsesDesFiches, siteNomme, type AccesChoisi, type AccesConnu } from "@/lib/versions-action";
+import { blocAutorisations, gardeMission, operationDuType } from "@/lib/garde-mission";
 
 type TypeAcces = "logiciel" | "portail_mutuelle" | "verrier";
 
@@ -23,13 +25,29 @@ export async function rangerDocument(
   return (data?.id as string) ?? null;
 }
 
-async function trouverAcces(db: SupabaseClient, ownerId: string, type: TypeAcces, indice?: string | null) {
-  const { data } = await db.from("acces").select("id, nom").eq("owner_id", ownerId).eq("type", type);
-  if (!data?.length) return null;
-  const i = (indice ?? "").toLowerCase();
-  const trouve = data.find((a) => i && (a.nom.toLowerCase().includes(i) || i.includes(a.nom.toLowerCase())));
-  // Logiciel du magasin : un seul en pratique, même s'il a été enregistré deux fois
-  return trouve ?? (data.length === 1 || type === "logiciel" ? data[0] : null);
+type Parametres = Record<string, unknown> | null | undefined;
+
+/**
+ * La recherche d'accès, la même pour tous les lancements : seulement les accès de ce magasin, par type quand la
+ * mission le fixe, par nom de site sinon ; un parcours sans site prend le logiciel du magasin. Ni identifiant
+ * ni mot de passe ne sont lus ici. « parametres » : les réglages du magasin, s'ils sont déjà chargés.
+ */
+export async function chercherAcces(
+  db: SupabaseClient, ownerId: string, demande: { type?: TypeAcces | null; site?: string | null }, parametres?: Parametres,
+): Promise<AccesChoisi<AccesConnu>> {
+  let p = parametres;
+  if (p === undefined) {
+    const { data: mag } = await db.from("magasins").select("parametres").eq("owner_id", ownerId).maybeSingle();
+    p = (mag?.parametres as Record<string, unknown> | null) ?? null;
+  }
+  const { data } = await db.from("acces").select("id, nom, type, url").eq("owner_id", ownerId).order("created_at");
+  const liste = marquerNonUtilises((data ?? []) as AccesConnu[], reponsesDesFiches(p?.connaissances));
+  return choisirAcces(liste, { type: demande.type ?? null, site: demande.site ?? null, logiciel: typeof p?.logiciel === "string" ? p.logiciel : "" });
+}
+
+/** L'accès du magasin pour un type de site et un nom, ou null. */
+export async function trouverAcces(db: SupabaseClient, ownerId: string, type: TypeAcces | null, indice?: string | null, parametres?: Parametres) {
+  return (await chercherAcces(db, ownerId, { type, site: indice }, parametres)).acces;
 }
 
 /**
@@ -51,16 +69,32 @@ export async function creerMission(db: SupabaseClient, ownerId: string, m: {
     plateforme: sites.filter((x) => x.acces === "portail_mutuelle").map((x) => x.indice).join(" ") || null,
     verrier: sites.filter((x) => x.acces === "verrier").map((x) => x.indice).join(" ") || null,
   }));
-  const trouves = await Promise.all(sites.map((s) => trouverAcces(db, ownerId, s.acces, s.indice)));
+  const { data: mag } = await db.from("magasins").select("robot, parametres").eq("owner_id", ownerId).maybeSingle();
+  const parametres = (mag?.parametres as Record<string, unknown> | null) ?? null;
+  // Ce que le magasin a autorisé pour l'opération que cette mission envoie ou valide (jamais pour une démonstration)
+  const operation = m.donnees?.demo === true ? null : operationDuType(m.type);
+  const garde = operation ? gardeMission({ principale: operation, autres: [] }, parametres, m.autonomie, "manuel", m.titre) : null;
+  if (garde && !garde.creer) {
+    await db.from("taches").insert({
+      owner_id: ownerId, type: "autre", source: "agent", dossier_id: m.dossierId,
+      titre: `${m.titre} : à faire par vous`, detail: garde.message ?? "",
+    });
+    if (m.dossierId) {
+      await db.from("observations").insert({ owner_id: ownerId, dossier_id: m.dossierId, auteur: "ia", agent_id: "robot", texte: garde.message ?? "" });
+    }
+    return null;
+  }
+  const choix = await Promise.all(sites.map((s) => chercherAcces(db, ownerId, { type: s.acces, site: s.indice }, parametres)));
+  const trouves: ({ id: string; nom: string } | null)[] = choix.map((c) => c.acces);
   // Robot du magasin (Chrome avec le compte Google du magasin) : un site manquant est trouvé par Miya
   // elle-même (recherche, puis Chrome remplit le mot de passe) ; elle retient ensuite son adresse.
-  const { data: mag } = await db.from("magasins").select("robot, parametres").eq("owner_id", ownerId).maybeSingle();
   if (mag?.robot === "local") {
-    const logiciel = String((mag.parametres as Record<string, unknown> | null)?.logiciel ?? "").trim();
+    const logiciel = String(parametres?.logiciel ?? "").trim();
     for (const [i, s] of sites.entries()) {
       // Sans nom précis, le logiciel est celui déclaré dans le questionnaire d'accueil
       const indice = s.indice?.trim() || (s.acces === "logiciel" ? logiciel : "");
-      if (trouves[i] || !indice || indice === "Je ne sais pas") continue;
+      // Un site que le magasin dit ne pas utiliser n'est jamais recréé
+      if (trouves[i] || choix[i].motif === "indisponible" || !indice || indice === "Je ne sais pas") continue;
       const nom = indice;
       const { data: cree } = await db.from("acces").insert({
         owner_id: ownerId, nom, type: s.acces,
@@ -73,7 +107,15 @@ export async function creerMission(db: SupabaseClient, ownerId: string, m: {
   const manquant = sites.findIndex((_, i) => !trouves[i]);
   if (manquant >= 0) {
     const s = sites[manquant];
-    const quoi = { logiciel: "votre logiciel", portail_mutuelle: `la plateforme ${s.indice ?? "de tiers payant"}`, verrier: `le site du verrier ${s.indice ?? ""}` }[s.acces];
+    // Plateforme pas encore connue (« tiers payant », « Je ne sais pas ») : l'opticien la lit sur la carte du client
+    const plateforme = siteNomme(s.indice) ? `la plateforme ${s.indice}` : "la plateforme de tiers payant du client (lisez-la sur sa carte mutuelle et notez-la dans le dossier)";
+    const quoi = { logiciel: "votre logiciel", portail_mutuelle: plateforme, verrier: `le site du verrier ${s.indice ?? ""}` }[s.acces];
+    if (choix[manquant].motif === "indisponible") {
+      const texte = `Je n'ai pas pu partir sur « ${m.titre} » : vous avez indiqué ne pas utiliser ${quoi}, ou cet accès est suspendu. Vérifiez-le dans « Sites et accès » (ou votre réponse dans « Mes outils »), puis relancez la mission.`;
+      await db.from("taches").insert({ owner_id: ownerId, type: "acces", source: "agent", dossier_id: m.dossierId, titre: `${m.titre} : vérifiez l'accès à ${quoi}`, detail: texte });
+      if (m.dossierId) await db.from("observations").insert({ owner_id: ownerId, dossier_id: m.dossierId, auteur: "ia", agent_id: "robot", texte });
+      return null;
+    }
     await db.from("taches").insert({
       owner_id: ownerId, type: "acces", source: "agent", dossier_id: m.dossierId,
       titre: `${m.titre} : ajoutez l'accès à ${quoi}`,
@@ -92,8 +134,12 @@ export async function creerMission(db: SupabaseClient, ownerId: string, m: {
   const { data } = await db.from("missions").insert({
     owner_id: ownerId, dossier_id: m.dossierId, pec_id: m.pecId ?? null, acces_id: principal.id,
     autres_acces_ids: autres.map((a) => a.id),
-    type: m.type, titre: m.titre, instructions: m.instructions, donnees: m.donnees ?? {},
-    document_ids: m.documentIds ?? [], statut: m.autonomie === "validation" ? "a_valider" : "en_attente",
+    // Les décisions du magasin pour cette opération suivent les instructions (rien d'ajouté s'il n'y a rien à dire)
+    type: m.type, titre: m.titre, instructions: m.instructions + blocAutorisations(garde?.consignes ?? []), donnees: m.donnees ?? {},
+    document_ids: m.documentIds ?? [],
+    // La réponse du magasin pour cette opération passe avant son réglage général ; sans opération connue, réglage général
+    statut: garde?.principale ? (garde.principale.decision === "valider" ? "a_valider" : "en_attente")
+      : m.autonomie === "validation" ? "a_valider" : "en_attente",
   }).select("id").single();
   return data?.id ?? null;
 }

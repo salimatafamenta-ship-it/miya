@@ -1,0 +1,113 @@
+// Ce que le magasin a autorisé, appliqué au moment où le site crée une mission : pas de mission qui envoie si
+// l'opticien s'en occupe lui-même, et les décisions écrites dans les instructions lues par le robot.
+// Fonctions pures : aucune lecture de base ici.
+import { consigneDecision, decisionPour, libelleOperation, reponseOperation, type Decision } from "./autorisations";
+import { PARCOURS } from "./departs";
+import { OPERATIONS } from "./inscription";
+
+/** Ce qu'une mission engage : l'opération qui envoie ou valide (s'il y en a une), puis les autres gestes concernés. */
+export type OperationsMission = { principale: string | null; autres: string[] };
+type Parametres = Record<string, unknown> | null | undefined;
+
+/** Les 15 parcours publiés. Un parcours de suivi ou de contrôle n'a pas d'opération principale : il consulte. */
+const PAR_PARCOURS: Record<string, OperationsMission> = {
+  [PARCOURS.devis]: { principale: "auto.devis", autres: ["auto.visite"] },
+  [PARCOURS.annuler_pec]: { principale: "auto.annuler_pec", autres: [] },
+  [PARCOURS.commander]: { principale: "auto.commande", autres: [] },
+  [PARCOURS.derogation]: { principale: "auto.derogation", autres: [] },
+  [PARCOURS.refaire_pec]: { principale: "auto.modifier_pec", autres: ["auto.annuler_pec", "auto.pec"] },
+  [PARCOURS.controle]: { principale: null, autres: [] },
+  [PARCOURS.refus]: { principale: null, autres: ["auto.modifier_pec", "auto.derogation", "auto.pec"] },
+  [PARCOURS.facturer]: { principale: "auto.facture", autres: ["auto.vente", "auto.teletransmission", "auto.envoi_facture"] },
+  [PARCOURS.suivi_commandes]: { principale: null, autres: ["auto.relance_fournisseur"] },
+  [PARCOURS.suivi_paiements]: { principale: null, autres: ["auto.relance", "auto.lettrage"] },
+  [PARCOURS.suivi_pec]: { principale: null, autres: [] },
+  [PARCOURS.ventes_a_facturer]: { principale: null, autres: ["auto.facture", "auto.teletransmission", "auto.envoi_facture"] },
+  [PARCOURS.lentilles]: { principale: null, autres: ["auto.visite", "auto.devis", "auto.pec", "auto.commande_lentilles"] },
+  [PARCOURS.vente_pec]: { principale: "auto.pec", autres: ["auto.visite", "auto.devis", "auto.vente", "auto.commande", "auto.commande_lentilles"] },
+  [PARCOURS.ra]: { principale: null, autres: ["auto.visite"] },
+};
+/** Une tâche du magasin réglée sur un départ de vente engage la même chose que le parcours publié de ce départ. */
+const PAR_DECLENCHEUR: Record<string, string> = { pec: PARCOURS.vente_pec, devis: PARCOURS.devis, facturer: PARCOURS.facturer, ra: PARCOURS.ra };
+/** Les anciennes missions des assistants : ce que chacune envoie ou valide. */
+const PAR_TYPE: Record<string, string> = {
+  envoyer_pec: "auto.pec", dossier_pec_complet: "auto.pec", annuler_pec: "auto.annuler_pec",
+  commander_verres: "auto.commande", facturer_logiciel: "auto.facture",
+};
+
+/**
+ * Les opérations d'un parcours ou d'une action. Inconnu de cette liste (action lancée seule, tâche du magasin) :
+ * aucune opération principale n'est devinée d'après le nom, et toutes les réponses du magasin sont rappelées au robot.
+ */
+export function operationsDuSavoir(sf: { id?: string | null; declencheur?: string | null }): OperationsMission {
+  return PAR_PARCOURS[sf.id ?? ""] ?? PAR_PARCOURS[PAR_DECLENCHEUR[sf.declencheur ?? ""] ?? ""]
+    ?? { principale: null, autres: OPERATIONS.map((o) => o.id) };
+}
+export const operationDuType = (type: string): string | null => PAR_TYPE[type] ?? null;
+
+export type GardeMission = {
+  /** false : aucune mission n'est créée, l'opticien s'occupe lui-même de l'opération principale. */
+  creer: boolean;
+  statut: "en_attente" | "a_valider";
+  /** Lignes écrites dans les instructions. Vide pour un ancien compte en autonomie totale qui n'a rien répondu. */
+  consignes: string[];
+  /** Ce que l'opticien lit quand la mission n'est pas créée. */
+  message: string | null;
+  principale: { operation: string; decision: Decision } | null;
+};
+
+/**
+ * Ce que le site fait d'une mission selon les autorisations du magasin.
+ * - « Je m'en occupe » sur l'opération principale : pas de mission, l'opticien est prévenu.
+ * - « Miya prépare, je valide » : la mission prépare jusqu'au dernier écran puis demande la validation ; une
+ *   mission planifiée, que personne ne vient de demander, attend d'abord le feu vert (« à valider »).
+ * - Une décision n'est écrite que si l'opticien a répondu, ou si elle n'est pas « seule » : un ancien compte en
+ *   autonomie totale sans réponse garde exactement ses missions d'avant.
+ */
+export function gardeMission(
+  ops: OperationsMission, parametres: Parametres, autonomie: string | null | undefined, origine: "manuel" | "planifie" | "vente", titre = "",
+): GardeMission {
+  const decision = (operation: string) => decisionPour(operation, parametres, autonomie);
+  const principale = ops.principale ? { operation: ops.principale, decision: decision(ops.principale) } : null;
+  if (principale?.decision === "jamais") {
+    const nom = libelleOperation(principale.operation);
+    return {
+      creer: false, statut: "en_attente", consignes: [], principale,
+      message: `Je ne lance pas ${titre ? `« ${titre} »` : "cette mission"} : vous avez répondu « Je m’en occupe » pour « ${nom} ». ` +
+        "Rien n'est parti. Pour me le confier, changez cette réponse dans « Mes habitudes et autorisations ».",
+    };
+  }
+  const concernees = [...new Set([...(ops.principale ? [ops.principale] : []), ...ops.autres])];
+  const consignes = concernees
+    .map((operation) => ({ operation, decision: decision(operation) }))
+    .filter((d) => d.decision !== "seule" || reponseOperation(parametres, d.operation) !== "")
+    .map((d) => `- ${consigneDecision(d.operation, d.decision)}`);
+  if (concernees.some((operation) => decision(operation) === "valider")) {
+    consignes.push("- Pour demander la validation : arrête-toi sur le dernier écran sans cliquer sur l'envoi ni sur la validation, " +
+      "puis appelle attendre_validation_humaine si tu as cet outil, sinon demander_prise_en_main, en disant ce qui est prêt.");
+  }
+  const attendre = origine === "planifie" && (principale ? principale.decision === "valider" : autonomie === "validation");
+  return { creer: true, statut: attendre ? "a_valider" : "en_attente", consignes, message: null, principale };
+}
+
+/** Le bloc des autorisations, tel qu'il est écrit dans les instructions d'une mission ("" s'il n'y a rien à dire). */
+export const blocAutorisations = (consignes: readonly string[]): string =>
+  consignes.length ? `\nAutorisations du magasin pour cette mission (à respecter strictement) :\n${consignes.join("\n")}\n` : "";
+
+/**
+ * Les instructions d'une mission qui fait suivre un parcours ou une action. Sans autorisation à rappeler ni
+ * méthode du magasin à signaler, le texte est exactement celui d'avant.
+ */
+export function instructionsSavoir(o: {
+  titre: string; procedure: string; contexte?: string;
+  /** D'où vient le contexte : saisi par l'opticien à la vente, ou relu dans le dossier enregistré. */
+  source?: "opticien" | "dossier";
+  autorisations?: readonly string[]; methodes?: readonly string[];
+}): string {
+  const enTete = o.source === "dossier" ? "Informations du dossier enregistrées dans Miya :" : "Informations données par l'opticien pour ce dossier :";
+  return `Exécute la tâche « ${o.titre} » en suivant exactement cette procédure apprise par le créateur de Miya :\n${o.procedure}\n` +
+    (o.contexte ? `\n${enTete}\n${o.contexte}\n` : "") +
+    blocAutorisations(o.autorisations ?? []) +
+    (o.methodes?.length ? `\nMéthode du magasin pour ce dossier :\n${o.methodes.map((m) => `- ${m}`).join("\n")}\n` : "") +
+    `Si une étape ne correspond pas à ce que tu vois à l'écran : signaler_blocage_technique si tu as cet outil, sinon demander_prise_en_main.`;
+}
