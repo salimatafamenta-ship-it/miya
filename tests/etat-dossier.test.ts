@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   ETATS_TRAITEMENT, etatDuDossier, fileDuDossier, lignesDossiers, missionDeReference, plateformeDuDossier,
-  positionsDansLaFile, preuveDeDepot, clePlateforme, type MissionDossier,
+  positionsDansLaFile, preuveDeDepot, clePlateforme, dateDuJour, type MissionDossier,
 } from "../lib/etat-dossier";
-import { BROUILLONS } from "../lib/departs";
+import { BROUILLONS, PARCOURS } from "../lib/departs";
 
 // Dossiers 100 % fictifs
 const mission = (statut: string, o: Partial<MissionDossier> = {}): MissionDossier =>
@@ -164,9 +164,9 @@ test("file de Miya : position par ancienneté dans le magasin, motif quand elle 
   assert.deepEqual(fileDuDossier([mission("en_attente", { id: "c" })], positions), { genre: "file", missionId: "c", position: 3 });
   assert.deepEqual(fileDuDossier([mission("en_cours", { id: "x" }), mission("en_attente", { id: "b" })], positions), { genre: "en_cours", missionId: "x" });
   const attend = fileDuDossier([mission("en_attente", { id: "a" }), mission("besoin_humain", { id: "q", resultat: { raison: "Captcha à passer" } })], positions);
-  assert.deepEqual(attend, { genre: "opticien", missionId: "q", motif: "Captcha à passer" });
+  assert.deepEqual(attend, { genre: "opticien", missionId: "q", motif: "Captcha à passer", statut: "besoin_humain" });
   const main = fileDuDossier([mission("prise_en_main", { id: "p" })], positions, { motifs: new Map([["p", "Quel est le numéro d'adhérent ?"]]) });
-  assert.deepEqual(main, { genre: "opticien", missionId: "p", motif: "Quel est le numéro d'adhérent ?" });
+  assert.deepEqual(main, { genre: "opticien", missionId: "p", motif: "Quel est le numéro d'adhérent ?", statut: "prise_en_main" });
   // File du magasin non chargée : « en attente », sans position inventée
   assert.deepEqual(fileDuDossier([mission("en_attente", { id: "z" })], new Map()), { genre: "file", missionId: "z", position: null });
   // Les motifs d'attente reprennent les mots de la raison de l'état : la liste ne les répète pas
@@ -188,4 +188,60 @@ test("compteur : chaque dossier a une seule ligne, sous-dossiers compris", () =>
   const lignes = lignesDossiers(dossiers);
   assert.deepEqual(lignes.map((l) => `${l.d.id}:${l.niveau}`), ["p1:0", "s1:1", "s2:2", "orphelin:0", "p2:0", "boucle-a:0", "boucle-b:1"]);
   assert.equal(lignes.length, new Set(dossiers.map((d) => d.id)).size);
+});
+
+// ---------------------------------------------------------------- Corrections après relecture
+
+test("date de validité illisible dans le compte rendu de Miya : accord sans échéance, aucune erreur", () => {
+  const compteRendu = (date_validite: string) => etatDuDossier({ etape: "pec_a_faire",
+    missions: [mission("terminee", { resultat: { statut_pec: "accordee", numero: "ACC-1", date_validite } })] });
+  for (const illisible of ["31/12/2026", "fin décembre 2026", "2026-02-31", ""]) {
+    const e = compteRendu(illisible);
+    assert.equal(e.etat, "accord_recu", illisible);
+    assert.equal(e.echeance, null, illisible);
+  }
+  assert.deepEqual(compteRendu("2026-12-31").echeance, { date: "2026-12-31", motif: "Fin de validité de l'accord" });
+  assert.equal(dateDuJour("2027-03-01T00:00:00Z"), "2027-03-01");
+  assert.equal(dateDuJour(null), "");
+});
+
+test("demande notée « envoyée » : le statut passe avant un état d'envoi plus ancien (préparé, en attente de vérification)", () => {
+  const prepare = etatDuDossier({ etape: "devis", pec: pec("envoyee", { numero_pec: "PEC-55", etat_envoi: "prepare" }) });
+  assert.equal(prepare.etat, "envoye_attente");
+  assert.match(prepare.raison, /PEC-55/);
+  assert.equal(etatDuDossier({ etape: "devis", pec: pec("envoyee", { etat_envoi: "prepare" }) }).etat, "a_reprendre");
+  assert.equal(etatDuDossier({ etape: "devis", pec: pec("envoyee", { numero_pec: "PEC-56", etat_envoi: "attente_verification" }) }).etat, "envoye_attente");
+  const sansNumero = etatDuDossier({ etape: "devis", pec: pec("envoyee", { etat_envoi: "attente_verification" }) });
+  assert.equal(sansNumero.etat, "a_reprendre");
+  assert.match(sansNumero.raison, /Envoi à vérifier/);
+});
+
+test("dossier déjà à facturer, facturé, payé ou clos : un ancien envoi sans preuve n'est plus « À reprendre »", () => {
+  for (const etape of ["a_facturer", "facture", "paye", "clos"]) {
+    const e = etatDuDossier({ etape, pec: pec("envoyee") });
+    assert.equal(e.etat, null, etape);
+    assert.match(e.raison, /sans preuve de dépôt/);
+    assert.notEqual(e.etat, "envoye_attente");
+  }
+  // Même règle d'après le compte rendu de Miya
+  assert.equal(etatDuDossier({ etape: "paye", missions: [mission("terminee", { resultat: { statut_pec: "envoyee" } })] }).etat, null);
+  // « Commandé » : la commande peut partir avant la réponse, l'envoi reste à vérifier
+  assert.equal(etatDuDossier({ etape: "commande", pec: pec("envoyee") }).etat, "a_reprendre");
+  // Avec une preuve, l'envoi reste « Envoyé en attente » à toutes les étapes
+  assert.equal(etatDuDossier({ etape: "paye", pec: pec("envoyee", { numero_pec: "N-1" }) }).etat, "envoye_attente");
+});
+
+test("mission terminée qui n'envoie rien (étape de processus, devis, commande) : pas d'alerte « À reprendre »", () => {
+  const fini = (o: Partial<MissionDossier>) => [mission("terminee", { resultat: { resume: "Étape faite." }, ...o })];
+  assert.equal(etatDuDossier({ etape: "processus", missions: fini({ titre: "Rejeu surveillé : retrouver le client" }) }).etat, "preparation");
+  assert.equal(etatDuDossier({ etape: "pec_a_faire", missions: fini({ savoir_faire_id: PARCOURS.devis }) }).etat, "preparation");
+  assert.equal(etatDuDossier({ etape: "pec_a_faire", missions: fini({ type: "commander_verres" }) }).etat, "preparation");
+  // Le parcours de vente avec PEC, ou un parcours inconnu, a pu déposer la demande : à vérifier
+  assert.equal(etatDuDossier({ etape: "pec_a_faire", missions: fini({ savoir_faire_id: PARCOURS.vente_pec }) }).etat, "a_reprendre");
+  assert.equal(etatDuDossier({ etape: "pec_a_faire", missions: fini({ savoir_faire_id: "parcours-du-magasin" }) }).etat, "a_reprendre");
+});
+
+test("file de Miya : le statut de la mission bloquée est rendu (lien vers la validation ou la reprise)", () => {
+  const f = fileDuDossier([mission("a_valider", { id: "v" })], new Map());
+  assert.equal(f?.genre === "opticien" ? f.statut : null, "a_valider");
 });

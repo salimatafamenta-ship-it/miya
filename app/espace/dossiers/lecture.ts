@@ -2,17 +2,20 @@
 // de prise en charge, ses missions récentes et ses tâches à faire (jointures de la base). Le client reçu est celui
 // du compte connecté : les règles de la base limitent chaque table au magasin. Rien n'est lu ligne par ligne.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { DemandePec, MissionDossier } from "@/lib/etat-dossier";
+import { MISSIONS_HORS_DEMANDE, type DemandePec, type MissionDossier } from "@/lib/etat-dossier";
 
 export const LIMITE_DOSSIERS = 500;
 const MISSIONS_PAR_DOSSIER = 12;
 const COLONNES_DOSSIER = "id, titre, type, parent_id, etape, resume, champs, updated_at";
 const LECTURE_SIMPLE = `${COLONNES_DOSSIER}, taches(count)`;
 // De `details`, seules les deux clés de la convention sont lues (état de l'envoi, preuve de dépôt) ; des missions,
-// ni le journal ni les données : la liste reste légère avec plusieurs centaines de dossiers.
+// ni le journal ni les données (seul le parcours exécuté) : la liste reste légère avec plusieurs centaines de dossiers.
 const LECTURE_SUIVI = `${COLONNES_DOSSIER}, attente, taches(type, detail, lien), ` +
   "prises_en_charge(statut, plateforme, organisme, numero_pec, montant_accorde, motif, date_validite, created_at, updated_at, etat_envoi:details->>etat_envoi, preuve:details->preuve), " +
-  "missions(id, type, titre, statut, resultat, created_at, updated_at)";
+  "missions(id, type, titre, statut, resultat, created_at, updated_at, savoir_faire_id:donnees->>savoir_faire_id)";
+// Les missions de rangement terminées (archivage après chaque téléchargement) ne disent rien de la demande :
+// elles ne prennent pas la place des missions utiles parmi les plus récentes. En file ou bloquées, elles restent lues.
+const MISSIONS_UTILES = `type.not.in.(${MISSIONS_HORS_DEMANDE.join(",")}),statut.neq.terminee`;
 
 export type TacheLue = { type?: string | null; detail?: string | null; lien?: { mission_id?: string } | null; count?: number };
 export type DossierLu = {
@@ -34,6 +37,7 @@ export async function lireDossiers(db: SupabaseClient, f: FiltresDossiers, suivi
     .order("updated_at", { ascending: false }).limit(LIMITE_DOSSIERS);
   if (suivi) {
     req = req.order("created_at", { referencedTable: "prises_en_charge", ascending: false }).limit(1, { referencedTable: "prises_en_charge" })
+      .or(MISSIONS_UTILES, { referencedTable: "missions" })
       .order("created_at", { referencedTable: "missions", ascending: false }).limit(MISSIONS_PAR_DOSSIER, { referencedTable: "missions" });
   }
   if (!f.clos && !f.etape) req = req.not("etape", "in", "(clos,sans_suite)");

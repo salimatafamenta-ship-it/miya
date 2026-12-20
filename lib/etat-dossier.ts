@@ -1,7 +1,7 @@
 // Liste « Dossiers » : l'état de traitement d'une demande de prise en charge, calculé uniquement à partir
 // de ce qui est enregistré (étape du dossier, choix de la vente, dernière demande, missions, attente de document).
 // Fonctions pures : aucune lecture en base ici. La règle d'or : sans preuve de dépôt, jamais « Envoyé en attente ».
-import { choixDepuisAncien } from "./departs";
+import { PARCOURS, choixDepuisAncien } from "./departs";
 
 export type EtatTraitement = "preparation" | "a_completer" | "pret_a_envoyer" | "envoye_attente" | "accord_recu" | "refus" | "a_reprendre";
 type Ton = "" | "attention" | "succes" | "danger";
@@ -33,6 +33,8 @@ export type DemandePec = {
 export type MissionDossier = {
   id: string; type?: string | null; titre?: string | null; statut: string; resultat?: unknown;
   created_at: string; updated_at?: string | null;
+  /** `donnees.savoir_faire_id` : le parcours exécuté (missions « executer_savoir_faire »). */
+  savoir_faire_id?: string | null;
 };
 export type EntreeEtat = {
   etape: string;
@@ -60,8 +62,23 @@ export type EtatDossier = {
 export const JOURS_AVANT_SANS_SUITE = 15;
 /** Étapes qui viennent après la demande : sans demande enregistrée, il n'y a rien à suivre côté prise en charge. */
 const ETAPES_APRES_DEMANDE = ["commande", "a_facturer", "facture", "paye", "clos", "sans_suite"];
+/**
+ * Étapes où le dossier a dépassé la commande : une vieille demande notée envoyée sans preuve n'y est plus « à reprendre ».
+ * « Commandé » n'en fait pas partie : on peut commander avant la réponse de la mutuelle, l'envoi reste alors à vérifier.
+ */
+const ETAPES_APRES_COMMANDE = ["a_facturer", "facture", "paye", "clos", "sans_suite"];
 /** Missions de rangement ou de formation : elles ne disent rien de la demande. */
-const MISSIONS_HORS_DEMANDE = ["archiver_document", "apprentissage"];
+export const MISSIONS_HORS_DEMANDE = ["archiver_document", "apprentissage"];
+/** Missions qui n'envoient jamais de demande de prise en charge : commande, facture, annulation. */
+const TYPES_SANS_ENVOI = ["commander_verres", "facturer_logiciel", "annuler_pec"];
+/** Parcours publiés qui n'envoient aucune demande (devis, commande, facture, suivis, contrôle, annulation). */
+const PARCOURS_SANS_ENVOI: string[] = [
+  PARCOURS.devis, PARCOURS.annuler_pec, PARCOURS.commander, PARCOURS.controle, PARCOURS.facturer,
+  PARCOURS.suivi_commandes, PARCOURS.suivi_paiements, PARCOURS.suivi_pec, PARCOURS.ventes_a_facturer,
+];
+/** La mission a pu déposer une demande (dans le doute, oui : mieux vaut vérifier que renvoyer en double). */
+const peutAvoirEnvoye = (m: MissionDossier) => !TYPES_SANS_ENVOI.includes(texte(m.type)) && !PARCOURS_SANS_ENVOI.includes(texte(m.savoir_faire_id));
+const ENVOI_A_VERIFIER = "Envoi à vérifier";
 const ISSUES_PEC = ["envoyee", "accordee", "refusee", "annulee"];
 /** Statuts de mission où Miya attend un geste de l'opticien. */
 export const MISSION_ATTEND_OPTICIEN = ["prise_en_main", "besoin_humain", "a_valider", "attente_document", "pause_budget"];
@@ -79,6 +96,13 @@ const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "objec
 export function court(v: unknown, max = 140): string {
   const t = texte(v).replace(/\s+/g, " ");
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
+}
+/** Une date « AAAA-MM-JJ » qui existe au calendrier, sinon "" (le compte rendu de Miya est un texte libre). */
+export function dateDuJour(v: unknown): string {
+  const t = texte(v).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(t)) return "";
+  const d = new Date(`${t}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === t ? t : "";
 }
 const jour = (iso: unknown) => {
   const d = new Date(texte(iso));
@@ -124,7 +148,7 @@ function selonDemande(pec: DemandePec, source: "demande" | "mission"): EtatDossi
     return fiche("accord_recu", `Accord enregistré${numero ? ` (n° ${numero})` : ""}.${suffixe}`,
       "Poursuivre le dossier selon vos règles. Un accord ne vaut ni commande ni facture.",
       `Accord reçu${numero ? ` · n° ${numero}` : ""}${montant ? ` · ${montant} accordés` : ""}`,
-      texte(pec.date_validite) ? { date: texte(pec.date_validite), motif: "Fin de validité de l'accord" } : null);
+      dateDuJour(pec.date_validite) ? { date: dateDuJour(pec.date_validite), motif: "Fin de validité de l'accord" } : null);
   }
   if (pec.statut === "refusee") {
     const motif = court(pec.motif, 120);
@@ -137,16 +161,18 @@ function selonDemande(pec: DemandePec, source: "demande" | "mission"): EtatDossi
   if (pec.statut === "annulation_demandee") {
     return fiche("a_reprendre", "Annulation demandée, pas encore confirmée.", "Vérifier sur la plateforme que l'annulation est bien enregistrée.", "Annulation demandée");
   }
+  // Le statut « envoyée » noté sur la demande (par l'opticien ou Miya) passe avant un état d'envoi plus ancien
+  // (« préparé », « en attente de vérification ») : la fiche du site ne met pas `details` à jour quand on note l'envoi.
   const envoi = texte(pec.etat_envoi);
-  if (envoi === "attente_verification") {
+  if (envoi === "attente_verification" && pec.statut !== "envoyee") {
     return fiche("a_reprendre", "En attente de vérification : contrôlez la demande avant tout nouvel envoi.",
       "Vérifier la demande sur la plateforme, puis répondre à Miya dans la conversation.", "En attente de vérification");
   }
-  if (envoi === "envoi_a_verifier" || envoi === "envoye" || (!envoi && pec.statut === "envoyee")) {
+  if (envoi === "envoi_a_verifier" || envoi === "envoye" || pec.statut === "envoyee") {
     const preuve = envoi === "envoi_a_verifier" ? null : preuveDeDepot(pec);
     if (!preuve) {
       return fiche("a_reprendre", `Envoi à vérifier : aucune preuve de dépôt enregistrée (numéro, accusé ou capture).${suffixe}`,
-        "Vérifier sur la plateforme que la demande est bien déposée, puis noter son numéro dans la fiche. Ne pas renvoyer à l'aveugle.", "Envoi à vérifier");
+        "Vérifier sur la plateforme que la demande est bien déposée, puis noter son numéro dans la fiche. Ne pas renvoyer à l'aveugle.", ENVOI_A_VERIFIER);
     }
     const quand = jour(preuve.date ?? pec.updated_at);
     return fiche("envoye_attente", `Preuve de dépôt : ${libellePreuve(preuve)}.${suffixe}`,
@@ -173,9 +199,13 @@ export function etatDuDossier(e: EntreeEtat): EtatDossier {
   const compteRendu = court(res.resume ?? res.raison ?? res.erreur) || null;
   const preparee = !!e.pec;
 
-  // 1 et 2. Ce qui est enregistré sur la demande, ou noté par Miya en fin de mission
+  // 1 et 2. Ce qui est enregistré sur la demande, ou noté par Miya en fin de mission. Un dossier déjà à facturer,
+  // facturé, payé ou clos n'est pas présenté comme une demande à reprendre parce qu'un ancien envoi est sans preuve.
+  const selonEtape = (r: EtatDossier | null) => (r?.etat === "a_reprendre" && r.dernierResultat === ENVOI_A_VERIFIER && ETAPES_APRES_COMMANDE.includes(e.etape)
+    ? fiche(null, "Ancienne demande notée envoyée sans preuve de dépôt enregistrée : le dossier a déjà avancé.", "Suivre le dossier par son étape.", "Envoi non confirmé")
+    : r);
   if (e.pec) {
-    const r = selonDemande(e.pec, "demande");
+    const r = selonEtape(selonDemande(e.pec, "demande"));
     if (r) return r;
   } else {
     const issue = missions.find((m) => m.statut === "terminee" && ISSUES_PEC.includes(texte(objet(m.resultat).statut_pec)));
@@ -183,9 +213,9 @@ export function etatDuDossier(e: EntreeEtat): EtatDossier {
       const r = objet(issue.resultat);
       const virtuelle: DemandePec = {
         statut: texte(r.statut_pec), numero_pec: texte(r.numero), motif: texte(r.motif), updated_at: issue.updated_at ?? issue.created_at,
-        montant_accorde: typeof r.montant_accorde === "number" ? r.montant_accorde : null, date_validite: texte(r.date_validite) || null,
+        montant_accorde: typeof r.montant_accorde === "number" ? r.montant_accorde : null, date_validite: dateDuJour(r.date_validite) || null,
       };
-      const etat = selonDemande(virtuelle, "mission");
+      const etat = selonEtape(selonDemande(virtuelle, "mission"));
       if (etat) return etat;
     }
   }
@@ -246,7 +276,8 @@ export function etatDuDossier(e: EntreeEtat): EtatDossier {
     if (texte(vente.mode) === "preparer_sans_envoyer") {
       return fiche("pret_a_envoyer", "Préparé sans envoi, comme vous l'avez demandé.", "Vérifier la préparation, puis confier l'envoi à Miya.", compteRendu);
     }
-    if (e.etape === "pec_a_faire" || e.etape === "processus") {
+    // Seulement si la mission a pu déposer une demande : une étape de processus, un devis ou une commande n'envoient rien
+    if (e.etape === "pec_a_faire" && peutAvoirEnvoye(ref)) {
       return fiche("a_reprendre", "Miya a terminé sans enregistrer d'envoi ni de numéro de demande.",
         "Vérifier sur la plateforme si la demande est partie avant de relancer.", compteRendu);
     }
@@ -284,7 +315,7 @@ export const PLATEFORME_NON_RENSEIGNEE = "non_renseignee";
 // ---------------------------------------------------------------- File de Miya
 
 export type FileDossier =
-  | { genre: "opticien"; missionId: string; motif: string }
+  | { genre: "opticien"; missionId: string; motif: string; /** Statut de la mission (à valider, en pause…). */ statut: string }
   | { genre: "en_cours"; missionId: string }
   | { genre: "file"; missionId: string; position: number | null }
   | null;
@@ -315,7 +346,7 @@ export function fileDuDossier(
       attente_document: documents.length ? `Document manquant : ${court([...new Set(documents)].join(", "), 90)}` : "Un document manque pour continuer",
       pause_budget: MOTIFS_ATTENTE.pause_budget,
     }[bloquee.statut] ?? "Miya attend votre réponse";
-    return { genre: "opticien", missionId: bloquee.id, motif };
+    return { genre: "opticien", missionId: bloquee.id, motif, statut: bloquee.statut };
   }
   const active = liste.find((m) => m.statut === "en_cours");
   if (active) return { genre: "en_cours", missionId: active.id };
