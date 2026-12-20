@@ -378,6 +378,15 @@ export async function missionsApresAgent(db: SupabaseClient, ownerId: string, ct
     }
   }
 
+  // La même opération déjà en cours sur ce dossier : ni facture, ni bon de commande, ni mission en double
+  const AUTRES: Record<string, string> = { facturation: "facturer_logiciel", commande_verres: "commander_verres", adaptation: "adaptation_ordonnance" };
+  const dejaEnCours = AUTRES[agentId] && dossierId ? await missionEnCoursDuDossier(db, ownerId, dossierId, { type: AUTRES[agentId] }) : null;
+  if (dejaEnCours) {
+    await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot",
+      texte: messageDejaEnCours({ facturation: "Facturation", commande_verres: "Commande de verres", adaptation: "Renouvellement adapté" }[agentId] ?? agentId) });
+    return dejaEnCours;
+  }
+
   // Facture : enregistrée, puis saisie et télétransmise dans le logiciel du magasin par le robot
   if (agentId === "facturation") {
     const annee = new Date().getFullYear();
