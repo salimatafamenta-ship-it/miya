@@ -25,8 +25,11 @@ export type DefinitionFormulaire = {
   /** Identifiants verrouillés (champs ou blocs) : exacts, ou préfixes terminés par « * » (« auto.* »). */
   verrouilles: readonly string[];
 };
-/** Le formulaire d'origine et ses verrous : ce sur quoi les réglages s'appliquent. */
-export type BaseFormulaire = { blocs: BlocBase[]; groupes: Groupe[]; verrouilles: readonly string[] };
+/**
+ * Le formulaire d'origine et ses verrous : ce sur quoi les réglages s'appliquent.
+ * pourquoi : pour une question ou un bloc d'origine qui n'apparaît que sous condition, la condition en clair.
+ */
+export type BaseFormulaire = { blocs: BlocBase[]; groupes: Groupe[]; verrouilles: readonly string[]; pourquoi?: Readonly<Record<string, string>> };
 
 export type Largeur = "normale" | "large" | "courte";
 export type Forme = "pastilles" | "cases";
@@ -761,6 +764,21 @@ export function changerDeBloc(base: BaseFormulaire, reglages: Reglages, champId:
   return ok(base, r);
 }
 
+/**
+ * Changer l'onglet d'un bloc ajouté (un bloc d'origine garde le sien). Le bloc arrive à la fin de son nouvel
+ * onglet, avec ses questions ; leurs réponses déjà données ne bougent pas.
+ */
+export function changerGroupe(base: BaseFormulaire, reglages: Reglages, blocId: string, groupe: number): Geste {
+  const r = copie(reglages);
+  const a = r.blocsAjoutes.find((b) => b.id === blocId);
+  if (!a) return refus(reglages, base.blocs.some((b) => b.id === blocId) ? "Un bloc d’origine reste dans son onglet." : "Ce bloc n’existe pas.");
+  if (!base.groupes.some((g) => g.n === groupe)) return refus(reglages, "Cet onglet n’existe pas.");
+  if (a.groupe === groupe) return { reglages };
+  a.groupe = groupe;
+  r.ordreBlocs = r.ordreBlocs.filter((x) => x !== blocId);
+  return ok(base, r);
+}
+
 /** Supprimer un élément ajouté. Un élément d'origine se masque. Les réponses déjà données restent enregistrées. */
 export function supprimer(base: BaseFormulaire, reglages: Reglages, id: string): Geste {
   const r = copie(reglages);
@@ -824,6 +842,21 @@ export function annulerModifications(etat: EtatFormulaire, date: string): EtatFo
 export function revenirPrecedente(etat: EtatFormulaire, date: string): EtatFormulaire | null {
   if (!etat.precedent) return null;
   return { publie: copie(etat.precedent), brouillon: copie(etat.precedent), precedent: copie(etat.publie), precedentLe: etat.publieLe, publieLe: date, modifieLe: date };
+}
+
+/** Des réglages qui ne changent rien au formulaire d'origine. */
+export const sansReglage = (r: Reglages) => egaux(r, reglagesVides());
+
+/**
+ * La version envoyée au navigateur de l'opticien : sans les consignes pour Miya (« Ce que Miya doit en faire »),
+ * qui ne servent qu'au serveur et au robot. Le reste est identique : l'affichage ne change pas.
+ */
+export function pourOpticien(reglages: Reglages): Reglages {
+  const r = copie(reglages);
+  for (const c of Object.values(r.champs)) delete c.consigne;
+  for (const id of Object.keys(r.champs)) if (!Object.keys(r.champs[id]).length) delete r.champs[id];
+  for (const c of r.champsAjoutes) delete c.consigne;
+  return r;
 }
 
 // ---------------------------------------------------------------------------- Ce qui change, en clair

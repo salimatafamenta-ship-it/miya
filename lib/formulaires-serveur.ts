@@ -2,7 +2,8 @@ import "server-only";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { catalogueInscription } from "@/lib/inscription-serveur";
-import { ONGLETS, pagesInscription, type Reponses } from "@/lib/inscription";
+import { ONGLETS, POURQUOI_INSCRIPTION, pagesInscription, type Reponses } from "@/lib/inscription";
+import { formulairePublie } from "@/lib/formulaires-publies";
 import {
   definitionFormulaire, etatDepuisLigne, etatVide, fusionnerOrdre, normaliser,
   type BaseFormulaire, type BlocBase, type DefinitionFormulaire, type EtatFormulaire, type Reglages,
@@ -56,8 +57,7 @@ export async function lireFormulaire(cle: string): Promise<LectureFormulaire> {
 
 /** La version publiée, pour les opticiens : réglages vides si la table manque ou si quoi que ce soit échoue. */
 export async function reglagesPublies(cle: string): Promise<Reglages> {
-  const { etat } = await lireLigne(createAdminClient(), cle);
-  return normaliser(etat.publie).reglages;
+  return (await formulairePublie(cle)) ?? normaliser(null).reglages;
 }
 
 export type Ecriture = { ok: true; etat: EtatFormulaire } | { ok: false; erreur: string };
@@ -118,13 +118,14 @@ export async function baseFormulaire(cle: string, ownerId: string): Promise<{ de
   const groupes = ONGLETS.map((o) => ({ n: o.n, titre: o.titre }));
   const definition: DefinitionFormulaire = { ...def, groupes };
   try {
-    const catalogue = await catalogueInscription(ownerId, true);
+    // Le catalogue sans la version publiée : l'éditeur part toujours du formulaire d'origine
+    const { formulaire: _publie, ...catalogue } = await catalogueInscription(ownerId, true);
     const verriers = catalogue.verriers.length ? catalogue.verriers.map((v) => v.nom) : [VERRIER_EXEMPLE];
     const communes = (rep: Reponses) => pagesInscription(catalogue, rep).filter((p) => !p.fiche);
     // Sans verrier : la page « Vos grilles tarifaires » ; avec : « Lequel est votre verrier principal ? »
     const blocs = reunir(communes(REPONSES_EDITEUR), communes({ ...REPONSES_EDITEUR, verriers }));
-    return { definition, base: { blocs, groupes, verrouilles: def.verrouilles } };
+    return { definition, base: { blocs, groupes, verrouilles: def.verrouilles, pourquoi: POURQUOI_INSCRIPTION } };
   } catch {
-    return { definition, base: { blocs: [], groupes, verrouilles: def.verrouilles } };
+    return { definition, base: { blocs: [], groupes, verrouilles: def.verrouilles, pourquoi: POURQUOI_INSCRIPTION } };
   }
 }
