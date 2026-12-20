@@ -5,14 +5,18 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  FORMES, LARGEURS, TYPES_AJOUT, ajouterBloc, ajouterChamp, appliquerReglages, changerDeBloc, deplacer, differences, masquer,
+  FORMES, LARGEURS, TYPES_AJOUT, ajouterBloc, ajouterChamp, appliquerReglages, changerDeBloc, changerGroupe, deplacer, differences, masquer,
   problemesPublication, questionsPourCondition, reglerBloc, reglerChamp, supprimer, vueEditeur,
   type BaseFormulaire, type BlocVue, type ChampVue, type EtatElement, type EtatFormulaire, type Geste, type Largeur, type PatchChamp, type TypeAjout,
 } from "@/lib/formulaires";
 import { annulerBrouillon, enregistrerBrouillon, publierFormulaire, revenirVersionPrecedente, type ReponseFormulaire } from "./actions";
 import { ApercuChamp, ContenuBloc, useReponsesEssai } from "./Apercu";
 
-type Props = { cle: string; titre: string; base: BaseFormulaire; initial: EtatFormulaire; disponible: boolean; probleme: string | null };
+type Props = {
+  cle: string; titre: string; base: BaseFormulaire; initial: EtatFormulaire; disponible: boolean; probleme: string | null;
+  /** « Voir comme l'opticien » : les magasins dont on peut reprendre les réponses (nom seulement), si ce formulaire a un aperçu réel. */
+  magasins?: { id: string; nom: string }[];
+};
 type Selection = { genre: "bloc" | "champ"; id: string };
 type Zone = "structure" | "apercu" | "reglages";
 type Confirmation = "publier" | "annuler" | "revenir" | null;
@@ -21,12 +25,41 @@ const PASTILLE: Record<EtatElement, [string, string]> = { origine: ["d’origine
 const dateCourte = (iso: string | null) => (iso ? new Date(iso).toLocaleString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : "");
 const pluriel = (n: number, s: string) => `${n} ${s}${n > 1 ? "s" : ""}`;
 
-function Pastilles({ etat, masque }: { etat: EtatElement; masque: boolean }) {
+function Pastilles({ etat, masque, condition = false }: { etat: EtatElement; masque: boolean; condition?: boolean }) {
   return (
     <span className="fm-pastilles-etat">
       <span className={`chip ${PASTILLE[etat][1]}`}>{PASTILLE[etat][0]}</span>
+      {condition && <span className="chip">sous condition</span>}
       {masque && <span className="chip danger">masqué</span>}
     </span>
+  );
+}
+
+/** Une question ou un bloc d'origine qui n'apparaît que selon une réponse de l'opticien. */
+const sousCondition = (base: BaseFormulaire, id: string) => /^Seulement/.test(base.pourquoi?.[id] ?? "");
+
+/** « Pourquoi cette question ? » : ce qui la fait apparaître, en clair. */
+function Pourquoi({ texte, titre = "Pourquoi cette question ?" }: { texte: string; titre?: string }) {
+  return (
+    <div className="fm-pourquoi">
+      <span className="fm-titre-groupe">{titre}</span>
+      <p className="muted">{texte}</p>
+    </div>
+  );
+}
+
+/** « Voir comme l'opticien » : le vrai formulaire, brouillon appliqué, dans un nouvel onglet ; rien n'y est enregistré. */
+function VoirCommeOpticien({ magasins, page }: { magasins: { id: string; nom: string }[]; page: string | undefined }) {
+  const [magasin, setMagasin] = useState("");
+  const lien = `/bienvenue/apercu?${new URLSearchParams({ ...(magasin ? { magasin } : {}), ...(page ? { page } : {}) })}`;
+  return (
+    <div className="fm-voir">
+      <select aria-label="Magasin de l’aperçu" value={magasin} onChange={(e) => setMagasin(e.target.value)}>
+        <option value="">Magasin vierge</option>
+        {magasins.map((m) => <option key={m.id} value={m.id}>Réponses de {m.nom}</option>)}
+      </select>
+      <a className="btn secondary" href={lien} target="_blank" rel="noopener" title="Le vrai formulaire, avec votre brouillon. Rien n’y est enregistré.">Voir comme l’opticien</a>
+    </div>
   );
 }
 
@@ -60,7 +93,7 @@ function Choix<T extends string | number>({ titre, valeur, options, choisir, des
   );
 }
 
-export function Editeur({ cle, titre, base, initial, disponible, probleme }: Props) {
+export function Editeur({ cle, titre, base, initial, disponible, probleme, magasins }: Props) {
   const [etat, setEtat] = useState(initial);
   const etatRef = useRef(initial);
   const confirme = useRef(initial);
@@ -151,10 +184,11 @@ export function Editeur({ cle, titre, base, initial, disponible, probleme }: Pro
         <div className="fm-etat">
           <div className="fm-titre"><Link href="/espace/admin/formulaires" className="retour">← Formulaires</Link><h1>{titre}</h1></div>
           <span><strong>{modifs.length ? `Brouillon : ${pluriel(modifs.length, "modification")} non publiée${modifs.length > 1 ? "s" : ""}` : "Brouillon : aucune modification non publiée"}</strong>
-            <small className="muted"> · {etat.publieLe ? `version publiée le ${dateCourte(etat.publieLe)}` : "aucune version publiée"} · les opticiens voient encore le formulaire d’origine (branchement à la prochaine mise à jour de Miya)</small></span>
+            <small className="muted"> · {etat.publieLe ? `version publiée le ${dateCourte(etat.publieLe)} · Les opticiens voient la version publiée.` : "aucune version publiée : les opticiens voient le formulaire d’origine."}</small></span>
           <span className={`fm-message${message?.erreur ? " error" : ""}`} role="status" aria-live="polite">{message?.texte ?? ""}</span>
         </div>
         <div className="fm-actions">
+          {magasins && <VoirCommeOpticien magasins={magasins} page={blocSel?.bloc.id} />}
           <button type="button" disabled={lecture || occupe || !modifs.length} onClick={() => setConfirmation("publier")}>Publier</button>
           <button type="button" className="secondary" disabled={lecture || occupe || !modifs.length} onClick={() => setConfirmation("annuler")}>Annuler mes modifications</button>
           <button type="button" className="secondary" disabled={lecture || occupe || !etat.precedent} onClick={() => setConfirmation("revenir")}>Revenir à la version précédente</button>
@@ -171,7 +205,7 @@ export function Editeur({ cle, titre, base, initial, disponible, probleme }: Pro
         <aside className="fm-structure" aria-label="Structure du formulaire">
           <div className="fm-onglets" role="tablist" aria-label="Onglets du formulaire">
             {base.groupes.map((g) => (
-              <button key={g.n} type="button" role="tab" aria-selected={g.n === groupe} className={g.n === groupe ? "actif" : ""}
+              <button key={g.n} type="button" role="tab" aria-selected={g.n === groupe} className={g.n === groupe ? "secondary actif" : "secondary"}
                 onClick={() => { setGroupe(g.n); const premier = vue.find((b) => b.groupe === g.n); if (premier) setSelection({ genre: "bloc", id: premier.bloc.id }); }}>
                 <span className="fm-numero">{g.n}</span>{g.titre}
               </button>
@@ -182,17 +216,17 @@ export function Editeur({ cle, titre, base, initial, disponible, probleme }: Pro
               const ouvert = blocSel?.bloc.id === b.bloc.id;
               return (
                 <li key={b.bloc.id}>
-                  <button type="button" className={`fm-ligne${selection?.genre === "bloc" && selection.id === b.bloc.id ? " actif" : ""}`} aria-expanded={ouvert}
+                  <button type="button" className={`secondary fm-ligne${selection?.genre === "bloc" && selection.id === b.bloc.id ? " actif" : ""}`} aria-expanded={ouvert}
                     onClick={() => setSelection({ genre: "bloc", id: b.bloc.id })}>
-                    <span className="fm-nom">{b.bloc.titre}</span><Pastilles etat={b.etat} masque={b.masque} />
+                    <span className="fm-nom">{b.bloc.titre}</span><Pastilles etat={b.etat} masque={b.masque} condition={sousCondition(base, b.bloc.id)} />
                   </button>
                   {ouvert && (
                     <ul>
                       {b.champs.map((c) => (
                         <li key={c.champ.id}>
-                          <button type="button" className={`fm-ligne fm-sous${selection?.id === c.champ.id ? " actif" : ""}`}
+                          <button type="button" className={`secondary fm-ligne fm-sous${selection?.id === c.champ.id ? " actif" : ""}`}
                             onClick={() => setSelection({ genre: "champ", id: c.champ.id })}>
-                            <span className="fm-nom">{c.champ.label}</span><Pastilles etat={c.etat} masque={c.masque} />
+                            <span className="fm-nom">{c.champ.label}</span><Pastilles etat={c.etat} masque={c.masque} condition={sousCondition(base, c.champ.id) || !!c.ajoute?.condition} />
                           </button>
                         </li>
                       ))}
@@ -203,6 +237,9 @@ export function Editeur({ cle, titre, base, initial, disponible, probleme }: Pro
               );
             })}
           </ul>
+          {cle === "inscription" && groupe === 2 && (
+            <p className="muted fm-note">Après « Voulez-vous compléter les fiches choisies ? », une fiche par plateforme, mutuelle ou verrier choisi : ses questions se règlent dans <Link href="/espace/admin/former" className="link">La norme</Link>.</p>
+          )}
           <AjoutBloc desactive={lecture} ajouter={(titre) => geste(ajouterBloc(base, r(), groupe, titre), (g) => g.id && setSelection({ genre: "bloc", id: g.id }))} groupe={titreGroupe(groupe)} />
         </aside>
 
@@ -337,6 +374,11 @@ function ReglerBloc({ base, b, lecture, geste, r, ouvrir, apresSuppression }: Ge
       <div className="fm-panneau-tete"><h2>Régler ce bloc</h2><Pastilles etat={b.etat} masque={b.masque} /></div>
       <Texte label="Titre" valeur={b.bloc.titre} desactive={lecture} valider={(v) => geste(reglerBloc(base, r(), b.bloc.id, { titre: v }))} />
       <Texte label="Texte d’introduction" zone valeur={b.bloc.intro ?? ""} desactive={lecture} valider={(v) => geste(reglerBloc(base, r(), b.bloc.id, { intro: v }))} />
+      {b.ajoute && (
+        <Choix titre="Onglet" valeur={b.groupe} options={base.groupes.map((g) => ({ id: g.n, titre: g.titre }))} desactive={lecture}
+          choisir={(n) => geste(changerGroupe(base, r(), b.bloc.id, n))} />
+      )}
+      {base.pourquoi?.[b.bloc.id] && <Pourquoi titre="Pourquoi ce bloc ?" texte={base.pourquoi[b.bloc.id]} />}
       {b.verrouille && <p className="muted fm-verrou">Ce bloc contient des réponses dont Miya se sert pour travailler : il ne peut pas être masqué.</p>}
       <form className="fm-groupe fm-encadre" onSubmit={(e) => { e.preventDefault(); if (label.trim()) geste(ajouterChamp(base, r(), b.bloc.id, label, type), (g) => { setLabel(""); if (g.id) ouvrir(g.id); }); }}>
         <span className="fm-titre-groupe">Ajouter une question dans ce bloc</span>
@@ -368,10 +410,15 @@ function ReglerChamp({ base, vue, c, bloc, lecture, geste, r, apresSuppression }
   const cibleCondition = conditions.find((x) => x.id === ajoute?.condition?.champ);
   const largeur: Largeur = q.large ? "large" : q.court ? "courte" : "normale";
   const deplacerOption = (i: number, j: number) => { const l = [...options]; [l[i], l[j]] = [l[j], l[i]]; regler({ options: l }); };
+  const cond = ajoute?.condition;
+  const pourquoi = ajoute
+    ? cond ? `Seulement si « ${cibleCondition?.label ?? "une autre question"} » ${cond.valeur ? `a la réponse « ${cond.valeur} »` : "a une réponse"} (condition réglée plus bas).` : "Toujours posée. Vous pouvez la soumettre à une condition plus bas."
+    : base.pourquoi?.[id] ?? "Toujours posée.";
 
   return (
     <div className="fm-panneau">
       <div className="fm-panneau-tete"><h2>Régler ce champ</h2><Pastilles etat={c.etat} masque={c.masque} /></div>
+      <Pourquoi texte={pourquoi} />
       {c.verrouille && <p className="muted fm-verrou">Miya se sert de cette réponse pour travailler : vous pouvez changer son libellé, son aide, sa présentation et sa place, mais pas la masquer ni retirer un choix d’origine.</p>}
       <Texte label="Libellé (la question posée)" valeur={q.label} desactive={lecture} valider={(v) => regler({ label: v })} />
       <Texte label="Texte d’aide" zone valeur={q.aide ?? ""} desactive={lecture} valider={(v) => regler({ aide: v })} />

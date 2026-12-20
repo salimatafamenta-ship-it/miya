@@ -21,13 +21,19 @@
 .fm-message.error { color: var(--err); }
 .fm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .fm-zones { display: none; }
+.fm-voir { display: flex; flex-wrap: wrap; gap: 6px; }
+.fm-voir select { width: auto; max-width: 190px; }
+.fm-pourquoi { display: flex; flex-direction: column; gap: 2px; }
+.fm-pourquoi p { margin: 0; font-size: 13px; }
+.fm-note { margin: 0; padding: 0 4px; font-size: 13px; }
 
 .fm-corps { display: grid; grid-template-columns: minmax(220px, 268px) minmax(0, 1fr) minmax(280px, 340px); gap: 12px; height: calc(100dvh - 200px); min-height: 420px; }
 .fm-structure, .fm-reglages, .fm-apercu { min-height: 0; min-width: 0; overflow-y: auto; }
 .fm-structure, .fm-reglages { border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow); padding: 10px; }
 .fm-structure { display: flex; flex-direction: column; gap: 8px; background: var(--sidebar); }
 
-/* Structure : onglets, blocs, questions */
+/* Structure : onglets, blocs, questions. Boutons « secondary » : la règle globale de survol des boutons principaux
+   (fond sombre) ne s'y applique pas, l'élément survolé ou sélectionné reste lisible en clair comme en sombre. */
 .fm-onglets { display: flex; flex-direction: column; gap: 2px; }
 .fm .fm-onglets button { justify-content: flex-start; gap: 8px; min-height: 34px; padding: 4px 8px; border: 0; border-radius: 10px; background: transparent; color: var(--text); font-size: 14px; font-weight: 500; text-align: left; }
 .fm .fm-onglets button:hover { background: var(--hover); }
@@ -54,6 +60,13 @@
 .fm-insc .insc-page-tete h2 { font-size: 20px; }
 .fm-insc .insc-actions { padding: 8px 18px; }
 .fm-insc .insc-message { text-align: left; }
+/* Les pastilles et les cases de l'inscription (règles « main.insc » de refonte-site.css), dans l'aperçu de l'éditeur */
+.insc.fm-insc .insc-pastilles > button.insc-pastille[type=button] { min-height: 36px; padding: 6px 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--card); color: var(--text); font-size: 14px; font-weight: 500; line-height: 1.3; text-align: left; box-shadow: none; }
+.insc.fm-insc .insc-pastilles > button.insc-pastille[type=button]:hover { background: var(--card); border-color: var(--text); box-shadow: none; }
+.insc.fm-insc .insc-pastilles > button.insc-pastille.actif[type=button], .insc.fm-insc .insc-pastilles > button.insc-pastille.actif[type=button]:hover { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
+.insc.fm-insc .insc-cases > button.insc-case[type=button] { display: flex; align-items: center; justify-content: flex-start; gap: 12px; min-width: 0; min-height: 44px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--text); font-size: 15px; font-weight: 400; line-height: 1.3; text-align: left; box-shadow: none; overflow-wrap: anywhere; }
+.insc.fm-insc .insc-cases > button.insc-case[type=button]:hover { background: var(--card); border-color: var(--text); box-shadow: none; }
+.insc.fm-insc .insc-cases > button.insc-case.actif[type=button], .insc.fm-insc .insc-cases > button.insc-case.actif[type=button]:hover { background: var(--sidebar); border-color: var(--text); font-weight: 600; }
 .fm-q { cursor: pointer; border-radius: 10px; outline: 2px solid transparent; outline-offset: 4px; }
 .fm-q.choisi { outline-color: var(--text); }
 .fm-caches { margin: 0; font-size: 13px; }
@@ -102,4 +115,6 @@
   .insc.fm-insc { height: auto; overflow: visible; }
   .fm-insc .insc-questions { grid-template-columns: minmax(0, 1fr); }
   .fm-actions > button { flex: 1 1 auto; }
+  .fm-voir { flex: 1 1 100%; }
+  .fm-voir select { flex: 1; max-width: none; }
 }

@@ -30,13 +30,13 @@ export default async function Formulaires() {
               {lecture.etat.publieLe ? <span className="chip succes">Version publiée le {dateFr(lecture.etat.publieLe)}</span> : <span className="chip">Formulaire d’origine</span>}
             </div>
             <p className="muted">{f.description}</p>
-            {!lecture.disponible && <p className="warn" role="alert">{lecture.probleme}</p>}
+            {lecture.probleme && <p className="warn" role="alert">{lecture.probleme}</p>}
             {n > 0 && <p><strong>Brouillon : {n} modification{n > 1 ? "s" : ""} non publiée{n > 1 ? "s" : ""}</strong></p>}
             <div className="row"><Link className="btn" href={`/espace/admin/formulaires/${f.cle}`}>{lecture.disponible ? "Modifier ce formulaire" : "Voir ce formulaire"}</Link></div>
           </li>
         ))}
       </ul>
-      <p className="muted">Les réglages publiés seront appliqués au formulaire que voient les opticiens lors de la prochaine mise à jour de Miya ; d’ici là, ils voient le formulaire d’origine.</p>
+      <p className="muted">Les opticiens voient la version publiée. Tant que rien n’est publié, ils voient le formulaire d’origine.</p>
     </div>
   );
 }

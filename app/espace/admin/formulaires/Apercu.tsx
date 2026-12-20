@@ -2,6 +2,7 @@
 // Aperçu d'un bloc tel que l'opticien le verra, avec les classes de l'inscription (« .insc-* »).
 // On peut y cliquer pour essayer : rien n'est enregistré, ces réponses d'essai ne servent qu'à l'aperçu.
 import { useState } from "react";
+import { Check } from "lucide-react";
 import type { ChampBase, PlusChamp, Reponses, Valeur } from "@/lib/formulaires";
 import { AUTONOMIE } from "@/lib/inscription";
 
@@ -56,7 +57,7 @@ export function ApercuChamp({ q, valeur, maj, choisi, choisir }: { q: Champ; val
         {entete}
         <div className="insc-pastilles">
           {AUTONOMIE.map((a) => (
-            <button key={a.valeur} type="button" role="radio" aria-checked={choisis[0] === a.valeur} className={`insc-pastille${choisis[0] === a.valeur ? " actif" : ""}`}
+            <button key={a.valeur} type="button" role="radio" aria-checked={choisis[0] === a.valeur} className={`secondary insc-pastille${choisis[0] === a.valeur ? " actif" : ""}`}
               onClick={() => maj(choisis[0] === a.valeur ? "" : a.valeur)}>{a.court}</button>
           ))}
         </div>
@@ -77,9 +78,15 @@ export function ApercuChamp({ q, valeur, maj, choisi, choisir }: { q: Champ; val
       <div className={cases ? "insc-cases" : "insc-pastilles"} style={style}>
         {options.map((o) => (
           <button key={o} type="button" role={multi ? "checkbox" : "radio"} aria-checked={choisis.includes(o)}
-            className={`insc-pastille${cases ? " case" : ""}${choisis.includes(o) ? " actif" : ""}`} onClick={() => basculer(o)}>{o}</button>
+            className={`secondary ${cases ? "insc-case" : "insc-pastille"}${choisis.includes(o) ? " actif" : ""}`} onClick={() => basculer(o)}>
+            {cases ? <><span className="insc-coche" aria-hidden>{choisis.includes(o) && <Check size={14} strokeWidth={3} />}</span><span>{o}</span></> : o}
+          </button>
         ))}
-        {q.autre && !multi && <button type="button" role="radio" aria-checked={autre} className={`insc-pastille${cases ? " case" : ""}${autre ? " actif" : ""}`} onClick={() => setAutre(!autre)}>Autre</button>}
+        {q.autre && !multi && (
+          <button type="button" role="radio" aria-checked={autre} className={`secondary ${cases ? "insc-case" : "insc-pastille"}${autre ? " actif" : ""}`} onClick={() => setAutre(!autre)}>
+            {cases ? <><span className="insc-coche" aria-hidden>{autre && <Check size={14} strokeWidth={3} />}</span><span>Autre</span></> : "Autre"}
+          </button>
+        )}
       </div>
       {q.autre && (multi || autre) && <input type="text" className="insc-autre" placeholder={multi ? "Autre : précisez (séparez par des virgules)" : "Précisez"} />}
     </div>

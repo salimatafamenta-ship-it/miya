@@ -43,7 +43,13 @@ async function lireLigne(db: Db, cle: string): Promise<LectureFormulaire> {
   try {
     const { data, error } = await db.from(TABLE).select(COLONNES).eq("cle", cle).maybeSingle();
     if (error) return { etat: etatVide(), disponible: false, probleme: explication(error) };
-    return { etat: data ? etatDepuisLigne(data) : etatVide(), disponible: true, probleme: null };
+    // Un document abîmé est relu sans erreur (ce qui est illisible est ignoré) : l'éditeur le dit en français
+    const ligne = (data ?? {}) as Record<string, unknown>;
+    const abimes = ([["publie", "la version publiée"], ["brouillon", "le brouillon"]] as const).filter(([k]) => normaliser(ligne[k]).problemes.length).map(([, nom]) => nom);
+    return {
+      etat: data ? etatDepuisLigne(data) : etatVide(), disponible: true,
+      probleme: abimes.length ? `Une partie des réglages enregistrés (${abimes.join(" et ")}) était illisible : elle est ignorée, et les opticiens voient le formulaire d’origine pour ce qui manque. Votre prochaine publication le remplacera.` : null,
+    };
   } catch {
     return { etat: etatVide(), disponible: false, probleme: explication(null) };
   }
