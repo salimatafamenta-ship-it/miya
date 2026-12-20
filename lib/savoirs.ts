@@ -6,11 +6,11 @@ import { choisirVersion, lignesRegles, reponsesDesFiches, type VersionAction } f
 import { avecReglagesDeBase, demanderSiNouveau, type Connaissances } from "@/lib/connaissances-serveur";
 import { chargerDefautsPlateformes } from "@/lib/cartes-plateformes";
 import { contexteDossier, MAX_PIECES_MISSION, nomsDuDossier, venteDuDossier, type PecMission } from "@/lib/contexte-dossier";
-import { gardeMission, instructionsSavoir, operationsDuSavoir } from "@/lib/garde-mission";
+import { gardeMission, instructionsSavoir, messageDejaEnCours, messagePecDejaEnvoyee, operationsDuSavoir, pecDejaEnvoyee } from "@/lib/garde-mission";
 import { sujetsDe } from "@/lib/connaissances";
 import { etapesPourVente } from "@/lib/points-depart";
 import { estChoixVente, type ChoixVente } from "@/lib/vente";
-import { trouverAcces } from "@/lib/missions";
+import { missionEnCoursDuDossier, trouverAcces } from "@/lib/missions";
 
 type Savoir = { id: string; titre: string; procedure: string; acces_id: string | null };
 
@@ -119,14 +119,26 @@ export async function dossierPourMission(db: SupabaseClient, ownerId: string, do
 export async function missionDepuisSavoir(
   db: SupabaseClient, ownerId: string, sf: Savoir, origine: "manuel" | "planifie" | "vente", dossierId: string | null = null,
   contexte = "", documentIds: string[] = [], vente?: Record<string, unknown>,
-  options: { /** Appliquer les autorisations même sans dossier (tâche lancée par l'opticien depuis le tableau de bord). */ autorisations?: boolean } = {},
+  options: {
+    /** Appliquer les autorisations même sans dossier (tâche lancée par l'opticien depuis le tableau de bord). */ autorisations?: boolean;
+    /** Identifiant imposé : celui de l'étape du parcours qui lance cette action, pour suivre l'étape. */ id?: string;
+    /** Ce que l'opticien précise au lancement (référence à rechercher…), ajouté aux informations du dossier. */ complement?: string;
+  } = {},
 ) {
+  // Jamais deux fois la même opération sur un dossier : la mission déjà en cours est rendue, rien n'est créé
+  if (dossierId) {
+    const deja = await missionEnCoursDuDossier(db, ownerId, dossierId, { type: "executer_savoir_faire", savoirFaireId: sf.id });
+    if (deja) {
+      await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot", texte: messageDejaEnCours(sf.titre) });
+      return deja;
+    }
+  }
   const { data: mag } = await db.from("magasins").select("autonomie, parametres").eq("owner_id", ownerId).maybeSingle();
   const parametres = (mag?.parametres as Record<string, unknown> | null) ?? null;
   const { data: accesMagasin } = await db.from("acces").select("nom, type").eq("owner_id", ownerId);
   // Lancée depuis un dossier sans rien d'autre : la mission emporte ce que le dossier contient
   const duDossier = dossierId && !contexte ? await dossierPourMission(db, ownerId, dossierId) : null;
-  const texte = contexte || duDossier?.contexte || "";
+  const texte = [contexte || duDossier?.contexte || "", options.complement?.trim() ?? ""].filter(Boolean).join("\n");
   const pieces = documentIds.length ? documentIds : duDossier?.documentIds ?? [];
   const choixVente = vente ?? duDossier?.vente;
   const noms = duDossier?.noms ?? nomsDuDossier({ vente: choixVente, mutuelle: choixVente?.mutuelle });
@@ -137,9 +149,20 @@ export async function missionDepuisSavoir(
     logiciels: (accesMagasin ?? []).filter((a) => a.type === "logiciel").map((a) => a.nom as string),
     vente: estChoixVente(choixVente) ? choixVente : null,
   });
+  const operations = operationsDuSavoir({ id: sf.id, declencheur: complete?.declencheur });
+  // Une demande de prise en charge déjà envoyée ou accordée sur ce dossier : pas de nouvelle demande
+  if (dossierId && operations.principale === "auto.pec") {
+    const { data: pecs } = await db.from("prises_en_charge").select("statut, numero_pec, organisme")
+      .eq("owner_id", ownerId).eq("dossier_id", dossierId).order("created_at", { ascending: false });
+    const envoyee = pecDejaEnvoyee(pecs ?? []);
+    if (envoyee) {
+      await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot", texte: messagePecDejaEnvoyee(envoyee) });
+      return null;
+    }
+  }
   // Autorisations du magasin, opération par opération : pour toute mission d'un dossier ou planifiée
   const garde = dossierId || origine === "planifie" || options.autorisations
-    ? gardeMission(operationsDuSavoir({ id: sf.id, declencheur: complete?.declencheur }), parametres, mag?.autonomie as string | null, origine, sf.titre)
+    ? gardeMission(operations, parametres, mag?.autonomie as string | null, origine, sf.titre)
     : null;
   if (garde && !garde.creer) {
     await db.from("taches").insert({ owner_id: ownerId, type: "autre", source: "agent", dossier_id: dossierId, titre: `${sf.titre} : à faire par vous`, detail: garde.message ?? "" });
@@ -154,7 +177,8 @@ export async function missionDepuisSavoir(
     if (a && a.id !== sf.acces_id) autresSet.add(a.id);
   }
   const autres = [...autresSet];
-  const { data } = await db.from("missions").insert({
+  const { data, error } = await db.from("missions").insert({
+    ...(options.id ? { id: options.id } : {}),
     owner_id: ownerId, acces_id: sf.acces_id, autres_acces_ids: autres, type: "executer_savoir_faire", dossier_id: dossierId,
     document_ids: pieces,
     titre: sf.titre,
@@ -165,8 +189,11 @@ export async function missionDepuisSavoir(
     donnees: { savoir_faire_id: sf.id, origine, ...(choixVente ? { vente: choixVente } : {}), ...(complete?.versions.length ? { versions: complete.versions } : {}) },
     statut: garde ? garde.statut : "en_attente",
   }).select("id").single();
+  // Deux clics sur la même étape : la mission existe déjà sous cet identifiant, c'est elle qui est suivie
+  if (error?.code === "23505" && options.id) return options.id;
   return (data?.id as string) ?? null;
 }
+
 
 /** Heure, jour de semaine (1 = lundi) et jour du mois, à l'heure de Paris. */
 function maintenantParis() {

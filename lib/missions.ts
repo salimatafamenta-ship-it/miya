@@ -7,7 +7,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { genererPdf } from "@/lib/pdf";
 import type { Fichier } from "@/lib/agents/run";
 import { choisirAcces, marquerNonUtilises, reponsesDesFiches, siteNomme, type AccesChoisi, type AccesConnu } from "@/lib/versions-action";
-import { blocAutorisations, gardeMission, operationDuType } from "@/lib/garde-mission";
+import { blocAutorisations, gardeMission, messageDejaEnCours, messagePecDejaEnvoyee, missionMemeOperation, operationDuType, pecDejaEnvoyee, STATUTS_EN_COURS } from "@/lib/garde-mission";
 
 type TypeAcces = "logiciel" | "portail_mutuelle" | "verrier";
 
@@ -51,6 +51,18 @@ export async function trouverAcces(db: SupabaseClient, ownerId: string, type: Ty
 }
 
 /**
+ * La mission déjà en cours sur ce dossier pour la même opération (même parcours ou action, même type d'ancienne
+ * mission, ou même opération principale), ou null. Toujours limitée au magasin.
+ */
+export async function missionEnCoursDuDossier(
+  db: SupabaseClient, ownerId: string, dossierId: string, cible: { type: string; savoirFaireId?: string | null },
+): Promise<string | null> {
+  const { data } = await db.from("missions").select("id, type, statut, donnees")
+    .eq("owner_id", ownerId).eq("dossier_id", dossierId).in("statut", [...STATUTS_EN_COURS]);
+  return missionMemeOperation(data ?? [], cible);
+}
+
+/**
  * Met une mission dans la file du robot navigateur. Sans accès enregistré, crée une
  * tâche pour l'opticien. En mode « validation », la mission attend son feu vert.
  */
@@ -62,6 +74,15 @@ export async function creerMission(db: SupabaseClient, ownerId: string, m: {
   /** Autres sites utilisés dans la même mission (ex. le logiciel puis la plateforme de tiers payant) */
   autresAcces?: { acces: TypeAcces; indice?: string | null }[];
 }) {
+  // Jamais deux fois la même opération sur un dossier : la mission déjà en cours est rendue (l'archivage d'une
+  // pièce n'est pas concerné : chaque pièce a sa mission)
+  if (m.dossierId && m.type !== "archiver_document" && m.donnees?.demo !== true) {
+    const deja = await missionEnCoursDuDossier(db, ownerId, m.dossierId, { type: m.type });
+    if (deja) {
+      await db.from("observations").insert({ owner_id: ownerId, dossier_id: m.dossierId, auteur: "ia", agent_id: "robot", texte: messageDejaEnCours(m.titre) });
+      return deja;
+    }
+  }
   const sites = [{ acces: m.acces, indice: m.indiceAcces ?? null }, ...(m.autresAcces ?? [])];
   // Première fois sur ce sujet / cette plateforme / ce verrier : fenêtre de questions pour l'opticien
   await demanderSiNouveau(db, ownerId, sujetsDe({
@@ -256,6 +277,19 @@ export async function missionDemo(db: SupabaseClient, ownerId: string, agentId: 
 }
 
 /**
+ * Une demande de prise en charge à ne pas refaire sur ce dossier : déjà envoyée ou accordée, ou une mission de
+ * demande déjà en cours. Rend le message à écrire dans le fil (et la mission en cours), ou null.
+ */
+async function demandeDejaFaite(db: SupabaseClient, ownerId: string, dossierId: string): Promise<{ message: string; missionId: string | null } | null> {
+  const { data: pecs } = await db.from("prises_en_charge").select("statut, numero_pec, organisme")
+    .eq("owner_id", ownerId).eq("dossier_id", dossierId).order("created_at", { ascending: false });
+  const envoyee = pecDejaEnvoyee(pecs ?? []);
+  if (envoyee) return { message: messagePecDejaEnvoyee(envoyee), missionId: null };
+  const enCours = await missionEnCoursDuDossier(db, ownerId, dossierId, { type: "dossier_pec_complet" });
+  return enCours ? { message: messageDejaEnCours("Demande de prise en charge"), missionId: enCours } : null;
+}
+
+/**
  * Après chaque agent : ce que Claude doit faire lui-même sur le web
  * (envoyer / annuler la PEC, commander les verres, archiver chaque document).
  */
@@ -305,7 +339,12 @@ export async function missionsApresAgent(db: SupabaseClient, ownerId: string, ct
     const brute = String(o.plateforme ?? "");
     const sure = !!brute && brute.length <= 30 && !/confirmer|vérifier|je ne sais|^autre|\(/i.test(brute);
     const plateforme = sure ? brute : String(o.organisme ?? "").trim() || "tiers payant";
-    if (o.operation === "demande") {
+    // Une demande déjà envoyée ou accordée, ou déjà en cours, sur ce dossier : pas de nouvelle demande
+    const dejaEnvoyee = o.operation === "demande" && dossierId ? await demandeDejaFaite(db, ownerId, dossierId) : null;
+    if (dejaEnvoyee) {
+      principale = dejaEnvoyee.missionId;
+      await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot", texte: dejaEnvoyee.message });
+    } else if (o.operation === "demande") {
       const { data: pec } = await db.from("prises_en_charge").insert({
         owner_id: ownerId, dossier_id: dossierId, run_id: ctx.runId, client_nom: client,
         organisme: o.organisme, plateforme, montant_demande: o.montant_demande_mutuelle, details: o,
@@ -394,7 +433,8 @@ Dans terminer_mission, indique l'ancienne correction lue et la nouvelle correcti
       acces: "verrier", indiceAcces: verrier, autonomie, dossierId, documentIds: docId ? [docId] : [], donnees: o,
       instructions: `Sur le site de commande ${verrier}, passe la commande de verres avec exactement ces données : ${JSON.stringify(o)}. Référence de commande : ${o.reference_commande}. Valide la commande et relève le numéro de commande et la date de livraison annoncée.${consigneDoutes}`,
     });
-    if (dossierId) await db.from("dossiers").update({ etape: "commande" }).eq("id", dossierId);
+    // Un accord ou une mission de commande ne vaut pas commande : le dossier ne passe à « Commandé » que sur une
+    // preuve (référence confirmée dans le suivi de la vente, ou commande terminée avec son numéro)
   }
   return principale;
 }
