@@ -46,9 +46,9 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string, ch
     [r.id as string, { id: r.id, titre: r.titre, etapes: etapesDe(r), site: r.site, regles: r.commun_valide_le ? lignesRegles(r.regles) : [] }]));
   // Pour un dossier : chaque action est suivie dans la version du logiciel, de la plateforme ou de la mutuelle
   // concernés, quand cette version existe et a ses étapes. Le nom et les règles restent ceux de l'action.
-  const versions: string[] = [];
+  const versions: { action: string; texte: string }[] = [];
   // Ce que le robot doit savoir du choix : une version nommée par le dossier mais non suivie, et pourquoi
-  const methodes: string[] = [];
+  const methodes: { action: string; texte: string }[] = [];
   if (choix) {
     // « fiche » dit si la version est celle d'un logiciel, d'une plateforme ou d'une mutuelle ; avant la mise à jour
     // de la base qui l'ajoute, la lecture se fait sans elle
@@ -59,23 +59,26 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string, ch
         plateformes: choix.plateformes, mutuelles: choix.mutuelles, acces: choix.acces, logiciels: choix.logiciels,
         siteAction: action.site, reponses: choix.reponses,
       }, (m) => (minis.get(m)?.etapes.length ?? 0) > 0);
-      for (const e of c.ecartees) methodes.push(`« ${action.titre} » : la version ${e.plateforme} n'est pas suivie, car ${e.motif}.`);
+      for (const e of c.ecartees) methodes.push({ action: id, texte: `« ${action.titre} » : la version ${e.plateforme} n'est pas suivie, car ${e.motif}.` });
       const v = c.version;
       const version = v ? minis.get(v.methode_id) : undefined;
       if (!v || !version) continue;
       minis.set(id, { ...action, titre: `${action.titre} (version ${v.plateforme})`, etapes: version.etapes, site: version.site });
-      versions.push(`${action.titre} → ${v.plateforme}`);
+      versions.push({ action: id, texte: `${action.titre} → ${v.plateforme}` });
     }
   }
   const etapes = pourVente(etapesDe(sf));
   // Sites des mini-tâches utilisées (y compris les mini-tâches imbriquées)
   const sites = new Set<string>();
   const accesIds = new Set<string>(sitesComplementairesDe(etapes));
+  // Actions réellement utilisées par cette mission : seules leurs versions écartées sont signalées au robot
+  const utilisees = new Set<string>([savoirId]);
   const parcourir = (l: typeof etapes, vues: string[]) => l.forEach((e) => {
     if (e.acces_id) accesIds.add(e.acces_id);
     for (const id of e.autres_acces_ids ?? []) accesIds.add(id);
     const m = e.brique ? minis.get(e.brique) : undefined;
     if (!m || vues.includes(m.id)) return;
+    utilisees.add(m.id);
     if (m.site) sites.add(m.site);
     parcourir(m.etapes, [...vues, m.id]);
   });
@@ -83,7 +86,10 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string, ch
   const corps = etapes.some((e) => e.brique) ? procedureDepuisEtapes(etapes, minis) : (sf.procedure || procedureDepuisEtapes(etapes));
   // Lancée seule, une action porte aussi ses propres règles
   const procedure = corps + blocRegles(sf.commun_valide_le ? lignesRegles(sf.regles) : [], corps).replace("\n   Règles", "\nRègles").replace(/\n   - /g, "\n- ");
-  return { procedure, sites: [...sites], accesIds: [...accesIds], versions, methodes, declencheur: (sf.declencheur as string | null) ?? null };
+  return {
+    procedure, sites: [...sites], accesIds: [...accesIds],
+    versions: versions.filter((v) => utilisees.has(v.action)).map((v) => v.texte),
+    methodes: methodes.filter((m) => utilisees.has(m.action)).map((m) => m.texte), declencheur: (sf.declencheur as string | null) ?? null };
 }
 
 /**
