@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {
   LIGNES_MAX_PAR_PARTIE, brouillonPropre, classer, compter, confirmer, contradiction, corriger, ecrireMontant, extraireLignes, fusionnerGrille,
   identificationDepuis, lireMontant, lireTableau, natureDepuisTitre, partieDepuisTexte, partiesManquantes, prixDeVente, raisonsDe, reperColonnes,
-  separateurDe, tableauDepuisLecture, unitesDepuisTexte, validiteDepassee,
+  separateurDe, tableauDepuisLecture, unitesDepuisTexte, validiteDepassee, pagesPropres, remplacerPages, garderSeule,
+  brouillonsDe, inscriptionAvecBrouillon, LIGNES_MAX_BROUILLON,
   type Identification, type LigneImport,
 } from "../lib/grilles";
 import { fusionner, reponsesAdmises, tailleGrille, type Grille } from "../lib/inscription";
@@ -406,4 +407,53 @@ test("une lecture sans titre de colonne ne décide pas du type de prix à la pla
   const [l] = extraireLignes(tableau, r, id, { origines, lectureAuto: true });
   assert.equal(l.prix, "");
   assert.deepEqual(l.motifs, ["pas_prix_de_vente", "lecture_auto"]);
+});
+
+test("la lecture automatique est nettoyée : pages hors plage écartées, page manquante rendue illisible", () => {
+  const brut = { pages: [
+    { page: 3, illisible: false, lignes: [{ libelle: "  Unifocal\u00A0durci ", reference: 15, indice: "1.5", montants: [{ titre: "Prix", valeur: "45,00" }, { titre: "Vide", valeur: "" }], autre: "x" }, { libelle: "" , montants: [] }] },
+    { page: 9, illisible: false, lignes: [{ libelle: "Hors plage", montants: [] }] },
+    { page: 3, illisible: false, lignes: [{ libelle: "Doublon", montants: [] }] },
+    { page: "4", lignes: [] },
+  ] };
+  const pages = pagesPropres(brut, 3, 4);
+  assert.deepEqual(pages, [
+    { page: 3, illisible: false, lignes: [{ libelle: "Unifocal durci", reference: "15", indice: "1.5", traitements: "", couleurs: "", panier: "", type: "", montants: [{ titre: "Prix", valeur: "45,00" }] }] },
+    { page: 4, illisible: true, lignes: [] },
+  ]);
+  assert.deepEqual(pagesPropres(null, 1, 1), [{ page: 1, illisible: true, lignes: [] }]);
+  // Reprise de la page 4 en photo : elle remplace l'ancienne, l'ordre des pages est gardé
+  const relue = { page: 4, illisible: false, lignes: [{ ...pages[0].lignes[0], libelle: "Progressif" }] };
+  assert.deepEqual(remplacerPages([pages[1], pages[0]], [relue]).map((p) => [p.page, p.illisible]), [[3, false], [4, false]]);
+  // L'origine affichée peut nommer le fichier
+  assert.deepEqual(tableauDepuisLecture(pages, { 3: "grille.pdf, page 1" }).origines, ["", "grille.pdf, page 1"]);
+});
+
+test("« Garder ce prix » laisse de côté les autres lignes du même verre, et seulement elles", () => {
+  const a = ligne({ id: "l1", reference: "UF15" }), b = ligne({ id: "l2", reference: "UF15", prix: "48,00" });
+  const autre = ligne({ id: "l3", reference: "PR16", libelle: "Progressif" }), ailleurs = ligne({ id: "l4", reference: "UF15", section: "Panier B · Unifocaux" });
+  const suite = garderSeule([{ ...a, garder: false }, b, autre, ailleurs], "l1");
+  assert.deepEqual(suite.map((l) => l.garder), [true, false, true, true]);
+  assert.deepEqual(classer(suite, {}).map((x) => x.statut), ["nouvelle", "nouvelle", "nouvelle", "nouvelle"]);
+  assert.equal(garderSeule(suite, "inconnu"), suite);
+});
+
+test("un brouillon est rangé à part dans l'inscription, sans toucher au reste ni aux autres verriers", () => {
+  const b = { version: 1 as const, verrier: "Hephilens", date: "2026-12-20", validiteDu: "", validiteAu: "", lignes: [ligne()] };
+  const insc = inscriptionAvecBrouillon({ version: 2, position: "3A", brouillons_grilles: { Zeiss: { ...b, verrier: "Zeiss" } } }, "Hephilens", b);
+  assert.equal(insc.version, 2);
+  assert.equal(insc.position, "3A");
+  const tous = brouillonsDe({ inscription: insc });
+  assert.deepEqual(Object.keys(tous).sort(), ["Hephilens", "Zeiss"]);
+  assert.equal(tous.Hephilens.lignes[0].prix, "45,00");
+  // Un brouillon rangé sous un autre nom de verrier est écarté à la relecture
+  assert.deepEqual(Object.keys(brouillonsDe({ inscription: { brouillons_grilles: { Essilor: b } } })), []);
+  // Retirer le brouillon d'un verrier garde celui de l'autre ; sans brouillon, la clé disparaît
+  const sans = inscriptionAvecBrouillon(insc, "Hephilens", null);
+  assert.deepEqual(Object.keys(sans.brouillons_grilles as object), ["Zeiss"]);
+  assert.equal("brouillons_grilles" in inscriptionAvecBrouillon(sans, "Zeiss", null), false);
+  assert.deepEqual(inscriptionAvecBrouillon(null, "Zeiss", null), {});
+  // Taille bornée
+  const gros = { ...b, lignes: Array.from({ length: LIGNES_MAX_BROUILLON + 5 }, (_, i) => ligne({ id: `l${i}` })) };
+  assert.equal(brouillonsDe({ inscription: inscriptionAvecBrouillon({}, "Hephilens", gros) }).Hephilens.lignes.length, LIGNES_MAX_BROUILLON);
 });

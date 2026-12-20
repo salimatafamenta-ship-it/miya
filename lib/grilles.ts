@@ -583,7 +583,9 @@ const TITRES_LECTURE = ["Libellé", "Référence", "Indice", "Traitements inclus
  * Remet une lecture automatique sous la forme d'un tableau à titres : la suite (colonnes, type de prix, unité,
  * relecture) est alors exactement celle d'un fichier. `prixForces` : les colonnes de montants.
  */
-export function tableauDepuisLecture(pages: PageLue[]): { tableau: string[][]; origines: string[]; prixForces: number[] } {
+export function tableauDepuisLecture(
+  pages: PageLue[], libelles: Record<number, string> = {},
+): { tableau: string[][]; origines: string[]; prixForces: number[] } {
   const titres: string[] = [];
   for (const p of pages) for (const l of p.lignes) for (const m of l.montants) {
     const t = net(m.titre) || "Montant";
@@ -593,7 +595,86 @@ export function tableauDepuisLecture(pages: PageLue[]): { tableau: string[][]; o
   for (const p of [...pages].sort((a, b) => a.page - b.page)) for (const l of p.lignes) {
     const montants = titres.map((t) => net(l.montants.find((m) => norme(net(m.titre) || "Montant") === norme(t))?.valeur));
     tableau.push([net(l.libelle), net(l.reference), net(l.indice), net(l.traitements), net(l.couleurs), net(l.panier), net(l.type), ...montants]);
-    origines.push(`Page ${p.page}`);
+    origines.push(libelles[p.page] || `Page ${p.page}`);
   }
   return { tableau, origines, prixForces: titres.map((_, i) => TITRES_LECTURE.length + i) };
+}
+
+/** Lignes et montants au plus par page lue (au-delà, la page est à relire en plusieurs fois). */
+const LIGNES_MAX_PAR_PAGE = 200, MONTANTS_MAX = 12;
+
+/**
+ * Nettoie ce que la lecture automatique rend pour les pages `premiere` à `derniere` : texte uniquement, longueurs
+ * bornées, pages hors de cette plage écartées. Une page attendue mais absente est rendue « illisible » sans ligne :
+ * l'opticien peut la reprendre en photo.
+ */
+export function pagesPropres(brut: unknown, premiere: number, derniere: number): PageLue[] {
+  const ch = (v: unknown) => (typeof v === "string" || typeof v === "number" ? net(String(v)).slice(0, LONGUEUR_MAX) : "");
+  const lues = new Map<number, PageLue>();
+  const liste = Array.isArray((brut as { pages?: unknown } | null)?.pages) ? (brut as { pages: unknown[] }).pages : [];
+  for (const p of liste) {
+    const o = (p ?? {}) as Record<string, unknown>;
+    const page = typeof o.page === "number" && Number.isInteger(o.page) ? o.page : NaN;
+    if (!(page >= premiere && page <= derniere) || lues.has(page)) continue;
+    const lignes = (Array.isArray(o.lignes) ? o.lignes : []).slice(0, LIGNES_MAX_PAR_PAGE).map((x): LigneLue => {
+      const l = (x ?? {}) as Record<string, unknown>;
+      const montants = (Array.isArray(l.montants) ? l.montants : []).slice(0, MONTANTS_MAX)
+        .map((m) => ({ titre: ch((m as Record<string, unknown> | null)?.titre), valeur: ch((m as Record<string, unknown> | null)?.valeur) }))
+        .filter((m) => m.valeur);
+      return {
+        libelle: ch(l.libelle), reference: ch(l.reference), indice: ch(l.indice), traitements: ch(l.traitements),
+        couleurs: ch(l.couleurs), panier: ch(l.panier), type: ch(l.type), montants,
+      };
+    }).filter((l) => l.libelle || l.reference || l.montants.length);
+    lues.set(page, { page, illisible: o.illisible === true || !lignes.length, lignes });
+  }
+  const pages: PageLue[] = [];
+  for (let n = premiere; n <= derniere; n++) pages.push(lues.get(n) ?? { page: n, illisible: true, lignes: [] });
+  return pages;
+}
+
+/** Remplace les pages relues (reprise d'une page illisible) et garde les autres, dans l'ordre des pages. */
+export function remplacerPages(avant: PageLue[], relues: PageLue[]): PageLue[] {
+  const suite = new Map(avant.map((p) => [p.page, p]));
+  for (const p of relues) suite.set(p.page, p);
+  return [...suite.values()].sort((a, b) => a.page - b.page);
+}
+
+// ------------------------------------------------------------------ Choix entre deux prix d'un même verre
+
+/** « Garder ce prix » : les autres lignes du même verre, dans la même partie, sont laissées de côté. */
+export function garderSeule(lignes: LigneImport[], id: string): LigneImport[] {
+  const choisie = lignes.find((l) => l.id === id);
+  if (!choisie) return lignes;
+  const cle = `${choisie.section}|${cleUnique(clesDe(choisie))}`;
+  return lignes.map((l) => (l.id === id ? { ...l, garder: true } : `${l.section}|${cleUnique(clesDe(l))}` === cle ? { ...l, garder: false } : l));
+}
+
+// ------------------------------------------------------------------ Brouillons gardés dans les réglages du magasin
+
+/** Lignes au plus dans un brouillon d'import. */
+export const LIGNES_MAX_BROUILLON = 1500;
+
+/**
+ * Les brouillons d'import sont rangés dans « parametres.inscription.brouillons_grilles » : cette partie des réglages
+ * n'est transmise ni aux assistants ni au robot, les lignes en attente restent donc hors de tout calcul.
+ */
+export function brouillonsDe(parametres: Record<string, unknown> | null | undefined): Record<string, BrouillonImport> {
+  const insc = parametres?.inscription as Record<string, unknown> | undefined;
+  const brut = insc && typeof insc === "object" ? (insc.brouillons_grilles as Record<string, unknown> | undefined) : undefined;
+  const sortie: Record<string, BrouillonImport> = {};
+  if (!brut || typeof brut !== "object" || Array.isArray(brut)) return sortie;
+  for (const [verrier, b] of Object.entries(brut)) { const propre = brouillonPropre(b, verrier); if (propre) sortie[verrier] = propre; }
+  return sortie;
+}
+
+/** Range (ou retire, avec null) le brouillon d'un verrier sans toucher au reste de « parametres.inscription ». */
+export function inscriptionAvecBrouillon(inscription: unknown, verrier: string, brouillon: BrouillonImport | null): Record<string, unknown> {
+  const insc = inscription && typeof inscription === "object" && !Array.isArray(inscription) ? { ...(inscription as Record<string, unknown>) } : {};
+  const avant = insc.brouillons_grilles;
+  const tous = avant && typeof avant === "object" && !Array.isArray(avant) ? { ...(avant as Record<string, unknown>) } : {};
+  const propre = brouillon ? brouillonPropre({ ...brouillon, lignes: brouillon.lignes.slice(0, LIGNES_MAX_BROUILLON) }, verrier) : null;
+  if (propre) tous[verrier] = propre; else delete tous[verrier];
+  if (Object.keys(tous).length) insc.brouillons_grilles = tous; else delete insc.brouillons_grilles;
+  return insc;
 }
