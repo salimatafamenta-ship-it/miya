@@ -89,7 +89,7 @@ export type MajPec = {
   colonnes: Record<string, string | number>;
   details: Record<string, unknown>;
   etat: EtatEnvoi | null;
-  /** Envoi tenté ou annoncé sans preuve : l'opticien doit vérifier sur le site. */
+  /** Envoi tenté ou annoncé sans preuve (et jamais prouvé auparavant) : l'opticien doit vérifier sur le site. */
   aVerifier: boolean;
 };
 
@@ -135,7 +135,7 @@ export function majPecApresMission(e: {
     if (e.fin.montant_accorde != null) colonnes.montant_accorde = e.fin.montant_accorde;
     if (e.fin.date_validite) colonnes.date_validite = e.fin.date_validite;
     if (e.fin.motif) colonnes.motif = e.fin.motif;
-  } else if (etatNouveau === "envoi_a_verifier") {
+  } else if (etat === "envoi_a_verifier") {
     // Ce que Miya a relevé est conservé, sans valoir preuve
     details.a_verifier = {
       mission: e.missionId, date: e.maintenant, statut_annonce: typeAnnonce,
@@ -144,7 +144,7 @@ export function majPecApresMission(e: {
       ...(e.fin?.motif ? { motif: e.fin.motif } : {}),
     };
   }
-  return { colonnes, details, etat, aVerifier: etatNouveau === "envoi_a_verifier" };
+  return { colonnes, details, etat, aVerifier: etat === "envoi_a_verifier" };
 }
 
 /**

@@ -33,7 +33,12 @@ export const decrireCible = (n: Element | null, entree?: boolean): CibleEcran =>
   let ecran = "";
   const boite = el.closest("[role=dialog], [role=alertdialog], dialog, .modal, .modal-dialog, .popup") as HTMLElement | null;
   const form = el.closest("form, fieldset") as HTMLElement | null;
-  if (boite) ecran = (boite.innerText || "").slice(0, 300);
+  if (boite) {
+    // Le texte de la fenêtre sans ses boutons : « Annuler » à côté de « Oui » ne dit rien de l'opération
+    const copie = boite.cloneNode(true) as HTMLElement;
+    copie.querySelectorAll("button, a, input, select, textarea, [role=button], script, style").forEach((b) => b.remove());
+    ecran = (copie.textContent || "").slice(0, 300);
+  }
   else {
     if (form) {
       const titre = form.querySelector("legend, h1, h2, h3, [role=heading]") as HTMLElement | null;

@@ -43,6 +43,9 @@ const ACCORD = /\b(valider|validez|valide|confirmer|confirmez|confirme|terminer|
 const NOMME = /\b(command(er|ez)|factur(er|ez)|teletransmet(tre|tez)|relanc(er|ez)|annul(er|ez))\b/;
 const AVEC_OBJET = /\b(creer|emettre|generer|etablir|editer|enregistrer|passer|lancer|transformer)\b/;
 const FAIBLE = /^(oui|ok|d accord|continuer|suivant|accepter|j accepte)$/;
+// Sur une plateforme ou chez un verrier, ces boutons peuvent aussi bien garder un brouillon que tout envoyer : doute
+const DOUTEUX = /\b(enregistrer|enregistrez|signer|signez|cloturer|declarer)\b/;
+const SUPPRIMER = /\b(supprimer|supprimez)\b/;
 const CONNEXION = /\b(connexion|connecter|connectez|identification|identifier|identifiez|authentification|login|ouvrir (la |une )?session)\b/;
 
 type Objets = {
@@ -146,7 +149,13 @@ export function gesteEngageant(c: ContexteGeste): Geste | null {
   }
   const fort = ENVOI.test(l) || ACCORD.test(l);
   const faible = FAIBLE.test(l);
-  if (!fort && !faible) return null;
+  const douteux = (portail || verrier) && (DOUTEUX.test(l) || (SUPPRIMER.test(l) && intention.includes("auto.annuler_pec")));
+  // « Enregistrer la demande », « Signer la demande » : l'opération est nommée, mais le bouton n'envoie peut-être rien
+  if (douteux && objetNomme) {
+    const ops = candidats(o, ctx);
+    if (ops.length) return { operations: ops, sur: false };
+  }
+  if (!fort && !faible && !douteux) return null;
 
   // 2. Bouton général (« Valider », « Envoyer », « Oui ») : l'opération se lit sur l'écran
   const e = objets(ecran);
@@ -154,6 +163,8 @@ export function gesteEngageant(c: ContexteGeste): Geste | null {
   const ecranEngage = ENVOI.test(ecran) || NOMME.test(ecran) || /\bannulation\b/.test(ecran);
   if (faible && !ecranEngage) return null;
   const opsEcran = candidats(e, ctx);
+  // L'écran parle à la fois d'une demande et d'une annulation : les deux restent possibles
+  if (e.pec && opsEcran.includes("auto.annuler_pec") && !opsEcran.includes("auto.pec")) opsEcran.push("auto.pec");
   if (opsEcran.length) return { operations: opsEcran, sur: false };
   // Écran de recherche ou de connexion qui ne nomme aucune opération
   if (faible || e.neutre) return null;
@@ -250,7 +261,7 @@ export function messagePourOpticien(v: Exclude<Verdict, { action: "continuer" }>
   if (v.action === "valider") {
     const quoi = sur ? `${nom} : tout est prêt.` : `Ce bouton peut engager « ${nom} ».`;
     return v.motif === "deja_tente"
-      ? `${nom} : une tentative a déjà été faite avant la pause, son résultat n'est pas certain. Miya s'est arrêtée avant de cliquer à nouveau sur ${bouton} (${site}). ` +
+      ? `${nom} : une tentative a déjà été faite et son résultat n'est pas certain. Miya s'est arrêtée avant de cliquer à nouveau sur ${bouton} (${site}). ` +
         "Vérifiez sur le site que rien n'est déjà parti, puis validez seulement si un nouvel envoi est nécessaire."
       : `${quoi} Miya s'est arrêtée avant de cliquer sur ${bouton} (${site}) et attend votre validation. Regardez la capture, puis validez la mission pour qu'elle continue.`;
   }
@@ -259,7 +270,8 @@ export function messagePourOpticien(v: Exclude<Verdict, { action: "continuer" }>
 }
 
 /** Un geste qui engage, réellement exécuté : gardé avec la mission pour ne jamais le rejouer à l'aveugle. */
-export type GesteFait = { t: string; operations: string[]; libelle: string; site: string };
+/** Geste qui engage réellement fait par le robot. « sur » : le bouton nommait l'opération (sinon : doute). */
+export type GesteFait = { t: string; operations: string[]; libelle: string; site: string; sur?: boolean };
 
 export function gestesFaits(donnees: Record<string, unknown> | null | undefined): GesteFait[] {
   const l = donnees?.gestes_faits;

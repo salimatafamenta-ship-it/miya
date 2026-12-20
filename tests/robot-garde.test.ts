@@ -52,7 +52,7 @@ test("geste : le bouton qui nomme l'opération donne l'opération, quel que soit
 
 test("geste : ce qui n'engage rien passe (recherche, connexion, saisie, menus, téléchargement)", () => {
   for (const l of ["Rechercher", "Se connecter", "Connexion", "Suivant", "Retour", "Vérifier la demande", "Nouvelle demande de prise en charge",
-    "Télécharger l'accord (PDF)", "Imprimer la facture", "Commandes", "Factures", "Télétransmission", "Demandes", "Modifier", "Enregistrer",
+    "Télécharger l'accord (PDF)", "Imprimer la facture", "Commandes", "Factures", "Télétransmission", "Demandes", "Modifier",
     "Valider la recherche", "Lancer la simulation", "Calculer le remboursement", "Ajouter au panier", "Passer à l'étape suivante", ""]) {
     assert.equal(gesteEngageant(portail(l)), null, `portail : ${l}`);
     assert.equal(gesteEngageant(logiciel(l)), null, `logiciel : ${l}`);
@@ -176,7 +176,7 @@ test("messages : l'IA sait quoi faire, l'opticien sait pourquoi Miya s'est arrê
   assert.match(messagePourIA(valider, "Envoyer la demande"), /attend la validation de l'opticien/);
   assert.match(messagePourOpticien(valider, "Envoyer la demande", "Almerys"), /Envoyer une demande de prise en charge : tout est prêt\. Miya s'est arrêtée avant de cliquer sur « Envoyer la demande » \(Almerys\)/);
   assert.match(messagePourOpticien(valider, "Valider", "Almerys", false), /Ce bouton peut engager « Envoyer une demande de prise en charge »/);
-  assert.match(messagePourOpticien({ action: "valider", operation: "auto.pec", motif: "deja_tente" }, "Envoyer", "Almerys"), /une tentative a déjà été faite avant la pause/);
+  assert.match(messagePourOpticien({ action: "valider", operation: "auto.pec", motif: "deja_tente" }, "Envoyer", "Almerys"), /une tentative a déjà été faite et son résultat n'est pas certain/);
   const jamais = { action: "refuser", operation: "auto.commande", motif: "jamais" } as const;
   assert.match(messagePourIA(jamais, "Commander"), /le magasin a choisi de s'occuper lui-même de « Commander les verres »/);
   assert.match(messagePourOpticien(jamais, "Commander", "Hephilens"), /vous avez choisi de vous en occuper vous-même/);
@@ -201,4 +201,34 @@ test("validation : la relance par l'opticien vaut une fois, pour l'opération de
   for (const v of [null, undefined, "oui", {}, { etat: "demandee" }]) assert.deepEqual(validationALaReprise(v, "x").validees, []);
   assert.deepEqual(gestesFaits({ gestes_faits: [{ t: "x", operations: ["auto.pec"], libelle: "Envoyer", site: "Almerys" }, "n'importe quoi", null] }).length, 1);
   assert.deepEqual(gestesFaits(null), []);
+});
+
+test("geste : sur une plateforme ou chez un verrier, « Enregistrer », « Signer », « Supprimer » sont douteux : on demande", () => {
+  assert.deepEqual(gesteEngageant(portail("Enregistrer la demande")), { operations: ["auto.pec"], sur: false });
+  assert.deepEqual(gesteEngageant(portail("Enregistrer")), { operations: ["auto.pec"], sur: false });
+  assert.deepEqual(gesteEngageant(portail("Signer")), { operations: ["auto.pec"], sur: false });
+  assert.deepEqual(gesteEngageant(portail("Supprimer", { typeMission: "annuler_pec", parcours: null })), { operations: ["auto.annuler_pec"], sur: false });
+  assert.deepEqual(gesteEngageant(verrier("Enregistrer")), { operations: ["auto.commande"], sur: false });
+  // Le nouveau magasin sans réponse est arrêté pour validation ; le magasin pilote continue
+  assert.equal(deciderGeste(gesteEngageant(portail("Enregistrer la demande")), nouveau).action, "valider");
+  assert.equal(deciderGeste(gesteEngageant(portail("Enregistrer la demande")), pilote).action, "continuer");
+  // Hors de ces cas, rien ne change : logiciel, suppression hors annulation, estimation, ouverture d'un formulaire
+  assert.equal(gesteEngageant(logiciel("Enregistrer")), null);
+  assert.equal(gesteEngageant(portail("Supprimer")), null);
+  assert.equal(gesteEngageant(portail("Enregistrer", { parcours: PARCOURS.devis })), null);
+  assert.equal(gesteEngageant(portail("Enregistrer", { ecran: "Simulation de remboursement" })), null);
+  assert.equal(gesteEngageant(portail("Nouvelle demande")), null);
+  assert.equal(gesteEngageant(portail("Créer la demande")), null);
+});
+
+test("geste : un écran qui parle à la fois d'une demande et d'une annulation garde les deux opérations possibles", () => {
+  const g = gesteEngageant(portail("Oui", { ecran: "Envoyer la demande de prise en charge ? Vous pourrez l'annuler plus tard." }));
+  assert.deepEqual(g, { operations: ["auto.annuler_pec", "auto.pec"], sur: false });
+  // « Jamais » pour l'une des deux suffit à refuser, même si l'autre est confiée à Miya
+  const reglages = (pec: string, annuler: string) => ({ parametres: { ...nouveau.parametres, connaissances: { "auto.pec": rep(pec), "auto.annuler_pec": rep(annuler) } }, autonomie: "validation" });
+  assert.equal(deciderGeste(g, reglages(JAMAIS, SEULE)).action, "refuser");
+  assert.equal(deciderGeste(g, reglages(SEULE, JAMAIS)).action, "refuser");
+  assert.equal(deciderGeste(g, reglages(SEULE, SEULE)).action, "continuer");
+  // L'écran ne parle que de l'annulation : l'annulation seule
+  assert.deepEqual(gesteEngageant(portail("Oui", { ecran: "Confirmer l'annulation ?" }))?.operations, ["auto.annuler_pec"]);
 });
