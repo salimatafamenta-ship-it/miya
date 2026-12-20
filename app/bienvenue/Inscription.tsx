@@ -67,6 +67,9 @@ export function Inscription({ catalogue, initial, grillesInitiales, depart, page
   useEffect(() => {
     if (!reel) return;
     const secours = () => {
+      // « Autre : précisez » d'une liste à cocher n'enregistre son texte qu'en quittant le champ : on le prend avant l'envoi
+      const actif = document.activeElement;
+      if (actif instanceof HTMLInputElement && actif.classList.contains("insc-autre")) { actif.blur(); actif.focus({ preventScroll: true }); }
       if (envoiRef.current || !touchees.current.size) return;
       const reponses: Record<string, unknown> = {};
       for (const id of touchees.current) reponses[id] = id.startsWith("grille:") ? grillesRef.current[id.slice(7)] ?? null : repRef.current[id] ?? "";
@@ -312,6 +315,8 @@ function ChampQuestion({ q, valeur, maj, visee = false }: { q: Question; valeur:
   const propose = !choisis.length ? liste(q.propose) : [];
   const options = q.options ?? [];
   const hors = choisis.filter((x) => !options.includes(x));
+  // « Autre » à valeur unique : le texte tel qu'il est tapé, espaces compris
+  const libre = typeof valeur === "string" && !options.includes(valeur.trim()) ? valeur : hors[0] ?? "";
   const [autreOuvert, setAutreOuvert] = useState(false);
   const classe = `insc-q${q.large ? " large" : ""}${q.court ? " court" : ""}${visee ? " visee" : ""}`;
   const entete = (
@@ -323,7 +328,8 @@ function ChampQuestion({ q, valeur, maj, visee = false }: { q: Question; valeur:
   const proposition = propose.length > 0 && <small className="insc-propose">{q.origine ?? "Proposé"} : « {propose.join(", ")} ». « Suivant » le valide.</small>;
 
   if (q.type === "texte" || q.type === "nombre" || q.type === "zone") {
-    const v = texte(valeur);
+    // Le texte s'affiche tel qu'il est tapé (espaces compris) : les espaces du début et de la fin sont retirés à l'enregistrement
+    const v = typeof valeur === "string" ? valeur : texte(valeur);
     return (
       <label className={classe} data-question={q.id}>
         {entete}
@@ -368,7 +374,7 @@ function ChampQuestion({ q, valeur, maj, visee = false }: { q: Question; valeur:
             {q.autre && <option value={AUTRE}>Autre (à préciser)</option>}
           </select>
         </label>
-        {autre && <input type="text" className="insc-autre" autoFocus aria-label={`${q.label} Autre, à préciser`} placeholder="Précisez" value={hors[0] ?? ""} onChange={(e) => maj(e.target.value)} />}
+        {autre && <input type="text" className="insc-autre" autoFocus aria-label={`${q.label} Autre, à préciser`} placeholder="Précisez" value={libre} onChange={(e) => { setAutreOuvert(true); maj(e.target.value); }} />}
         {proposition}
       </div>
     );
@@ -388,7 +394,7 @@ function ChampQuestion({ q, valeur, maj, visee = false }: { q: Question; valeur:
           {q.autre && <button type="button" role="radio" aria-checked={!!autre} className={`secondary insc-pastille${autre ? " actif" : ""}`}
             onClick={() => { setAutreOuvert(!autre); maj(""); }}>Autre</button>}
         </div>
-        {autre && <input type="text" className="insc-autre" autoFocus placeholder="Précisez" value={hors[0] ?? ""} onChange={(e) => maj(e.target.value)} />}
+        {autre && <input type="text" className="insc-autre" autoFocus placeholder="Précisez" value={libre} onChange={(e) => { setAutreOuvert(true); maj(e.target.value); }} />}
         {proposition}
       </div>
     );
