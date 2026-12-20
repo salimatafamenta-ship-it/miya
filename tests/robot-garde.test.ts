@@ -1,0 +1,204 @@
+// Garde-fous du robot avant un geste qui engage. Tests GRATUITS : aucun appel à l'IA, aucun site.
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  deciderGeste, estSansEnvoi, gesteEngageant, gestesFaits, intentionMission, messagePourIA, messagePourOpticien,
+  validationALaReprise, type ContexteGeste,
+} from "../lib/robot-garde";
+import { PARCOURS } from "../lib/departs";
+import { OPERATIONS } from "../lib/inscription";
+
+const rep = (valeur: string) => ({ valeur, source: "opticien", date: "2026-12-19" });
+const SEULE = "Miya le fait seule", VALIDER = "Miya prépare, je valide", JAMAIS = "Jamais Miya";
+// Le magasin pilote : ancien compte, autonomie totale, aucune réponse par opération
+const pilote = { parametres: { logiciel: "MyEasy" }, autonomie: "totale" };
+// Un nouveau magasin qui n'a encore rien répondu
+const nouveau = { parametres: { inscription: { version: 2, nouveau: true } }, autonomie: "validation" };
+
+const portail = (libelle: string, plus: Partial<ContexteGeste> = {}): ContexteGeste =>
+  ({ libelle, typeSite: "portail_mutuelle", typeMission: "executer_savoir_faire", parcours: PARCOURS.vente_pec, ...plus });
+const logiciel = (libelle: string, plus: Partial<ContexteGeste> = {}): ContexteGeste =>
+  ({ libelle, typeSite: "logiciel", typeMission: "dossier_pec_complet", ...plus });
+const verrier = (libelle: string, plus: Partial<ContexteGeste> = {}): ContexteGeste =>
+  ({ libelle, typeSite: "verrier", typeMission: "commander_verres", ...plus });
+
+test("geste : le bouton qui nomme l'opération donne l'opération, quel que soit le site", () => {
+  assert.deepEqual(gesteEngageant(portail("Envoyer la demande")), { operations: ["auto.pec"], sur: true });
+  assert.deepEqual(gesteEngageant(portail("VALIDER LA DEMANDE DE PRISE EN CHARGE")), { operations: ["auto.pec"], sur: true });
+  assert.deepEqual(gesteEngageant(portail("Annuler la demande")), { operations: ["auto.annuler_pec"], sur: true });
+  assert.deepEqual(gesteEngageant(portail("Confirmer l'annulation")), { operations: ["auto.annuler_pec"], sur: true });
+  assert.deepEqual(gesteEngageant(portail("Envoyer la demande de dérogation")), { operations: ["auto.derogation"], sur: true });
+  assert.deepEqual(gesteEngageant(portail("Envoyer la facture")), { operations: ["auto.envoi_facture"], sur: true });
+  assert.deepEqual(gesteEngageant(portail("Relancer")), { operations: ["auto.relance"], sur: true });
+  assert.deepEqual(gesteEngageant(verrier("Commander")), { operations: ["auto.commande"], sur: true });
+  assert.deepEqual(gesteEngageant(verrier("Valider la commande")), { operations: ["auto.commande"], sur: true });
+  assert.deepEqual(gesteEngageant(verrier("Passer la commande")), { operations: ["auto.commande"], sur: true });
+  assert.deepEqual(gesteEngageant(verrier("Relancer")), { operations: ["auto.relance_fournisseur"], sur: true });
+  assert.deepEqual(gesteEngageant(verrier("Valider la commande", { typeMission: "executer_savoir_faire", parcours: PARCOURS.lentilles })),
+    { operations: ["auto.commande_lentilles"], sur: true });
+  assert.deepEqual(gesteEngageant(logiciel("Facturer")), { operations: ["auto.facture"], sur: true });
+  assert.deepEqual(gesteEngageant(logiciel("Valider la facture")), { operations: ["auto.facture"], sur: true });
+  assert.deepEqual(gesteEngageant(logiciel("Transformer en facture")), { operations: ["auto.facture"], sur: true });
+  assert.deepEqual(gesteEngageant(logiciel("Envoyer la facture à la mutuelle")), { operations: ["auto.envoi_facture"], sur: true });
+  assert.deepEqual(gesteEngageant(logiciel("Télétransmettre")), { operations: ["auto.teletransmission"], sur: true });
+  assert.deepEqual(gesteEngageant(logiciel("Lancer la télétransmission")), { operations: ["auto.teletransmission"], sur: true });
+  assert.deepEqual(gesteEngageant(logiciel("Valider et télétransmettre la facture")), { operations: ["auto.teletransmission", "auto.facture"], sur: true });
+  // Toutes les opérations rendues existent dans la liste de l'inscription
+  const connues = new Set<string>(OPERATIONS.map((o) => o.id));
+  for (const l of ["Envoyer la demande", "Commander", "Facturer", "Télétransmettre", "Relancer", "Annuler la demande", "Envoyer la facture"])
+    for (const site of ["portail_mutuelle", "verrier", "logiciel"])
+      for (const op of gesteEngageant({ libelle: l, typeSite: site, typeMission: "executer_savoir_faire" })?.operations ?? []) assert.ok(connues.has(op), op);
+});
+
+test("geste : ce qui n'engage rien passe (recherche, connexion, saisie, menus, téléchargement)", () => {
+  for (const l of ["Rechercher", "Se connecter", "Connexion", "Suivant", "Retour", "Vérifier la demande", "Nouvelle demande de prise en charge",
+    "Télécharger l'accord (PDF)", "Imprimer la facture", "Commandes", "Factures", "Télétransmission", "Demandes", "Modifier", "Enregistrer",
+    "Valider la recherche", "Lancer la simulation", "Calculer le remboursement", "Ajouter au panier", "Passer à l'étape suivante", ""]) {
+    assert.equal(gesteEngageant(portail(l)), null, `portail : ${l}`);
+    assert.equal(gesteEngageant(logiciel(l)), null, `logiciel : ${l}`);
+  }
+  // « Annuler » tout court ferme une fenêtre… sauf, par prudence, dans une mission d'annulation sur la plateforme
+  assert.equal(gesteEngageant(portail("Annuler")), null);
+  assert.deepEqual(gesteEngageant(portail("Annuler", { typeMission: "annuler_pec", parcours: null })), { operations: ["auto.annuler_pec"], sur: false });
+  // Dans le logiciel, « Valider » enregistre une fiche, une visite, un devis : pas un geste qui engage
+  assert.equal(gesteEngageant(logiciel("Valider")), null);
+  assert.equal(gesteEngageant(logiciel("Enregistrer")), null);
+});
+
+test("geste : en cas de doute, toutes les opérations possibles sont rendues (la plus prudente décidera)", () => {
+  // Bouton général sur la plateforme : la mission dit de quoi il s'agit
+  assert.deepEqual(gesteEngageant(portail("Valider")), { operations: ["auto.pec"], sur: false });
+  assert.deepEqual(gesteEngageant(portail("Envoyer", { typeMission: "annuler_pec", parcours: null })), { operations: ["auto.annuler_pec"], sur: false });
+  assert.deepEqual(gesteEngageant(portail("Confirmer", { parcours: PARCOURS.refaire_pec })), { operations: ["auto.modifier_pec"], sur: false });
+  assert.deepEqual(gesteEngageant(portail("Transmettre", { parcours: PARCOURS.controle })), { operations: ["auto.pec"], sur: false });
+  // Une demande rouverte pour modification : envoi et modification sont tous deux possibles
+  assert.deepEqual(gesteEngageant(portail("Envoyer la demande", { modification: true })), { operations: ["auto.pec", "auto.modifier_pec"], sur: true });
+  assert.deepEqual(gesteEngageant(portail("Valider", { modification: true })), { operations: ["auto.pec", "auto.modifier_pec"], sur: false });
+  // L'écran nomme l'opération : fenêtre de confirmation, titre du formulaire
+  assert.deepEqual(gesteEngageant(portail("Oui", { ecran: "Confirmez-vous l'envoi de la demande de prise en charge ?" })), { operations: ["auto.pec"], sur: false });
+  assert.equal(gesteEngageant(portail("Oui", { ecran: "Voulez-vous afficher l'aide ?" })), null);
+  assert.equal(gesteEngageant(portail("Suivant", { ecran: "Demande de prise en charge" })), null);
+  assert.deepEqual(gesteEngageant(logiciel("Valider", { ecran: "Facture n° 12 — télétransmission" })), { operations: ["auto.teletransmission", "auto.facture"], sur: false });
+  assert.deepEqual(gesteEngageant(logiciel("Valider", { ecran: "Détail tiers payant — PEC" })), { operations: ["auto.pec"], sur: false });
+  assert.deepEqual(gesteEngageant(logiciel("Valider", { typeMission: "facturer_logiciel" })), { operations: ["auto.facture", "auto.teletransmission"], sur: false });
+  assert.deepEqual(gesteEngageant(verrier("Valider")), { operations: ["auto.commande"], sur: false });
+  assert.deepEqual(gesteEngageant({ libelle: "Envoyer", typeSite: "autre", typeMission: "executer_savoir_faire" }),
+    { operations: ["auto.pec", "auto.envoi_facture", "auto.relance"], sur: false });
+  assert.equal(gesteEngageant({ libelle: "Valider", typeSite: "autre", typeMission: "executer_savoir_faire" }), null);
+  // Une simulation ou une recherche affichée à l'écran n'engage rien
+  assert.equal(gesteEngageant(portail("Valider", { ecran: "Simulation de prise en charge" })), null);
+  assert.equal(gesteEngageant(portail("Valider", { ecran: "Rechercher un bénéficiaire" })), null);
+  // Parcours « Devis · Estimation » : un « Valider » sans objet lance la simulation ; un vrai envoi reste gardé
+  assert.equal(gesteEngageant(portail("Valider", { parcours: PARCOURS.devis })), null);
+  assert.deepEqual(gesteEngageant(portail("Envoyer", { parcours: PARCOURS.devis })), { operations: ["auto.pec"], sur: false });
+  assert.deepEqual(gesteEngageant(portail("Envoyer la demande", { parcours: PARCOURS.devis })), { operations: ["auto.pec"], sur: true });
+});
+
+test("geste : la connexion n'est reconnue que si l'écran le dit ou si le robot vient de saisir le mot de passe", () => {
+  assert.equal(gesteEngageant(portail("Valider", { connexion: true, ecran: "Connexion professionnelle" })), null);
+  assert.equal(gesteEngageant(portail("Valider", { connexion: true, apresMotDePasse: true })), null);
+  // Un mot de passe demandé pour confirmer un envoi n'est pas une connexion
+  assert.deepEqual(gesteEngageant(portail("Valider", { connexion: true, ecran: "Signature de la demande" })), { operations: ["auto.pec"], sur: false });
+  assert.deepEqual(gesteEngageant(portail("Envoyer la demande", { connexion: true, ecran: "Signature" })), { operations: ["auto.pec"], sur: true });
+});
+
+test("intention : type de mission, parcours publié, sinon titre", () => {
+  assert.deepEqual(intentionMission({ typeMission: "annuler_pec" }), ["auto.annuler_pec"]);
+  assert.deepEqual(intentionMission({ typeMission: "executer_savoir_faire", parcours: PARCOURS.commander }), ["auto.commande"]);
+  assert.deepEqual(intentionMission({ typeMission: "executer_savoir_faire", parcours: PARCOURS.devis }), []);
+  assert.deepEqual(intentionMission({ typeMission: "executer_savoir_faire", titreMission: "Relancer la mutuelle" }), ["auto.relance"]);
+  assert.deepEqual(intentionMission({ typeMission: "executer_savoir_faire", titreMission: "Demander la prise en charge (version Almerys)" }), ["auto.pec"]);
+  assert.deepEqual(intentionMission({ typeMission: "executer_savoir_faire", titreMission: "Créer la visite" }), []);
+});
+
+test("décision : le magasin pilote (ancien compte, autonomie totale) continue comme avant", () => {
+  for (const c of [portail("Envoyer la demande"), portail("Valider"), verrier("Commander"), logiciel("Télétransmettre"), logiciel("Facturer"), portail("Relancer")]) {
+    assert.equal(deciderGeste(gesteEngageant(c), pilote).action, "continuer", c.libelle);
+  }
+  assert.deepEqual(deciderGeste(null, nouveau), { action: "continuer", operations: [] });
+});
+
+test("décision : « jamais » refuse, « valider » arrête et demande, « seule » continue", () => {
+  const p = { parametres: { ...nouveau.parametres, connaissances: { "auto.pec": rep(SEULE), "auto.commande": rep(JAMAIS), "auto.facture": rep(VALIDER) } }, autonomie: "validation" };
+  assert.deepEqual(deciderGeste(gesteEngageant(portail("Envoyer la demande")), p), { action: "continuer", operations: ["auto.pec"] });
+  assert.deepEqual(deciderGeste(gesteEngageant(verrier("Commander")), p), { action: "refuser", operation: "auto.commande", motif: "jamais" });
+  assert.deepEqual(deciderGeste(gesteEngageant(logiciel("Facturer")), p), { action: "valider", operation: "auto.facture", motif: "autorisation" });
+  // Sans réponse, un nouveau magasin n'a rien autorisé : Miya s'arrête et demande
+  assert.deepEqual(deciderGeste(gesteEngageant(logiciel("Télétransmettre")), p), { action: "valider", operation: "auto.teletransmission", motif: "autorisation" });
+  assert.deepEqual(deciderGeste(gesteEngageant(portail("Envoyer la demande")), nouveau), { action: "valider", operation: "auto.pec", motif: "autorisation" });
+  // Ancien compte en mode « validation » : même arrêt avant le geste
+  assert.equal(deciderGeste(gesteEngageant(portail("Envoyer la demande")), { parametres: {}, autonomie: "validation" }).action, "valider");
+});
+
+test("décision : en cas de doute, la réponse la plus prudente s'applique", () => {
+  const p = { parametres: { ...nouveau.parametres, connaissances: { "auto.pec": rep(SEULE), "auto.modifier_pec": rep(JAMAIS), "auto.teletransmission": rep(VALIDER), "auto.facture": rep(SEULE) } } };
+  // Envoi ou modification ? La modification est interdite : le geste douteux est refusé
+  assert.deepEqual(deciderGeste(gesteEngageant(portail("Valider", { modification: true })), p), { action: "refuser", operation: "auto.modifier_pec", motif: "jamais" });
+  // Facture ou télétransmission ? La télétransmission attend une validation : on demande
+  assert.deepEqual(deciderGeste(gesteEngageant(logiciel("Valider", { typeMission: "facturer_logiciel" })), p), { action: "valider", operation: "auto.teletransmission", motif: "autorisation" });
+});
+
+test("décision : « préparer sans envoyer » refuse tout geste qui engage, même autorisé, même validé", () => {
+  assert.equal(estSansEnvoi({ vente: { mode: "preparer_sans_envoyer" } }), true);
+  assert.equal(estSansEnvoi({ sans_envoi: true }), true);
+  assert.equal(estSansEnvoi({ sans_envoi: "oui" }), true);
+  for (const d of [{}, null, undefined, { sans_envoi: false }, { sans_envoi: "false" }, { vente: { mode: "envoyer" } }, { vente: "x" }]) assert.equal(estSansEnvoi(d), false);
+  for (const c of [portail("Envoyer la demande"), portail("Valider"), verrier("Commander"), logiciel("Facturer"), logiciel("Télétransmettre")]) {
+    const v = deciderGeste(gesteEngageant(c), { ...pilote, sansEnvoi: true, validees: ["auto.pec", "auto.commande", "auto.facture", "auto.teletransmission"] });
+    assert.equal(v.action, "refuser", c.libelle);
+    assert.equal(v.action === "refuser" && v.motif, "sans_envoi");
+  }
+  // Ce qui n'engage rien reste possible : la préparation continue
+  assert.equal(deciderGeste(gesteEngageant(portail("Rechercher")), { ...pilote, sansEnvoi: true }).action, "continuer");
+  assert.equal(deciderGeste(gesteEngageant(logiciel("Enregistrer")), { ...pilote, sansEnvoi: true }).action, "continuer");
+});
+
+test("décision : la validation de l'opticien vaut pour l'opération validée, pas pour une autre, et jamais contre un « jamais »", () => {
+  const g = gesteEngageant(portail("Envoyer la demande"));
+  assert.deepEqual(deciderGeste(g, { ...nouveau, validees: ["auto.pec"] }), { action: "continuer", operations: ["auto.pec"] });
+  assert.equal(deciderGeste(g, { ...nouveau, validees: ["auto.commande"] }).action, "valider");
+  const interdit = { parametres: { ...nouveau.parametres, connaissances: { "auto.pec": rep(JAMAIS) } } };
+  assert.equal(deciderGeste(g, { ...interdit, validees: ["auto.pec"] }).action, "refuser");
+});
+
+test("décision : un envoi déjà tenté avant une pause n'est jamais rejoué sans validation, même en autonomie totale", () => {
+  const g = gesteEngageant(portail("Envoyer la demande"));
+  assert.deepEqual(deciderGeste(g, { ...pilote, dejaTentees: ["auto.pec"] }), { action: "valider", operation: "auto.pec", motif: "deja_tente" });
+  assert.equal(deciderGeste(g, { ...pilote, dejaTentees: ["auto.commande"] }).action, "continuer");
+  assert.equal(deciderGeste(g, { ...pilote, dejaTentees: ["auto.pec"], validees: ["auto.pec"] }).action, "continuer");
+  // Double-clic sur un bouton d'envoi : refusé, un seul clic
+  assert.deepEqual(deciderGeste(g, { ...pilote, clics: 2 }), { action: "refuser", operation: "auto.pec", motif: "double_clic" });
+  assert.equal(deciderGeste(gesteEngageant(portail("Rechercher")), { ...pilote, clics: 2 }).action, "continuer");
+});
+
+test("messages : l'IA sait quoi faire, l'opticien sait pourquoi Miya s'est arrêtée", () => {
+  const valider = { action: "valider", operation: "auto.pec", motif: "autorisation" } as const;
+  assert.match(messagePourIA(valider, "Envoyer la demande"), /attend la validation de l'opticien/);
+  assert.match(messagePourOpticien(valider, "Envoyer la demande", "Almerys"), /Envoyer une demande de prise en charge : tout est prêt\. Miya s'est arrêtée avant de cliquer sur « Envoyer la demande » \(Almerys\)/);
+  assert.match(messagePourOpticien(valider, "Valider", "Almerys", false), /Ce bouton peut engager « Envoyer une demande de prise en charge »/);
+  assert.match(messagePourOpticien({ action: "valider", operation: "auto.pec", motif: "deja_tente" }, "Envoyer", "Almerys"), /une tentative a déjà été faite avant la pause/);
+  const jamais = { action: "refuser", operation: "auto.commande", motif: "jamais" } as const;
+  assert.match(messagePourIA(jamais, "Commander"), /le magasin a choisi de s'occuper lui-même de « Commander les verres »/);
+  assert.match(messagePourOpticien(jamais, "Commander", "Hephilens"), /vous avez choisi de vous en occuper vous-même/);
+  const sans = { action: "refuser", operation: "auto.pec", motif: "sans_envoi" } as const;
+  assert.match(messagePourIA(sans, "Envoyer la demande"), /Préparer sans envoyer/);
+  assert.match(messagePourOpticien(sans, "Envoyer la demande", "Almerys"), /Rien n'est parti/);
+  assert.match(messagePourIA({ action: "refuser", operation: "auto.pec", motif: "double_clic" }, "Envoyer"), /une seule fois/);
+});
+
+test("validation : la relance par l'opticien vaut une fois, pour l'opération demandée", () => {
+  const demandee = { operation: "auto.pec", libelle: "Envoyer la demande", site: "Almerys", motif: "autorisation", etat: "demandee", demandee_le: "2026-12-20T09:00:00Z" };
+  const r = validationALaReprise(demandee, "2026-12-20T09:05:00Z");
+  assert.deepEqual(r.validees, ["auto.pec"]);
+  assert.equal(r.change, true);
+  assert.equal(r.validation?.etat, "accordee");
+  assert.equal(r.validation?.accordee_le, "2026-12-20T09:05:00Z");
+  // Accordée mais pas encore utilisée (reprise bloquée entre-temps pour vérification) : elle vaut toujours
+  assert.deepEqual(validationALaReprise(r.validation, "x").validees, ["auto.pec"]);
+  assert.equal(validationALaReprise(r.validation, "x").change, false);
+  // Utilisée : elle ne vaut plus rien, Miya redemandera
+  assert.deepEqual(validationALaReprise({ ...demandee, etat: "utilisee" }, "x").validees, []);
+  for (const v of [null, undefined, "oui", {}, { etat: "demandee" }]) assert.deepEqual(validationALaReprise(v, "x").validees, []);
+  assert.deepEqual(gestesFaits({ gestes_faits: [{ t: "x", operations: ["auto.pec"], libelle: "Envoyer", site: "Almerys" }, "n'importe quoi", null] }).length, 1);
+  assert.deepEqual(gestesFaits(null), []);
+});
