@@ -159,7 +159,7 @@ Le début souhaité et la priorité sont enregistrés et écrits pour Miya ; la 
 | « Confier à Miya » | `confier` | mission autorisée créée (§ 3) | page de la mission (sinon la fiche) |
 | « Confier à Miya et créer le dossier suivant » | `confier_suivant` | comme `confier` | `/espace/vente?suivant=<id du dossier créé>` : formulaire vierge (nouveau `vente_id`), seules les habitudes du magasin sont reprises |
 
-Réponse de l'action : `{ erreur }` (rien n'a été créé, le formulaire reste rempli) ou redirection. Un second envoi du même `vente_id` (double clic, retour arrière, coupure) redirige vers le dossier déjà créé sans rien relancer.
+Réponse de l'action : `{ erreur }` (rien n'a été créé, le formulaire reste rempli) ou redirection. Si le dossier est créé mais que la mission n'a pas pu l'être (ou que l'ancien assistant a échoué), la redirection mène à la fiche du dossier, quel que soit le bouton : la raison y est notée au journal, rien n'est parti. Un second envoi du même `vente_id` (double clic, retour arrière, coupure) redirige vers le dossier déjà créé sans rien relancer.
 
 ## 5. Mode « Plusieurs dossiers »
 
