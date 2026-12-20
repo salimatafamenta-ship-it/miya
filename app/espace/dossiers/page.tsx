@@ -5,13 +5,13 @@ import { ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
 import { sansEmoji } from "@/lib/affichage-texte";
 import {
   ETATS_TRAITEMENT, LIBELLE_SANS_DEMANDE, PLATEFORME_NON_RENSEIGNEE, SANS_DEMANDE, clePlateforme, court, etatDuDossier, fileDuDossier,
-  lignesDossiers, plateformeDuDossier, positionsDansLaFile, type DemandePec, type EtatDossier, type FileDossier, type MissionDossier,
+  lignesDossiers, plateformeDuDossier, positionsDansLaFile, type EtatDossier, type FileDossier,
 } from "@/lib/etat-dossier";
 import { Tableau, type CarteDossier } from "./Tableau";
+import { LIMITE_DOSSIERS, lireDossiers, lireFile } from "./lecture";
 import "./liste.css";
 
-const nettoyer = (s: string) => s.replace(/[%_,()*"\\]/g, "").trim();
-const LIMITE = 500;
+const LIMITE = LIMITE_DOSSIERS;
 
 const date = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(iso));
 const euros = (v?: string) => {
@@ -26,21 +26,6 @@ function EtapeChip({ etape }: { etape: string }) {
   return <span className={`chip ${TON[etape] ?? ""}`}>{ETAPE_LIBELLE[etape] ?? etape}</span>;
 }
 
-// Une seule lecture pour toute la liste : chaque dossier arrive avec sa dernière demande, ses missions récentes
-// et ses tâches à faire (jointures de la base, limitées au magasin par ses règles d'accès). Rien n'est lu ligne par ligne.
-const COLONNES_DOSSIER = "id, titre, type, parent_id, etape, resume, champs, updated_at";
-const LECTURE_SIMPLE = `${COLONNES_DOSSIER}, taches(count)`;
-const LECTURE_SUIVI = `${COLONNES_DOSSIER}, attente, taches(type, detail, lien), ` +
-  "prises_en_charge(statut, plateforme, organisme, numero_pec, montant_accorde, motif, date_validite, created_at, updated_at, etat_envoi:details->>etat_envoi, preuve:details->preuve), " +
-  "missions(id, type, titre, statut, resultat, created_at, updated_at)";
-const MISSIONS_PAR_DOSSIER = 12;
-
-type TacheLue = { type?: string | null; detail?: string | null; lien?: { mission_id?: string } | null; count?: number };
-type DossierLu = {
-  id: string; titre: string; type: string | null; parent_id: string | null; etape: string; resume: string | null;
-  champs: Record<string, unknown> | null; updated_at: string; attente?: unknown;
-  taches?: TacheLue[] | null; prises_en_charge?: DemandePec[] | null; missions?: MissionDossier[] | null;
-};
 type Suivi = { etat: EtatDossier; plateforme: string | null; file: FileDossier };
 type Dossier = Omit<CarteDossier, "suivi"> & { type: string; parent_id: string | null; suivi: Suivi | null };
 
@@ -66,33 +51,13 @@ export default async function DossiersPage({ searchParams }: {
   const { vue = "liste", nom = "", q = "", etape = "", clos, corbeille, plateforme = "", etat = "" } = await searchParams;
   const { supabase } = await requireUser();
 
-  const lire = async (suivi: boolean) => {
-    let req = supabase.from("dossiers").select(suivi ? LECTURE_SUIVI : LECTURE_SIMPLE)
-      .eq("taches.statut", "a_faire")
-      .order("updated_at", { ascending: false }).limit(LIMITE);
-    if (suivi) {
-      req = req.order("created_at", { referencedTable: "prises_en_charge", ascending: false }).limit(1, { referencedTable: "prises_en_charge" })
-        .order("created_at", { referencedTable: "missions", ascending: false }).limit(MISSIONS_PAR_DOSSIER, { referencedTable: "missions" });
-    }
-    if (!clos && !etape) req = req.not("etape", "in", "(clos,sans_suite)");
-    if (nettoyer(nom)) req = req.ilike("titre", `%${nettoyer(nom)}%`);
-    if (nettoyer(q)) {
-      const m = nettoyer(q);
-      req = req.or(`titre.ilike.%${m}%,resume.ilike.%${m}%,type.ilike.%${m}%,champs->>mutuelle.ilike.%${m}%,champs->>numero_pec.ilike.%${m}%`);
-    }
-    if (etape) req = req.eq("etape", etape);
-    const { data, error } = await req;
-    return { data: (data ?? []) as unknown as DossierLu[], error };
-  };
-  // La file de Miya : toutes les missions du magasin qui attendent leur tour (y compris sans dossier), par ancienneté
-  const [avecSuivi, file] = await Promise.all([
-    lire(true),
-    supabase.from("missions").select("id, created_at").eq("statut", "en_attente").order("created_at").limit(LIMITE),
-  ]);
-  // Si la lecture détaillée échoue, la liste d'avant reste affichée telle quelle, sans état ni file
+  // Une lecture pour la liste, une pour la file de Miya. Si la lecture détaillée échoue, la liste d'avant
+  // reste affichée telle quelle, sans état ni file.
+  const filtres = { nom, q, etape, clos };
+  const [avecSuivi, enAttente] = await Promise.all([lireDossiers(supabase, filtres, true), lireFile(supabase)]);
   const suiviCharge = !avecSuivi.error;
-  const { data, error } = suiviCharge ? avecSuivi : await lire(false);
-  const positions = positionsDansLaFile((file.data ?? []) as { id: string; created_at: string }[]);
+  const { data, error } = suiviCharge ? avecSuivi : await lireDossiers(supabase, filtres, false);
+  const positions = positionsDansLaFile(enAttente);
 
   const tous: Dossier[] = data.map((d) => {
     const taches = d.taches ?? [];
