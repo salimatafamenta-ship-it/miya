@@ -15,13 +15,13 @@ import { rangerDocument } from "@/lib/missions";
 import { verifierOperationVente } from "@/lib/vente-garde";
 import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { reprendreSiDocument } from "@/lib/attente";
-import { CONDITIONS_VENTE, CONSIGNE_SANS_ENVOI, COUVERTURES, MODE_SANS_ENVOI, RESPONSABLES_VERRES, TYPES_OPTIQUES, champsDepuisFiche, consigneCommande, ligneCorrection, lignesFiche, lireFiche, lireVente, modeDeVente, pieceRangee, sansVides, suiteDeVente, titreDeVente } from "@/lib/vente";
+import { CONDITIONS_VENTE, CONSIGNE_SANS_ENVOI, COUVERTURES, MODE_SANS_ENVOI, RESPONSABLES_VERRES, TYPES_OPTIQUES, champsDepuisFiche, consigneCommande, ligneCorrection, lignesFiche, lireFiche, lireVente, modeDeVente, pieceRangee, sansVides, suiteDeVente, titreDeVente, TYPES_PIECE_VENTE } from "@/lib/vente";
 import { autorisationsDuChoix, consignesDuChoix, etapeDuChoix, lireDepart, type CibleDepart, type LigneBrouillon } from "@/lib/departs";
 import { brouillonDuMagasin } from "@/lib/departs-serveur";
 import { libelleOperation } from "@/lib/autorisations";
 import { ecartsHabitudes, habitudesVente } from "@/lib/vente-habitudes";
 import { lireLigneLot, type ResultatLigne } from "@/lib/vente-lot";
-import { cleExigence, combinerPlans, conditionsManquantes, exigencesPoints, INFOS_DEPART, instantaneProcessus, pointSchema, pointsDisponibles, type Methode, type TacheProcessus } from "@/lib/points-depart";
+import { cleExigence, combinerPlans, conditionsManquantes, DOCS_DEPART, exigencesPoints, INFOS_DEPART, instantaneProcessus, pointSchema, pointsDisponibles, type Methode, type TacheProcessus } from "@/lib/points-depart";
 import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
 import { questionDuRobot } from "@/lib/question-robot";
 import { estTypeAcces, type TypeAcces } from "@/lib/categories-acces";
@@ -163,6 +163,7 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
   if (vente.avecLentilles) pieces.push(...piecesDuFormulaire(form, "ordonnance_lunettes").map((p) => ({ ...p, type: "Ordonnance" })));
   // Toute ordonnance (lunettes, lentilles, d'origine) est rangée comme ordonnance temporaire, sa précision devant le nom
   for (const p of pieces) {
+    if (![...TYPES_PIECE_VENTE, ...DOCS_DEPART].some((t) => t === p.type)) p.type = "Autre"; // une pièce non reconnue reste à classer
     const r = pieceRangee(p.type);
     if (r.type === "Ordonnance" && r.prefixe) p.fichier = new File([p.fichier], `${r.prefixe} - ${p.fichier.name}`, { type: p.fichier.type });
     p.type = r.type;
