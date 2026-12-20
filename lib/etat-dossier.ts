@@ -65,6 +65,13 @@ const MISSIONS_HORS_DEMANDE = ["archiver_document", "apprentissage"];
 const ISSUES_PEC = ["envoyee", "accordee", "refusee", "annulee"];
 /** Statuts de mission où Miya attend un geste de l'opticien. */
 export const MISSION_ATTEND_OPTICIEN = ["prise_en_main", "besoin_humain", "a_valider", "attente_document", "pause_budget"];
+/** Motif court affiché quand Miya n'a rien noté de plus précis (les mêmes mots servent à la raison de l'état). */
+const MOTIFS_ATTENTE = {
+  prise_en_main: "Miya vous demande de prendre la main",
+  besoin_humain: "Miya a besoin de vous",
+  pause_budget: "En pause : plafond de dépense atteint",
+} as const;
+const motifAValider = (m: MissionDossier) => `La mission${texte(m.titre) ? ` « ${court(m.titre, 60)} »` : ""} attend votre validation pour partir`;
 
 const texte = (v: unknown) => (typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : "");
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -191,15 +198,15 @@ export function etatDuDossier(e: EntreeEtat): EtatDossier {
     const depuis = new Date(texte(attente.depuis));
     const limite = e.etape === "attente_document" && !Number.isNaN(depuis.getTime())
       ? { date: new Date(depuis.getTime() + JOURS_AVANT_SANS_SUITE * 86400_000).toISOString().slice(0, 10), motif: "Classé « Sans suite » sans le document" } : null;
-    return fiche("a_completer", liste ? `Il manque : ${liste}.` : "Un document manque pour continuer.",
+    return fiche("a_completer", liste ? `Document manquant : ${liste}.` : "Un document manque pour continuer.",
       "Ajouter le document dans la fiche : Miya reprend toute seule.", compteRendu, limite);
   }
   if (ref && ["prise_en_main", "besoin_humain"].includes(ref.statut)) {
-    const motif = ref.statut === "besoin_humain" ? court(res.raison) : "";
-    return fiche("a_reprendre", motif || "Miya attend votre réponse pour continuer.", "Répondre à Miya dans la conversation du dossier.", compteRendu);
+    const motif = ref.statut === "besoin_humain" ? court(res.raison) || `${MOTIFS_ATTENTE.besoin_humain}.` : `${MOTIFS_ATTENTE.prise_en_main}.`;
+    return fiche("a_reprendre", motif, "Répondre à Miya dans la conversation du dossier.", "Miya s'est arrêtée et attend votre réponse");
   }
   if (ref?.statut === "pause_budget") {
-    return fiche("a_reprendre", "Mission en pause : son plafond de dépense est atteint.", "Reprendre la mission depuis la page des missions.", compteRendu);
+    return fiche("a_reprendre", `${MOTIFS_ATTENTE.pause_budget}.`, "Reprendre la mission depuis la page des missions.", compteRendu);
   }
   if (ref?.statut === "echec") {
     return fiche("a_reprendre", compteRendu ? `La mission a échoué : ${compteRendu}` : "La mission a échoué.",
@@ -224,7 +231,7 @@ export function etatDuDossier(e: EntreeEtat): EtatDossier {
 
   // 5. Mission prête, en file ou en cours
   if (ref?.statut === "a_valider") {
-    return fiche("pret_a_envoyer", "La mission est prête : elle attend votre validation pour partir.", "Valider la mission pour la lancer.", null);
+    return fiche("pret_a_envoyer", `${motifAValider(ref)}.`, "Valider la mission pour la lancer.", null);
   }
   if (ref?.statut === "en_attente" || ref?.statut === "en_cours") {
     return fiche("preparation", ref.statut === "en_cours" ? "Miya travaille sur ce dossier." : "La mission attend son tour dans la file de Miya.",
@@ -279,7 +286,7 @@ export const PLATEFORME_NON_RENSEIGNEE = "non_renseignee";
 export type FileDossier =
   | { genre: "opticien"; missionId: string; motif: string }
   | { genre: "en_cours"; missionId: string }
-  | { genre: "file"; missionId: string; position: number }
+  | { genre: "file"; missionId: string; position: number | null }
   | null;
 
 /** Position de chaque mission « en attente » du magasin, par ancienneté (1 = la prochaine à partir). */
@@ -302,19 +309,20 @@ export function fileDuDossier(
     const res = objet(bloquee.resultat);
     const documents = [res.documents, objet(o.attente).documents].flatMap((d) => (Array.isArray(d) ? d.map(texte).filter(Boolean) : []));
     const motif = {
-      prise_en_main: court(o.motifs?.get(bloquee.id), 110) || "Miya vous demande de prendre la main",
-      besoin_humain: court(res.raison, 110) || "Miya a besoin de vous",
-      a_valider: "Mission à valider avant de partir",
-      attente_document: documents.length ? `Document manquant : ${court([...new Set(documents)].join(", "), 90)}` : "Document manquant",
-      pause_budget: "En pause : plafond de dépense atteint",
+      prise_en_main: court(o.motifs?.get(bloquee.id), 110) || MOTIFS_ATTENTE.prise_en_main,
+      besoin_humain: court(res.raison, 110) || MOTIFS_ATTENTE.besoin_humain,
+      a_valider: motifAValider(bloquee),
+      attente_document: documents.length ? `Document manquant : ${court([...new Set(documents)].join(", "), 90)}` : "Un document manque pour continuer",
+      pause_budget: MOTIFS_ATTENTE.pause_budget,
     }[bloquee.statut] ?? "Miya attend votre réponse";
     return { genre: "opticien", missionId: bloquee.id, motif };
   }
   const active = liste.find((m) => m.statut === "en_cours");
   if (active) return { genre: "en_cours", missionId: active.id };
-  const enFile = liste.filter((m) => m.statut === "en_attente" && positions.has(m.id))
-    .sort((a, b) => positions.get(a.id)! - positions.get(b.id)!)[0];
-  return enFile ? { genre: "file", missionId: enFile.id, position: positions.get(enFile.id)! } : null;
+  // Position inconnue (file non chargée) : la mission reste signalée « en attente », sans numéro inventé
+  const rang = (m: MissionDossier) => positions.get(m.id) ?? Number.MAX_SAFE_INTEGER;
+  const enFile = liste.filter((m) => m.statut === "en_attente").sort((a, b) => rang(a) - rang(b))[0];
+  return enFile ? { genre: "file", missionId: enFile.id, position: positions.get(enFile.id) ?? null } : null;
 }
 
 // ---------------------------------------------------------------- Lignes et compteur

@@ -34,7 +34,7 @@ test("état « À compléter » : document manquant, avec l'échéance du classe
     pec: pec("a_envoyer"), missions: [mission("attente_document")],
   });
   assert.equal(e.etat, "a_completer");
-  assert.match(e.raison, /Ordonnance de moins de 3 ans/);
+  assert.equal(e.raison, "Document manquant : Ordonnance de moins de 3 ans.");
   assert.deepEqual(e.echeance, { date: "2026-12-25", motif: "Classé « Sans suite » sans le document" });
   // La mission seule l'attend : même état, sans échéance inventée
   const m = etatDuDossier({ etape: "pec_a_faire", missions: [mission("attente_document", { resultat: { documents: ["Carte mutuelle"] } })] });
@@ -108,7 +108,9 @@ test("état « À reprendre » : Miya attend l'opticien, échec, arrêt, annulat
   assert.equal(question.etat, "a_reprendre");
   assert.match(question.raison, /Code reçu par SMS/);
   assert.match(question.prochainGeste, /conversation/);
-  assert.equal(etatDuDossier({ etape: "pec_a_faire", missions: [mission("prise_en_main")] }).etat, "a_reprendre");
+  const main = etatDuDossier({ etape: "pec_a_faire", missions: [mission("prise_en_main", { resultat: { raison: "ancien blocage" } })] });
+  assert.equal(main.etat, "a_reprendre");
+  assert.equal(main.dernierResultat, "Miya s'est arrêtée et attend votre réponse");
   assert.equal(etatDuDossier({ etape: "pec_a_faire", missions: [mission("echec", { resultat: { resume: "Site indisponible" } })] }).etat, "a_reprendre");
   assert.equal(etatDuDossier({ etape: "pec_a_faire", missions: [mission("annulee")] }).etat, "a_reprendre");
   assert.equal(etatDuDossier({ etape: "pec_a_faire", missions: [mission("pause_budget")] }).etat, "a_reprendre");
@@ -165,6 +167,14 @@ test("file de Miya : position par ancienneté dans le magasin, motif quand elle 
   assert.deepEqual(attend, { genre: "opticien", missionId: "q", motif: "Captcha à passer" });
   const main = fileDuDossier([mission("prise_en_main", { id: "p" })], positions, { motifs: new Map([["p", "Quel est le numéro d'adhérent ?"]]) });
   assert.deepEqual(main, { genre: "opticien", missionId: "p", motif: "Quel est le numéro d'adhérent ?" });
+  // File du magasin non chargée : « en attente », sans position inventée
+  assert.deepEqual(fileDuDossier([mission("en_attente", { id: "z" })], new Map()), { genre: "file", missionId: "z", position: null });
+  // Les motifs d'attente reprennent les mots de la raison de l'état : la liste ne les répète pas
+  for (const statut of ["a_valider", "pause_budget", "prise_en_main"]) {
+    const m = [mission(statut)];
+    const f = fileDuDossier(m, positions);
+    assert.ok(f?.genre === "opticien" && etatDuDossier({ etape: "pec_a_faire", missions: m }).raison.includes(f.motif), statut);
+  }
   assert.equal(fileDuDossier([mission("terminee")], positions), null);
   assert.equal(fileDuDossier([], positions), null);
 });
