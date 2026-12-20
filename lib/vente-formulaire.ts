@@ -41,6 +41,8 @@ export const CHAMPS_VENTE = {
     aide: "Une seule question : Miya reprend là où vous en êtes, sans refaire ce qui est déjà fait dans votre logiciel." },
   "depart.commande_partie": { page: "depart.choix", noms: ["commande_partie"], libelle: "La commande est-elle déjà partie ?",
     aide: "En cas de doute, Miya consulte le fournisseur avant tout nouvel envoi." },
+  "depart.demandes": { page: "depart.choix", noms: ["point_information_*", "point_document_*"], libelle: "Demandé pour ce point de départ",
+    aide: "Réglé dans Miya pour ce départ : sans ce qui est requis, le dossier n’est pas créé." },
   "depart.cas_particuliers": { page: "depart.choix", noms: [], libelle: "Cas particuliers" },
 
   // 1. Documents

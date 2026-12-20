@@ -203,3 +203,22 @@ test("accès : un accès déclaré non utilisé n'est pas annoncé comme manquan
   assert.match(refusAcces(null, "absent"), /il manque votre accès à votre logiciel/);
   for (const m of ["absent", "indisponible"]) assert.ok(!refusAcces("Almerys", m).includes("Réglages › Accès"));
 });
+
+test("plusieurs dossiers : une ligne attend ce que le point de départ du lot exige", async () => {
+  const { controlerLot, lignesAEnvoyer } = await import("../lib/vente-lot");
+  const reglages = { id: "x", nom: "Accord déjà reçu", requis: ["mutuelle", "plateforme"], documents: ["Accord PEC"], condition_information: null, etape_entree: null };
+  const exigences = () => exigencesPoints([reglages]);
+  const base = { id: "33333333-3333-4333-8333-333333333333", numero: 1, beneficiaire: "DUPONT Anne", equipement: "Lunettes" as const, pieces: [{ type: "Ordonnance" }] } as never;
+  const [incomplete] = controlerLot([base], exigences, ["Ordonnance lunettes", "Accord PEC"]);
+  assert.equal(incomplete.etat, "a_completer");
+  assert.ok(incomplete.motifs.some((m) => m.startsWith("la mutuelle")));
+  assert.ok(incomplete.motifs.some((m) => m.startsWith("la plateforme")));
+  assert.ok(incomplete.motifs.some((m) => m.startsWith("une pièce « Accord PEC »")));
+  const complete = { ...(base as object), id: "44444444-4444-4444-8444-444444444444", numero: 2, beneficiaire: "MARTIN Paul", mutuelle: "MGEN", plateforme: "Almerys", pieces: [{ type: "Ordonnance lunettes" }, { type: "Accord PEC" }] } as never;
+  assert.equal(controlerLot([complete], exigences, ["Ordonnance lunettes", "Accord PEC"])[0].etat, "pret");
+  assert.equal(lignesAEnvoyer([base, complete], {}, exigences, ["Ordonnance lunettes", "Accord PEC"]).length, 1);
+  // Une pièce que le lot ne sait pas porter se dépose dans « Un dossier à la fois »
+  assert.ok(controlerLot([complete], () => ({ informations: [], documents: ["Mandat"] }), ["Accord PEC"])[0].motifs[0].includes("Un dossier à la fois"));
+  // Sans point de départ réglé, rien ne change
+  assert.equal(controlerLot([complete])[0].etat, "pret");
+});
