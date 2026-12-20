@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BROUILLONS, CAS_PARTICULIERS, CHOIX_DEPART, PARCOURS, choixDepart, choixDepuisAncien, cibleDuChoix } from "../lib/departs";
+import { BROUILLONS, CAS_PARTICULIERS, CHOIX_DEPART, PARCOURS, choixDepart, choixDepuisAncien, cibleDuChoix, consigneApresAccord } from "../lib/departs";
 import { DEPART_VENTE, ETAPES } from "../lib/dossiers";
 
 test("départs : sept choix, dans l'ordre, Devis et PEC à faire en premier", () => {
@@ -45,4 +45,16 @@ test("départs : un ancien dossier retrouve son choix, les cas particuliers poin
   assert.equal(choixDepuisAncien("inconnu"), null);
   assert.equal(choixDepart("facture")?.numero, 7);
   for (const c of CAS_PARTICULIERS) assert.ok(c.depart === "ra" || (c.parcours && PARCOURS[c.parcours]), c.id);
+});
+
+test("après l'accord : la réponse du magasin est écrite pour Miya, seulement quand un accord peut arriver", () => {
+  const arret = consigneApresAccord("pec", "Elle s’arrête et me prévient");
+  assert.match(arret ?? "", /arrête-toi et préviens l'opticien/);
+  assert.match(arret ?? "", /ni commande, ni facture/);
+  assert.match(consigneApresAccord("accord_recu", "Je décide à chaque vente") ?? "", /choix de cette vente/);
+  assert.match(consigneApresAccord("pec_envoyee", "Elle continue selon mes autorisations") ?? "", /limite des autorisations/);
+  // Sans réponse, ou pour un choix sans accord à venir : rien n'est ajouté, rien n'est deviné
+  assert.equal(consigneApresAccord("pec", ""), null);
+  assert.equal(consigneApresAccord("pec", undefined), null);
+  for (const id of ["devis", "commande", "facturer", "facture"] as const) assert.equal(consigneApresAccord(id, "Elle continue selon mes autorisations"), null);
 });

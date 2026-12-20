@@ -193,6 +193,21 @@ export function consignesDuChoix(id: ChoixDepart["id"], v: { commandePartie?: bo
   return [...propres, CONSIGNE_VISITE];
 }
 
+/**
+ * Ce que Miya fait une fois l'accord reçu, d'après la réponse du magasin à l'inscription (« Après l'accord de la
+ * mutuelle, que fait Miya ? »). Écrit seulement pour les choix où un accord peut arriver ou est déjà là.
+ * Sans réponse : null (les autorisations opération par opération suffisent). Un accord ne vaut ni commande, ni facture.
+ */
+export function consigneApresAccord(id: ChoixDepart["id"], reponse: string | null | undefined): string | null {
+  const r = (reponse ?? "").trim();
+  if (!r || !["pec", "pec_envoyee", "accord_recu"].includes(id)) return null;
+  const suite = /s’arrête|s'arrête/i.test(r) ? "une fois l'accord constaté, arrête-toi et préviens l'opticien, sans rien commander ni facturer"
+    : /chaque vente/i.test(r) ? "suis les choix de cette vente (« Après l'accord ») ; pour une suite sans choix, arrête-toi et demande à l'opticien"
+    : /continue/i.test(r) ? "continue seulement dans la limite des autorisations ci-dessus, opération par opération"
+    : "en cas de doute, arrête-toi et demande à l'opticien";
+  return `Après l'accord de la mutuelle (réglage du magasin : « ${r} ») : ${suite}. Un accord ne vaut ni commande, ni facture.`;
+}
+
 export type DepartLu =
   | { erreur: string }
   /** Anciens points de départ publiés (cases « points ») : ils gardent leur fonctionnement d'origine. */

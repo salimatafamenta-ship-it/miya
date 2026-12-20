@@ -16,7 +16,7 @@ import { verifierOperationVente } from "@/lib/vente-garde";
 import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { reprendreSiDocument } from "@/lib/attente";
 import { CONDITIONS_VENTE, CONSIGNE_SANS_ENVOI, COUVERTURES, MODE_SANS_ENVOI, RESPONSABLES_VERRES, TYPES_OPTIQUES, champsDepuisFiche, consigneCommande, ligneCorrection, lignesFiche, lireFiche, lireVente, modeDeVente, pieceRangee, sansVides, suiteDeVente, titreDeVente, TYPES_PIECE_VENTE } from "@/lib/vente";
-import { autorisationsDuChoix, consignesDuChoix, etapeDuChoix, lireDepart, type CibleDepart, type LigneBrouillon } from "@/lib/departs";
+import { autorisationsDuChoix, consigneApresAccord, consignesDuChoix, etapeDuChoix, lireDepart, type CibleDepart, type LigneBrouillon } from "@/lib/departs";
 import { brouillonDuMagasin } from "@/lib/departs-serveur";
 import { libelleOperation } from "@/lib/autorisations";
 import { ecartsHabitudes, habitudesVente } from "@/lib/vente-habitudes";
@@ -202,7 +202,8 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
   // Réglages du magasin : habitudes reprises (exceptions de cette vente) et autorisations opération par opération
   const { data: magasin } = await supabase.from("magasins").select("parametres, autonomie").eq("owner_id", ownerId).maybeSingle();
   const parametres = (magasin?.parametres ?? {}) as Record<string, unknown>;
-  const exceptions = ecartsHabitudes(habitudesVente(parametres), vente, fiche);
+  const habitudes = habitudesVente(parametres);
+  const exceptions = ecartsHabitudes(habitudes, vente, fiche);
   const responsable = vente.commande?.responsable;
   const autorisations = choisi ? autorisationsDuChoix(choisi.choix.id, {
     equipement: vente.equipement, commande: responsable === RESPONSABLES_VERRES[0] ? "miya" : responsable ? "opticien" : null,
@@ -310,6 +311,7 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     choix && `Garde-fous (à respecter strictement) :\n${consignesDuChoix(choix.id, { commandePartie: choisi?.commandePartie }).map((l) => `- ${l}`).join("\n")}`,
     brouillon?.deja_realise && `Déjà réalisé par le magasin : ${brouillon.deja_realise}. Vérifie-le dans le logiciel sans le refaire, puis reprends à l’étape suivante.`,
     autorisations && `Autorisations pour cette vente (à respecter strictement) :\n${autorisations.lignes.map((l) => `- ${l.consigne}${l.exception ? ` (${l.exception})` : ""}`).join("\n")}`,
+    choix && consigneApresAccord(choix.id, habitudes.apresAccord),
     `Client : ${titre}`, `Type : ${type}`,
     ...lignesFiche(fiche),
     ligneCorrection({ od: fiche.correction.od, og: fiche.correction.og, ra: cible?.depart === "ra", piecesJointes: docs.ids.length > 0 }),
