@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   NON_RENSEIGNE, blocageMission, classementDossier, classerDocument, documentsManquants, echeanceDossier,
-  etapesFacture, etatParcours, prochaineAction, resolutionBlocage, vuesEquipement, vuesPriseEnCharge,
+  etapesFacture, etatParcours, euro, prochaineAction, resolutionBlocage, vuesEquipement, vuesPriseEnCharge,
 } from "../lib/fiche-dossier";
 
 const valeur = (lignes: { label: string; valeur: string }[], label: string) => lignes.find((l) => l.label === label)?.valeur;
@@ -40,6 +40,10 @@ test("parcours : « Parcours prêt » se distingue d'une mission lancée", () =>
   assert.equal(etatParcours({ ...simple, missionsDossier: ["en_attente", "echec"] }).libelle, "Mission lancée");
   assert.equal(etatParcours({ ...simple, missionsDossier: ["attente_document"] }).cle, "bloque");
   assert.equal(etatParcours({ ...simple, missionsDossier: ["terminee"] }).cle, "termine");
+  // Une mission plus ancienne qui attend l'opticien bloque le dossier, même si une plus récente est lancée
+  assert.equal(etatParcours({ ...simple, missionsDossier: ["en_attente", "besoin_humain"] }).libelle, "Parcours bloqué");
+  assert.equal(etatParcours({ ...simple, missionsDossier: ["terminee", "attente_document"] }).cle, "bloque");
+  assert.equal(etatParcours({ ...simple, missionsDossier: ["en_cours", "annulee"] }).cle, "lancee");
 });
 
 test("blocage : motif, étape exacte et seules les commandes qui existent", () => {
@@ -148,10 +152,40 @@ test("facturation : émission, envoi, télétransmission, règlements, relances 
   assert.equal(valeur(etapesFacture({ numero: "FA-4", statut: "emise", details: { teletransmission: false } }), "Télétransmission"), "Non prévue pour cette facture");
 });
 
+test("facturation : une mission terminée sans télétransmission demandée n'en affiche pas", () => {
+  const terminee = { statut: "terminee", resultat: { numero: "F-1" } };
+  assert.equal(valeur(etapesFacture({ numero: "FA-5", statut: "emise", details: { teletransmission: false } }, { mission: terminee }), "Télétransmission"),
+    "Non prévue pour cette facture");
+  // Les consignes de la mission ne demandent la télétransmission que si elle est cochée
+  assert.equal(valeur(etapesFacture({ numero: "FA-6", statut: "emise", details: {} }, { mission: terminee }), "Télétransmission"),
+    "Non prévue pour cette facture");
+  assert.equal(valeur(etapesFacture({ numero: "FA-7", statut: "emise", details: null }), "Télétransmission"), NON_RENSEIGNE);
+});
+
+test("montants : écriture française lue, texte enregistré jamais « non renseigné »", () => {
+  const espace = (s: string) => s.replace(/[\u00a0\u202f]/g, " ");
+  assert.equal(espace(euro("1 250")), "1 250,00 €");
+  assert.equal(espace(euro("1 250,00 €")), "1 250,00 €");
+  assert.equal(espace(euro("1\u00a0250,00\u00a0€")), "1 250,00 €");
+  assert.equal(espace(euro("250 €")), "250,00 €");
+  assert.equal(espace(euro("1.250,50")), "1 250,50 €");
+  assert.equal(espace(euro("12,5")), "12,50 €");
+  assert.equal(espace(euro(420)), "420,00 €");
+  assert.equal(espace(euro(0)), "0,00 €");
+  assert.equal(euro("environ 300"), "environ 300");
+  assert.equal(euro(""), NON_RENSEIGNE);
+  assert.equal(euro("  "), NON_RENSEIGNE);
+  assert.equal(euro(null), NON_RENSEIGNE);
+  assert.equal(euro(undefined), NON_RENSEIGNE);
+});
+
 test("parcours bloqué : un bouton qui résout ce qui manque", () => {
   assert.deepEqual(resolutionBlocage("Accès à la plateforme manquant."), { libelle: "Ajouter l’accès manquant", href: "/espace/acces" });
-  assert.deepEqual(resolutionBlocage("Méthode compatible ou accès manquant.").href, "/espace/acces");
-  assert.equal(resolutionBlocage("Information manquante pour évaluer la condition · mutuelle.").onglet, "vue-ensemble");
+  // Méthode non formée : rien que l'opticien puisse faire lui-même, pas de lien vers les accès
+  assert.deepEqual(resolutionBlocage("Méthode compatible ou accès manquant."), { libelle: "À former par l’équipe Miya" });
+  // L'information vient des choix de la vente, pas des 12 champs : on la donne à Miya
+  assert.deepEqual(resolutionBlocage("Information manquante pour évaluer la condition · mutuelle."),
+    { libelle: "Donner l’information à Miya", onglet: "conversation", saisie: true });
   assert.equal(resolutionBlocage("Pièce manquante : ordonnance").onglet, "documents");
   const autre = resolutionBlocage("Les choix de vente nécessaires à cette condition manquent dans le dossier.");
   assert.equal(autre.onglet, "conversation");

@@ -16,10 +16,18 @@ const ligne = (label: string, valeur: unknown, detail?: string): LigneInfo => {
   return v ? { label, valeur: v, ...(detail ? { detail } : {}) } : { label, valeur: NON_RENSEIGNE, absent: true, ...(detail ? { detail } : {}) };
 };
 
+/**
+ * Montant en euros. Les champs du dossier sont du texte libre (« 1 250 », « 250 € », « 1.250,50 ») : espaces et
+ * symbole € sont ignorés ; un texte qui reste illisible s'affiche tel quel (il est enregistré, donc pas « non renseigné »).
+ */
 export const euro = (v: unknown) => {
-  const n = typeof v === "string" ? Number(v.replace(",", ".")) : Number(v);
-  return v !== null && v !== undefined && v !== "" && Number.isFinite(n)
-    ? n.toLocaleString("fr-FR", { style: "currency", currency: "EUR" }) : NON_RENSEIGNE;
+  const brut = texte(v);
+  if (!brut) return NON_RENSEIGNE;
+  let s = brut.replace(/[\s\u00a0\u202f€]/g, "");
+  // Écriture française : la virgule est la décimale, les points séparent les milliers
+  if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
+  const n = s ? Number(s) : NaN;
+  return Number.isFinite(n) ? n.toLocaleString("fr-FR", { style: "currency", currency: "EUR" }) : brut;
 };
 export const jour = (v: unknown) => {
   const d = typeof v === "string" && v ? new Date(v) : null;
@@ -102,6 +110,11 @@ export function etatParcours(o: {
     const missions = o.missionsDossier ?? [];
     const derniere = missions[0];
     if (!derniere) return { cle: "pret", libelle: "Parcours prêt", ton: "", detail: "Aucune mission n’est lancée pour l’instant." };
+    // Une mission plus ancienne qui attend l'opticien bloque aussi le dossier (un vieil échec ou une annulation, non)
+    const attend = missions.find((s) => MISSION_BLOQUEE.includes(s) && s !== "echec" && s !== "annulee");
+    if (attend) {
+      return { cle: "bloque", libelle: "Parcours bloqué", ton: "attention", detail: `Une mission est ${MISSION_LIBELLE[attend] ?? attend}.` };
+    }
     if (MISSION_ACTIVE.includes(derniere)) {
       return { cle: "lancee", libelle: "Mission lancée", ton: derniere === "a_valider" || derniere === "prise_en_main" ? "attention" : "",
         detail: `Mission ${MISSION_LIBELLE[derniere] ?? derniere}.` };
@@ -345,12 +358,15 @@ export function etapesFacture(f: FactureFiche, o: {
     : f.date_emission ? ligne("Émission", `Émise le ${jour(f.date_emission)}`, f.echeance ? `Échéance le ${jour(f.echeance)}` : undefined)
     : ligne("Émission", "");
   const envoi = f.statut === "envoyee" ? ligne("Envoi", "Envoyée", "Date d’envoi non renseignée") : ligne("Envoi", "");
-  const teletransmission = o.mission
+  // La mission « Facturer et télétransmettre » existe pour toute facture ; ses consignes ne demandent la télétransmission
+  // que si `details.teletransmission` est vrai (lib/missions.ts) : sinon, elle n'en fait pas
+  const teletransmission = details.teletransmission === false || (o.mission && !details.teletransmission)
+    ? ligne("Télétransmission", "Non prévue pour cette facture")
+    : o.mission
     ? ligne("Télétransmission", o.mission.statut === "terminee"
       ? `Mission « Facturer et télétransmettre » terminée${texte(resultat.numero) ? ` · n° ${texte(resultat.numero)}` : ""}`
       : `Mission « Facturer et télétransmettre » ${MISSION_LIBELLE[o.mission.statut] ?? o.mission.statut}`, texte(resultat.resume) || undefined)
     : details.teletransmission === true ? ligne("Télétransmission", "Prévue pour cette facture", "Aucune confirmation enregistrée")
-    : details.teletransmission === false ? ligne("Télétransmission", "Non prévue pour cette facture")
     : ligne("Télétransmission", "");
   const reglements = paiements.length
     ? ligne("Règlements", paiements.map((p) => [jour(p.date_paiement), euro(p.montant), PAYEUR[texte(p.payeur)] ?? texte(p.payeur), texte(p.mode)]
@@ -367,6 +383,7 @@ export function etapesFacture(f: FactureFiche, o: {
 // ---------------------------------------------------------------- Parcours bloqué : le bouton qui résout
 
 export type Resolution = {
+  /** Sans `onglet` ni `href` : rien que l'opticien puisse faire lui-même (affiché sans bouton). */
   libelle: string;
   /** Rubrique de la fiche à ouvrir, ou page de Miya (`href`) quand la solution est ailleurs. */
   onglet?: "vue-ensemble" | "documents" | "conversation";
@@ -377,13 +394,17 @@ export type Resolution = {
 
 /**
  * Ce que l'opticien peut faire pour débloquer une étape du parcours, d'après le motif écrit par
- * `lib/points-depart.ts` (accès manquant, information manquante, choix de vente absents…).
+ * `lib/points-depart.ts` (accès manquant, méthode non formée, information manquante, choix de vente absents…).
  * Sans motif reconnu : écrire à Miya dans la conversation du dossier.
+ * Le plan est figé à la création du dossier : corriger le problème ne le recalcule pas (la fiche le dit).
  */
 export function resolutionBlocage(blocage: string): Resolution {
   const b = blocage.toLowerCase();
+  // Méthode non formée par la créatrice (ou plateforme sans accès) : l'opticien ne peut pas la former lui-même
+  if (/m[ée]thode/.test(b)) return { libelle: "À former par l’équipe Miya" };
   if (/acc[eè]s/.test(b)) return { libelle: "Ajouter l’accès manquant", href: "/espace/acces" };
-  if (/information manquante/.test(b)) return { libelle: "Compléter les informations du dossier", onglet: "vue-ensemble" };
+  // L'information vient des choix de la vente (pas des 12 champs) : c'est à Miya qu'on la donne
+  if (/information manquante/.test(b)) return { libelle: "Donner l’information à Miya", onglet: "conversation", saisie: true };
   if (/document|pi[eè]ce/.test(b)) return { libelle: "Ajouter le document", onglet: "documents" };
   return { libelle: "Écrire à Miya", onglet: "conversation", saisie: true };
 }
