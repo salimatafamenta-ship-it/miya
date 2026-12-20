@@ -8,6 +8,7 @@ import { ListePaginee } from "@/components/ListePaginee";
 import { Tache, type TacheRow } from "@/components/Tache";
 import { lancerTacheMiya, releverMaintenant, supprimerDoublons } from "../actions";
 import { ETAPE_LIBELLE } from "@/lib/dossiers";
+import { messageTacheSansAcces } from "@/lib/acces-tableau";
 import "./tableau.css";
 
 const euros = (n: number) => n.toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
@@ -22,8 +23,8 @@ const RESULTATS = 8;
 const nettoyer = (s: string) => s.replace(/[%_,()*"\\]/g, "").trim();
 const jour = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(iso));
 
-export default async function TableauDeBord({ searchParams }: { searchParams: Promise<{ manque?: string; dossier?: string }> }) {
-  const { manque, dossier } = await searchParams;
+export default async function TableauDeBord({ searchParams }: { searchParams: Promise<{ manque?: string; motif?: string; tache?: string; dossier?: string }> }) {
+  const { manque, motif, tache, dossier } = await searchParams;
   const { supabase } = await requireUser();
   // « Dossier existant » : recherche parmi les dossiers du magasin (nom du client ou n° de PEC), les plus récents d'abord
   const recherche = nettoyer(dossier ?? "");
@@ -45,6 +46,8 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
     supabase.from("missions").select("id, titre, statut").in("statut", ["prise_en_main", "en_cours", "en_attente"]).order("created_at").limit(5),
   ]);
 
+  // Accès absent ou non utilisé : le message exact, si l'adresse donne le motif et la tâche (sinon le message d'avant)
+  const messageManque = manque ? messageTacheSansAcces(motif, tachesMiya?.find((t) => t.id === tache)) : null;
   const du = (impayes ?? []).reduce((s, f) => s + Number(f.montant_ttc) - Number(f.montant_paye), 0);
   const retard = (impayes ?? []).filter((f) => f.statut === "en_retard");
   const pieces = (stock ?? []).reduce((s, m) => s + m.quantite, 0);
@@ -177,7 +180,9 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
             <p className="page-sous">Les tâches prêtes à lancer pour votre magasin.</p>
           </div>
         </div>
-        {manque && <p className="notice attention" role="alert"><TriangleAlert {...I} /><span className="notice-texte">Ajoutez d&apos;abord votre accès « {manque} » dans <Link href="/espace/acces">Sites et accès</Link>, puis relancez la tâche.</span></p>}
+        {manque && (messageManque
+          ? <p className="notice attention" role="alert"><TriangleAlert {...I} /><span className="notice-texte">{messageManque} <Link href="/espace/acces">Ouvrir Sites et accès</Link></span></p>
+          : <p className="notice attention" role="alert"><TriangleAlert {...I} /><span className="notice-texte">Ajoutez d&apos;abord votre accès « {manque} » dans <Link href="/espace/acces">Sites et accès</Link>, puis relancez la tâche.</span></p>)}
         {tachesMiya?.length ? (
           <div className="cartes-action">
             {tachesMiya.map((t) => (

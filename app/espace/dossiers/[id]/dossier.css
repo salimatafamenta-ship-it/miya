@@ -61,6 +61,11 @@
 .fiche-dossier .parcours-bloque { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .fiche-dossier .parcours-bloque .notice-texte { flex: 1 1 220px; min-width: 0; }
 .fiche-dossier .parcours-bloque .parcours-recalcul { flex: 1 1 100%; font-size: 13px; color: var(--muted); }
+/* « Recalculer le parcours » : sous le texte, bouton à sa taille ; son bilan s'affiche dessous */
+.fiche-dossier .parcours-bloque .parcours-recalculer { flex: 1 1 100%; min-width: 0; }
+.fiche-dossier .parcours-bloque .parcours-recalculer .action-protegee-champs { align-items: flex-start; }
+/* Étape que le magasin fait lui-même : la raison, au-dessus de la case à cocher */
+.fiche-dossier .etape-refus { margin: 0; overflow-wrap: anywhere; }
 
 /* ---------- Mission qui attend l'opticien ---------- */
 .fiche-dossier .blocage-mission { gap: 4px; padding: 12px 16px; }

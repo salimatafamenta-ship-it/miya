@@ -912,7 +912,12 @@ export async function envoyerBrouillon(form: FormData) {
   await envoyerEmail(user.id, { to: txt(form, "to"), subject: txt(form, "subject"), text: txt(form, "text"), pieces });
   if (t) await supabase.from("taches").update({ statut: "fait" }).eq("id", t.id);
   if (lien.pec_id) {
-    await supabase.from("prises_en_charge").update({ statut: "envoyee", updated_at: new Date().toISOString() }).eq("id", lien.pec_id);
+    // Envoi noté (details.etat_envoi), sans preuve de dépôt : un e-mail parti n'en est pas une, la fiche lit « Envoi à vérifier »
+    const { data: demande } = await supabase.from("prises_en_charge").select("details").eq("id", lien.pec_id).eq("owner_id", user.id).maybeSingle();
+    const maintenant = new Date().toISOString();
+    await supabase.from("prises_en_charge").update({
+      statut: "envoyee", updated_at: maintenant, ...(demande ? { details: detailsApresEnvoi(demande.details, null, maintenant) } : {}),
+    }).eq("id", lien.pec_id).eq("owner_id", user.id);
   }
   if (t?.dossier_id) {
     await supabase.from("observations").insert({ owner_id: user.id, dossier_id: t.dossier_id, auteur: "opticien",
