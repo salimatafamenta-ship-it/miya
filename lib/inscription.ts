@@ -247,7 +247,8 @@ export function pagesInscription(cat: CatalogueInscription, rep: Reponses): Page
       q("telephone_contact", "Son téléphone", "texte"),
       q("referent_email", "Son e-mail", "texte"),
       q("canal_contact", "Comment Miya vous prévient-elle ?", "choix", {
-        large: true, options: ["Dans Miya seulement", "Dans Miya et par e-mail", "Dans Miya et par WhatsApp"],
+        // WhatsApp n'est pas branché : ne pas le proposer (une ancienne réponse reste affichée et gardée telle quelle)
+        large: true, options: ["Dans Miya seulement", "Dans Miya et par e-mail"],
         aide: "L’alerte reste toujours visible dans Miya, même quand le message ne part pas.",
       }),
     ],
@@ -284,6 +285,10 @@ export function pagesInscription(cat: CatalogueInscription, rep: Reponses): Page
     questions: [
       q("pec_canal", "Comment faites-vous vos demandes de prise en charge ?", "choix", { options: optionsNorme(cat, "plateforme", "canal", CANAL_PEC).filter((o) => !NON_UTILISE.test(o)) }),
       q("commande_canal", "Comment commandez-vous vos verres ?", "choix", { options: optionsNorme(cat, "verrier", "canal", CANAL_COMMANDE) }),
+      q("commande.qui", "Qui passe vos commandes de verres d’habitude ?", "choix", {
+        options: ["Moi ou mon équipe", "Miya, selon mes autorisations", "Selon le dossier"],
+        aide: "Miya ne commande jamais sans l’autorisation « Commander les verres » (onglet 3).",
+      }),
       q("tiers_payant", "Quel tiers payant pratiquez-vous ?", "choix", { large: true, options: ["Sécu + mutuelle", "Mutuelle uniquement", "Sécu uniquement", "Non"] }),
     ],
   });

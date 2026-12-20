@@ -335,7 +335,7 @@ test("les questions ajoutées gardent les identifiants déjà enregistrés et ce
     "commande.detourage", "commande.delai", "lentilles.quantite", "c2s_commande", "facturer_quand", "facture.jours_apres_accord", "devis_signe", "paiement_frequence",
     "paiement.relance_jours", "paiement.decomptes", ...OPERATIONS.map((o) => o.id)]) assert.ok(IDS_FIXES.has(id), id);
   // Questions ajoutées : celles que « Ce que Miya sait » pose déjà gardent le même identifiant (une seule réponse partout)
-  for (const id of ["stock.fournisseurs", "vente.monture_saisie", "commande.secours", "facture.signature_devis", "facture.exemplaire"]) assert.ok(IDS_FIXES.has(id), id);
+  for (const id of ["stock.fournisseurs", "vente.monture_saisie", "commande.secours", "commande.qui", "facture.signature_devis", "facture.exemplaire"]) assert.ok(IDS_FIXES.has(id), id);
   const texte = connaissancesEnTexte(fusionner({}, reponsesAdmises({ "facture.exemplaire": "Sur le portail", "stock.fournisseurs": "Maison Exemple" }), DATE));
   assert.match(texte, /Facture envoyée à la mutuelle → Sur le portail/);
   assert.match(texte, /Vos fournisseurs de montures principaux → Maison Exemple/);
