@@ -84,6 +84,17 @@ test("même opération : la mission en cours du même parcours, du même type ou
   assert.equal(missionMemeOperation([{ id: "x", type: "envoyer_pec", statut: "annulee" }], { type: "envoyer_pec" }), null);
   assert.match(messageDejaEnCours("Facturer"), /« Facturer » est déjà en cours sur ce dossier/);
 });
+test("commande de verres : une seconde paire chez un autre verrier n'est pas un doublon, la même commande si", () => {
+  const essilor = [{ id: "c1", type: "commander_verres", statut: "en_attente", donnees: { verrier: "Essilor", reference_commande: "R1" } }];
+  assert.equal(missionMemeOperation(essilor, { type: "commander_verres", donnees: { verrier: "Hoya", reference_commande: "R2" } }), null);
+  assert.equal(missionMemeOperation(essilor, { type: "commander_verres", donnees: { verrier: "essilor ", reference_commande: "R9" } }), null, "autre référence");
+  assert.equal(missionMemeOperation(essilor, { type: "commander_verres", donnees: { verrier: "Essilor", reference_commande: "R1" } }), "c1");
+  assert.equal(missionMemeOperation(essilor, { type: "commander_verres", donnees: { verrier: "Essilor" } }), "c1");
+  assert.equal(missionMemeOperation(essilor, { type: "commander_verres" }), "c1", "commande inconnue : prudence, la mission en cours est rendue");
+  // Le parcours « Commander les verres » en cours couvre toujours la commande
+  const parcours = [{ id: "p1", type: "executer_savoir_faire", statut: "en_cours", donnees: { savoir_faire_id: PARCOURS.commander } }];
+  assert.equal(missionMemeOperation(parcours, { type: "commander_verres", donnees: { verrier: "Hoya" } }), "p1");
+});
 test("demande déjà envoyée ou accordée : pas de nouvelle demande, et c'est dit", () => {
   assert.equal(pecDejaEnvoyee([{ statut: "refusee" }, { statut: "a_envoyer" }]), null);
   const p = pecDejaEnvoyee([{ statut: "refusee" }, { statut: "accordee", organisme: "Harmonie", numero_pec: "A12" }]);

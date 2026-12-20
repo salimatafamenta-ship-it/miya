@@ -106,18 +106,35 @@ const savoirDe = (donnees: unknown): string | null => {
   return typeof id === "string" ? id : null;
 };
 
+const nomCommande = (donnees: unknown, cle: "verrier" | "reference_commande") => {
+  const v = donnees && typeof donnees === "object" ? (donnees as Record<string, unknown>)[cle] : null;
+  return typeof v === "string" || typeof v === "number" ? String(v).trim().toLowerCase() : "";
+};
+/**
+ * Deux commandes de verres sont la même commande si elles vont chez le même verrier, avec la même référence quand
+ * les deux en ont une. Une seconde paire chez un autre verrier est une autre commande.
+ */
+function autreCommande(a: unknown, b: unknown): boolean {
+  const va = nomCommande(a, "verrier"), vb = nomCommande(b, "verrier");
+  if (va && vb && va !== vb) return true;
+  const ra = nomCommande(a, "reference_commande"), rb = nomCommande(b, "reference_commande");
+  return !!(ra && rb && ra !== rb);
+}
+
 /**
  * La mission déjà en cours sur ce dossier pour la même opération, ou null : même parcours ou même action, même
  * type d'ancienne mission, ou même opération principale (une demande de prise en charge lancée par un parcours et
- * par l'assistant). L'archivage d'un document n'est jamais retenu : chaque pièce a sa propre mission.
+ * par l'assistant). L'archivage d'un document n'est jamais retenu : chaque pièce a sa propre mission. Une commande
+ * de verres d'un autre verrier ou d'une autre référence (« donnees » de la nouvelle commande) n'est pas un doublon.
  */
 export function missionMemeOperation(
-  missions: readonly MissionDuDossier[], cible: { type: string; savoirFaireId?: string | null },
+  missions: readonly MissionDuDossier[], cible: { type: string; savoirFaireId?: string | null; donnees?: unknown },
 ): string | null {
   if (cible.type === "archiver_document") return null;
   const operation = operationDeMission(cible);
   const trouvee = missions.find((m) => {
     if (!(STATUTS_EN_COURS as readonly string[]).includes(m.statut) || m.type === "archiver_document") return false;
+    if (cible.type === "commander_verres" && m.type === "commander_verres" && autreCommande(m.donnees, cible.donnees)) return false;
     const savoir = savoirDe(m.donnees);
     if (cible.type === "executer_savoir_faire" && m.type === "executer_savoir_faire") {
       if (cible.savoirFaireId && savoir === cible.savoirFaireId) return true;
