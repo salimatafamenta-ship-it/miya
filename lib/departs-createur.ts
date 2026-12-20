@@ -210,10 +210,13 @@ export function repartirReglages(existant: PointRegle, saisis: Reglages): { requ
  * La valeur à écrire dans condition_information. « condition » : la condition du départ (null pour l'enlever,
  * undefined pour la garder) ; « fins » : les réglages fins (undefined pour les garder). Toute autre clé déjà
  * enregistrée est conservée. Rend null quand il ne reste rien.
+ * « tolerante » (lectureTolerante) : vrai si « Nouvelle vente » laisse passer une valeur sans condition. Sinon,
+ * un départ sans condition doit avoir une colonne vide : toute autre clé y ferait refuser chacune de ses ventes.
  */
-export function conditionInformation(existant: unknown, condition: { champ: string; valeur: string } | null | undefined, fins: Fins | undefined) {
+export function conditionInformation(existant: unknown, condition: { champ: string; valeur: string } | null | undefined, fins: Fins | undefined, tolerante = false) {
   const { champ, valeur, reglages, ...autres } = objet(existant);
   const c = condition === undefined ? (typeof champ === "string" && typeof valeur === "string" && champ ? { champ, valeur } : null) : condition;
+  if (!c && !tolerante) return null;
   const f = fins === undefined ? reglages : (fins.facultatifs.length || Object.keys(fins.requis_si).length ? fins : undefined);
   const resultat = { ...autres, ...(c ?? {}), ...(f === undefined ? {} : { reglages: f }) };
   return Object.keys(resultat).length ? resultat : null;

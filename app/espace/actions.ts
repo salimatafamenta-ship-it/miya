@@ -1891,10 +1891,12 @@ export async function enregistrerPointDepart(id: string | null, form: FormData) 
     return { ok: false, message: "La condition doit utiliser une information nécessaire de ce point de départ." };
   }
   // « Facultatif » et « Requis si… » vont dans condition_information. Sans condition, on ne les écrit que si
-  // « Nouvelle vente » sait les lire sans bloquer la vente ; sinon les réglages déjà enregistrés sont gardés.
-  const finsEcrites = Boolean(niveaux) && (Boolean(p.condition_information) || lectureTolerante(conditionsManquantes));
+  // « Nouvelle vente » sait les lire sans bloquer la vente ; sinon les réglages déjà enregistrés sont gardés
+  // tant que le départ a une condition, et la colonne est vidée quand il n'en a plus (elle bloquerait ses ventes).
+  const tolerante = lectureTolerante(conditionsManquantes);
+  const finsEcrites = Boolean(niveaux) && (Boolean(p.condition_information) || tolerante);
   const finsVoulues = Boolean(niveaux && (niveaux.fins.facultatifs.length || Object.keys(niveaux.fins.requis_si).length));
-  const ligne = { ...p, condition_information: conditionInformation(existant?.condition_information, p.condition_information ?? null, finsEcrites ? niveaux!.fins : undefined) };
+  const ligne = { ...p, condition_information: conditionInformation(existant?.condition_information, p.condition_information ?? null, finsEcrites ? niveaux!.fins : undefined, tolerante) };
   const enAttente = finsVoulues && !finsEcrites
     ? " « Facultatif » et « Requis si… » ne sont pas encore enregistrés : « Nouvelle vente » ne sait pas encore les lire sans bloquer la vente." : "";
   if (magasinsIds.length) {

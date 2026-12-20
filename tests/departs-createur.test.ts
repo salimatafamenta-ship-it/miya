@@ -123,11 +123,21 @@ test("réglages : un enregistrement fusionne, il n'efface pas ce qu'il ne prése
 test("réglages : condition_information garde la condition, les autres clés et les réglages non touchés", () => {
   const existant = { champ: "mutuelle", valeur: "X", autre: 1, reglages: { facultatifs: ["info:notes"], requis_si: {} } };
   assert.deepEqual(conditionInformation(existant, undefined, undefined), existant);
-  assert.deepEqual(conditionInformation(existant, null, undefined), { autre: 1, reglages: existant.reglages });
+  assert.deepEqual(conditionInformation(existant, null, undefined, true), { autre: 1, reglages: existant.reglages });
   assert.deepEqual(conditionInformation(existant, { champ: "plateforme", valeur: "Y" }, { facultatifs: [], requis_si: {} }), { autre: 1, champ: "plateforme", valeur: "Y" });
   assert.equal(conditionInformation(null, null, { facultatifs: [], requis_si: {} }), null);
   assert.equal(conditionInformation({ champ: "", valeur: "" }, undefined, undefined), null);
-  assert.deepEqual(conditionInformation(null, undefined, { facultatifs: ["doc:Autre"], requis_si: {} }), { reglages: { facultatifs: ["doc:Autre"], requis_si: {} } });
+  assert.deepEqual(conditionInformation(null, undefined, { facultatifs: ["doc:Autre"], requis_si: {} }, true), { reglages: { facultatifs: ["doc:Autre"], requis_si: {} } });
+});
+
+test("réglages : retirer la condition d'un départ ne laisse rien qui bloquerait ses ventes", () => {
+  const existant = { champ: "plateforme", valeur: "Almerys", autre: 1, reglages: { facultatifs: ["info:notes"], requis_si: {} } };
+  // Nouvelle vente ne sait pas lire une valeur sans condition : la colonne est vidée, et le départ n'est plus refusé.
+  const vide = conditionInformation(existant, null, undefined, lectureTolerante(conditionsManquantes));
+  assert.deepEqual(conditionsManquantes([{ nom: "X", condition_information: vide as never }], {}), []);
+  assert.equal(conditionInformation(existant, null, undefined, false), null);
+  assert.equal(conditionInformation(null, undefined, { facultatifs: ["doc:Autre"], requis_si: {} }, false), null);
+  assert.equal(conditionInformation({ autre: 1 }, undefined, undefined, false), null);
 });
 
 test("réglages : le formulaire ne fait passer que des niveaux connus", () => {
