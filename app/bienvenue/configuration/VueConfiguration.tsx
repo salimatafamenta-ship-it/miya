@@ -1,6 +1,7 @@
 import Link from "next/link";
 import {
-  AUTONOMIE, OPERATIONS, etatFiche, etatPage, etatsOrganisme, fichesChoisies, liste, manquantes, nombreManquantes, pagesInscription, reponsesDepuis, SANS_MUTUELLE, tailleGrille, texte,
+  AUTONOMIE, OPERATIONS, etatFiche, etatPage, etatsOrganisme, fichesChoisies, liste, manquantes, memoirePerso, nombreManquantes, pagesInscription, questionsAjoutees,
+  reponsesDepuis, SANS_MUTUELLE, tailleGrille, texte,
   type CatalogueInscription, type EtatFiche, type FicheInscription,
 } from "@/lib/inscription";
 import { slug } from "@/lib/connaissances";
@@ -96,6 +97,23 @@ export function VueConfiguration({ catalogue, magasin: m, robots }: { catalogue:
   const pageOperation = (id: string) => pages.find((p) => p.questions.some((q) => q.id === id))?.id ?? "3C";
   const premiereSansReponse = OPERATIONS.find((o) => !reponse(o.id));
 
+  // Questions ajoutées par l'équipe Miya (formulaire publié) : chacune avec la réponse du magasin.
+  // Une réponse à une question qui ne s'affiche plus reste enregistrée : elle est montrée, jamais effacée.
+  const ajoutees = pages.flatMap((p) => p.questions.filter((q) => q.id.startsWith("perso.")).map((q) => ({ q, page: p.id })));
+  const libelles = { ...memoirePerso(parametres), ...questionsAjoutees(catalogue) };
+  const lignesAjoutees: Ligne[] = [
+    ...ajoutees.map(({ q, page }): Ligne => {
+      const v = texte(rep[q.id]);
+      return {
+        nom: q.label, etat: v ? "Répondu" : q.facultatif ? "Facultatif" : "À compléter", classe: v ? "succes" : q.facultatif ? "" : "attention",
+        detail: v || undefined, lien: { href: `/bienvenue?page=${encodeURIComponent(page)}`, texte: v ? "Modifier" : "Compléter" },
+      };
+    }),
+    ...Object.keys(rep).filter((id) => id.startsWith("perso.") && texte(rep[id]) && !ajoutees.some((x) => x.q.id === id)).sort()
+      .map((id): Ligne => ({ nom: libelles[id]?.libelle ?? "Question retirée du formulaire", etat: "Réponse gardée", classe: "",
+        detail: `${texte(rep[id])} · Cette question ne vous est plus posée ; votre réponse reste enregistrée.` })),
+  ];
+
   // Robot
   const modeRobot = (m?.robot ?? "cloud") as string;
   const robotVu = (robots ?? []).some((r) => r.mode === modeRobot);
@@ -165,6 +183,7 @@ export function VueConfiguration({ catalogue, magasin: m, robots }: { catalogue:
         },
       ],
     },
+    ...(lignesAjoutees.length ? [{ titre: "Autres questions de Miya", lignes: lignesAjoutees }] : []),
     {
       titre: "Les autorisations",
       lignes: [

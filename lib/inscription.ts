@@ -5,6 +5,7 @@
 // Pas d'import serveur : partagé entre la page, son écran, son enregistrement, le robot et les tests.
 import { slug } from "./connaissances";
 import type { ChampNorme } from "./norme";
+import { appliquerReglages, normaliser, VERROUILLES_INSCRIPTION, type Condition, type Forme, type Reglages } from "./formulaires";
 
 export type Valeur = string | string[];
 export type Reponses = Record<string, Valeur>;
@@ -31,9 +32,14 @@ export type CatalogueInscription = {
   champs: ChampNorme[];
   /** Noms des fournisseurs de montures et des autres outils de la norme (fiches « autre ») : des noms seulement, sans méthode. */
   montures?: string[]; outils?: string[];
+  /**
+   * Version publiée des réglages de la créatrice (« Former Miya » › « Formulaires »), appliquée en dernier aux
+   * pages. Absente (table pas encore créée, lecture en échec, rien de publié) : le formulaire d'origine, inchangé.
+   */
+  formulaire?: Reglages;
 };
 
-export type TypeQuestion = "texte" | "zone" | "nombre" | "choix" | "multi" | "autonomie";
+export type TypeQuestion = "texte" | "zone" | "nombre" | "choix" | "multi" | "autonomie" | "date";
 export type Question = {
   id: string; label: string; type: TypeQuestion; aide?: string; options?: string[];
   /** Champ libre « Autre » à préciser. */
@@ -49,6 +55,8 @@ export type Question = {
   libelleAutre?: string;
   /** Valeur proposée (réglage du créateur ou réponse générale du magasin) : jamais enregistrée sans validation. */
   propose?: Valeur; origine?: string;
+  /** Réglages de la créatrice : forme d'un choix, consigne pour Miya, condition d'affichage d'une question ajoutée. */
+  forme?: Forme; consigne?: string; condition?: Condition;
 };
 export type Bloc =
   | { type: "acces"; fiche: FicheInscription }
@@ -217,8 +225,33 @@ export function etatsOrganisme(fiche: FicheInscription): EtatsOrganisme {
   return { fiche: fiche.id ? "disponible" : "absente", acces: fiche.acces, methode: !fiche.methode ? "a_montrer" : fiche.essayee ? "essayee" : "ecrite" };
 }
 
-/** Toutes les pages de l'inscription pour ce magasin : les pages communes, puis une fiche par outil choisi. */
+/**
+ * Toutes les pages de l'inscription pour ce magasin : les pages communes, puis une fiche par outil choisi.
+ * La version publiée des réglages de la créatrice s'applique en dernier (jamais validerReglages ici : les
+ * questions conditionnelles absentes de ces pages y seraient vues comme supprimées). Sans réglage : les pages d'origine.
+ */
 export function pagesInscription(cat: CatalogueInscription, rep: Reponses): Page[] {
+  const pages = pagesOrigine(cat, rep);
+  return cat.formulaire ? (appliquerReglages(pages, cat.formulaire, rep, VERROUILLES_INSCRIPTION) as Page[]) : pages;
+}
+
+/**
+ * « Pourquoi cette question ? » : ce qui fait apparaître (ou varier) une question ou une page d'origine.
+ * À tenir à jour avec pagesOrigine ; une question absente d'ici est toujours posée.
+ */
+export const POURQUOI_INSCRIPTION: Readonly<Record<string, string>> = {
+  logiciel_url: "Toujours posée. Si le logiciel choisi a une adresse connue dans « La norme », elle est proposée.",
+  verrier_principal: "Seulement si l’opticien a coché au moins un verrier. Les choix proposés sont les verriers qu’il a cochés.",
+  remise_max: "Seulement si l’opticien autorise des remises (« Quelles remises autorisez-vous ? » autre que « Aucune remise »).",
+  rac_valeur: "Seulement si le reste à charge visé est « Un pourcentage du total » ou « Un montant fixe ». Son libellé d’origine devient « Pourcentage visé » (%) ou « Montant visé » (€) selon la réponse ; un libellé que vous écrivez remplace les deux.",
+  "facture.jours_apres_accord": "Seulement si « Quand classer un dossier À facturer ? » a la réponse « Quelques jours après l’accord (du lundi au vendredi) ».",
+  "2B4": "Toujours affiché. Le nom du logiciel choisi s’ajoute au titre d’origine ; un titre que vous écrivez le remplace.",
+  "2C": "Toujours affiché. Il est suivi d’une fiche par plateforme, mutuelle ou verrier choisi : les questions de ces fiches se règlent dans « La norme ».",
+  "3A": "Seulement tant qu’aucun verrier n’est coché. Ensuite, une page « Grille de prix » s’ouvre pour chaque verrier choisi.",
+};
+
+/** Les pages telles que Miya les a écrites, sans les réglages de la créatrice. */
+function pagesOrigine(cat: CatalogueInscription, rep: Reponses): Page[] {
   const choisies = fichesChoisies(cat, rep);
   const pages: Page[] = [];
   const logiciel = texte(rep.logiciel);
@@ -504,6 +537,8 @@ export function etatPage(page: Page, rep: Reponses): EtatPage {
 // ---------------------------------------------------------------------------- Enregistrement
 
 const ID_FICHE = /^(plateforme|verrier)-[a-z0-9-]{1,80}\.[a-z0-9_]{1,60}$/;
+/** Question ajoutée par la créatrice : son identifiant à point la range dans « Ce que Miya sait ». */
+const ID_PERSO = /^perso\.[a-z0-9_]{1,60}$/;
 const propre = (s: unknown) => String(s ?? "").replace(/\s+$/g, "").replace(/^\s+/g, "").slice(0, 4000);
 
 /** Identifiants fixes de l'inscription (ceux des pages communes), quel que soit le catalogue. */
@@ -531,19 +566,24 @@ function grillePropre(v: unknown): Grille | null {
   return Object.keys(g).length ? g : null;
 }
 
-/** Ne garde que les réponses que l'inscription a le droit d'enregistrer, nettoyées. */
-export function reponsesAdmises(brut: unknown): Record<string, Valeur | Grille | null> {
+/**
+ * Ne garde que les réponses que l'inscription a le droit d'enregistrer, nettoyées. persos : les questions
+ * ajoutées par la créatrice (« perso.… ») qui existent dans la version publiée ; aucune autre n'est admise.
+ */
+export function reponsesAdmises(brut: unknown, persos: ReadonlySet<string> = new Set()): Record<string, Valeur | Grille | null> {
   const r: Record<string, Valeur | Grille | null> = {};
   if (!brut || typeof brut !== "object" || Array.isArray(brut)) return r;
   for (const [id, v] of Object.entries(brut as Record<string, unknown>)) {
     if (id.startsWith("grille:") && id.length > 7 && id.length < 120) { r[id] = grillePropre(v); continue; }
-    if (!IDS_FIXES.has(id) && !ID_FICHE.test(id)) continue;
+    if (!IDS_FIXES.has(id) && !ID_FICHE.test(id) && !(ID_PERSO.test(id) && persos.has(id))) continue;
     r[id] = Array.isArray(v) ? [...new Set(v.slice(0, 80).map(propre).filter(Boolean))] : propre(v);
   }
   return r;
 }
 
 type Parametres = Record<string, unknown>;
+/** Libellé et consigne d'une question ajoutée, gardés à côté de sa réponse. */
+export type InfoPerso = { libelle: string; consigne?: string };
 export const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
 /**
@@ -551,7 +591,7 @@ export const objet = (v: unknown): Record<string, unknown> => (v && typeof v ===
  * réponses présentées et touchées changent. Une réponse à point (« auto.pec », « plateforme-almerys.canal »)
  * rejoint « Ce que Miya sait » ; les autres restent des réglages simples. Une réponse vidée est retirée.
  */
-export function fusionner(parametres: Parametres | null | undefined, modifs: Record<string, Valeur | Grille | null>, date: string): Parametres {
+export function fusionner(parametres: Parametres | null | undefined, modifs: Record<string, Valeur | Grille | null>, date: string, infos: Record<string, InfoPerso> = {}): Parametres {
   const p: Parametres = { ...(parametres ?? {}) };
   const c = { ...objet(p.connaissances) };
   const g = { ...objet(p.grilles) };
@@ -562,7 +602,9 @@ export function fusionner(parametres: Parametres | null | undefined, modifs: Rec
     }
     const valeur = v as Valeur | null;
     const vide = !valeur || !liste(valeur).length;
-    if (id.includes(".")) { if (vide) delete c[id]; else c[id] = { valeur, source: "opticien", date }; }
+    // Une question ajoutée garde son libellé et sa consigne à côté de la réponse : lisible même si le formulaire change
+    const info = ID_PERSO.test(id) ? infos[id] : undefined;
+    if (id.includes(".")) { if (vide) delete c[id]; else c[id] = { valeur, source: "opticien", date, ...(info ? { libelle: info.libelle, ...(info.consigne ? { consigne: info.consigne } : {}) } : {}) }; }
     else if (vide) delete p[id]; else p[id] = valeur;
   }
   // La même réponse sert partout : réseaux et fourchette de monture, tels que « Ce que Miya sait » les lit déjà
@@ -656,20 +698,100 @@ export function consignesAutorisations(parametres: Parametres | null | undefined
   return `Autorisations du magasin, opération par opération (à respecter strictement) :\n${lignes.join("\n")}`;
 }
 
+/** Rubrique de « reglages_magasin » où vont les réponses à des questions ajoutées dont le bloc n'est pas affiché. */
+export const AUTRES_REPONSES = "Autres réponses du magasin";
+const CONSIGNE = " · ce que Miya doit en faire";
+const POSEE = " · question posée à l’opticien";
+
 /**
- * Les réponses de l'inscription en clair, question par question, pour le robot et les assistants : rangées par
- * page, avec le libellé affiché à l'opticien. Les grilles de prix restent à part, dans « grilles ».
+ * Les réponses de l'inscription en clair, question par question, pour le robot et les assistants (rangées par
+ * titre de page puis libellé de question). Les grilles de prix restent à part, dans « grilles ».
+ *
+ * Règle, pour ne jamais perdre une réponse quand la créatrice règle le formulaire :
+ * 1. Les questions d'origine sont rangées comme dans le formulaire d'origine (titre de page et libellé de Miya),
+ *    quels que soient les réglages publiés : une question renommée, déplacée ou masquée, ou un bloc masqué,
+ *    garde sa réponse à la même place, et deux libellés renommés à l'identique ne s'écrasent jamais. Sans
+ *    réglage publié, le résultat est exactement celui d'avant les formulaires réglables.
+ * 2. Un libellé modifié et une consigne (« Ce que Miya doit en faire ») s'ajoutent à côté de la réponse.
+ * 3. Une question ajoutée (« perso.… ») qui a une réponse est transmise même masquée, dans son bloc (titre du bloc
+ *    ajouté, ou titre d'origine du bloc de Miya), avec sa consigne ; sauf si sa condition d'affichage n'est plus
+ *    remplie (comme une question conditionnelle de Miya). Un libellé déjà pris dans la rubrique est complété
+ *    par « (question ajoutée) ».
+ * 4. Une réponse à une question ajoutée puis supprimée, ou dont le bloc n'est pas affiché, reste transmise dans
+ *    « Autres réponses du magasin », avec le libellé et la consigne gardés à côté de la réponse (memoire).
  */
-export function reglagesEnClair(cat: CatalogueInscription, rep: Reponses): Record<string, Record<string, string>> {
+export function reglagesEnClair(cat: CatalogueInscription, rep: Reponses, memoire: Record<string, InfoPerso> = {}): Record<string, Record<string, string>> {
   const r: Record<string, Record<string, string>> = {};
-  for (const page of pagesInscription(cat, rep)) {
+  const origine = pagesOrigine(cat, rep);
+  const titrePage = (page: Page) => (page.fiche ? `${page.fiche} (${page.intro ?? "fiche"})` : page.titre);
+  const reglages = cat.formulaire ? normaliser(cat.formulaire).reglages : null;
+  for (const page of origine) {
     for (const x of page.questions) {
       if (!repondu(rep[x.id])) continue;
       const v = x.type === "autonomie" ? (AUTONOMIE.find((a) => a.valeur === texte(rep[x.id]))?.court ?? texte(rep[x.id])) : texte(rep[x.id]);
-      (r[page.fiche ? `${page.fiche} (${page.intro ?? "fiche"})` : page.titre] ??= {})[x.label + (x.unite ? ` (${x.unite})` : "")] = v;
+      const cle = x.label + (x.unite ? ` (${x.unite})` : "");
+      const rubrique = (r[titrePage(page)] ??= {});
+      rubrique[cle] = v;
+      const rc = reglages?.champs[x.id];
+      if (rc?.label && rc.label !== x.label) rubrique[cle + POSEE] = rc.label;
+      // Jamais de consigne libre à côté d'une autorisation : elle reste celle que l'opticien a choisie
+      if (rc?.consigne && x.type !== "autonomie") rubrique[cle + CONSIGNE] = rc.consigne;
     }
   }
+
+  const places = new Set<string>();
+  const poser = (titre: string, id: string, libelle: string, consigne: string | undefined) => {
+    const rubrique = (r[titre] ??= {});
+    const cle = libelle in rubrique ? `${libelle} (question ajoutée)` : libelle;
+    rubrique[cle] = texte(rep[id]);
+    if (consigne) rubrique[cle + CONSIGNE] = consigne;
+    places.add(id);
+  };
+  if (reglages) {
+    const titres = new Map(origine.map((p) => [p.id, titrePage(p)]));
+    for (const b of reglages.blocsAjoutes) titres.set(b.id, b.titre || "Bloc sans titre");
+    const ajoutes = new Map(reglages.champsAjoutes.map((c) => [c.id, c]));
+    // Condition d'affichage remplie d'après les réponses (le masquage d'une question visée n'efface rien)
+    const remplie = (id: string, vus = new Set<string>()): boolean => {
+      const c = ajoutes.get(id);
+      if (!c?.condition) return true;
+      if (vus.has(id)) return false;
+      vus.add(id);
+      if (!remplie(c.condition.champ, vus)) return false;
+      const donnees = liste(rep[c.condition.champ]);
+      return c.condition.valeur ? donnees.includes(c.condition.valeur) : donnees.length > 0;
+    };
+    for (const c of reglages.champsAjoutes) {
+      if (!repondu(rep[c.id])) continue;
+      if (!remplie(c.id)) { places.add(c.id); continue; }
+      poser(titres.get(c.bloc) ?? AUTRES_REPONSES, c.id, c.label || memoire[c.id]?.libelle || c.id, c.consigne ?? memoire[c.id]?.consigne);
+    }
+  }
+  for (const id of Object.keys(rep).sort()) {
+    if (!ID_PERSO.test(id) || places.has(id) || !repondu(rep[id])) continue;
+    poser(AUTRES_REPONSES, id, memoire[id]?.libelle || id, memoire[id]?.consigne);
+  }
   return r;
+}
+
+/** Libellés et consignes gardés à côté des réponses aux questions ajoutées (« Ce que Miya sait » du magasin). */
+export function memoirePerso(parametres: Parametres | null | undefined): Record<string, InfoPerso> {
+  const m: Record<string, InfoPerso> = {};
+  for (const [id, v] of Object.entries(objet(objet(parametres).connaissances))) {
+    const o = objet(v);
+    if (ID_PERSO.test(id) && typeof o.libelle === "string" && o.libelle.trim())
+      m[id] = { libelle: o.libelle, ...(typeof o.consigne === "string" && o.consigne.trim() ? { consigne: o.consigne } : {}) };
+  }
+  return m;
+}
+
+/** Questions ajoutées de la version publiée : celles que l'enregistrement admet, avec leur libellé et leur consigne. */
+export function questionsAjoutees(cat: CatalogueInscription): Record<string, InfoPerso> {
+  const m: Record<string, InfoPerso> = {};
+  if (!cat.formulaire) return m;
+  for (const c of normaliser(cat.formulaire).reglages.champsAjoutes)
+    m[c.id] = { libelle: c.label || "Question sans titre", ...(c.consigne ? { consigne: c.consigne } : {}) };
+  return m;
 }
 
 // ---------------------------------------------------------------------------- Enregistrer une page
@@ -695,8 +817,9 @@ export type MagasinInscription = { parametres?: Parametres | null; onboarding_te
  * ce formulaire garde tout : ses anciennes réponses, son identité et son niveau d'autonomie (jamais réécrit ici).
  */
 export function appliquerEnvoi(magasin: MagasinInscription, envoi: EnvoiInscription, catalogue: CatalogueInscription, maintenant: string) {
-  const modifs = reponsesAdmises(envoi?.reponses);
-  const p = fusionner(magasin.parametres, modifs, maintenant);
+  const ajoutees = questionsAjoutees(catalogue);
+  const modifs = reponsesAdmises(envoi?.reponses, new Set(Object.keys(ajoutees)));
+  const p = fusionner(magasin.parametres, modifs, maintenant, ajoutees);
   const avant = objet(p.inscription);
   const sortie = envoi?.sortie === "terminer" || envoi?.sortie === "quitter" || envoi?.sortie === "acces" ? envoi.sortie : null;
   // L'identité déjà enregistrée fait foi : un ancien compte dont l'adresse n'est que dans « Identité du magasin » la garde
@@ -722,7 +845,7 @@ export function appliquerEnvoi(magasin: MagasinInscription, envoi: EnvoiInscript
   };
 
   // Ce que le robot et les assistants lisent : les réponses en clair et les autorisations, opération par opération
-  p.reglages_magasin = reglagesEnClair(catalogue, reponses);
+  p.reglages_magasin = reglagesEnClair(catalogue, reponses, memoirePerso(p));
   const autorisations = consignesAutorisations(p);
   if (autorisations) p.autorisations_miya = autorisations; else delete p.autorisations_miya;
 

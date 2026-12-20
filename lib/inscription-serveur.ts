@@ -7,6 +7,7 @@ import { formationTache, type EssaiCatalogue, type TacheCatalogue } from "@/lib/
 import { slug } from "@/lib/connaissances";
 import type { ChampNorme } from "@/lib/norme";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { formulairePublie } from "@/lib/formulaires-publies";
 import { nombreManquantes, pagesInscription, premiereManquante, reponsesDepuis, type CatalogueInscription, type EtatAcces, type FicheInscription } from "@/lib/inscription";
 
 /** États de formation qui valent « essayée » : la façon de faire a été rejouée ou validée, pas seulement écrite. */
@@ -20,10 +21,12 @@ const ESSAYEE = new Set(["maitrisee", "test_reussi", "validee"]);
  * leger : sans l'état des accès ni des façons de faire (suffit pour enregistrer une page).
  * ownerId null : le catalogue commun seul (suivi des inscriptions côté créatrice) : aucun accès, et seules les
  * façons de faire communes à tous les magasins comptent.
+ * La version publiée du formulaire réglé par la créatrice y est jointe (formulaire) ; sans elle, l'inscription
+ * est celle d'origine.
  */
 export async function catalogueInscription(ownerId: string | null, leger = false): Promise<CatalogueInscription> {
   const db = createAdminClient();
-  const [p, m, lp, ca, pr, ch, fn, liens, acces, autres] = await Promise.all([
+  const [p, m, lp, ca, pr, ch, fn, liens, acces, autres, formulaire] = await Promise.all([
     db.from("plateformes_tp").select("id, nom").is("owner_id", null).eq("publie", true).order("nom"),
     db.from("mutuelles").select("id, nom").is("owner_id", null).eq("publie", true).order("nom"),
     db.from("mutuelle_plateformes").select("mutuelle_id, plateforme_id"),
@@ -34,6 +37,7 @@ export async function catalogueInscription(ownerId: string | null, leger = false
     leger ? Promise.resolve({ data: [] }) : db.from("methodes_competences").select("methode_id, plateforme, magasin_id"),
     leger || !ownerId ? Promise.resolve([]) : accesDuMagasin(ownerId),
     listesAutres(db),
+    formulairePublie("inscription"),
   ]);
   const plateformes = (p.data ?? []) as { id: string; nom: string }[];
   const mutuelles = (m.data ?? []) as { id: string; nom: string }[];
@@ -94,6 +98,7 @@ export async function catalogueInscription(ownerId: string | null, leger = false
     verriers: propres.filter((x) => x.genre === "verrier").map(propre),
     champs,
     ...autres,
+    ...(formulaire ? { formulaire } : {}),
   };
 }
 
