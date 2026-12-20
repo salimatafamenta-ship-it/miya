@@ -4,7 +4,9 @@ import { SuiviVente } from "./SuiviVente";
 import type { SuiviVente as EtatVente } from "@/lib/vente-suivi";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
 import { etapesSuivies, prochaineEtape } from "@/lib/processus/suivi";
-import { avancerProcessus } from "./processus-actions";
+import { avancerProcessus, recalculerParcours } from "./processus-actions";
+import { entrainementAutorise } from "@/lib/procedures/entrainement";
+import { formulaireEtape } from "@/lib/formulaire-etape";
 import { sansEmoji } from "@/lib/affichage-texte";
 import { OngletsDossier } from "./OngletsDossier";
 import { SupprimerDossier } from "./SupprimerDossier";
@@ -13,7 +15,7 @@ import { MenuDossier } from "./MenuDossier";
 import { ApercuConversation, FilMiya, SaisieMiya, type MessageFil } from "./ConversationDossier";
 import { FiltresDocuments } from "./FiltresDocuments";
 import { InfosDossier } from "./InfosDossier";
-import { ArrowLeft, CheckCheck, ChevronDown, Copy, CornerDownRight, CornerLeftUp, Download, FileText, FileWarning, Hand, MonitorPlay, Play, Plus } from "lucide-react";
+import { ArrowLeft, CheckCheck, ChevronDown, Copy, CornerDownRight, CornerLeftUp, Download, FileText, FileWarning, Hand, MonitorPlay, Play, Plus, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
@@ -196,10 +198,13 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const parcours = (d.champs as { parcours_points?: ParcoursPoints } | null)?.parcours_points;
   const processus = parcours?.processus ?? vente?.processus;
   const choixPoints = processus ? [] : await pointsDisponibles(supabase, user.id, "existant");
-  const etapesProcessus = processus ? etapesSuivies(id, processus.plan) : [];
+  // Le magasin pilote garde le rejeu surveillé et son découpage d'avant ; ailleurs, une étape part en mission ordinaire
+  const pilote = entrainementAutorise(user.id);
+  const confirmees = new Set((obs ?? []).filter((o) => o.agent_id === "suivi_processus").map((o) => o.id as string));
+  const etapesProcessus = processus ? etapesSuivies(id, processus.plan, { pilote, confirmees }) : [];
   const statutProcessus = new Map(missions.map((m) => [m.id, m.statut]));
-  const confirmees = new Set((obs ?? []).filter((o) => o.agent_id === "suivi_processus").map((o) => o.id));
   const suivante = prochaineEtape(etapesProcessus, statutProcessus, confirmees);
+  const formulaire = suivante ? formulaireEtape(suivante, pilote) : null;
   const etatDuParcours = etatParcours({ etapes: etapesProcessus, statuts: statutProcessus, confirmees, missionsDossier: missions.map((m) => m.statut) });
   const etapeBloquee = etapesProcessus.find((e) => e.blocage && !confirmees.has(e.id) && statutProcessus.get(e.id) !== "terminee");
   const resolution = etapeBloquee?.blocage ? resolutionBlocage(etapeBloquee.blocage) : null;
@@ -289,7 +294,9 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             {resolution.href ? <Link href={resolution.href} className="btn primaire">{resolution.libelle}</Link>
               : resolution.onglet ? <VersOnglet onglet={resolution.onglet} saisie={resolution.saisie} className="btn primaire">{resolution.libelle}</VersOnglet>
               : <span className="chip attention">{resolution.libelle}</span>}
-            <small className="parcours-recalcul">Ce parcours a été calculé à l’ouverture du dossier : une fois le problème corrigé, il ne se met pas à jour tout seul. Miya doit le recalculer.</small>
+            <small className="parcours-recalcul">Ce parcours a été calculé à l’ouverture du dossier : il ne se met pas à jour tout seul. Une fois le problème corrigé, cliquez sur « Recalculer le parcours ».</small>
+            <FormulaireActionProtegee action={recalculerParcours.bind(null, id)} libelle="Recalculer le parcours" attente="Recalcul…"
+              icone={<RefreshCw size={18} strokeWidth={1.75} aria-hidden />} bouton="btn secondaire" className="parcours-recalculer" />
           </div>}
           {vente?.point && <>
           <p>{vente.point.nom} · {vente.equipement}{vente.typeOptique && ` · ${vente.typeOptique}`} · {vente.couverture}</p>
@@ -316,13 +323,13 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
                     : e.blocage ?? (e.id === suivante?.id ? "Étape suivante" : "À venir")}
                 </li>;
               })}</ol>
-              {suivante && !suivante.blocage && (!statutProcessus.has(suivante.id)
+              {suivante && formulaire && !suivante.blocage && (!statutProcessus.has(suivante.id)
                 || ["echec", "annulee", "besoin_humain"].includes(statutProcessus.get(suivante.id) ?? "")) && <FormulaireActionProtegee
                 action={avancerProcessus.bind(null, id, suivante.id)}
-                libelle={suivante.methode ? "Lancer le rejeu surveillé" : "Confirmer l’étape"}
+                libelle={formulaire.bouton}
                 attente="Enregistrement…">
                 {statutProcessus.has(suivante.id) && <label><input type="checkbox" name="relire" required /> J’ai vérifié le résultat du précédent essai.</label>}
-                {suivante.methode ? <label>Référence à rechercher<input name="reference" required maxLength={200} autoComplete="off" /></label>
+                {formulaire.reference ? <label>{formulaire.reference.libelle}<input name="reference" required={formulaire.reference.requise} maxLength={200} autoComplete="off" /></label>
                   : <>
                     <label><input type="checkbox" name="confirmer" required /> Je confirme avoir vérifié cette étape.</label>
                     {suivante.mode === "facultative" && <label><input type="checkbox" name="ignorer" /> Marquer cette étape facultative comme passée.</label>}

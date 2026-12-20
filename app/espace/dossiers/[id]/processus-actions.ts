@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
-import { etapesSuivies, prochaineEtape } from "@/lib/processus/suivi";
+import { etapesPerdues, etapesSuivies, prochaineEtape } from "@/lib/processus/suivi";
 import { entrainementAutorise, lireEntrainement, verifierOrigineAcces } from "@/lib/procedures/entrainement";
 import { etapesDe } from "@/lib/taches-miya";
 import { cleExigence, combinerPlans, conditionsManquantes, exigencesPoints, instantaneProcessus, pointsDisponibles, type ParcoursPoints, type PlanProcessus } from "@/lib/points-depart";
@@ -27,8 +27,10 @@ export async function avancerProcessus(dossier: string, idEtape: string, form: F
   const contenu = d.data?.champs as { parcours_points?: ParcoursPoints; vente?: { processus?: { plan?: PlanProcessus } } } | undefined;
   const plan = contenu?.parcours_points?.processus.plan ?? contenu?.vente?.processus?.plan;
   if (d.error || ms.error || observations.error || !plan) return { ok: false, message: "Le parcours enregistré n’est pas accessible." };
-  const etapes = etapesSuivies(dossier, plan);
-  const etape = prochaineEtape(etapes, new Map((ms.data ?? []).map((m) => [m.id, m.statut])), new Set((observations.data ?? []).map((o) => o.id)));
+  const confirmees = new Set((observations.data ?? []).map((o) => o.id as string));
+  // Même découpage que la fiche : le pilote garde celui d'avant, une sous-étape déjà confirmée garde son suivi
+  const etapes = etapesSuivies(dossier, plan, { pilote: entrainementAutorise(user.id), confirmees });
+  const etape = prochaineEtape(etapes, new Map((ms.data ?? []).map((m) => [m.id, m.statut])), confirmees);
   if (!etape || etape.id !== idEtape) return { ok: false, message: "L’étape en cours a changé. Rechargez le dossier." };
   const mission = ms.data?.find((m) => m.id === idEtape);
   if (mission && !["echec", "annulee", "besoin_humain"].includes(mission.statut)) redirect(`/espace/missions/${mission.id}`);
@@ -243,8 +245,10 @@ export async function recalculerParcours(dossier: string) {
     ...(ms.data ?? []).filter((m) => m.statut === "terminee").map((m) => m.id as string),
   ]);
   const r = planRecalcule(ancien.plan, nouveau, dossier, faites);
-  if (!r.plan) {
-    return { ok: false, message: `Le parcours a changé depuis les étapes déjà faites (${r.perdues.join(", ")}) : Miya ne le remplace pas, pour ne pas perdre leur suivi. Écrivez à Miya dans la conversation du dossier.` };
+  // Contrôle aussi avec le découpage affiché sur la fiche (une action jamais montrée peut y être une seule étape)
+  const perdues = r.plan ? etapesPerdues(dossier, ancien.plan, r.plan, faites, { pilote: entrainementAutorise(user.id), confirmees: faites }) : r.perdues;
+  if (!r.plan || perdues.length) {
+    return { ok: false, message: `Le parcours a changé depuis les étapes déjà faites (${perdues.join(", ")}) : Miya ne le remplace pas, pour ne pas perdre leur suivi. Écrivez à Miya dans la conversation du dossier.` };
   }
   const processus = { plan: r.plan, indisponibles: [...new Set(instantanes.flatMap(({ indisponibles }) => indisponibles))] };
   // Fusion : seul le parcours change, toutes les autres clés du dossier restent
@@ -254,6 +258,9 @@ export async function recalculerParcours(dossier: string) {
   const { data: maj, error } = await supabase.from("dossiers").update({ champs: suite, updated_at: new Date().toISOString() })
     .eq("id", dossier).eq("owner_id", user.id).eq("updated_at", d.data.updated_at).select("id").maybeSingle();
   if (error || !maj) return { ok: false, message: "Le dossier a changé. Rechargez-le avant de réessayer." };
+  const bilan = bilanRecalcul(dossier, r.plan, faites);
+  // Le bilan reste lisible dans la conversation, même quand le bandeau « Parcours bloqué » disparaît
+  await supabase.from("observations").insert({ owner_id: user.id, dossier_id: dossier, auteur: "ia", texte: bilan });
   revalidatePath(`/espace/dossiers/${dossier}`);
-  return { ok: true, message: bilanRecalcul(dossier, r.plan, faites) };
+  return { ok: true, message: bilan };
 }
