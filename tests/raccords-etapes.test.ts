@@ -25,8 +25,8 @@ test("dossier neuf hors pilote : l'action jamais montrée reste UNE étape, lanc
   const etapes = etapesSuivies(DOSSIER, parcours(ecrite), { pilote: false, confirmees: AUCUNE });
   assert.deepEqual(etapes.map((e) => e.libelle), ["Préparer le dossier", "Demander la prise en charge", "Suivre la demande"]);
   const pec = etapes[1];
-  assert.deepEqual(pec.methode, { id: "act-pec-almerys", titre: "Demander la prise en charge", site: "Almerys", version: "v1" });
   assert.equal(pec.methode?.formation, undefined);
+  assert.deepEqual(pec.methode, { id: "act-pec-almerys", titre: "Demander la prise en charge", site: "Almerys", version: "v1" });
   assert.equal(modeLancementEtape(pec, false), "ordinaire");
   // L'identifiant de l'étape ne reprend celui d'aucune ancienne sous-étape
   const anciennes = etapesSuivies(DOSSIER, parcours(ecrite)).map((e) => e.id);
