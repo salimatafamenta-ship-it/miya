@@ -1,0 +1,359 @@
+// Espace créateur, « Points de départ » : ce que lance réellement chaque choix de « Où en est le dossier ? »,
+// les réglages fins d'un départ, les étapes retenues pour un cas donné et le premier obstacle d'un parcours
+// pour un magasin. Fonctions pures : aucune lecture, aucune écriture.
+import { z } from "zod";
+import { cibleDuChoix, type ChoixDepart, type CibleDepart } from "./departs";
+import { actionsDepart, debutDepuis, etapesPourVente } from "./points-depart";
+import type { Etape } from "./taches-miya";
+import { COUVERTURES, CONDITIONS_VENTE, RESPONSABLES_VERRES, TYPES_OPTIQUES, type ChoixVente } from "./vente";
+import { accesDeLaFiche, memeSite, versionPourDossier, type AccesMagasin } from "./versions-action";
+
+// ------------------------------------------------------------------ Ce que lance un choix
+
+export type ParcoursRef = { id: string; titre: string; publie: boolean; declencheur: string; nbActions: number; updated_at?: string };
+export type PointRef = { id: string; nom: string; actif: boolean; publie: boolean; processus_id: string };
+export type VarianteDepart = { cle: string; quand: string; cible: CibleDepart };
+
+/** Les cas d'un choix : « PEC à faire » dépend de l'équipement, « À commander » de la réponse sur la commande. */
+export function variantesDuChoix(c: ChoixDepart): VarianteDepart[] {
+  const v = (cle: string, quand: string, o: Parameters<typeof cibleDuChoix>[1]): VarianteDepart => ({ cle, quand, cible: cibleDuChoix(c.id, o) ?? {} });
+  if (c.id === "pec") return [
+    v("lunettes", "Lunettes", {}), v("lentilles", "Lentilles seules", { lentillesSeules: true }),
+    v("ra", "Renouvellement adapté (RA)", { ra: true }), v("derogation", "Dérogation requise", { derogation: true }),
+  ];
+  if (c.id === "commande") return [
+    v("a_passer", "La commande n’est pas encore partie", { commandePartie: false }),
+    v("passee", "La commande est déjà partie, ou vous ne savez pas", { commandePartie: true }),
+  ];
+  return [v("", "", {})];
+}
+
+export type CibleResolue = {
+  genre: "depart" | "point" | "parcours";
+  /** Le brouillon relié (par son identifiant), s'il y en a un. */
+  point: PointRef | null;
+  parcours: ParcoursRef | null;
+  /** Parcours à passer d'abord (dérogation avant la demande). */
+  avant: ParcoursRef | null;
+};
+
+/**
+ * Le parcours et le brouillon réellement visés. Pour un départ d'origine, c'est le parcours qui porte ce
+ * déclencheur : celui qui est en service d'abord (les opticiens ne suivent que celui-là), le plus récent sinon.
+ */
+export function resoudreCible(cible: CibleDepart, parcours: readonly ParcoursRef[], points: readonly PointRef[]): CibleResolue {
+  const parId = (id?: string) => (id ? parcours.find((p) => p.id === id) ?? null : null);
+  const avant = parId(cible.avant);
+  if (cible.point) {
+    const point = points.find((p) => p.id === cible.point) ?? null;
+    return { genre: "point", point, parcours: parId(point?.processus_id), avant };
+  }
+  if (cible.parcours) return { genre: "parcours", point: null, parcours: parId(cible.parcours), avant };
+  const candidats = parcours.filter((p) => p.declencheur === cible.depart)
+    .sort((a, b) => Number(b.publie) - Number(a.publie) || (b.updated_at ?? "").localeCompare(a.updated_at ?? ""));
+  return { genre: "depart", point: null, parcours: candidats[0] ?? null, avant };
+}
+
+export type EtatDepart = "mission" | "preparation" | "intervention";
+export const LIBELLE_ETAT: Record<EtatDepart, string> = {
+  mission: "Lance une mission", preparation: "Prépare le dossier", intervention: "Exige une intervention",
+};
+
+/**
+ * Ce que fait vraiment un départ quand l'opticien le confie à Miya. « suite » est la réponse du code de
+ * « Nouvelle vente » (suiteDeVente) pour ce cas : l'écran ne devine rien, il la répète.
+ */
+export function etatDepart(r: CibleResolue, suite: "mission" | "preparation"): { etat: EtatDepart; raison: string } {
+  const intervention = (raison: string) => ({ etat: "intervention" as const, raison });
+  if (r.genre === "point") {
+    if (!r.point) return intervention("Le brouillon relié à ce choix est introuvable.");
+    if (!r.point.actif) return intervention("Ce départ est retiré : il n’est plus proposé pour les prochaines ventes. Les anciens dossiers ne changent pas.");
+  }
+  if (r.genre !== "depart") {
+    if (!r.parcours) return intervention(r.genre === "point" ? "Le parcours de ce brouillon est introuvable." : "Le parcours prévu pour ce cas est introuvable.");
+    if (!r.parcours.nbActions) return intervention(`Le parcours « ${r.parcours.titre} » n’a pas encore d’action.`);
+  }
+  if (suite === "preparation") {
+    return { etat: "preparation", raison: "Le dossier est créé avec la tâche « Préparer la suite de la vente » et la liste des étapes. Aucune mission ne part vers le robot." };
+  }
+  if (r.parcours?.nbActions) {
+    return { etat: "mission", raison: `Une mission part vers le robot avec le parcours « ${r.parcours.titre} »${r.parcours.publie ? "." : ", pour vos essais seulement. Ce parcours n’est pas mis en service : chez les opticiens, c’est l’assistant d’origine de Miya qui crée la mission."}` };
+  }
+  return { etat: "mission", raison: "Aucun parcours écrit n’est relié à ce départ : l’assistant d’origine de Miya lit les pièces et crée la mission." };
+}
+
+/** Une vente type pour interroger les règles de « Nouvelle vente » : mutuelle avec tiers payant, commande en attente. */
+export function venteType(equipement: ChoixVente["equipement"], type: "ordonnance" | "derogation" | "ra" = "ordonnance"): ChoixVente {
+  const lunettes = equipement === "Lunettes";
+  return {
+    equipement, typeOptique: lunettes ? TYPES_OPTIQUES[type === "ra" ? 2 : type === "derogation" ? 1 : 0] : null,
+    avecLentilles: false, couverture: COUVERTURES[1], garanties: null,
+    commande: lunettes ? { responsable: RESPONSABLES_VERRES[3], paires: [], correctionAutorisee: false } : null,
+  } as ChoixVente;
+}
+
+/** La vente type qui correspond à un cas d'un choix (« Lentilles seules », « Dérogation requise »…). */
+export function venteDeVariante(cle: string): ChoixVente {
+  return cle === "lentilles" ? venteType("Lentilles") : venteType("Lunettes", cle === "ra" ? "ra" : cle === "derogation" ? "derogation" : "ordonnance");
+}
+
+// ------------------------------------------------------------------ Réglages fins d'un départ
+
+export const NIVEAUX = [
+  { id: "cache", label: "Caché" }, { id: "facultatif", label: "Facultatif" },
+  { id: "requis", label: "Requis pour cette étape" }, { id: "requis_si", label: "Requis si…" },
+] as const;
+export type Niveau = (typeof NIVEAUX)[number]["id"];
+type CleCondition = keyof typeof CONDITIONS_VENTE;
+export type ReglageChamp = { niveau: Niveau; si?: CleCondition };
+export type Reglages = Record<string, ReglageChamp>;
+/** « Nouvelle vente », « Dossier existant » ou « Les deux » : la colonne « contexte » du départ. */
+export const EMPLACEMENTS = [
+  { id: "nouveau", label: "Nouvelle vente" }, { id: "existant", label: "Dossier existant" }, { id: "tous", label: "Les deux" },
+] as const;
+
+/** Clé d'un champ (« info:telephone ») ou d'une pièce (« doc:Ordonnance »). */
+export const cleChamp = (genre: "info" | "doc", nom: string) => `${genre}:${nom}`;
+const conditions = Object.keys(CONDITIONS_VENTE) as [CleCondition, ...CleCondition[]];
+/** Ce que le formulaire envoie : le niveau de chaque champ et de chaque pièce qu'il présente. */
+export const reglagesSchema = z.record(
+  z.string().regex(/^(info|doc):.{1,100}$/),
+  z.object({ niveau: z.enum(["cache", "facultatif", "requis", "requis_si"]), si: z.enum(conditions).optional() })
+    .refine((r) => r.niveau !== "requis_si" || !!r.si),
+).refine((r) => Object.keys(r).length <= 60);
+
+type Fins = { facultatifs: string[]; requis_si: Record<string, CleCondition> };
+const objet = (x: unknown): Record<string, unknown> => (x && typeof x === "object" && !Array.isArray(x) ? x as Record<string, unknown> : {});
+function lireFins(conditionInformation: unknown): Fins {
+  const r = objet(objet(conditionInformation).reglages);
+  const si = Object.entries(objet(r.requis_si)).filter((e): e is [string, CleCondition] => typeof e[1] === "string" && Object.hasOwn(CONDITIONS_VENTE, e[1]));
+  return { facultatifs: Array.isArray(r.facultatifs) ? r.facultatifs.filter((x): x is string => typeof x === "string") : [], requis_si: Object.fromEntries(si) };
+}
+
+type PointRegle = { requis?: readonly string[] | null; documents?: readonly string[] | null; condition_information?: unknown };
+/**
+ * Le niveau de chaque champ et pièce d'un départ. « Requis pour cette étape » vient des colonnes « requis » et
+ * « documents » ; « Facultatif » et « Requis si… » de condition_information.reglages. Ce qui n'est nulle part est caché.
+ */
+export function lireReglages(point: PointRegle): Reglages {
+  const fins = lireFins(point.condition_information);
+  const r: Reglages = {};
+  for (const cle of fins.facultatifs) r[cle] = { niveau: "facultatif" };
+  for (const [cle, si] of Object.entries(fins.requis_si)) r[cle] = { niveau: "requis_si", si };
+  for (const nom of point.requis ?? []) r[cleChamp("info", nom)] = { niveau: "requis" };
+  for (const nom of point.documents ?? []) r[cleChamp("doc", nom)] = { niveau: "requis" };
+  return r;
+}
+
+/**
+ * Fusionne ce que le formulaire a présenté avec ce qui est déjà enregistré : un champ ou une pièce qu'il ne
+ * présente pas garde son niveau. Rend les deux colonnes et les réglages fins à ranger dans condition_information.
+ */
+export function repartirReglages(existant: PointRegle, saisis: Reglages): { requis: string[]; documents: string[]; fins: Fins } {
+  const tout = { ...lireReglages(existant), ...saisis };
+  const noms = (genre: "info" | "doc", niveau: Niveau) => Object.entries(tout)
+    .filter(([cle, r]) => cle.startsWith(`${genre}:`) && r.niveau === niveau).map(([cle]) => cle.slice(genre.length + 1));
+  const cles = (niveau: Niveau) => Object.entries(tout).filter(([, r]) => r.niveau === niveau).map(([cle]) => cle);
+  // L'ordre déjà enregistré est gardé ; ce qui devient requis s'ajoute à la suite.
+  const ordonner = (anciens: readonly string[] | null | undefined, voulus: string[]) =>
+    [...(anciens ?? []).filter((n) => voulus.includes(n)), ...voulus.filter((n) => !(anciens ?? []).includes(n))];
+  return {
+    requis: ordonner(existant.requis, noms("info", "requis")), documents: ordonner(existant.documents, noms("doc", "requis")),
+    fins: { facultatifs: cles("facultatif"), requis_si: Object.fromEntries(cles("requis_si").map((cle) => [cle, tout[cle].si!])) },
+  };
+}
+
+/**
+ * La valeur à écrire dans condition_information. « condition » : la condition du départ (null pour l'enlever,
+ * undefined pour la garder) ; « fins » : les réglages fins (undefined pour les garder). Toute autre clé déjà
+ * enregistrée est conservée. Rend null quand il ne reste rien.
+ */
+export function conditionInformation(existant: unknown, condition: { champ: string; valeur: string } | null | undefined, fins: Fins | undefined) {
+  const { champ, valeur, reglages, ...autres } = objet(existant);
+  const c = condition === undefined ? (typeof champ === "string" && typeof valeur === "string" && champ ? { champ, valeur } : null) : condition;
+  const f = fins === undefined ? reglages : (fins.facultatifs.length || Object.keys(fins.requis_si).length ? fins : undefined);
+  const resultat = { ...autres, ...(c ?? {}), ...(f === undefined ? {} : { reglages: f }) };
+  return Object.keys(resultat).length ? resultat : null;
+}
+
+/**
+ * Vrai si le contrôle des conditions de « Nouvelle vente » (conditionsManquantes) laisse passer un départ qui n'a
+ * que des réglages fins, sans condition. Tant que ce n'est pas le cas, les enregistrer bloquerait les ventes de
+ * ce départ : on ne les écrit donc pas.
+ */
+export function lectureTolerante(controle: (points: { nom: string; condition_information: never }[], informations: Record<string, string>) => string[]): boolean {
+  try { return controle([{ nom: "essai", condition_information: { reglages: { facultatifs: [], requis_si: {} } } as never }], {}).length === 0; } catch { return false; }
+}
+
+// ------------------------------------------------------------------ Étapes retenues, action par action
+
+export type ActionCatalogue = {
+  id: string; titre: string; site: string | null; etapes: Etape[];
+  /** Un essai a réussi sur la version actuelle (formationTache : « Test réussi » ou « Maîtrisée »). */
+  essayee: boolean;
+};
+export type LienVersion = { competence_id: string; methode_id: string; magasin_id: string | null; plateforme: string; fiche?: string | null };
+export type ContexteMagasin = {
+  magasin: string; acces: readonly AccesMagasin[];
+  /** La plateforme du dossier. Sans plateforme, on regarde tous les sites du magasin. */
+  plateforme?: string | null;
+};
+export type LieuAction = {
+  /** La méthode suivie à cet endroit : l'action elle-même ou une de ses versions. */
+  methodeId: string; version: boolean; site: string | null;
+  ecrite: boolean; essayee: boolean; disponible: boolean;
+  /** L'accès du magasin n'est qu'une adresse, sans identifiant ni mot de passe. */
+  sansIdentifiant: boolean;
+  /** Le dossier nomme une plateforme qui n'a pas sa version : la mission prendrait celle de cet autre site. */
+  autreSite?: boolean;
+};
+export type BilanAction = { id: string; titre: string; lieux: LieuAction[]; ecrite: boolean; essayee: boolean; disponible: boolean };
+
+/** Les endroits où le magasin ferait cette action, avec pour chacun : écrite, essayée, accès présent. */
+export function bilanAction(action: ActionCatalogue, catalogue: ReadonlyMap<string, ActionCatalogue>, liens: readonly LienVersion[], ctx: ContexteMagasin): BilanAction {
+  const versions = liens.filter((l) => l.competence_id === action.id && (l.magasin_id === null || l.magasin_id === ctx.magasin));
+  const acces = (site: string | null, fiche?: string | null) => (site ? accesDeLaFiche(ctx.acces, { cle: fiche, nom: site }) : []);
+  const lieu = (methode: ActionCatalogue | undefined, site: string | null, version: boolean, fiche?: string | null): LieuAction => {
+    const trouves = acces(site, fiche);
+    return {
+      methodeId: methode?.id ?? action.id, version, site, ecrite: (methode?.etapes.length ?? 0) > 0, essayee: Boolean(methode?.essayee),
+      disponible: !site || trouves.length > 0, sansIdentifiant: trouves.length > 0 && !trouves.some((a) => a.compte),
+    };
+  };
+  const deVersion = (l: LienVersion) => lieu(catalogue.get(l.methode_id), l.plateforme, true, l.fiche);
+  const propre = lieu(action, action.site, false);
+  let lieux: LieuAction[];
+  if (ctx.plateforme) {
+    // Même choix que la mission : la version du site nommé par le dossier, sinon l'action telle qu'elle est écrite.
+    const v = versionPourDossier(versions, action.id, ctx.magasin,
+      { plateformes: [ctx.plateforme], acces: ctx.acces.map((a) => a.nom), siteAction: action.site }, (m) => (catalogue.get(m)?.etapes.length ?? 0) > 0);
+    const retenue = v && versions.find((l) => l.methode_id === v.methode_id);
+    // Une version créée pour ce site mais pas encore écrite : c'est elle qu'il faut écrire, on la montre telle quelle
+    // plutôt que la méthode d'un autre site que la mission prendrait à sa place.
+    const vide = versions.find((l) => memeSite(ctx.plateforme, l.plateforme) && !(catalogue.get(l.methode_id)?.etapes.length));
+    const nommee = retenue && memeSite(ctx.plateforme, retenue.plateforme);
+    lieux = [nommee ? deVersion(retenue) : vide ? deVersion(vide) : retenue ? { ...deVersion(retenue), autreSite: true } : propre];
+  } else {
+    const accessibles = versions.filter((l) => acces(l.plateforme, l.fiche).length > 0).map(deVersion);
+    // Aucun des sites de ses versions chez ce magasin : c'est l'accès qui manque, pas la méthode.
+    const toutes = versions.map(deVersion);
+    const aucunSite: LieuAction = { ...(toutes.find((l) => l.ecrite) ?? toutes[0] ?? propre), site: versions.map((l) => l.plateforme).join(", "),
+      essayee: toutes.some((l) => l.essayee), disponible: false, sansIdentifiant: false };
+    lieux = !accessibles.length ? [action.site || !versions.length ? propre : aucunSite]
+      : [...(action.site && propre.disponible ? [propre] : []), ...accessibles];
+  }
+  return { id: action.id, titre: action.titre, lieux, ecrite: lieux.every((l) => l.ecrite), essayee: lieux.every((l) => l.essayee), disponible: lieux.every((l) => l.disponible) };
+}
+
+export type EtapeRetenue = {
+  rang: string; texte: string;
+  /** « seulement si… », « Miya attend »… : ce qui change le déroulé de l'étape. */
+  mode?: Etape["mode"]; condition?: string;
+  action?: BilanAction;
+  /** Gestes écrits dans la méthode suivie (hors actions imbriquées). */
+  gestes?: number;
+  /** Pourquoi l'action n'est pas dépliée : introuvable, boucle, trop de niveaux. */
+  arret?: string; introuvable?: boolean;
+  enfants: EtapeRetenue[];
+};
+
+const visible = (e: Etape) => Boolean(e.texte.trim() || e.brique);
+
+/**
+ * Les étapes d'un parcours qui valent pour ce cas, dans l'ordre : les actions déjà faites avant le point de départ
+ * sont sautées, les étapes « seulement si / sinon » qui ne concernent pas la vente sont écartées, et chaque action
+ * est dépliée jusqu'aux actions qu'elle appelle elle-même. Lecture seule : rien n'est lancé.
+ */
+export function etapesRetenues(
+  parcours: { id: string; etapes: readonly Etape[] }, catalogue: ReadonlyMap<string, ActionCatalogue>, liens: readonly LienVersion[],
+  ctx: ContexteMagasin, o: { vente?: ChoixVente | null; dejaRealise?: string } = {},
+): { etapes: EtapeRetenue[]; dejaFaites: string[]; ecartees: number } {
+  const titres = new Map([...catalogue].map(([id, a]) => [id, a.titre]));
+  const lignes = actionsDepart(parcours.etapes, titres);
+  const debut = debutDepuis(o.dejaRealise ?? "", lignes.map((l) => l.nom));
+  const restantes = lignes.slice(debut).map((l) => l.etape);
+  const gardees = o.vente ? etapesPourVente(restantes, o.vente) : restantes;
+  const deplier = (etapes: readonly Etape[], prefixe: string, vues: readonly string[]): EtapeRetenue[] => etapes.filter(visible).map((e, i) => {
+    const base = { rang: `${prefixe}${i + 1}`, mode: e.mode, condition: e.condition ? CONDITIONS_VENTE[e.condition] : undefined };
+    const action = e.brique ? catalogue.get(e.brique) : undefined;
+    if (!e.brique) return { ...base, texte: e.texte.trim(), enfants: [] };
+    if (!action) return { ...base, texte: e.texte.trim() || "Action", arret: "Cette action est introuvable.", introuvable: true, enfants: [] };
+    const texte = e.texte.trim() && e.texte.trim() !== action.titre ? `${e.texte.trim()} · ${action.titre}` : action.titre;
+    if (vues.includes(action.id)) return { ...base, texte, arret: "Cette action s’appelle elle-même : elle n’est pas reprise ici.", enfants: [] };
+    if (vues.length >= 6) return { ...base, texte, arret: "Trop de niveaux d’actions imbriquées.", enfants: [] };
+    const bilan = bilanAction(action, catalogue, liens, ctx);
+    // Avec une plateforme, une seule méthode est suivie : on déplie celle-là. Sinon, l'action telle qu'elle est écrite.
+    const suivie = (ctx.plateforme && catalogue.get(bilan.lieux[0].methodeId)?.etapes.length ? catalogue.get(bilan.lieux[0].methodeId)! : action).etapes.filter(visible);
+    return { ...base, texte, action: bilan, gestes: suivie.filter((x) => !x.brique).length,
+      enfants: deplier(suivie.filter((x) => x.brique), `${base.rang}.`, [...vues, action.id]) };
+  });
+  return { etapes: deplier(gardees, "", [parcours.id]), dejaFaites: lignes.slice(0, debut).map((l) => l.nom), ecartees: restantes.length - gardees.length };
+}
+
+// ------------------------------------------------------------------ Prêt ou pas, par magasin
+
+export type Obstacle = {
+  genre: "publication" | "vide" | "introuvable" | "ecrire" | "acces" | "essayer";
+  texte: string;
+  /** L'action (ou la version) à ouvrir, le site qui manque. */
+  methodeId?: string; site?: string;
+};
+export type BilanParcours = {
+  accessible: boolean; actions: BilanAction[];
+  ecrites: number; essayees: number; disponibles: number;
+  obstacle: Obstacle | null;
+};
+
+const aplatir = (etapes: readonly EtapeRetenue[]): EtapeRetenue[] => etapes.flatMap((e) => [e, ...aplatir(e.enfants)]);
+
+/**
+ * Où en est un parcours pour un magasin : mis en service ou non, et pour chacune de ses actions (imbriquées
+ * comprises) si la méthode est écrite, essayée avec succès, et si le magasin a l'accès. Le premier obstacle est
+ * le premier point bloquant dans l'ordre des étapes ; un simple « jamais essayée » ne vient qu'ensuite.
+ */
+export function bilanParcours(
+  parcours: { id: string; titre: string; publie: boolean; etapes: readonly Etape[] }, catalogue: ReadonlyMap<string, ActionCatalogue>,
+  liens: readonly LienVersion[], ctx: ContexteMagasin,
+): BilanParcours {
+  const toutes = aplatir(etapesRetenues(parcours, catalogue, liens, ctx).etapes);
+  const vues = new Set<string>();
+  const actions = toutes.flatMap((e) => (e.action && !vues.has(e.action.id) ? (vues.add(e.action.id), [e.action]) : []));
+  const compter = (cle: "ecrite" | "essayee" | "disponible") => actions.filter((a) => a[cle]).length;
+  const pour = (l: LieuAction) => (l.site ? ` pour ${l.site}` : "");
+  let obstacle: Obstacle | null = null;
+  const introuvable = toutes.find((e) => e.introuvable);
+  if (!parcours.publie) obstacle = { genre: "publication", texte: "Ce parcours n’est pas mis en service : les opticiens n’y ont pas accès." };
+  else if (!toutes.length) obstacle = { genre: "vide", texte: "Ce parcours n’a pas encore d’étape." };
+  else if (introuvable) obstacle = { genre: "introuvable", texte: `L’étape « ${introuvable.texte} » appelle une action qui n’existe plus.` };
+  for (const a of obstacle ? [] : actions) for (const l of a.lieux) {
+    if (obstacle) break;
+    if (!l.ecrite) obstacle = { genre: "ecrire", methodeId: l.methodeId, texte: `« ${a.titre} »${pour(l)} n’a pas encore d’étape écrite.` };
+    else if (!l.disponible) obstacle = { genre: "acces", site: l.site ?? undefined, texte: `Ce magasin n’a pas d’accès à « ${l.site} », dont « ${a.titre} » a besoin.` };
+  }
+  for (const a of obstacle ? [] : actions) for (const l of a.lieux) {
+    if (!obstacle && !l.essayee) obstacle = { genre: "essayer", methodeId: l.methodeId, texte: `« ${a.titre} »${pour(l)} est écrite mais n’a jamais été essayée avec succès.` };
+  }
+  return { accessible: parcours.publie, actions, ecrites: compter("ecrite"), essayees: compter("essayee"), disponibles: compter("disponible"), obstacle };
+}
+
+/**
+ * Les actions que la créatrice doit encore former : aucune étape écrite, ni dans l'action ni dans une de ses
+ * versions. Ce n'est pas une erreur : la liste dit seulement ce qu'il reste à écrire ou à montrer.
+ */
+export function actionsAFormer(
+  actions: readonly ActionCatalogue[], liens: readonly LienVersion[], parcours: readonly { id: string; titre: string; etapes: readonly Etape[] }[],
+): { id: string; titre: string; parcours: string[] }[] {
+  const parId = new Map(actions.map((a) => [a.id, a]));
+  const sontVersions = new Set(liens.map((l) => l.methode_id));
+  const ecrite = (a: ActionCatalogue) => a.etapes.some(visible)
+    || liens.some((l) => l.competence_id === a.id && parId.get(l.methode_id)?.etapes.some(visible));
+  // Les actions appelées par un parcours, y compris celles qu'une autre action appelle.
+  const appelees = (etapes: readonly Etape[], vues: Set<string>): Set<string> => {
+    for (const e of etapes) if (e.brique && !vues.has(e.brique)) { vues.add(e.brique); appelees(parId.get(e.brique)?.etapes ?? [], vues); }
+    return vues;
+  };
+  const usages = parcours.map((p) => ({ titre: p.titre, actions: appelees(p.etapes, new Set()) }));
+  return actions.filter((a) => !sontVersions.has(a.id) && !ecrite(a))
+    .map((a) => ({ id: a.id, titre: a.titre, parcours: usages.filter((u) => u.actions.has(a.id)).map((u) => u.titre) }))
+    .sort((x, y) => Number(y.parcours.length > 0) - Number(x.parcours.length > 0) || x.titre.localeCompare(y.titre, "fr", { numeric: true }));
+}
