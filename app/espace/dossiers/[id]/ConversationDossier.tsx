@@ -52,9 +52,14 @@ export function FilMiya({ messages, apercu = false }: { messages: MessageFil[]; 
 export function SaisieMiya({ onglet }: { onglet: OngletId }) {
   const { dossierId, actif, brouillon, ecrire, miyaLit, cocher, envoi, erreur, envoyer, demandeSaisie } = useDossier();
   const zone = useRef<HTMLTextAreaElement>(null);
-  // « Répondre à Miya » place le curseur dans la zone d'écriture de la rubrique affichée, sans faire défiler la page
+  // Dernière demande déjà servie : un simple changement d'onglet ne redonne pas le curseur (ni le clavier du téléphone)
+  const servie = useRef(demandeSaisie);
+  // « Répondre à Miya » place le curseur dans la zone d'écriture de la rubrique affichée et la montre
   useEffect(() => {
-    if (demandeSaisie && actif === onglet) zone.current?.focus({ preventScroll: false });
+    if (demandeSaisie === servie.current) return;
+    // Servie aussi par la zone de l'autre rubrique (cachée), sinon elle prendrait le curseur au prochain changement d'onglet
+    servie.current = demandeSaisie;
+    if (actif === onglet) zone.current?.focus({ preventScroll: false });
   }, [demandeSaisie, actif, onglet]);
   return (
     <form action={ajouterCommentaire} className={`saisie${miyaLit ? "" : " note-seule"}`}

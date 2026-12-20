@@ -3,7 +3,7 @@
 // bouton retour du navigateur compris) et la conversation avec Miya de CE dossier : brouillon, case
 // « Miya lit et répond » et envoi sont partagés entre la vue d'ensemble et l'onglet Conversation.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
-import { unstable_rethrow } from "next/navigation";
+import { unstable_rethrow, useRouter } from "next/navigation";
 import { ajouterCommentaire } from "../../actions";
 
 export const ONGLETS = [
@@ -59,11 +59,13 @@ export function CadreDossier({ dossierId, dernierMessage, children }: {
   const [demandeSaisie, setDemandeSaisie] = useState(0);
   const [envoi, start] = useTransition();
   const verrou = useRef(false);
+  const router = useRouter();
 
   // Onglet demandé par l'adresse (anciens liens directs) puis par les boutons précédent / suivant du navigateur
   useEffect(() => {
     const suivre = () => {
-      const hash = decodeURIComponent(window.location.hash.slice(1));
+      let hash = window.location.hash.slice(1);
+      try { hash = decodeURIComponent(hash); } catch { /* adresse mal formée : vue d'ensemble */ }
       setActif(estOnglet(hash) ? hash : "vue-ensemble");
     };
     suivre();
@@ -117,11 +119,13 @@ export function CadreDossier({ dossierId, dernierMessage, children }: {
         garder(cle(dossierId, "brouillon"), null);
       } catch (e) {
         unstable_rethrow(e);
+        // Le message a pu être enregistré (et Miya a pu agir) avant l'erreur : le fil est rechargé pour le vérifier.
         // Le texte reste dans la zone d'écriture : rien n'est perdu
-        setErreur("Votre message n’a pas pu être envoyé. Votre texte est conservé : vérifiez le fil avant de réessayer.");
+        router.refresh();
+        setErreur("Votre message n’a peut-être pas été envoyé. Votre texte est conservé : vérifiez le fil ci-dessus avant de réessayer.");
       } finally { verrou.current = false; }
     });
-  }, [brouillon, dossierId, miyaLit]);
+  }, [brouillon, dossierId, miyaLit, router]);
 
   const nonLu = !!dernierMessage && dernierMessage !== vu && !filVisible;
   const valeur = useMemo<Contexte>(() => ({
