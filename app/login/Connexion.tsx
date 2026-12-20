@@ -34,7 +34,7 @@ function Formulaire({ mode }: { mode: Mode }) {
   );
 }
 
-export function Connexion({ modeInitial = "login" }: { modeInitial?: Mode }) {
+export function Connexion({ modeInitial = "login", lienExpire = false }: { modeInitial?: Mode; lienExpire?: boolean }) {
   const [mode, setMode] = useState<Mode>(modeInitial);
 
   return (
@@ -49,12 +49,19 @@ export function Connexion({ modeInitial = "login" }: { modeInitial?: Mode }) {
               ? "Créez votre compte sans carte bancaire."
               : "L’assistante administrative de votre magasin d’optique."}
         </p>
+        {/* Lien reçu par e-mail expiré ou déjà utilisé (confirmation du compte ou mot de passe oublié) */}
+        {lienExpire && mode === "login" && (
+          <p className="error" role="alert">
+            Ce lien n’est plus valable. <a href="/inscription?erreur=lien">Renvoyer le lien de confirmation</a>, ou « Mot de passe oublié ? » ci-dessous.
+          </p>
+        )}
         {/* key : réinitialise le formulaire et ses messages à chaque changement de mode */}
         <Formulaire key={mode} mode={mode} />
         {mode === "login" && (
           <button className="link" onClick={() => setMode("oubli")}>Mot de passe oublié ?</button>
         )}
-        <button className="link" onClick={() => setMode(mode === "login" ? "signup" : "login")}>
+        {/* La création de compte se fait sur sa propre page (confirmation du mot de passe, conditions d'utilisation) */}
+        <button className="link" onClick={() => { if (mode === "login") window.location.assign("/inscription"); else setMode("login"); }}>
           {mode === "login" ? "Pas encore de compte ? S'inscrire" : "Retour à la connexion"}
         </button>
         <a href="/" className="muted retour-site">Découvrir Miya</a>
