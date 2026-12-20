@@ -113,6 +113,17 @@ main.insc .insc-cases > button.insc-case.actif[type=button], main.insc .insc-cas
 .insc-coche { flex:none; display:grid; place-items:center; width:18px; height:18px; border:1.5px solid var(--muted); border-radius:4px; background:var(--card); color:var(--primary-text); }
 .insc-case.actif .insc-coche { border-color:var(--primary); background:var(--primary); }
 .insc-case > span:last-child { min-width:0; }
+/* Pages à deux listes (plateformes et mutuelles ; montures et autres outils) : cases resserrées pour tenir sur un écran */
+@media(min-width:901px){
+  .insc-questions.page-2A2, .insc-questions.page-2B3F { gap:8px 24px; }
+  :is(.page-2A2, .page-2B3F) .insc-q-cases { gap:4px; }
+  :is(.page-2A2, .page-2B3F) .insc-label.grand { font-size:16px; }
+  :is(.page-2A2, .page-2B3F) .insc-cases { gap:6px 10px; }
+  main.insc :is(.page-2A2, .page-2B3F) .insc-cases > button.insc-case[type=button] { min-height:36px; padding:5px 12px; gap:10px; font-size:14px; line-height:1.25; }
+}
+@media(min-width:1200px){
+  .page-2A2 .insc-cases { grid-template-columns:repeat(5,minmax(0,1fr)); }
+}
 .insc-sous-cases { display:flex; align-items:center; flex-wrap:wrap; gap:6px 14px; }
 .insc-q input:not([type=checkbox]), .insc-q textarea, .insc-q select { padding:8px 12px; }
 .insc-autre { max-width:520px; }

@@ -132,7 +132,9 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
     const e = [etatFicheChamps(f, d.champs), ...chemins(f).map(etatChemin)];
     return e.includes("trou") ? "trou" : e.includes("conf") ? "conf" : "pret";
   };
-  const lookF = (f: FicheNorme) => (f.genre === "autre" && etatF(f) !== "pret" ? LIBRE : LOOK[etatF(f)]);
+  // Autre site sans rien d'écrit (fournisseur de montures, outil ajouté au catalogue) : jamais « prête »
+  const vide = (f: FicheNorme) => !Object.values(f.reponses ?? {}).some((v) => String(v ?? "").trim());
+  const lookF = (f: FicheNorme) => (f.genre === "autre" && (etatF(f) !== "pret" || vide(f)) ? LIBRE : LOOK[etatF(f)]);
   const etatP = (pid: string): Etat => { const ch = chaine(pid); return ch.length && ch.every((a) => a.essayee) ? "pret" : "conf"; };
   const lecteursDe = (g: GenreFiche) => d.actions.filter((a) => a.genres.includes(g));
   const utilesDe = (g: GenreFiche) => { const l = new Set(lecteursDe(g).map((a) => a.id)); return d.parcours.filter((p) => p.chaine.some((id) => l.has(id))); };
