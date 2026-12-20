@@ -1,138 +1,534 @@
 "use client";
 
-import { Check, ChevronRight, LoaderCircle } from "lucide-react";
-import { useActionState, useState } from "react";
-import { DEPART_VENTE, PLATEFORMES_VENTE } from "@/lib/dossiers";
-import { lancerVente, type EtatVente } from "../actions";
-import { COUVERTURES, EQUIPEMENTS_VENTE, TYPES_OPTIQUES } from "@/lib/vente";
-import { CommandeVerres } from "./CommandeVerres";
-import { cleExigence, exigencesPoints, INFOS_DEPART } from "@/lib/points-depart";
+import { Check, ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
+import Link from "next/link";
+import { useActionState, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import type { choixDisponibles } from "@/lib/departs";
+import { CAS_PARTICULIERS, choixDepart, raccourciVente } from "@/lib/departs";
+import {
+  CHOIX_ARTICLES, CHOIX_VISITE, CLASSEMENTS, COULEURS_TRANSITION, COUVERTURES, DEBUTS, DEVIS_SIGNE, EQUIPEMENTS_DETAIL, EQUIPEMENTS_VENTE,
+  ETATS_DEVIS, PRIORITES, QUI_FAIT, RESPONSABLES_VERRES, SUITES_APRES_ACCORD, TYPES_OPTIQUES, TYPES_PIECE_VENTE,
+} from "@/lib/vente";
+import { libelleClassement, type HabitudesVente, type OrganismesVente } from "@/lib/vente-habitudes";
+import {
+  existantDuChoix, pagesVisibles, RUBRIQUES_VENTE, rubriqueDePage, typePieceDevine, type IdPage,
+} from "@/lib/vente-formulaire";
 import { PiecesJointes } from "@/components/PiecesJointes";
+import { lancerVente, type EtatVente } from "../actions";
+import { ChampVente, type MarqueHabitude } from "./ChampVente";
+import { CommandeVerres } from "./CommandeVerres";
+import { Mesures } from "./Mesures";
 
-/** O03 — un formulaire en sections. Le contrat d'envoi existant est conservé. */
-export function FormulaireVente({ points = [], idVente }: { points?: { id: string; nom: string; description: string; objectif?: string; requis: string[]; documents: string[]; deja_realise: string }[]; idVente: string }) {
+export type DepartVente = ReturnType<typeof choixDisponibles>[number];
+export type DonneesVente = { idVente: string; departs: DepartVente[]; habitudes: HabitudesVente; organismes: OrganismesVente };
+
+const I = { size: 20, strokeWidth: 1.75, "aria-hidden": true } as const;
+const libelleDe = (l: readonly { id: string; label: string }[], id: string) => l.find((x) => x.id === id)?.label ?? id;
+const cle = (s: string) => s.trim().toLocaleLowerCase("fr").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+
+/** Les valeurs du formulaire à l'instant (première valeur de chaque nom), pour le résumé et les habitudes. */
+function lire(form: HTMLFormElement) {
+  const v: Record<string, string> = {};
+  let pieces = 0;
+  for (const [k, x] of new FormData(form)) {
+    if (typeof x !== "string") { if (x.size > 0) pieces++; continue; }
+    if (!(k in v)) v[k] = x;
+  }
+  return { v, pieces };
+}
+
+/** Nouvelle vente, « Un dossier à la fois » : « Où en est le dossier ? », puis les six rubriques, une sous-page à la fois. */
+export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
+  const { idVente, departs, habitudes: h, organismes: o } = donnees;
   const [etat, action, pending] = useActionState<EtatVente, FormData>(lancerVente, null);
-  const [depart, setDepart] = useState(points.length ? "" : "pec");
-  const [choisis, setChoisis] = useState<string[]>([]);
-  const [type, setType] = useState("Lunettes");
-  const [transition, setTransition] = useState("Non");
-  const [avecLentilles, setAvecLentilles] = useState(false);
-  const [od, setOd] = useState("");
-  const [og, setOg] = useState("");
-  const [couleur, setCouleur] = useState("Gris");
+  const form = useRef<HTMLFormElement>(null);
+  const [page, setPage] = useState<IdPage>("depart.choix");
+  const [choix, setChoix] = useState("");
+  const [commandePartie, setCommandePartie] = useState("");
+  const [type, setType] = useState<string>("Lunettes");
   const [optique, setOptique] = useState<string>(TYPES_OPTIQUES[0]);
-  const [couverture, setCouverture] = useState<string>(COUVERTURES[1]);
+  const [avecLentilles, setAvecLentilles] = useState(false);
+  const [couverture, setCouverture] = useState<string>(h.couverture);
   const [garanties, setGaranties] = useState("");
-  const estRA = type === "Lunettes" && (optique === TYPES_OPTIQUES[2] || depart === "ra");
-  const avecCorrection = depart === "devis" || estRA;
-  const selection = points.filter((p) => choisis.includes(p.id));
-  const exigences = exigencesPoints(selection);
-  const I = { size: 20, strokeWidth: 1.75, "aria-hidden": true } as const;
+  const [mutuelle, setMutuelle] = useState("");
+  const [plateforme, setPlateforme] = useState(o.inconnue);
+  const [plateformeTouchee, setPlateformeTouchee] = useState(false);
+  const [deuxieme, setDeuxieme] = useState(false);
+  const [responsable, setResponsable] = useState<string>(h.responsable);
+  const [transition, setTransition] = useState("Non");
+  const [instant, setInstant] = useState<{ v: Record<string, string>; pieces: number }>({ v: {}, pieces: 0 });
+  const relire = () => { if (form.current) setInstant(lire(form.current)); };
+  useEffect(relire, [page, choix, type, couverture, responsable, plateforme, deuxieme]);
+  const v = instant.v;
+
+  const pages = pagesVisibles({ choix });
+  const index = Math.max(0, pages.indexOf(page));
+  const aller = (p: IdPage) => { setPage(p); requestAnimationFrame(() => document.getElementById("vente-haut")?.scrollIntoView({ block: "nearest" })); };
+  const lunettes = type === "Lunettes";
+  const estRA = lunettes && optique === TYPES_OPTIQUES[2];
+  const choisi = choixDepart(choix);
+  const existant = existantDuChoix(choix, commandePartie);
+  const sansMutuelle = couverture === COUVERTURES[3];
+  const mutuelleConnue = o.mutuelles.find((m) => cle(m.nom) === cle(mutuelle));
+  const principaux = departs.filter((d) => d.groupe === "creation" && d.disponible);
+  const commences = departs.filter((d) => d.groupe === "deja_commence" && d.disponible);
+  const partie = departs.find((d) => d.id === "commande")?.commandePartie;
+
+  // Habitudes reprises : « Habitude du magasin » tant que la valeur est la même, « Exception pour cette vente » sinon
+  const marque = (champ: string, valeur: string | undefined, habitude: string): MarqueHabitude =>
+    !h.reprises.includes(champ) ? null : !valeur || valeur === habitude ? "reprise" : "exception";
+  const marqueClassement = (): MarqueHabitude => {
+    if (!h.reprises.includes("classement")) return null;
+    const q = v.classement ?? h.classement.quand;
+    return !q || (q === h.classement.quand && (q !== "jours" || (v.classement_valeur ?? "") === h.classement.valeur)) ? "reprise" : "exception";
+  };
+  const exceptions = [
+    marque("couverture", couverture, h.couverture) === "exception" && `Financement : ${couverture}`,
+    lunettes && marque("responsable", responsable, h.responsable) === "exception" && `Qui commande : ${responsable}`,
+    marqueClassement() === "exception" && `Classement « À facturer » : ${libelleClassement({ quand: v.classement ?? "", valeur: v.classement_valeur ?? "" })}`,
+    marque("devisSigne", v.devis_signe, h.devisSigne) === "exception" && `Devis signé : ${libelleDe(DEVIS_SIGNE, v.devis_signe ?? "")}`,
+    ...SUITES_APRES_ACCORD.map((s) => marque(`suites.${s.id}`, v[s.champ], h.suites[s.id]) === "exception" && `${s.label} : ${libelleDe(QUI_FAIT, v[s.champ] ?? "")}`),
+    v.exception_rac && `Plafond de reste à charge : ${v.exception_rac} %`,
+    v.exception_budget && `Budget du devis : ${v.exception_budget} €`,
+    v.valider_avant_envoi === "on" && "Validation avant chaque envoi",
+  ].filter((x): x is string => !!x);
+
+  function choisir(id: string) {
+    setChoix(id);
+    if (id !== "commande") setCommandePartie("");
+  }
+  function raccourci(id: string) {
+    const r = raccourciVente(id);
+    if (!r || !("champs" in r)) return;
+    choisir(r.champs.choix);
+    setType(r.champs.type);
+    setOptique(r.champs.type_optique);
+    setAvecLentilles(false);
+    aller("documents.pieces");
+  }
+  /** Avant l'envoi : un champ obligatoire d'une autre sous-page y ramène, au lieu d'un refus silencieux du navigateur. */
+  function verifier(e: MouseEvent<HTMLButtonElement>) {
+    const f = e.currentTarget.form;
+    if (!f) return;
+    const invalide = Array.from(f.elements).find((el): el is HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement =>
+      (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) && !el.checkValidity());
+    if (!invalide) return;
+    e.preventDefault();
+    const p = invalide.closest<HTMLElement>("[data-page]")?.dataset.page as IdPage | undefined;
+    if (p) setPage(p);
+    setTimeout(() => invalide.reportValidity(), 50);
+  }
+
+  const optionsPlateformes = (aucune: string) => {
+    const miennes = o.plateformes.filter((p) => p.duMagasin), autres = o.plateformes.filter((p) => !p.duMagasin);
+    return <>
+      <option value={aucune}>Je ne sais pas / À identifier</option>
+      {miennes.length > 0 && <optgroup label="Plateformes de votre magasin">{miennes.map((p) => <option key={p.nom} value={p.nom}>{p.nom}</option>)}</optgroup>}
+      <optgroup label={miennes.length ? "Autres plateformes" : "Plateformes"}>{autres.map((p) => <option key={p.nom} value={p.nom}>{p.nom}</option>)}</optgroup>
+      <option value={o.autre}>Autre (nom lu sur la carte)</option>
+    </>;
+  };
+
+  const rubriques = RUBRIQUES_VENTE.filter((r) => r.ecran === "un" && r.pages.some((p) => pages.includes(p.id)));
+  const rubrique = rubriqueDePage(page);
+  const sousPages = rubrique.pages.filter((p) => pages.includes(p.id));
+  const section = (id: IdPage, contenu: ReactNode) => pages.includes(id) && (
+    <section key={id} className="vente-page stack" data-page={id} hidden={page !== id} aria-labelledby={`titre-${id}`}>
+      {contenu}
+    </section>
+  );
 
   return (
-    <form action={action} className="formulaire-sections vente-form" aria-busy={pending || undefined}>
+    <form ref={form} action={action} onChange={relire} className="vente-ecran-form" aria-busy={pending || undefined}>
       <input type="hidden" name="vente_id" value={idVente} />
-      <fieldset className="carte vente-section">
-        <legend>Client</legend>
-        <div className="champs-2">
-          <label>Nom du client *<input name="titre" placeholder="NOM Prénom" autoComplete="off" required /></label>
-          <label>Téléphone<input name="telephone" required={exigences.informations.includes("telephone")} type="tel" inputMode="tel" autoComplete="off" placeholder="06…" /></label>
-          <label>Mutuelle / n° adhérent<input name="mutuelle" required={exigences.informations.includes("mutuelle")} placeholder="ex. MGEN 123456789" /></label>
-          <label>Plateforme de tiers payant
-            <select name="plateforme" required={exigences.informations.includes("plateforme")} defaultValue="Je ne sais pas">{PLATEFORMES_VENTE.map(p => <option key={p}>{p}</option>)}</select>
-          </label>
-        </div>
-      </fieldset>
+      <nav className="vente-rubriques" aria-label="Rubriques de la vente" id="vente-haut">
+        {rubriques.map((r) => {
+          const premiere = r.pages.find((p) => pages.includes(p.id))!.id;
+          return <button key={r.id} type="button" className={`secondaire vente-rubrique${rubrique.id === r.id ? " actif" : ""}`} aria-current={rubrique.id === r.id ? "step" : undefined}
+            title={r.titre} onClick={() => aller(premiere)}>
+            {r.numero > 0 && <span className="vente-rubrique-num">{r.numero}</span>}{r.court}
+          </button>;
+        })}
+      </nav>
 
-      <fieldset className="carte vente-section">
-        <legend>Point de départ</legend>
-        {points.length > 0 && <div className="stack">
-          {points.map((point) => <label key={point.id} className="vente-case">
-            <input type="checkbox" name="points" value={point.id} checked={choisis.includes(point.id)}
-              onChange={(e) => {
-                if (e.target.checked) { setDepart(""); setChoisis([...choisis, point.id]); }
-                else setChoisis(choisis.filter((id) => id !== point.id));
-              }} />
-            <span><strong>{point.nom}</strong>{(point.objectif || point.description) && <small>{point.objectif || point.description}</small>}
-              {point.deja_realise && <small>Déjà réalisé · {point.deja_realise}</small>}</span>
-          </label>)}
-          {exigences.informations.filter((nom) => !INFOS_DEPART.some((cle) => cle === nom)).map((nom) =>
-            <label key={nom}>{nom}<input name={cleExigence("information", nom)} required maxLength={1000} /></label>)}
-          {exigences.documents.map((nom) =>
-            <label key={nom}>{nom}<input type="file" name={cleExigence("document", nom)} /></label>)}
-        </div>}
-        <details open={points.length === 0}>
-          <summary>Départs historiques</summary>
-          <label>Étape<select name="depart" value={depart} onChange={(e) => {
-            setDepart(e.target.value);
-            if (e.target.value) setChoisis([]);
-          }}>
-            <option value="">Choisir un point de départ</option>
-            {DEPART_VENTE.map(d => <option key={d.id} value={d.id}>{d.label}</option>)}
-          </select></label>
-        </details>
-        <h3>Équipements</h3>
-        <p className="vente-aide">Choisissez l’équipement principal. Vous pouvez également ajouter un sous-dossier lentilles.</p>
-        <div className="vente-choix" role="group" aria-label="Équipement principal">
-          {EQUIPEMENTS_VENTE.map(t => <label key={t} className={`vente-option${type === t ? " selectionnee" : ""}`}>
-            <input type="radio" name="type" value={t} checked={type === t} onChange={() => { setType(t); setAvecLentilles(false); if (t !== "Lunettes" && depart === "ra") setDepart("pec"); }} />
-            <span>{t}</span>{type === t && <Check size={18} strokeWidth={1.75} aria-hidden />}
-          </label>)}
-        </div>
-        {type === "Lunettes" && <label>Type de dossier lunettes<select name="type_optique" value={estRA ? TYPES_OPTIQUES[2] : optique}
-          onChange={(e) => { setOptique(e.target.value); if (depart === "ra" && e.target.value !== TYPES_OPTIQUES[2]) setDepart("pec"); }}>
-          {TYPES_OPTIQUES.map((o) => <option key={o}>{o}</option>)}
-        </select></label>}
-        {type === "Lunettes" && <label className="vente-case"><input type="checkbox" name="avec_lentilles" checked={avecLentilles} onChange={e => setAvecLentilles(e.target.checked)} /><span><strong>Ajouter un sous-dossier lentilles</strong><small>Créer un sous-dossier lentilles pour ce client.</small></span></label>}
-        <div className="champs-2">
-          {avecCorrection && <>
-            <label>{estRA ? "Nouvelle correction OD" : "Correction OD"}<input name="od" value={od} onChange={e => setOd(e.target.value)} placeholder="ex. -2,25 (-0,50) 90° add +2,00" /></label>
-            <label>{estRA ? "Nouvelle correction OG" : "Correction OG"}<input name="og" value={og} onChange={e => setOg(e.target.value)} placeholder="ex. -2,00 (-0,25) 85° add +2,00" /></label>
-          </>}
-          <label>Transition
-            <select name="transition" value={transition} onChange={e => setTransition(e.target.value)}><option>Non</option><option>Oui</option></select>
-          </label>
-          {transition === "Oui" && <label>Couleur
-            <select name="couleur" value={couleur} onChange={e => setCouleur(e.target.value)}><option>Gris</option><option>Brun</option><option>Vert</option><option>Autre</option></select>
-          </label>}
-        </div>
-      </fieldset>
+      <div className="vente-colonnes">
+        <div className="carte vente-section vente-principal">
+          <header className="vente-page-tete">
+            <h2 id={`titre-${page}`}>{rubrique.numero > 0 ? `${rubrique.numero}. ` : ""}{rubrique.titre}</h2>
+            {sousPages.length > 1 && <div className="vente-sous-pages" role="group" aria-label="Sous-pages">
+              {sousPages.map((p, i) => <button key={p.id} type="button" className={`secondaire chip${p.id === page ? " actif" : ""}`} aria-current={p.id === page ? "page" : undefined}
+                onClick={() => aller(p.id)}>{rubrique.numero}.{i + 1} · {p.titre}</button>)}
+            </div>}
+          </header>
 
-      <fieldset className="carte vente-section stack">
-        <legend>Prise en charge</legend>
-        <label>Type de dossier<select name="couverture" value={couverture} onChange={(e) => { setCouverture(e.target.value); setGaranties(""); }}>
-          {COUVERTURES.map((c) => <option key={c}>{c}</option>)}
-        </select></label>
-        {couverture === COUVERTURES[2] && <label>Miya doit-elle rechercher les garanties de la mutuelle ?
-          <select name="rechercher_garanties" required value={garanties} onChange={(e) => setGaranties(e.target.value)}>
-            <option value="">Choisir…</option><option value="oui">Oui</option><option value="non">Non</option>
-          </select>
-        </label>}
-        {couverture === COUVERTURES[2] && garanties === "oui" && <label>Une fois les garanties obtenues, que doit faire Miya ?
-          <select name="apres_garanties" required defaultValue=""><option value="">Choisir…</option>
-            <option value="directe">Facturer directement</option><option value="validation">Attendre la validation de l’opticien</option>
-          </select>
-        </label>}
-      </fieldset>
-      {type === "Lunettes" && <CommandeVerres />}
-      <fieldset className="carte vente-section">
-        <legend>Pièces jointes</legend>
-        {type === "Lunettes" && avecLentilles && <div className="champs-2">
-          <label>Ordonnance lunettes<input type="file" name="ordonnance_lunettes" accept="image/*,application/pdf" /></label>
-          <label>Ordonnance lentilles<input type="file" name="ordonnance_lentilles" accept="image/*,application/pdf" /></label>
-        </div>}
-        <PiecesJointes name="pieces" />
-        <p className="vente-aide">L’ordonnance sert à Miya puis est rangée dans les scans de votre logiciel ; elle n’est pas gardée dans Miya (5 jours au plus si elle n’a pas pu être scannée).</p>
-      </fieldset>
-      <section className="carte vente-section">
-        <h2>Notes pour Miya</h2>
-        <label><span className="sr-only">Notes pour Miya</span><textarea name="notes" required={exigences.informations.includes("notes")} rows={3} placeholder="Monture choisie, budget, souhaits du client…" /></label>
-      </section>
-      <div className="vente-envoi">
-        <label className="vente-case"><input type="checkbox" name="lancer" defaultChecked /><span><strong>Miya lance la suite tout de suite</strong><small>Décochez pour créer le dossier sans lancer l’opération.</small></span></label>
-        {etat?.erreur && <p className="error" role="alert">{etat.erreur}</p>}
-        <button type="submit" disabled={pending} aria-busy={pending || undefined} className="btn primaire big-btn">{pending ? <><LoaderCircle {...I} className="vente-spinner" /> Création en cours…</> : <>Créer le dossier <ChevronRight {...I} /></>}</button>
+          {section("depart.choix", <>
+            <ChampVente id="depart.choix" forme="groupe" libelle="Choisissez le point de départ">
+              <div className="vente-departs vente-departs-principaux">
+                {principaux.map((d) => <CarteDepart key={d.id} d={d} choix={choix} choisir={choisir} />)}
+              </div>
+              {commences.length > 0 && <>
+                <h3 className="vente-sous-titre">J’ai déjà commencé dans mon logiciel</h3>
+                <div className="vente-departs">
+                  {commences.map((d) => <CarteDepart key={d.id} d={d} choix={choix} choisir={choisir} />)}
+                </div>
+              </>}
+            </ChampVente>
+            {choix === "commande" && partie && <ChampVente id="depart.commande_partie" forme="groupe">
+              <div className="vente-choix vente-choix-3">
+                {([["oui", "Oui", partie.oui], ["non", "Non", partie.non], ["", "Je ne sais pas", partie.oui]] as const).map(([val, txt, dispo]) =>
+                  <label key={txt} className={`vente-option${commandePartie === val ? " selectionnee" : ""}${dispo ? "" : " indisponible"}`}>
+                    <input type="radio" name="commande_partie" value={val} checked={commandePartie === val} disabled={!dispo} onChange={() => setCommandePartie(val)} />
+                    <span>{txt}</span>
+                  </label>)}
+              </div>
+              {(!partie.oui || !partie.non) && <p className="vente-aide">Une des réponses n’est pas encore prête pour votre magasin : Miya ne peut pas la lancer.</p>}
+            </ChampVente>}
+            {choisi && <p className="vente-garde"><strong>Miya ne fait jamais :</strong> {choisi.garde}</p>}
+            <ChampVente id="depart.cas_particuliers" forme="groupe">
+              <div className="vente-cas">
+                {CAS_PARTICULIERS.map((c) => {
+                  const r = raccourciVente(c.id);
+                  return r && "champs" in r
+                    ? <button key={c.id} type="button" className="btn secondaire" onClick={() => raccourci(c.id)}>{c.label}</button>
+                    : <Link key={c.id} href="/espace/dossiers" className="btn secondaire" title="Choisissez d’abord la vente ou la demande d’origine">{c.label}</Link>;
+                })}
+              </div>
+              <p className="vente-aide">« PEC refusée », « Modifier et refaire », « Annuler une PEC » et « Contrôle mutuelle » partent d’une vente qui existe déjà : choisissez-la dans Dossiers.</p>
+            </ChampVente>
+          </>)}
+
+          {section("documents.pieces", <>
+            <ChampVente id="documents.pieces" forme="groupe">
+              <PiecesJointes name="pieces" texte="Ordonnance, carte de mutuelle, devis, accord…" types={TYPES_PIECE_VENTE} deviner={typePieceDevine} />
+            </ChampVente>
+            {lunettes && avecLentilles && <div className="champs-2">
+              <ChampVente id="documents.ordonnance_lunettes"><input type="file" name="ordonnance_lunettes" accept="image/*,application/pdf" /></ChampVente>
+              <ChampVente id="documents.ordonnance_lentilles"><input type="file" name="ordonnance_lentilles" accept="image/*,application/pdf" /></ChampVente>
+            </div>}
+            <p className="vente-aide">L’ordonnance sert à Miya puis est rangée dans les scans de votre logiciel ; elle n’est pas gardée dans Miya (5 jours au plus si elle n’a pas pu être scannée).</p>
+          </>)}
+
+          {section("client.identite", <div className="champs-2">
+            <ChampVente id="client.nom"><input name="nom" required autoComplete="off" /></ChampVente>
+            <ChampVente id="client.prenom"><input name="prenom" autoComplete="off" /></ChampVente>
+            <ChampVente id="client.naissance"><input name="naissance" type="date" /></ChampVente>
+            <ChampVente id="client.telephone"><input name="telephone" type="tel" inputMode="tel" autoComplete="off" placeholder="06…" /></ChampVente>
+            <ChampVente id="client.email"><input name="email" type="email" autoComplete="off" /></ChampVente>
+            <ChampVente id="client.adresse"><input name="adresse" autoComplete="off" /></ChampVente>
+          </div>)}
+
+          {section("client.visite", <>
+            <div className="champs-2">
+              <ChampVente id="client.assure"><input name="assure" autoComplete="off" /></ChampVente>
+              <ChampVente id="client.adherent"><input name="adherent" autoComplete="off" /></ChampVente>
+              <ChampVente id="client.numero_client"><input name="numero_client" autoComplete="off" /></ChampVente>
+              <ChampVente id="visite.choix" aide={null}>
+                <select name="visite" defaultValue="auto">{CHOIX_VISITE.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select>
+              </ChampVente>
+              {(v.visite === "existante" || v.visite === "devis") && <ChampVente id="visite.reference"><input name="visite_reference" /></ChampVente>}
+            </div>
+            <p className="vente-aide">{CHAMPS_AIDE_VISITE}</p>
+          </>)}
+
+          {section("mutuelle.organisme", <>
+            <div className="champs-2">
+              <ChampVente id="mutuelle.couverture" habitude={marque("couverture", couverture, h.couverture)}>
+                <select name="couverture" value={couverture} onChange={(e) => { setCouverture(e.target.value); setGaranties(""); }}>
+                  {COUVERTURES.map((c) => <option key={c}>{c}</option>)}
+                </select>
+              </ChampVente>
+              {couverture === COUVERTURES[2] && <ChampVente id="mutuelle.rechercher_garanties">
+                <select name="rechercher_garanties" required value={garanties} onChange={(e) => setGaranties(e.target.value)}>
+                  <option value="">Choisir…</option><option value="oui">Oui</option><option value="non">Non</option>
+                </select>
+              </ChampVente>}
+              {couverture === COUVERTURES[2] && garanties === "oui" && <ChampVente id="mutuelle.apres_garanties">
+                <select name="apres_garanties" required defaultValue=""><option value="">Choisir…</option>
+                  <option value="directe">Facturer directement</option><option value="validation">Attendre la validation de l’opticien</option>
+                </select>
+              </ChampVente>}
+            </div>
+            {sansMutuelle && choix === "pec" && <p className="error" role="alert">Sans mutuelle, il n’y a pas de demande de prise en charge à faire : choisissez « Devis ou estimation » ou une autre couverture.</p>}
+            {!sansMutuelle && <>
+              <div className="champs-2">
+                <ChampVente id="mutuelle.organisme" aide={mutuelle && !mutuelleConnue
+                  ? "Mutuelle absente du catalogue : choisissez la plateforme « Autre » avec le nom lu sur la carte, ou « Je ne sais pas / À identifier »." : undefined}>
+                  <input name="mutuelle" list="vente-mutuelles" value={mutuelle} autoComplete="off" placeholder="ex. MGEN"
+                    onChange={(e) => {
+                      setMutuelle(e.target.value);
+                      const m = o.mutuelles.find((x) => cle(x.nom) === cle(e.target.value));
+                      if (m?.plateforme && !plateformeTouchee) setPlateforme(m.plateforme);
+                    }} />
+                </ChampVente>
+                <ChampVente id="mutuelle.plateforme" aide={!plateformeTouchee && mutuelleConnue?.plateforme && plateforme === mutuelleConnue.plateforme
+                  ? `Proposée d’après le catalogue : ${mutuelleConnue.nom} passe par ${mutuelleConnue.plateforme}. Vérifiez sur la carte.` : undefined}>
+                  <select name="plateforme" value={plateforme} onChange={(e) => { setPlateforme(e.target.value); setPlateformeTouchee(true); }}>
+                    {optionsPlateformes(o.inconnue)}
+                  </select>
+                </ChampVente>
+                {plateforme === o.autre && <ChampVente id="mutuelle.plateforme_autre"><input name="plateforme_autre" required autoComplete="off" /></ChampVente>}
+                {o.reseaux.length > 0 && <ChampVente id="mutuelle.reseau">
+                  <select name="reseau" defaultValue=""><option value="">Aucun ou je ne sais pas</option>
+                    {o.reseaux.map((r) => <option key={r.nom} value={r.nom}>{r.nom}{r.duMagasin ? " (partenaire du magasin)" : ""}</option>)}
+                  </select>
+                </ChampVente>}
+              </div>
+              <datalist id="vente-mutuelles">{o.mutuelles.map((m) => <option key={m.nom} value={m.nom}>{m.duMagasin ? "Votre magasin" : ""}</option>)}</datalist>
+              {!o.catalogue && <p className="vente-aide">Le catalogue des organismes n’a pas pu être lu : la liste habituelle des plateformes est proposée.</p>}
+              {deuxieme ? <div className="champs-2 vente-encadre">
+                <ChampVente id="mutuelle2.organisme"><input name="mutuelle2" list="vente-mutuelles" autoComplete="off" /></ChampVente>
+                <ChampVente id="mutuelle2.plateforme"><select name="plateforme2" defaultValue="">{optionsPlateformes("")}</select></ChampVente>
+                <ChampVente id="mutuelle2.adherent"><input name="adherent2" autoComplete="off" /></ChampVente>
+                <div className="vente-bas"><button type="button" className="btn secondaire" onClick={() => setDeuxieme(false)}>Retirer la deuxième mutuelle</button></div>
+              </div> : <button type="button" className="btn secondaire vente-gauche" onClick={() => setDeuxieme(true)}>Ajouter une deuxième mutuelle</button>}
+            </>}
+          </>)}
+
+          {section("mutuelle.existant", <>
+            {existant.demande && <div className="champs-2">
+              <ChampVente id="demande.reference"><input name="pec_reference" autoComplete="off" /></ChampVente>
+              <ChampVente id="demande.date"><input name="pec_date" type="date" /></ChampVente>
+            </div>}
+            {existant.accord && <div className="champs-2">
+              <ChampVente id="accord.montant"><input name="accord_montant" inputMode="decimal" autoComplete="off" /></ChampVente>
+              <ChampVente id="accord.date"><input name="accord_date" type="date" /></ChampVente>
+              <ChampVente id="accord.validite"><input name="accord_validite" type="date" /></ChampVente>
+            </div>}
+            {existant.facture && <div className="champs-2">
+              <ChampVente id="facture.numero"><input name="facture_numero" autoComplete="off" /></ChampVente>
+              <ChampVente id="facture.date"><input name="facture_date" type="date" /></ChampVente>
+              <ChampVente id="facture.envoyee">
+                <select name="facture_envoyee" defaultValue=""><option value="">Je ne sais pas</option><option value="oui">Oui</option><option value="non">Non</option></select>
+              </ChampVente>
+            </div>}
+            {!existant.demande && !existant.accord && !existant.facture && <p className="vente-aide">La commande se précise dans « Après l’accord ».</p>}
+            <p className="vente-aide">Tout est facultatif : Miya retrouve d’abord ce qui existe dans votre logiciel et sur la plateforme, et vérifie avant toute nouvelle soumission.</p>
+          </>)}
+
+          {section("mutuelle.exceptions", <>
+            <p className="vente-aide">Pour cette vente seulement : les réglages du magasin ne changent pas.</p>
+            <div className="champs-2">
+              <ChampVente id="exception.rac" aide={h.racPlafond ? `Plafond du magasin : ${h.racPlafond} %.` : "Aucun plafond réglé pour le magasin."}>
+                <input name="exception_rac" inputMode="numeric" maxLength={3} autoComplete="off" placeholder={h.racPlafond || ""} />
+              </ChampVente>
+              <ChampVente id="exception.budget"><input name="exception_budget" inputMode="decimal" autoComplete="off" /></ChampVente>
+            </div>
+            <ChampVente id="exception.valider_avant_envoi" forme="case"><input type="checkbox" name="valider_avant_envoi" /></ChampVente>
+          </>)}
+
+          {section("equipement.type", <>
+            <ChampVente id="equipement.type" forme="groupe">
+              <div className="vente-choix vente-choix-3">
+                {EQUIPEMENTS_VENTE.map((t) => <label key={t} className={`vente-option${type === t ? " selectionnee" : ""}`}>
+                  <input type="radio" name="type" value={t} checked={type === t} required onChange={() => { setType(t); setAvecLentilles(false); }} />
+                  <span>{t}</span>{type === t && <Check size={18} strokeWidth={1.75} aria-hidden />}
+                </label>)}
+              </div>
+            </ChampVente>
+            {lunettes && <div className="champs-2">
+              <ChampVente id="equipement.type_optique">
+                <select name="type_optique" value={optique} onChange={(e) => setOptique(e.target.value)}>{TYPES_OPTIQUES.map((t) => <option key={t}>{t}</option>)}</select>
+              </ChampVente>
+              <ChampVente id="equipement.articles">
+                <select name="articles" defaultValue=""><option value="">Non précisé</option>{CHOIX_ARTICLES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select>
+              </ChampVente>
+            </div>}
+            {lunettes && <ChampVente id="equipement.avec_lentilles" forme="case">
+              <input type="checkbox" name="avec_lentilles" checked={avecLentilles} onChange={(e) => setAvecLentilles(e.target.checked)} />
+            </ChampVente>}
+            {lunettes && <ChampVente id="equipement.details" forme="groupe">
+              <div className="vente-cases">
+                {EQUIPEMENTS_DETAIL.map((e) => <label key={e} className="vente-case"><input type="checkbox" name="equipements" value={e} /><span>{e}</span></label>)}
+              </div>
+            </ChampVente>}
+          </>)}
+
+          {section("equipement.ordonnance", <>
+            <ChampVente id="correction.mesures" forme="groupe" libelle={estRA ? "Nouvelle correction validée" : "Correction"}
+              aide={estRA ? "Renouvellement adapté : saisissez la nouvelle correction ; sans elle, Miya vous la demandera avant de créer quoi que ce soit." : undefined}>
+              <Mesures prefixe="" />
+            </ChampVente>
+            <div className="champs-2">
+              <ChampVente id="ordonnance.date"><input name="ordonnance_date" type="date" /></ChampVente>
+              <ChampVente id="ordonnance.prescripteur"><input name="prescripteur" autoComplete="off" /></ChampVente>
+            </div>
+          </>)}
+
+          {section("equipement.articles", <>
+            {type !== "Lentilles" && <div className="champs-2">
+              <ChampVente id="monture.designation"><input name="monture" autoComplete="off" /></ChampVente>
+              <ChampVente id="monture.prix"><input name="prix_monture" inputMode="decimal" autoComplete="off" /></ChampVente>
+            </div>}
+            {lunettes && <div className="champs-2">
+              <ChampVente id="verres.designation"><input name="verres" autoComplete="off" /></ChampVente>
+              <ChampVente id="verres.verrier" aide={h.verrier ? `Verrier principal du magasin : ${h.verrier}.` : undefined}>
+                <input name="verrier" list="vente-verriers" autoComplete="off" />
+              </ChampVente>
+              <ChampVente id="verres.transition">
+                <select name="transition" value={transition} onChange={(e) => setTransition(e.target.value)}><option>Non</option><option>Oui</option></select>
+              </ChampVente>
+              {transition === "Oui" && <ChampVente id="verres.couleur">
+                <select name="couleur" defaultValue={COULEURS_TRANSITION[0]}>{COULEURS_TRANSITION.map((c) => <option key={c}>{c}</option>)}</select>
+              </ChampVente>}
+            </div>}
+            <datalist id="vente-verriers">{h.verriers.map((n) => <option key={n} value={n} />)}</datalist>
+            {(type === "Lentilles" || avecLentilles) && <div className="champs-2">
+              <ChampVente id="lentilles.od"><input name="lentilles_od" autoComplete="off" /></ChampVente>
+              <ChampVente id="lentilles.og"><input name="lentilles_og" autoComplete="off" /></ChampVente>
+              <ChampVente id="lentilles.boites"><input name="lentilles_boites" autoComplete="off" /></ChampVente>
+            </div>}
+          </>)}
+
+          {section("apres_accord.commande", <>
+            {lunettes ? <CommandeVerres responsable={responsable} modifier={setResponsable} habitude={marque("responsable", responsable, h.responsable)} />
+              : <p className="vente-aide">Lentilles ou autre équipement : la commande suit les autorisations du magasin.</p>}
+            {((lunettes && responsable === RESPONSABLES_VERRES[2]) || existant.commande) && <div className="champs-2 vente-encadre">
+              <ChampVente id="commande.fournisseur"><input name="commande_fournisseur" autoComplete="off" /></ChampVente>
+              <ChampVente id="commande.reference"><input name="commande_reference" autoComplete="off" /></ChampVente>
+              <ChampVente id="commande.date"><input name="commande_date" type="date" /></ChampVente>
+              <ChampVente id="commande.livraison"><input name="commande_livraison" type="date" /></ChampVente>
+            </div>}
+            {lunettes && responsable === RESPONSABLES_VERRES[3] && <ChampVente id="commande.reprise"><input name="commande_reprise" autoComplete="off" /></ChampVente>}
+            {lunettes && responsable === RESPONSABLES_VERRES[0] && <ChampVente id="commande.consignes"><textarea name="commande_consignes" rows={2} maxLength={500} /></ChampVente>}
+          </>)}
+
+          {section("apres_accord.suite", <>
+            <div className="champs-2">
+              <ChampVente id="classement.quand" habitude={marqueClassement()}>
+                <select name="classement" defaultValue={h.classement.quand}><option value="">Non précisé</option>
+                  {CLASSEMENTS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+                </select>
+              </ChampVente>
+              {v.classement === "jours" && <ChampVente id="classement.valeur" libelle="Nombre de jours (du lundi au vendredi)"
+                aide={v.classement_valeur ? `Échéance : ${v.classement_valeur} jour(s) ouvrés après l’accord.` : undefined}>
+                <input name="classement_valeur" inputMode="numeric" maxLength={2} required defaultValue={h.classement.valeur} />
+              </ChampVente>}
+              {v.classement === "date" && <ChampVente id="classement.valeur" libelle="Date du classement"><input name="classement_valeur" type="date" required /></ChampVente>}
+              {v.classement === "autre" && <ChampVente id="classement.valeur" libelle="Condition"><input name="classement_valeur" required /></ChampVente>}
+              <ChampVente id="devis.signe" habitude={marque("devisSigne", v.devis_signe, h.devisSigne)}>
+                <select name="devis_signe" defaultValue={h.devisSigne}><option value="">Selon la règle du magasin</option>
+                  {DEVIS_SIGNE.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+                </select>
+              </ChampVente>
+              <ChampVente id="devis.etat">
+                <select name="devis_etat" defaultValue=""><option value="">Non précisé</option>{ETATS_DEVIS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select>
+              </ChampVente>
+            </div>
+            <h3 className="vente-sous-titre">Qui effectue la suite ?</h3>
+            <div className="champs-2">
+              {SUITES_APRES_ACCORD.map((s) => <ChampVente key={s.id} id={`suite.${SUITE_ID[s.id]}`} habitude={marque(`suites.${s.id}`, v[s.champ], h.suites[s.id])}>
+                <select name={s.champ} defaultValue={h.suites[s.id]}><option value="">Selon les autorisations du magasin</option>
+                  {QUI_FAIT.map((q) => <option key={q.id} value={q.id}>{q.label}</option>)}
+                </select>
+              </ChampVente>)}
+            </div>
+            <p className="vente-aide">Un choix fait ici ne peut que rendre Miya plus prudente que les autorisations du magasin.</p>
+          </>)}
+
+          {section("recapitulatif.lancement", <>
+            <dl className="vente-recap vente-recap-complet">
+              <Ligne titre="Tâche" valeur={choisi ? `${choisi.numero}. ${choisi.label}${choix === "commande" ? ` · ${commandePartie === "oui" ? "déjà partie" : commandePartie === "non" ? "à passer" : "je ne sais pas si elle est partie"}` : ""}` : ""} manque="À choisir" modifier={() => aller("depart.choix")} />
+              <Ligne titre="Client" valeur={[v.nom?.toLocaleUpperCase("fr"), v.prenom].filter(Boolean).join(" ")} manque="Nom à saisir" modifier={() => aller("client.identite")} />
+              <Ligne titre="Logiciel" valeur={h.logiciel} manque="Non renseigné dans vos réglages" />
+              <Ligne titre="Mutuelle" valeur={sansMutuelle ? "Sans mutuelle" : [couverture, mutuelle].filter(Boolean).join(" · ")} modifier={() => aller("mutuelle.organisme")} />
+              {!sansMutuelle && <Ligne titre="Plateforme" valeur={plateforme === o.inconnue ? "À identifier" : plateforme === o.autre ? `Autre${v.plateforme_autre ? ` : ${v.plateforme_autre}` : ""} (site à confirmer)` : plateforme} modifier={() => aller("mutuelle.organisme")} />}
+              <Ligne titre="Équipement" valeur={[type, lunettes && optique !== TYPES_OPTIQUES[0] && optique, avecLentilles && "avec sous-dossier lentilles"].filter(Boolean).join(" · ")} modifier={() => aller("equipement.type")} />
+              <Ligne titre="Pièces" valeur={instant.pieces ? `${instant.pieces} document(s)` : ""} manque="Aucune" modifier={() => aller("documents.pieces")} />
+              <Ligne titre="Plafond" valeur={v.exception_rac ? `${v.exception_rac} % (exception pour cette vente)` : h.racPlafond ? `${h.racPlafond} % (magasin)` : ""} manque="Non réglé" modifier={() => aller("mutuelle.exceptions")} />
+              {pages.includes("apres_accord.commande") && lunettes && <Ligne titre="Commande" valeur={responsable} modifier={() => aller("apres_accord.commande")} />}
+              {pages.includes("apres_accord.suite") && <Ligne titre="Classement" valeur={v.classement ? libelleClassement({ quand: v.classement, valeur: v.classement_valeur ?? "" }) : ""} manque="Selon la règle du magasin" modifier={() => aller("apres_accord.suite")} />}
+              {pages.includes("apres_accord.suite") && <Ligne titre="Facturation et suivi" valeur={SUITES_APRES_ACCORD.filter((s) => v[s.champ]).map((s) => `${s.label} : ${libelleDe(QUI_FAIT, v[s.champ])}`).join(" ; ")} manque="Selon les autorisations du magasin" modifier={() => aller("apres_accord.suite")} />}
+            </dl>
+            {exceptions.length > 0 && <p className="vente-garde"><strong>Exceptions pour cette vente</strong> (les réglages du magasin ne changent pas) : {exceptions.join(" ; ")}.</p>}
+            {choisi && <p className="vente-aide"><strong>Miya ne fait jamais :</strong> {choisi.garde}</p>}
+            <div className="champs-2">
+              <ChampVente id="lancement.debut">
+                <select name="debut" defaultValue="maintenant">{DEBUTS.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}</select>
+              </ChampVente>
+              {(v.debut === "date" || v.debut === "evenement") && <ChampVente id="lancement.debut_valeur" libelle={v.debut === "date" ? "Date et heure" : "Événement"}>
+                <input name="debut_valeur" type={v.debut === "date" ? "datetime-local" : "text"} required />
+              </ChampVente>}
+              <ChampVente id="lancement.priorite">
+                <select name="priorite" defaultValue="normale">{PRIORITES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select>
+              </ChampVente>
+            </div>
+            <ChampVente id="lancement.notes"><textarea name="notes" rows={3} maxLength={2000} placeholder="Particularités, souhaits du client…" /></ChampVente>
+            {etat?.erreur && <p className="error" role="alert">{etat.erreur}</p>}
+            <ChampVente id="lancement.mode" forme="groupe">
+              <div className="vente-boutons">
+                <div className="vente-bouton">
+                  <button type="submit" name="mode" value="brouillon" className="btn secondaire" disabled={pending} onClick={verifier}>Enregistrer en brouillon</button>
+                  <small>Le dossier est créé, rien n’est lancé.</small>
+                </div>
+                <div className="vente-bouton">
+                  <button type="submit" name="mode" value="preparer" className="btn secondaire" disabled={pending} onClick={verifier}>Préparer sans envoyer</button>
+                  <small>Miya prépare tout, sans transmission, commande ni facture.</small>
+                </div>
+                <div className="vente-bouton">
+                  <button type="submit" name="mode" value="confier" className="btn primaire" disabled={pending} onClick={verifier}>Confier à Miya</button>
+                  <small>Miya lance la mission, dans les limites de vos autorisations.</small>
+                </div>
+                <div className="vente-bouton">
+                  <button type="submit" name="mode" value="confier_suivant" className="btn primaire" disabled={pending} onClick={verifier}>Confier à Miya et créer le dossier suivant</button>
+                  <small>Puis un formulaire vierge : seules les habitudes du magasin sont reprises.</small>
+                </div>
+              </div>
+              {pending && <p className="vente-aide" role="status"><LoaderCircle {...I} className="vente-spinner" /> Création du dossier en cours…</p>}
+            </ChampVente>
+          </>)}
+
+          <div className="vente-nav">
+            {index > 0 && <button type="button" className="btn secondaire vente-precedent" onClick={() => aller(pages[index - 1])}><ChevronLeft {...I} />Précédent</button>}
+            {index < pages.length - 1 && <button type="button" className="btn primaire vente-suivant-btn" onClick={() => aller(pages[index + 1])}>Suivant<ChevronRight {...I} /></button>}
+          </div>
+        </div>
+
+        <aside className="carte vente-section vente-resume" aria-label="Résumé de la vente">
+          <h2>Votre vente</h2>
+          <dl className="vente-recap">
+            <Ligne titre="Où en est le dossier" valeur={choisi ? choisi.label : ""} manque="À choisir" />
+            <Ligne titre="Client" valeur={[v.nom?.toLocaleUpperCase("fr"), v.prenom].filter(Boolean).join(" ")} manque="À saisir" />
+            <Ligne titre="Organisme" valeur={sansMutuelle ? "Sans mutuelle" : [mutuelle, plateforme === o.inconnue ? "plateforme à identifier" : plateforme].filter(Boolean).join(" · ")} />
+            <Ligne titre="Équipement" valeur={type} />
+            <Ligne titre="Pièces" valeur={instant.pieces ? String(instant.pieces) : ""} manque="Aucune" />
+          </dl>
+          <h3 className="vente-sous-titre">Repris de vos réglages</h3>
+          {h.reprises.length ? <ul className="vente-reprises">
+            {h.reprises.map((r) => <li key={r}>{libelleReprise(r, h)}</li>)}
+          </ul> : <p className="vente-aide">Aucune habitude enregistrée pour votre magasin : Miya garde ses valeurs de départ.</p>}
+          <p className="vente-aide">Rien n’est repris de la vente précédente.</p>
+        </aside>
       </div>
     </form>
   );
+}
+
+const CHAMPS_AIDE_VISITE = "Miya commence dans votre logiciel : elle cherche la fiche, la visite, les devis et les demandes existantes avant de créer quoi que ce soit.";
+
+/** Identifiant de champ « suite.* » de chaque suite après l'accord. */
+const SUITE_ID = { facture: "facture", envoiMutuelle: "envoi_mutuelle", teletransmission: "teletransmission", paiements: "paiements" } as const;
+
+function libelleReprise(r: string, h: HabitudesVente): string {
+  if (r === "couverture") return `Financement : ${h.couverture}`;
+  if (r === "responsable") return `Qui commande : ${h.responsable}`;
+  if (r === "classement") return `Classement « À facturer » : ${libelleClassement(h.classement)}`;
+  if (r === "devisSigne") return `Devis signé : ${libelleDe(DEVIS_SIGNE, h.devisSigne)}`;
+  const s = SUITES_APRES_ACCORD.find((x) => r === `suites.${x.id}`);
+  return s ? `${s.label} : ${libelleDe(QUI_FAIT, h.suites[s.id])}` : r;
+}
+
+function Ligne({ titre, valeur, manque = "—", modifier }: { titre: string; valeur: string | false | undefined; manque?: string; modifier?: () => void }) {
+  return <div className="vente-recap-ligne">
+    <dt>{titre}</dt>
+    <dd>{valeur || <span className="muted">{manque}</span>}</dd>
+    {modifier && <button type="button" className="link vente-modifier" onClick={modifier}>Modifier</button>}
+  </div>;
+}
+
+function CarteDepart({ d, choix, choisir }: { d: DepartVente; choix: string; choisir: (id: string) => void }) {
+  return <label className={`vente-depart${choix === d.id ? " selectionnee" : ""}`}>
+    <input type="radio" name="choix" value={d.id} checked={choix === d.id} required onChange={() => choisir(d.id)} />
+    <span className="vente-depart-num" aria-hidden>{d.numero}</span>
+    <span className="vente-depart-texte"><strong>{d.label}</strong><small>{d.aide}</small></span>
+  </label>;
 }

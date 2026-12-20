@@ -175,6 +175,157 @@ Séparé du dépôt de pièces d'une seule vente. Fonctions dans `lib/vente-lot.
 
 `habitudesVente(magasins.parametres)` (`lib/vente-habitudes.ts`) donne les valeurs de départ : couverture (tiers payant), qui commande (`auto.commande`), classement « À facturer », devis signé, qui fait chaque suite, verriers, plateformes, mutuelles en direct, réseaux, plafond de reste à charge. `reprises` liste ce qui vient d'une réponse du magasin ; sans réponse, les valeurs de départ actuelles restent (« Mutuelle avec tiers payant », « Commande en attente »). Rien n'est repris de la vente précédente. À l'envoi, `ecartsHabitudes` repère ce que l'opticien a changé : enregistré dans `champs.vente.exceptions`, noté au journal et écrit dans la mission comme « exception pour cette vente » ; le réglage du magasin ne change jamais.
 
+## 7. L'écran : rubriques, sous-pages et identifiants des champs
+
+L'écran (`app/espace/vente/**`) suit ce contrat. Deux modes explicites en tête de page : « Un dossier à la fois » et « Plusieurs dossiers » ; passer de l'un à l'autre ne perd rien de ce qui est saisi.
+
+**Un dossier à la fois.** Un seul formulaire, une sous-page visible à la fois (les autres restent dans le formulaire, cachées) : d'abord « Où en est le dossier ? », puis les six rubriques dans l'ordre du cahier, avec « Précédent » / « Suivant », les rubriques en pastilles en haut et, sur grand écran, un résumé à droite (« Votre vente », « Repris de vos réglages »). Sous 1 180 px de large, une seule colonne.
+
+- « Où en est le dossier ? » : « Devis ou estimation » et « PEC à faire » en premier, les cinq autres sous « J'ai déjà commencé dans mon logiciel » ; seuls les choix `disponible` de `departsDuMagasin` sont montrés (un départ retiré disparaît). Choix 5 : « La commande est-elle déjà partie ? » (Oui, Non, Je ne sais pas = valeur vide ; une réponse dont le brouillon manque est grisée). Le garde-fou du choix (« Miya ne fait jamais : … ») s'affiche dès qu'il est choisi. « Cas particuliers » : RA et Dérogation remplissent `choix=pec`, `type=Lunettes` et `type_optique` (`raccourciVente`) puis ouvrent les Documents ; les quatre autres renvoient vers Dossiers.
+- Rubriques utiles seulement (`pagesVisibles`, `lib/vente-formulaire.ts`) : « Ce qui est déjà fait » (`mutuelle.existant`) seulement pour les choix 3 à 7, avec la demande (3, 4), l'accord (4, 5, 6) ou la facture (7) (`existantDuChoix`) ; pas d'« Après l'accord » pour une estimation ; pas de « Commande » pour une facture déjà émise. Une sous-page cachée par ces règles n'envoie rien.
+- Les pièces se déposent dès l'ouverture, avant le nom : le nom (`nom`) n'est exigé qu'à l'envoi. Le type proposé vient de `typePieceDevine` (liste `TYPES_PIECE_VENTE`), corrigeable.
+- Valeurs de départ : `habitudesVente` (financement, qui commande, classement, devis signé, qui fait chaque suite) ; à côté du champ, « Habitude du magasin » tant que la valeur est la même, « Exception pour cette vente » dès qu'elle change, et la liste des exceptions au récapitulatif. Rien n'est repris de la vente précédente.
+- Organismes : `organismesVente` ; mutuelle en saisie libre avec la liste du catalogue (celles du magasin d'abord) ; plateforme en liste (« Je ne sais pas / À identifier », plateformes du magasin, autres plateformes, « Autre (nom lu sur la carte) » qui demande `plateforme_autre`) ; la plateforme d'une mutuelle reliée à une seule plateforme est proposée tant que l'opticien n'a pas choisi lui-même ; réseau de soins à part.
+- Avant l'envoi, un champ obligatoire d'une autre sous-page y ramène. Les quatre boutons sont dans le récapitulatif (`name="mode"`), désactivés pendant l'envoi.
+- `?suivant=<id>` : la page affiche le dossier précédent (lien vers sa fiche) au-dessus d'un formulaire vierge, avec un nouveau `vente_id`.
+
+**Plusieurs dossiers.** Réglages communs (`lot.*`) puis une carte par ligne. Le lot envoie, pour chaque ligne prête, `formulaireDeLigne(commun, ligne, lot)` avec `commun` = `mode`, `choix`, `commande_partie` (choix 5), `couverture`, `responsable_verres` et, si Miya commande, `paire_ordonnance_transition=Non` et `paire_ordonnance_antireflet=Classique`. Lignes envoyées une par une, un seul envoi à la fois (double clic sans effet) ; une coupure laisse la ligne « À reprendre » et son renvoi retrouve le dossier déjà créé. Trois boutons : brouillon, « Préparer sans envoyer », « Confier à Miya les dossiers prêts ».
+
+### Identifiants stables
+
+Chaque rubrique, chaque sous-page et chaque champ de l'écran a un identifiant lisible, déclaré dans `lib/vente-formulaire.ts` (`RUBRIQUES_VENTE`, `CHAMPS_VENTE`) et posé sur l'écran par le même composant d'habillage `ChampVente` (`app/espace/vente/ChampVente.tsx` : libellé, aide, champ ; attribut `data-champ`). Le libellé et l'aide viennent du registre ; l'écran ne peut les changer que pour une situation précise (ex. « Nouvelle correction validée » en renouvellement adapté). Un éditeur de formulaires pourra masquer, renommer, réordonner ou ajouter des champs par ces identifiants, sans toucher aux noms envoyés. Un identifiant ne se renomme jamais : on en crée un nouveau. `tests/vente-formulaire.test.ts` vérifie que chaque identifiant et chaque nom figurent ici, que chaque champ nommé de l'écran est dans le registre et que chaque identifiant est affiché. `*` remplace l'identifiant d'une paire (`ordonnance`, `autre-0`…).
+#### Où en est le dossier ? (`depart`)
+
+| Sous-page | Identifiant | Libellé | Noms envoyés |
+|---|---|---|---|
+| 0 Où en est le dossier ? (`depart.choix`) | `depart.choix` | Où en est le dossier ? | `choix` |
+| 0 Où en est le dossier ? (`depart.choix`) | `depart.commande_partie` | La commande est-elle déjà partie ? | `commande_partie` |
+| 0 Où en est le dossier ? (`depart.choix`) | `depart.cas_particuliers` | Cas particuliers | — |
+
+#### 1. Documents (`documents`)
+
+| Sous-page | Identifiant | Libellé | Noms envoyés |
+|---|---|---|---|
+| 1 Pièces (`documents.pieces`) | `documents.pieces` | Pièces du dossier | `pieces`, `pieces_type` |
+| 1 Pièces (`documents.pieces`) | `documents.ordonnance_lunettes` | Ordonnance lunettes | `ordonnance_lunettes` |
+| 1 Pièces (`documents.pieces`) | `documents.ordonnance_lentilles` | Ordonnance lentilles | `ordonnance_lentilles` |
+
+#### 2. Client et visite (`client`)
+
+| Sous-page | Identifiant | Libellé | Noms envoyés |
+|---|---|---|---|
+| 2.1 Identité (`client.identite`) | `client.nom` | Nom | `nom` |
+| 2.1 Identité (`client.identite`) | `client.prenom` | Prénom | `prenom` |
+| 2.1 Identité (`client.identite`) | `client.naissance` | Date de naissance | `naissance` |
+| 2.1 Identité (`client.identite`) | `client.telephone` | Téléphone | `telephone` |
+| 2.1 Identité (`client.identite`) | `client.email` | E-mail | `email` |
+| 2.1 Identité (`client.identite`) | `client.adresse` | Adresse | `adresse` |
+| 2.2 Assurance et visite (`client.visite`) | `client.assure` | Assuré principal | `assure` |
+| 2.2 Assurance et visite (`client.visite`) | `client.adherent` | N° d’adhérent | `adherent` |
+| 2.2 Assurance et visite (`client.visite`) | `client.numero_client` | N° client du logiciel | `numero_client` |
+| 2.2 Assurance et visite (`client.visite`) | `visite.choix` | Visite dans le logiciel | `visite` |
+| 2.2 Assurance et visite (`client.visite`) | `visite.reference` | Visite ou devis à reprendre | `visite_reference` |
+
+#### 3. Mutuelle et prise en charge (`mutuelle`)
+
+| Sous-page | Identifiant | Libellé | Noms envoyés |
+|---|---|---|---|
+| 3.1 Financement et organisme (`mutuelle.organisme`) | `mutuelle.couverture` | Financement | `couverture` |
+| 3.1 Financement et organisme (`mutuelle.organisme`) | `mutuelle.rechercher_garanties` | Miya doit-elle rechercher les garanties de la mutuelle ? | `rechercher_garanties` |
+| 3.1 Financement et organisme (`mutuelle.organisme`) | `mutuelle.apres_garanties` | Une fois les garanties obtenues, que doit faire Miya ? | `apres_garanties` |
+| 3.1 Financement et organisme (`mutuelle.organisme`) | `mutuelle.organisme` | Mutuelle | `mutuelle` |
+| 3.1 Financement et organisme (`mutuelle.organisme`) | `mutuelle.plateforme` | Plateforme de tiers payant | `plateforme` |
+| 3.1 Financement et organisme (`mutuelle.organisme`) | `mutuelle.plateforme_autre` | Nom de la plateforme lu sur la carte | `plateforme_autre` |
+| 3.1 Financement et organisme (`mutuelle.organisme`) | `mutuelle.reseau` | Réseau de soins | `reseau` |
+| 3.1 Financement et organisme (`mutuelle.organisme`) | `mutuelle2.organisme` | Deuxième mutuelle | `mutuelle2` |
+| 3.1 Financement et organisme (`mutuelle.organisme`) | `mutuelle2.plateforme` | Plateforme de la deuxième mutuelle | `plateforme2` |
+| 3.1 Financement et organisme (`mutuelle.organisme`) | `mutuelle2.adherent` | N° d’adhérent (deuxième mutuelle) | `adherent2` |
+| 3.2 Ce qui est déjà fait (`mutuelle.existant`) | `demande.reference` | Référence de la demande | `pec_reference` |
+| 3.2 Ce qui est déjà fait (`mutuelle.existant`) | `demande.date` | Date de la demande | `pec_date` |
+| 3.2 Ce qui est déjà fait (`mutuelle.existant`) | `accord.montant` | Montant accordé (€) | `accord_montant` |
+| 3.2 Ce qui est déjà fait (`mutuelle.existant`) | `accord.date` | Date de l’accord | `accord_date` |
+| 3.2 Ce qui est déjà fait (`mutuelle.existant`) | `accord.validite` | Accord valable jusqu’au | `accord_validite` |
+| 3.2 Ce qui est déjà fait (`mutuelle.existant`) | `facture.numero` | N° de facture | `facture_numero` |
+| 3.2 Ce qui est déjà fait (`mutuelle.existant`) | `facture.date` | Date de la facture | `facture_date` |
+| 3.2 Ce qui est déjà fait (`mutuelle.existant`) | `facture.envoyee` | Facture envoyée à la mutuelle ? | `facture_envoyee` |
+| 3.3 Exceptions pour cette vente (`mutuelle.exceptions`) | `exception.rac` | Plafond de reste à charge (%) | `exception_rac` |
+| 3.3 Exceptions pour cette vente (`mutuelle.exceptions`) | `exception.budget` | Budget du devis (€) | `exception_budget` |
+| 3.3 Exceptions pour cette vente (`mutuelle.exceptions`) | `exception.valider_avant_envoi` | Validation avant envoi | `valider_avant_envoi` |
+
+#### 4. Équipement (`equipement`)
+
+| Sous-page | Identifiant | Libellé | Noms envoyés |
+|---|---|---|---|
+| 4.1 Équipement (`equipement.type`) | `equipement.type` | Équipement principal | `type` |
+| 4.1 Équipement (`equipement.type`) | `equipement.type_optique` | Type de dossier lunettes | `type_optique` |
+| 4.1 Équipement (`equipement.type`) | `equipement.avec_lentilles` | Ajouter un sous-dossier lentilles | `avec_lentilles` |
+| 4.1 Équipement (`equipement.type`) | `equipement.details` | Précisions | `equipements` |
+| 4.1 Équipement (`equipement.type`) | `equipement.articles` | Choix des articles | `articles` |
+| 4.2 Ordonnance (`equipement.ordonnance`) | `correction.mesures` | Correction | `od_sphere`, `od_cylindre`, `od_axe`, `od_addition`, `og_sphere`, `og_cylindre`, `og_axe`, `og_addition` |
+| 4.2 Ordonnance (`equipement.ordonnance`) | `ordonnance.date` | Date de l’ordonnance | `ordonnance_date` |
+| 4.2 Ordonnance (`equipement.ordonnance`) | `ordonnance.prescripteur` | Prescripteur | `prescripteur` |
+| 4.3 Articles (`equipement.articles`) | `monture.designation` | Monture | `monture` |
+| 4.3 Articles (`equipement.articles`) | `monture.prix` | Prix de la monture (€) | `prix_monture` |
+| 4.3 Articles (`equipement.articles`) | `verres.designation` | Verres | `verres` |
+| 4.3 Articles (`equipement.articles`) | `verres.verrier` | Verrier | `verrier` |
+| 4.3 Articles (`equipement.articles`) | `verres.transition` | Transition | `transition` |
+| 4.3 Articles (`equipement.articles`) | `verres.couleur` | Couleur de transition | `couleur` |
+| 4.3 Articles (`equipement.articles`) | `lentilles.od` | Lentille OD | `lentilles_od` |
+| 4.3 Articles (`equipement.articles`) | `lentilles.og` | Lentille OG | `lentilles_og` |
+| 4.3 Articles (`equipement.articles`) | `lentilles.boites` | Nombre de boîtes | `lentilles_boites` |
+
+#### 5. Après l’accord (`apres_accord`)
+
+| Sous-page | Identifiant | Libellé | Noms envoyés |
+|---|---|---|---|
+| 5.1 Commande (`apres_accord.commande`) | `commande.responsable` | Qui commande ? | `responsable_verres` |
+| 5.1 Commande (`apres_accord.commande`) | `commande.paires` | Paires à commander par Miya | `paire` |
+| 5.1 Commande (`apres_accord.commande`) | `paire.mesures` | Correction de la paire | `paire_*_od_sphere`, `paire_*_od_cylindre`, `paire_*_od_axe`, `paire_*_od_addition`, `paire_*_og_sphere`, `paire_*_og_cylindre`, `paire_*_og_axe`, `paire_*_og_addition` |
+| 5.1 Commande (`apres_accord.commande`) | `paire.transition` | Transition | `paire_*_transition` |
+| 5.1 Commande (`apres_accord.commande`) | `paire.couleur` | Couleur de transition | `paire_*_couleur` |
+| 5.1 Commande (`apres_accord.commande`) | `paire.antireflet` | Antireflet | `paire_*_antireflet` |
+| 5.1 Commande (`apres_accord.commande`) | `paire.instructions` | Instructions particulières | `paire_*_instructions` |
+| 5.1 Commande (`apres_accord.commande`) | `commande.correction_autorisee` | Je confirme mon autorisation professionnelle pour ces corrections. | `correction_autorisee` |
+| 5.1 Commande (`apres_accord.commande`) | `commande.fournisseur` | Fournisseur | `commande_fournisseur` |
+| 5.1 Commande (`apres_accord.commande`) | `commande.reference` | Référence de commande | `commande_reference` |
+| 5.1 Commande (`apres_accord.commande`) | `commande.date` | Date de commande | `commande_date` |
+| 5.1 Commande (`apres_accord.commande`) | `commande.livraison` | Livraison prévue | `commande_livraison` |
+| 5.1 Commande (`apres_accord.commande`) | `commande.reprise` | Reprendre la commande à… | `commande_reprise` |
+| 5.1 Commande (`apres_accord.commande`) | `commande.consignes` | Consignes de commande | `commande_consignes` |
+| 5.2 Facturation et suite (`apres_accord.suite`) | `classement.quand` | Quand classer dans « À facturer » ? | `classement` |
+| 5.2 Facturation et suite (`apres_accord.suite`) | `classement.valeur` | Précision du classement | `classement_valeur` |
+| 5.2 Facturation et suite (`apres_accord.suite`) | `devis.signe` | Le devis signé est-il exigé pour facturer ? | `devis_signe` |
+| 5.2 Facturation et suite (`apres_accord.suite`) | `devis.etat` | État du devis | `devis_etat` |
+| 5.2 Facturation et suite (`apres_accord.suite`) | `suite.facture` | Émission de la facture | `suite_facture` |
+| 5.2 Facturation et suite (`apres_accord.suite`) | `suite.envoi_mutuelle` | Transmission à la mutuelle | `suite_envoi_mutuelle` |
+| 5.2 Facturation et suite (`apres_accord.suite`) | `suite.teletransmission` | Télétransmission Sécu | `suite_teletransmission` |
+| 5.2 Facturation et suite (`apres_accord.suite`) | `suite.paiements` | Suivi des paiements | `suite_paiements` |
+
+#### 6. Récapitulatif et lancement (`recapitulatif`)
+
+| Sous-page | Identifiant | Libellé | Noms envoyés |
+|---|---|---|---|
+| 6 Récapitulatif (`recapitulatif.lancement`) | `lancement.debut` | Début souhaité | `debut` |
+| 6 Récapitulatif (`recapitulatif.lancement`) | `lancement.debut_valeur` | Date et heure, ou événement | `debut_valeur` |
+| 6 Récapitulatif (`recapitulatif.lancement`) | `lancement.priorite` | Priorité | `priorite` |
+| 6 Récapitulatif (`recapitulatif.lancement`) | `lancement.notes` | Notes pour Miya | `notes` |
+| 6 Récapitulatif (`recapitulatif.lancement`) | `lancement.mode` | Que doit faire Miya maintenant ? | `mode` |
+
+#### Plusieurs dossiers (`lot`)
+
+| Sous-page | Identifiant | Libellé | Noms envoyés |
+|---|---|---|---|
+| Réglages du lot (`lot.communs`) | `lot.choix` | Où en sont ces dossiers ? | `choix` |
+| Réglages du lot (`lot.communs`) | `lot.commande_partie` | La commande est-elle déjà partie ? | `commande_partie` |
+| Réglages du lot (`lot.communs`) | `lot.couverture` | Financement | `couverture` |
+| Réglages du lot (`lot.communs`) | `lot.responsable` | Qui commande les verres ? | `responsable_verres` |
+| Une ligne par dossier (`lot.lignes`) | `lot.beneficiaire` | Bénéficiaire | `titre` |
+| Une ligne par dossier (`lot.lignes`) | `lot.equipement` | Équipement | `type` |
+| Une ligne par dossier (`lot.lignes`) | `lot.mutuelle` | Mutuelle | `mutuelle` |
+| Une ligne par dossier (`lot.lignes`) | `lot.plateforme` | Plateforme | `plateforme` |
+| Une ligne par dossier (`lot.lignes`) | `lot.pieces` | Pièces de ce dossier | `pieces`, `pieces_type` |
+| Une ligne par dossier (`lot.lignes`) | `lot.mode` | Que doit faire Miya pour les dossiers prêts ? | `mode` |
+
 ## Limites connues
 
 - Le robot en service (version du 7 décembre) ne lit pas `donnees.vente.mode` : « Préparer sans envoyer » tient par le texte écrit en tête des instructions. Il est ajouté juste après la création de la mission ; il figure aussi dans les informations de la mission dès sa création.

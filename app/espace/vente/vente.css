@@ -1,0 +1,139 @@
+/* Nouvelle vente : « Où en est le dossier ? », six rubriques courtes (une sous-page à la fois), mode « Plusieurs dossiers ».
+   Deux colonnes sur grand écran (rubrique + résumé), une seule à largeur réduite. Couleurs : variables du thème seulement. */
+
+.page.vente.vente-large { max-width: 1240px; }
+.vente-ecran { gap: 16px; min-width: 0; }
+.vente-ecran > [hidden], .vente-page[hidden] { display: none !important; }
+.vente-suivant { margin: 0; padding: 12px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--text); }
+
+/* Les deux modes, en pastilles */
+.vente-modes { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 999px; background: var(--sidebar); align-self: flex-start; max-width: 100%; }
+main .vente-modes button.secondaire { min-height: 40px; padding: 8px 16px; border-radius: 999px; border: 0; background: transparent; color: var(--text); font-weight: 500; }
+main .vente-modes button.secondaire:hover { background: var(--card); color: var(--text); }
+main .vente-modes button.secondaire.actif { background: var(--card); box-shadow: var(--shadow); font-weight: 600; }
+
+/* Rubriques : pastilles numérotées, défilement horizontal si l'écran est étroit (jamais la page) */
+.vente-ecran-form { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.vente-rubriques { display: flex; gap: 4px; overflow-x: auto; padding: 4px 0; scrollbar-width: thin; min-width: 0; scroll-margin-top: 80px; }
+main button.vente-rubrique { flex: none; min-height: 40px; padding: 8px 14px; border-radius: 999px; border: 1px solid transparent; background: transparent; color: var(--muted); font-weight: 500; gap: 8px; }
+main button.vente-rubrique:hover { background: var(--hover); color: var(--text); }
+main button.vente-rubrique.actif { background: var(--card); border-color: var(--border); color: var(--text); font-weight: 600; }
+.vente-rubrique-num { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--sidebar); color: var(--text); font-size: 12px; font-weight: 600; }
+.vente-rubrique.actif .vente-rubrique-num { background: var(--primary); color: var(--primary-text); }
+
+/* Deux colonnes : la rubrique, puis le résumé */
+.vente-colonnes { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+.vente-resume { position: sticky; top: 80px; }
+@media (max-width: 1180px) { .vente-colonnes { grid-template-columns: minmax(0, 1fr); } .vente-resume { position: static; } }
+main .vente-principal { gap: 20px; }
+.vente-page-tete { display: flex; flex-direction: column; gap: 10px; }
+.vente-page-tete h2, .vente-resume h2 { margin: 0; }
+.vente-sous-pages { display: flex; flex-wrap: wrap; gap: 6px; }
+main .vente-sous-pages button.chip { min-height: 36px; padding: 6px 12px; border: 1px solid var(--border); background: var(--card); color: var(--muted); font-size: 13px; font-weight: 500; white-space: normal; }
+main .vente-sous-pages button.chip:hover { background: var(--hover); color: var(--text); }
+main .vente-sous-pages button.chip.actif { background: var(--sidebar); color: var(--text); font-weight: 600; }
+.vente-page { gap: 16px; min-width: 0; }
+.vente-sous-titre { margin: 4px 0 0; font-size: 16px; }
+
+/* Habillage commun des champs (ChampVente) */
+.vente-champ { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.vente-champ :is(input:not([type=checkbox]):not([type=radio]), select, textarea) { width: 100%; min-width: 0; }
+.vente-libelle { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 14px; font-weight: 500; color: var(--text); }
+fieldset.vente-groupe { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+fieldset.vente-groupe > legend { float: left; width: 100%; padding: 0; margin: 0 0 2px; font-weight: 600; }
+fieldset.vente-groupe > legend + * { clear: both; }
+.vente-habitude { font-size: 11px; padding: 2px 8px; }
+main .vente-case.vente-champ { flex-direction: row; }
+.vente-case .vente-habitude { flex: none; }
+.vente-cases { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; }
+.vente-encadre { padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
+.vente-bas { grid-column: 1 / -1; }
+main .vente-gauche { align-self: flex-start; }
+
+/* « Où en est le dossier ? » */
+.vente-departs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.vente-departs-principaux { gap: 12px; }
+main .vente-depart { display: flex; align-items: flex-start; gap: 12px; min-height: 64px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--text); cursor: pointer; transition: background 180ms var(--ease), border-color 180ms var(--ease); }
+.vente-departs-principaux .vente-depart { min-height: 84px; padding: 16px; }
+main .vente-depart.selectionnee { border-color: var(--focus); background: var(--sidebar); }
+.vente-depart:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.vente-depart input { margin-top: 3px; flex: none; accent-color: var(--primary); }
+.vente-depart-num { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--sidebar); font-size: 12px; font-weight: 600; }
+.vente-depart.selectionnee .vente-depart-num { background: var(--primary); color: var(--primary-text); }
+.vente-depart-texte { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.vente-depart-texte small { font-size: 13px; color: var(--muted); font-weight: 400; line-height: 1.45; }
+@media (hover: hover) { .vente-depart:hover { background: var(--hover); } }
+.vente-choix-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+main .vente-option.indisponible { opacity: .55; cursor: not-allowed; }
+.vente-garde { margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--sidebar); color: var(--text); font-size: 14px; line-height: 1.5; }
+.vente-cas { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Correction : une ligne OD, une ligne OG */
+.vente-mesures { display: grid; grid-template-columns: 2.5rem repeat(4, minmax(0, 1fr)); gap: 6px 8px; align-items: center; }
+.vente-mesures-tete { font-size: 12px; color: var(--muted); }
+.vente-mesures-oeil { font-weight: 600; font-size: 14px; }
+main .vente-mesures input { width: 100%; min-width: 0; padding-left: 8px; padding-right: 8px; }
+.vente-paire { border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px 16px; margin: 0; min-width: 0; }
+.vente-paire > legend { padding: 0 6px; font-weight: 600; }
+.vente-commande { gap: 16px; }
+
+/* Récapitulatif et résumé */
+.vente-recap { margin: 0; display: flex; flex-direction: column; }
+.vente-recap-ligne { display: grid; grid-template-columns: minmax(0, 11rem) minmax(0, 1fr) auto; gap: 4px 12px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.vente-recap-ligne:last-child { border-bottom: 0; }
+.vente-recap-ligne dt { color: var(--muted); font-size: 13px; }
+.vente-recap-ligne dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+main .vente-modifier { min-height: 32px; font-size: 13px; }
+.vente-resume { gap: 12px; }
+/* Récapitulatif : libellé au-dessus de la valeur, deux colonnes quand la place le permet */
+.vente-recap-complet { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
+.vente-recap-complet .vente-recap-ligne { grid-template-columns: minmax(0, 1fr) auto; }
+.vente-recap-complet .vente-recap-ligne dt { grid-column: 1 / -1; }
+.vente-recap-complet .vente-recap-ligne:last-child { border-bottom: 1px solid var(--border); }
+.vente-resume .vente-recap-ligne { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.vente-reprises { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+
+/* Les quatre boutons */
+.vente-boutons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.vente-boutons-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.vente-bouton { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+main .vente-boutons .btn { width: 100%; white-space: normal; text-align: center; }
+.vente-bouton small { font-size: 13px; color: var(--muted); line-height: 1.45; }
+.vente-nav { display: flex; justify-content: space-between; gap: 12px; border-top: 1px solid var(--border); padding-top: 16px; }
+main .vente-nav .vente-precedent { margin-right: auto; }
+main .vente-nav .vente-suivant-btn { margin-left: auto; }
+
+/* Plusieurs dossiers : une carte par ligne */
+.vente-lot { gap: 16px; }
+.vente-lot-tete { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.vente-lot-tete h2 { margin: 0; }
+.vente-lot-lignes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.vente-lot-ligne { display: grid; grid-template-columns: 32px minmax(0, 1fr) minmax(0, 220px); gap: 12px; align-items: start; padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.vente-lot-num { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--sidebar); font-weight: 600; font-size: 13px; }
+fieldset.vente-lot-champs { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 12px; }
+.vente-lot-pieces { grid-column: 1 / -1; }
+.vente-lot-fichiers { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.vente-lot-fichiers li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 200px) auto; gap: 8px; align-items: center; }
+.vente-lot-fichier { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+main label.vente-lot-ajout { align-self: flex-start; flex-direction: row; cursor: pointer; }
+.vente-lot-ajout:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.vente-lot-etat { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+
+@media (max-width: 1180px) {
+  .vente-lot-ligne { grid-template-columns: 32px minmax(0, 1fr); }
+  .vente-lot-etat { grid-column: 2; }
+  fieldset.vente-lot-champs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .vente-departs, .vente-cases, .vente-boutons, .vente-boutons-3, .vente-choix-3, .vente-recap-complet { grid-template-columns: minmax(0, 1fr); }
+  .vente-recap-ligne { grid-template-columns: minmax(0, 1fr) auto; }
+  .vente-recap-ligne dt { grid-column: 1 / -1; }
+  main .vente-principal, main .vente-resume { padding: 16px; }
+  .vente-mesures { grid-template-columns: 2rem repeat(4, minmax(0, 1fr)); gap: 4px; }
+  main .vente-mesures input { padding-left: 6px; padding-right: 6px; font-size: 14px; }
+  .vente-lot-ligne { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .vente-lot-etat { grid-column: auto; }
+  fieldset.vente-lot-champs { grid-template-columns: minmax(0, 1fr); }
+  .vente-lot-fichiers li { grid-template-columns: minmax(0, 1fr) auto; }
+  .vente-lot-fichiers li select { grid-column: 1; grid-row: 2; }
+}
