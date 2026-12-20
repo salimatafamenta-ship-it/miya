@@ -19,6 +19,7 @@ import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { Tache, type TacheRow } from "@/components/Tache";
 import { BoutonEnvoi } from "@/components/BoutonEnvoi";
+import { ListePaginee } from "@/components/ListePaginee";
 import { PiecesJointes } from "@/components/PiecesJointes";
 import { BoutonAide } from "@/components/BoutonAide";
 import { questionDuRobot } from "@/lib/question-robot";
@@ -410,7 +411,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
 
           <section className="carte">
             <h2>À faire · {taches?.length ?? 0}</h2>
-            {taches?.length ? <ul className="taches">{(taches as TacheRow[]).map((t) => <Tache key={t.id} t={t} />)}</ul>
+            {taches?.length ? <ListePaginee className="taches" taille={5} libelle="Tâches du dossier">{(taches as TacheRow[]).map((t) => <Tache key={t.id} t={t} />)}</ListePaginee>
               : <p className="muted">Aucune tâche en attente.</p>}
             <form action={ajouterTacheDossier} className="actions-ligne">
               <input type="hidden" name="dossier_id" value={d.id} />

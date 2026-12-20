@@ -24,7 +24,7 @@ const PAR_PAGE = 30;
 
 /** Le fil, du plus récent au plus ancien (affiché à l'envers : le dernier message est en bas, près de la saisie). */
 export function FilMiya({ messages, apercu = false }: { messages: MessageFil[]; apercu?: boolean }) {
-  const [nombre, setNombre] = useState(apercu ? 4 : PAR_PAGE);
+  const [nombre, setNombre] = useState(apercu ? 3 : PAR_PAGE);
   const visibles = messages.slice(0, nombre);
   const reste = messages.length - visibles.length;
   return <>
