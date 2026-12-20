@@ -127,5 +127,21 @@
   "liens:/bienvenue": {
     "par": "/bienvenue/configuration",
     "raison": "Réglages : le lien ouvre « Configuration du magasin », qui montre ce qui manque et mène au formulaire en trois onglets (« Compléter mes réglages »)"
+  },
+  "champs:depart": {
+    "par": "choix",
+    "raison": "Cahier du 19 décembre : « Où en est le dossier ? » remplace la liste des départs (sept choix)."
+  },
+  "champs:lancer": {
+    "par": "mode",
+    "raison": "Cahier du 19 décembre : quatre boutons (brouillon, préparer sans envoyer, confier, confier et dossier suivant) remplacent la case « lancer »."
+  },
+  "champs:od": {
+    "par": "verres",
+    "raison": "La correction se saisit œil par œil (sphère, cylindre, axe, addition) dans la rubrique Équipement, à côté des verres : champs od_sphere… au nom calculé par le composant Mesures, que l'inventaire ne lit pas."
+  },
+  "champs:og": {
+    "par": "verres",
+    "raison": "La correction se saisit œil par œil (sphère, cylindre, axe, addition) dans la rubrique Équipement, à côté des verres : champs og_sphere… au nom calculé par le composant Mesures, que l'inventaire ne lit pas."
   }
 }

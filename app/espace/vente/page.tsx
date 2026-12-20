@@ -1,27 +1,56 @@
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
-import { pointsDisponibles } from "@/lib/points-depart";
-import { FormulaireVente } from "./FormulaireVente";
+import { departsDuMagasin } from "@/lib/departs-serveur";
+import { chargerCatalogue } from "@/lib/mutuelles-serveur";
+import { habitudesVente, organismesVente } from "@/lib/vente-habitudes";
+import { EcranVente } from "./EcranVente";
+import { RetourEnHaut } from "./RetourEnHaut";
+import "./vente.css";
 
 // Miya peut lire les pièces et préparer la suite pendant l'envoi du formulaire
 export const maxDuration = 300;
 
-/** Nouvelle vente : un seul formulaire avec tout à l'intérieur. */
-export default async function NouvelleVente() {
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Nouvelle vente : « Où en est le dossier ? », puis six rubriques courtes ; ou plusieurs dossiers d'un coup.
+ * Valeurs de départ : les habitudes du magasin connecté seulement (jamais la vente précédente, jamais un autre magasin).
+ */
+export default async function NouvelleVente({ searchParams }: { searchParams: Promise<{ suivant?: string }> }) {
   const { supabase, user } = await requireUser();
-  const points = await pointsDisponibles(supabase, user.id, "nouveau");
+  const { suivant } = await searchParams;
+  const [departs, { data: magasin }, catalogue, precedent] = await Promise.all([
+    departsDuMagasin(user.id),
+    supabase.from("magasins").select("parametres").eq("owner_id", user.id).maybeSingle(),
+    chargerCatalogue(supabase, user.id).catch(() => null),
+    suivant && UUID.test(suivant)
+      ? supabase.from("dossiers").select("id, titre").eq("id", suivant).eq("owner_id", user.id).maybeSingle().then((r) => r.data)
+      : Promise.resolve(null),
+  ]);
+  const parametres = (magasin?.parametres ?? {}) as Record<string, unknown>;
+  const donnees = {
+    // Un nouvel identifiant à chaque affichage : « Créer le dossier suivant » repart d'un formulaire vierge
+    idVente: crypto.randomUUID(),
+    departs,
+    habitudes: habitudesVente(parametres),
+    organismes: organismesVente(catalogue?.disponible ? catalogue : null, parametres),
+  };
   return (
-    <div className="page page-formulaire vente">
+    <div className="page page-formulaire vente vente-large">
       <Link href="/espace/dossiers" className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />Dossiers</Link>
       <header className="page-tete">
         <div>
           <h1>Nouvelle vente</h1>
-          <p className="page-sous">Un seul formulaire : le client, la vente, les pièces. Miya crée le dossier et lance la suite.</p>
+          <p className="page-sous">Dites où en est le dossier, déposez les pièces, puis confiez la suite à Miya.</p>
         </div>
         {user.app_metadata?.role === "admin" && <Link href="/espace/admin/taches/points-de-depart#nouveau" className="btn secondaire">+ Créer un point de départ</Link>}
       </header>
-      <FormulaireVente idVente={crypto.randomUUID()} points={points.map(({ id, nom, description, objectif, requis, documents, deja_realise }) => ({ id, nom, description, objectif, requis, documents, deja_realise }))} />
+      {suivant && <RetourEnHaut key={suivant} />}
+      {precedent && <p className="vente-suivant" role="status">
+        Dossier « {String(precedent.titre)} » enregistré : sa fiche montre ce que Miya en fait. <Link href={`/espace/dossiers/${precedent.id}`} className="link">Voir le dossier</Link>
+      </p>}
+      <EcranVente key={donnees.idVente} donnees={donnees} />
     </div>
   );
 }
