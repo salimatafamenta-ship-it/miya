@@ -4,7 +4,7 @@ import { SuiviVente } from "./SuiviVente";
 import type { SuiviVente as EtatVente } from "@/lib/vente-suivi";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
 import { etapesSuivies, prochaineEtape } from "@/lib/processus/suivi";
-import { avancerProcessus, recalculerParcours } from "./processus-actions";
+import { avancerProcessus } from "./processus-actions";
 import { sansEmoji } from "@/lib/affichage-texte";
 import { OngletsDossier } from "./OngletsDossier";
 import { SupprimerDossier } from "./SupprimerDossier";
@@ -13,7 +13,7 @@ import { MenuDossier } from "./MenuDossier";
 import { ApercuConversation, FilMiya, SaisieMiya, type MessageFil } from "./ConversationDossier";
 import { FiltresDocuments } from "./FiltresDocuments";
 import { InfosDossier } from "./InfosDossier";
-import { ArrowLeft, CheckCheck, ChevronDown, Copy, CornerDownRight, CornerLeftUp, Download, FileText, FileWarning, Hand, MonitorPlay, Play, Plus, RefreshCw } from "lucide-react";
+import { ArrowLeft, CheckCheck, ChevronDown, Copy, CornerDownRight, CornerLeftUp, Download, FileText, FileWarning, Hand, MonitorPlay, Play, Plus } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
@@ -290,8 +290,6 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
               : resolution.onglet ? <VersOnglet onglet={resolution.onglet} saisie={resolution.saisie} className="btn primaire">{resolution.libelle}</VersOnglet>
               : <span className="chip attention">{resolution.libelle}</span>}
             <small className="parcours-recalcul">Ce parcours a été calculé à l’ouverture du dossier : une fois le problème corrigé, il ne se met pas à jour tout seul. Miya doit le recalculer.</small>
-            <FormulaireActionProtegee action={recalculerParcours.bind(null, id)} libelle="Recalculer le parcours" attente="Recalcul…"
-              icone={<RefreshCw size={18} strokeWidth={1.75} aria-hidden />} bouton="btn secondaire" className="parcours-recalculer" />
           </div>}
           {vente?.point && <>
           <p>{vente.point.nom} · {vente.equipement}{vente.typeOptique && ` · ${vente.typeOptique}`} · {vente.couverture}</p>

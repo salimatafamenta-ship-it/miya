@@ -727,13 +727,7 @@ export async function envoyerBrouillon(form: FormData) {
   await envoyerEmail(user.id, { to: txt(form, "to"), subject: txt(form, "subject"), text: txt(form, "text"), pieces });
   if (t) await supabase.from("taches").update({ statut: "fait" }).eq("id", t.id);
   if (lien.pec_id) {
-    // L'envoi est noté (fusion des détails) ; sans numéro de dépôt, aucune preuve n'est écrite : « Envoi à vérifier »
-    const { data: demande } = await supabase.from("prises_en_charge").select("details").eq("id", lien.pec_id).eq("owner_id", user.id).maybeSingle();
-    if (demande) {
-      await supabase.from("prises_en_charge").update({
-        statut: "envoyee", details: detailsApresEnvoi(demande.details, null, new Date().toISOString()), updated_at: new Date().toISOString(),
-      }).eq("id", lien.pec_id).eq("owner_id", user.id);
-    }
+    await supabase.from("prises_en_charge").update({ statut: "envoyee", updated_at: new Date().toISOString() }).eq("id", lien.pec_id);
   }
   if (t?.dossier_id) {
     await supabase.from("observations").insert({ owner_id: user.id, dossier_id: t.dossier_id, auteur: "opticien",
