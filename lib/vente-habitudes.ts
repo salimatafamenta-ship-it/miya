@@ -2,7 +2,7 @@
 // et ses organismes (plateformes, mutuelles, réseaux) pris dans le catalogue commun de la créatrice.
 // Fonctions pures : rien n'est repris d'un autre magasin, ni de la vente précédente.
 import { slug } from "./connaissances";
-import { AUTONOMIE, RESEAUX, liste, reponsesDepuis, texte } from "./inscription";
+import { AUTONOMIE, RESEAUX, SANS_MUTUELLE, liste, reponsesDepuis, texte } from "./inscription";
 import { PLATEFORMES_VENTE } from "./dossiers";
 import {
   CLASSEMENTS, COUVERTURES, DEVIS_SIGNE, PLATEFORME_AUTRE, PLATEFORME_INCONNUE, QUI_FAIT, RESPONSABLES_VERRES, SUITES_APRES_ACCORD,
@@ -71,7 +71,8 @@ export function habitudesVente(parametres: Parametres): HabitudesVente {
     devisSigne: repris<IdDevis | "">("devisSigne", /^toujours/i.test(signe) ? "exige" : /^non/i.test(signe) ? "non_exige" : /^selon/i.test(signe) ? "mutuelle" : "", ""),
     suites, apresAccord: texte(r.apres_accord),
     logiciel: texte(r.logiciel), verrier: texte(r.verrier_principal), verriers: liste(r.verriers),
-    plateformes: liste(r.plateformes), mutuelles: /^oui$/i.test(texte(r.mutuelles_direct)) ? liste(r.mutuelles) : [], reseaux,
+    // La liste des mutuelles en direct fait foi (l'ancienne réponse « en direct : non » y est déjà relue par reponsesDepuis)
+    plateformes: liste(r.plateformes), mutuelles: liste(r.mutuelles).filter((n) => !SANS_MUTUELLE.includes(n)), reseaux,
     racPlafond: /^\d{1,3}$/.test(texte(r["prix.rac_max_pourcent"])) ? texte(r["prix.rac_max_pourcent"]) : "",
     reprises,
   };

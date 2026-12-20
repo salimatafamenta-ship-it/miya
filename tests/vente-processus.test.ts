@@ -186,6 +186,10 @@ test("organismes : tout le catalogue commun, mutuelles en direct comprises, ceux
   const o = organismesVente(cat, { plateformes: ["Viamedis"], reseaux: ["Kalixia"], mutuelles_direct: "Oui", mutuelles: ["CCMO"] });
   assert.deepEqual(o.plateformes.map((p) => p.nom), ["Viamedis", "Almerys", "SP Santé"]);
   assert.deepEqual(o.mutuelles.map((m) => m.nom), ["CCMO", "AXA", "MGEN"]);
+  // Inscription actuelle : la liste fait foi ; « Aucune en direct » et l'ancien « Non » ne mettent aucune mutuelle en tête
+  assert.deepEqual(organismesVente(cat, { mutuelles: ["CCMO"] }).mutuelles.filter((m) => m.duMagasin).map((m) => m.nom), ["CCMO"]);
+  assert.deepEqual(organismesVente(cat, { mutuelles: ["Aucune en direct"] }).mutuelles.map((m) => m.nom), ["AXA", "CCMO", "MGEN"]);
+  assert.ok(!organismesVente(cat, { mutuelles_direct: "Non", mutuelles: ["CCMO"] }).mutuelles.some((m) => m.duMagasin));
   assert.equal(o.reseaux[0].nom, "Kalixia");
   assert.ok(!o.plateformes.some((p) => p.nom === "Kalixia"));
   assert.equal(plateformePourMutuelle("MGEN", cat), "Almerys");
