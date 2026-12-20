@@ -13,9 +13,17 @@ import { formationTache, methodePourMagasin, type EssaiCatalogue } from "@/lib/c
 import { etapesDe } from "@/lib/taches-miya";
 import { BROUILLONS, CHOIX_DEPART, PARCOURS, choixDepart } from "@/lib/departs";
 import { suiteDeVente } from "@/lib/vente";
+import { instantaneProcessus, type TacheProcessus } from "@/lib/points-depart";
+import { etapesSuivies } from "@/lib/processus/suivi";
+import { modeLancementEtape } from "@/lib/lancement-etape";
+import { gardeMission, operationsDuSavoir } from "@/lib/garde-mission";
+import { lignesRegles, reponsesDesFiches } from "@/lib/versions-action";
+import { avecReglagesDeBase, type Connaissances } from "@/lib/connaissances-serveur";
+import { chargerDefautsPlateformes } from "@/lib/cartes-plateformes";
+import { entrainementAutorise } from "@/lib/procedures/entrainement";
 import {
-  actionsAFormer, bilanParcours, etapesRetenues, etatDepart, lectureTolerante, lireReglages, resoudreCible, variantesDuChoix, venteDeVariante, venteType,
-  type ActionCatalogue, type LienVersion, type ParcoursRef, type PointRef,
+  actionsAFormer, bilanParcours, etapesRetenues, etatDepart, lectureTolerante, lireReglages, resoudreCible, resumeEtapes, texteRobot,
+  variantesDuChoix, venteDeVariante, venteType, type ActionCatalogue, type ContexteMagasin, type LienVersion, type ParcoursRef, type PointRef,
 } from "@/lib/departs-createur";
 
 type Params = {
@@ -31,7 +39,7 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
   const admin = createAdminClient();
   const [{ data: points, error }, { data: taches }, { data: magasins }, { data: liensBruts }] = await Promise.all([
     supabase.from("points_depart").select("*").eq("owner_id", user.id).order("position").order("nom"),
-    supabase.from("savoir_faire").select("id, titre, description, declencheur, site, etapes, procedure, publie, updated_at")
+    supabase.from("savoir_faire").select("id, titre, description, declencheur, site, etapes, procedure, publie, updated_at, regles, commun_valide_le")
       .eq("owner_id", user.id).order("titre"),
     admin.from("magasins").select("owner_id, nom").order("nom"),
     supabase.from("methodes_competences").select("*"),
@@ -42,11 +50,19 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
   const magasinActif = magasins?.find((m) => m.owner_id === magasin)?.owner_id ?? user.id;
   const nomMagasin = magasins?.find((m) => m.owner_id === magasinActif)?.nom ?? "votre magasin";
   // Les accès du magasin choisi, lus côté serveur et limités à ce magasin (ni identifiant ni mot de passe).
-  const [accesMagasin, { data: essais }] = await Promise.all([
+  // Ses réglages (réponses sur ses plateformes, logiciel, autorisations), lus pour ce seul magasin.
+  const [accesMagasin, { data: essais }, { data: reglagesMagasin }, defautsPlateformes] = await Promise.all([
     accesDuMagasin(magasinActif),
     admin.from("missions").select("id, type, statut, donnees, resultat, created_at").in("owner_id", [...new Set([user.id, magasinActif])])
       .not("donnees->>savoir_faire_id", "is", null).order("created_at", { ascending: false }).limit(500),
+    admin.from("magasins").select("parametres, autonomie").eq("owner_id", magasinActif).maybeSingle(),
+    chargerDefautsPlateformes(admin),
   ]);
+  const parametresMagasin = (reglagesMagasin?.parametres as Record<string, unknown> | null) ?? null;
+  const autonomieMagasin = (reglagesMagasin?.autonomie as string | null) ?? null;
+  // Les mêmes réponses que celles que lit missionDepuisSavoir : celles du magasin, sinon le réglage de base de la carte.
+  const reponsesMagasin = reponsesDesFiches(avecReglagesDeBase((parametresMagasin?.connaissances ?? {}) as Connaissances, defautsPlateformes));
+  const logicielMagasin = typeof parametresMagasin?.logiciel === "string" ? parametresMagasin.logiciel : "";
   const plateformes = accesMagasin.map((a) => a.nom);
   const methodes = (liensBruts ?? []) as Methode[];
   const liens = (liensBruts ?? []) as LienVersion[];
@@ -54,9 +70,11 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
   const titres = new Map(tachesListe.map((t) => [t.id as string, t.titre as string]));
 
   // ------------------------------------------------ Le catalogue, action par action (écrite, essayée)
-  const catalogue = new Map<string, ActionCatalogue>(tachesListe.map((t) => {
+  // Comme pour le robot (procedureComplete), seules les actions (« etape ») se déplient ; leurs règles validées suivent.
+  const catalogue = new Map<string, ActionCatalogue>(minis.map((t) => {
     const statut = formationTache(t, formations).statut;
-    return [t.id, { id: t.id, titre: t.titre, site: t.site ?? null, etapes: etapesDe(t), essayee: statut === "test_reussi" || statut === "maitrisee" }];
+    return [t.id, { id: t.id, titre: t.titre, site: t.site ?? null, etapes: etapesDe(t), essayee: statut === "test_reussi" || statut === "maitrisee",
+      regles: t.commun_valide_le ? lignesRegles(t.regles) : [] }];
   }));
   const parcoursRefs: ParcoursRef[] = processus.map((t) => ({
     id: t.id, titre: t.titre, publie: Boolean(t.publie), declencheur: t.declencheur ?? "manuel", updated_at: t.updated_at,
@@ -127,15 +145,30 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
   const vente = c.id === "pec" ? venteDeVariante(variante.cle) : venteType(equipement, equipement === "Lentilles" ? "ordonnance" : typeOptique);
   const suiteOpticien = suiteDeVente(vente, { lancer: true, parcours: r.genre === "point", echecsDocuments: 0 }).suite;
   const etatOpticien = etatDepart(r, suiteOpticien === "mission" ? "mission" : "preparation");
-  const ctx = { magasin: magasinActif, acces: accesMagasin, plateforme: plateforme || null };
+  // Les mêmes règles que le lancement : version (choisirVersion), accès (choisirAcces), réponses du magasin.
+  const ctxMagasin: ContexteMagasin = { magasin: magasinActif, acces: accesMagasin, reponses: reponsesMagasin, logiciel: logicielMagasin };
+  const ctx: ContexteMagasin = { ...ctxMagasin, lancement: true, plateforme: plateforme || null };
   const pointSuivi = r.point ? lignesPoints.find((p) => p.id === r.point!.id) : undefined;
+  const pilote = entrainementAutorise(magasinActif);
   const suivis: ParcoursSuivi[] = [r.avant && { ref: r.avant, role: "avant" as const }, r.parcours && { ref: r.parcours, role: "principal" as const }]
     .flatMap((x) => {
       const t = x && processus.find((p) => p.id === x.ref.id);
       if (!x || !t) return [];
-      const res = etapesRetenues({ id: t.id, etapes: etapesDe(t) }, catalogue, liens, ctx,
-        { vente, dejaRealise: x.role === "principal" ? pointSuivi?.deja_realise ?? "" : "" });
-      return [{ id: t.id, titre: t.titre, role: x.role, ...res }];
+      const dejaRealise = x.role === "principal" ? pointSuivi?.deja_realise ?? "" : "";
+      const res = etapesRetenues({ id: t.id, etapes: etapesDe(t) }, catalogue, liens, ctx, { vente, dejaRealise });
+      const principal = x.role === "principal";
+      // Mission : le parcours entier part vers le robot, avec les autorisations du magasin (gardeMission).
+      const garde = principal && etatOpticien.etat === "mission"
+        ? gardeMission(operationsDuSavoir({ id: t.id, declencheur: t.declencheur }), parametresMagasin, autonomieMagasin, "vente", t.titre) : null;
+      const texte = garde?.creer ? texteRobot({ id: t.id, etapes: etapesDe(t), procedure: t.procedure,
+        regles: t.commun_valide_le ? lignesRegles(t.regles) : [] }, catalogue, liens, ctx, { vente, dejaRealise }) : undefined;
+      // Point de départ : le dossier garde le parcours, et chaque étape se lance à part (modeLancementEtape).
+      const lancements = principal && r.genre === "point" && etatOpticien.etat === "preparation"
+        ? etapesSuivies("apercu", instantaneProcessus(t as TacheProcessus, tachesListe as TacheProcessus[], methodes, plateformes, magasinActif, vente, {}, dejaRealise).plan)
+          .map((e) => ({ libelle: e.libelle, mode: modeLancementEtape(e, pilote), blocage: e.blocage ?? null }))
+        : undefined;
+      return [{ id: t.id, titre: t.titre, role: x.role, ...res, resume: resumeEtapes(res.etapes), texte,
+        garde: garde && { creer: garde.creer, message: garde.message, consignes: garde.consignes }, lancements }];
     });
   const formulaireOpticien = (
     <form className="pt-cas-form" action="/espace/admin/taches/points-de-depart">
@@ -164,10 +197,16 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
   );
 
   // ------------------------------------------------ Prêt ou pas, par magasin
+  // Le magasin s'occupe lui-même de l'opération principale : aucune mission ne serait créée (gardeMission).
+  const refusDe = (t: { id: string; titre: string; declencheur: string | null }) => {
+    const g = gardeMission(operationsDuSavoir({ id: t.id, declencheur: t.declencheur }), parametresMagasin, autonomieMagasin, "vente", t.titre);
+    return g.creer ? null : g.message;
+  };
   const lignesPret: LignePret[] = Object.values(PARCOURS).map((id, i) => {
     const t = processus.find((p) => p.id === id);
     return { numero: i + 1, id, titre: t?.titre ?? null,
-      bilan: t ? bilanParcours({ id: t.id, titre: t.titre, publie: Boolean(t.publie), etapes: etapesDe(t) }, catalogue, liens, ctx) : null };
+      bilan: t ? bilanParcours({ id: t.id, titre: t.titre, publie: Boolean(t.publie), etapes: etapesDe(t) }, catalogue, liens,
+        { ...ctxMagasin, lancement: Boolean(plateforme), plateforme: plateforme || null }, refusDe(t)) : null };
   });
   const formulaireMagasin = (
     <form className="pt-magasin-form" action="/espace/admin/taches/points-de-depart">
@@ -214,7 +253,8 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
   );
   const vueMagasin = (
     <PretParMagasin formulaire={formulaireMagasin} lignes={lignesPret} magasin={nomMagasin} competences={competences}
-      lienAcces={magasinActif === user.id ? "/espace/acces" : `/espace/admin/clients/${magasinActif}`} />
+      lienAcces={magasinActif === user.id ? "/espace/acces" : `/espace/admin/clients/${magasinActif}`}
+      lienReglages={magasinActif === user.id ? "/espace/reglages" : `/espace/admin/clients/${magasinActif}`} />
   );
 
   // ------------------------------------------------ Actions à former

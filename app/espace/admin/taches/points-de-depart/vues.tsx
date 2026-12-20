@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { LIBELLE_ETAT, type BilanAction, type BilanParcours, type EtapeRetenue, type EtatDepart } from "@/lib/departs-createur";
+import { LIBELLE_ETAT, LIBELLE_LANCEMENT, resumeEtapes, type BilanAction, type BilanParcours, type EtapeRetenue, type EtatDepart } from "@/lib/departs-createur";
 
 // Les trois rubriques calculées sur le serveur : « Voir comme l'opticien », « Prêt ou pas, par magasin » et
 // « Actions à former ». Lecture seule : rien n'est lancé, aucune mission n'est créée.
@@ -17,15 +17,30 @@ function Reperes({ action }: { action: BilanAction }) {
   const sansAcces = action.lieux.filter((l) => !l.disponible).map((l) => l.site).filter(Boolean);
   return (
     <span className="pt-reperes">
-      <span className={`chip ${action.ecrite ? "succes" : "attention"}`}>{action.ecrite ? "Méthode écrite" : "Méthode non écrite"}</span>
+      <span className={`chip ${action.ecrite ? "succes" : "attention"}`}>{action.ecrite ? "Méthode écrite" : "Pas d’étapes écrites · à former"}</span>
       <span className={`chip ${action.essayee ? "succes" : ""}`}>{action.essayee ? "Essayée avec succès" : "Pas encore essayée avec succès"}</span>
       <span className={`chip ${action.disponible ? "succes" : "danger"}`}>
-        {action.disponible ? "Disponible pour ce magasin" : `Non disponible pour ce magasin${sansAcces.length ? ` · accès « ${sansAcces.join(", ")} » manquant` : ""}`}
+        {action.disponible ? "Disponible pour ce magasin"
+          : action.lieux.some((l) => l.nonUtilise) ? `Non disponible · le magasin dit ne pas utiliser « ${sansAcces.join(", ")} »`
+          : `Non disponible pour ce magasin${sansAcces.length ? ` · accès « ${sansAcces.join(", ")} » manquant` : ""}`}
       </span>
-      {lieu?.version && lieu.site && <span className="chip">Version {lieu.site}</span>}
-      {lieu?.autreSite && <span className="chip attention">Pas de version pour cette plateforme : Miya prendrait celle de {lieu.site}</span>}
+      {lieu?.version && <span className="chip">{lieu.parLogiciel ? "Version du logiciel" : "Version"} {lieu.plateforme ?? lieu.site}</span>}
       {action.lieux.some((l) => l.sansIdentifiant) && <span className="chip attention">Accès sans identifiant</span>}
     </span>
+  );
+}
+
+/** Les versions que le dossier nommait mais que la mission ne suit pas : la raison est aussi écrite au robot. */
+function Ecartees({ action }: { action: BilanAction }) {
+  const e = action.lieux[0]?.ecartees ?? [];
+  if (!e.length) return null;
+  return (
+    <ul className="pt-ecartees">
+      {e.map((x) => (
+        <li key={x.plateforme}>Version {x.plateforme} non suivie : {x.motif}.
+          {x.methodeId && <> <Link href={lienAction(x.methodeId)}>Ouvrir cette version</Link></>}</li>
+      ))}
+    </ul>
   );
 }
 
@@ -33,19 +48,21 @@ function Etapes({ etapes }: { etapes: readonly EtapeRetenue[] }) {
   return (
     <ol className="pt-etapes">
       {etapes.map((e) => (
-        <li key={e.rang}>
+        <li key={e.rang} className={e.geste ? "pt-geste" : e.action && !e.action.ecrite ? "pt-a-former" : undefined}>
           <div className="pt-etape">
             <span className="pt-rang">{e.rang}</span>
             <span className="pt-etape-texte">
-              <strong>{e.action ? <Link href={lienAction(e.action.lieux[0]?.methodeId ?? e.action.id)}>{e.texte}</Link> : e.texte}</strong>
+              {e.geste ? <span>{e.texte}</span>
+                : <strong>{e.action ? <Link href={lienAction(e.action.lieux[0]?.methodeId ?? e.action.id)}>{e.texte}</Link> : e.texte}</strong>}
               {(e.mode === "si" || e.mode === "sinon") && e.condition && <small>{e.mode === "si" ? "Seulement si" : "Sinon, c’est-à-dire sauf si"} : {e.condition}</small>}
               {e.mode === "attente" && <small>Miya attend avant de continuer</small>}
               {e.mode === "facultative" && <small>Étape facultative</small>}
-              {e.action && <small>{e.gestes ? `${e.gestes} geste(s) écrit(s)` : "Aucun geste écrit"}</small>}
+              {e.action && <small>{e.gestes ? `${e.gestes} geste(s) écrit(s)` : "Aucun geste écrit : le robot ne reçoit que le nom de l’action"}</small>}
               {e.arret && <small className="pt-alerte">{e.arret}</small>}
             </span>
           </div>
           {e.action && <Reperes action={e.action} />}
+          {e.action && <Ecartees action={e.action} />}
           {e.enfants.length > 0 && <Etapes etapes={e.enfants} />}
         </li>
       ))}
@@ -56,7 +73,30 @@ function Etapes({ etapes }: { etapes: readonly EtapeRetenue[] }) {
 export type ParcoursSuivi = {
   id: string; titre: string; role: "avant" | "principal";
   etapes: EtapeRetenue[]; dejaFaites: string[]; ecartees: number;
+  resume: ReturnType<typeof resumeEtapes>;
+  /** Mission : le texte des étapes tel que le robot le reçoit. */
+  texte?: string;
+  /** Mission : ce que gardeMission décide pour ce magasin. */
+  garde?: { creer: boolean; message: string | null; consignes: string[] } | null;
+  /** Point de départ : chaque étape du dossier, et comment elle se lance. */
+  lancements?: { libelle: string; mode: keyof typeof LIBELLE_LANCEMENT; blocage: string | null }[];
 };
+
+/** Ce que le robot reçoit, en une phrase : les 15 actions annoncées ne sont pas toutes reliées au parcours. */
+function Resume({ r }: { r: ParcoursSuivi["resume"] }) {
+  return (
+    <div className="pt-resume">
+      <p><strong>Le robot reçoit {r.actions} action{r.actions > 1 ? "s" : ""}</strong>
+        {r.actions ? ` : ${r.directes} reliée${r.directes > 1 ? "s" : ""} au parcours, ${r.imbriquees} appelée${r.imbriquees > 1 ? "s" : ""} par une autre action` : ""}
+        {r.gestes ? `, et ${r.gestes} geste(s) écrit(s) à l’intérieur.` : "."}</p>
+      {r.sansEtapes.length > 0 && (
+        <p className="pt-a-former-texte">Sans étapes écrites (à former) :{" "}
+          {r.sansEtapes.map((a, i) => <span key={a.id}>{i ? " ; " : ""}<Link href={lienAction(a.id)}>{a.titre}</Link> ({a.rangs.join(", ")})</span>)}.
+          {" "}Le robot n’en reçoit que le nom : il s’arrête et demande à l’opticien.</p>
+      )}
+    </div>
+  );
+}
 
 /** « Voir comme l'opticien » : le formulaire du cas, puis les étapes réellement retenues. */
 export function VueOpticien({ formulaire, titre, etat, raison, suivis, brouillon }: {
@@ -78,9 +118,43 @@ export function VueOpticien({ formulaire, titre, etat, raison, suivis, brouillon
         {suivis.map((s) => (
           <div key={`${s.role}-${s.id}`} className="pt-suivi">
             <h3>{s.role === "avant" ? "D’abord : " : "Parcours : "}<Link href={lienAction(s.id)}>{s.titre}</Link></h3>
+            {s.garde && !s.garde.creer && <p className="pt-obstacle"><strong>Pour ce magasin, aucune mission ne part.</strong> {s.garde.message}</p>}
             {s.dejaFaites.length > 0 && <p className="muted">Déjà fait, non rejoué : {s.dejaFaites.join(" ; ")}.</p>}
             {s.ecartees > 0 && <p className="muted">{s.ecartees} étape(s) écartée(s) : leur condition ne concerne pas cette vente.</p>}
-            {s.etapes.length ? <Etapes etapes={s.etapes} /> : <p className="pa-vide">Aucune étape retenue pour ce cas.</p>}
+            <Resume r={s.resume} />
+            {s.lancements && (
+              <details className="pt-details" open>
+                <summary>Dans le dossier, étape par étape</summary>
+                <p className="muted">Ce départ ne lance pas tout le parcours : le dossier le garde, et chaque étape se lance à part.</p>
+                <ol className="pt-lancements">
+                  {s.lancements.map((l, i) => (
+                    <li key={i}><span>{l.libelle}</span>
+                      <span className={`chip ${l.mode === "ordinaire" || l.mode === "surveille" ? "succes" : l.mode === "bloquee" ? "danger" : "attention"}`}>{LIBELLE_LANCEMENT[l.mode]}</span>
+                      {l.blocage && <small className="pt-alerte">{l.blocage}</small>}</li>
+                  ))}
+                </ol>
+              </details>
+            )}
+            {s.etapes.length ? (
+              <div className="pt-arbre">
+                {/* Les gestes sont masqués par défaut : la case les montre, sans rien recharger. */}
+                <label className="pt-voir-gestes"><input type="checkbox" className="case" /> Afficher aussi les gestes écrits</label>
+                <Etapes etapes={s.etapes} />
+              </div>
+            ) : <p className="pa-vide">Aucune étape retenue pour ce cas.</p>}
+            {s.garde && s.garde.consignes.length > 0 && (
+              <details className="pt-details">
+                <summary>Autorisations du magasin écrites dans la mission</summary>
+                <ul className="pt-consignes">{s.garde.consignes.map((c) => <li key={c}>{c.replace(/^- /, "")}</li>)}</ul>
+              </details>
+            )}
+            {s.texte && (
+              <details className="pt-details">
+                <summary>Le texte exact des étapes reçu par le robot</summary>
+                <p className="muted">Sans les informations du dossier ni les autorisations, ajoutées au lancement.</p>
+                <pre className="pt-texte">{s.texte}</pre>
+              </details>
+            )}
           </div>
         ))}
       </section>
@@ -91,8 +165,8 @@ export function VueOpticien({ formulaire, titre, etat, raison, suivis, brouillon
 export type LignePret = { numero: number; id: string; titre: string | null; bilan: BilanParcours | null };
 
 /** « Prêt ou pas, par magasin » : les 15 parcours publiés, leurs quatre repères et le premier obstacle. */
-export function PretParMagasin({ formulaire, lignes, magasin, lienAcces, competences }: {
-  formulaire: ReactNode; lignes: LignePret[]; magasin: string; lienAcces: string; competences: ReactNode;
+export function PretParMagasin({ formulaire, lignes, magasin, lienAcces, lienReglages, competences }: {
+  formulaire: ReactNode; lignes: LignePret[]; magasin: string; lienAcces: string; lienReglages: string; competences: ReactNode;
 }) {
   const compte = (n: number, total: number) => (total ? `${n}/${total}` : "—");
   return (
@@ -116,6 +190,7 @@ export function PretParMagasin({ formulaire, lignes, magasin, lienAcces, compete
                 <div className="pt-obstacle">
                   <span><strong>Premier obstacle :</strong> {bilan.obstacle.texte}</span>
                   {bilan.obstacle.genre === "acces" ? <Link className="btn secondaire petit" href={lienAcces}>Ouvrir « Sites et accès » du magasin</Link>
+                    : bilan.obstacle.genre === "autorisation" ? <Link className="btn secondaire petit" href={lienReglages}>Ouvrir les réglages du magasin</Link>
                     : bilan.obstacle.methodeId ? <Link className="btn secondaire petit" href={lienAction(bilan.obstacle.methodeId)}>{bilan.obstacle.genre === "ecrire" ? "Ouvrir l’action à écrire" : "Ouvrir l’action à essayer"}</Link>
                     : <Link className="btn secondaire petit" href={lienAction(id)}>Ouvrir le parcours</Link>}
                 </div>
