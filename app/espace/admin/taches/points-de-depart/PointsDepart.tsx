@@ -151,6 +151,8 @@ export function PointsDepart({ points, parcours, choix, vues, vueInitiale, regla
   const libre = texteLibre(p?.deja_realise ?? "");
   const etat = !p ? "" : !p.actif ? "retire" : p.publie ? "visible" : "brouillon";
   const niveaux = p ? niveauxDe(p) : {};
+  // « Facultatif » et « Requis si… » ne sont enregistrés que si le départ a une condition, ou si « Nouvelle vente » sait les lire.
+  const finsPossibles = reglagesFins || Boolean(p?.condition);
   const fixerNiveau = (cle: string, niveau: Niveau, si?: string) => {
     if (!p) return;
     setCorrige(true);
@@ -181,7 +183,10 @@ export function PointsDepart({ points, parcours, choix, vues, vueInitiale, regla
       <div key={cle} className="pt-niveau">
         <span>{nom}</span>
         <select aria-label={`Niveau pour ${nom}`} value={n.niveau} onChange={(e) => fixerNiveau(cle, e.target.value as Niveau)}>
-          {NIVEAUX.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}
+          {NIVEAUX.map((x) => {
+            const bloque = !finsPossibles && (x.id === "facultatif" || x.id === "requis_si") && n.niveau !== x.id;
+            return <option key={x.id} value={x.id} disabled={bloque}>{x.label}{bloque ? " · pas encore possible" : ""}</option>;
+          })}
         </select>
         {n.niveau === "requis_si" && (
           <select aria-label={`Condition pour ${nom}`} value={n.si} onChange={(e) => fixerNiveau(cle, "requis_si", e.target.value)}>
@@ -265,7 +270,7 @@ export function PointsDepart({ points, parcours, choix, vues, vueInitiale, regla
                       <dt>Emplacement</dt><dd>{libelleEmplacement(p.contexte)}</dd>
                       <dt>Parcours</dt><dd>{leParcours ? <Link href={`/espace/admin/taches/${leParcours.id}`}>{leParcours.titre}</Link> : "introuvable"}</dd>
                       <dt>Miya commence à</dt><dd>{actions[debut] ?? "—"}</dd>
-                      {p.etape_entree && <><dt>Étape du dossier à la création</dt><dd>{ETAPE_LIBELLE[p.etape_entree] ?? p.etape_entree}</dd></>}
+                      {p.etape_entree && <><dt>Étape du dossier à la création</dt><dd>{ETAPE_LIBELLE[p.etape_entree] ?? p.etape_entree} <small className="muted">· enregistrée, pas encore lue : le dossier est rangé selon la réponse de l’opticien</small></dd></>}
                       <dt>Champs et pièces demandés</dt>
                       <dd>{Object.entries(niveaux).filter(([, n]) => n.niveau !== "cache").map(([cle, n]) => `${cle.slice(cle.indexOf(":") + 1)} · ${NIVEAUX.find((x) => x.id === n.niveau)?.label}${n.si ? ` ${CONDITIONS_VENTE[n.si]}` : ""}`).join(" ; ") || "Rien de plus que « Nouvelle vente »"}</dd>
                     </dl>
@@ -286,7 +291,7 @@ export function PointsDepart({ points, parcours, choix, vues, vueInitiale, regla
                       <div className="pt-niveaux">{lignesChamps.map(ligneNiveau)}</div>
                       <small className="pa-sur">Documents</small>
                       <div className="pt-niveaux">{lignesPieces.map(ligneNiveau)}</div>
-                      {!reglagesFins && <small className="muted">« Facultatif » et « Requis si… » seront enregistrés dès que « Nouvelle vente » saura les lire sans bloquer la vente. Aujourd’hui, seuls « Caché » et « Requis pour cette étape » changent ce que l’opticien doit fournir.</small>}
+                      {!finsPossibles && <small className="muted">« Facultatif » et « Requis si… » ne peuvent pas encore être choisis : « Nouvelle vente » ne sait pas les lire sans bloquer la vente. Aujourd’hui, seuls « Caché » et « Requis pour cette étape » sont enregistrés et changent ce que l’opticien doit fournir.</small>}
                       <input type="hidden" name="reglages" value={JSON.stringify(presentes)} />
                       <textarea name="requis" hidden readOnly value={p.requis.join("\n")} />
                       <textarea name="documents" hidden readOnly value={p.documents.join("\n")} />
@@ -322,6 +327,7 @@ export function PointsDepart({ points, parcours, choix, vues, vueInitiale, regla
                         <option value="">Celle que prévoit le parcours</option>
                         {ETAPES_DEPART_CONFIGURATION.map((x) => <option key={x} value={x}>{ETAPE_LIBELLE[x] ?? x}</option>)}
                       </select></label>
+                      <small className="muted">Enregistrée, mais pas encore lue : à la création, le dossier est rangé selon la réponse de l’opticien à « Où en est le dossier ? », pas selon ce réglage.</small>
                       <label className="pd-etat">Où il en est
                         <select value={etat} onChange={(e) => maj({ actif: e.target.value !== "retire", publie: e.target.value === "visible" })}>
                           <option value="brouillon">Brouillon · les opticiens ne le voient pas</option>
