@@ -84,7 +84,8 @@ export async function catalogueInscription(ownerId: string | null, leger = false
   const propre = (x: (typeof propres)[number]): FicheInscription => {
     const norme: Record<string, string> = {};
     for (const [k, v] of Object.entries(x.reponses ?? {})) if (utiles.has(k) && typeof v === "string" && v.trim()) norme[k] = v;
-    return { id: `f:${x.id}`, genre: x.genre, nom: x.nom, norme, acces: etatAcces(`f:${x.id}`, x.nom), methode: ecrites.has(slug(x.nom)), essayee: essayees.has(slug(x.nom)) };
+    const vierge = !Object.values(x.reponses ?? {}).some((v: unknown) => (typeof v === "string" ? !!v.trim() : Array.isArray(v) ? v.length > 0 : v != null));
+    return { id: `f:${x.id}`, genre: x.genre, nom: x.nom, norme, acces: etatAcces(`f:${x.id}`, x.nom), methode: ecrites.has(slug(x.nom)), essayee: essayees.has(slug(x.nom)), ...(vierge ? { vierge } : {}) };
   };
   return {
     logiciels: propres.filter((x) => x.genre === "logiciel").map(propre),

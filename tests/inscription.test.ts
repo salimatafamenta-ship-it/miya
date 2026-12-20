@@ -96,6 +96,15 @@ test("une proposition n'est pas une réponse", () => {
   assert.equal(verrier.origine, "Votre réponse générale");
 });
 
+test("un verrier ajouté sans rien d'écrit (« Rhein Vision ») ou par « Autre » n'est jamais « Prête »", () => {
+  const rep: Reponses = { "verrier-rhein-vision.canal": ["Sur leur site"], "verrier-rhein-vision.compte": "12", "verrier-hephilens.canal": ["Sur leur site"], "verrier-hephilens.compte": "7" };
+  const rhein = fiche("verrier", "Rhein Vision", { acces: "compte", vierge: true });
+  assert.equal(etatFiche(CATALOGUE, rhein, rep), "À montrer");
+  assert.equal(etatFiche(CATALOGUE, { ...rhein, id: "", vierge: undefined }, rep), "À montrer");
+  // Un verrier déjà renseigné par la créatrice garde son état
+  assert.equal(etatFiche(CATALOGUE, { ...CATALOGUE.verriers[0], acces: "compte" }, rep), "Prête");
+});
+
 test("états d'une fiche : à compléter, accès à renseigner, à montrer, prête", () => {
   const rep: Reponses = { "plateforme-almerys.canal": "Sur son site (portail)", "plateforme-almerys.simulation": "Non" };
   const almerys = CATALOGUE.plateformes[0];

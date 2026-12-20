@@ -22,6 +22,8 @@ export type FicheInscription = {
   methode: boolean;
   /** Cette façon de faire a déjà été essayée avec succès par l'équipe Miya (écrite ne veut pas dire essayée). */
   essayee?: boolean;
+  /** Fiche ajoutée au catalogue sans aucune réponse de la créatrice : rien n'est encore écrit pour ce site. */
+  vierge?: boolean;
 };
 export type CatalogueInscription = {
   logiciels: FicheInscription[]; plateformes: FicheInscription[]; mutuelles: FicheInscription[]; verriers: FicheInscription[];
@@ -201,7 +203,8 @@ export function etatFiche(cat: CatalogueInscription, fiche: FicheInscription, re
   if (NON_UTILISE.test(texte(rep[`${prefixeFiche(fiche)}.canal`]))) return "Prête";
   if (questions.some((x) => !x.facultatif && !repondu(rep[x.id]))) return "À compléter";
   if (fiche.acces !== "compte") return "Accès à renseigner";
-  if (fiche.genre !== "verrier" && !fiche.methode) return "À montrer";
+  // Un verrier se commande sans façon de faire écrite, sauf s'il vient d'être ajouté sans rien d'écrit (« Rhein Vision ») ou par « Autre »
+  if (!fiche.methode && (fiche.genre !== "verrier" || fiche.vierge || !fiche.id)) return "À montrer";
   return "Prête";
 }
 
