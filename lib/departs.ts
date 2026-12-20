@@ -124,3 +124,148 @@ export function cibleDuChoix(
   if (c.depart) return { depart: c.depart };
   return { point: BROUILLONS[c.brouillons![0]] };
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Lancement : ce que le formulaire « Nouvelle vente » envoie, et ce que le robot doit savoir pour chaque choix.
+
+/** Étape du dossier à la création : une commande que l'opticien dit déjà partie range le dossier dans « Commandé ». */
+export function etapeDuChoix(id: ChoixDepart["id"], v: { commandePartie?: boolean | null } = {}): Etape {
+  if (id === "commande" && v.commandePartie === true) return "commande";
+  return choixDepart(id)?.etape ?? "pec_a_faire";
+}
+
+/** Valable pour tous les choix : Miya part de ce qui existe dans le logiciel du magasin. */
+export const CONSIGNE_VISITE =
+  "Ne recrée jamais une visite pour le seul motif que la vente manque dans Miya : cherche d'abord la fiche, la visite, le devis et les demandes déjà faites dans le logiciel du magasin, et repars de ce qui existe.";
+
+const CONSIGNES: Record<ChoixDepart["id"], string[]> = {
+  devis: [
+    "Estimation seulement : n'envoie aucune demande de prise en charge, n'annule rien et ne passe aucune commande.",
+    "Montre l'estimation des remboursements et le reste à payer. Une estimation n'est jamais un accord.",
+  ],
+  pec: [
+    "Une seule demande par équipement : avant d'envoyer, vérifie dans le logiciel et sur la plateforme qu'aucune demande n'existe déjà pour cet équipement.",
+    "Lors d'une reprise, consulte d'abord le statut sur la plateforme avant toute nouvelle tentative.",
+    "N'annonce la demande « Envoyée » qu'avec une preuve de dépôt (numéro, capture ou document). Sans preuve, écris « Envoi à vérifier ».",
+    "Un accord ne vaut ni commande, ni facture.",
+  ],
+  pec_envoyee: [
+    "La demande a déjà été envoyée par le magasin : retrouve-la sur sa plateforme (référence, date, pièces) et consulte le résultat.",
+    "Ne renvoie JAMAIS la demande à l'aveugle : aucune nouvelle demande, aucune modification et aucune annulation dans cette mission.",
+    "Une simple consultation du statut ne provoque jamais une annulation. Si la demande est introuvable, dis-le à l'opticien et arrête-toi.",
+  ],
+  accord_recu: [
+    "L'accord est déjà reçu : ne rejoue PAS la demande de prise en charge.",
+    "Vérifie les montants et la validité de l'accord avant de reprendre. Si la vente est déjà finalisée dans le logiciel, ne reprends que ce qui reste.",
+    "Un accord seul ne veut jamais dire « Commandé » ni « Facturé ». Ne transforme le devis en vente qu'une seule fois, et seulement si c'est autorisé.",
+  ],
+  commande: [],
+  facturer: [
+    "Vérifie d'abord qu'aucune facture n'existe déjà pour cette vente. S'il y en a une, n'en crée pas d'autre et préviens l'opticien.",
+    "Classer une vente dans « À facturer » n'émet pas de facture.",
+  ],
+  facture: [
+    "La facture existe déjà : ne crée JAMAIS une nouvelle facture. Reprends la facture existante et vérifie les règlements.",
+    "Si l'envoi à la mutuelle manque, propose seulement cet envoi, après vérification. Le solde du client reste à l'opticien.",
+  ],
+};
+const CONSIGNES_COMMANDE = {
+  a_passer: [
+    "Commande à passer : avant toute commande, vérifie dans le logiciel et chez le fournisseur qu'aucune commande n'existe déjà pour cette vente.",
+    "Si l'opticien commande lui-même, ne passe aucune commande. Une mesure indispensable manquante bloque seulement la commande concernée.",
+  ],
+  partie: [
+    "La commande est déjà partie : suis la livraison. Ne passe AUCUNE nouvelle commande.",
+    "Pas de clôture sur un seul verre reçu : attends la réception complète.",
+  ],
+  doute: [
+    "L'opticien ne sait pas si la commande est partie : consulte le fournisseur et le logiciel avant tout. Ne passe AUCUNE nouvelle commande dans cette mission.",
+    "Si aucune commande n'existe, dis-le à l'opticien et attends sa consigne.",
+  ],
+};
+
+/** Les garde-fous d'un choix, écrits pour le robot (en plus du champ « garde », écrit pour l'opticien). */
+export function consignesDuChoix(id: ChoixDepart["id"], v: { commandePartie?: boolean | null } = {}): string[] {
+  const propres = id === "commande"
+    ? CONSIGNES_COMMANDE[v.commandePartie === false ? "a_passer" : v.commandePartie === true ? "partie" : "doute"]
+    : CONSIGNES[id];
+  return [...propres, CONSIGNE_VISITE];
+}
+
+export type DepartLu =
+  | { erreur: string }
+  /** Anciens points de départ publiés (cases « points ») : ils gardent leur fonctionnement d'origine. */
+  | { personnalise: true }
+  | { choix: ChoixDepart; cible: CibleDepart; commandePartie: boolean | null; origine: "choix" | "ancien" };
+
+/**
+ * Le départ envoyé par le formulaire : le nouveau champ `choix` (un des sept), ou les anciens champs `depart`
+ * (pec, devis, facturer, ra) et `points`. Un seul des trois à la fois.
+ */
+export function lireDepart(
+  saisie: { choix: string; depart: string; points: number; commandePartie: string },
+  vente: { equipement: string; ra: boolean; derogation: boolean; sansMutuelle?: boolean },
+): DepartLu {
+  const nb = [saisie.choix, saisie.depart, saisie.points > 0 ? "x" : ""].filter(Boolean).length;
+  if (nb !== 1) return { erreur: nb ? "Choisissez un seul point de départ." : "Indiquez où en est le dossier." };
+  if (saisie.points > 0) return { personnalise: true };
+  if (saisie.depart && !["pec", "devis", "facturer", "ra"].includes(saisie.depart)) return { erreur: "Vérifiez le point de départ." };
+  const ancienRA = saisie.depart === "ra" || (!!saisie.depart && vente.ra);
+  if ((ancienRA || (saisie.choix === "pec" && vente.ra)) && vente.equipement !== "Lunettes") {
+    return { erreur: "Le départ Renouvellement adapté nécessite un équipement lunettes." };
+  }
+  const choix = saisie.choix ? choixDepart(saisie.choix) : choixDepuisAncien(saisie.depart);
+  if (!choix) return { erreur: "Vérifiez le point de départ." };
+  if (!["", "oui", "non"].includes(saisie.commandePartie)) return { erreur: "Indiquez si la commande est déjà partie : oui, non, ou laissez vide en cas de doute." };
+  if (choix.id === "pec" && vente.sansMutuelle) {
+    return { erreur: "Sans mutuelle, il n’y a pas de demande de prise en charge à faire. Choisissez « Devis ou estimation » ou une autre couverture." };
+  }
+  const commandePartie = choix.id !== "commande" || !saisie.commandePartie ? null : saisie.commandePartie === "oui";
+  // Ancien formulaire : un renouvellement adapté l'emporte sur le départ choisi, comme avant
+  const cible = ancienRA ? { depart: "ra" as const }
+    : cibleDuChoix(choix.id, { ra: vente.ra, derogation: vente.derogation, lentillesSeules: vente.equipement === "Lentilles", commandePartie });
+  if (!cible) return { erreur: "Vérifiez le point de départ." };
+  return { choix, cible, commandePartie, origine: saisie.choix ? "choix" : "ancien" };
+}
+
+/** Une ligne « point de départ » en brouillon, telle que le serveur la lit (jamais montrée à l'opticien). */
+export type LigneBrouillon = {
+  id: string; nom: string; processus_id: string | null; deja_realise: string | null; actif: boolean;
+  magasin_id: string | null; magasins_ids: string[] | null; requis?: string[] | null; documents?: string[] | null;
+};
+
+/** Un brouillon vaut pour ce magasin s'il est actif et n'est pas réservé à d'autres magasins. */
+export function brouillonPourMagasin(b: LigneBrouillon | null | undefined, magasin: string): b is LigneBrouillon {
+  return !!b && b.actif && !!b.processus_id && (!b.magasin_id || b.magasin_id === magasin)
+    && (!b.magasins_ids?.length || b.magasins_ids.includes(magasin));
+}
+
+/**
+ * Les sept choix tels que l'écran peut les proposer à ce magasin. Un choix relié à un brouillon retiré (inactif)
+ * n'est plus proposé pour les prochaines ventes ; les anciennes ventes ne changent pas. Le choix 5 reste proposé
+ * tant qu'un de ses deux brouillons existe, avec les réponses possibles à « La commande est-elle déjà partie ? ».
+ */
+export function choixDisponibles(lignes: readonly LigneBrouillon[], magasin: string) {
+  const dispo = (cle: keyof typeof BROUILLONS) => brouillonPourMagasin(lignes.find((l) => l.id === BROUILLONS[cle]), magasin);
+  return CHOIX_DEPART.map((c) => {
+    const relies = (c.brouillons ?? []).filter(dispo);
+    return {
+      id: c.id, numero: c.numero, label: c.label, aide: c.aide, garde: c.garde, groupe: c.groupe,
+      disponible: !c.brouillons || relies.length > 0,
+      ...(c.id === "commande" ? { commandePartie: { oui: dispo("commande_passee"), non: dispo("commande_a_passer") } } : {}),
+    };
+  });
+}
+
+/**
+ * Ce que poste un raccourci « Cas particuliers ». Le renouvellement adapté et la dérogation créent une vente
+ * (choix « PEC à faire » + type de dossier). Les quatre autres partent d'une vente ou d'une demande qui existe
+ * déjà : l'écran renvoie vers les dossiers pour la choisir, « Nouvelle vente » n'en crée pas.
+ */
+export function raccourciVente(id: string): { champs: Record<string, string> } | { lien: string; parcours: string } | null {
+  const cas = CAS_PARTICULIERS.find((c) => c.id === id);
+  if (!cas) return null;
+  if (cas.id === "ra") return { champs: { choix: "pec", type: "Lunettes", type_optique: "Renouvellement avec adaptation (RA)" } };
+  if (cas.id === "derogation") return { champs: { choix: "pec", type: "Lunettes", type_optique: "Dérogation" } };
+  return { lien: "/espace/dossiers", parcours: PARCOURS[cas.parcours!] };
+}
