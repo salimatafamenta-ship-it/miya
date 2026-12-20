@@ -596,7 +596,10 @@ export function reponsesDepuis(parametres: Parametres | null | undefined, identi
   if (typeof fournisseurs === "string") reponses["stock.fournisseurs"] = fournisseurs.split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean);
   // L'identité enregistrée dans « Identité du magasin » fait foi
   for (const k of ["nom", "siret", "numero_adeli", "finess", "telephone", "email"]) if (identite[k]?.trim()) reponses[k] = identite[k]!.trim();
-  if (!reponses.adresse && identite.adresse?.trim()) reponses.adresse = identite.adresse.trim();
+  // L'adresse d'« Identité du magasin » (celle des devis) fait foi, sauf si elle commence par la rue relue dans les réglages
+  // (le formulaire l'a écrite lui-même) : une ancienne rue des réglages ne la remplace jamais. Sur une seule ligne : un champ texte n'en a qu'une.
+  const colonne = identite.adresse?.trim(), rue = texte(reponses.adresse);
+  if (colonne && !(rue && colonne.startsWith(rue))) reponses.adresse = colonne.replace(/\s*\n\s*/g, ", ");
   return { reponses, grilles: objet(p.grilles) as Record<string, Grille> };
 }
 
@@ -690,7 +693,8 @@ export function appliquerEnvoi(magasin: MagasinInscription, envoi: EnvoiInscript
   const avant = objet(p.inscription);
   const sortie = envoi?.sortie === "terminer" || envoi?.sortie === "quitter" || envoi?.sortie === "acces" ? envoi.sortie : null;
   // L'identité déjà enregistrée fait foi : un ancien compte dont l'adresse n'est que dans « Identité du magasin » la garde
-  const identite: Record<string, string | null | undefined> = { adresse: "adresse" in modifs && !texte(modifs.adresse as Valeur) ? "" : magasin.adresse };
+  // Une rue tapée dans le formulaire passe avant la colonne ; une rue vidée reste vide
+  const identite: Record<string, string | null | undefined> = { adresse: "adresse" in modifs ? "" : magasin.adresse };
   for (const k of COLONNES_IDENTITE) identite[k] = k in modifs ? texte(modifs[k] as Valeur) : magasin[k];
   const { reponses } = reponsesDepuis(p, identite);
 
@@ -714,7 +718,12 @@ export function appliquerEnvoi(magasin: MagasinInscription, envoi: EnvoiInscript
 
   const maj: Record<string, unknown> = { parametres: p };
   for (const k of COLONNES_IDENTITE) if (k in modifs) maj[k] = texte(modifs[k] as Valeur);
-  if (["adresse", "code_postal", "ville"].some((k) => k in modifs)) maj.adresse = adresseComplete(reponses);
+  // Colonne de l'adresse (devis, factures) : réécrite seulement avec une rue connue (une ville seule n'est pas une rue), et jamais
+  // par-dessus une adresse corrigée dans « Identité du magasin » que le formulaire n'a pas écrite (rue non retapée)
+  const colonne = magasin.adresse?.trim() ?? "", rueAvant = texte(objet(magasin.parametres).adresse as Valeur);
+  if (["adresse", "code_postal", "ville"].some((k) => k in modifs) && texte(reponses.adresse)
+    && ("adresse" in modifs || !colonne || (!!rueAvant && colonne.startsWith(rueAvant))))
+    maj.adresse = adresseComplete(reponses);
   const niveau = autonomieMagasin(p);
   if (niveau) maj.autonomie = niveau;
   if (sortie) maj.onboarding_termine = true;

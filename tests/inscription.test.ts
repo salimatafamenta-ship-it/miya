@@ -268,7 +268,7 @@ test("un ancien compte garde toutes ses réponses et son autonomie après un pas
   // Il ouvre « Compléter les réponses manquantes », répond à deux questions, en passe une, puis termine
   let { magasin, maj } = passer(depart, { reponses: { code_postal: "13000", ville: "Marseille" }, position: "1B", vue: "1A" });
   assert.equal("autonomie" in maj, false, "le niveau d'autonomie n'est jamais réécrit pour un ancien compte");
-  assert.equal(maj.adresse, "3 quai du Port, 13000 Marseille", "l'adresse d'« Identité du magasin » n'est pas remplacée par le seul code postal");
+  assert.equal(magasin.adresse, "3 quai du Port, 13000 Marseille", "l'adresse d'« Identité du magasin » n'est pas remplacée par le seul code postal");
   ({ magasin, maj } = passer(magasin, { reponses: {}, position: "1C", vue: "1B", plusTard: true }));
   assert.equal("autonomie" in maj, false);
   ({ magasin, maj } = passer(magasin, { reponses: { "auto.commande": AUTONOMIE[2].valeur, tiers_payant: "Sécu + mutuelle" }, position: "3E", vue: "3E", sortie: "terminer" }));
@@ -297,6 +297,41 @@ test("un ancien compte garde toutes ses réponses et son autonomie après un pas
   assert.match(String(apres.autorisations_miya), /Commander les verres : l'opticien s'en occupe lui-même/);
   assert.doesNotMatch(String(apres.autorisations_miya), /Sans réponse du magasin/);
   assert.deepEqual(depart, ANCIEN, "la ligne de départ n'est pas modifiée en place");
+});
+
+test("une ancienne rue des réglages ne remplace jamais l'adresse corrigée dans « Identité du magasin »", () => {
+  // L'ancien questionnaire avait écrit la rue dans les réglages ; l'adresse a ensuite été corrigée dans « Identité du magasin »
+  const m = { ...copie(ANCIEN), adresse: "14 rue Neuve, 75002 Paris", parametres: { ...copie(ANCIEN.parametres), adresse: "12 rue Ancienne" } };
+  assert.equal(reponsesDepuis(m.parametres, m as unknown as Record<string, string | null>).reponses.adresse, "14 rue Neuve, 75002 Paris", "le formulaire montre l'adresse en vigueur");
+  const { magasin, maj } = passer(m, { reponses: { code_postal: "75002", ville: "Paris" }, position: "1B", vue: "1A" });
+  assert.equal("adresse" in maj, false);
+  assert.equal(magasin.adresse, "14 rue Neuve, 75002 Paris");
+  assert.match(JSON.stringify((magasin.parametres as Record<string, unknown>).reglages_magasin), /14 rue Neuve, 75002 Paris/);
+  // Une adresse écrite par le formulaire suit, elle, les corrections faites dans le formulaire
+  const neuf: MagasinInscription = { parametres: {}, onboarding_termine: false, nom: "Nouveau magasin" };
+  let r = appliquerEnvoi(neuf, { reponses: { adresse: "12 rue des Lilas", code_postal: "75011", ville: "Paris" }, position: "1B", vue: "1A" }, CATALOGUE, DATE);
+  assert.equal(r.maj.adresse, "12 rue des Lilas\n75011 Paris");
+  r = appliquerEnvoi({ ...neuf, ...r.maj } as MagasinInscription, { reponses: { code_postal: "75012" }, position: "1B", vue: "1A" }, CATALOGUE, DATE);
+  assert.equal(r.maj.adresse, "12 rue des Lilas\n75012 Paris");
+  // Une rue tapée dans le formulaire passe avant l'adresse de la colonne
+  assert.equal(passer(m, { reponses: { adresse: "20 rue Autre" }, position: "1B", vue: "1A" }).maj.adresse, "20 rue Autre");
+});
+
+test("une ville seule n'est pas une rue : la colonne de l'adresse attend la rue", () => {
+  let magasin: MagasinInscription = { parametres: {}, onboarding_termine: false, nom: "Look Optique Paris" };
+  const envoyer = (reponses: Record<string, string>) => {
+    const { maj } = appliquerEnvoi(magasin, { reponses, position: "1B", vue: "1A" }, CATALOGUE, DATE);
+    magasin = { ...magasin, ...maj } as MagasinInscription;
+    return maj;
+  };
+  assert.equal("adresse" in envoyer({ ville: "Paris" }), false);
+  const relire = () => reponsesDepuis(magasin.parametres, magasin as unknown as Record<string, string | null>).reponses;
+  assert.equal(relire().adresse, undefined, "la rue reste sans réponse");
+  assert.equal("adresse" in envoyer({ code_postal: "75011" }), false);
+  assert.equal(relire().adresse, undefined);
+  assert.doesNotMatch(JSON.stringify((magasin.parametres as Record<string, unknown>).reglages_magasin), /Adresse \(numéro et rue\)/);
+  assert.equal(envoyer({ adresse: "12 rue de la Paix" }).adresse, "12 rue de la Paix\n75011 Paris");
+  assert.equal(relire().adresse, "12 rue de la Paix");
 });
 
 test("rouvrir le formulaire sans rien toucher ne change aucune réponse", () => {
