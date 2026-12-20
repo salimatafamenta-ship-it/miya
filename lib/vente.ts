@@ -355,3 +355,73 @@ export type FicheVente = NonNullable<ReturnType<typeof lireFiche>["fiche"]>;
 export function titreDeVente(titre: string, fiche: Pick<FicheVente, "client">): string {
   return titre.trim() || [fiche.client.nom.toLocaleUpperCase("fr"), fiche.client.prenom].filter(Boolean).join(" ").trim();
 }
+
+/**
+ * « Préparer sans envoyer » : écrit EN TÊTE des instructions de la mission. Le robot en service ne connaît pas
+ * `donnees.vente.mode` : c'est ce texte qui l'empêche de transmettre, commander ou facturer.
+ */
+export const CONSIGNE_SANS_ENVOI =
+  "PRÉPARER SANS ENVOYER — consigne prioritaire de l'opticien, valable pour toute cette mission et plus forte que la procédure ci-dessous : " +
+  "ne transmets RIEN à l'extérieur (aucune demande de prise en charge, aucun envoi à une mutuelle, à une plateforme, à un fournisseur ou à la Sécu, aucun e-mail), " +
+  "ne passe AUCUNE commande, ne crée, n'émets et n'envoie AUCUNE facture, ne valide aucun écran d'envoi. " +
+  "Prépare tout jusqu'au dernier écran sans valider, puis arrête-toi et préviens l'opticien (demander_prise_en_main) en lui disant ce qui est prêt.";
+
+const libelleDe = (l: readonly { id: string; label: string }[], id: string) => l.find((x) => x.id === id)?.label ?? id;
+const joindre = (morceaux: (string | false | null | undefined)[], sep = ", ") => morceaux.filter(Boolean).join(sep);
+
+/**
+ * Le bloc d'informations des six rubriques, écrit pour le robot (une ligne par sujet, seulement ce qui est rempli).
+ * Les choix d'origine (équipement, couverture, commande, correction OD/OG) ont déjà leurs lignes dans la mission.
+ */
+export function lignesFiche(f: FicheVente): string[] {
+  const c = f.client, o = f.organisme, a = f.apresAccord, cmd = a.commande;
+  const identite = joindre([c.nom && c.prenom ? `${c.nom.toLocaleUpperCase("fr")} ${c.prenom}` : c.nom || c.prenom,
+    c.naissance && `né(e) le ${dateFr(c.naissance)}`, c.telephone && `tél. ${c.telephone}`, c.email && `e-mail ${c.email}`, c.adresse && `adresse ${c.adresse}`]);
+  const plateforme = o.plateforme === PLATEFORME_AUTRE
+    ? `Autre${o.plateformeAutre ? ` (nom lu sur la carte : ${o.plateformeAutre})` : ""} — portail à faire confirmer par l'opticien, n'en choisis aucun toi-même`
+    : o.plateforme === PLATEFORME_INCONNUE ? "à identifier sur la carte (ne choisis pas un portail seulement parce qu'un accès existe)" : o.plateforme;
+  const articles = f.articles && libelleDe(CHOIX_ARTICLES, f.articles);
+  const suites = SUITES_APRES_ACCORD.filter((s) => a.suites[s.id]).map((s) => `${s.label} : ${libelleDe(QUI_FAIT, a.suites[s.id])}`);
+  const classement = a.classement.quand && (a.classement.quand === "jours" ? `${a.classement.valeur} jour(s) après l'accord, du lundi au vendredi`
+    : a.classement.quand === "date" ? `le ${dateFr(a.classement.valeur)}`
+    : joindre([libelleDe(CLASSEMENTS, a.classement.quand), a.classement.valeur], " : "));
+  const lignes = [
+    identite && `Identité du client : ${identite}`,
+    c.assure && `Assuré principal : ${c.assure}`,
+    joindre([c.adherent && `n° d'adhérent ${c.adherent}`, c.numeroClient && `n° client du logiciel ${c.numeroClient}`]),
+    f.visite.choix && `Visite : ${libelleDe(CHOIX_VISITE, f.visite.choix)}${f.visite.reference ? ` (${f.visite.reference})` : ""}`,
+    joindre([o.mutuelle && `Mutuelle : ${o.mutuelle}`, o.plateforme && `plateforme : ${plateforme}`, o.reseau && `réseau de soins : ${o.reseau}`]),
+    f.mutuelle2.nom && `Deuxième mutuelle : ${joindre([f.mutuelle2.nom, f.mutuelle2.plateforme && `plateforme ${f.mutuelle2.plateforme}`, f.mutuelle2.adherent && `n° d'adhérent ${f.mutuelle2.adherent}`])}. Deux cartes ne font pas deux ventes ; si elle exige facture et décompte de la première, attends la consigne de l'opticien.`,
+    (f.demande.reference || f.demande.date) && `Demande de prise en charge existante : ${joindre([f.demande.reference && `référence ${f.demande.reference}`, f.demande.date && `du ${dateFr(f.demande.date)}`])}`,
+    (f.accord.montant || f.accord.date || f.accord.validite) && `Accord reçu : ${joindre([f.accord.montant && `${f.accord.montant} €`, f.accord.date && `le ${dateFr(f.accord.date)}`, f.accord.validite && `valable jusqu'au ${dateFr(f.accord.validite)}`])}`,
+    (f.facture.numero || f.facture.date || f.facture.envoyee) && `Facture existante : ${joindre([f.facture.numero && `n° ${f.facture.numero}`, f.facture.date && `du ${dateFr(f.facture.date)}`, f.facture.envoyee === "oui" ? "déjà envoyée à la mutuelle" : f.facture.envoyee === "non" && "pas encore envoyée à la mutuelle"])}`,
+    f.equipements.length && `Équipements en plus : ${f.equipements.join(", ")}`,
+    articles && `Articles : ${articles}`,
+    (f.correction.date || f.correction.prescripteur) && `Ordonnance : ${joindre([f.correction.date && `du ${dateFr(f.correction.date)}`, f.correction.prescripteur && `prescripteur ${f.correction.prescripteur}`])}`,
+    (f.monture.designation || f.monture.prix) && `Monture : ${joindre([f.monture.designation, f.monture.prix && `${f.monture.prix} €`])}`,
+    (f.verres.designation || f.verres.verrier) && `Verres : ${joindre([f.verres.designation, f.verres.verrier && `verrier ${f.verres.verrier}`])}`,
+    (f.lentilles.od || f.lentilles.og || f.lentilles.boites) && `Lentilles : ${joindre([f.lentilles.od && `OD ${f.lentilles.od}`, f.lentilles.og && `OG ${f.lentilles.og}`, f.lentilles.boites && `boîtes ${f.lentilles.boites}`], " ; ")}`,
+    (cmd.fournisseur || cmd.reference || cmd.date || cmd.livraison) && `Commande déjà passée : ${joindre([cmd.fournisseur && `fournisseur ${cmd.fournisseur}`, cmd.reference && `référence ${cmd.reference}`, cmd.date && `du ${dateFr(cmd.date)}`, cmd.livraison && `livraison prévue le ${dateFr(cmd.livraison)}`])}`,
+    cmd.reprise && `Commande en attente, reprise à : ${cmd.reprise}`,
+    cmd.consignes && `Consignes de commande : ${cmd.consignes}`,
+    classement && `Classer « À facturer » : ${classement}. Le classement n'émet pas de facture.`,
+    (a.devis.exige || a.devis.etat) && `Devis signé : ${joindre([a.devis.exige && libelleDe(DEVIS_SIGNE, a.devis.exige), a.devis.etat && `état ${libelleDe(ETATS_DEVIS, a.devis.etat).toLocaleLowerCase("fr")}`])}`,
+    suites.length && `Qui fait la suite : ${suites.join(" ; ")}`,
+    f.exceptions.racPlafond && `Plafond de reste à charge pour cette vente : ${f.exceptions.racPlafond} % du total net`,
+    f.exceptions.budget && `Budget du devis pour cette vente : ${f.exceptions.budget} €`,
+    f.exceptions.validerAvantEnvoi && "Validation avant envoi demandée pour cette vente : prépare, n'envoie rien et demande la validation de l'opticien avant chaque envoi.",
+    f.debut.quand && f.debut.quand !== "maintenant" && `Début souhaité : ${joindre([libelleDe(DEBUTS, f.debut.quand), f.debut.valeur], " : ")}`,
+    f.priorite && f.priorite !== "normale" && `Priorité : ${libelleDe(PRIORITES, f.priorite).toLocaleLowerCase("fr")} (elle ne change aucune autorisation)`,
+    f.notes && `Remarques : ${f.notes}`,
+  ];
+  return lignes.filter((l): l is string => typeof l === "string" && !!l);
+}
+
+/** Les champs d'origine du dossier (lib/dossiers.ts, CHAMPS) que les rubriques remplissent. Une valeur vide n'est pas écrite. */
+export function champsDepuisFiche(f: FicheVente): Record<string, string> {
+  return Object.fromEntries(Object.entries({
+    mutuelle: f.organisme.mutuelle, numero_pec: f.demande.reference,
+    monture: f.monture.designation, prix_monture: f.monture.prix, verres: f.verres.designation,
+    transition: f.transition, couleur: f.transition === "Oui" ? f.couleur : "",
+  }).filter(([, v]) => v));
+}

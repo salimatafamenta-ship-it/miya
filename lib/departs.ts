@@ -2,6 +2,7 @@
 // et leur lien durable avec ce qui existe déjà dans Miya. Le lien se fait par identifiant, jamais par le nom
 // ni par la position : renommer ou réordonner un parcours ou un brouillon ne casse rien.
 import type { Etape } from "./dossiers";
+import { consigneDecision, decisionPour, type Decision, type IdOperation } from "./autorisations";
 
 /** Les 15 parcours publiés par la créatrice, dans l'ordre du cahier. */
 export const PARCOURS = {
@@ -268,4 +269,84 @@ export function raccourciVente(id: string): { champs: Record<string, string> } |
   if (cas.id === "ra") return { champs: { choix: "pec", type: "Lunettes", type_optique: "Renouvellement avec adaptation (RA)" } };
   if (cas.id === "derogation") return { champs: { choix: "pec", type: "Lunettes", type_optique: "Dérogation" } };
   return { lien: "/espace/dossiers", parcours: PARCOURS[cas.parcours!] };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Autorisations : ce que la vente peut entraîner, et ce que le magasin a confié à Miya pour chaque opération.
+
+/** « Qui fait la suite ? » d'une vente, réponse par réponse (même valeurs que les décisions). */
+export type SuitesVente = Partial<Record<"facture" | "envoiMutuelle" | "teletransmission" | "paiements", Decision | "">>;
+const SUITE_DE: Partial<Record<IdOperation, keyof SuitesVente>> = {
+  "auto.facture": "facture", "auto.envoi_facture": "envoiMutuelle", "auto.teletransmission": "teletransmission",
+  "auto.relance": "paiements", "auto.lettrage": "paiements",
+};
+const ORDRE: Record<Decision, number> = { jamais: 0, valider: 1, seule: 2 };
+const plusPrudente = (a: Decision, b: Decision): Decision => (ORDRE[a] <= ORDRE[b] ? a : b);
+
+export type ContexteAutorisations = {
+  /** Équipement principal de la vente (« Lunettes », « Lentilles », « Autre »). */
+  equipement: string;
+  /** La commande des verres : « miya », « opticien » (déjà commandé, en attente, aucune commande comptent ici), ou rien. */
+  commande?: "miya" | "opticien" | null;
+  commandePartie?: boolean | null;
+  derogation?: boolean;
+  suites?: SuitesVente;
+  /** « Validation avant envoi » demandée pour cette vente. */
+  validerAvantEnvoi?: boolean;
+};
+
+/**
+ * Les opérations qu'un choix peut entraîner, la principale d'abord (null : le choix ne fait que consulter et suivre).
+ * « L'opticien commande » retire seulement la commande : la demande de prise en charge reste l'opération principale.
+ */
+export function operationsDuChoix(id: ChoixDepart["id"], c: ContexteAutorisations): { principale: IdOperation | null; operations: IdOperation[] } {
+  const lentilles = c.equipement === "Lentilles";
+  const commande: IdOperation[] = c.commande === "miya" ? [lentilles ? "auto.commande_lentilles" : "auto.commande"] : [];
+  switch (id) {
+    case "devis": return { principale: "auto.devis", operations: ["auto.devis", "auto.visite"] };
+    case "pec": {
+      const ops: IdOperation[] = ["auto.pec", ...(c.derogation ? ["auto.derogation" as const] : []), "auto.visite", "auto.devis", "auto.vente", ...commande, "auto.facture"];
+      return { principale: "auto.pec", operations: ops };
+    }
+    case "pec_envoyee": return { principale: null, operations: ["auto.vente", ...commande] };
+    case "accord_recu": return { principale: "auto.vente", operations: ["auto.vente", ...commande, "auto.facture"] };
+    case "commande": {
+      if (c.commandePartie === false) {
+        const ops: IdOperation[] = [lentilles ? "auto.commande_lentilles" : "auto.commande", "auto.relance_fournisseur"];
+        return { principale: ops[0], operations: ops };
+      }
+      return { principale: null, operations: ["auto.relance_fournisseur"] };
+    }
+    case "facturer": return { principale: "auto.facture", operations: ["auto.facture", "auto.envoi_facture", "auto.teletransmission"] };
+    case "facture": return { principale: null, operations: ["auto.envoi_facture", "auto.relance", "auto.lettrage"] };
+  }
+}
+
+export type AutorisationVente = { operation: IdOperation; decision: Decision; consigne: string; exception?: string };
+
+/**
+ * Ce que Miya a le droit de faire pour cette vente, opération par opération. Une réponse donnée pour cette vente ne
+ * peut que rendre Miya plus prudente que la règle du magasin, jamais l'autoriser davantage : « Miya le fait seule »
+ * choisi pour la vente alors que le magasin demande sa validation reste « Miya prépare, je valide ».
+ */
+export function autorisationsDuChoix(
+  id: ChoixDepart["id"], c: ContexteAutorisations, parametres: Record<string, unknown> | null | undefined, autonomieGlobale?: string | null,
+) {
+  const { principale, operations } = operationsDuChoix(id, c);
+  const lignes: AutorisationVente[] = [...new Set(operations)].map((operation) => {
+    const magasin = decisionPour(operation, parametres, autonomieGlobale);
+    let decision = magasin, exception: string | undefined;
+    const suite = SUITE_DE[operation] && c.suites?.[SUITE_DE[operation]!];
+    if (suite) {
+      decision = plusPrudente(magasin, suite);
+      if (suite !== magasin) exception = ORDRE[suite] < ORDRE[magasin] ? "exception pour cette vente" : "la règle du magasin reste plus prudente que le choix de cette vente";
+    }
+    if (c.commande === "miya" && (operation === "auto.commande" || operation === "auto.commande_lentilles") && magasin === "jamais") {
+      exception = "la règle du magasin réserve la commande à l'opticien : Miya ne commande pas, même si cette vente le prévoyait";
+    }
+    if (c.validerAvantEnvoi && decision === "seule") { decision = "valider"; exception = "validation avant envoi demandée pour cette vente"; }
+    return { operation, decision, consigne: consigneDecision(operation, decision), ...(exception ? { exception } : {}) };
+  });
+  const p = principale ? lignes.find((l) => l.operation === principale)! : null;
+  return { principale: p, lignes, preparerSeulement: p?.decision === "jamais" };
 }
