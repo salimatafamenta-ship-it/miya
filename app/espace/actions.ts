@@ -15,7 +15,7 @@ import { rangerDocument } from "@/lib/missions";
 import { verifierOperationVente } from "@/lib/vente-garde";
 import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { reprendreSiDocument } from "@/lib/attente";
-import { CONDITIONS_VENTE, CONSIGNE_SANS_ENVOI, COUVERTURES, consigneDebut, MODE_SANS_ENVOI, RESPONSABLES_VERRES, TYPES_OPTIQUES, champsDepuisFiche, consigneCommande, ligneCorrection, lignesFiche, lireFiche, lireVente, modeDeVente, pieceRangee, sansVides, suiteDeVente, titreDeVente, TYPES_PIECE_VENTE } from "@/lib/vente";
+import { CONDITIONS_VENTE, CONSIGNE_SANS_ENVOI, COUVERTURES, consigneDebut, ficheSansEnvoi, MODE_SANS_ENVOI, RESPONSABLES_VERRES, TYPES_OPTIQUES, champsDepuisFiche, consigneCommande, ligneCorrection, lignesFiche, lireFiche, lireVente, modeDeVente, pieceRangee, sansVides, suiteDeVente, titreDeVente, TYPES_PIECE_VENTE } from "@/lib/vente";
 import { autorisationsDuChoix, autorisationsSansEnvoi, consigneApresAccord, consignesDuChoix, etapeDuChoix, lireDepart, type CibleDepart, type LigneBrouillon } from "@/lib/departs";
 import { brouillonDuMagasin } from "@/lib/departs-serveur";
 import { libelleOperation } from "@/lib/autorisations";
@@ -332,7 +332,7 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     lignesAut && `Autorisations pour cette vente (à respecter strictement) :\n${lignesAut.map((l) => `- ${l.consigne}${l.exception ? ` (${l.exception})` : ""}`).join("\n")}`,
     choix && consigneApresAccord(choix.id, habitudes.apresAccord),
     `Client : ${titre}`, `Type : ${type}`,
-    ...lignesFiche(fiche),
+    ...lignesFiche(sansEnvoi ? ficheSansEnvoi(fiche) : fiche),
     ligneCorrection({ od: fiche.correction.od, og: fiche.correction.og, ra: cible?.depart === "ra", piecesJointes: docs.ids.length > 0 }),
     v.transition === "Oui" && `Transition ${v.couleur || ""}`.trim(),
     commandeVerres,

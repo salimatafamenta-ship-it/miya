@@ -430,6 +430,15 @@ export function lignesFiche(f: FicheVente): string[] {
   return lignes.filter((l): l is string => typeof l === "string" && !!l);
 }
 
+/**
+ * « Préparer sans envoyer » : « Qui fait la suite » ne peut pas dire « Miya le fait seule » dans la mission (la fiche
+ * enregistrée garde le choix de l'opticien). « Miya le fait seule » y devient « Miya prépare, je valide ».
+ */
+export function ficheSansEnvoi(f: FicheVente): FicheVente {
+  const suites = Object.fromEntries(Object.entries(f.apresAccord.suites).map(([k, v]) => [k, v === "seule" ? "valider" : v])) as FicheVente["apresAccord"]["suites"];
+  return { ...f, apresAccord: { ...f.apresAccord, suites } };
+}
+
 /** Les champs d'origine du dossier (lib/dossiers.ts, CHAMPS) que les rubriques remplissent. Une valeur vide n'est pas écrite. */
 export function champsDepuisFiche(f: FicheVente): Record<string, string> {
   return Object.fromEntries(Object.entries({

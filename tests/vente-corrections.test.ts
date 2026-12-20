@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MARQUE_DEPART, consigneDepartParcours, departDansParcours } from "../lib/points-depart";
-import { consigneDebut } from "../lib/vente";
+import { consigneDebut, ficheSansEnvoi, lignesFiche, lireFiche } from "../lib/vente";
 import { formulaireDeLigne } from "../lib/vente-lot";
 
 const etapes = [
@@ -47,4 +47,17 @@ test("plusieurs dossiers : la plateforme « Autre » part avec le nom lu sur la 
   assert.equal(f.get("apres_garanties"), "validation");
   // Aucun traitement de verres n'est ajouté par le lot
   assert.equal(f.get("paire_ordonnance_antireflet"), null);
+});
+
+test("préparer sans envoyer : « Qui fait la suite » ne dit jamais « Miya le fait seule » dans la mission", () => {
+  const f = new FormData();
+  f.set("suite_paiements", "seule");
+  f.set("suite_facture", "jamais");
+  const fiche = lireFiche(f).fiche!;
+  assert.match(lignesFiche(fiche).join("\n"), /Suivi des paiements : Miya le fait seule/);
+  const sans = lignesFiche(ficheSansEnvoi(fiche)).join("\n");
+  assert.doesNotMatch(sans, /Miya le fait seule/);
+  assert.match(sans, /Suivi des paiements : Miya prépare, je valide/);
+  assert.match(sans, /Émission de la facture : Je m’en occupe/);
+  assert.equal(fiche.apresAccord.suites.paiements, "seule"); // la fiche enregistrée garde le choix
 });
