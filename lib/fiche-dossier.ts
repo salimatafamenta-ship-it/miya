@@ -1,0 +1,365 @@
+// Fiche dossier : ce qui s'affiche dans les six onglets, calculé à partir de ce qui est déjà enregistré.
+// Fonctions pures (aucune lecture en base, aucune écriture). Règle commune : rien d'inventé, une information
+// absente s'affiche « non renseigné ».
+import { ETAPE_LIBELLE } from "./dossiers";
+import { commandeDeLaPaire, garantieConfirmee, type SuiviVente } from "./vente-suivi";
+
+export const NON_RENSEIGNE = "non renseigné";
+
+export type LigneInfo = { label: string; valeur: string; absent?: boolean; detail?: string };
+
+const texte = (v: unknown) => (typeof v === "string" ? v.trim() : typeof v === "number" && Number.isFinite(v) ? String(v) : "");
+const objet = (v: unknown): Record<string, unknown> =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+const ligne = (label: string, valeur: unknown, detail?: string): LigneInfo => {
+  const v = texte(valeur);
+  return v ? { label, valeur: v, ...(detail ? { detail } : {}) } : { label, valeur: NON_RENSEIGNE, absent: true, ...(detail ? { detail } : {}) };
+};
+
+export const euro = (v: unknown) => {
+  const n = typeof v === "string" ? Number(v.replace(",", ".")) : Number(v);
+  return v !== null && v !== undefined && v !== "" && Number.isFinite(n)
+    ? n.toLocaleString("fr-FR", { style: "currency", currency: "EUR" }) : NON_RENSEIGNE;
+};
+export const jour = (v: unknown) => {
+  const d = typeof v === "string" && v ? new Date(v) : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" }) : NON_RENSEIGNE;
+};
+
+// ---------------------------------------------------------------- Documents
+
+export const FILTRES_DOCUMENTS = [
+  { id: "tous", label: "Tous" }, { id: "manquants", label: "Manquants" },
+  { id: "imprimer", label: "À imprimer" }, { id: "signer", label: "À faire signer" },
+] as const;
+export type FiltreDocuments = (typeof FILTRES_DOCUMENTS)[number]["id"];
+
+export type ClasseDocument = { genre: string | null; aImprimer: boolean; aFaireSigner: boolean };
+
+/**
+ * Range un document d'après son nom (le type choisi au dépôt est écrit devant le nom du fichier) et sa provenance.
+ * Aucune colonne ne dit « à imprimer » ou « à signer » : la règle est volontairement simple et lisible.
+ *  - à faire signer : un devis qui n'est pas encore signé, un mandat, un document nommé « à signer » ;
+ *  - à imprimer : fiche atelier, accord, devis à signer, facture, et tout ce que Miya a créé elle-même.
+ */
+export function classerDocument(doc: { nom: string; source?: string | null }): ClasseDocument {
+  const n = doc.nom.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const signe = /\bsigne(e|s|es)?\b/.test(n);
+  const genre = /fiche[ _-]?atelier/.test(n) ? "Fiche atelier"
+    : /\bdevis\b/.test(n) ? (signe ? "Devis signé" : "Devis")
+    : /\bfacture\b/.test(n) ? "Facture"
+    : /\baccord\b|\bpec\b|prise en charge/.test(n) ? "Accord PEC"
+    : /ordonnance|\bordo\b|prescri/.test(n) ? "Ordonnance"
+    : /vitale|attestation/.test(n) ? "Attestation Vitale"
+    : /mutuelle|tiers[ _-]?payant/.test(n) ? "Carte mutuelle"
+    : /\bmandat\b/.test(n) ? "Mandat"
+    : null;
+  const aFaireSigner = !signe && (genre === "Devis" || genre === "Mandat" || /a (faire )?signer/.test(n));
+  const aImprimer = aFaireSigner || genre === "Fiche atelier" || genre === "Accord PEC" || genre === "Facture" || doc.source === "genere";
+  return { genre, aImprimer, aFaireSigner };
+}
+
+/** Documents que Miya attend pour ce dossier (liste écrite quand le dossier passe « En attente de document »). */
+export function documentsManquants(attente: unknown): string[] {
+  const liste = objet(attente).documents;
+  return Array.isArray(liste) ? liste.map(texte).filter(Boolean) : [];
+}
+
+/** Délai existant de la plateforme (lib/attente.ts) : sans document, le dossier est classé « Sans suite ». */
+export const JOURS_SANS_SUITE = 15;
+
+// ---------------------------------------------------------------- Parcours
+
+export type EtapeParcours = { id: string; libelle: string; blocage?: string };
+export type EtatParcours = {
+  cle: "pret" | "lancee" | "en_cours" | "bloque" | "termine";
+  libelle: string;
+  ton: "" | "attention" | "succes";
+  /** Ce qui se passe, ou ce qui manque pour un parcours bloqué. */
+  detail: string;
+};
+
+const MISSION_ACTIVE = ["a_valider", "en_attente", "en_cours", "prise_en_main"];
+const MISSION_BLOQUEE = ["besoin_humain", "attente_document", "pause_budget", "echec", "annulee"];
+export const MISSION_LIBELLE: Record<string, string> = {
+  a_valider: "à valider", en_attente: "en attente", en_cours: "en cours", prise_en_main: "prise en main",
+  terminee: "terminée", echec: "échec", besoin_humain: "besoin de vous", attente_document: "en attente de document",
+  annulee: "annulée", pause_budget: "en pause (budget)",
+};
+
+/**
+ * Où en est le parcours : « Parcours prêt » (rien de lancé) se distingue d'une « Mission lancée ».
+ * `etapes` vide = vente sans parcours détaillé : seules les missions du dossier comptent.
+ */
+export function etatParcours(o: {
+  etapes: readonly EtapeParcours[];
+  statuts: ReadonlyMap<string, string>;
+  confirmees: ReadonlySet<string>;
+  /** Statuts de toutes les missions du dossier, de la plus récente à la plus ancienne. */
+  missionsDossier?: readonly string[];
+}): EtatParcours {
+  if (!o.etapes.length) {
+    const missions = o.missionsDossier ?? [];
+    const derniere = missions[0];
+    if (!derniere) return { cle: "pret", libelle: "Parcours prêt", ton: "", detail: "Aucune mission n’est lancée pour l’instant." };
+    if (MISSION_ACTIVE.includes(derniere)) {
+      return { cle: "lancee", libelle: "Mission lancée", ton: derniere === "a_valider" || derniere === "prise_en_main" ? "attention" : "",
+        detail: `Mission ${MISSION_LIBELLE[derniere] ?? derniere}.` };
+    }
+    if (MISSION_BLOQUEE.includes(derniere)) {
+      return { cle: "bloque", libelle: "Parcours bloqué", ton: "attention", detail: `La dernière mission est ${MISSION_LIBELLE[derniere] ?? derniere}.` };
+    }
+    return { cle: "termine", libelle: "Mission terminée", ton: "succes", detail: "La dernière mission est terminée." };
+  }
+  const suivante = o.etapes.find((e) => !o.confirmees.has(e.id) && o.statuts.get(e.id) !== "terminee");
+  if (!suivante) return { cle: "termine", libelle: "Parcours terminé", ton: "succes", detail: "Toutes les étapes sont réalisées." };
+  if (suivante.blocage) {
+    return { cle: "bloque", libelle: "Parcours bloqué", ton: "attention", detail: `« ${suivante.libelle} » : ${suivante.blocage}` };
+  }
+  const statut = o.statuts.get(suivante.id);
+  if (statut && MISSION_BLOQUEE.includes(statut)) {
+    return { cle: "bloque", libelle: "Parcours bloqué", ton: "attention",
+      detail: `« ${suivante.libelle} » : la mission est ${MISSION_LIBELLE[statut] ?? statut}.` };
+  }
+  if (statut) {
+    return { cle: "lancee", libelle: "Mission lancée", ton: statut === "a_valider" || statut === "prise_en_main" ? "attention" : "",
+      detail: `« ${suivante.libelle} » : mission ${MISSION_LIBELLE[statut] ?? statut}.` };
+  }
+  const commence = o.etapes.some((e) => o.confirmees.has(e.id) || o.statuts.has(e.id));
+  return commence
+    ? { cle: "en_cours", libelle: "Parcours en cours", ton: "", detail: `Étape suivante : ${suivante.libelle}.` }
+    : { cle: "pret", libelle: "Parcours prêt", ton: "", detail: `Rien n’est encore lancé. Première étape : ${suivante.libelle}.` };
+}
+
+// ---------------------------------------------------------------- Mission qui attend l'opticien
+
+export type MissionFiche = {
+  id: string; titre: string; statut: string; journal?: unknown; resultat?: unknown;
+  /** Le robot a bloqué la reprise : une action sensible a peut-être déjà été faite. */
+  repriseAVerifier?: boolean;
+};
+export type Blocage = {
+  id: string; titre: string; statut: string;
+  /** Pourquoi la mission attend. */
+  motif: string;
+  /** Dernière étape notée par le robot avant de s'arrêter. */
+  etape: string | null;
+  /** Commandes qui existent déjà pour cet état (aucune n'est inventée ici). */
+  commandes: ("repondre" | "prendre_la_main" | "rendre_la_main" | "reprendre" | "verifier_reprendre" | "valider" | "ajouter_document")[];
+};
+
+const QUESTION = /^🙋 (?:Claude|Miya) vous passe la main : /;
+const STATUTS_BLOCAGE = ["a_valider", "prise_en_main", "besoin_humain", "attente_document", "pause_budget"];
+
+/** Une mission attend-elle l'opticien ? Rend le motif, l'étape exacte et les commandes disponibles ; sinon null. */
+export function blocageMission(m: MissionFiche, o: { manquants?: string[]; derniere?: boolean } = {}): Blocage | null {
+  // Un échec ne compte que pour la mission la plus récente du dossier (les anciennes ont été remplacées)
+  if (!STATUTS_BLOCAGE.includes(m.statut) && !(m.statut === "echec" && o.derniere)) return null;
+  const journal = (Array.isArray(m.journal) ? m.journal : []).map((e) => texte(objet(e).texte)).filter(Boolean);
+  const question = [...journal].reverse().find((t) => QUESTION.test(t))?.replace(QUESTION, "") ?? null;
+  const etape = [...journal].reverse().find((t) => !QUESTION.test(t)) ?? null;
+  const r = objet(m.resultat);
+  const raison = texte(r.raison) || texte(r.erreur) || texte(r.resume);
+  const base = { id: m.id, titre: m.titre, statut: m.statut, etape };
+  switch (m.statut) {
+    case "a_valider":
+      return { ...base, motif: "Cette mission attend votre validation avant de partir.", commandes: ["valider"] };
+    case "prise_en_main":
+      return { ...base, motif: question ? `Miya vous a passé la main : ${question}` : "Miya vous a passé la main.",
+        commandes: ["prendre_la_main", "rendre_la_main", "repondre"] };
+    case "attente_document":
+      return { ...base, motif: o.manquants?.length ? `Il manque : ${o.manquants.join(", ")}.` : raison || "Miya attend un document pour continuer.",
+        commandes: ["ajouter_document", "reprendre"] };
+    case "pause_budget":
+      return { ...base, motif: "La mission est en pause : son plafond de dépense est atteint. Rien n’est perdu.", commandes: ["reprendre"] };
+    case "echec":
+      return { ...base, motif: raison ? `La mission s’est arrêtée : ${raison}` : "La mission s’est arrêtée sans aboutir.", commandes: ["reprendre", "repondre"] };
+    default:
+      return m.repriseAVerifier
+        ? { ...base, motif: "Avant de reprendre, vérifiez sur la plateforme le résultat de la dernière opération : elle a peut-être déjà été faite.",
+          commandes: ["verifier_reprendre", "repondre"] }
+        : { ...base, motif: question ? `Miya a besoin de vous : ${question}` : raison || "Miya a besoin de vous pour continuer.",
+          commandes: ["repondre", "reprendre"] };
+  }
+}
+
+// ---------------------------------------------------------------- Vue d'ensemble
+
+export type ProchaineAction = { texte: string; cible: "conversation" | "documents" | "parcours" | "taches" | null };
+
+/** La prochaine action, dans cet ordre : question en attente, mission bloquée, document manquant, parcours, tâche. */
+export function prochaineAction(o: {
+  question?: string | null; blocage?: Blocage | null; manquants?: string[];
+  etapeSuivante?: string | null; premiereTache?: string | null;
+}): ProchaineAction {
+  if (o.question) return { texte: `Répondre à Miya : ${o.question}`, cible: "conversation" };
+  if (o.manquants?.length) return { texte: `Ajouter ${o.manquants.join(", ")} dans « Documents ».`, cible: "documents" };
+  if (o.blocage) return { texte: o.blocage.motif, cible: o.blocage.commandes.includes("repondre") ? "conversation" : null };
+  if (o.etapeSuivante) return { texte: `Étape suivante du parcours : ${o.etapeSuivante}.`, cible: "parcours" };
+  if (o.premiereTache) return { texte: o.premiereTache, cible: "taches" };
+  return { texte: "Aucune action en attente.", cible: null };
+}
+
+/** L'échéance la plus utile parmi ce qui est enregistré (document attendu, validité d'un accord, échéance d'une facture). */
+export function echeanceDossier(o: {
+  etape: string; attente?: unknown;
+  pecs?: { statut: string; date_validite?: string | null; organisme?: string | null }[];
+  factures?: { numero: string; statut: string; echeance?: string | null }[];
+}): string {
+  const depuis = texte(objet(o.attente).depuis);
+  if (o.etape === "attente_document" && depuis && !Number.isNaN(new Date(depuis).getTime())) {
+    const limite = new Date(new Date(depuis).getTime() + JOURS_SANS_SUITE * 86400_000).toISOString();
+    return `Sans document, classé « Sans suite » le ${jour(limite)}.`;
+  }
+  const accord = (o.pecs ?? []).find((p) => p.statut === "accordee" && p.date_validite);
+  if (accord) return `Accord ${texte(accord.organisme) || "de prise en charge"} valable jusqu’au ${jour(accord.date_validite)}.`;
+  const facture = (o.factures ?? []).find((f) => !["payee", "annulee", "brouillon"].includes(f.statut) && f.echeance);
+  if (facture) return `Facture ${facture.numero} à régler avant le ${jour(facture.echeance)}.`;
+  return NON_RENSEIGNE;
+}
+
+// ---------------------------------------------------------------- Équipements
+
+export type VueCourte = { id: "ordonnance" | "monture_verres" | "lentilles" | "commande"; titre: string; lignes: LigneInfo[] };
+
+const mesures = (o: unknown) => {
+  const c = objet(o);
+  const parts = [texte(c.sphere), texte(c.cylindre) && `(${texte(c.cylindre)})`, texte(c.axe) && `${texte(c.axe)}°`,
+    texte(c.addition) && `add ${texte(c.addition)}`].filter(Boolean);
+  return parts.join(" ");
+};
+
+/**
+ * Vues courtes de l'onglet Équipements, à partir de `champs`, `champs.vente` et `champs.vente_suivi`.
+ * OD puis OG, toujours dans cet ordre.
+ */
+export function vuesEquipement(o: {
+  type: string | null; champs: unknown;
+  sousDossiers?: { type: string }[]; documents?: { nom: string }[];
+}): VueCourte[] {
+  const champs = objet(o.champs);
+  const vente = objet(champs.vente);
+  const suivi = objet(champs.vente_suivi) as SuiviVente;
+  const commande = objet(vente.commande);
+  const paires = (Array.isArray(commande.paires) ? commande.paires : []).map(objet);
+  const type = o.type ?? "Lunettes";
+  const lentillesSeules = type === "Lentilles";
+  const vues: VueCourte[] = [];
+
+  const ordonnance = (o.documents ?? []).find((d) => classerDocument(d).genre === "Ordonnance");
+  const infos = objet(vente.informations);
+  vues.push({ id: "ordonnance", titre: "Ordonnance", lignes: [
+    ...(lentillesSeules ? [] : [ligne("Type de dossier", vente.typeOptique)]),
+    ligne("Ordonnance jointe", ordonnance?.nom, ordonnance ? undefined : "L’ordonnance est rangée dans votre logiciel puis supprimée de Miya."),
+    ligne("OD", texte(infos.od) || texte(vente.od) || texte(champs.od)),
+    ligne("OG", texte(infos.og) || texte(vente.og) || texte(champs.og)),
+  ] });
+
+  if (!lentillesSeules) {
+    vues.push({ id: "monture_verres", titre: "Monture et verres", lignes: [
+      ligne("Monture", champs.monture),
+      { ...ligne("Prix monture", champs.prix_monture), ...(texte(champs.prix_monture) ? { valeur: euro(champs.prix_monture) } : {}) },
+      ligne("Verres", champs.verres),
+      ligne("Transition", [texte(champs.transition), texte(champs.transition) === "Oui" && texte(champs.couleur)].filter(Boolean).join(" · ")),
+      ...paires.map((p, i) => ligne(`Paire ${i + 1}`, [
+        p.source === "ordonnance" ? "Correction de l’ordonnance" : `Autre correction · OD ${mesures(p.od) || NON_RENSEIGNE} · OG ${mesures(p.og) || NON_RENSEIGNE}`,
+        texte(p.transition) && `Transition ${texte(p.transition).toLocaleLowerCase("fr")}${texte(p.couleur) ? ` ${texte(p.couleur).toLocaleLowerCase("fr")}` : ""}`,
+        texte(p.antireflet), texte(p.instructions),
+      ].filter(Boolean).join(" · "))),
+    ] });
+  }
+
+  const sousLentilles = (o.sousDossiers ?? []).filter((s) => s.type === "Lentilles").length;
+  if (lentillesSeules || vente.avecLentilles === true || sousLentilles > 0) {
+    vues.push({ id: "lentilles", titre: "Lentilles", lignes: [
+      ligne("Dossier", lentillesSeules ? "Ce dossier concerne les lentilles."
+        : sousLentilles ? `${sousLentilles} sous-dossier${sousLentilles > 1 ? "s" : ""} lentilles (liste ci-dessus)` : "Lentilles demandées avec les lunettes"),
+      ...(lentillesSeules ? [ligne("Lentilles", champs.verres)] : []),
+    ] });
+  }
+
+  if (!lentillesSeules || texte(commande.responsable)) {
+    vues.push({ id: "commande", titre: "Commande", lignes: [
+      ligne("Qui commande les verres", commande.responsable),
+      ...paires.map((p, i) => {
+        const c = commandeDeLaPaire(suivi, p.id, i + 1);
+        return c
+          ? ligne(`Paire ${i + 1}`, `Commande confirmée · référence ${c.reference}${c.confirmeeLe ? ` · le ${jour(c.confirmeeLe)}` : ""}`)
+          : ligne(`Paire ${i + 1}`, "Commande à confirmer");
+      }),
+    ] });
+  }
+  return vues;
+}
+
+/** Garanties vérifiées et parts enregistrées, pour l'onglet Prise en charge. */
+export function vuesPriseEnCharge(champsDossier: unknown): { garanties: LigneInfo[] | null; tiersPayant: LigneInfo[] } {
+  const champs = objet(champsDossier);
+  const vente = objet(champs.vente);
+  const suivi = objet(champs.vente_suivi) as SuiviVente;
+  const bilan = garantieConfirmee.safeParse(suivi.garanties);
+  const montant = (label: string, v: unknown) => (texte(v) ? { label, valeur: euro(v) } : ligne(label, ""));
+  return {
+    garanties: vente.garanties ? [
+      bilan.success ? { label: "Remboursement vérifié", valeur: euro(bilan.data.remboursementCentimes / 100) }
+        : ligne("Remboursement vérifié", suivi.garanties && "indisponibles" in suivi.garanties ? "Garanties indisponibles ou contradictoires" : ""),
+      bilan.success ? { label: "Reste à charge vérifié", valeur: euro(bilan.data.resteCentimes / 100) } : ligne("Reste à charge vérifié", ""),
+      ligne("Après les garanties", objet(vente.garanties).apres === "validation" ? "Attendre votre validation avant de facturer"
+        : objet(vente.garanties).apres === "directe" ? "Facturer après vérification des conditions" : ""),
+    ] : null,
+    tiersPayant: [
+      ligne("Couverture", vente.couverture), ligne("Mutuelle", champs.mutuelle), ligne("Plateforme", vente.plateforme),
+      ligne("N° PEC", champs.numero_pec), montant("Part Sécu", champs.part_secu), montant("Part mutuelle", champs.part_mutuelle),
+      montant("Reste à charge", champs.reste_a_charge),
+    ],
+  };
+}
+
+// ---------------------------------------------------------------- Facturation et paiements
+
+export type FactureFiche = {
+  numero: string; statut: string; date_emission?: string | null; echeance?: string | null;
+  montant_ttc?: number | string | null; montant_paye?: number | string | null; details?: unknown;
+};
+export type PaiementFiche = { montant: number | string; payeur?: string | null; mode?: string | null; date_paiement?: string | null };
+export type RelanceFiche = { titre: string; statut: string; created_at: string };
+
+const PAYEUR: Record<string, string> = { client: "client", secu: "Sécurité sociale", mutuelle: "mutuelle" };
+
+/** Classement du dossier (son étape) : une seule ligne pour toutes les factures. */
+export const classementDossier = (etape: string): LigneInfo =>
+  ligne("Classement", ETAPE_LIBELLE[etape] ? `Dossier classé « ${ETAPE_LIBELLE[etape]} »` : "");
+
+/** Émission, envoi, télétransmission, règlements et relances d'une facture : uniquement ce qui est enregistré. */
+export function etapesFacture(f: FactureFiche, o: {
+  paiements?: PaiementFiche[]; relances?: RelanceFiche[];
+  /** Mission « Facturer et télétransmettre » de cette facture, s'il y en a une. */
+  mission?: { statut: string; resultat?: unknown } | null;
+} = {}): LigneInfo[] {
+  const details = objet(f.details);
+  const paiements = o.paiements ?? [];
+  const total = Number(f.montant_ttc), paye = Number(f.montant_paye);
+  const resultat = objet(o.mission?.resultat);
+
+  const emission = f.statut === "brouillon" ? ligne("Émission", "Brouillon : pas encore émise")
+    : f.date_emission ? ligne("Émission", `Émise le ${jour(f.date_emission)}`, f.echeance ? `Échéance le ${jour(f.echeance)}` : undefined)
+    : ligne("Émission", "");
+  const envoi = f.statut === "envoyee" ? ligne("Envoi", "Envoyée", "Date d’envoi non renseignée") : ligne("Envoi", "");
+  const teletransmission = o.mission
+    ? ligne("Télétransmission", o.mission.statut === "terminee"
+      ? `Mission « Facturer et télétransmettre » terminée${texte(resultat.numero) ? ` · n° ${texte(resultat.numero)}` : ""}`
+      : `Mission « Facturer et télétransmettre » ${MISSION_LIBELLE[o.mission.statut] ?? o.mission.statut}`, texte(resultat.resume) || undefined)
+    : details.teletransmission === true ? ligne("Télétransmission", "Prévue pour cette facture", "Aucune confirmation enregistrée")
+    : details.teletransmission === false ? ligne("Télétransmission", "Non prévue pour cette facture")
+    : ligne("Télétransmission", "");
+  const reglements = paiements.length
+    ? ligne("Règlements", paiements.map((p) => [jour(p.date_paiement), euro(p.montant), PAYEUR[texte(p.payeur)] ?? texte(p.payeur), texte(p.mode)]
+      .filter((x) => x && x !== NON_RENSEIGNE).join(" · ")).join(" ; "),
+      Number.isFinite(total) && Number.isFinite(paye) ? `Payé ${euro(paye)} sur ${euro(total)} · reste ${euro(Math.max(0, Math.round((total - paye) * 100) / 100))}` : undefined)
+    : Number.isFinite(paye) && paye > 0 ? ligne("Règlements", `Payé ${euro(paye)}`, "Détail des règlements non renseigné")
+    : ligne("Règlements", "Aucun règlement enregistré");
+  const relances = (o.relances ?? []).length
+    ? ligne("Relances", (o.relances ?? []).map((r) => `${jour(r.created_at)} · ${r.statut === "fait" ? "faite" : "à faire"}`).join(" ; "))
+    : ligne("Relances", "Aucune relance enregistrée");
+  return [emission, envoi, teletransmission, reglements, relances];
+}
