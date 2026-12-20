@@ -63,7 +63,17 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
 
   const pages = pagesVisibles({ choix });
   const index = Math.max(0, pages.indexOf(page));
-  const aller = (p: IdPage) => { setPage(p); requestAnimationFrame(() => document.getElementById("vente-haut")?.scrollIntoView({ block: "nearest" })); };
+  const aller = (p: IdPage) => {
+    // Chaque sous-page a sa place dans l'historique : le retour du navigateur ramène à la précédente, sans quitter la vente
+    if (p !== page) window.history.pushState({ ventePage: p }, "");
+    setPage(p);
+    requestAnimationFrame(() => document.getElementById("vente-haut")?.scrollIntoView({ block: "nearest" }));
+  };
+  useEffect(() => {
+    const retour = (e: PopStateEvent) => setPage((e.state?.ventePage as IdPage | undefined) ?? "depart.choix");
+    window.addEventListener("popstate", retour);
+    return () => window.removeEventListener("popstate", retour);
+  }, []);
   const lunettes = type === "Lunettes";
   const estRA = lunettes && optique === TYPES_OPTIQUES[2];
   const choisi = choixDepart(choix);
@@ -140,7 +150,12 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
 
   return (
     <form ref={form} action={action} onChange={relire} className="vente-ecran-form" aria-busy={pending || undefined}>
+      {/* Entrée dans un champ texte envoie le formulaire par son premier bouton : désactivé, il n'envoie rien */}
+      <button type="submit" disabled aria-hidden="true" tabIndex={-1} style={{ display: "none" }} />
       <input type="hidden" name="vente_id" value={idVente} />
+      {/* Sous-page « Commande » non proposée (devis, facturé) : la valeur reprise part, aucune exception n'est inventée */}
+      {/* (« Miya commande » demanderait des paires : rien n'est envoyé, le serveur ne compte alors aucune exception) */}
+      {lunettes && !pages.includes("apres_accord.commande") && responsable !== RESPONSABLES_VERRES[0] && <input type="hidden" name="responsable_verres" value={responsable} />}
       <nav className="vente-rubriques" aria-label="Rubriques de la vente" id="vente-haut">
         {rubriques.map((r) => {
           const premiere = r.pages.find((p) => pages.includes(p.id))!.id;
@@ -177,13 +192,13 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
               <div className="vente-choix vente-choix-3">
                 {([["oui", "Oui", partie.oui], ["non", "Non", partie.non], ["", "Je ne sais pas", partie.oui]] as const).map(([val, txt, dispo]) =>
                   <label key={txt} className={`vente-option${commandePartie === val ? " selectionnee" : ""}${dispo ? "" : " indisponible"}`}>
-                    <input type="radio" name="commande_partie" value={val} checked={commandePartie === val} disabled={!dispo} onChange={() => setCommandePartie(val)} />
+                    <input type="radio" name="commande_partie" value={val} checked={dispo && commandePartie === val} disabled={!dispo} onChange={() => setCommandePartie(val)} />
                     <span>{txt}</span>
                   </label>)}
               </div>
-              {(!partie.oui || !partie.non) && <p className="vente-aide">Une des réponses n’est pas encore prête pour votre magasin : Miya ne peut pas la lancer.</p>}
+              {(!partie.oui || !partie.non) && <p className="vente-aide">{!partie.oui && !partie.non ? "« Oui », « Non » et « Je ne sais pas » ne sont" : !partie.oui ? "« Oui » et « Je ne sais pas » ne sont" : "« Non » n’est"} pas encore prêts pour votre magasin : Miya ne peut pas les lancer.</p>}
             </ChampVente>}
-            {choisi && <p className="vente-garde"><strong>Miya ne fait jamais :</strong> {choisi.garde}</p>}
+            {choisi && <p className="vente-garde"><strong>Garde-fou :</strong> {choisi.garde}</p>}
             <ChampVente id="depart.cas_particuliers" forme="groupe">
               <div className="vente-cas">
                 {CAS_PARTICULIERS.map((c) => {
@@ -257,7 +272,8 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
                     onChange={(e) => {
                       setMutuelle(e.target.value);
                       const m = o.mutuelles.find((x) => cle(x.nom) === cle(e.target.value));
-                      if (m?.plateforme && !plateformeTouchee) setPlateforme(m.plateforme);
+                      // Tant que l'opticien n'a pas choisi lui-même : la plateforme de la nouvelle mutuelle, sinon « À identifier »
+                      if (!plateformeTouchee) setPlateforme(m?.plateforme ?? o.inconnue);
                     }} />
                 </ChampVente>
                 <ChampVente id="mutuelle.plateforme" aide={!plateformeTouchee && mutuelleConnue?.plateforme && plateforme === mutuelleConnue.plateforme
@@ -325,22 +341,24 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
                 </label>)}
               </div>
             </ChampVente>
-            {lunettes && <div className="champs-2">
+            <fieldset className="vente-bloc stack" hidden={!lunettes} disabled={!lunettes}>
+            <div className="champs-2">
               <ChampVente id="equipement.type_optique">
                 <select name="type_optique" value={optique} onChange={(e) => setOptique(e.target.value)}>{TYPES_OPTIQUES.map((t) => <option key={t}>{t}</option>)}</select>
               </ChampVente>
               <ChampVente id="equipement.articles">
                 <select name="articles" defaultValue=""><option value="">Non précisé</option>{CHOIX_ARTICLES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select>
               </ChampVente>
-            </div>}
-            {lunettes && <ChampVente id="equipement.avec_lentilles" forme="case">
+            </div>
+            <ChampVente id="equipement.avec_lentilles" forme="case">
               <input type="checkbox" name="avec_lentilles" checked={avecLentilles} onChange={(e) => setAvecLentilles(e.target.checked)} />
-            </ChampVente>}
-            {lunettes && <ChampVente id="equipement.details" forme="groupe">
+            </ChampVente>
+            <ChampVente id="equipement.details" forme="groupe">
               <div className="vente-cases">
                 {EQUIPEMENTS_DETAIL.map((e) => <label key={e} className="vente-case"><input type="checkbox" name="equipements" value={e} /><span>{e}</span></label>)}
               </div>
-            </ChampVente>}
+            </ChampVente>
+            </fieldset>
           </>)}
 
           {section("equipement.ordonnance", <>
@@ -355,11 +373,11 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
           </>)}
 
           {section("equipement.articles", <>
-            {type !== "Lentilles" && <div className="champs-2">
+            <fieldset className="vente-bloc champs-2" hidden={type === "Lentilles"} disabled={type === "Lentilles"}>
               <ChampVente id="monture.designation"><input name="monture" autoComplete="off" /></ChampVente>
               <ChampVente id="monture.prix"><input name="prix_monture" inputMode="decimal" autoComplete="off" /></ChampVente>
-            </div>}
-            {lunettes && <div className="champs-2">
+            </fieldset>
+            <fieldset className="vente-bloc champs-2" hidden={!lunettes} disabled={!lunettes}>
               <ChampVente id="verres.designation"><input name="verres" autoComplete="off" /></ChampVente>
               <ChampVente id="verres.verrier" aide={h.verrier ? `Verrier principal du magasin : ${h.verrier}.` : undefined}>
                 <input name="verrier" list="vente-verriers" autoComplete="off" />
@@ -370,13 +388,13 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
               {transition === "Oui" && <ChampVente id="verres.couleur">
                 <select name="couleur" defaultValue={COULEURS_TRANSITION[0]}>{COULEURS_TRANSITION.map((c) => <option key={c}>{c}</option>)}</select>
               </ChampVente>}
-            </div>}
+            </fieldset>
             <datalist id="vente-verriers">{h.verriers.map((n) => <option key={n} value={n} />)}</datalist>
-            {(type === "Lentilles" || avecLentilles) && <div className="champs-2">
+            <fieldset className="vente-bloc champs-2" hidden={!(type === "Lentilles" || avecLentilles)} disabled={!(type === "Lentilles" || avecLentilles)}>
               <ChampVente id="lentilles.od"><input name="lentilles_od" autoComplete="off" /></ChampVente>
               <ChampVente id="lentilles.og"><input name="lentilles_og" autoComplete="off" /></ChampVente>
               <ChampVente id="lentilles.boites"><input name="lentilles_boites" autoComplete="off" /></ChampVente>
-            </div>}
+            </fieldset>
           </>)}
 
           {section("apres_accord.commande", <>
@@ -440,7 +458,7 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
               {pages.includes("apres_accord.suite") && <Ligne titre="Facturation et suivi" valeur={SUITES_APRES_ACCORD.filter((s) => v[s.champ]).map((s) => `${s.label} : ${libelleDe(QUI_FAIT, v[s.champ])}`).join(" ; ")} manque="Selon les autorisations du magasin" modifier={() => aller("apres_accord.suite")} />}
             </dl>
             {exceptions.length > 0 && <p className="vente-garde"><strong>Exceptions pour cette vente</strong> (les réglages du magasin ne changent pas) : {exceptions.join(" ; ")}.</p>}
-            {choisi && <p className="vente-aide"><strong>Miya ne fait jamais :</strong> {choisi.garde}</p>}
+            {choisi && <p className="vente-aide"><strong>Garde-fou :</strong> {choisi.garde}</p>}
             <div className="champs-2">
               <ChampVente id="lancement.debut">
                 <select name="debut" defaultValue="maintenant">{DEBUTS.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}</select>

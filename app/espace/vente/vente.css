@@ -15,6 +15,8 @@ main .vente-modes button.secondaire.actif { background: var(--card); box-shadow:
 /* Rubriques : pastilles numérotées, défilement horizontal si l'écran est étroit (jamais la page) */
 .vente-ecran-form { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .vente-rubriques { display: flex; gap: 4px; overflow-x: auto; padding: 4px 0; scrollbar-width: thin; min-width: 0; scroll-margin-top: 80px; }
+/* Sur ordinateur, les pastilles passent à la ligne plutôt que d'être coupées au bord */
+@media (min-width: 701px) { .vente-rubriques { flex-wrap: wrap; overflow-x: visible; } }
 main button.vente-rubrique { flex: none; min-height: 40px; padding: 8px 14px; border-radius: 999px; border: 1px solid transparent; background: transparent; color: var(--muted); font-weight: 500; gap: 8px; }
 main button.vente-rubrique:hover { background: var(--hover); color: var(--text); }
 main button.vente-rubrique.actif { background: var(--card); border-color: var(--border); color: var(--text); font-weight: 600; }
@@ -136,4 +138,12 @@ main label.vente-lot-ajout { align-self: flex-start; flex-direction: row; cursor
   fieldset.vente-lot-champs { grid-template-columns: minmax(0, 1fr); }
   .vente-lot-fichiers li { grid-template-columns: minmax(0, 1fr) auto; }
   .vente-lot-fichiers li select { grid-column: 1; grid-row: 2; }
+}
+
+/* Blocs gardés dans la page mais retirés de l'envoi (équipement changé, envoi du lot en cours) */
+fieldset.vente-bloc, fieldset.vente-lot-communs { border: 0; padding: 0; margin: 0; min-width: 0; }
+fieldset.vente-bloc[hidden] { display: none !important; }
+/* Téléphone : la plateforme d'une ligne prend toute la largeur, son libellé reste lisible */
+@media (max-width: 700px) {
+  .vente-lot-champs [data-champ="lot.plateforme"], .vente-lot-champs [data-champ="lot.plateforme_autre"] { grid-column: 1 / -1; }
 }

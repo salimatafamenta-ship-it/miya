@@ -5,6 +5,7 @@ import { departsDuMagasin } from "@/lib/departs-serveur";
 import { chargerCatalogue } from "@/lib/mutuelles-serveur";
 import { habitudesVente, organismesVente } from "@/lib/vente-habitudes";
 import { EcranVente } from "./EcranVente";
+import { RetourEnHaut } from "./RetourEnHaut";
 import "./vente.css";
 
 // Miya peut lire les pièces et préparer la suite pendant l'envoi du formulaire
@@ -45,6 +46,7 @@ export default async function NouvelleVente({ searchParams }: { searchParams: Pr
         </div>
         {user.app_metadata?.role === "admin" && <Link href="/espace/admin/taches/points-de-depart#nouveau" className="btn secondaire">+ Créer un point de départ</Link>}
       </header>
+      {suivant && <RetourEnHaut key={suivant} />}
       {precedent && <p className="vente-suivant" role="status">
         Dossier « {String(precedent.titre)} » enregistré : sa fiche montre ce que Miya en fait. <Link href={`/espace/dossiers/${precedent.id}`} className="link">Voir le dossier</Link>
       </p>}
