@@ -97,6 +97,7 @@ export function CreationCompte({ lienExpire = false }: { lienExpire?: boolean })
           </>
         )}
         <a href="/login" className="muted retour-site">J’ai déjà un compte : me connecter</a>
+        <a href="/" className="muted retour-site">Découvrir Miya</a>
       </div>
     </main>
   );
