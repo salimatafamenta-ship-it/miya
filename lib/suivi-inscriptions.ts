@@ -33,7 +33,7 @@ export type Etape = { texte: string; qui: "opticien" | "equipe" };
 export type SuiviInscription = {
   ownerId: string; nom: string; email: string; creeLe: string | null;
   etat: EtatInscription;
-  /** Onglet le plus loin atteint (1 à 3), s'il est connu. */
+  /** Onglet où en est l'inscription (1 à 3), s'il est connu ; 3 une fois terminée. */
   onglet: number | null;
   commenceLe: string | null; majLe: string | null; termineLe: string | null;
   modeDemo: boolean;
@@ -100,11 +100,9 @@ export function suiviInscription(commun: CatalogueInscription, m: MagasinSuivi, 
   const etat: EtatInscription = inscrit
     ? (date(meta.termine_le) ? "terminee" : meta.nouveau === false && m.onboarding_termine ? "ancien" : "commencee")
     : m.onboarding_termine ? "ancien" : "pas_commencee";
-  // Onglet atteint : celui de la page où il en est, ou plus loin s'il a déjà répondu à une page d'un onglet suivant
-  const avecReponse = pages.filter((p) => p.questions.some((q) => liste(rep[q.id]).length)).map((p) => p.onglet as number);
+  // Onglet atteint : celui de la page où il en est (une réponse venue d'ailleurs, « Ce que Miya sait » par exemple, ne compte pas)
   const position = typeof meta.position === "string" && meta.position ? ongletDe(pages, meta.position) : null;
-  const atteints = [...avecReponse, ...(position ? [position] : [])];
-  const onglet = (etat === "commencee" || etat === "terminee") && atteints.length ? Math.max(...atteints) : null;
+  const onglet = etat === "terminee" ? 3 : etat === "commencee" ? position : null;
 
   const robot = signalDuRobot(m.owner_id, m.robot === "local" ? "local" : "cloud", signaux, maintenant);
   const choisies = fichesChoisies(catalogue, rep);

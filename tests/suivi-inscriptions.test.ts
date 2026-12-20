@@ -105,3 +105,12 @@ test("Suivi : les inscriptions en cours passent en tête de liste", () => {
   const b = suiviInscription(COMMUN, magasin({ owner_id: "b", parametres: { inscription: { version: 2, nouveau: true, position: "1A", maj_le: "2026-12-20T10:00:00Z" } } }), [], [], MAINTENANT);
   assert.deepEqual([a, b].sort(ordreSuivi).map((s) => s.ownerId), ["b", "a"]);
 });
+
+test("Suivi : l'onglet atteint est celui où en est le formulaire, pas celui d'une réponse donnée ailleurs", () => {
+  const s = suiviInscription(COMMUN, magasin({ parametres: {
+    connaissances: { "auto.pec": { valeur: AUTONOMIE[1].valeur, source: "opticien", date: "x" } },
+    inscription: { version: 2, nouveau: true, position: "1C", commence_le: "a", maj_le: "b" },
+  } }), [], [], MAINTENANT);
+  assert.equal(s.onglet, 1);
+  assert.ok(s.etapes.some((e) => e.texte.startsWith(`Répondre aux autorisations (${OPERATIONS.length - 1} opérations`)));
+});

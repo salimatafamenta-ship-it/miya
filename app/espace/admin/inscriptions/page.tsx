@@ -59,7 +59,7 @@ export default async function SuiviInscriptions() {
         </div>
       </header>
 
-      <div className="kpis">
+      <div className="kpis quatre">
         <div className="kpi"><span>Magasins</span><strong>{suivis.length}</strong><span className="muted">hors comptes créateurs</span></div>
         <div className={`kpi${enCours ? " alerte" : ""}`}><span>Inscriptions en cours</span><strong>{enCours}</strong><span className="muted">commencées, pas terminées</span></div>
         <div className="kpi"><span>Inscriptions terminées</span><strong>{terminees}</strong><span className="muted">avec le formulaire en trois onglets</span></div>
@@ -75,7 +75,7 @@ export default async function SuiviInscriptions() {
 
 function CarteMagasin({ s }: { s: SuiviInscription }) {
   const etat = s.etat === "commencee" && s.onglet ? `${LIBELLE_ETAT.commencee} · onglet ${s.onglet} sur 3` : LIBELLE_ETAT[s.etat];
-  const parOnglet = ONGLETS.map((o) => ({ titre: o.titre, pages: s.rubriques.filter((r) => r.onglet === o.n).map((r) => r.titre) })).filter((g) => g.pages.length);
+  const parOnglet = ONGLETS.map((o) => ({ titre: o.titre, pages: [...new Set(s.rubriques.filter((r) => r.onglet === o.n).map((r) => r.titre))] })).filter((g) => g.pages.length);
   return (
     <section className="carte suivi-carte" aria-label={s.nom}>
       <header className="suivi-tete">
@@ -97,7 +97,7 @@ function CarteMagasin({ s }: { s: SuiviInscription }) {
               : s.etat === "ancien" && !s.commenceLe ? "Compte inscrit avant le formulaire en trois onglets : ses réglages restent ceux d’avant."
               : <>
                   {s.commenceLe ? `Commencée le ${quand(s.commenceLe)}` : "Date de début inconnue"}
-                  {s.onglet ? `, onglet « ${ONGLETS[s.onglet - 1].titre} » atteint` : ""}.
+                  {s.onglet && !s.termineLe ? `, en est à l’onglet « ${ONGLETS[s.onglet - 1].titre} »` : ""}.
                   {s.termineLe ? ` Terminée le ${quand(s.termineLe)}.` : s.majLe ? ` Dernière réponse le ${quand(s.majLe)}.` : ""}
                 </>}
           </dd></div>
@@ -138,7 +138,8 @@ function CarteMagasin({ s }: { s: SuiviInscription }) {
           {s.etat === "pas_commencee" ? <p className="muted">Toutes : l’inscription n’est pas commencée.</p>
             : parOnglet.length ? (
               <>
-                <p className="muted">{pl(s.questionsSansReponse, "question sans réponse", "questions sans réponse")}.</p>
+                <p className="muted">{pl(s.questionsSansReponse, "question sans réponse", "questions sans réponse")}
+                  {s.etat === "ancien" ? " dans le formulaire en trois onglets. Le magasin peut les compléter depuis « Mon magasin », sans rien perdre de ses réglages." : "."}</p>
                 <ul className="suivi-rubriques">{parOnglet.map((g) => <li key={g.titre}><strong>{g.titre} :</strong> {g.pages.join(", ")}</li>)}</ul>
               </>
             ) : <p className="muted">Aucune : toutes les questions obligatoires ont une réponse.</p>}
