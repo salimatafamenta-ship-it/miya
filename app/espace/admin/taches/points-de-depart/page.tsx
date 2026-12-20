@@ -163,6 +163,8 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
     acces: accesMagasin, reponses: reponsesDesFiches(parametresMagasin?.connaissances as Connaissances | undefined), logiciel: logicielMagasin,
   }) : null;
   const etatOpticien = etatDepart(r, suiteOpticien === "mission" ? "mission" : "preparation", { obstacle, proprietaire });
+  // Ce que la mission emporterait une fois l'obstacle levé (accès ajouté…) : montré même quand ce magasin bloque.
+  const missionPrevue = etatDepart(r, suiteOpticien === "mission" ? "mission" : "preparation", { proprietaire }).etat === "mission";
   // Les mêmes règles que le lancement : version (choisirVersion), accès (choisirAcces), réponses du magasin.
   const ctxMagasin: ContexteMagasin = { magasin: magasinActif, acces: accesMagasin, reponses: reponsesMagasin, logiciel: logicielMagasin };
   const ctx: ContexteMagasin = { ...ctxMagasin, lancement: true, plateforme: plateforme || null };
@@ -174,12 +176,12 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
       const res = etapesRetenues({ id: t.id, etapes: etapesDe(t) }, catalogue, liens, ctx, { vente, dejaRealise });
       const principal = x.role === "principal";
       // Mission : le parcours entier part vers le robot, avec les autorisations du magasin (gardeMission).
-      const garde = principal && etatOpticien.etat === "mission"
+      const garde = principal && missionPrevue
         ? gardeMission(operationsDuSavoir({ id: t.id, declencheur: t.declencheur }), parametresMagasin, autonomieMagasin, "vente", t.titre) : null;
       const texte = garde?.creer ? texteRobot({ id: t.id, etapes: etapesDe(t), procedure: t.procedure,
         regles: t.commun_valide_le ? lignesRegles(t.regles) : [] }, catalogue, liens, ctx, { vente, dejaRealise }) : undefined;
       // Au-dessus des étapes : les garde-fous du choix, le « déjà réalisé » et le point de départ (creerVente).
-      const consignes = principal && etatOpticien.etat === "mission"
+      const consignes = principal && missionPrevue
         ? consignesRobot(c.id, { commandePartie: variante.commandePartie, dejaRealise, brouillon: r.genre === "point", parcours: { etapes: etapesDe(t) }, titres })
         : undefined;
       return [{ id: t.id, titre: t.titre, role: x.role, ...res, resume: resumeEtapes(res.etapes), texte, consignes,

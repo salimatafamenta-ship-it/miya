@@ -123,6 +123,12 @@ export function VueOpticien({ formulaire, titre, etat, raison, suivis, brouillon
             {s.dejaFaites.length > 0 && <p className="muted">Déjà fait par le magasin, à vérifier sans le refaire : {s.dejaFaites.join(" ; ")}.</p>}
             {s.ecartees > 0 && <p className="muted">{s.ecartees} étape(s) écartée(s) : leur condition ne concerne pas cette vente.</p>}
             <Resume r={s.resume} />
+            {s.consignes && s.consignes.length > 0 && (
+              <details className="pt-details">
+                <summary>Ce que « Nouvelle vente » écrit au robot pour ce choix, au-dessus des étapes</summary>
+                <pre className="pt-texte">{s.consignes.join("\n")}</pre>
+              </details>
+            )}
             {s.etapes.length ? (
               <div className="pt-arbre">
                 {/* Les gestes sont masqués par défaut : la case les montre, sans rien recharger. */}
@@ -130,12 +136,6 @@ export function VueOpticien({ formulaire, titre, etat, raison, suivis, brouillon
                 <Etapes etapes={s.etapes} />
               </div>
             ) : <p className="pa-vide">Aucune étape retenue pour ce cas.</p>}
-            {s.consignes && s.consignes.length > 0 && (
-              <details className="pt-details" open>
-                <summary>Ce que « Nouvelle vente » écrit au robot pour ce choix</summary>
-                <pre className="pt-texte">{s.consignes.join("\n")}</pre>
-              </details>
-            )}
             {s.garde && s.garde.consignes.length > 0 && (
               <details className="pt-details">
                 <summary>Autorisations du magasin écrites dans la mission</summary>

@@ -276,7 +276,7 @@ export function PointsDepart({ points, parcours, choix, vues, vueInitiale, regla
                     <section className="aa-col" aria-labelledby="pd-avoir">
                       <div className="aa-colt"><h2 id="pd-avoir"><span className="pd-num">2</span>Ce qu’il faut avoir</h2>
                         {sel !== NOUVEAU && <button type="button" className="link pt-fermer" onClick={() => setEdition(false)}>Fermer</button>}</div>
-                      {p.relie && <p className="pt-relie">Sert au {p.relie}. Pour ce choix, « Nouvelle vente » lit le parcours, l’action où Miya commence et le texte « déjà fait » ; « Retirer » masque le choix. Les niveaux ci-dessous, l’emplacement et l’étape du dossier sont enregistrés, mais « Nouvelle vente » pose ses propres questions pour ce choix.</p>}
+                      {p.relie && <p className="pt-relie">Sert au {p.relie}. « Nouvelle vente » en lit le parcours, l’action de reprise et le texte « déjà fait ». Les niveaux, l’emplacement et l’étape sont enregistrés, pas encore lus pour ce choix.</p>}
                       <label>Libellé<input name="nom" required maxLength={120} value={p.nom} onChange={(e) => { setCorrige(true); maj({ nom: e.target.value }); }} placeholder="Ex. Accord reçu, verres à commander" /></label>
                       <label>Aide courte<input name="description" maxLength={300} value={p.description} onChange={(e) => maj({ description: e.target.value })} placeholder="Une phrase sous le libellé (facultatif)" /></label>
                       <label>Emplacement<select name="contexte" value={p.contexte} onChange={(e) => maj({ contexte: e.target.value })}>
