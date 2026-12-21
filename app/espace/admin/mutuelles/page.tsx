@@ -73,7 +73,6 @@ export default async function MutuellesCreateurPage() {
     { genre: "documentation", titre: "Documentation", disponible: !docs.error, liste: (docs.data ?? []).map((x) => ({ id: x.id, titre: x.titre, site: x.plateforme ?? "", url: x.acces_id ? urlAcces.get(x.acces_id) ?? null : null, lien: lienDe(x) })) },
   ];
   const brouillons = [...plateformes, ...mutuelles, ...regles].filter((x) => !x.publie).length;
-  const vide = !plateformes.length && !mutuelles.length;
 
   const ligneEntree = (genre: "plateforme" | "mutuelle", e: Entree) => {
     const lies = liens.filter((x) => genre === "mutuelle" ? x.mutuelle_id === e.id : x.plateforme_id === e.id)
@@ -131,7 +130,7 @@ export default async function MutuellesCreateurPage() {
           <p>{brouillons ? <><strong>{brouillons} élément(s) en brouillon</strong> : invisibles des magasins tant que vous ne les publiez pas.</> : "Tout est publié."}</p>
           <span className="actions-ligne">
             <form action={cartesDispo ? preremplirCartesLookOptique : preremplirCatalogue}>
-              <button className="btn secondaire"><Sparkles size={18} aria-hidden />{vide ? "Préparer depuis Look Optique" : "Compléter depuis Look Optique"}</button>
+              <button className="btn secondaire"><Sparkles size={18} aria-hidden />Reprendre la liste des sites du magasin pilote</button>
             </form>
             {brouillons > 0 && (
               <BoutonConfirmer action={toutPublier} className="btn primaire"
@@ -141,7 +140,7 @@ export default async function MutuellesCreateurPage() {
             )}
           </span>
         </div>
-        <p className="muted">Look Optique sert de modèle : ses sites et accès donnent la liste des plateformes et mutuelles (reliées automatiquement à ses accès), ses habitudes déjà répondues et les consignes de ses accès remplissent les cartes. Rien de déjà rempli n&apos;est remplacé ; tout arrive en brouillon « à vérifier ». Sites écartés car ce ne sont ni des mutuelles ni des plateformes : {EXCLUS_PREREMPLISSAGE.join(", ")}.</p>
+        <p className="muted">Ce bouton reprend seulement la liste des sites du magasin pilote : le nom de chaque plateforme ou mutuelle, son type et son adresse publique. Ses identifiants, ses consignes d&apos;accès, ses habitudes, ses réponses et ses notes ne sont jamais recopiés. Ce qui existe déjà ici n&apos;est jamais modifié ; les nouveaux sites arrivent en brouillon « à vérifier » et ne sont pas utilisables avant votre vérification. Sites écartés car ce ne sont ni des mutuelles ni des plateformes : {EXCLUS_PREREMPLISSAGE.join(", ")}.</p>
       </section>
 
       <section className="carte stack" aria-labelledby="titre-cartes">
@@ -175,7 +174,7 @@ export default async function MutuellesCreateurPage() {
                     </Link>
                   );
                 })}
-                {!liste.length && <p className="muted">Aucune. Utilisez « Préparer depuis Look Optique » ou ajoutez-en une plus bas.</p>}
+                {!liste.length && <p className="muted">Aucune. Utilisez « Reprendre la liste des sites du magasin pilote » ou ajoutez-en une plus bas.</p>}
               </div>
             </div>
           ))}
@@ -263,7 +262,7 @@ export default async function MutuellesCreateurPage() {
             </form>
           </details>
           <ul className="mutuelles-liste">{liste.map((e) => ligneEntree(genre, e))}</ul>
-          {!liste.length && <p className="muted">Aucune entrée. Utilisez « Préremplir depuis Look Optique » ou « Ajouter ».</p>}
+          {!liste.length && <p className="muted">Aucune entrée. Utilisez « Reprendre la liste des sites du magasin pilote » ou « Ajouter ».</p>}
         </section>
       ))}
 

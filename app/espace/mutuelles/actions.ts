@@ -8,9 +8,10 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { CATEGORIES_REGLE, cleNom, suggererLiens, type CategorieRegle } from "@/lib/mutuelles";
+import { CATEGORIES_REGLE, suggererLiens, type CategorieRegle } from "@/lib/mutuelles";
 import { MUTUELLES_PREREMPLIES, PLATEFORMES_PREREMPLIES } from "@/lib/mutuelles-preremplissage";
 import { chargerCatalogue } from "@/lib/mutuelles-serveur";
+import { entreesAReprendre } from "@/lib/catalogue-pilote";
 
 const txt = (f: FormData, k: string, max = 4000) => String(f.get(k) ?? "").trim().slice(0, max);
 const ids = (f: FormData, k: string) => [...new Set(f.getAll(k).map(String).filter((x) => /^[0-9a-f-]{36}$/i.test(x)))];
@@ -39,27 +40,20 @@ async function createur() {
 
 // ---------------- Créateur : catalogue commun ----------------
 
-/** Préremplit le catalogue commun (brouillon, à vérifier). N'écrase et ne duplique jamais une entrée existante. */
+/**
+ * « Reprendre la liste des sites du magasin pilote » : ajoute au catalogue commun les plateformes et mutuelles de la
+ * liste, avec leur nom, leur type (plateforme ou mutuelle) et leur adresse publique seulement, en brouillon « à
+ * vérifier ». N'écrase, ne complète et ne duplique jamais une entrée existante ; ne crée aucun lien mutuelle →
+ * plateforme (un nom trouvé ne décide pas du canal d'envoi).
+ */
 export async function preremplirCatalogue() {
   const db = await createur();
-  const existants = async (t: Table) => {
-    const { data } = await db.from(t).select("id, nom").is("owner_id", null);
-    return new Map((data ?? []).map((x) => [cleNom(x.nom as string), x.id as string]));
-  };
-  const pDeja = await existants("plateformes_tp");
-  const pNouvelles = PLATEFORMES_PREREMPLIES.filter((p) => !pDeja.has(cleNom(p.nom)))
-    .map((p) => ({ nom: p.nom, url: p.url, domaines: p.domaines, note: p.note ?? "", a_verifier: true, publie: false }));
-  if (pNouvelles.length) await db.from("plateformes_tp").insert(pNouvelles);
-  const mDeja = await existants("mutuelles");
-  const mNouvelles = MUTUELLES_PREREMPLIES.filter((m) => !mDeja.has(cleNom(m.nom)))
-    .map((m) => ({ nom: m.nom, url: m.url, domaines: m.domaines, note: m.note ?? "", a_verifier: true, publie: false }));
-  if (mNouvelles.length) await db.from("mutuelles").insert(mNouvelles);
-  // Liens évidents (ex. Choralis → Le Libre Choix)
-  const [plateformes, mutuelles] = [await existants("plateformes_tp"), await existants("mutuelles")];
-  const liens = MUTUELLES_PREREMPLIES.flatMap((m) => (m.plateformes ?? []).map((p) => ({
-    mutuelle_id: mutuelles.get(cleNom(m.nom)), plateforme_id: plateformes.get(cleNom(p)),
-  }))).filter((l) => l.mutuelle_id && l.plateforme_id);
-  if (liens.length) await db.from("mutuelle_plateformes").upsert(liens, { ignoreDuplicates: true });
+  for (const [t, liste] of [["plateformes_tp", PLATEFORMES_PREREMPLIES], ["mutuelles", MUTUELLES_PREREMPLIES]] as const) {
+    const { data, error } = await db.from(t).select("nom").is("owner_id", null);
+    if (error) continue; // sans la liste existante, rien n'est ajouté (pas de doublon possible)
+    const nouvelles = entreesAReprendre(liste, (data ?? []).map((x) => x.nom as string));
+    if (nouvelles.length) await db.from(t).insert(nouvelles);
+  }
   revalidatePath(PAGE_CREATEUR);
 }
 
@@ -454,65 +448,24 @@ export async function ajouterDocumentationCarte(genre: string, id: string, _etat
 }
 
 /**
- * Prépare les cartes à partir de Look Optique (le magasin test, aujourd'hui votre propre compte) : catalogue,
- * liens de vos accès, puis une carte par plateforme / mutuelle avec les réponses déjà données dans « Habitudes du
- * magasin » et les consignes écrites sur les accès (copiées). Ne remplace jamais ce qui est déjà rempli dans une carte.
+ * Même reprise que `preremplirCatalogue` (nom, type, adresse publique), puis relie les accès du compte connecté au
+ * catalogue quand leur adresse correspond (seulement ceux qui ne sont reliés à rien ; le lien reste privé à ce
+ * compte). Aucune carte n'est remplie : ni habitude, ni réponse, ni consigne d'accès, ni note du magasin pilote ne
+ * devient commune. Seules l'adresse et les liens des accès sont lus (jamais identifiant, mot de passe ni consignes).
  */
 export async function preremplirCartesLookOptique() {
   await preremplirCatalogue();
   const db = await createur();
   const { user } = await requireUser();
-  const [p, m, a, mag, c] = await Promise.all([
+  const [p, m, a] = await Promise.all([
     db.from("plateformes_tp").select("id, nom, domaines").is("owner_id", null),
     db.from("mutuelles").select("id, nom, domaines").is("owner_id", null),
-    db.from("acces").select("id, url, consignes, plateforme_id, mutuelle_id").eq("owner_id", user.id),
-    db.from("magasins").select("parametres").eq("owner_id", user.id).maybeSingle(),
-    db.from("cartes_catalogue").select("id, plateforme_id, mutuelle_id, reponses, consignes"),
+    db.from("acces").select("id, url, plateforme_id, mutuelle_id").eq("owner_id", user.id),
   ]);
-  if (p.error || m.error || a.error || c.error) return;
-  const plateformes = p.data ?? [], mutuelles = m.data ?? [];
-  // 1. Relier vos accès au catalogue (seulement ceux qui ne le sont pas)
-  const acces = (a.data ?? []).map((x) => ({ ...x }));
-  for (const s of suggererLiens(acces, plateformes, mutuelles)) {
+  if (p.error || m.error || a.error) return;
+  for (const s of suggererLiens(a.data ?? [], p.data ?? [], m.data ?? [])) {
     await db.from("acces").update({ plateforme_id: s.plateformeId ?? null, mutuelle_id: s.mutuelleId ?? null })
       .eq("id", s.accesId).eq("owner_id", user.id).is("plateforme_id", null).is("mutuelle_id", null);
-    const x = acces.find((y) => y.id === s.accesId);
-    if (x) { x.plateforme_id = s.plateformeId ?? null; x.mutuelle_id = s.mutuelleId ?? null; }
-  }
-  // 2. Une carte par entrée, à partir des réponses de Look Optique et des consignes de ses accès
-  const connaissances = ((mag.data?.parametres as Record<string, unknown> | null)?.connaissances ?? {}) as Record<string, { valeur: string | string[] }>;
-  const { slug } = await import("@/lib/connaissances");
-  const cartes = c.data ?? [];
-  for (const [genre, liste] of [["plateforme", plateformes], ["mutuelle", mutuelles]] as const) {
-    for (const e of liste) {
-      const cible = cibleCarte(genre, e.id as string)!;
-      const s = slug(e.nom as string);
-      const premier = s.split("-")[0];
-      const reponses: Record<string, string> = {};
-      for (const [k, v] of Object.entries(connaissances)) {
-        const r = /^plateforme-([a-z0-9-]+)\.(.+)$/.exec(k);
-        if (!r || (r[1] !== s && r[1].split("-")[0] !== premier)) continue;
-        const valeur = Array.isArray(v?.valeur) ? v.valeur.join(", ") : String(v?.valeur ?? "");
-        if (valeur.trim()) reponses[r[2]] = valeur;
-      }
-      const consignes = acces.filter((x) => (genre === "plateforme" ? x.plateforme_id : x.mutuelle_id) === e.id && consigneReelle(x.consignes as string))
-        .map((x) => String(x.consignes).trim());
-      const existe = cartes.find((x) => (genre === "plateforme" ? x.plateforme_id : x.mutuelle_id) === e.id);
-      if (!existe) {
-        if (!Object.keys(reponses).length && !consignes.length) continue;
-        await db.from("cartes_catalogue").insert({ ...cible, reponses, consignes: [...new Set(consignes)].join("\n\n").slice(0, 8000) });
-      } else {
-        // Compléter seulement les cases vides
-        const r = { ...(existe.reponses as Record<string, string>) };
-        for (const [k, v] of Object.entries(reponses)) if (!r[k]?.trim()) r[k] = v;
-        const deja = String(existe.consignes ?? "");
-        await db.from("cartes_catalogue").update({
-          reponses: r,
-          consignes: deja.trim() ? deja : [...new Set(consignes)].join("\n\n").slice(0, 8000),
-          updated_at: new Date().toISOString(),
-        }).eq("id", existe.id);
-      }
-    }
   }
   revalidatePath(PAGE_CREATEUR, "layout");
 }
