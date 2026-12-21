@@ -2696,6 +2696,7 @@ async function boucle() {
             journal: (courant.journal ?? []) as Reprise["journal"],
             telecharges: donnees.reprise?.telecharges ?? [], consignes: donnees.reprise?.consignes ?? [],
             sensibles: donnees.reprise?.sensibles ?? [], tours: donnees.reprise?.tours ?? 0,
+            gestes: donnees.reprise?.gestes, du_logiciel: donnees.reprise?.du_logiciel,
           });
           const { error } = await db.from("missions").update({
             statut: "besoin_humain", resultat: { ...((courant.resultat ?? {}) as object), raison }, updated_at: new Date().toISOString(),
