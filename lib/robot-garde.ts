@@ -51,6 +51,8 @@ const SUPPRIMER = /\b(supprimer|supprimez)\b/;
 // « Créer la demande » et « Nouvelle demande » ouvrent le formulaire : ils n'engagent rien.
 const DEMANDER = /\b(demander|demandez)\b/;
 const FAIRE_DEMANDE = /\b(faire|faites|lancer|lancez)\b.{0,20}\bdemande\b/;
+// « Demander » tout court : comme « Valider », l'opération se lit sur l'écran (« Demander un code » n'est pas concerné)
+const DEMANDER_SEUL = /^(demander|demandez)( maintenant)?[.!]?$/;
 const CONNEXION = /\b(connexion|connecter|connectez|identification|identifier|identifiez|authentification|login|ouvrir (la |une )?session)\b/;
 
 type Objets = {
@@ -155,7 +157,7 @@ export function gesteEngageant(c: ContexteGeste): Geste | null {
     const ops = candidats(o, ctx);
     if (ops.length) return { operations: ops, sur: true };
   }
-  const fort = ENVOI.test(l) || ACCORD.test(l);
+  const fort = ENVOI.test(l) || ACCORD.test(l) || DEMANDER_SEUL.test(l);
   const faible = FAIBLE.test(l);
   // « Demander la prise en charge » : l'opération est nommée, mais le bouton n'ouvre peut-être que le formulaire. « Nouvelle
   // demande » n'engage rien.

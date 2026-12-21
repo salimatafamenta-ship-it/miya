@@ -85,6 +85,12 @@ test("geste : « Demander la prise en charge », « Faire la demande » sont gar
   // Nouveau magasin : arrêt avant le clic ; le pilote continue
   assert.equal(deciderGeste(gesteEngageant(portail("Demander la prise en charge")), nouveau).action, "valider");
   assert.equal(deciderGeste(gesteEngageant(portail("Demander la prise en charge")), pilote).action, "continuer");
+  // « Demander » tout court : l'opération se lit sur l'écran, comme pour « Valider »
+  const seul = portail("Demander", { typeMission: "envoyer_pec", parcours: undefined, ecran: "Demande de prise en charge" });
+  assert.deepEqual(gesteEngageant(seul), { operations: ["auto.pec"], sur: false });
+  assert.deepEqual(gesteEngageant({ ...seul, libelle: "Demandez" }), { operations: ["auto.pec"], sur: false });
+  assert.equal(deciderGeste(gesteEngageant(seul), nouveau).action, "valider");
+  assert.equal(deciderGeste(gesteEngageant(seul), pilote).action, "continuer");
   // Ouvrir le formulaire ou demander un code n'engage rien
   for (const l of ["Nouvelle demande", "Demander une nouvelle demande", "Créer la demande", "Demander un code", "Demandes"]) assert.equal(gesteEngageant(portail(l)), null, l);
 });
