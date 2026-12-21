@@ -4,7 +4,11 @@ import Link from "next/link";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 export type LigneAction = { id: string; titre: string; etat: "prete" | "ecrite" | "rien"; libelle: string; versions: number; publie: boolean };
-export type LigneParcours = { id: string; titre: string; actions: string[]; publie: boolean; libelle: string };
+export type LigneParcours = {
+  id: string; titre: string; actions: string[]; publie: boolean; libelle: string;
+  /** « 15 en tout, dont 6 reliées » (phraseCompteCourte, lib/parcours-chaine.ts) ; absent sans aucune action. */
+  compte?: string;
+};
 
 /**
  * Accueil « Actions & Parcours » : les actions à gauche, les parcours à droite.
@@ -82,7 +86,7 @@ export function AccueilActions({ actions, parcours, notices, supprimees }: {
                     <li key={p.id}>
                       <button type="button" id={`tache-${p.id}`} className={`aa-parc${eteint ? " eteint" : ""}`} aria-pressed={leParcours?.id === p.id} onClick={() => basculer("parcours", p.id)}>
                         <span className="aa-rang">{i + 1}</span>
-                        <span className="aa-nom"><strong>{p.titre}</strong><small>{p.actions.length} action{p.actions.length > 1 ? "s" : ""}{p.actions.length ? ` · ${aMontrer} à montrer` : ""}</small></span>
+                        <span className="aa-nom"><strong>{p.titre}</strong><small>{p.compte ?? `${p.actions.length} action${p.actions.length > 1 ? "s" : ""}`}{p.actions.length ? ` · ${aMontrer} à montrer` : ""}</small></span>
                       </button>
                     </li>
                   );
@@ -111,7 +115,7 @@ export function AccueilActions({ actions, parcours, notices, supprimees }: {
             <>
               <small className="pa-sur">Parcours</small>
               <strong className="pa-titre">{leParcours.titre}</strong>
-              <p className="muted">{leParcours.libelle}{leParcours.publie ? " · actif pour les opticiens" : ""}</p>
+              <p className="muted">{leParcours.libelle}{leParcours.compte ? ` · ${leParcours.compte}` : ""}{leParcours.publie ? " · actif pour les opticiens" : ""}</p>
               <Link href={`/espace/admin/taches/${leParcours.id}`} className="btn primaire">Ouvrir le parcours</Link>
               <Link href={`/espace/admin/taches/points-de-depart?parcours=${leParcours.id}`} className="aa-depart">+ Point de départ pour ce parcours · rempli tout seul</Link>
               <small className="pa-sur">Ses actions, dans l’ordre</small>
