@@ -255,6 +255,15 @@ export async function enregistrerFactureLogiciel(db: SupabaseClient, ownerId: st
 }
 
 /**
+ * Filtre de base (PostgREST) des missions qui peuvent facturer : un sur-ensemble de estMissionFacturation, qui trie
+ * ensuite chaque mission lue.
+ */
+export const FILTRE_MISSIONS_FACTURATION = [
+  "type.eq.facturer_logiciel", "titre.ilike.Facturation*", "donnees->>savoir_faire_id.eq." + PARCOURS.facturer,
+  "donnees->vente->>choix.eq.facturer", "donnees->vente->point->>id.eq.facturer",
+].join(",");
+
+/**
  * Retrouve les factures que le robot a faites dans le logiciel sans que Miya les connaisse (mission de facturation
  * arrêtée avec un numéro de facture), et les enregistre. Deux passages n'en font qu'une : la facture existante, puis la
  * clé unique (magasin, numéro) de la base, l'empêchent. `ownerId` nul : tous les magasins (passage horaire, client
@@ -262,13 +271,21 @@ export async function enregistrerFactureLogiciel(db: SupabaseClient, ownerId: st
  * Rend le nombre de factures enregistrées.
  */
 export async function retrouverFacturesLogiciel(db: SupabaseClient, ownerId: string | null, dossierId?: string | null): Promise<number> {
-  let qm = db.from("missions")
-    .select("id, owner_id, dossier_id, statut, type, titre, resultat, created_at, updated_at, numero:donnees->>numero, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, vente_point:donnees->vente->point->>id")
-    .in("statut", STATUTS_FACTURE_RETROUVEE).in("type", ["facturer_logiciel", "executer_savoir_faire"])
-    .not("dossier_id", "is", null).not("resultat->>numero", "is", null);
-  if (ownerId) qm = qm.eq("owner_id", ownerId);
-  if (dossierId) qm = qm.eq("dossier_id", dossierId);
-  const { data: lues, error } = await qm.order("updated_at", { ascending: false }).limit(200);
+  const lire = (filtrees: boolean) => {
+    let qm = db.from("missions")
+      .select("id, owner_id, dossier_id, statut, type, titre, resultat, created_at, updated_at, numero:donnees->>numero, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, vente_point:donnees->vente->point->>id")
+      .in("statut", STATUTS_FACTURE_RETROUVEE).in("type", ["facturer_logiciel", "executer_savoir_faire"])
+      .not("dossier_id", "is", null).not("resultat->>numero", "is", null);
+    // Seulement les missions qui peuvent facturer : les demandes de PEC et les commandes, qui rendent aussi un numéro,
+    // ne repoussent pas une facturation au-delà des 200 lignes lues
+    if (filtrees) qm = qm.or(FILTRE_MISSIONS_FACTURATION);
+    if (ownerId) qm = qm.eq("owner_id", ownerId);
+    if (dossierId) qm = qm.eq("dossier_id", dossierId);
+    return qm.order("updated_at", { ascending: false }).limit(200);
+  };
+  let { data: lues, error } = await lire(true);
+  // Filtre refusé par la base : la lecture d'avant, sans ce filtre (estMissionFacturation trie ensuite)
+  if (error) ({ data: lues, error } = await lire(false));
   if (error || !lues?.length) return 0;
   const missions = (lues as MissionLueFacture[]).filter((m) => m.owner_id && (!ownerId || m.owner_id === ownerId) && numeroFactureDeMission(m));
   if (!missions.length) return 0;

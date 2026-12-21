@@ -25,6 +25,7 @@ function fauxClient(repondre: (a: Appel) => Reponse) {
       update: (v: unknown) => { a.op = "update"; a.valeur = v; return q; },
       delete: () => { a.op = "delete"; return q; },
       eq: filtre("eq"), neq: filtre("neq"), not: filtre("not"), in: filtre("in"), is: filtre("is"), gte: filtre("gte"),
+      or: (v: string) => { a.filtres.push(["or", "or", v]); return q; },
       order: () => q, limit: () => q,
       single: fin, maybeSingle: fin,
       then: (ok: (v: unknown) => unknown, ko: (e: unknown) => unknown) => fin().then(ok, ko),
@@ -273,4 +274,31 @@ test("page Factures : les parts jamais saisies d'une facture faite dans le logic
   // Les autres factures gardent leur affichage, même à 0
   assert.equal(partInconnue({}, 0), false);
   assert.equal(partInconnue(null, 0), false);
+});
+
+test("passage horaire : seules les missions qui peuvent facturer sont lues ; filtre refusé → lecture d'avant", async () => {
+  const { FILTRE_MISSIONS_FACTURATION } = await import("../lib/facture-logiciel");
+  const { db, appels } = base();
+  assert.equal(await retrouverFacturesLogiciel(db, null), 1);
+  const lectures = appels.filter((a) => a.table === "missions");
+  assert.equal(lectures.length, 1);
+  assert.equal(filtre(lectures[0], "or"), FILTRE_MISSIONS_FACTURATION);
+  for (const critere of ["type.eq.facturer_logiciel", "titre.ilike.Facturation*", `donnees->>savoir_faire_id.eq.${PARCOURS.facturer}`, "donnees->vente->>choix.eq.facturer", "donnees->vente->point->>id.eq.facturer"]) {
+    assert.ok(FILTRE_MISSIONS_FACTURATION.split(",").includes(critere), critere);
+  }
+  // La base refuse le filtre : la lecture se refait sans lui, la facture est quand même retrouvée
+  let premiere = true;
+  const repli = fauxClient((a) => {
+    if (a.table === "missions") {
+      if (premiere && filtre(a, "or")) { premiere = false; return { error: { message: "filtre illisible" } }; }
+      return { data: [mission5409()] };
+    }
+    if (a.table === "dossiers" && a.op === "select") return { data: { id: "d1", titre: "MARTIN Sophie", etape: "a_facturer" } };
+    if (a.table === "factures" && a.op === "insert") return { data: { id: "f1" } };
+    return { data: [] };
+  });
+  assert.equal(await retrouverFacturesLogiciel(repli.db, null), 1);
+  const relues = repli.appels.filter((a) => a.table === "missions");
+  assert.equal(relues.length, 2);
+  assert.equal(filtre(relues[1], "or"), undefined);
 });
