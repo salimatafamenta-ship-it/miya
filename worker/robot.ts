@@ -46,7 +46,7 @@ import {
   agitSurLaPage, choisirOnglet, domaineAffiche, envoiFacturePossible, estMissionDeFacturation, fichiersAJoindre, listeOnglets, messageEnvoyeVisible,
   messageriesAAjouter, nomDuFichier, ongletDuRaccourci, phraseBascule, phraseMessagerie, raccourciEnvoi, refusFermeture, siteDeLAdresse,
 } from "../lib/robot-onglets";
-import { estPdf, idsDuLogiciel, textePieces } from "../lib/facture-pdf";
+import { estPdf, factureFournie, idsDuLogiciel, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
 import { etapeDeLaQuestion, rappelQuestion, suiteAttente, textesQuestion, type Question } from "../lib/robot-question";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
 import { chargerDefautsPlateformes } from "../lib/cartes-plateformes";
@@ -853,6 +853,9 @@ async function executerMission(m: MissionAvecBail) {
     await db.from("missions").update({ donnees }).eq("id", m.id).then(() => {}, () => {});
     avis.push(`Facture du logiciel récupérée et rangée dans le dossier : « ${nom} ». Elle fait maintenant partie des pièces joignables.`);
   };
+  // Une facture du logiciel a été donnée au sélecteur de fichiers de la messagerie pendant cette exécution : sans elle,
+  // « Envoyer » est refusé dans une mission de facturation (refusEnvoiSansFacture)
+  let factureJointe = false;
   /** La liste exacte des pièces joignables pour l'IA (mission de facturation), avec l'état de la facture du logiciel. */
   const piecesPourIA = () => textePieces(fichiers.map((f) => ({ nom: nomDuFichier(f), factureLogiciel: facturesFichiers.has(f) })), { envoiParEmail: envoiFacture && sites.some((s) => s.type === "email") });
   // Branché sur chaque onglet (les plateformes ouvrent souvent les PDF dans un nouvel onglet)
@@ -861,7 +864,9 @@ async function executerMission(m: MissionAvecBail) {
     // seulement si le champ n'en accepte qu'un) ; l'IA apprend lesquels dans le résultat de son action suivante
     const surFichier = (fc: FileChooser) => {
       const choix = fichiersAJoindre(fichiers, fc.isMultiple());
+      const messagerie = site.type === "email";
       fc.setFiles(choix.fichiers).then(() => {
+        if (messagerie && factureFournie(choix.fichiers, facturesFichiers)) factureJointe = true;
         avis.push(choix.message);
         if (choix.fichiers.length) journal.push({ t: new Date().toISOString(), texte: `Pièces jointes : ${choix.fichiers.map(nomDuFichier).join(", ")}` });
       }).catch(() => { avis.push("Le sélecteur de fichiers n'a pas pu être rempli : aucune pièce n'a été jointe."); });
@@ -1016,6 +1021,16 @@ async function executerMission(m: MissionAvecBail) {
     const unique = !!geste?.sur && geste.operations.some((o) => OPERATIONS_UNIQUES.includes(o));
     const verdict = deciderGeste(geste, { ...regles, clics, dejaClique: unique && envoisCliques.has(cle) });
     const t = new Date().toISOString();
+    // Messagerie, mission de facturation : pas d'envoi tant que la facture du logiciel n'est pas jointe (avant même
+    // une demande de validation : l'opticien ne valide pas un e-mail sans sa facture). Un refus des réglages l'emporte.
+    if (verdict.action !== "refuser") {
+      const sansFacture = refusEnvoiSansFacture({ typeSite: site.type, facturation, operations: geste?.operations, factureJointe });
+      if (sansFacture) {
+        journal.push({ t, texte: `« ${cible.libelle} » refusé : la facture du logiciel n'est pas jointe au message. Miya doit d'abord la récupérer dans le logiciel.` });
+        await diffuser();
+        return sansFacture;
+      }
+    }
     if (verdict.action === "continuer") {
       apresMotDePasse = false;
       if (site.type === "portail_mutuelle" && /\bmodifi/i.test(cible.libelle)) modification = true;
