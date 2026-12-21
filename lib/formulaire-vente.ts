@@ -388,11 +388,11 @@ export function questionsSansReponse(questions: readonly QuestionVente[], toutes
 
 export type LigneAjoutee = { label: string; valeur: string };
 /**
- * Les réponses aux questions ajoutées d'un dossier (champs.vente.questionsAjoutees), onglet par onglet. Lues telles
- * qu'enregistrées : une question masquée ou supprimée depuis garde sa réponse. Un document abîmé ne donne rien.
+ * Les réponses enregistrées d'un dossier (champs.vente.questionsAjoutees), telles qu'enregistrées : une question
+ * masquée ou supprimée depuis garde sa réponse. Les entrées abîmées sont ignorées ; un document abîmé ne donne rien.
  */
-export function questionsAjouteesDuDossier(champs: unknown): Record<string, LigneAjoutee[]> {
-  const sortie: Record<string, LigneAjoutee[]> = {};
+function reponsesEnregistrees(champs: unknown): { libelle: string; valeur: string; onglet: string; consigne?: string }[] {
+  const sortie: { libelle: string; valeur: string; onglet: string; consigne?: string }[] = [];
   try {
     const vente = (champs as { vente?: { questionsAjoutees?: unknown } } | null)?.vente;
     const l = Array.isArray(vente?.questionsAjoutees) ? vente.questionsAjoutees.slice(0, 200) : [];
@@ -401,10 +401,28 @@ export function questionsAjouteesDuDossier(champs: unknown): Record<string, Lign
       const valeur = Array.isArray(o.valeur) ? o.valeur.filter((v): v is string => typeof v === "string") : typeof o.valeur === "string" ? o.valeur : "";
       if (typeof o.libelle !== "string" || !o.libelle.trim() || !texteReponse(valeur)) continue;
       const onglet = typeof o.onglet === "string" && Object.values(ONGLET_DE_RUBRIQUE).includes(o.onglet) ? o.onglet : "vue-ensemble";
-      (sortie[onglet] ??= []).push({ label: o.libelle.slice(0, 300), valeur: texteReponse(valeur).slice(0, 2000) });
+      const consigne = typeof o.consigne === "string" ? o.consigne.trim().slice(0, 2000) : "";
+      sortie.push({ libelle: o.libelle.slice(0, 300), valeur: texteReponse(valeur).slice(0, 2000), onglet, ...(consigne ? { consigne } : {}) });
     }
-  } catch { /* rien d'affiché plutôt qu'une fiche en erreur */ }
+  } catch { /* rien plutôt qu'une fiche ou une mission en erreur */ }
   return sortie;
+}
+
+/** Les réponses aux questions ajoutées d'un dossier, onglet par onglet de la fiche. La consigne n'y figure jamais. */
+export function questionsAjouteesDuDossier(champs: unknown): Record<string, LigneAjoutee[]> {
+  const sortie: Record<string, LigneAjoutee[]> = {};
+  for (const r of reponsesEnregistrees(champs)) (sortie[r.onglet] ??= []).push({ label: r.libelle, valeur: r.valeur });
+  return sortie;
+}
+
+/**
+ * Les mêmes lignes « Informations ajoutées pour cette vente » qu'au lancement de la vente, relues dans le dossier :
+ * pour une mission lancée plus tard depuis le dossier (contexteDossier). null : aucune réponse enregistrée.
+ */
+export function lignesQuestionsDuDossier(champs: unknown): string | null {
+  return lignesQuestionsAjoutees(reponsesEnregistrees(champs).map((r, i) => ({
+    id: String(i), libelle: r.libelle, valeur: r.valeur, rubrique: "", onglet: r.onglet, ...(r.consigne ? { consigne: r.consigne } : {}),
+  })));
 }
 
 // ---------------------------------------------------------------------------- Habillage d'un champ d'origine

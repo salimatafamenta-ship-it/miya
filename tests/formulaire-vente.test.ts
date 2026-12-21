@@ -11,7 +11,7 @@ import {
 } from "../lib/formulaires";
 import {
   GROUPES_VENTE, baseVente, habillageChamp, idBloc, lignesQuestionsAjoutees, lireReponsesAjoutees, nomQuestion, pagesDeLaVente, pageDuBloc,
-  questionsAjouteesDuDossier, questionsDuLot, questionsSansReponse, venteReglee, type ReponseVente,
+  lignesQuestionsDuDossier, questionsAjouteesDuDossier, questionsDuLot, questionsSansReponse, venteReglee, type ReponseVente,
 } from "../lib/formulaire-vente";
 import { CHAMPS_VENTE, IDS_CHAMPS, RUBRIQUES_VENTE, pagesVisibles } from "../lib/vente-formulaire";
 import { formulaireDeLigne, controlerLot, type LigneLot } from "../lib/vente-lot";
@@ -131,6 +131,21 @@ test("de la question ajoutée par la créatrice au dossier, à la fiche et aux i
   assert.equal(venteReglee(apres)!.questions.length, 0);
   assert.equal(supprimer(BASE, r, id).erreur, undefined);
   assert.deepEqual(questionsAjouteesDuDossier(champs), { "vue-ensemble": [{ label: "Nom du parrain", valeur: "M. Martin" }] });
+  // Une mission lancée plus tard depuis le dossier relit les mêmes lignes, consigne comprise
+  assert.equal(lignesQuestionsDuDossier(champs), lignesQuestionsAjoutees(lue.reponses));
+});
+
+test("les réponses relues dans le dossier pour une mission lancée plus tard : entrées abîmées ignorées", () => {
+  assert.equal(lignesQuestionsDuDossier(null), null);
+  assert.equal(lignesQuestionsDuDossier({ vente: { choix: "pec" } }), null);
+  assert.equal(lignesQuestionsDuDossier({ vente: { questionsAjoutees: "abîmé" } }), null);
+  const champs = { vente: { questionsAjoutees: [
+    { libelle: "Options", valeur: ["Étui", 3, "Cordon"], onglet: "equipements" },
+    { libelle: "Fin de droits", valeur: "2027-12-31", consigne: "  La reporter sur la demande  " },
+    { libelle: "", valeur: "sans libellé" }, { libelle: "Vide", valeur: "" }, null,
+  ] } };
+  assert.equal(lignesQuestionsDuDossier(champs),
+    "Informations ajoutées pour cette vente :\n- Options : Étui, Cordon\n- Fin de droits : 31/12/2027. Ce que Miya doit en faire : La reporter sur la demande");
 });
 
 test("seuls les réglages que l'écran applique sont permis ; les champs dont Miya se sert ne se masquent pas", () => {
