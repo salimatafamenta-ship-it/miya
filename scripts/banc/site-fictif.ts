@@ -44,6 +44,16 @@ ${champ("monture", "Prix monture")}${champ("verres", "Prix verres")}${champ("tot
   "/confirmation": gabarit("Demande envoyée", `<p>Accord n° ESSAI-2026-0001 (fictif). Montant pris en charge : 300,00 €.</p>
 <p><a href="/accord.txt" download>Télécharger l'accord (PDF)</a></p>`),
   "/accord.txt": "Accord fictif ESSAI-2026-0001 — document de test sans valeur.",
+  // Écrans fictifs pour les garde-fous du robot (scripts/banc/robot.ts) : fenêtre de confirmation, cadre, verrier, logiciel
+  "/fenetre": gabarit("Demande en cours", `<p>Demande n° ESSAI-BROUILLON (fictive).</p>
+<div role="dialog" aria-label="Confirmation"><h2>Envoyer la demande de prise en charge ?</h2>
+<p>Cette action est définitive.</p><button>Oui</button> <button>Annuler</button></div>`),
+  "/cadre": gabarit("Espace professionnel", `<iframe src="/recapitulatif" title="Demande" width="900" height="520"></iframe>`),
+  "/verrier": gabarit("Votre panier — Verrier Essai (fictif)", `<table><tr><th>Verre</th><td>Unifocal essai 1.5</td><td>2</td></tr></table>
+<form action="/verrier-ok"><button>Valider la commande</button></form><p><a href="#catalogue">Continuer mes achats</a></p>`),
+  "/verrier-ok": gabarit("Commande enregistrée", `<p>Votre commande n° CMD-ESSAI-0001 (fictive) a bien été enregistrée.</p>`),
+  "/logiciel": gabarit("Dossier client — Logiciel Essai (fictif)", `<form action="#"><label>Remarque <input name="remarque"></label>
+<button type="button">Enregistrer</button> <button type="button">Télétransmettre la facture</button></form>`),
 };
 
 /** Sert le portail fictif en local (127.0.0.1, port libre). */

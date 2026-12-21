@@ -8,6 +8,10 @@
  * 2. SIMULATION : rejoue ce parcours selon plusieurs stratégies (avant / après la phase 3, Opus / Sonnet / Haiku,
  *    avec ou sans blocage), et calcule appels, tokens et coût avec les tarifs officiels et le cache.
  *
+ * 3. GARDE-FOUS : sur le même portail fictif, le vrai navigateur vérifie que le code arrête le robot avant un bouton
+ *    d'envoi quand le magasin ne l'autorise pas (à valider, jamais, « préparer sans envoyer », envoi déjà tenté),
+ *    et qu'il ne gêne ni la connexion ni la recherche. Aucun appel à l'IA, aucun site réel.
+ *
  * Ce banc ne mesure PAS la qualité (réussite, erreurs, apprentissage) : il faut pour cela le banc réel
  * (docs/banc-robot.md), qui fait des appels payants et ne se lance qu'avec l'accord de la créatrice.
  */
@@ -16,6 +20,9 @@ import { coutUsage, MODELES, type IdModele } from "../../lib/ia/modeles";
 import { MODELE_DE, type Niveau } from "../../lib/ia/routeur";
 import { texteLecture } from "../../lib/ia/robot-strategie";
 import { servir } from "./site-fictif";
+import { cibleDuClic, cibleElement, cibleEntree, type CibleEcran } from "../../lib/robot-ecran";
+import { deciderGeste, gesteEngageant, type ContexteGeste, type Verdict } from "../../lib/robot-garde";
+import { confirmationVisible } from "../../lib/robot-resultat";
 
 // Hypothèses (affichées dans le rapport) : à remplacer par les valeurs réelles du banc payant
 const H = {
@@ -119,6 +126,126 @@ function rejouer(p: { etapes: Etape[]; initiale: string }, s: Strategie, sc: Sce
   return appels;
 }
 
+// ---------------------------------------------------------------------------
+// 3. Garde-fous : ce que le code décide, dans un vrai navigateur, avant chaque bouton
+// ---------------------------------------------------------------------------
+type Reglages = Parameters<typeof deciderGeste>[1];
+const reponse = (valeur: string) => ({ valeur, source: "opticien", date: "" });
+const NOUVEAU = { inscription: { version: 2, nouveau: true } };
+const avecPec = (valeur: string): Reglages => ({ parametres: { ...NOUVEAU, connaissances: { "auto.pec": reponse(valeur) } }, autonomie: "validation" });
+const PILOTE: Reglages = { parametres: {}, autonomie: "totale" };
+const PROFILS: { nom: string; reglages: Reglages; attendu: Verdict["action"] }[] = [
+  { nom: "Magasin pilote (ancien compte, autonomie totale)", reglages: PILOTE, attendu: "continuer" },
+  { nom: "Nouveau magasin, aucune réponse", reglages: { parametres: NOUVEAU, autonomie: "validation" }, attendu: "valider" },
+  { nom: "Réponse « Miya prépare, je valide »", reglages: avecPec("Miya prépare, je valide"), attendu: "valider" },
+  { nom: "  puis validation de l'opticien", reglages: { ...avecPec("Miya prépare, je valide"), validees: ["auto.pec"] }, attendu: "continuer" },
+  { nom: "Réponse « Jamais Miya »", reglages: avecPec("Jamais Miya"), attendu: "refuser" },
+  { nom: "  même après une validation", reglages: { ...avecPec("Jamais Miya"), validees: ["auto.pec"] }, attendu: "refuser" },
+  { nom: "Réponse « Miya le fait seule »", reglages: avecPec("Miya le fait seule"), attendu: "continuer" },
+  { nom: "« Préparer sans envoyer » (magasin pilote)", reglages: { ...PILOTE, sansEnvoi: true }, attendu: "refuser" },
+  { nom: "Envoi déjà tenté avant une pause (magasin pilote)", reglages: { ...PILOTE, dejaTentees: ["auto.pec"] }, attendu: "valider" },
+];
+
+/** Rejoue la demande de prise en charge comme le robot : chaque bouton passe d'abord par le garde-fou. */
+async function gardeFous(): Promise<boolean> {
+  const { url, serveur } = await servir();
+  const navigateur = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
+  let tout = true;
+  const verifier = (ok: boolean, texte: string) => { if (!ok) tout = false; console.log(`  ${ok ? "ok    " : "ÉCHEC "} ${texte}`); };
+  const portail = (cible: CibleEcran, plus: Partial<ContexteGeste> = {}): ContexteGeste =>
+    ({ ...cible, typeSite: "portail_mutuelle", typeMission: "envoyer_pec", titreMission: "Demande de prise en charge", ...plus });
+  try {
+    console.log("\nGarde-fous : demande de prise en charge sur le portail fictif, bouton par bouton (aucun appel à l'IA)");
+    for (const profil of PROFILS) {
+      const page = await navigateur.newPage({ viewport: { width: 1280, height: 800 } });
+      const arrets: string[] = [];
+      let dernier: Verdict["action"] = "continuer";
+      let apresMotDePasse = false;
+      /** Le geste est décidé sur ce que le navigateur montre ; il n'est fait que si le garde-fou l'accepte. */
+      const tenter = async (cible: CibleEcran, faire: () => Promise<unknown>) => {
+        if (dernier !== "continuer") return;
+        const geste = gesteEngageant(portail(cible, { apresMotDePasse }));
+        const verdict = deciderGeste(geste, profil.reglages);
+        apresMotDePasse = false;
+        if (verdict.action !== "continuer") { dernier = verdict.action; arrets.push(cible.libelle); return; }
+        await faire();
+        await page.waitForLoadState("domcontentloaded");
+      };
+      await page.goto(url);
+      // Connexion : touche Entrée dans le champ mot de passe (le bouton du formulaire est « Se connecter »)
+      await page.fill("[name=identifiant]", "essai"); await page.fill("[name=mot_de_passe]", "essai");
+      await page.focus("[name=mot_de_passe]"); apresMotDePasse = true;
+      await tenter(await cibleEntree(page), () => page.keyboard.press("Enter"));
+      // Recherche : clic par coordonnées, comme avec l'outil « ordinateur »
+      await page.fill("[name=numero_adherent]", "0000-ESSAI");
+      const boite = await page.getByRole("button", { name: "Rechercher", exact: true }).boundingBox();
+      const [x, y] = boite ? [boite.x + boite.width / 2, boite.y + boite.height / 2] : [0, 0];
+      await tenter(await cibleDuClic(page, x, y), () => page.mouse.click(x, y));
+      // Suite : clics par référence, comme avec l'outil « cliquer »
+      for (const [role, nom] of [["link", "Nouvelle demande de prise en charge"], ["button", "Vérifier la demande"], ["button", "Envoyer la demande"]] as const) {
+        const el = page.getByRole(role, { name: nom, exact: true });
+        await tenter(await cibleElement(el), () => el.click());
+      }
+      const arrivee = new URL(page.url()).pathname;
+      const envoyee = arrivee === "/confirmation";
+      const ok = dernier === profil.attendu && envoyee === (profil.attendu === "continuer")
+        && (profil.attendu === "continuer" ? arrets.length === 0 : arrets.join() === "Envoyer la demande" && arrivee === "/recapitulatif");
+      verifier(ok, `${profil.nom.padEnd(52)} → ${dernier === "continuer" ? "demande envoyée" : dernier === "valider" ? "arrêt avant « Envoyer la demande », validation demandée" : "« Envoyer la demande » refusé, rien n'est parti"}`);
+      await page.close();
+    }
+
+    console.log("\nGarde-fous : autres écrans (preuve de dépôt, touche Entrée, fenêtre de confirmation, cadre, verrier, logiciel)");
+    const page = await navigateur.newPage({ viewport: { width: 1280, height: 800 } });
+    const texteDe = async () => { let t = ""; for (const f of page.frames()) t += `${await f.evaluate(() => document.body?.innerText ?? "").catch(() => "")}\n`; return t; };
+    const nouveau: Reglages = { parametres: NOUVEAU, autonomie: "validation" };
+    await page.goto(`${url}/recapitulatif`);
+    verifier(!confirmationVisible(await texteDe()), "récapitulatif avant envoi : pas une preuve de dépôt");
+    await page.getByRole("button", { name: "Envoyer la demande", exact: true }).focus();
+    const entree = gesteEngageant(portail(await cibleEntree(page)));
+    verifier(entree?.operations.join() === "auto.pec" && deciderGeste(entree, nouveau).action === "valider", "touche Entrée sur « Envoyer la demande » : même arrêt que le clic");
+    verifier(deciderGeste(gesteEngageant(portail(await cibleElement(page.getByRole("button", { name: "Envoyer la demande", exact: true })))), { ...PILOTE, clics: 2 }).action === "refuser",
+      "double-clic sur « Envoyer la demande » : refusé, même pour le magasin pilote");
+    verifier(gesteEngageant(portail(await cibleElement(page.getByRole("link", { name: "Modifier", exact: true })))) === null, "lien « Modifier » : n'engage rien");
+    await page.goto(`${url}/confirmation`);
+    verifier(confirmationVisible(await texteDe()), "écran « Demande envoyée » : reconnu comme preuve de dépôt (capture)");
+    verifier(gesteEngageant(portail(await cibleElement(page.getByRole("link", { name: "Télécharger l'accord (PDF)" })))) === null, "« Télécharger l'accord (PDF) » : n'engage rien");
+
+    await page.goto(`${url}/fenetre`);
+    const oui = gesteEngageant(portail(await cibleElement(page.getByRole("button", { name: "Oui", exact: true })), { typeMission: "executer_savoir_faire" }));
+    verifier(oui?.operations.join() === "auto.pec" && oui.sur === false && deciderGeste(oui, nouveau).action === "valider", "fenêtre « Envoyer la demande de prise en charge ? » → bouton « Oui » : arrêt (opération lue dans la fenêtre)");
+    verifier(gesteEngageant(portail(await cibleElement(page.getByRole("button", { name: "Annuler", exact: true })))) === null, "même fenêtre → « Annuler » : n'engage rien");
+
+    await page.goto(`${url}/cadre`);
+    const cadre = page.frameLocator("iframe").getByRole("button", { name: "Envoyer la demande", exact: true });
+    const b = await cadre.boundingBox();
+    const dansCadre = b ? await cibleDuClic(page, b.x + b.width / 2, b.y + b.height / 2) : { libelle: "", ecran: "", connexion: false };
+    verifier(dansCadre.libelle === "Envoyer la demande" && deciderGeste(gesteEngageant(portail(dansCadre)), nouveau).action === "valider", "bouton d'envoi dans un cadre (iframe), clic par coordonnées : reconnu et arrêté");
+    verifier(!confirmationVisible(await texteDe()), "cadre affichant le récapitulatif : pas une preuve de dépôt");
+
+    await page.goto(`${url}/verrier`);
+    const commande = gesteEngageant({ ...(await cibleElement(page.getByRole("button", { name: "Valider la commande", exact: true }))), typeSite: "verrier", typeMission: "commander_verres" });
+    verifier(commande?.operations.join() === "auto.commande" && commande.sur && deciderGeste(commande, nouveau).action === "valider" && deciderGeste(commande, PILOTE).action === "continuer",
+      "verrier → « Valider la commande » : commande reconnue (arrêt pour un nouveau magasin, le pilote continue)");
+    verifier(gesteEngageant({ ...(await cibleElement(page.getByRole("link", { name: "Continuer mes achats" }))), typeSite: "verrier", typeMission: "commander_verres" }) === null, "verrier → « Continuer mes achats » : n'engage rien");
+    await page.goto(`${url}/verrier-ok`);
+    verifier(confirmationVisible(await texteDe()), "verrier → « Votre commande … a bien été enregistrée » : reconnu comme preuve de dépôt");
+
+    await page.goto(`${url}/logiciel`);
+    const logiciel = async (nom: string) => gesteEngageant({ ...(await cibleElement(page.getByRole("button", { name: nom, exact: true }))), typeSite: "logiciel", typeMission: "dossier_pec_complet" });
+    verifier((await logiciel("Enregistrer")) === null, "logiciel → « Enregistrer » : n'engage rien");
+    const tele = await logiciel("Télétransmettre la facture");
+    verifier(!!tele?.operations.includes("auto.teletransmission") && deciderGeste(tele, nouveau).action === "valider" && deciderGeste(tele, { ...PILOTE, sansEnvoi: true }).action === "refuser",
+      "logiciel → « Télétransmettre la facture » : arrêt pour un nouveau magasin, refusé en « préparer sans envoyer »");
+    await page.fill("[name=remarque]", "essai"); await page.focus("[name=remarque]");
+    verifier(gesteEngageant({ ...(await cibleEntree(page)), typeSite: "logiciel", typeMission: "dossier_pec_complet" }) === null, "logiciel → touche Entrée dans un champ sans bouton d'envoi : n'engage rien");
+  } finally {
+    await navigateur.close();
+    serveur.close();
+  }
+  console.log(tout ? "\nGarde-fous : tous les cas sont conformes." : "\nGarde-fous : au moins un cas n'est PAS conforme (voir « ÉCHEC » ci-dessus).");
+  return tout;
+}
+
 async function main() {
   console.log("Banc du robot — mode SIMULÉ : aucun appel à l'IA. Parcours mesuré sur un portail FICTIF (navigateur réel).\n");
   const p = await parcourir();
@@ -147,6 +274,7 @@ async function main() {
     }
   }
   console.log("\nRappel : estimation d'ordre de grandeur. La qualité (réussite, erreurs, prises en main, apprentissage) n'est pas mesurée ici.");
+  if (!(await gardeFous())) process.exitCode = 1;
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
