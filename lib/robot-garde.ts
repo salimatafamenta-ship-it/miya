@@ -47,6 +47,10 @@ const FAIBLE = /^(oui|ok|d accord|continuer|suivant|accepter|j accepte)$/;
 // Sur une plateforme ou chez un verrier, ces boutons peuvent aussi bien garder un brouillon que tout envoyer : doute
 const DOUTEUX = /\b(enregistrer|enregistrez|signer|signez|cloturer|declarer)\b/;
 const SUPPRIMER = /\b(supprimer|supprimez)\b/;
+// « Demander la prise en charge », « Faire / lancer la demande » : la demande part peut-être, on reste prudent.
+// « Créer la demande » et « Nouvelle demande » ouvrent le formulaire : ils n'engagent rien.
+const DEMANDER = /\b(demander|demandez)\b/;
+const FAIRE_DEMANDE = /\b(faire|faites|lancer|lancez)\b.{0,20}\bdemande\b/;
 const CONNEXION = /\b(connexion|connecter|connectez|identification|identifier|identifiez|authentification|login|ouvrir (la |une )?session)\b/;
 
 type Objets = {
@@ -107,6 +111,9 @@ export function intentionMission(m: { typeMission: string; parcours?: string | n
   return r;
 }
 
+const OPS_VERRIER: readonly Operation[] = ["auto.commande", "auto.commande_lentilles", "auto.relance_fournisseur"];
+const OPS_LOGICIEL: readonly Operation[] = ["auto.facture", "auto.teletransmission"];
+
 /** Les opérations nommées par un texte (libellé du bouton, ou titre de l'écran). */
 function candidats(o: Objets, c: { portail: boolean; verrier: boolean; envoi: boolean; lentilles: boolean; modification: boolean }): Operation[] {
   const r: Operation[] = [];
@@ -150,6 +157,12 @@ export function gesteEngageant(c: ContexteGeste): Geste | null {
   }
   const fort = ENVOI.test(l) || ACCORD.test(l);
   const faible = FAIBLE.test(l);
+  // « Demander la prise en charge » : l'opération est nommée, mais le bouton n'ouvre peut-être que le formulaire. « Nouvelle
+  // demande » n'engage rien.
+  if ((DEMANDER.test(l) || FAIRE_DEMANDE.test(l)) && objetNomme && !/\bnouvel/.test(l)) {
+    const ops = candidats(o, ctx);
+    if (ops.length) return { operations: ops, sur: false };
+  }
   const douteux = (portail || verrier) && (DOUTEUX.test(l) || (SUPPRIMER.test(l) && intention.includes("auto.annuler_pec")));
   // « Enregistrer la demande », « Signer la demande » : l'opération est nommée, mais le bouton n'envoie peut-être rien
   if (douteux && objetNomme) {
@@ -166,6 +179,12 @@ export function gesteEngageant(c: ContexteGeste): Geste | null {
   const opsEcran = candidats(e, ctx);
   // L'écran parle à la fois d'une demande et d'une annulation : les deux restent possibles
   if (e.pec && opsEcran.includes("auto.annuler_pec") && !opsEcran.includes("auto.pec")) opsEcran.push("auto.pec");
+  // Dans le logiciel ou chez un verrier, l'écran d'une étape de la mission (« Détail tiers payant » pendant une
+  // facturation) ne change pas ce que la mission engage : l'intention de la mission, propre à ce site, l'emporte
+  if ((c.typeSite === "logiciel" || verrier) && intention.length && opsEcran.length && !opsEcran.some((x) => intention.includes(x))) {
+    const propres = intention.filter((x) => (verrier ? OPS_VERRIER : OPS_LOGICIEL).includes(x));
+    if (propres.length) return { operations: propres, sur: false };
+  }
   if (opsEcran.length) return { operations: opsEcran, sur: false };
   // Écran de recherche ou de connexion qui ne nomme aucune opération
   if (faible || e.neutre) return null;
@@ -179,13 +198,13 @@ export function gesteEngageant(c: ContexteGeste): Geste | null {
     return { operations: c.modification && !base.includes("auto.modifier_pec") ? [...base, "auto.modifier_pec"] : base, sur: false };
   }
   if (verrier) {
-    const ops = intention.filter((x) => ["auto.commande", "auto.commande_lentilles", "auto.relance_fournisseur"].includes(x));
+    const ops = intention.filter((x) => OPS_VERRIER.includes(x));
     return { operations: ops.length ? ops : ["auto.commande"], sur: false };
   }
   if (c.typeSite === "logiciel") {
     // Dans le logiciel, « Valider » enregistre le plus souvent une fiche, une visite ou un devis : seul le
     // cas d'une mission de facturation reste douteux
-    const ops = intention.filter((x) => x === "auto.facture" || x === "auto.teletransmission");
+    const ops = intention.filter((x) => OPS_LOGICIEL.includes(x));
     return ops.length ? { operations: ops, sur: false } : null;
   }
   // Autre site (messagerie…) : seul un vrai verbe d'envoi compte
@@ -226,7 +245,7 @@ export function autorisationsDeLaVente(donnees: Record<string, unknown> | null |
 export type Verdict =
   | { action: "continuer"; operations: Operation[] }
   | { action: "valider"; operation: Operation; motif: "autorisation" | "deja_tente" }
-  | { action: "refuser"; operation: Operation | null; motif: "jamais" | "sans_envoi" | "double_clic" };
+  | { action: "refuser"; operation: Operation | null; motif: "jamais" | "sans_envoi" | "double_clic" | "deja_clique" };
 
 /**
  * Ce que le robot fait d'un geste, avec les réglages du magasin (decisionPour de lib/autorisations.ts) et, s'il y en
@@ -247,6 +266,8 @@ export function deciderGeste(g: Geste | null, r: {
   dejaTentees?: readonly string[];
   /** Nombre de clics du geste (2 pour un double-clic). */
   clics?: number;
+  /** Ce même bouton d'envoi a déjà été cliqué sur ce même écran pendant cette exécution, sans confirmation du site depuis. */
+  dejaClique?: boolean;
 }): Verdict {
   if (!g || !g.operations.length) return { action: "continuer", operations: [] };
   if (r.sansEnvoi) return { action: "refuser", operation: g.operations[0], motif: "sans_envoi" };
@@ -264,8 +285,29 @@ export function deciderGeste(g: Geste | null, r: {
   if (refaite) return { action: "valider", operation: refaite, motif: "deja_tente" };
   // Un bouton d'envoi ne se clique qu'une fois
   if ((r.clics ?? 1) > 1) return { action: "refuser", operation: g.operations[0], motif: "double_clic" };
+  if (r.dejaClique) return { action: "refuser", operation: g.operations[0], motif: "deja_clique" };
   return { action: "continuer", operations: g.operations };
 }
+
+/**
+ * Toutes les opérations d'un geste qui demandent la validation de l'opticien (règle « valider » du magasin ou de la
+ * vente, ou envoi déjà tenté), pas seulement la première : une validation donnée pour ce bouton vaut pour toutes,
+ * sinon un bouton à deux opérations (« Valider » : facture et télétransmission) redemanderait sans fin.
+ */
+export function operationsAValider(g: Geste | null, r: Parameters<typeof deciderGeste>[1]): Operation[] {
+  if (!g) return [];
+  const validees = r.validees ?? [];
+  return g.operations.filter((operation) => {
+    if (validees.includes(operation)) return false;
+    const v = deciderGeste({ operations: [operation], sur: g.sur }, { ...r, sansEnvoi: false, clics: 1, dejaClique: false });
+    return v.action === "valider";
+  });
+}
+
+/** Les envois qu'un bouton ne refait pas dans la même exécution : une demande ou une commande ne part qu'une fois. */
+export const OPERATIONS_UNIQUES: readonly Operation[] = [
+  "auto.pec", "auto.modifier_pec", "auto.annuler_pec", "auto.derogation", "auto.commande", "auto.commande_lentilles",
+];
 
 /** Ce que le robot répond à l'IA quand il n'exécute pas le geste. */
 export function messagePourIA(v: Exclude<Verdict, { action: "continuer" }>, libelle: string): string {
@@ -273,6 +315,10 @@ export function messagePourIA(v: Exclude<Verdict, { action: "continuer" }>, libe
   const nom = v.operation ? `« ${libelleOperation(v.operation)} »` : "cette opération";
   if (v.action === "valider") return `Geste non exécuté : ${nom} attend la validation de l'opticien. La mission s'arrête sur cet écran.`;
   if (v.motif === "double_clic") return `Geste non exécuté : un bouton d'envoi ne se clique qu'une seule fois. Fais un clic simple sur ${bouton}.`;
+  if (v.motif === "deja_clique")
+    return `Geste non exécuté : tu as déjà cliqué sur ${bouton} sur cet écran, et un envoi ne se refait pas. Ne clique pas une ` +
+      "seconde fois : prends une capture pour voir la réponse du site. Si rien ne montre que l'envoi est arrivé, appelle " +
+      "terminer_mission en le disant clairement : la demande sera notée « Envoi à vérifier » et l'opticien vérifiera.";
   if (v.motif === "sans_envoi")
     return `Geste refusé : cette mission est en mode « Préparer sans envoyer ». Rien ne doit partir : ne clique pas sur ${bouton} et ` +
       "ne cherche aucun autre moyen d'envoyer, de commander, de facturer ou de télétransmettre. Arrête-toi sur cet écran, prends une " +
@@ -307,19 +353,24 @@ export function gestesFaits(donnees: Record<string, unknown> | null | undefined)
 
 /** Validation demandée à l'opticien pour un geste, gardée dans missions.donnees.validation_geste. */
 export type ValidationGeste = {
-  operation: string; libelle: string; site: string; motif: "autorisation" | "deja_tente";
+  operation: string;
+  /** Toutes les opérations du bouton à valider (operationsAValider) ; absent dans les validations plus anciennes. */
+  operations?: string[];
+  libelle: string; site: string; motif: "autorisation" | "deja_tente";
   etat: "demandee" | "accordee" | "utilisee"; demandee_le: string; accordee_le?: string; utilisee_le?: string;
 };
 
 /**
- * Quand la mission repart après une demande de validation : l'opticien l'a relancée lui-même (bouton « Valider et
- * lancer », ou réponse dans la conversation), ce qui vaut validation pour CETTE opération, dans CETTE mission.
- * Une validation déjà utilisée ne vaut plus rien : la fois suivante, Miya redemande.
+ * Quand la mission repart après une demande de validation. Seul l'état « accordee », écrit quand l'opticien clique
+ * lui-même sur « Valider et lancer », vaut validation, pour les opérations de CE bouton, dans CETTE mission. Une
+ * mission relancée autrement (commentaire du dossier, document ajouté) garde l'état « demandee » : ce n'est pas un
+ * accord, Miya s'arrête de nouveau et redemande. Une validation déjà utilisée ne vaut plus rien.
+ * Le paramètre « maintenant » est gardé pour les appels existants.
  */
-export function validationALaReprise(v: unknown, maintenant: string): { validees: string[]; validation: ValidationGeste | null; change: boolean } {
+export function validationALaReprise(v: unknown, _maintenant?: string): { validees: string[]; validation: ValidationGeste | null; change: boolean } {
   const x = v && typeof v === "object" ? (v as ValidationGeste) : null;
   if (!x || typeof x.operation !== "string") return { validees: [], validation: null, change: false };
-  if (x.etat === "demandee") return { validees: [x.operation], validation: { ...x, etat: "accordee", accordee_le: maintenant }, change: true };
-  if (x.etat === "accordee") return { validees: [x.operation], validation: x, change: false };
-  return { validees: [], validation: x, change: false };
+  if (x.etat !== "accordee") return { validees: [], validation: x, change: false };
+  const autres = Array.isArray(x.operations) ? x.operations.filter((o): o is string => typeof o === "string") : [];
+  return { validees: [...new Set([x.operation, ...autres])], validation: x, change: false };
 }

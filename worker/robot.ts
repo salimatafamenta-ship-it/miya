@@ -34,11 +34,11 @@ import { ouvrirTicketBlocage } from "../lib/tickets-robot";
 import { libelleOperation } from "../lib/autorisations";
 import {
   autorisationsDeLaVente, deciderGeste, estSansEnvoi, gesteEngageant, gestesFaits, intentionMission, messagePourIA, messagePourOpticien,
-  validationALaReprise, type GesteFait, type Operation, type ValidationGeste, type Verdict,
+  validationALaReprise, operationsAValider, OPERATIONS_UNIQUES, type GesteFait, type Operation, type ValidationGeste, type Verdict,
 } from "../lib/robot-garde";
 import { cibleDuClic, cibleElement, cibleEntree, type CibleEcran } from "../lib/robot-ecran";
 import {
-  confirmationVisible, documentsAArchiver, estMissionDeCommande, etapeApresMission, etatEnvoiApres, majPecApresMission, operationsDejaEngagees,
+  confirmationVisible, documentsAArchiver, documentsDePreuve, estMissionDeCommande, etapeApresMission, etatEnvoiApres, majPecApresMission, operationsDejaEngagees,
   pecDuDossier, preuveDeDepot, type LignePec, type MajPec, type Preuve,
 } from "../lib/robot-resultat";
 import { choixDeLaVente } from "../lib/robot-message";
@@ -613,13 +613,17 @@ async function executerMission(m: MissionAvecBail) {
   const verifieLe = reprise?.verifiee ? String(reprise.verifiee_le ?? reprise.le ?? "") : "";
   const dejaTentees = new Set<string>(gestesEngages.filter((g) => !verifieLe || g.t > verifieLe).flatMap((g) => g.operations));
   // Demande du dossier dont l'envoi est incertain, déjà envoyée ou accordée (comme la fiche l'affiche) : pas de
-  // nouveau dépôt sans la validation de l'opticien
+  // nouveau dépôt sans la validation de l'opticien. Seulement pour une mission qui fait une NOUVELLE demande : une
+  // modification, une annulation, un suivi ou une facturation porte justement sur une demande déjà partie.
+  const intentionDepart = intentionMission({ typeMission: m.type, parcours, titreMission: m.titre });
+  const nouvelleDemande = intentionDepart.includes("auto.pec")
+    && !intentionDepart.some((o) => ["auto.modifier_pec", "auto.annuler_pec", "auto.relance"].includes(o));
   let demandeDejaEngagee = false;
-  if (!demo && (m.pec_id || m.dossier_id)) {
+  if (!demo && nouvelleDemande && (m.pec_id || m.dossier_id)) {
     try {
       const q = db.from("prises_en_charge").select("statut, details").eq("owner_id", m.owner_id);
       const { data: lignes } = await (m.pec_id ? q.eq("id", m.pec_id) : q.eq("dossier_id", m.dossier_id as string));
-      const ops = operationsDejaEngagees((lignes ?? []) as Pick<LignePec, "statut" | "details">[]);
+      const ops = operationsDejaEngagees((lignes ?? []) as Pick<LignePec, "statut" | "details">[], { accord: !!m.pec_id });
       for (const op of ops) dejaTentees.add(op);
       demandeDejaEngagee = ops.length > 0;
     } catch { /* lecture impossible : les autres garde-fous restent en place */ }
@@ -790,13 +794,18 @@ async function executerMission(m: MissionAvecBail) {
   // Gestes qui engagent faits pendant cette exécution, refus et arrêts décidés par les garde-fous
   const gestesReprise: GesteFait[] = reprise?.verifiee ? [] : [...(reprise?.gestes ?? [])];
   const refus: { verdict: Extract<Verdict, { action: "refuser" }>; libelle: string; site: string }[] = [];
-  type ArretValidation = { verdict: Extract<Verdict, { action: "valider" }>; libelle: string; site: string; sur: boolean; texte?: string };
+  // operations : toutes celles que la validation de l'opticien couvrira (un bouton peut en engager deux)
+  type ArretValidation = { verdict: Extract<Verdict, { action: "valider" }>; operations: string[]; libelle: string; site: string; sur: boolean; texte?: string };
   let aValider: ArretValidation | null = null;
   let arretGarde = false;           // plusieurs gestes refusés : la mission s'arrête, « préparée »
   let questionLiberee: Question | null = null; // question restée sans réponse : la mission attend, la file est libérée
   let apresMotDePasse = false;      // le robot vient de saisir le mot de passe (le bouton suivant est celui de la connexion)
   let modification = false;         // une modification de demande est en cours sur la plateforme
   let guetter = 0;                  // après un geste qui engage : guette l'écran de confirmation (preuve)
+  // Boutons d'envoi (demande, commande) déjà cliqués pendant cette exécution : site, bouton, adresse de la page
+  const envoisCliques = new Set<string>();
+  // Documents téléchargés avant le dernier geste qui engage (ou venus d'une exécution précédente) : pas une preuve de ce dépôt
+  let documentsAvantGeste = telecharges.length;
   let capturePreuve: string | null = null;
   let arrete = false;               // l'opticien a demandé l'arrêt de la mission
   const consignes: string[] = [];   // consignes données en direct (apprises en fin de mission)
@@ -821,9 +830,10 @@ async function executerMission(m: MissionAvecBail) {
       libelle: cible.libelle, ecran: cible.ecran, connexion: cible.connexion, apresMotDePasse,
       typeSite: site.type, typeMission: m.type, parcours, titreMission: m.titre, modification,
     });
-    const verdict = deciderGeste(geste, {
-      parametres: parametresMagasin, autonomie: autonomieMagasin, sansEnvoi, vente: autorisationsVente, validees: [...validees], dejaTentees: [...dejaTentees], clics,
-    });
+    const regles = { parametres: parametresMagasin, autonomie: autonomieMagasin, sansEnvoi, vente: autorisationsVente, validees: [...validees], dejaTentees: [...dejaTentees] };
+    const cle = `${site.nom}|${cible.libelle.trim().toLowerCase()}|${page.url().split("#")[0]}`;
+    const unique = !!geste?.sur && geste.operations.some((o) => OPERATIONS_UNIQUES.includes(o));
+    const verdict = deciderGeste(geste, { ...regles, clics, dejaClique: unique && envoisCliques.has(cle) });
     const t = new Date().toISOString();
     if (verdict.action === "continuer") {
       apresMotDePasse = false;
@@ -837,12 +847,17 @@ async function executerMission(m: MissionAvecBail) {
         if (v && v.etat !== "utilisee" && geste.operations.some((o) => validees.has(o))) donnees.validation_geste = { ...v, etat: "utilisee", utilisee_le: t };
         await db.from("missions").update({ donnees }).eq("id", m.id);
         guetter = 6;
+        documentsAvantGeste = telecharges.length;
+        if (unique) envoisCliques.add(cle);
       }
       return null;
     }
     if (verdict.action === "valider") {
-      aValider = { verdict, libelle: cible.libelle, site: site.nom, sur: geste?.sur ?? true };
+      const ops = operationsAValider(geste, regles);
+      aValider = { verdict, operations: ops.length ? ops : [verdict.operation], libelle: cible.libelle, site: site.nom, sur: geste?.sur ?? true };
       journal.push({ t, texte: messagePourOpticien(verdict, cible.libelle, site.nom, geste?.sur ?? true) });
+    } else if (verdict.motif === "deja_clique") {
+      journal.push({ t, texte: `Deuxième clic évité sur « ${cible.libelle} » : un envoi ne se refait pas dans la même mission.` });
     } else if (verdict.motif === "double_clic") {
       journal.push({ t, texte: `Double-clic évité sur « ${cible.libelle} » : un bouton d'envoi ne se clique qu'une fois.` });
     } else {
@@ -1894,15 +1909,17 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             }
             // Demande de validation d'une opération « à valider » (consigne écrite dans la mission par le site) : le robot
             // s'arrête sur ce dernier écran, garde la capture et libère la file, au lieu d'attendre sans que l'opticien
-            // puisse rien valider. L'attente sur téléphone (e-CPS, code) reste possible une fois l'opération validée.
-            const aDemander = intentionMission({ typeMission: m.type, parcours, titreMission: m.titre })
-              .map((operation) => ({ operation, verdict: deciderGeste({ operations: [operation], sur: true }, {
-                parametres: parametresMagasin, autonomie: autonomieMagasin, vente: autorisationsVente, validees: [...validees] }) }))
-              .find((x) => x.verdict.action === "valider");
-            if (aDemander && aDemander.verdict.action === "valider") {
-              const nom = libelleOperation(aDemander.operation);
+            // puisse rien valider. Jamais pour un code ou une application sur téléphone (e-CPS, SMS), ni une fois qu'un
+            // geste qui engage a été fait pour la mission (« tout est prêt, rien n'est parti » serait faux) : attente habituelle.
+            const attenteTelephone = /\b(code|sms|t[eé]l[eé]phone|portable|mobile|e-?cps|cps|application|appli|carte|authentif|notification)/i.test(raison);
+            const aDemander = attenteTelephone || gestesEngages.length ? [] : intentionMission({ typeMission: m.type, parcours, titreMission: m.titre })
+              .filter((operation) => deciderGeste({ operations: [operation], sur: true }, {
+                parametres: parametresMagasin, autonomie: autonomieMagasin, vente: autorisationsVente, validees: [...validees] }).action === "valider");
+            if (aDemander.length) {
+              const nom = aDemander.map(libelleOperation).join(", ");
               aValider = {
-                verdict: { action: "valider", operation: aDemander.operation as Operation, motif: "autorisation" }, libelle: raison.slice(0, 80), site: site.nom, sur: true,
+                verdict: { action: "valider", operation: aDemander[0], motif: "autorisation" }, operations: aDemander,
+                libelle: raison.slice(0, 80), site: site.nom, sur: true,
                 texte: `${nom} : tout est prêt. Miya s'est arrêtée sur le dernier écran (${site.nom}) sans rien envoyer et attend votre validation. ` +
                   `${raison.trim().slice(0, 300)} Regardez la capture, puis validez la mission pour qu'elle continue.`,
               };
@@ -2036,7 +2053,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         question: attente ? { texte: raison, etape, posee_le: maintenant } : question!,
       });
       const validation: ValidationGeste | null = attente ? {
-        operation: attente.verdict.operation, libelle: attente.libelle, site: attente.site, motif: attente.verdict.motif,
+        operation: attente.verdict.operation, operations: attente.operations, libelle: attente.libelle, site: attente.site, motif: attente.verdict.motif,
         etat: "demandee", demandee_le: maintenant,
       } : null;
       const { error } = await db.from("missions").update({
@@ -2055,7 +2072,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
           "Sans votre validation, rien ne part. Les autres dossiers continuent pendant ce temps.");
         await noter(m, raison);
         // La demande de prise en charge concernée est notée « En attente de vérification »
-        if (OPERATIONS_PEC.includes(attente.verdict.operation)) await marquerAttentePec(m, maintenant).catch(console.error);
+        if (OPERATIONS_PEC.includes(attente.verdict.operation)) await marquerAttentePec(m, maintenant, attente.site).catch(console.error);
       } else {
         const textes = textesQuestion(question!, m.titre);
         await tache(m, textes.tacheTitre, textes.tacheDetail);
@@ -2092,7 +2109,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
     // Preuve de dépôt : numéro rendu par le site, document téléchargé sur le site, ou écran de confirmation capturé
     if (gestesEngages.length && !capturePreuve) { guetter = 1; await releverConfirmation(); }
     const maintenant = new Date().toISOString();
-    const documentsSite = documentsAArchiver(telecharges, duLogiciel);
+    const documentsSite = documentsDePreuve(telecharges, duLogiciel, documentsAvantGeste);
     // Rien n'est parti : « préparer sans envoyer », ou tous les boutons d'envoi ont été refusés et aucun n'a jamais été cliqué
     const rienParti = prepare && (sansEnvoi || !gestesEngages.length);
     const refusees = [...new Set(refus.map((r) => r.verdict.operation ?? "").filter(Boolean))];
@@ -2224,7 +2241,7 @@ type SuiteMission = {
   parcours?: string | null;
 };
 const OPERATIONS_PEC = ["auto.pec", "auto.modifier_pec", "auto.annuler_pec"];
-const COLONNES_PEC = "id, statut, numero_pec, details, created_at";
+const COLONNES_PEC = "id, statut, numero_pec, details, created_at, plateforme";
 
 /**
  * Les gestes du robot qui touchent une demande de prise en charge : ceux dont le bouton nommait la demande, et,
@@ -2239,8 +2256,11 @@ function gestesPec(m: Mission, gestes: GesteFait[]) {
   return { viseUnePec, surs, fait: surs.length > 0 || (viseUnePec && tous.length > 0) };
 }
 
-/** La demande de prise en charge que la mission concerne, toujours cherchée dans le magasin de la mission. */
-async function lignePecDeLaMission(m: Mission, numero: string | null): Promise<{ ligne: LignePec | null; introuvable: boolean }> {
+/**
+ * La demande de prise en charge que la mission concerne, toujours cherchée dans le magasin de la mission. « plateforme » :
+ * nom du site où la demande a été faite (par défaut, l'accès de la mission), pour choisir entre plusieurs demandes ouvertes.
+ */
+async function lignePecDeLaMission(m: Mission, numero: string | null, plateforme?: string | null): Promise<{ ligne: LignePec | null; introuvable: boolean }> {
   if (m.pec_id) {
     const { data } = await db.from("prises_en_charge").select(COLONNES_PEC).eq("id", m.pec_id).eq("owner_id", m.owner_id).maybeSingle();
     return { ligne: (data as LignePec | null) ?? null, introuvable: !data };
@@ -2248,7 +2268,12 @@ async function lignePecDeLaMission(m: Mission, numero: string | null): Promise<{
   if (!m.dossier_id) return { ligne: null, introuvable: true };
   const { data } = await db.from("prises_en_charge").select(COLONNES_PEC).eq("dossier_id", m.dossier_id).eq("owner_id", m.owner_id);
   const lignes = (data ?? []) as LignePec[];
-  const id = pecDuDossier(lignes, numero);
+  let site = plateforme ?? null;
+  if (!site && m.acces_id) {
+    const { data: a } = await db.from("acces").select("nom").eq("id", m.acces_id).eq("owner_id", m.owner_id).maybeSingle();
+    site = (a?.nom as string | undefined) ?? null;
+  }
+  const id = pecDuDossier(lignes, numero, site);
   return { ligne: lignes.find((l) => l.id === id) ?? null, introuvable: false };
 }
 
@@ -2260,11 +2285,15 @@ async function enregistrerEnvoiPec(m: Mission, e: {
   fin: Fin | null; preuve: Preuve | null; preuveSansNumero: Preuve | null; gesteFait: boolean; prepare: boolean;
   /** Créer la ligne si le dossier n'en a pas (mission d'un parcours publié qui a réellement fait ou relevé une demande). */
   creer: boolean; plateforme?: string;
+  /** Mission d'annulation : le robot a cliqué sur un bouton qui nomme l'annulation (« Annuler la demande »). */
+  annulationCliquee?: boolean;
 }): Promise<(MajPec & { change: boolean }) | null> {
-  const { ligne, introuvable } = await lignePecDeLaMission(m, e.fin?.numero ?? null);
+  const { ligne, introuvable } = await lignePecDeLaMission(m, e.fin?.numero ?? null, e.plateforme);
   if (introuvable) return null;
-  // Un numéro déjà connu avant la mission (annulation, modification) ne prouve pas le nouvel envoi
-  const preuve = e.preuve?.type === "numero" && ligne && (ligne.numero_pec ?? "").trim() === e.preuve.valeur ? e.preuveSansNumero : e.preuve;
+  // Un numéro déjà connu avant la mission (modification) ne prouve pas le nouvel envoi. Pour une annulation, c'est le
+  // numéro de la demande annulée : il vaut preuve si le robot a réellement cliqué sur un bouton qui nomme l'annulation.
+  const memeNumero = e.preuve?.type === "numero" && !!ligne && (ligne.numero_pec ?? "").trim() === e.preuve.valeur;
+  const preuve = memeNumero && !e.annulationCliquee ? e.preuveSansNumero : e.preuve;
   const maintenant = new Date().toISOString();
   const maj = majPecApresMission({ typeMission: m.type, fin: e.fin, preuve, gesteFait: e.gesteFait, prepare: e.prepare, actuel: ligne, missionId: m.id, maintenant });
   if (!maj) return null;
@@ -2281,12 +2310,13 @@ async function enregistrerEnvoiPec(m: Mission, e: {
     });
     if (error) console.error("Prise en charge non créée :", error.message);
   }
-  return { ...maj, change: (ligne?.details as Record<string, unknown> | null | undefined)?.etat_envoi !== maj.etat };
+  // Changement à signaler : un nouvel état, ou un geste non prouvé sur une demande qui restait affichée « Envoyé »
+  return { ...maj, change: (ligne?.details as Record<string, unknown> | null | undefined)?.etat_envoi !== (maj.aVerifier ? "envoi_a_verifier" : maj.etat) };
 }
 
 /** Mission arrêtée avant l'envoi, en attente de la validation de l'opticien : la demande le dit. */
-async function marquerAttentePec(m: Mission, maintenant: string) {
-  const { ligne } = await lignePecDeLaMission(m, null);
+async function marquerAttentePec(m: Mission, maintenant: string, plateforme?: string) {
+  const { ligne } = await lignePecDeLaMission(m, null, plateforme);
   if (!ligne) return;
   const details = (ligne.details ?? {}) as Record<string, unknown>;
   // Un état plus avancé (envoi à vérifier, envoyé) n'est jamais ramené en arrière
@@ -2308,8 +2338,9 @@ async function marquerEnvoiIncertain(m: Mission, gestes?: GesteFait[]) {
   // Une seule alerte : pas de nouvelle tâche si la demande était déjà « Envoi à vérifier »
   if (maj?.aVerifier && maj.change) await tache(m, `${m.titre} : envoi à vérifier`, TEXTE_ENVOI_A_VERIFIER);
 }
-const TEXTE_ENVOI_A_VERIFIER = "Miya a cliqué sur un bouton d'envoi mais n'a pas de preuve que la demande est bien arrivée (ni numéro, ni accusé, ni écran de confirmation). " +
-  "Vérifiez sur le site où en est la demande avant toute nouvelle tentative. Tant que ce n'est pas vérifié, elle reste « Envoi à vérifier » et Miya ne la renvoie pas d'elle-même.";
+const TEXTE_ENVOI_A_VERIFIER = "Miya a cliqué sur un bouton qui engage la demande (envoi, modification ou annulation) mais n'a pas de preuve que le site l'a bien reçu " +
+  "(ni numéro, ni accusé, ni écran de confirmation). Vérifiez sur le site où en est la demande avant toute nouvelle tentative. " +
+  "Tant que ce n'est pas vérifié, Miya ne refait rien d'elle-même.";
 
 /** Conséquences d'une mission sur les PEC, documents, dossier et tâches. */
 async function appliquerResultatBrut(m: Mission, statut: string, fin: Fin | null, humain: string | null, telecharges: string[], suite: SuiteMission = {}) {
@@ -2347,6 +2378,7 @@ async function appliquerResultatBrut(m: Mission, statut: string, fin: Fin | null
       // Ligne créée seulement si le robot a cliqué sur un bouton qui nomme la demande, ou si le résultat annoncé est prouvé
       creer: pec.surs.length > 0 || (!!suite.preuve && ["envoyee", "accordee", "refusee"].includes(String(fin.statut_pec ?? ""))),
       plateforme: pec.surs[pec.surs.length - 1]?.site,
+      annulationCliquee: m.type === "annuler_pec" && pec.surs.some((g) => g.operations.includes("auto.annuler_pec")),
     });
   }
   if (envoi?.colonnes.statut === "refusee") {

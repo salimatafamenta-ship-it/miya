@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   autorisationsDeLaVente, deciderGeste, estSansEnvoi, gesteEngageant, gestesFaits, intentionMission, messagePourIA, messagePourOpticien,
-  validationALaReprise, type ContexteGeste,
+  validationALaReprise, operationsAValider, type ContexteGeste,
 } from "../lib/robot-garde";
 import { PARCOURS } from "../lib/departs";
 import { OPERATIONS } from "../lib/inscription";
@@ -50,6 +50,54 @@ test("geste : le bouton qui nomme l'opération donne l'opération, quel que soit
   for (const l of ["Envoyer la demande", "Commander", "Facturer", "Télétransmettre", "Relancer", "Annuler la demande", "Envoyer la facture"])
     for (const site of ["portail_mutuelle", "verrier", "logiciel"])
       for (const op of gesteEngageant({ libelle: l, typeSite: site, typeMission: "executer_savoir_faire" })?.operations ?? []) assert.ok(connues.has(op), op);
+});
+
+test("validation : un « Valider » qui engage deux opérations ne redemande pas sans fin", () => {
+  // Nouveau magasin, facturation dans le logiciel : « Valider » peut facturer et télétransmettre
+  const g = gesteEngageant(logiciel("Valider", { typeMission: "facturer_logiciel", ecran: "Vérification du taux" }));
+  assert.deepEqual(g?.operations, ["auto.facture", "auto.teletransmission"]);
+  const aValider = operationsAValider(g, nouveau);
+  assert.deepEqual(aValider, ["auto.facture", "auto.teletransmission"]);
+  // L'opticien valide ce bouton : à la reprise, les deux opérations sont validées et le geste passe
+  const v = validationALaReprise({ operation: aValider[0], operations: aValider, libelle: "Valider", site: "MyEasy", motif: "autorisation",
+    etat: "accordee", demandee_le: "x" });
+  assert.equal(deciderGeste(g, { ...nouveau, validees: v.validees }).action, "continuer");
+  // Une opération « jamais » ou déjà validée n'est pas à valider ; un envoi déjà tenté l'est, même pour le pilote
+  assert.deepEqual(operationsAValider(g, { ...nouveau, validees: ["auto.facture"] }), ["auto.teletransmission"]);
+  assert.deepEqual(operationsAValider(gesteEngageant(portail("Envoyer la demande")), { ...pilote, dejaTentees: ["auto.pec"] }), ["auto.pec"]);
+  assert.deepEqual(operationsAValider(gesteEngageant(portail("Envoyer la demande")), pilote), []);
+  assert.deepEqual(operationsAValider(null, nouveau), []);
+});
+
+test("décision : un bouton d'envoi déjà cliqué sur le même écran n'est pas recliqué dans la même exécution", () => {
+  const g = gesteEngageant(portail("Envoyer la demande"));
+  const v = deciderGeste(g, { ...pilote, dejaClique: true });
+  assert.deepEqual(v, { action: "refuser", operation: "auto.pec", motif: "deja_clique" });
+  assert.match(messagePourIA(v as Exclude<typeof v, { action: "continuer" }>, "Envoyer la demande"), /Ne clique pas une seconde fois/);
+  assert.equal(deciderGeste(g, pilote).action, "continuer");
+});
+
+test("geste : « Demander la prise en charge », « Faire la demande » sont gardés, avec prudence", () => {
+  for (const l of ["Demander la prise en charge", "Demander la PEC", "Faire la demande", "Lancer la demande", "Demandez votre accord"]) {
+    assert.deepEqual(gesteEngageant(portail(l)), { operations: ["auto.pec"], sur: false }, l);
+  }
+  assert.deepEqual(gesteEngageant(portail("Demander une dérogation"))?.operations, ["auto.derogation"]);
+  // Nouveau magasin : arrêt avant le clic ; le pilote continue
+  assert.equal(deciderGeste(gesteEngageant(portail("Demander la prise en charge")), nouveau).action, "valider");
+  assert.equal(deciderGeste(gesteEngageant(portail("Demander la prise en charge")), pilote).action, "continuer");
+  // Ouvrir le formulaire ou demander un code n'engage rien
+  for (const l of ["Nouvelle demande", "Demander une nouvelle demande", "Créer la demande", "Demander un code", "Demandes"]) assert.equal(gesteEngageant(portail(l)), null, l);
+});
+
+test("geste : pendant une facturation dans le logiciel, la fenêtre « tiers payant » reste une étape de la facturation", () => {
+  const g = gesteEngageant(logiciel("Valider", { typeMission: "facturer_logiciel", ecran: "Détail tiers payant" }));
+  assert.deepEqual(g, { operations: ["auto.facture", "auto.teletransmission"], sur: false });
+  // Le pilote continue, même si la demande du dossier est accordée
+  assert.equal(deciderGeste(g, { ...pilote, dejaTentees: ["auto.pec"] }).action, "continuer");
+  // Sans mission de facturation, l'écran décide toujours
+  assert.deepEqual(gesteEngageant(logiciel("Valider", { ecran: "Détail tiers payant — PEC" }))?.operations, ["auto.pec"]);
+  // Chez un verrier, mission de commande : l'écran « Demande de prise en charge » ne change rien à ce qui est engagé
+  assert.deepEqual(gesteEngageant(verrier("Valider", { ecran: "Demande d'accord" }))?.operations, ["auto.commande"]);
 });
 
 test("geste : ce qui n'engage rien passe (recherche, connexion, saisie, menus, téléchargement)", () => {
@@ -188,16 +236,20 @@ test("messages : l'IA sait quoi faire, l'opticien sait pourquoi Miya s'est arrê
   assert.match(messagePourIA({ action: "refuser", operation: "auto.pec", motif: "double_clic" }, "Envoyer"), /une seule fois/);
 });
 
-test("validation : la relance par l'opticien vaut une fois, pour l'opération demandée", () => {
+test("validation : seul l'accord écrit par « Valider et lancer » vaut, pour les opérations de ce bouton", () => {
   const demandee = { operation: "auto.pec", libelle: "Envoyer la demande", site: "Almerys", motif: "autorisation", etat: "demandee", demandee_le: "2026-12-20T09:00:00Z" };
+  // Mission relancée autrement (commentaire du dossier, document ajouté) : l'état reste « demandee », ce n'est pas un accord
   const r = validationALaReprise(demandee, "2026-12-20T09:05:00Z");
-  assert.deepEqual(r.validees, ["auto.pec"]);
-  assert.equal(r.change, true);
-  assert.equal(r.validation?.etat, "accordee");
-  assert.equal(r.validation?.accordee_le, "2026-12-20T09:05:00Z");
-  // Accordée mais pas encore utilisée (reprise bloquée entre-temps pour vérification) : elle vaut toujours
-  assert.deepEqual(validationALaReprise(r.validation, "x").validees, ["auto.pec"]);
-  assert.equal(validationALaReprise(r.validation, "x").change, false);
+  assert.deepEqual(r.validees, []);
+  assert.equal(r.change, false);
+  assert.equal(r.validation?.etat, "demandee");
+  // Accordée par l'opticien (et pas encore utilisée, même après une reprise bloquée pour vérification) : elle vaut
+  const accordee = { ...demandee, etat: "accordee", accordee_le: "2026-12-20T09:05:00Z" };
+  assert.deepEqual(validationALaReprise(accordee, "x").validees, ["auto.pec"]);
+  assert.equal(validationALaReprise(accordee, "x").change, false);
+  // Un bouton à deux opérations : la validation les couvre toutes les deux
+  assert.deepEqual(validationALaReprise({ ...accordee, operation: "auto.facture", operations: ["auto.facture", "auto.teletransmission"] }).validees,
+    ["auto.facture", "auto.teletransmission"]);
   // Utilisée : elle ne vaut plus rien, Miya redemandera
   assert.deepEqual(validationALaReprise({ ...demandee, etat: "utilisee" }, "x").validees, []);
   for (const v of [null, undefined, "oui", {}, { etat: "demandee" }]) assert.deepEqual(validationALaReprise(v, "x").validees, []);
