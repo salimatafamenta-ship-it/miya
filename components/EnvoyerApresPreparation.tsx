@@ -18,6 +18,8 @@ export type PropsEnvoi = {
   raison?: string | null;
   /** Ce que Miya a préparé (résumé de la mission), affiché au-dessus du bouton. */
   resume?: string | null;
+  /** À la place de « Ce que Miya fera » quand les opérations de la mission ne sont pas connues (tâche libre). */
+  note?: string | null;
   /** Version courte pour une liste (sans titre ni résumé). */
   compact?: boolean;
 };
@@ -26,7 +28,7 @@ const liste = (l: string[]) => l.map((x) => `« ${x} »`).join(", ");
 /** Le résumé du robot, sans la formule « Préparé sans envoyer : rien n'est parti. » déjà dite par le titre. */
 const resumeCourt = (r: string) => r.replace(/^Préparé sans envoyer : rien n'est parti\.\s*/, "").trim();
 
-export function EnvoyerApresPreparation({ missionId, envoie, aVous, raison, resume, compact }: PropsEnvoi) {
+export function EnvoyerApresPreparation({ missionId, envoie, aVous, raison, resume, note, compact }: PropsEnvoi) {
   const router = useRouter();
   const [etape, setEtape] = useState<"bouton" | "confirmer" | "envoi" | "fait">("bouton");
   const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
@@ -69,7 +71,8 @@ export function EnvoyerApresPreparation({ missionId, envoie, aVous, raison, resu
       {!compact && prepare && <p className="pre envoi-prep-resume">{prepare}</p>}
       {raison
         ? <p className="notice attention" role="status"><Info size={20} strokeWidth={1.75} aria-hidden /><span className="notice-texte">{raison}</span></p>
-        : envoie.length > 0 && <p className="muted">Ce que Miya fera : {liste(envoie)}.</p>}
+        : envoie.length > 0 ? <p className="muted">Ce que Miya fera : {liste(envoie)}.</p>
+          : note && <p className="muted">{note}</p>}
       {aVous.length > 0 && <p className="muted">Ce que vous faites vous-même : {liste(aVous)}.</p>}
       {message && (
         <p className={`notice ${message.ok ? "succes" : "attention"}`} role={message.ok ? "status" : "alert"}>

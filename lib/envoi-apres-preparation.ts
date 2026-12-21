@@ -11,6 +11,7 @@ import { consigneDecision, decisionPour, libelleOperation, reponseOperation, typ
 import { autorisationsSansEnvoi, blocAutorisationsVente } from "./departs";
 import { factureEnAttente } from "./facture-emission";
 import { missionMemeOperation, operationsDuSavoir, pecDejaEnvoyee, type OperationsMission } from "./garde-mission";
+import { OPERATIONS } from "./inscription";
 import { estSansEnvoi, gestesFaits } from "./robot-garde";
 import { numeroValable } from "./robot-resultat";
 import { BLOC_REPRISE, ENTETE_REPRISE, instructionsDeReprise } from "./reprise-mission";
@@ -55,6 +56,8 @@ export type ContexteEnvoi = {
   facturesBrouillon?: readonly { numero: string }[];
   /** Les autres missions du dossier (celle-ci peut y figurer : elle est écartée). */
   missionsDossier?: readonly { id: string; type: string; statut: string; donnees?: unknown; resultat?: unknown }[];
+  /** Une lecture a échoué (ou le magasin est introuvable) : rien n'est décidé sans avoir relu. */
+  illisible?: boolean;
 };
 
 export type LigneEnvoi = { operation: string; decision: Decision };
@@ -73,6 +76,12 @@ export type Evaluation =
     seules: string[];
     /** Réglées sur « Je m'en occupe » : restent refusées. */
     aVous: string[];
+    /**
+     * Opérations de la mission inconnues (tâche libre, parcours hors des 15 publiés) : le clic ne valide rien,
+     * les opérations « Miya prépare, je valide » restent à valider geste par geste (listées ici).
+     */
+    aValider: string[];
+    precises: boolean;
   };
 
 const PRUDENCE: Record<Decision, number> = { jamais: 0, valider: 1, seule: 2 };
@@ -117,7 +126,7 @@ export function operationsDeMission(m: MissionLue, declencheur?: string | null):
  * Les décisions d'aujourd'hui pour chaque opération de la mission : la plus prudente entre la règle actuelle du
  * magasin (decisionPour) et le choix de la vente (avant « Préparer sans envoyer »).
  */
-export function decisionsPourEnvoi(m: MissionLue, c: Pick<ContexteEnvoi, "parametres" | "autonomie" | "declencheur">): { principale: string | null; lignes: LigneEnvoi[] } {
+export function decisionsPourEnvoi(m: MissionLue, c: Pick<ContexteEnvoi, "parametres" | "autonomie" | "declencheur">): { principale: string | null; lignes: LigneEnvoi[]; precises: boolean } {
   const ops = operationsDeMission(m, c.declencheur);
   const vente = demandeTache(objet(m.donnees)) ? [] : lignesVente(m.donnees);
   const toutes = [...new Set([...(ops.principale ? [ops.principale] : []), ...ops.autres])];
@@ -126,7 +135,10 @@ export function decisionsPourEnvoi(m: MissionLue, c: Pick<ContexteEnvoi, "parame
     for (const l of vente.filter((x) => x.operation === operation)) decision = plusPrudente(decision, decisionAvantSansEnvoi(l));
     return { operation, decision };
   });
-  return { principale: ops.principale, lignes };
+  // operationsDuSavoir rend toutes les opérations du magasin quand il ne connaît pas le parcours (tâche libre) :
+  // on ne sait pas alors ce que la mission engage, et le clic ne doit rien valider en bloc.
+  const precises = !(ops.principale === null && ops.autres.length >= OPERATIONS.length);
+  return { principale: ops.principale, lignes, precises };
 }
 
 const ETATS_PARTIS = ["attente_verification", "envoi_a_verifier", "envoye"];
@@ -185,7 +197,10 @@ export function evaluerEnvoi(m: MissionLue, c: ContexteEnvoi): Evaluation {
   const accorde = objet(d.envoi_accorde);
   if (Object.keys(accorde).length) return { cas: "deja_accorde", le: texte(accorde.le) };
   if (m.statut !== "terminee" || !estSansEnvoi(d)) return { cas: "hors_sujet" };
-  const { principale, lignes } = decisionsPourEnvoi(m, c);
+  if (c.illisible) {
+    return { cas: "bloque", aVous: [], raison: "Impossible de vérifier le dossier et vos autorisations pour l’instant : Miya n’envoie rien. Réessayez dans un instant." };
+  }
+  const { principale, lignes, precises } = decisionsPourEnvoi(m, c);
   const aVous = lignes.filter((l) => l.decision === "jamais").map((l) => l.operation);
   const bloque = (raison: string): Evaluation => ({ cas: "bloque", raison, aVous });
   if (texte(demandeTache(d)?.resultat) === "analyser") {
@@ -196,20 +211,25 @@ export function evaluerEnvoi(m: MissionLue, c: ContexteEnvoi): Evaluation {
   if (principale && aVous.includes(principale)) {
     return bloque(`Vous avez répondu « Je m’en occupe » pour « ${libelleOperation(principale)} » : Miya ne l’envoie pas. Le dossier est prêt pour que vous le fassiez.`);
   }
-  if (!lignes.length || lignes.every((l) => l.decision === "jamais")) {
+  // Parcours de suivi ou de contrôle : aucune opération, donc rien à envoyer (et aucun choix de l'opticien en cause)
+  if (!lignes.length) return bloque("Cette mission ne contient rien à envoyer : Miya n’a rien à faire de plus.");
+  if (lignes.every((l) => l.decision === "jamais")) {
     return bloque("Vous vous occupez vous-même de toutes les opérations de cette mission : Miya n’envoie rien.");
   }
   const avance = dossierAvance(m, principale, c);
   if (avance) return bloque(`Miya n’envoie pas : ${avance}. Envoyer la préparation ferait un doublon.`);
+  const aValider = lignes.filter((l) => l.decision === "valider").map((l) => l.operation);
   return {
-    cas: "pret", lignes, aVous,
-    accordees: lignes.filter((l) => l.decision === "valider").map((l) => l.operation),
+    cas: "pret", lignes, aVous, precises,
+    // Le clic ne vaut validation que pour les opérations connues de la mission, jamais pour tout le magasin
+    accordees: precises ? aValider : [],
+    aValider: precises ? [] : aValider,
     seules: lignes.filter((l) => l.decision === "seule").map((l) => l.operation),
   };
 }
 
 /** La consigne écrite en tête des instructions quand l'opticien accorde l'envoi. */
-export function consigneEnvoiAccorde(o: { accordees: readonly string[]; aVous: readonly string[]; preparation?: string | null }): string {
+export function consigneEnvoiAccorde(o: { accordees: readonly string[]; aVous: readonly string[]; aValider?: readonly string[]; preparation?: string | null }): string {
   const noms = (ops: readonly string[]) => ops.map((op) => `« ${libelleOperation(op)} »`).join(", ");
   return [
     ENTETE_ENVOI_ACCORDE,
@@ -217,6 +237,8 @@ export function consigneEnvoiAccorde(o: { accordees: readonly string[]; aVous: r
       "L'opticien a vérifié la préparation et demande maintenant d'envoyer, pour cette mission seulement.",
     PHRASE_REPRISE,
     o.accordees.length ? `L'opticien a déjà donné sa validation pour ${noms(o.accordees)} : fais chaque geste une seule fois, sans redemander la validation.` : "",
+    o.aValider?.length ? "L'opticien n'a validé à l'avance aucun geste qui engage : pour chaque opération réglée sur « Miya prépare, je valide », " +
+      "prépare jusqu'au dernier écran puis demande sa validation, comme le disent les autorisations ci-dessous." : "",
     o.aVous.length ? `Reste interdit, l'opticien s'en occupe lui-même : ${noms(o.aVous)}. Ne le fais jamais.` : "",
     "Pour le reste, suis les autorisations écrites ci-dessous.",
   ].filter(Boolean).join("\n");
@@ -236,17 +258,19 @@ function retirer(t: string, bloc: string): string {
 }
 
 /** Les consignes d'autorisation d'une tâche confiée par formulaire, une ligne par opération (comme gardeMission). */
-function consignesTache(lignes: readonly LigneEnvoi[], parametres: Objet | null): string[] {
+function consignesTache(lignes: readonly LigneEnvoi[], accordees: readonly string[], parametres: Objet | null): string[] {
   return lignes
     .filter((l) => l.decision !== "seule" || reponseOperation(parametres, l.operation) !== "")
-    .map((l) => l.decision === "valider" ? `- ${consigneDecision(l.operation, "seule")} (${NOTE_ACCORD})` : `- ${consigneDecision(l.operation, l.decision)}`);
+    .map((l) => l.decision === "valider" && accordees.includes(l.operation)
+      ? `- ${consigneDecision(l.operation, "seule")} (${NOTE_ACCORD})` : `- ${consigneDecision(l.operation, l.decision)}`);
 }
 
 /** Les lignes d'autorisation de la vente une fois l'envoi accordé (écrites dans donnees.vente.autorisations). */
-export function lignesVenteApres(donnees: unknown, lignes: readonly LigneEnvoi[]): { operation: string; decision: Decision; exception?: string }[] {
+export function lignesVenteApres(donnees: unknown, lignes: readonly LigneEnvoi[], accordees?: readonly string[]): { operation: string; decision: Decision; exception?: string }[] {
   return lignesVente(donnees).map((l) => {
     const decision = lignes.find((x) => x.operation === l.operation)?.decision ?? decisionAvantSansEnvoi(l);
-    const exception = decision === "valider" ? "envoi accordé par l'opticien après la préparation"
+    const accordee = decision === "valider" && (!accordees || accordees.includes(l.operation));
+    const exception = accordee ? "envoi accordé par l'opticien après la préparation"
       : l.exception === EXCEPTION_SANS_ENVOI ? undefined : l.exception;
     return { operation: l.operation, decision, ...(exception ? { exception } : {}) };
   });
@@ -269,14 +293,14 @@ export function instructionsPourEnvoi(instructions: string | null | undefined, m
   const demande = demandeTache(d);
   if (demande) {
     // Tâche confiée par formulaire : le bloc d'autorisations est réécrit avec les décisions du jour
-    t = remplacerAutorisations(t, consignesTache(e.lignes, o.parametres));
+    t = remplacerAutorisations(t, consignesTache(e.lignes, e.accordees, o.parametres));
     if (texte(demande.resultat) === "preparer") t = t.split(CONSIGNE_RESULTAT.preparer).join(CONSIGNE_RESULTAT.executer);
   } else {
     // Vente : le bloc « Autorisations pour cette vente » d'avant est remplacé par celui du jour
     const avant = lignesVente(d);
     if (avant.length) {
       const blocAvant = blocAutorisationsVente(avant.map((l) => ({ ...l, consigne: consigneDecision(l.operation, l.decision) })) as LignesBloc);
-      const apres = lignesVenteApres(d, e.lignes).map((l) => l.decision === "valider"
+      const apres = lignesVenteApres(d, e.lignes, e.accordees).map((l) => l.decision === "valider" && e.accordees.includes(l.operation)
         ? { operation: l.operation, decision: "seule" as const, consigne: consigneDecision(l.operation, "seule"), exception: NOTE_ACCORD }
         : { ...l, consigne: consigneDecision(l.operation, l.decision) });
       t = t.split(blocAvant).join(blocAutorisationsVente(apres as LignesBloc));
@@ -288,9 +312,10 @@ export function instructionsPourEnvoi(instructions: string | null | undefined, m
     if (normale && sansEnvoi && normale !== sansEnvoi) t = t.split(sansEnvoi).join(normale);
     if (e.accordees.length) t = t.split(LIGNE_VALIDER_AVANT_ENVOI).join(LIGNE_VALIDATION_DONNEE);
   }
-  // Toute exception « préparer sans envoyer » restée dans le texte (format plus ancien) ne dit plus « rien ne part »
-  if (EXCEPTION_SANS_ENVOI) t = t.split(` (${EXCEPTION_SANS_ENVOI})`).join(` (${NOTE_ACCORD})`);
-  return instructionsDeReprise(`${consigneEnvoiAccorde({ accordees: e.accordees, aVous: e.aVous, preparation: o.preparation })}\n\n${t}`);
+  // Toute exception « préparer sans envoyer » restée dans le texte (format plus ancien) ne dit plus « rien ne part » ;
+  // elle ne devient une validation que si les opérations de la mission sont connues
+  if (EXCEPTION_SANS_ENVOI) t = t.split(` (${EXCEPTION_SANS_ENVOI})`).join(e.precises ? ` (${NOTE_ACCORD})` : "");
+  return instructionsDeReprise(`${consigneEnvoiAccorde({ accordees: e.accordees, aVous: e.aVous, aValider: e.aValider, preparation: o.preparation })}\n\n${t}`);
 }
 
 /**
@@ -303,7 +328,7 @@ export function donneesPourEnvoi(donnees: unknown, e: Extract<Evaluation, { cas:
   if (d.mode === MODE_SANS_ENVOI) delete d.mode;
   const vente = objet(d.vente);
   if (Object.keys(vente).length) {
-    const lignes = lignesVenteApres(d, e.lignes);
+    const lignes = lignesVenteApres(d, e.lignes, e.accordees);
     d.vente = { ...vente, ...(vente.mode === MODE_SANS_ENVOI ? { mode: "confier" } : {}), ...(lignes.length ? { autorisations: lignes } : {}) };
   }
   if (e.accordees.length) {
@@ -327,10 +352,16 @@ export const libelles = (ops: readonly string[]) => ops.map((op) => libelleOpera
  * Ce que le bouton affiche (props de components/EnvoyerApresPreparation.tsx), ou null quand il n'y a rien à montrer :
  * mission qui n'est pas « préparée sans envoyer », ou déjà envoyée par ce bouton.
  */
-export function propsBouton(m: Pick<MissionLue, "id" | "resultat">, e: Evaluation): { missionId: string; envoie: string[]; aVous: string[]; raison: string | null; resume: string | null } | null {
+export function propsBouton(m: Pick<MissionLue, "id" | "resultat">, e: Evaluation): { missionId: string; envoie: string[]; aVous: string[]; raison: string | null; resume: string | null; note: string | null } | null {
   const resume = texte(objet(m.resultat).resume) || null;
-  if (e.cas === "pret") return { missionId: m.id, envoie: libelles([...e.accordees, ...e.seules]), aVous: libelles(e.aVous), raison: null, resume };
-  if (e.cas === "bloque") return { missionId: m.id, envoie: [], aVous: libelles(e.aVous), raison: e.raison, resume };
+  if (e.cas === "pret" && !e.precises) {
+    // Tâche libre : on ne sait pas quelles opérations elle engage, donc pas de liste « Ce que Miya fera »
+    const note = "Miya reprend la demande en suivant vos autorisations" + (e.aValider.length
+      ? " : elle vous demandera encore votre validation avant chaque geste réglé sur « Miya prépare, je valide »." : ".");
+    return { missionId: m.id, envoie: [], aVous: libelles(e.aVous), raison: null, resume, note };
+  }
+  if (e.cas === "pret") return { missionId: m.id, envoie: libelles([...e.accordees, ...e.seules]), aVous: libelles(e.aVous), raison: null, resume, note: null };
+  if (e.cas === "bloque") return { missionId: m.id, envoie: [], aVous: libelles(e.aVous), raison: e.raison, resume, note: null };
   return null;
 }
 
@@ -339,40 +370,46 @@ export function propsBouton(m: Pick<MissionLue, "id" | "resultat">, e: Evaluatio
 type Db = SupabaseClient;
 const COLONNES = "id, statut, type, titre, instructions, donnees, resultat, dossier_id, updated_at";
 
-/** Le magasin et le dossier, lus pour décider. Toute lecture est limitée au magasin (owner_id). */
+/**
+ * Le magasin et le dossier, lus pour décider. Toute lecture est limitée au magasin (owner_id). Une lecture en erreur
+ * (ou un magasin introuvable) n'est jamais prise pour « rien trouvé » : le contexte est marqué illisible.
+ */
 export async function lireContexteEnvoi(db: Db, ownerId: string, m: MissionLue): Promise<ContexteEnvoi> {
   const d = objet(m.donnees);
   const sf = typeof d.savoir_faire_id === "string" ? d.savoir_faire_id : null;
   const dossier = m.dossier_id ?? null;
-  const vide = Promise.resolve({ data: [] as never[] });
-  const [{ data: mag }, savoir, pecs, emises, brouillons, missions] = await Promise.all([
+  const vide = Promise.resolve({ data: [] as never[], error: null });
+  const [mag, savoir, pecs, emises, brouillons, missions] = await Promise.all([
     db.from("magasins").select("parametres, autonomie").eq("owner_id", ownerId).maybeSingle(),
-    sf ? db.from("savoir_faire").select("declencheur").eq("id", sf).maybeSingle().then((r) => r.data) : Promise.resolve(null),
+    sf ? db.from("savoir_faire").select("declencheur").eq("id", sf).maybeSingle() : Promise.resolve({ data: null, error: null }),
     dossier ? db.from("prises_en_charge").select("statut, numero_pec, organisme, details").eq("owner_id", ownerId).eq("dossier_id", dossier) : vide,
     dossier ? db.from("factures").select("id").eq("owner_id", ownerId).eq("dossier_id", dossier).not("statut", "in", "(brouillon,annulee)") : vide,
     dossier ? db.from("factures").select("numero").eq("owner_id", ownerId).eq("dossier_id", dossier).eq("statut", "brouillon") : vide,
     dossier ? db.from("missions").select("id, type, statut, donnees, resultat").eq("owner_id", ownerId).eq("dossier_id", dossier) : vide,
   ]);
+  const illisible = !mag.data || [mag, savoir, pecs, emises, brouillons, missions].some((r) => !!r.error);
   return {
-    parametres: (mag?.parametres as Objet | null) ?? null, autonomie: (mag?.autonomie as string | null) ?? null,
-    declencheur: (savoir as { declencheur?: string | null } | null)?.declencheur ?? null,
+    parametres: (mag.data?.parametres as Objet | null) ?? null, autonomie: (mag.data?.autonomie as string | null) ?? null,
+    declencheur: (savoir.data as { declencheur?: string | null } | null)?.declencheur ?? null,
     pecs: (pecs.data ?? []) as ContexteEnvoi["pecs"], facturesEmises: (emises.data ?? []).length,
     facturesBrouillon: (brouillons.data ?? []) as { numero: string }[],
     missionsDossier: (missions.data ?? []) as ContexteEnvoi["missionsDossier"],
+    ...(illisible ? { illisible: true } : {}),
   };
 }
 
-/** L'évaluation d'une mission de ce magasin (null si elle n'est pas lisible). */
-export async function evaluerMission(db: Db, ownerId: string, missionId: string): Promise<{ mission: MissionLue; evaluation: Evaluation } | null> {
+/** L'évaluation d'une mission de ce magasin (null si elle n'est pas lisible), avec le contexte relu s'il l'a été. */
+export async function evaluerMission(db: Db, ownerId: string, missionId: string): Promise<{ mission: MissionLue; evaluation: Evaluation; contexte: ContexteEnvoi | null } | null> {
   const { data } = await db.from("missions").select(COLONNES).eq("id", missionId).eq("owner_id", ownerId).maybeSingle();
   if (!data) return null;
   const mission = data as MissionLue;
   const d = objet(mission.donnees);
   // Lecture du dossier seulement pour une mission qui pourrait être concernée
   if (mission.statut !== "terminee" || !estSansEnvoi(d) || Object.keys(objet(d.envoi_accorde)).length) {
-    return { mission, evaluation: evaluerEnvoi(mission, { parametres: null, autonomie: null }) };
+    return { mission, evaluation: evaluerEnvoi(mission, { parametres: null, autonomie: null }), contexte: null };
   }
-  return { mission, evaluation: evaluerEnvoi(mission, await lireContexteEnvoi(db, ownerId, mission)) };
+  const contexte = await lireContexteEnvoi(db, ownerId, mission);
+  return { mission, evaluation: evaluerEnvoi(mission, contexte), contexte };
 }
 
 export type IssueEnvoi = { ok: true; message: string; dossierId: string | null } | { ok: false; message: string };
@@ -390,9 +427,9 @@ export async function accorderEnvoi(db: Db, ownerId: string, userId: string, mis
   if (e.cas === "bloque") return { ok: false, message: e.raison };
   const le = maintenant.toISOString();
   const resume = texte(objet(m.resultat).resume);
-  const contexte = await db.from("magasins").select("parametres").eq("owner_id", ownerId).maybeSingle();
+  // Les réglages déjà relus pour décider (evaluerMission) : pas de seconde lecture qui pourrait échouer en silence
   const instructions = instructionsPourEnvoi(m.instructions, m, e, {
-    parametres: (contexte.data?.parametres as Objet | null) ?? null,
+    parametres: lu.contexte?.parametres ?? null,
     preparation: m.updated_at ? `préparation terminée le ${new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" }).format(new Date(m.updated_at))}` : null,
   });
   const donnees = donneesPourEnvoi(m.donnees, e, { le, par: userId, resultatAvant: m.resultat });
@@ -400,11 +437,19 @@ export async function accorderEnvoi(db: Db, ownerId: string, userId: string, mis
     statut: "en_attente", tentatives: 0, instructions, donnees, resultat: resume ? { preparation: resume } : {}, updated_at: le,
   }).eq("id", m.id).eq("owner_id", ownerId).eq("statut", "terminee");
   if (m.updated_at) q = q.eq("updated_at", m.updated_at);
-  const { data: partie } = await q.select("id").maybeSingle();
+  const { data: partie, error } = await q.select("id").maybeSingle();
+  if (error) return { ok: false, message: "L’envoi n’a pas pu être enregistré : rien n’est parti. Réessayez dans un instant." };
   if (!partie) return { ok: false, message: "Cette mission a changé entre-temps (peut-être un autre clic) : rien n’est reparti en double. Rechargez la page." };
   if (m.dossier_id) {
     await db.from("observations").insert({ owner_id: ownerId, dossier_id: m.dossier_id, auteur: "opticien", texte: `${NOTE_ENVOI_ACCORDE} Miya reprend « ${texte(m.titre) || "la mission"} ».` });
-    await db.from("dossiers").update({ updated_at: le }).eq("id", m.dossier_id).eq("owner_id", ownerId);
+    // La fiche du dossier ne dit plus « Préparé sans envoi… confier l'envoi à Miya » (etatDuDossier lit champs.vente.mode),
+    // et les missions confiées ensuite sur ce dossier ne reprennent plus ce mode : seul vente.mode change, le reste est gardé
+    const { data: dos } = await db.from("dossiers").select("champs").eq("id", m.dossier_id).eq("owner_id", ownerId).maybeSingle();
+    const champs = objet(dos?.champs);
+    const venteDossier = objet(champs.vente);
+    await db.from("dossiers").update({
+      updated_at: le, ...(venteDossier.mode === MODE_SANS_ENVOI ? { champs: { ...champs, vente: { ...venteDossier, mode: "confier" } } } : {}),
+    }).eq("id", m.dossier_id).eq("owner_id", ownerId);
   }
   return { ok: true, message: "C’est parti : Miya reprend la mission et envoie ce qui a été préparé.", dossierId: m.dossier_id ?? null };
 }

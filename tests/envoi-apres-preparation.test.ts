@@ -132,6 +132,24 @@ test("tâche confiée pour « analyser » : rien à envoyer", () => {
   assert.equal(e.cas, "bloque");
 });
 
+test("parcours de suivi ou de contrôle : « rien à envoyer », pas « vous vous occupez de tout »", () => {
+  for (const sf of [PARCOURS.suivi_pec, PARCOURS.controle]) {
+    const m = missionVente({ donnees: { savoir_faire_id: sf, sans_envoi: true } });
+    const e = evaluerEnvoi(m, contexte());
+    assert.equal(e.cas, "bloque");
+    assert.match(e.cas === "bloque" ? e.raison : "", /ne contient rien à envoyer/);
+    assert.doesNotMatch(e.cas === "bloque" ? e.raison : "", /Vous vous occupez/);
+  }
+});
+
+test("lecture en erreur : rien n'est décidé sans avoir relu le dossier et les autorisations", () => {
+  const e = evaluerEnvoi(missionVente(), contexte({ illisible: true }));
+  assert.equal(e.cas, "bloque");
+  assert.match(e.cas === "bloque" ? e.raison : "", /Impossible de vérifier/);
+  // Une mission normale reste hors sujet, une mission déjà accordée le reste aussi
+  assert.equal(evaluerEnvoi(missionVente({ statut: "en_cours" }), contexte({ illisible: true })).cas, "hors_sujet");
+});
+
 // ------------------------------------------------------------------ 2. Autorisations relues
 
 test("autorisations : « seule » part, « valider » est accordée par le clic, « Je m'en occupe » reste refusée", () => {
@@ -172,6 +190,43 @@ test("ce que le bouton affiche : ce que Miya envoie, ce que vous faites vous-mê
   assert.deepEqual(bloque?.envoie, []);
   assert.match(bloque?.raison ?? "", /Je m’en occupe/);
   assert.equal(propsBouton(m, evaluerEnvoi({ ...m, statut: "en_cours" }, contexte())), null);
+});
+
+test("tâche libre (opérations inconnues) : le clic ne valide rien en bloc, chaque geste « je valide » reste à valider", () => {
+  // Magasin récemment inscrit, aucune réponse : toutes les opérations sont « Miya prépare, je valide »
+  const nouveau = { inscription: { version: 2, nouveau: true } };
+  const demande: DemandeTache = { genre: "magasin", savoirFaireId: null, libre: "Relancer les impayés de novembre", dossierId: null, reponses: {}, mode: "preparer" };
+  const { ligne } = ligneMissionTache({
+    ownerId: MAGASIN, demande, titre: "Relancer les impayés", signature: "s", accesId: "a1", autresAcces: [], documentIds: [],
+    savoirFaireId: null, procedure: "1. Lis la demande",
+    autorisations: [`- ${consigneDecision("auto.facture", "valider")}`, `- ${consigneDecision("auto.commande", "valider")}`],
+    statutGarde: "en_attente", lancement: null, maintenant: { date: "2026-12-20", heure: "10:00" }, instant: "2026-12-20T09:00:00Z",
+  });
+  const m: MissionLue = { id: "m1", statut: "terminee", type: ligne.type, titre: ligne.titre, dossier_id: null, instructions: ligne.instructions, donnees: ligne.donnees, resultat: { resume: "Préparé sans envoyer : rien n'est parti." } };
+  const e = evaluerEnvoi(m, contexte({ parametres: nouveau }));
+  if (e.cas !== "pret") throw new Error(e.cas);
+  assert.equal(e.precises, false);
+  assert.deepEqual(e.accordees, []);
+  assert.ok(e.aValider.includes("auto.facture") && e.aValider.includes("auto.commande"));
+  // Données : aucune validation écrite pour le robot à jour
+  const d = donneesPourEnvoi(m.donnees, e, { le: "2026-12-21T09:00:00.000Z", par: "u1" });
+  assert.equal(d.validation_geste, undefined);
+  assert.equal(estSansEnvoi(d), false);
+  // Instructions : la facture et la commande restent « prépare puis demande la validation »
+  const t = instructionsPourEnvoi(m.instructions, m, e, { parametres: nouveau });
+  assert.ok(!t.includes(NOTE_ACCORD));
+  assert.ok(t.includes(consigneDecision("auto.facture", "valider")));
+  assert.ok(t.includes(consigneDecision("auto.commande", "valider")));
+  assert.doesNotMatch(t, /a déjà donné sa validation/);
+  assert.match(t, /n'a validé à l'avance aucun geste qui engage/);
+  // Le bouton ne promet pas une liste d'opérations : une phrase dit que la validation sera redemandée
+  const p = propsBouton(m, e);
+  assert.deepEqual(p?.envoie, []);
+  assert.match(p?.note ?? "", /demandera encore votre validation/);
+  // Avec un parcours connu, la validation est bien donnée par le clic (et la note est absente)
+  const connue = evaluerEnvoi(missionVente(), contexte());
+  assert.equal(connue.cas === "pret" && connue.precises, true);
+  assert.equal(propsBouton(missionVente(), connue)?.note, null);
 });
 
 // ------------------------------------------------------------------ 3. Instructions et données de la mission qui repart
@@ -253,16 +308,21 @@ test("données : drapeaux « sans envoi » retirés, trace du clic, le reste gar
 // ------------------------------------------------------------------ 4. Double clic, deux onglets : un seul départ
 
 type Ligne = Record<string, unknown>;
-/** Base en mémoire : select / eq / not in / maybeSingle, update conditionnel, insert. Un autre magasin n'est jamais rendu. */
-function base(tables: Record<string, Ligne[]>) {
+/**
+ * Base en mémoire : select / eq / not in / maybeSingle, update conditionnel, insert. Un autre magasin n'est jamais rendu.
+ * enErreur : tables (« factures ») ou lectures filtrées sur une colonne (« missions.dossier_id ») qui répondent une erreur.
+ */
+function base(tables: Record<string, Ligne[]>, enErreur: readonly string[] = []) {
   const ecrits: { table: string; valeurs: Ligne }[] = [];
   const db = {
     from(table: string) {
       const filtres: ((l: Ligne) => boolean)[] = [];
+      const colonnes: string[] = [];
       let maj: Ligne | null = null;
       const lignes = () => (tables[table] ?? []).filter((l) => filtres.every((f) => f(l)));
       const executer = async () => {
         await new Promise((r) => setTimeout(r, 1));
+        if (enErreur.includes(table) || colonnes.some((c) => enErreur.includes(`${table}.${c}`))) return { data: null as unknown as Ligne[], error: { message: "erreur passagère" } };
         const trouvees = lignes();
         if (maj) for (const l of trouvees) { Object.assign(l, maj); ecrits.push({ table, valeurs: maj }); }
         return { data: trouvees.map((l) => ({ ...l })), error: null };
@@ -271,9 +331,9 @@ function base(tables: Record<string, Ligne[]>) {
         select: () => q,
         update: (v: Ligne) => { maj = v; return q; },
         insert: async (v: Ligne) => { (tables[table] ??= []).push(v); ecrits.push({ table, valeurs: v }); return { data: null, error: null }; },
-        eq: (col: string, v: unknown) => { filtres.push((l) => l[col] === v); return q; },
+        eq: (col: string, v: unknown) => { colonnes.push(col); filtres.push((l) => l[col] === v); return q; },
         not: (col: string, _op: string, liste: string) => { const l2 = liste.replace(/[()]/g, "").split(","); filtres.push((l) => !l2.includes(String(l[col]))); return q; },
-        maybeSingle: async () => { const r = await executer(); return { data: r.data[0] ?? null, error: null }; },
+        maybeSingle: async () => { const r = await executer(); return { data: r.data?.[0] ?? null, error: r.error }; },
         then: (ok: (r: unknown) => unknown) => executer().then(ok),
       };
       return q;
@@ -287,7 +347,7 @@ function tablesDeTest() {
   return {
     missions: [{ ...m, owner_id: MAGASIN, tentatives: 3 } as Ligne, { ...missionVente({ id: "autre" }), owner_id: "magasin-2" } as Ligne],
     magasins: [{ owner_id: MAGASIN, parametres: PEC_VALIDER, autonomie: null }],
-    prises_en_charge: [], factures: [], savoir_faire: [], observations: [] as Ligne[], dossiers: [{ id: "d1", owner_id: MAGASIN }],
+    prises_en_charge: [], factures: [], savoir_faire: [], observations: [] as Ligne[], dossiers: [{ id: "d1", owner_id: MAGASIN }] as Ligne[],
   };
 }
 
@@ -337,4 +397,37 @@ test("rien ne change pour une mission qui n'est pas « sans envoi »", async () 
   assert.equal(r.ok, false);
   assert.equal(ecrits.length, 0);
   assert.equal(tables.missions[0].statut, "terminee");
+});
+
+test("une lecture en erreur pendant le clic : rien ne repart, rien n'est écrit", async () => {
+  // « missions.dossier_id » : la mission elle-même est lue, mais pas les autres missions du dossier
+  for (const table of ["magasins", "prises_en_charge", "factures", "missions.dossier_id"]) {
+    const tables = tablesDeTest();
+    const { db, ecrits } = base(tables, [table]);
+    const r = await accorderEnvoi(db, MAGASIN, "u1", "m1");
+    assert.equal(r.ok, false, table);
+    assert.match(r.message, /Impossible de vérifier/, table);
+    assert.equal(ecrits.length, 0, table);
+    assert.equal(tables.missions[0].statut, "terminee", table);
+  }
+  // Magasin introuvable : même refus
+  const tables = tablesDeTest();
+  tables.magasins = [];
+  const { db, ecrits } = base(tables);
+  assert.equal((await accorderEnvoi(db, MAGASIN, "u1", "m1")).ok, false);
+  assert.equal(ecrits.length, 0);
+});
+
+test("après le clic, la fiche du dossier ne dit plus « préparé sans envoi » : seul vente.mode change", async () => {
+  const tables = tablesDeTest();
+  tables.dossiers = [{ id: "d1", owner_id: MAGASIN, champs: { nom: "MARTIN", vente: { mode: MODE_SANS_ENVOI, equipement: "Lunettes" } } }];
+  const { db } = base(tables);
+  assert.equal((await accorderEnvoi(db, MAGASIN, "u1", "m1")).ok, true);
+  assert.deepEqual(tables.dossiers[0].champs, { nom: "MARTIN", vente: { mode: "confier", equipement: "Lunettes" } });
+  // Un dossier qui n'était pas en « sans envoi » garde ses champs tels quels
+  const autres = tablesDeTest();
+  autres.dossiers = [{ id: "d1", owner_id: MAGASIN, champs: { nom: "DURAND", vente: { mode: "confier" } } }];
+  const b = base(autres);
+  assert.equal((await accorderEnvoi(b.db, MAGASIN, "u1", "m1")).ok, true);
+  assert.deepEqual(autres.dossiers[0].champs, { nom: "DURAND", vente: { mode: "confier" } });
 });
