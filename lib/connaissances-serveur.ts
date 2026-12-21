@@ -3,7 +3,9 @@ import { PLATEFORMES, QUESTIONS_FACULTATIVES, SUJET_PAR_ID, sujetPlateforme, TOU
 import type { Question } from "./questionnaire";
 import { MAILS_TYPES, mailsTypesEnTexte } from "./mails-types";
 import { avecDefauts, chargerDefautsPlateformes } from "./cartes-plateformes";
-import { libelleReponseFiche } from "./inscription";
+import {
+  consignesAutorisations, libelleReponseFiche, objet, OPERATIONS, pagesInscription, reponsesDepuis, SECTIONS_GRILLE, type Grille,
+} from "./inscription";
 
 /** Réglage de base de l'équipe Miya (carte plateforme), utilisé tant que le magasin n'a pas répondu. */
 export const avecReglagesDeBase = (c: Connaissances, defauts: Record<string, string>) =>
@@ -69,8 +71,19 @@ export async function demanderSiNouveau(db: SupabaseClient, ownerId: string, suj
   } catch (e) { console.error("Connaissances : demande impossible", e); }
 }
 
-/** Ce que Miya sait, en phrases lisibles pour l'IA (« question : réponse »), rangé par sujet. */
-export function connaissancesEnTexte(parametres: Record<string, unknown> | null | undefined, defauts: Record<string, string> = {}): string {
+/** Réponse de fiche d'un magasin (« plateforme-<nom>.<clé> », « verrier-<nom>.<clé> »). */
+const ID_FICHE = /^(plateforme|verrier)-([a-z0-9-]+)\.([a-z0-9_]+)$/;
+
+/**
+ * Ce que Miya sait, en phrases lisibles pour l'IA (« question : réponse »), rangé par sujet.
+ * Options (utilisées pour le robot, voir reglagesPourRobot) :
+ *  - sauf : réponses déjà dites ailleurs dans le même message, à ne pas répéter ;
+ *  - fichesCompletes : une réponse de fiche dont la question n'est pas connue ici est dite quand même, sous le nom de sa clé.
+ */
+export function connaissancesEnTexte(
+  parametres: Record<string, unknown> | null | undefined, defauts: Record<string, string> = {},
+  options: { sauf?: ReadonlySet<string>; fichesCompletes?: boolean } = {},
+): string {
   const c = avecReglagesDeBase((parametres?.connaissances ?? {}) as Connaissances, defauts);
   const labels = new Map(TOUTES_CONNAISSANCES.map((q) => [q.id, q.label]));
   // Plateformes du catalogue absentes de la liste de départ : mêmes questions
@@ -81,10 +94,11 @@ export function connaissancesEnTexte(parametres: Record<string, unknown> | null 
     if (!labels.has(id)) { const l = libelleReponseFiche(id); if (l) labels.set(id, l); }
     // Question ajoutée par la créatrice : son libellé est gardé à côté de la réponse
     if (!labels.has(id) && id.startsWith("perso.")) { const l = typeof c[id]?.libelle === "string" ? c[id].libelle!.trim() : ""; if (l) labels.set(id, l.slice(0, 200)); }
+    if (options.fichesCompletes && !labels.has(id)) { const f = ID_FICHE.exec(id); if (f) labels.set(id, f[3].replace(/_/g, " ")); }
   }
   const lignes: string[] = [];
   for (const [id, k] of Object.entries(c)) {
-    if (vide(k?.valeur) || !labels.has(id) || id.startsWith("mail.")) continue;
+    if (vide(k?.valeur) || !labels.has(id) || id.startsWith("mail.") || options.sauf?.has(id)) continue;
     const sujet = [...SUJET_PAR_ID.values()].find((s) => s.questions.some((q) => q.id === id));
     const titre = sujet?.titre ?? (id.startsWith("plateforme-") ? `Plateforme ${id.split(".")[0].slice("plateforme-".length)}`
       : id.startsWith("verrier-") ? `Verrier ${id.split(".")[0].slice("verrier-".length)}` : id.startsWith("perso.") ? "Question ajoutée" : "");
@@ -102,6 +116,91 @@ export const sansConnaissances = (p: Record<string, unknown> | null | undefined)
   const { connaissances: _c, inscription: _i, ...reste } = p ?? {};
   return reste;
 };
+
+const CATALOGUE_VIDE = { logiciels: [], plateformes: [], mutuelles: [], verriers: [], champs: [] };
+const enTexte = (v: unknown): string => (Array.isArray(v) ? v.map(String).join(", ") : typeof v === "string" ? v : "").trim();
+
+/**
+ * Tout ce que le robot doit lire des réglages du magasin, en clair et dit une seule fois :
+ * règles générales, autorisations opération par opération, réponses de l'inscription page par page,
+ * grilles de prix de vente, puis « Ce que Miya sait » (réponses de fiche comprises).
+ * Un magasin sans réglage d'inscription (ancien compte) reçoit exactement le même texte qu'avant.
+ * Rien n'est jamais retiré sans être dit ailleurs dans le même texte ; dans le doute, la ligne est gardée.
+ */
+export function reglagesPourRobot(parametres: Record<string, unknown> | null | undefined, defauts: Record<string, string> = {}): string {
+  const p = parametres ?? {};
+  const reglages = objet(p.reglages_magasin);
+  const grilles = objet(p.grilles);
+  // Les autorisations sont relues sur les réponses du jour (le texte enregistré peut dater de la dernière inscription)
+  const inscrit = Number(objet(p.inscription).version) >= 2;
+  const autorisations = consignesAutorisations(p) || (!inscrit && typeof p.autorisations_miya === "string" ? p.autorisations_miya.trim() : "");
+  if (!Object.keys(reglages).length && !Object.keys(grilles).length && !autorisations)
+    return `Règles générales du magasin : ${JSON.stringify(sansConnaissances(p))}\n${connaissancesEnTexte(p, defauts)}`;
+
+  const c = objet(p.connaissances);
+  const repondue = (id: string) => !vide((c[id] as Connaissance | undefined)?.valeur);
+  // Les opérations sont dites une seule fois, dans les autorisations
+  const operations = new Set<string>(autorisations ? OPERATIONS.map((o) => o.id) : []);
+  const libellesOperations = new Set<string>(autorisations ? OPERATIONS.map((o) => o.label) : []);
+  // Question → identifiant, pour les pages communes de l'inscription (sert seulement à reconnaître un doublon)
+  const idDe = new Map<string, string>();
+  try {
+    for (const page of pagesInscription(CATALOGUE_VIDE, reponsesDepuis(p).reponses))
+      if (!page.fiche) for (const x of page.questions) idDe.set(`${page.titre}\n${x.label + (x.unite ? ` (${x.unite})` : "")}`, x.id);
+  } catch { /* sans cette table, les lignes sont simplement gardées */ }
+  // Fiches dont les réponses du jour sont dans « Ce que Miya sait » : leur copie d'inscription n'est pas répétée
+  const fichesVivantes = new Set(Object.keys(c).filter(repondue).map((id) => ID_FICHE.exec(id)).filter((m) => !!m).map((m) => `${m![1]}-${m![2]}`));
+
+  // Fourchette de monture recopiée par l'inscription dans « Ce que Miya sait » (prix.monture_b_fourchette) : dite là-bas
+  const fourchette = enTexte((c["prix.monture_b_fourchette"] as Connaissance | undefined)?.valeur);
+  const recopiees = new Set<string>(fourchette && enTexte(p.monture_min) && fourchette === `${enTexte(p.monture_min)} € – ${enTexte(p.monture_max)} €`
+    ? ["monture_min", "monture_max"] : []);
+
+  const pages: string[] = [];
+  const ditsEnClair = new Set<string>();
+  for (const [page, lignes] of Object.entries(reglages)) {
+    const fiche = /^(.+) \((Plateforme de tiers payant|Mutuelle en direct|Verrier|fiche)\)$/.exec(page);
+    if (fiche && [`plateforme-${slug(fiche[1])}`, `verrier-${slug(fiche[1])}`].some((f) => fichesVivantes.has(f))) continue;
+    const gardees: string[] = [];
+    for (const [label, v] of Object.entries(objet(lignes))) {
+      const valeur = enTexte(v);
+      if (!valeur || libellesOperations.has(label)) continue;
+      const id = idDe.get(`${page}\n${label}`);
+      if (id && recopiees.has(id)) { ditsEnClair.add(id); continue; }
+      // Réponse suivie dans « Ce que Miya sait » : c'est là qu'elle est à jour
+      if (id?.includes(".") && repondue(id)) continue;
+      gardees.push(`- ${label} → ${valeur}`);
+      if (id && enTexte(p[id]) === valeur) ditsEnClair.add(id);
+    }
+    if (gardees.length) pages.push(`[${page}]\n${gardees.join("\n")}`);
+  }
+
+  const tarifs: string[] = [];
+  for (const [verrier, g] of Object.entries(grilles)) {
+    for (const section of SECTIONS_GRILLE) {
+      const lignes = ((g as Grille)?.[section] ?? []).filter((l) => l && (String(l.libelle ?? "").trim() || String(l.prix_ttc_par_verre ?? "").trim()));
+      if (!lignes.length) continue;
+      tarifs.push(`[${verrier}] ${section}\n` + lignes.map((l) => {
+        const details = [l.libelle, l.reference && `réf. ${l.reference}`, l.indice && `indice ${l.indice}`, l.traitements && `traitements : ${l.traitements}`, l.couleurs && `couleurs : ${l.couleurs}`]
+          .map((x) => String(x ?? "").trim()).filter(Boolean).join(" | ");
+        const prix = String(l.prix_ttc_par_verre ?? "").trim();
+        return `- ${details || "(sans libellé)"} → ${prix ? `prix de vente TTC par verre : ${prix}` : "prix non renseigné"}`;
+      }).join("\n"));
+    }
+  }
+
+  // Réglages simples déjà dits en clair dans les pages : pas répétés dans le bloc brut
+  const { reglages_magasin: _r, autorisations_miya: _a, grilles: _g, ...reste } = sansConnaissances(p) as Record<string, unknown>;
+  const brut = Object.fromEntries(Object.entries(reste).filter(([k]) => !ditsEnClair.has(k)));
+
+  const blocs: string[] = [];
+  if (Object.keys(brut).length) blocs.push(`Règles générales du magasin : ${JSON.stringify(brut)}`);
+  if (autorisations) blocs.push(autorisations);
+  if (pages.length) blocs.push(`Réglages du magasin (réponses de l'opticien à l'inscription, à respecter) :\n${pages.join("\n")}`);
+  if (tarifs.length) blocs.push(`Grilles de prix de vente du magasin (saisies par l'opticien ; n'invente aucun autre prix) :\n${tarifs.join("\n")}`);
+  const savoir = connaissancesEnTexte(p, defauts, { sauf: operations, fichesCompletes: true });
+  return `${blocs.join("\n\n")}\n${blocs.length && savoir ? "\n" : ""}${savoir}`;
+}
 
 /**
  * Réponses déjà données dans le questionnaire d'accueil, reprises pour pré-remplir les fenêtres

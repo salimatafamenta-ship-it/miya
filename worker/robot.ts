@@ -28,9 +28,21 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { chromium, type BrowserContext, type Page } from "playwright";
 import { dechiffrer } from "../lib/crypto-core";
 import { GUIDE_MYEASY, estMyEasy } from "../lib/guides/myeasy";
-import { connaissancesEnTexte, sansConnaissances } from "../lib/connaissances-serveur";
+import { reglagesPourRobot } from "../lib/connaissances-serveur";
 import { texteReglesMutuelles } from "../lib/mutuelles-serveur";
 import { ouvrirTicketBlocage } from "../lib/tickets-robot";
+import { libelleOperation } from "../lib/autorisations";
+import {
+  autorisationsDeLaVente, deciderGeste, estSansEnvoi, gesteEngageant, gestesFaits, intentionMission, messagePourIA, messagePourOpticien,
+  validationALaReprise, operationsAValider, OPERATIONS_UNIQUES, type GesteFait, type Operation, type ValidationGeste, type Verdict,
+} from "../lib/robot-garde";
+import { cibleDuClic, cibleElement, cibleEntree, type CibleEcran } from "../lib/robot-ecran";
+import {
+  confirmationVisible, documentsAArchiver, documentsDePreuve, estMissionDeCommande, etapeApresMission, etatEnvoiApres, majPecApresMission, operationsDejaEngagees,
+  pecDuDossier, preuveDeDepot, type LignePec, type MajPec, type Preuve,
+} from "../lib/robot-resultat";
+import { choixDeLaVente } from "../lib/robot-message";
+import { etapeDeLaQuestion, rappelQuestion, suiteAttente, textesQuestion, type Question } from "../lib/robot-question";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
 import { chargerDefautsPlateformes } from "../lib/cartes-plateformes";
 import { BUDGET_SORTIE_MINIMALE, BudgetAtteint, categorieMission, estBudgetAtteint, suivreAppel, type Suivi } from "../lib/ia/budget";
@@ -340,7 +352,11 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
     description: "Demande à l'opticien de reprendre la main EN DIRECT sur ton navigateur pour te guider (écran inconnu, information introuvable, doute avant une validation). Il agit lui-même, puis te rend la main : tu reçois la liste de ce qu'il a fait. Préfère cet outil à besoin_humain.",
     input_schema: {
       type: "object",
-      properties: { raison: { type: "string", description: "Ce qui te bloque et ce que tu attends de lui, en une phrase simple." } },
+      properties: {
+        raison: { type: "string", description: "Ce qui te bloque et ce que tu attends de lui, en une phrase simple." },
+        question: { type: "boolean", description: "true si une simple réponse écrite de l'opticien suffit (information du dossier : numéro d'adhérent, date, choix à confirmer). Sans réponse rapide, la mission attend alors sa réponse sans bloquer les autres dossiers. Laisse vide s'il doit agir lui-même à l'écran (connexion, code, manipulation)." },
+        etape: { type: "string", description: "L'étape exacte où tu t'arrêtes (ex. « saisie du numéro d'adhérent »), pour reprendre au même endroit après sa réponse." },
+      },
       required: ["raison"], additionalProperties: false,
     },
   },
@@ -551,7 +567,7 @@ async function executerMission(m: MissionAvecBail) {
   const autoriseEntrainement = entrainementAutoriseRobot(m.owner_id, JUMELE, m.entrainementAccorde);
   const { data: acces } = await db.from("acces").select(COLONNES_ACCES).eq("id", m.acces_id).eq("owner_id", m.owner_id).single();
   if (!acces) throw new Error("Accès introuvable");
-  const { data: magasin } = await db.from("magasins").select("nom, parametres, mode_demo").eq("owner_id", m.owner_id).single();
+  const { data: magasin } = await db.from("magasins").select("nom, parametres, mode_demo, autonomie").eq("owner_id", m.owner_id).single();
   const demo = magasin?.mode_demo === true; // aucun appel à Claude : l'opticien fait, le robot observe
   const createur = await estCreateur(m.owner_id);
   // Plafond de dépense : l'opération est la mission elle-même (cumulé sur toutes ses reprises)
@@ -575,6 +591,43 @@ async function executerMission(m: MissionAvecBail) {
   const budget: BudgetMission = { missionId: m.id, ownerId: m.owner_id, categorie: categorieMission(m.type, m.type === "apprentissage") };
   const reprise = donnees.reprise ?? null;
   const pecAvecDocument = ["envoyer_pec", "annuler_pec", "dossier_pec_complet"].includes(m.type);
+
+  // Garde-fous avant tout geste qui engage le magasin (lib/robot-garde.ts) : réglages du magasin, « préparer sans
+  // envoyer », validation donnée par l'opticien, gestes déjà faits lors d'une exécution précédente.
+  const parametresMagasin = (magasin?.parametres ?? null) as Record<string, unknown> | null;
+  const autonomieMagasin = (magasin?.autonomie ?? null) as string | null;
+  const sansEnvoi = estSansEnvoi(donnees);
+  // Décisions écrites par « Nouvelle vente » pour cette vente : jamais moins prudentes que celles du magasin
+  const autorisationsVente = autorisationsDeLaVente(donnees);
+  const parcours = typeof donnees.savoir_faire_id === "string" ? donnees.savoir_faire_id : null;
+  const validationReprise = validationALaReprise(donnees.validation_geste, new Date().toISOString());
+  if (validationReprise.change && !demo) {
+    // L'opticien a relancé lui-même la mission arrêtée pour validation : noté avant tout, pour cette opération seulement
+    donnees.validation_geste = validationReprise.validation;
+    await db.from("missions").update({ donnees }).eq("id", m.id);
+  }
+  const validees = new Set<string>(demo ? [] : validationReprise.validees);
+  // Tous les gestes qui engagent déjà faits pour cette mission (notés avant chaque clic, gardés d'une exécution à l'autre)
+  const gestesEngages: GesteFait[] = gestesFaits(donnees);
+  // Déjà tentés : ceux qu'aucune vérification de l'opticien (« J'ai vérifié, reprendre ») n'a suivis
+  const verifieLe = reprise?.verifiee ? String(reprise.verifiee_le ?? reprise.le ?? "") : "";
+  const dejaTentees = new Set<string>(gestesEngages.filter((g) => !verifieLe || g.t > verifieLe).flatMap((g) => g.operations));
+  // Demande du dossier dont l'envoi est incertain, déjà envoyée ou accordée (comme la fiche l'affiche) : pas de
+  // nouveau dépôt sans la validation de l'opticien. Seulement pour une mission qui fait une NOUVELLE demande : une
+  // modification, une annulation, un suivi ou une facturation porte justement sur une demande déjà partie.
+  const intentionDepart = intentionMission({ typeMission: m.type, parcours, titreMission: m.titre });
+  const nouvelleDemande = intentionDepart.includes("auto.pec")
+    && !intentionDepart.some((o) => ["auto.modifier_pec", "auto.annuler_pec", "auto.relance"].includes(o));
+  let demandeDejaEngagee = false;
+  if (!demo && nouvelleDemande && (m.pec_id || m.dossier_id)) {
+    try {
+      const q = db.from("prises_en_charge").select("statut, details").eq("owner_id", m.owner_id);
+      const { data: lignes } = await (m.pec_id ? q.eq("id", m.pec_id) : q.eq("dossier_id", m.dossier_id as string));
+      const ops = operationsDejaEngagees((lignes ?? []) as Pick<LignePec, "statut" | "details">[], { accord: !!m.pec_id });
+      for (const op of ops) dejaTentees.add(op);
+      demandeDejaEngagee = ops.length > 0;
+    } catch { /* lecture impossible : les autres garde-fous restent en place */ }
+  }
 
   // Reprise après une pause : contrôle par le code AVANT de relancer l'IA. Si une action sensible a déjà été faite
   // (envoi, validation, commande…) ou si la plateforme a déjà rendu un document, un humain doit vérifier d'abord.
@@ -690,15 +743,17 @@ async function executerMission(m: MissionAvecBail) {
   let ecran = new Ecran(page);
   // Reprise après une pause de budget : les documents déjà récupérés et le journal sont repris tels quels
   const telecharges: string[] = [...(reprise?.telecharges ?? [])];
+  // Parmi eux, ceux que le logiciel du magasin a produits : jamais renvoyés dans le logiciel
+  const duLogiciel: string[] = [...(reprise?.du_logiciel ?? [])];
   const journal: { t: string; texte: string }[] = [...(reprise?.journal ?? [])];
 
   const dejaVus = new Set<string>();
   // Dernier PDF vu (ouvert dans un onglet ou téléchargé) : lisible en entier par Claude via lire_document
   let dernierPdf: { nom: string; contenu: Buffer } | null = null;
-  const garder = async (nom: string, contenu: Buffer, type: string) => {
+  const garder = async (nom: string, contenu: Buffer, type: string, logiciel = false) => {
     if (type === "application/pdf") dernierPdf = { nom, contenu };
     const id = await rangerDocument(m.owner_id, m.dossier_id, nom, type, contenu);
-    if (id) telecharges.push(id);
+    if (id) { telecharges.push(id); if (logiciel) duLogiciel.push(id); }
   };
   // Branché sur chaque onglet (les plateformes ouvrent souvent les PDF dans un nouvel onglet)
   const brancher = (p: Page) => {
@@ -714,7 +769,7 @@ async function executerMission(m: MissionAvecBail) {
       const pdf = nom.toLowerCase().endsWith(".pdf");
       // Logiciel du magasin : lu seulement (ordonnances non hébergées), sauf facture / accusé de télétransmission
       if (site.type === "logiciel" && m.type !== "facturer_logiciel") { if (pdf) dernierPdf = { nom, contenu }; return; }
-      await garder(nom, contenu, pdf ? "application/pdf" : "application/octet-stream");
+      await garder(nom, contenu, pdf ? "application/pdf" : "application/octet-stream", site.type === "logiciel");
     });
     // PDF affichés directement dans un onglet : toujours lisibles par Claude (lire_document),
     // mais conservés seulement s'ils viennent d'une plateforme (accord, refus…), jamais du logiciel
@@ -736,6 +791,22 @@ async function executerMission(m: MissionAvecBail) {
   let rappelDocument = false;
   // Actions sensibles relevées par le code (clic ou Entrée sur « Envoyer », « Valider », « Commander »…)
   const sensibles: ActionSensible[] = [];
+  // Gestes qui engagent faits pendant cette exécution, refus et arrêts décidés par les garde-fous
+  const gestesReprise: GesteFait[] = reprise?.verifiee ? [] : [...(reprise?.gestes ?? [])];
+  const refus: { verdict: Extract<Verdict, { action: "refuser" }>; libelle: string; site: string }[] = [];
+  // operations : toutes celles que la validation de l'opticien couvrira (un bouton peut en engager deux)
+  type ArretValidation = { verdict: Extract<Verdict, { action: "valider" }>; operations: string[]; libelle: string; site: string; sur: boolean; texte?: string };
+  let aValider: ArretValidation | null = null;
+  let arretGarde = false;           // plusieurs gestes refusés : la mission s'arrête, « préparée »
+  let questionLiberee: Question | null = null; // question restée sans réponse : la mission attend, la file est libérée
+  let apresMotDePasse = false;      // le robot vient de saisir le mot de passe (le bouton suivant est celui de la connexion)
+  let modification = false;         // une modification de demande est en cours sur la plateforme
+  let guetter = 0;                  // après un geste qui engage : guette l'écran de confirmation (preuve)
+  // Boutons d'envoi (demande, commande) déjà cliqués pendant cette exécution : site, bouton, adresse de la page
+  const envoisCliques = new Set<string>();
+  // Documents téléchargés avant le dernier geste qui engage (ou venus d'une exécution précédente) : pas une preuve de ce dépôt
+  let documentsAvantGeste = telecharges.length;
+  let capturePreuve: string | null = null;
   let arrete = false;               // l'opticien a demandé l'arrêt de la mission
   const consignes: string[] = [];   // consignes données en direct (apprises en fin de mission)
 
@@ -747,6 +818,70 @@ async function executerMission(m: MissionAvecBail) {
       await db.storage.from("documents").upload(capture, img, { contentType: "image/jpeg", upsert: true });
       await db.from("missions").update({ journal, capture, updated_at: new Date().toISOString() }).eq("id", m.id);
     } catch { /* la diffusion ne doit jamais bloquer la mission */ }
+  };
+
+  /**
+   * Garde-fou avant un clic ou une touche Entrée du robot : rend null si le geste peut être fait, sinon le message
+   * pour l'IA (le geste n'est PAS fait). Un geste autorisé qui engage le magasin est noté dans la mission avant d'être fait.
+   */
+  const garde = async (cible: CibleEcran, clics = 1): Promise<string | null> => {
+    if (!cible.libelle) return null;
+    const geste = gesteEngageant({
+      libelle: cible.libelle, ecran: cible.ecran, connexion: cible.connexion, apresMotDePasse,
+      typeSite: site.type, typeMission: m.type, parcours, titreMission: m.titre, modification,
+    });
+    const regles = { parametres: parametresMagasin, autonomie: autonomieMagasin, sansEnvoi, vente: autorisationsVente, validees: [...validees], dejaTentees: [...dejaTentees] };
+    const cle = `${site.nom}|${cible.libelle.trim().toLowerCase()}|${page.url().split("#")[0]}`;
+    const unique = !!geste?.sur && geste.operations.some((o) => OPERATIONS_UNIQUES.includes(o));
+    const verdict = deciderGeste(geste, { ...regles, clics, dejaClique: unique && envoisCliques.has(cle) });
+    const t = new Date().toISOString();
+    if (verdict.action === "continuer") {
+      apresMotDePasse = false;
+      if (site.type === "portail_mutuelle" && /\bmodifi/i.test(cible.libelle)) modification = true;
+      if (geste) {
+        const fait: GesteFait = { t, operations: geste.operations, libelle: cible.libelle, site: site.nom, sur: geste.sur };
+        gestesEngages.push(fait); gestesReprise.push(fait);
+        donnees.gestes_faits = gestesEngages.slice(-30);
+        // La validation de l'opticien vaut pour cette exécution seulement : dès qu'elle sert, elle est marquée utilisée
+        const v = donnees.validation_geste as ValidationGeste | undefined;
+        if (v && v.etat !== "utilisee" && geste.operations.some((o) => validees.has(o))) donnees.validation_geste = { ...v, etat: "utilisee", utilisee_le: t };
+        await db.from("missions").update({ donnees }).eq("id", m.id);
+        guetter = 6;
+        documentsAvantGeste = telecharges.length;
+        if (unique) envoisCliques.add(cle);
+      }
+      return null;
+    }
+    if (verdict.action === "valider") {
+      const ops = operationsAValider(geste, regles);
+      aValider = { verdict, operations: ops.length ? ops : [verdict.operation], libelle: cible.libelle, site: site.nom, sur: geste?.sur ?? true };
+      journal.push({ t, texte: messagePourOpticien(verdict, cible.libelle, site.nom, geste?.sur ?? true) });
+    } else if (verdict.motif === "deja_clique") {
+      journal.push({ t, texte: `Deuxième clic évité sur « ${cible.libelle} » : un envoi ne se refait pas dans la même mission.` });
+    } else if (verdict.motif === "double_clic") {
+      journal.push({ t, texte: `Double-clic évité sur « ${cible.libelle} » : un bouton d'envoi ne se clique qu'une fois.` });
+    } else {
+      refus.push({ verdict, libelle: cible.libelle, site: site.nom });
+      journal.push({ t, texte: messagePourOpticien(verdict, cible.libelle, site.nom) });
+      if (refus.length >= 2) arretGarde = true;
+    }
+    await diffuser();
+    return messagePourIA(verdict, cible.libelle);
+  };
+
+  /** Après un geste qui engage : si le site confirme la réception, l'écran est gardé comme preuve. */
+  const releverConfirmation = async () => {
+    if (guetter <= 0) return;
+    guetter--;
+    try {
+      let texte = "";
+      for (const f of page.frames()) texte += `${await f.evaluate(() => document.body?.innerText ?? "").catch(() => "")}\n`;
+      if (!confirmationVisible(texte)) return;
+      const chemin = `${m.owner_id}/missions/${m.id}-preuve.jpg`;
+      const img = await page.screenshot({ type: "jpeg", quality: 60 });
+      const { error } = await db.storage.from("documents").upload(chemin, img, { contentType: "image/jpeg", upsert: true });
+      if (!error) { capturePreuve = chemin; guetter = 0; }
+    } catch { /* pas de capture : pas de preuve par capture */ }
   };
 
   /** Ce qui se trouve sous un point de l'écran (pour décrire les clics de l'opticien). */
@@ -785,7 +920,7 @@ async function executerMission(m: MissionAvecBail) {
     if (!action) demonstrationCompatible = false;
     else if (action !== "ignorer") gestesExecutables.push(action);
   };
-  const priseEnMain = async (raison: string, opts: { maxMin?: number; apprendreApres?: boolean } = {}): Promise<string> => {
+  const priseEnMain = async (raison: string, opts: { maxMin?: number; apprendreApres?: boolean; question?: boolean; etape?: unknown } = {}): Promise<string> => {
     await db.from("missions").update({ statut: "prise_en_main" }).eq("id", m.id);
     const { data: t } = await db.from("taches").insert({
       owner_id: m.owner_id, dossier_id: m.dossier_id, type: "prise_en_main", source: "agent",
@@ -798,6 +933,9 @@ async function executerMission(m: MissionAvecBail) {
     const limite = Date.now() + (opts.maxMin ?? PRISE_EN_MAIN_MAX_MIN) * 60_000;
     let rendu = false;
     let enPause = false;
+    // Question à l'opticien : attente courte, puis la mission est libérée (lib/robot-question.ts)
+    const debutAttente = Date.now();
+    let activite = false, reponse = false, libere = false;
     mainRendue = false;
     termineParHumain = false;
     while (!rendu && Date.now() < limite) {
@@ -817,6 +955,7 @@ async function executerMission(m: MissionAvecBail) {
           else if (c.type === "consigne") {
             const consigne = String(d.texte ?? "").trim();
             if (consigne) {
+              reponse = true;
               derniereReponseVariable = consigne;
               if (modeCapture || donnees.entrainement_rejeu) {
                 geste = "Réponse variable fournie pour cet essai";
@@ -879,14 +1018,30 @@ async function executerMission(m: MissionAvecBail) {
           geste = parcoursSurveille ? "(échec de la commande)" : `(échec : ${e instanceof Error ? e.message : "?"})`;
         }
         await db.from("commandes_mission").update({ traite: true }).eq("id", c.id);
+        if (["clic", "double_clic", "texte", "touche", "defiler", "pause", "prendre"].includes(c.type)) activite = true;
         if (geste) { gestes.push(geste); journal.push({ t: new Date().toISOString(), texte: `👤 Vous : ${geste}` }); }
         await page.waitForLoadState("domcontentloaded").catch(() => {});
       }
       await diffuser();
+      if (!rendu) {
+        const suite = suiteAttente({ question: !!opts.question, ecouleMs: Date.now() - debutAttente, activite, reponse, enPause });
+        if (suite === "rendre") { rendu = true; mainRendue = true; }
+        else if (suite === "liberer") { libere = true; break; }
+      }
       if (!rendu) await page.waitForTimeout(800);
     }
 
     if (t) await db.from("taches").update({ statut: "fait" }).eq("id", t.id);
+    if (libere) {
+      // Pas de réponse : la mission attendra sans bloquer les autres dossiers du magasin
+      questionLiberee = {
+        texte: raison, posee_le: new Date().toISOString(),
+        etape: etapeDeLaQuestion({ etape: opts.etape, site: site.nom, titrePage: await page.title().catch(() => "") }),
+      };
+      journal.push({ t: new Date().toISOString(), texte: "Pas de réponse pour l'instant : Miya enregistre où elle en est et passe aux autres dossiers. Elle reprendra cette demande dès votre réponse." });
+      await diffuser();
+      return "Mission mise en attente de la réponse de l'opticien. N'agis plus.";
+    }
     if (!arrete) await db.from("missions").update({ statut: "en_cours" }).eq("id", m.id).neq("statut", "annulee");
     journal.push({ t: new Date().toISOString(), texte: rendu ? "🤖 Miya reprend la main." : "⏱️ Délai de prise en main écoulé, Miya reprend." });
     await diffuser();
@@ -1352,7 +1507,7 @@ ${createur ? `- Dès que tu ne sais pas où cliquer, qu'une information manque o
     après avoir lu la page et cherché, appelle signaler_blocage_technique. L'équipe Miya est prévenue et t'apprendra ce passage.
   * Il manque une pièce ou une information du DOSSIER (ordonnance, carte mutuelle, date de naissance, numéro d'adhérent…) :
     pièce introuvable → document_manquant ; information à donner ou doute sur une donnée du client → demander_prise_en_main
-    en posant UNE question claire à l'opticien.
+    en posant UNE question claire à l'opticien (avec question = true et l'étape où tu t'arrêtes).
   N'appelle jamais demander_prise_en_main pour qu'on te montre où cliquer.`}
 - Pendant un essai, un test ou une formation : s'il manque une donnée variable (client fictif, date de naissance,
   mutuelle, numéro, monture/verre, document, ou précision sur la prochaine étape), n'arrête JAMAIS la mission.
@@ -1374,6 +1529,10 @@ ${connexion}
 - Télécharge TOUJOURS les documents produits par le site (accord, refus, accusé de réception, attestation,
   bon de commande) : ils sont rangés automatiquement dans le dossier du client puis dans son logiciel.
 - Avant de valider un envoi définitif, vérifie champ par champ que tout correspond aux données de la mission.
+- Avant chaque bouton d'envoi, de validation, de commande, de facturation ou de télétransmission, le robot contrôle
+  lui-même les autorisations du magasin. Si un geste est refusé ou mis en attente de validation, c'est voulu : ne
+  cherche aucun autre chemin (autre bouton, touche Entrée, autre site) et fais ce que dit le message.
+- Un envoi dont le résultat est incertain ne se refait jamais : consulte d'abord son état sur le site.
 - Termine toujours par terminer_mission avec un compte rendu précis.
 
 Consignes de navigation de l'équipe Miya pour cette plateforme (à suivre en priorité) : ${catalogue.consignes.filter((c) => c.trim() !== (acces.consignes ?? "").trim()).join("\n") || "aucune"}
@@ -1381,15 +1540,34 @@ Consignes déjà notées pour ce site : ${acces.consignes || "aucune"}
 Procédures que l'opticien t'a apprises sur ce site (suis-les étape par étape quand la mission correspond) :
 ${(savoirs ?? []).map((s) => `### ${s.titre}\n${s.procedure}`).join("\n\n") || "aucune"}
 Consignes apprises sur ce site dans d'autres magasins : ${(leconsSite ?? []).map((l) => l.texte).join(" ; ") || "aucune"}
-Règles générales du magasin : ${JSON.stringify(sansConnaissances(magasin?.parametres as Record<string, unknown>))}
-${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>, reglagesDeBase)}${reglesMutuelles ? `\n\n${reglesMutuelles}` : ""}${
+${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n${reglesMutuelles}` : ""}${
   catalogue.documents.length ? `\n\n${documentationEnTexte(catalogue.documents)}` : ""}${
   sites.some((x) => estMyEasy(x.url, x.nom)) ? `\n\n${GUIDE_MYEASY}` : ""}`;
 
+    // Réponses écrites par l'opticien pendant que la mission attendait (elles seront aussi lues comme consignes)
+    // Reprise après un arrêt pour validation (et non après une question) : la question enregistrée est le motif de l'arrêt
+    const repriseValidation = !!reprise?.question && validationReprise.validation?.demandee_le === reprise.question.posee_le;
+    const { data: reponsesEnAttente } = reprise?.question && !repriseValidation
+      ? await db.from("commandes_mission").select("donnees").eq("mission_id", m.id).eq("traite", false).eq("type", "consigne").order("created_at")
+      : { data: [] as { donnees: unknown }[] };
+    const rappels =
+      (sansEnvoi ? "MODE « PRÉPARER SANS ENVOYER » : prépare tout jusqu'au dernier écran, mais n'envoie, ne valide, ne commande, ne facture " +
+        "et ne télétransmets rien. Le robot refuse lui-même tout bouton d'envoi. Arrête-toi sur le dernier écran, prends une capture, " +
+        "puis appelle terminer_mission (succes = true) en décrivant ce qui est prêt, sans numéro ni statut de prise en charge. " +
+        "N'appelle ni demander_prise_en_main ni attendre_validation_humaine pour dire que c'est prêt : Miya prévient l'opticien.\n\n" : "") +
+      (dejaTentees.size ? `ENVOI DÉJÀ FAIT OU INCERTAIN (${[...dejaTentees].map(libelleOperation).join(", ")}) : ` +
+        (demandeDejaEngagee ? "une demande de ce dossier est déjà notée envoyée, accordée ou « Envoi à vérifier ». " : "") +
+        (gestesEngages.some((g) => !verifieLe || g.t > verifieLe) ? "Lors d'une exécution précédente, un bouton d'envoi a déjà été cliqué pour ce dossier. " : "") +
+        "Avant tout, consulte son état sur le site (liste ou suivi des demandes, historique des commandes). S'il apparaît comme reçu, ne le refais pas : " +
+        "relève son numéro et son état. Le robot t'arrêtera avant tout nouvel envoi pour demander la validation de l'opticien.\n\n" : "") +
+      (validees.size ? `VALIDATION DE L'OPTICIEN : il a validé « ${[...validees].map(libelleOperation).join(", ")} » pour cette mission. ` +
+        "Vérifie d'abord à l'écran que rien n'a changé et que rien n'est déjà parti, puis fais ce geste une seule fois.\n\n" : "");
     const messages: Anthropic.MessageParam[] = [{
       role: "user",
-      content: `Mission : ${m.titre}\n\n${m.instructions}\n\n${donnees.vente ? `Choix enregistrés lors de la vente : ${JSON.stringify(donnees.vente)}\n\n` : ""}Documents fournis pour dépôt : ${(docs ?? []).map((d) => d.nom).join(", ") || "aucun"}.\n` +
-        (reprise ? texteReprise(reprise) : "") + "Commence par une capture d'écran pour voir où tu en es.",
+      content: `Mission : ${m.titre}\n\n${m.instructions}\n\n${rappels}${choixDeLaVente(donnees.vente, m.instructions)}Documents fournis pour dépôt : ${(docs ?? []).map((d) => d.nom).join(", ") || "aucun"}.\n` +
+        (reprise ? texteReprise(reprise) + (repriseValidation ? "" : rappelQuestion(reprise.question, (reponsesEnAttente ?? [])
+          .map((c) => String((c.donnees as { texte?: string } | null)?.texte ?? "").trim()).filter(Boolean))) : "") +
+        "Commence par une capture d'écran pour voir où tu en es.",
     }];
     const tools = [{ type: "computer_toolset_20260801" },
       ...OUTILS_ROBOT.filter((o) => !createur || o.name !== "signaler_blocage_technique")] as unknown as Anthropic.ToolUnion[];
@@ -1411,7 +1589,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>, reglagesD
       plancher = e.vers; etat.niveau = e.vers; etat.tours = 0; etat.echecsDeSuite = 0;
       return true;
     };
-    for (let tour = 0; tour < maxTours && !fin && !humain && !manquant; tour++) {
+    for (let tour = 0; tour < maxTours && !fin && !humain && !manquant && !aValider && !arretGarde && !questionLiberee; tour++) {
       // Ce que l'opticien a dit ou demandé pendant que Claude travaillait
       const { data: etatMissionCourante } = await db.from("missions").select("statut").eq("id", m.id).maybeSingle();
       if (etatMissionCourante?.statut === "annulee") { arrete = true; break; }
@@ -1491,6 +1669,12 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>, reglagesD
       let reussites = 0, echecs = 0;
       let declencheur: Declencheur | null = null;
       for (const a of appels) {
+        // Arrêt décidé par un garde-fou, ou question laissée à l'opticien : plus rien n'est exécuté dans ce tour
+        if (aValider || arretGarde || questionLiberee) {
+          resultats.push({ type: "tool_result", tool_use_id: a.id, ...(a.toolset_name === "computer" ? { toolset_name: "computer" } : {}),
+            is_error: true, content: "Non exécuté : la mission s'arrête ici." });
+          continue;
+        }
         if (a.toolset_name === "computer") {
           if (echecPrecedent) {
             resultats.push({ type: "tool_result", tool_use_id: a.id, toolset_name: "computer", is_error: true,
@@ -1499,17 +1683,27 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>, reglagesD
           }
           try {
             const etape = decrire(a.name, a.input);
-            if (etape) journal.push({ t: new Date().toISOString(), texte: etape });
             // Relevé AVANT l'action : ce qui se trouve sous le curseur (clic) ou l'élément actif (touche Entrée)
             const clic = /click|mouse_up/.test(a.name);
-            const entree = a.name === "key" && /^(return|enter|kp_enter)$/i.test(String(a.input.text ?? ""));
+            const entree = (a.name === "key" && /(^|\+)(return|enter|kp_enter)$/i.test(String(a.input.text ?? "")))
+              || (a.name === "type" && /[\r\n]/.test(String(a.input.text ?? "")));
             if (clic || entree) {
               const [x, y] = (a.input.coordinate as [number, number] | undefined) ?? ecran.souris;
               const libelle = clic ? await sousLeCurseur(x, y)
                 : await page.evaluate(() => { const el = document.activeElement as HTMLElement | null; return (el?.innerText || el?.getAttribute("aria-label") || (el as HTMLInputElement | null)?.value || "").trim().slice(0, 60); }).catch(() => "");
+              // Garde-fou : autorisations du magasin, « préparer sans envoyer », envoi déjà tenté (le geste refusé n'est pas fait)
+              const refuse = await garde(clic ? await cibleDuClic(page, x, y) : await cibleEntree(page), a.name === "double_click" ? 2 : a.name === "triple_click" ? 3 : 1);
+              if (refuse) {
+                echecPrecedent = true;
+                resultats.push({ type: "tool_result", tool_use_id: a.id, toolset_name: "computer", is_error: true, content: refuse });
+                continue;
+              }
               if (libelle && estActionSensible(libelle)) sensibles.push({ t: new Date().toISOString(), texte: `${clic ? "clic" : "Entrée"} sur « ${libelle} » (${site.nom})` });
             }
+            // Le journal ne note le geste qu'une fois les garde-fous passés (un geste refusé n'est pas fait)
+            if (etape) journal.push({ t: new Date().toISOString(), texte: etape });
             resultats.push({ type: "tool_result", tool_use_id: a.id, toolset_name: "computer", content: await ecran.executer(a.name, a.input) });
+            await releverConfirmation();
             if (a.name === "screenshot" || a.name === "zoom") mesures.captures++;
             relireApres = -1; reussites++;
             if (etape) await diffuser();
@@ -1531,6 +1725,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>, reglagesD
             texte = l.texte; derniereLecture = { url: page.url(), texte: t };
             mesures.lectures++; if (l.inchangee) mesures.lecturesInchangees++;
             relireApres = -1;
+            await releverConfirmation();
             break;
           }
           case "cliquer":
@@ -1540,6 +1735,9 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>, reglagesD
             const el = page.locator(`aria-ref=${ref}`);
             if (a.name === "cliquer") {
               const libelle = await el.evaluate((n) => ((n as HTMLElement).innerText || n.getAttribute("aria-label") || (n as HTMLInputElement).value || "").trim().slice(0, 60), undefined, { timeout: 3000 }).catch(() => "");
+              // Garde-fou : même contrôle que pour un clic à l'écran
+              const refuse = await garde(await cibleElement(el));
+              if (refuse) { texte = refuse; erreur = true; break; }
               if (libelle && estActionSensible(libelle)) sensibles.push({ t: new Date().toISOString(), texte: `clic sur « ${libelle} » (${site.nom})` });
             }
             try {
@@ -1553,6 +1751,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>, reglagesD
                 journal.push({ t: new Date().toISOString(), texte: `📋 Choix : « ${option.slice(0, 80)} »` });
               }
               await page.waitForLoadState("domcontentloaded").catch(() => {});
+              if (a.name === "cliquer") await releverConfirmation();
               await diffuser();
               texte = "OK.";
               relireApres = resultats.length; // index du résultat de cette action
@@ -1636,6 +1835,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>, reglagesD
             if (!c) { texte = `Aucun compte « ${String(a.input.compte)} » enregistré dans Miya : demander_prise_en_main pour que l'opticien se connecte (et l'enregistre).`; erreur = true; break; }
             if (!motDePasseDe(c)) { texte = "Aucun mot de passe dans le coffre-fort : compte sur le remplissage automatique de Chrome, sinon demander_prise_en_main."; break; }
             await page.keyboard.type(motDePasseDe(c), { delay: 20 }); texte = "Mot de passe saisi.";
+            apresMotDePasse = true;
             journal.push({ t: new Date().toISOString(), texte: `🔑 Saisie du mot de passe (${c.nom}, masqué)` }); await diffuser(); break;
           }
           case "lire_documentation": {
@@ -1676,7 +1876,15 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>, reglagesD
             break;
           }
           case "demander_prise_en_main":
-            texte = await priseEnMain(String(a.input.raison ?? "Aide demandée"));
+            // « Préparer sans envoyer » : une fois le bouton d'envoi refusé, prévenir l'opticien n'est pas une aide en direct
+            if (sansEnvoi && refus.length) {
+              texte = "Inutile : en mode « Préparer sans envoyer », Miya prévient elle-même l'opticien. Prends une capture du dernier écran " +
+                "puis appelle terminer_mission (succes = true) en décrivant ce qui est prêt.";
+              break;
+            }
+            // Simple question à l'opticien d'un magasin : sans réponse, elle ne bloque pas la file. Une aide à l'écran
+            // (connexion, code, manipulation) et la formation par la créatrice gardent l'attente habituelle.
+            texte = await priseEnMain(String(a.input.raison ?? "Aide demandée"), !createur && a.input.question === true ? { question: true, etape: a.input.etape } : {});
             relireApres = -1; derniereLecture = null;
             break;
           case "lire_document": {
@@ -1694,6 +1902,32 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>, reglagesD
           case "attendre_validation_humaine": {
             // L'opticien est prévenu (tâche urgente), le robot garde la page ouverte et attend
             const raison = String(a.input.raison);
+            if (sansEnvoi) {
+              texte = "Pas d'attente : en mode « Préparer sans envoyer », rien ne part et Miya prévient elle-même l'opticien. " +
+                "Prends une capture du dernier écran puis appelle terminer_mission (succes = true) en décrivant ce qui est prêt.";
+              break;
+            }
+            // Demande de validation d'une opération « à valider » (consigne écrite dans la mission par le site) : le robot
+            // s'arrête sur ce dernier écran, garde la capture et libère la file, au lieu d'attendre sans que l'opticien
+            // puisse rien valider. Jamais pour un code ou une application sur téléphone (e-CPS, SMS), ni une fois qu'un
+            // geste qui engage a été fait pour la mission (« tout est prêt, rien n'est parti » serait faux) : attente habituelle.
+            const attenteTelephone = /\b(code|sms|t[eé]l[eé]phone|portable|mobile|e-?cps|cps|application|appli|carte|authentif|notification)/i.test(raison);
+            const aDemander = attenteTelephone || gestesEngages.length ? [] : intentionMission({ typeMission: m.type, parcours, titreMission: m.titre })
+              .filter((operation) => deciderGeste({ operations: [operation], sur: true }, {
+                parametres: parametresMagasin, autonomie: autonomieMagasin, vente: autorisationsVente, validees: [...validees] }).action === "valider");
+            if (aDemander.length) {
+              const nom = aDemander.map(libelleOperation).join(", ");
+              aValider = {
+                verdict: { action: "valider", operation: aDemander[0], motif: "autorisation" }, operations: aDemander,
+                libelle: raison.slice(0, 80), site: site.nom, sur: true,
+                texte: `${nom} : tout est prêt. Miya s'est arrêtée sur le dernier écran (${site.nom}) sans rien envoyer et attend votre validation. ` +
+                  `${raison.trim().slice(0, 300)} Regardez la capture, puis validez la mission pour qu'elle continue.`,
+              };
+              journal.push({ t: new Date().toISOString(), texte: aValider.texte! });
+              await diffuser();
+              texte = "Validation demandée à l'opticien : la mission s'arrête sur cet écran. N'agis plus.";
+              break;
+            }
             const minutes = Math.min(Math.max(Number(a.input.delai_minutes) || 3, 1), 10);
             const { data: t } = await db.from("taches").insert({
               owner_id: m.owner_id, dossier_id: m.dossier_id, type: "validation", source: "agent",
@@ -1724,7 +1958,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>, reglagesD
           case "terminer_mission": {
             const f = a.input as unknown as Fin;
             // Toujours récupérer les documents de la plateforme (accord, refus, accusé…)
-            if (pecAvecDocument && f.succes && telecharges.length === 0 && !rappelDocument) {
+            if (pecAvecDocument && f.succes && telecharges.length === 0 && !rappelDocument && !sansEnvoi && !refus.length) {
               rappelDocument = true;
               erreur = true;
               texte = "Pas encore terminé : aucun document n'a été téléchargé. Télécharge le document de la plateforme " +
@@ -1775,6 +2009,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>, reglagesD
       const repriseSortie = memoriserReprise(raison, {
         journal, telecharges, consignes: [...(reprise?.consignes ?? []), ...consignes],
         sensibles: [...(reprise?.sensibles ?? []), ...sensibles], tours: (reprise?.tours ?? 0) + toursFaits,
+        gestes: gestesReprise, du_logiciel: duLogiciel,
       });
       try {
         const { error } = await db.from("missions").update({
@@ -1786,7 +2021,7 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>, reglagesD
         console.error("État de reprise après sortie tronquée non enregistré :", e);
         return; // Sans état sauvegardé, ne pas remettre la mission dans la file.
       }
-      await appliquerResultat(m, "besoin_humain", null, raison, telecharges).catch(console.error);
+      await appliquerResultat(m, "besoin_humain", null, raison, telecharges, { gestes: gestesEngages, duLogiciel, parcours }).catch(console.error);
       return;
     }
     if (arrete) {
@@ -1799,7 +2034,50 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>, reglagesD
     }
 
     if (pause) {
-      await mettreEnPauseBudget(m, donnees, pause, { journal, telecharges, consignes, sensibles, tours: (reprise?.tours ?? 0) + toursFaits, mesures }, capture);
+      await mettreEnPauseBudget(m, donnees, pause, { journal, telecharges, consignes, sensibles, tours: (reprise?.tours ?? 0) + toursFaits, mesures, gestes: gestesReprise, du_logiciel: duLogiciel }, capture);
+      return;
+    }
+
+    // Arrêt avant un geste à valider : la mission attend la validation de l'opticien, sur le dernier écran (capture gardée)
+    const attente = aValider as ArretValidation | null;
+    const question = questionLiberee as Question | null;
+    if (attente || question) {
+      const maintenant = new Date().toISOString();
+      const raison = attente ? attente.texte ?? messagePourOpticien(attente.verdict, attente.libelle, attente.site, attente.sur) : textesQuestion(question!, m.titre).raison;
+      const etape = attente ? etapeDeLaQuestion({ site: attente.site, titrePage: await page.title().catch(() => "") }) : question!.etape;
+      // Même mémoire que pour une question : à la reprise, seul un geste qui engage déjà fait impose une vérification
+      const repriseAttente = memoriserReprise(raison, {
+        journal, telecharges, consignes: [...(reprise?.consignes ?? []), ...consignes],
+        sensibles: [...(reprise?.sensibles ?? []), ...sensibles], tours: (reprise?.tours ?? 0) + toursFaits,
+        gestes: gestesReprise, du_logiciel: duLogiciel,
+        question: attente ? { texte: raison, etape, posee_le: maintenant } : question!,
+      });
+      const validation: ValidationGeste | null = attente ? {
+        operation: attente.verdict.operation, operations: attente.operations, libelle: attente.libelle, site: attente.site, motif: attente.verdict.motif,
+        etat: "demandee", demandee_le: maintenant,
+      } : null;
+      const { error } = await db.from("missions").update({
+        statut: attente ? "a_valider" : "besoin_humain",
+        donnees: { ...donnees, reprise: repriseAttente, ...(validation ? { validation_geste: validation } : {}) },
+        resultat: attente
+          ? { raison, etape, validation: { operation: attente.verdict.operation, bouton: attente.libelle, site: attente.site },
+            ...(OPERATIONS_PEC.includes(attente.verdict.operation) ? { etat_envoi: "attente_verification" } : {}), mesures }
+          : { raison, question: question!.texte, etape, mesures },
+        journal, capture, updated_at: maintenant,
+      }).eq("id", m.id);
+      if (error) throw new Error(`État d'attente non enregistré : ${error.message}`);
+      if (attente) {
+        await tache(m, `${m.titre} : à valider`,
+          `${raison}\nÉtape : ${etape}\nDans la page Missions, ouvrez la mission, regardez la capture, puis cliquez sur « Valider et lancer ». ` +
+          "Sans votre validation, rien ne part. Les autres dossiers continuent pendant ce temps.");
+        await noter(m, raison);
+        // La demande de prise en charge concernée est notée « En attente de vérification »
+        if (OPERATIONS_PEC.includes(attente.verdict.operation)) await marquerAttentePec(m, maintenant, attente.site).catch(console.error);
+      } else {
+        const textes = textesQuestion(question!, m.titre);
+        await tache(m, textes.tacheTitre, textes.tacheDetail);
+        await noter(m, textes.note);
+      }
       return;
     }
     // Terminée après une reprise : l'état de reprise n'a plus lieu d'être
@@ -1813,21 +2091,59 @@ ${connaissancesEnTexte(magasin?.parametres as Record<string, unknown>, reglagesD
       await mettreEnAttente(m, manquant);
       return;
     }
-    const statut = arrete ? "annulee" : fin ? (fin.succes ? "terminee" : "echec") : humain ? "besoin_humain" : "echec";
+    // Gestes refusés par un garde-fou : rien n'est parti pour ces opérations, la mission finit « préparée »
+    const finIA = fin as Fin | null;
+    const aVous = [...new Map(refus.filter((r) => r.verdict.motif === "jamais").map((r) => [r.verdict.operation ?? "", r])).values()];
+    const prepare = sansEnvoi ? !!finIA?.succes || refus.length > 0 : refus.length > 0 && (arretGarde || !!finIA?.succes);
+    let finRetenue = finIA;
+    if (prepare && sansEnvoi) {
+      // Rien n'a pu partir : ni numéro, ni statut de prise en charge, quoi que dise le compte rendu
+      finRetenue = { succes: true, resume: `Préparé sans envoyer : rien n'est parti.${finIA?.resume ? ` ${finIA.resume}` : ""}`,
+        numero: null, statut_pec: null, montant_accorde: null, date_validite: null, motif: null };
+    } else if (prepare) {
+      const reste = aVous.map((r) => libelleOperation(r.verdict.operation ?? "")).join(", ");
+      finRetenue = { ...(finIA ?? { numero: null, statut_pec: null, montant_accorde: null, date_validite: null, motif: null }),
+        succes: true, resume: `Préparé${reste ? ` : ${reste} reste à faire par vous` : ""}.${finIA?.resume ? ` ${finIA.resume}` : ""}` };
+    }
+    const statut = arrete ? "annulee" : finRetenue ? (finRetenue.succes ? "terminee" : "echec") : humain ? "besoin_humain" : "echec";
+    // Preuve de dépôt : numéro rendu par le site, document téléchargé sur le site, ou écran de confirmation capturé
+    if (gestesEngages.length && !capturePreuve) { guetter = 1; await releverConfirmation(); }
+    const maintenant = new Date().toISOString();
+    const documentsSite = documentsDePreuve(telecharges, duLogiciel, documentsAvantGeste);
+    // Rien n'est parti : « préparer sans envoyer », ou tous les boutons d'envoi ont été refusés et aucun n'a jamais été cliqué
+    const rienParti = prepare && (sansEnvoi || !gestesEngages.length);
+    const refusees = [...new Set(refus.map((r) => r.verdict.operation ?? "").filter(Boolean))];
+    const preuve = finRetenue && !rienParti ? preuveDeDepot({ numero: finRetenue.numero, documents: documentsSite, captureConfirmee: capturePreuve }, maintenant) : null;
+    const preuveSansNumero = finRetenue && !rienParti ? preuveDeDepot({ documents: documentsSite, captureConfirmee: capturePreuve }, maintenant) : null;
+    const annonceEnvoi = !!finRetenue?.succes && (pecAvecDocument || ["envoyee", "accordee", "refusee", "annulee"].includes(String(finRetenue.statut_pec ?? "")));
+    // Mission « préparée » après d'autres gestes : l'état de l'envoi est porté par la demande elle-même, pas par la mission
+    const etatEnvoi = prepare && !rienParti ? null : etatEnvoiApres({
+      prepare: rienParti, tente: !rienParti && (gestesEngages.length > 0 || annonceEnvoi),
+      preuve: statut === "terminee" ? preuve : null,
+    });
     const repriseFin = statut !== "terminee"
-      ? memoriserReprise(fin?.resume ?? humain ?? "Arrêt ou échec en cours de mission", { journal, telecharges, consignes, sensibles, tours: toursFaits })
+      ? memoriserReprise(finRetenue?.resume ?? humain ?? "Arrêt ou échec en cours de mission", { journal, telecharges, consignes, sensibles, tours: toursFaits, gestes: gestesReprise, du_logiciel: duLogiciel })
       : undefined;
     await db.from("missions").update({
       // Mesures (compteurs seulement) : tours, modèles utilisés, escalades, lectures évitées, captures
       statut,
       ...(repriseFin ? { donnees: { ...donnees, reprise: repriseFin } } : {}),
-      resultat: { ...(fin ?? { raison: humain ?? "nombre d'étapes maximal atteint" }), mesures }, journal, capture,
-      updated_at: new Date().toISOString(),
+      resultat: {
+        ...(finRetenue ?? { raison: humain ?? "nombre d'étapes maximal atteint" }), mesures,
+        ...(etatEnvoi ? { etat_envoi: etatEnvoi } : {}), ...(etatEnvoi === "envoye" && preuve ? { preuve } : {}),
+        ...(aVous.length ? { a_vous: aVous.map((r) => r.verdict.operation) } : {}),
+      }, journal, capture,
+      updated_at: maintenant,
     }).eq("id", m.id);
+    // « Jamais Miya » : l'opticien est prévenu que le dossier est prêt pour l'étape qu'il garde
+    for (const r of aVous) {
+      await tache(m, `À vous : ${libelleOperation(r.verdict.operation ?? "")}`, messagePourOpticien(r.verdict, r.libelle, r.site));
+    }
     if (blocageTechnique && statut === "besoin_humain") {
       // Pas de « j'ai besoin de vous » : seulement une information, l'équipe Miya s'en occupe
       await noter(m, `Mission « ${m.titre} » en attente : ${humain}`);
-    } else await appliquerResultat(m, statut, fin, humain, telecharges);
+      await marquerEnvoiIncertain(m, gestesEngages).catch(console.error);
+    } else await appliquerResultat(m, statut, finRetenue, humain, telecharges, { rienParti, sansEnvoi, refusees, preuve, preuveSansNumero, gestes: gestesEngages, duLogiciel, parcours });
   } finally {
     try {
       await navigateur.close();
@@ -1847,13 +2163,16 @@ function texteReprise(r: Reprise): string {
     (r.consignes.length ? `Consignes déjà données par l'opticien : ${r.consignes.join(" ; ")}\n` : "") +
     `Avant toute action, regarde l'écran et vérifie sur le site où en est réellement la mission. ` +
     `Ne refais JAMAIS une opération déjà validée (envoi, demande, facture, commande, télétransmission) : si elle apparaît ` +
-    `comme faite, passe à la suite. En cas de doute sur ce qui a été fait, utilise demander_prise_en_main.\n`;
+    `comme faite, passe à la suite. Si un envoi a peut-être déjà été fait, consulte d'abord son état sur le site (liste ou suivi ` +
+    `des demandes, historique) avant toute nouvelle tentative : un dépôt dont le résultat est incertain ne se refait jamais. ` +
+    `En cas de doute sur ce qui a été fait, utilise demander_prise_en_main.\n`;
 }
 
 /** Plafond de dépense atteint : la mission s'arrête proprement, son état est gardé pour la reprendre plus tard. */
 async function mettreEnPauseBudget(
   m: Mission, donnees: Record<string, unknown>, e: BudgetAtteint,
-  etat: { journal: { t: string; texte: string }[]; telecharges: string[]; consignes: string[]; sensibles: ActionSensible[]; tours: number; mesures?: MesuresRobot }, capture: string,
+  etat: { journal: { t: string; texte: string }[]; telecharges: string[]; consignes: string[]; sensibles: ActionSensible[]; tours: number; mesures?: MesuresRobot;
+    gestes?: GesteFait[]; du_logiciel?: string[] }, capture: string,
 ) {
   const minimumInsuffisant = e.detail.diagnostic === BUDGET_SORTIE_MINIMALE;
   const raison = e.raison === "operation"
@@ -1895,17 +2214,140 @@ async function mettreEnAttente(m: Mission, manquant: { documents: string[]; rais
  * Conséquences d'une mission terminée, UNE seule fois : une mission déjà appliquée (PEC mise à jour, archivage
  * demandé…) ne l'est jamais une seconde fois, même si elle est relancée ou reprise.
  */
-async function appliquerResultat(m: Mission, statut: string, fin: Fin | null, humain: string | null, telecharges: string[]) {
-  if (statut !== "terminee") return appliquerResultatBrut(m, statut, fin, humain, telecharges);
+async function appliquerResultat(m: Mission, statut: string, fin: Fin | null, humain: string | null, telecharges: string[], suite: SuiteMission = {}) {
+  if (statut !== "terminee") return appliquerResultatBrut(m, statut, fin, humain, telecharges, suite);
   const { data } = await db.from("missions").select("donnees").eq("id", m.id).maybeSingle();
   const d = (data?.donnees ?? {}) as Record<string, unknown>;
   if (dejaAppliquee(d)) { await noter(m, `Mission « ${m.titre} » : résultat déjà appliqué, rien n'est refait.`); return; }
   await db.from("missions").update({ donnees: { ...d, resultat_applique: new Date().toISOString() } }).eq("id", m.id);
-  await appliquerResultatBrut(m, statut, fin, humain, telecharges);
+  await appliquerResultatBrut(m, statut, fin, humain, telecharges, suite);
 }
 
+/** Ce que les garde-fous ont relevé pendant la mission (voir lib/robot-garde.ts et lib/robot-resultat.ts). */
+type SuiteMission = {
+  /** Rien n'est parti : « préparer sans envoyer », ou boutons d'envoi tous refusés sans qu'aucun n'ait été cliqué. */
+  rienParti?: boolean;
+  /** Mission « préparer sans envoyer » : aucune suite automatique n'est lancée. */
+  sansEnvoi?: boolean;
+  /** Opérations que les réglages du magasin ont refusées pendant la mission. */
+  refusees?: string[];
+  preuve?: Preuve | null;
+  /** La même preuve sans compter le numéro (quand le numéro était déjà connu avant la mission). */
+  preuveSansNumero?: Preuve | null;
+  /** Gestes qui engagent réellement faits par le robot pour cette mission. */
+  gestes?: GesteFait[];
+  /** Documents récupérés qui viennent du logiciel du magasin. */
+  duLogiciel?: string[];
+  parcours?: string | null;
+};
+const OPERATIONS_PEC = ["auto.pec", "auto.modifier_pec", "auto.annuler_pec"];
+const COLONNES_PEC = "id, statut, numero_pec, details, created_at, plateforme";
+
+/**
+ * Les gestes du robot qui touchent une demande de prise en charge : ceux dont le bouton nommait la demande, et,
+ * seulement si la mission porte sur une demande, ceux restés douteux (un « Valider » sans objet sur une plateforme).
+ */
+function gestesPec(m: Mission, gestes: GesteFait[]) {
+  const parcours = typeof m.donnees?.savoir_faire_id === "string" ? m.donnees.savoir_faire_id : null;
+  const viseUnePec = ["envoyer_pec", "annuler_pec", "dossier_pec_complet"].includes(m.type)
+    || intentionMission({ typeMission: m.type, parcours, titreMission: m.titre }).some((o) => OPERATIONS_PEC.includes(o));
+  const tous = gestes.filter((g) => g.operations.some((o) => OPERATIONS_PEC.includes(o)));
+  const surs = tous.filter((g) => g.sur !== false);
+  return { viseUnePec, surs, fait: surs.length > 0 || (viseUnePec && tous.length > 0) };
+}
+
+/**
+ * La demande de prise en charge que la mission concerne, toujours cherchée dans le magasin de la mission. « plateforme » :
+ * nom du site où la demande a été faite (par défaut, l'accès de la mission), pour choisir entre plusieurs demandes ouvertes.
+ */
+async function lignePecDeLaMission(m: Mission, numero: string | null, plateforme?: string | null): Promise<{ ligne: LignePec | null; introuvable: boolean }> {
+  if (m.pec_id) {
+    const { data } = await db.from("prises_en_charge").select(COLONNES_PEC).eq("id", m.pec_id).eq("owner_id", m.owner_id).maybeSingle();
+    return { ligne: (data as LignePec | null) ?? null, introuvable: !data };
+  }
+  if (!m.dossier_id) return { ligne: null, introuvable: true };
+  const { data } = await db.from("prises_en_charge").select(COLONNES_PEC).eq("dossier_id", m.dossier_id).eq("owner_id", m.owner_id);
+  const lignes = (data ?? []) as LignePec[];
+  let site = plateforme ?? null;
+  if (!site && m.acces_id) {
+    const { data: a } = await db.from("acces").select("nom").eq("id", m.acces_id).eq("owner_id", m.owner_id).maybeSingle();
+    site = (a?.nom as string | undefined) ?? null;
+  }
+  const id = pecDuDossier(lignes, numero, site);
+  return { ligne: lignes.find((l) => l.id === id) ?? null, introuvable: false };
+}
+
+/**
+ * Écrit l'état de l'envoi et sa preuve sur la demande de prise en charge de la mission (details.etat_envoi,
+ * details.preuve). Sans preuve, le statut ne bouge pas : la demande passe « Envoi à vérifier ».
+ */
+async function enregistrerEnvoiPec(m: Mission, e: {
+  fin: Fin | null; preuve: Preuve | null; preuveSansNumero: Preuve | null; gesteFait: boolean; prepare: boolean;
+  /** Créer la ligne si le dossier n'en a pas (mission d'un parcours publié qui a réellement fait ou relevé une demande). */
+  creer: boolean; plateforme?: string;
+  /** Mission d'annulation : le robot a cliqué sur un bouton qui nomme l'annulation (« Annuler la demande »). */
+  annulationCliquee?: boolean;
+}): Promise<(MajPec & { change: boolean }) | null> {
+  const { ligne, introuvable } = await lignePecDeLaMission(m, e.fin?.numero ?? null, e.plateforme);
+  if (introuvable) return null;
+  // Un numéro déjà connu avant la mission (modification) ne prouve pas le nouvel envoi. Pour une annulation, c'est le
+  // numéro de la demande annulée : il vaut preuve si le robot a réellement cliqué sur un bouton qui nomme l'annulation.
+  const memeNumero = e.preuve?.type === "numero" && !!ligne && (ligne.numero_pec ?? "").trim() === e.preuve.valeur;
+  const preuve = memeNumero && !e.annulationCliquee ? e.preuveSansNumero : e.preuve;
+  const maintenant = new Date().toISOString();
+  const maj = majPecApresMission({ typeMission: m.type, fin: e.fin, preuve, gesteFait: e.gesteFait, prepare: e.prepare, actuel: ligne, missionId: m.id, maintenant });
+  if (!maj) return null;
+  if (ligne) {
+    const { error } = await db.from("prises_en_charge").update({ ...maj.colonnes, details: maj.details, updated_at: maintenant }).eq("id", ligne.id).eq("owner_id", m.owner_id);
+    if (error) console.error("Prise en charge non mise à jour :", error.message);
+  } else if (e.creer && m.dossier_id && maj.etat !== "prepare") {
+    // Nom du client et mutuelle repris du dossier (jamais devinés)
+    const { data: dossier } = await db.from("dossiers").select("titre, champs").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle();
+    const mutuelle = (dossier?.champs as Record<string, unknown> | null)?.mutuelle;
+    const { error } = await db.from("prises_en_charge").insert({
+      owner_id: m.owner_id, dossier_id: m.dossier_id, plateforme: e.plateforme ?? "", ...maj.colonnes, details: { ...maj.details, creee_par_mission: m.id },
+      ...(typeof dossier?.titre === "string" ? { client_nom: dossier.titre } : {}), ...(typeof mutuelle === "string" ? { organisme: mutuelle } : {}),
+    });
+    if (error) console.error("Prise en charge non créée :", error.message);
+  }
+  // Changement à signaler : un nouvel état, ou un geste non prouvé sur une demande qui restait affichée « Envoyé »
+  return { ...maj, change: (ligne?.details as Record<string, unknown> | null | undefined)?.etat_envoi !== (maj.aVerifier ? "envoi_a_verifier" : maj.etat) };
+}
+
+/** Mission arrêtée avant l'envoi, en attente de la validation de l'opticien : la demande le dit. */
+async function marquerAttentePec(m: Mission, maintenant: string, plateforme?: string) {
+  const { ligne } = await lignePecDeLaMission(m, null, plateforme);
+  if (!ligne) return;
+  const details = (ligne.details ?? {}) as Record<string, unknown>;
+  // Un état plus avancé (envoi à vérifier, envoyé) n'est jamais ramené en arrière
+  if (["envoi_a_verifier", "envoye"].includes(String(details.etat_envoi ?? ""))) return;
+  await db.from("prises_en_charge").update({
+    details: { ...details, etat_envoi: "attente_verification", etat_envoi_le: maintenant, etat_envoi_mission: m.id }, updated_at: maintenant,
+  }).eq("id", ligne.id).eq("owner_id", m.owner_id);
+}
+
+/** Mission interrompue après un geste d'envoi : sans preuve, la demande passe « Envoi à vérifier ». */
+async function marquerEnvoiIncertain(m: Mission, gestes?: GesteFait[]) {
+  let faits = gestes;
+  if (!faits) {
+    const { data } = await db.from("missions").select("donnees").eq("id", m.id).maybeSingle();
+    faits = gestesFaits(data?.donnees as Record<string, unknown> | null);
+  }
+  if (!gestesPec(m, faits).fait) return;
+  const maj = await enregistrerEnvoiPec(m, { fin: null, preuve: null, preuveSansNumero: null, gesteFait: true, prepare: false, creer: false });
+  // Une seule alerte : pas de nouvelle tâche si la demande était déjà « Envoi à vérifier »
+  if (maj?.aVerifier && maj.change) await tache(m, `${m.titre} : envoi à vérifier`, TEXTE_ENVOI_A_VERIFIER);
+}
+const TEXTE_ENVOI_A_VERIFIER = "Miya a cliqué sur un bouton qui engage la demande (envoi, modification ou annulation) mais n'a pas de preuve que le site l'a bien reçu " +
+  "(ni numéro, ni accusé, ni écran de confirmation). Vérifiez sur le site où en est la demande avant toute nouvelle tentative. " +
+  "Tant que ce n'est pas vérifié, Miya ne refait rien d'elle-même.";
+
 /** Conséquences d'une mission sur les PEC, documents, dossier et tâches. */
-async function appliquerResultatBrut(m: Mission, statut: string, fin: Fin | null, humain: string | null, telecharges: string[]) {
+async function appliquerResultatBrut(m: Mission, statut: string, fin: Fin | null, humain: string | null, telecharges: string[], suite: SuiteMission = {}) {
+  const gestes = suite.gestes ?? [];
+  const pec = gestesPec(m, gestes);
+  // Mission arrêtée ou en échec après un geste d'envoi : rien ne prouve le dépôt, la demande passe « Envoi à vérifier »
+  if (statut !== "terminee" && pec.fait) await marquerEnvoiIncertain(m, gestes).catch(console.error);
   if (statut === "besoin_humain") {
     await tache(m, `🙋 ${m.titre} : j'ai besoin de vous`, `${humain}\nAprès votre intervention, relancez la mission depuis la page Missions.`);
     await noter(m, `Mission « ${m.titre} » en pause : ${humain}`);
@@ -1919,30 +2361,44 @@ async function appliquerResultatBrut(m: Mission, statut: string, fin: Fin | null
 
   await noter(m, `${m.titre} : ${fin.resume}${fin.numero ? ` (n° ${fin.numero})` : ""}` +
     (telecharges.length ? ` ${telecharges.length} document(s) récupéré(s) et rangé(s) dans le dossier.` : ""));
-  if (!telecharges.length && (m.type === "envoyer_pec" || m.type === "annuler_pec")) {
+  // PEC envoyée par e-mail ou à la main chez ce magasin : l'opticien l'envoie, le statut ne bouge pas ici
+  const pecHorsPlateforme = ["email", "manuel"].includes(String((m.donnees as { mode_envoi_pec?: string } | null)?.mode_envoi_pec ?? ""));
+  const rienParti = !!suite.rienParti;
+  // Demande restée « préparée » : rien n'est parti, ou son envoi a été refusé et aucun bouton de demande n'a été cliqué
+  const pecPreparee = rienParti || (!pec.fait && (suite.refusees ?? []).some((o) => OPERATIONS_PEC.includes(o)));
+  const missionPec = ["envoyer_pec", "annuler_pec", "dossier_pec_complet"].includes(m.type);
+  const annonce = ["envoyee", "accordee", "refusee", "annulee"].includes(String(fin.statut_pec ?? ""));
+  // Demande de prise en charge : statut, numéro, preuve et date sont enregistrés pour toutes les missions qui en font une
+  // (anciennes missions de demande, parcours publiés). Sans preuve de dépôt, la demande n'est jamais dite « envoyée ».
+  let envoi: (MajPec & { change: boolean }) | null = null;
+  // Demande envoyée hors plateforme (e-mail, à la main) : seule une demande réellement envoyée par le robot compte
+  if (pecHorsPlateforme ? pec.surs.length > 0 : pec.fait || (missionPec && !!m.pec_id) || annonce || (pecPreparee && pec.viseUnePec)) {
+    envoi = await enregistrerEnvoiPec(m, {
+      fin, preuve: suite.preuve ?? null, preuveSansNumero: suite.preuveSansNumero ?? null, gesteFait: pec.fait, prepare: pecPreparee,
+      // Ligne créée seulement si le robot a cliqué sur un bouton qui nomme la demande, ou si le résultat annoncé est prouvé
+      creer: pec.surs.length > 0 || (!!suite.preuve && ["envoyee", "accordee", "refusee"].includes(String(fin.statut_pec ?? ""))),
+      plateforme: pec.surs[pec.surs.length - 1]?.site,
+      annulationCliquee: m.type === "annuler_pec" && pec.surs.some((g) => g.operations.includes("auto.annuler_pec")),
+    });
+  }
+  if (envoi?.colonnes.statut === "refusee") {
+    await db.from("retours").insert({ owner_id: m.owner_id, agent_id: "prise_en_charge", correct: false,
+      commentaire: `Refus de prise en charge : ${fin.motif ?? "motif non précisé"}` });
+    await tache(m, `🔴 Prise en charge refusée`, `Motif : ${fin.motif ?? "non précisé"}. Corriger le devis puis redemander, ou préparer une dérogation.`);
+  }
+  if (envoi?.aVerifier) await tache(m, `${m.titre} : envoi à vérifier`, TEXTE_ENVOI_A_VERIFIER);
+  else if (!telecharges.length && (m.type === "envoyer_pec" || m.type === "annuler_pec") && !pecPreparee) {
     await tache(m, `📄 ${m.titre} : document de la plateforme non récupéré`,
       "La demande est faite mais aucun document n'a pu être téléchargé. Récupérez l'accord / l'accusé sur la plateforme et ajoutez-le au dossier.");
   }
 
-  // PEC envoyée par e-mail ou à la main chez ce magasin : l'opticien l'envoie, le statut ne bouge pas ici
-  const pecHorsPlateforme = ["email", "manuel"].includes(String((m.donnees as { mode_envoi_pec?: string } | null)?.mode_envoi_pec ?? ""));
-  if (["envoyer_pec", "annuler_pec", "dossier_pec_complet"].includes(m.type) && m.pec_id && !pecHorsPlateforme) {
-    const statutPec = m.type === "annuler_pec" ? "annulee" : (fin.statut_pec ?? "envoyee");
-    await db.from("prises_en_charge").update({
-      statut: statutPec,
-      ...(fin.numero ? { numero_pec: fin.numero } : {}),
-      ...(fin.montant_accorde != null ? { montant_accorde: fin.montant_accorde } : {}),
-      ...(fin.date_validite ? { date_validite: fin.date_validite } : {}),
-      ...(fin.motif ? { motif: fin.motif } : {}),
-      updated_at: new Date().toISOString(),
-    }).eq("id", m.pec_id);
-    if (statutPec === "refusee") {
-      await db.from("retours").insert({ owner_id: m.owner_id, agent_id: "prise_en_charge", correct: false,
-        commentaire: `Refus de prise en charge : ${fin.motif ?? "motif non précisé"}` });
-      await tache(m, `🔴 Prise en charge refusée`, `Motif : ${fin.motif ?? "non précisé"}. Corriger le devis puis redemander, ou préparer une dérogation.`);
-    }
-    if (statutPec === "accordee" && m.dossier_id) {
-      await db.from("dossiers").update({ etape: "commande" }).eq("id", m.dossier_id).eq("etape", "devis");
+  // Un accord ne vaut pas commande : le dossier ne passe « Commandé » qu'après une mission de commande prouvée
+  // (numéro ou accusé du fournisseur). Une mission de prise en charge, même accordée, ne change plus l'étape.
+  const commande = estMissionDeCommande(m.type, suite.parcours ?? null);
+  if (m.dossier_id && commande && !rienParti) {
+    const { data: d } = await db.from("dossiers").select("etape").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle();
+    if (etapeApresMission({ etapeActuelle: d?.etape as string | undefined, commande, preuve: suite.preuve ?? null }) === "commande") {
+      await db.from("dossiers").update({ etape: "commande" }).eq("id", m.dossier_id).eq("owner_id", m.owner_id).eq("etape", "devis");
     }
   }
 
@@ -1959,14 +2415,16 @@ async function appliquerResultatBrut(m: Mission, statut: string, fin: Fin | null
     }
   }
 
-  // Accord / refus / accusé téléchargés sur le portail : à archiver à leur tour dans le logiciel
-  if (telecharges.length && m.type !== "archiver_document") {
+  // Accord / refus / accusé téléchargés sur le portail : à archiver à leur tour dans le logiciel.
+  // Un document que le logiciel a produit lui-même n'y est jamais renvoyé.
+  const aArchiver = documentsAArchiver(telecharges, suite.duLogiciel);
+  if (aArchiver.length && m.type !== "archiver_document" && !suite.sansEnvoi) {
     const { data: logiciel } = await db.from("acces").select("id").eq("owner_id", m.owner_id).eq("type", "logiciel").limit(1).maybeSingle();
     const { data: mag } = await db.from("magasins").select("autonomie").eq("owner_id", m.owner_id).single();
     if (logiciel) {
       await db.from("missions").insert({
         owner_id: m.owner_id, dossier_id: m.dossier_id, acces_id: logiciel.id, type: "archiver_document",
-        titre: `Archiver les documents reçus — ${m.titre}`, document_ids: telecharges,
+        titre: `Archiver les documents reçus — ${m.titre}`, document_ids: aArchiver,
         statut: mag?.autonomie === "validation" ? "a_valider" : "en_attente",
         instructions: `Dans le logiciel du magasin, ouvre la fiche du client concerné par « ${m.titre} » et ajoute les documents joints dans ses documents.`,
       });
@@ -2243,6 +2701,8 @@ async function boucle() {
       await executerMission(m);
     } catch (e) {
       console.error(m.id, e);
+      // Un geste d'envoi a peut-être abouti juste avant l'interruption : la demande concernée passe « Envoi à vérifier »
+      await marquerEnvoiIncertain(m).catch(() => {});
       if (estBudgetAtteint(e)) {
         // Refus du budget hors de la boucle principale (avant le premier tour) : pause sans réessai automatique
         await db.from("missions").update({
@@ -2268,6 +2728,7 @@ async function boucle() {
             journal: (courant.journal ?? []) as Reprise["journal"],
             telecharges: donnees.reprise?.telecharges ?? [], consignes: donnees.reprise?.consignes ?? [],
             sensibles: donnees.reprise?.sensibles ?? [], tours: donnees.reprise?.tours ?? 0,
+            gestes: donnees.reprise?.gestes, du_logiciel: donnees.reprise?.du_logiciel,
           });
           const { error } = await db.from("missions").update({
             statut: "besoin_humain", resultat: { ...((courant.resultat ?? {}) as object), raison }, updated_at: new Date().toISOString(),
