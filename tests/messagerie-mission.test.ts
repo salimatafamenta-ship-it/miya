@@ -65,3 +65,21 @@ test("messagerie : seulement pour une mission de facturation, accès lus dans le
   assert.deepEqual(await autresAvecMessagerie(donnes.db, "o1", facturation, { autres: [], principal: "myeasy", magasin: { parametres: null, autonomie: null } }), ["gmail"]);
   assert.ok(!donnes.lectures.some((l) => l.table === "magasins"));
 });
+
+test("messagerie : rien pour « Préparer sans envoyer » ni si la vente dit « Je m'en occupe » pour l'envoi de la facture", async () => {
+  const { MODE_SANS_ENVOI } = await import("../lib/vente");
+  const sansEnvoi = base();
+  const preparer = { ...facturation, donnees: { ...facturation.donnees, vente: { choix: "facturer", mode: MODE_SANS_ENVOI } } };
+  assert.deepEqual(await autresAvecMessagerie(sansEnvoi.db, "o1", preparer, { autres: ["almerys"], principal: "myeasy" }), ["almerys"]);
+  assert.equal(sansEnvoi.lectures.length, 0);
+  const drapeau = base();
+  assert.deepEqual(await autresAvecMessagerie(drapeau.db, "o1", { ...facturation, donnees: { ...facturation.donnees, sans_envoi: true } }, { autres: [], principal: "myeasy" }), []);
+  // Le magasin permet l'envoi, mais pour cette vente l'opticien s'en occupe : la vente, plus prudente, l'emporte
+  const vente = base();
+  const jeMenOccupe = { ...facturation, donnees: { ...facturation.donnees, vente: { choix: "facturer", autorisations: [{ operation: "auto.envoi_facture", decision: "jamais" }] } } };
+  assert.deepEqual(await autresAvecMessagerie(vente.db, "o1", jeMenOccupe, { autres: [], principal: "myeasy" }), []);
+  // Une vente qui permet l'envoi garde la messagerie
+  const permis = base();
+  const seule = { ...facturation, donnees: { ...facturation.donnees, vente: { choix: "facturer", autorisations: [{ operation: "auto.envoi_facture", decision: "seule" }] } } };
+  assert.deepEqual(await autresAvecMessagerie(permis.db, "o1", seule, { autres: [], principal: "myeasy" }), ["gmail"]);
+});

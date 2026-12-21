@@ -7,6 +7,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decisionPour, type Decision } from "./autorisations";
 import { estMissionFacturation, type MissionAFacturer } from "./facture-logiciel";
+import { autorisationsDeLaVente, estSansEnvoi } from "./robot-garde";
 
 export type AccesLu = { id: string; type: string | null; owner_id?: string | null };
 
@@ -30,13 +31,17 @@ export function avecMessagerie(o: {
 
 /**
  * Pour une mission de facturation : les autres sites avec la messagerie du magasin. Lit les réglages du magasin (s'ils
- * ne sont pas donnés) et ses accès `email`, toujours limités à `ownerId`. Une autre mission garde ses sites tels quels.
+ * ne sont pas donnés) et ses accès `email`, toujours limités à `ownerId`. Une autre mission garde ses sites tels quels,
+ * comme une mission « Préparer sans envoyer » ou dont la vente dit « Je m'en occupe » pour l'envoi de la facture : rien
+ * ne doit partir, la messagerie ne lui sert pas.
  */
 export async function autresAvecMessagerie(db: SupabaseClient, ownerId: string, mission: MissionAFacturer, o: {
   autres: readonly string[]; principal: string | null;
   magasin?: { parametres: Record<string, unknown> | null; autonomie: string | null } | null;
 }): Promise<string[]> {
   if (!estMissionFacturation(mission)) return [...o.autres];
+  const donnees = mission.donnees && typeof mission.donnees === "object" && !Array.isArray(mission.donnees) ? mission.donnees as Record<string, unknown> : null;
+  if (estSansEnvoi(donnees) || autorisationsDeLaVente(donnees)["auto.envoi_facture"] === "jamais") return [...o.autres];
   let magasin = o.magasin;
   if (magasin === undefined) {
     const { data } = await db.from("magasins").select("autonomie, parametres").eq("owner_id", ownerId).maybeSingle();
