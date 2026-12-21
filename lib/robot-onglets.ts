@@ -65,14 +65,28 @@ export function messageriesAAjouter<T extends AccesMin>(e: {
   return r;
 }
 
-/** La phrase ajoutée au texte de départ du robot (noms des accès seulement, jamais d'identifiant). */
+/**
+ * La phrase ajoutée au texte de départ du robot (noms des accès seulement, jamais d'identifiant), avec la façon
+ * d'écrire l'e-mail : chaque chose dans son champ (21/12 : l'objet tapé dans le champ du destinataire, une adresse
+ * tapée dans la recherche de Gmail).
+ */
 export function phraseMessagerie(noms: readonly string[]): string {
   if (!noms.length) return "";
   const liste = noms.map((n) => `« ${n} »`).join(" ou ");
   return `Pour envoyer la facture à la mutuelle par e-mail : ouvre la messagerie du magasin avec ouvrir_site (${liste}), ` +
     "dans un onglet à côté du logiciel, sans fermer le logiciel, et joins la facture et les pièces récupérées. " +
     "Le destinataire doit être écrit dans la procédure, la fiche de la plateforme ou le dossier : n'invente jamais une " +
-    "adresse ; sinon, appelle demander_prise_en_main.\n";
+    "adresse ; sinon, appelle demander_prise_en_main.\n" +
+    "Pour écrire l'e-mail, chaque chose à sa place :\n" +
+    "1. Clique sur « Nouveau message ».\n" +
+    "2. Tape l'adresse du destinataire dans le champ « À », et seulement là.\n" +
+    "3. Clique sur le champ « Objet », puis tape l'objet.\n" +
+    "4. Clique dans le corps du message, puis tape le texte.\n" +
+    "5. Joins les pièces avec l'icône trombone (« Joindre des fichiers »), facture comprise.\n" +
+    "6. Avant « Envoyer », relis la page avec lire_page et vérifie « À », « Objet » et les pièces jointes, facture comprise ; " +
+    "corrige ce qui n'est pas à sa place avant d'envoyer.\n" +
+    "Ne tape jamais dans la barre de recherche de la messagerie (« Rechercher dans les messages », en haut de la page) " +
+    "pour écrire un message : elle sert seulement à chercher.\n";
 }
 
 /**

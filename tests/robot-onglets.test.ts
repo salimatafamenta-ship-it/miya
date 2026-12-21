@@ -100,6 +100,22 @@ test("messagerie : la phrase de départ nomme l'accès, interdit d'inventer une 
   assert.match(p, /demander_prise_en_main/);
 });
 
+test("messagerie : chaque chose à sa place dans l'e-mail (À, Objet, corps, trombone), relu avant « Envoyer »", () => {
+  const p = phraseMessagerie(["Gmail du magasin"]);
+  const ordre = ["« Nouveau message »", "champ « À », et seulement là", "Clique sur le champ « Objet », puis tape l'objet",
+    "Clique dans le corps du message, puis tape le texte", "icône trombone", "relis la page avec lire_page"];
+  let avant = -1;
+  for (const morceau of ordre) {
+    const i = p.indexOf(morceau);
+    assert.ok(i > avant, `« ${morceau} » à sa place dans la phrase`);
+    avant = i;
+  }
+  assert.match(p, /vérifie « À », « Objet » et les pièces jointes, facture comprise/);
+  assert.match(p, /Ne tape jamais dans la barre de recherche de la messagerie/);
+  // Toujours aucun identifiant ni adresse inventée : seuls les noms d'accès apparaissent
+  assert.ok(!/@/.test(p));
+});
+
 test("messagerie : « Message envoyé » est une preuve, pas le dossier « Messages envoyés »", () => {
   assert.ok(messageEnvoyeVisible("Message envoyé.\nAnnuler\nAfficher le message"));
   assert.ok(messageEnvoyeVisible("Boîte de réception\nMessage envoyé"));
