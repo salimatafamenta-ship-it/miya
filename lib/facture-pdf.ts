@@ -3,7 +3,8 @@
 // le sélecteur de fichiers ne proposait que l'accord et l'ordonnance. Demande de l'opticienne : « Si elle est dans
 // Miya il le fait, si elle n'y est pas il va la chercher. » Désormais :
 // - le robot dit à l'IA la liste exacte des pièces joignables et si la facture en fait partie ;
-// - dans la messagerie, « Envoyer » est refusé tant que la facture n'a pas été jointe dans cette exécution.
+// - dans la messagerie, « Envoyer » est refusé tant que la facture n'a pas été jointe dans cette mission (noté dans
+//   donnees.facture_jointe : un message déjà rédigé garde sa facture d'une exécution à l'autre).
 // « La facture » = un PDF parmi les pièces joignables qui est :
 // - soit gardé depuis le logiciel du magasin pour cette mission (pendant cette exécution, ou une précédente :
 //   donnees.reprise.du_logiciel, donnees.factures_logiciel) ;
@@ -20,6 +21,11 @@ export type PieceJoignable = { nom: string; facture: boolean };
 export const CONSIGNE_FACTURE_MANQUANTE = "La facture n'est pas encore récupérée : ouvre-la d'abord dans le logiciel " +
   "(aperçu ou impression de la facture) pour qu'elle soit rangée dans le dossier, puis seulement écris l'e-mail. Un " +
   "message disant qu'elle est déjà téléchargée ne suffit pas : seule cette liste compte.";
+
+/** Reprise d'un message déjà rédigé auquel la facture a été jointe : ne pas la joindre une seconde fois. */
+export const FACTURE_DEJA_JOINTE = "La facture a déjà été jointe au message lors de l'exécution précédente : relis la " +
+  "page (lire_page) pour vérifier qu'elle y est toujours, et ne la joins pas une seconde fois. Si tu écris un nouveau " +
+  "message, joins-la avec l'icône trombone.";
 
 /** « Envoyer » refusé, aucune facture dans les pièces : la chercher dans le logiciel (le message n'est pas parti). */
 export const REFUS_ENVOI_SANS_FACTURE = "Refusé : la facture n'est pas jointe à ce message, rien n'est parti. Retourne " +
@@ -68,7 +74,11 @@ export function estFacture(doc: { id: string; nom: string; type?: string | null 
  * joignables, si la facture en fait partie, et, si elle n'y est pas et qu'un e-mail doit partir, la consigne
  * prioritaire d'aller la chercher dans le logiciel d'abord.
  */
-export function textePieces(pieces: readonly PieceJoignable[], o: { envoiParEmail: boolean }): string {
+export function textePieces(pieces: readonly PieceJoignable[], o: {
+  envoiParEmail: boolean;
+  /** La facture a déjà été jointe au message lors d'une exécution précédente (factureDejaJointe). */
+  dejaJointe?: boolean;
+}): string {
   const vues = new Set<string>();
   const uniques = pieces.filter((p) => { const k = `${p.nom}|${p.facture}`; if (vues.has(k)) return false; vues.add(k); return true; });
   const factures = uniques.filter((p) => p.facture);
@@ -80,7 +90,24 @@ export function textePieces(pieces: readonly PieceJoignable[], o: { envoiParEmai
       (o.envoiParEmail ? " Inutile de retourner la chercher dans le logiciel : joins-la à l'e-mail avec l'icône trombone." : "")
     : "Facture : pas encore dans Miya.";
   return `PIÈCES JOIGNABLES (liste exacte tenue par le robot ; seules ces pièces peuvent être jointes) :\n${lignes}\n${etat}\n` +
-    (!factures.length && o.envoiParEmail ? `CONSIGNE PRIORITAIRE : ${CONSIGNE_FACTURE_MANQUANTE}\n` : "");
+    (o.dejaJointe && o.envoiParEmail ? `${FACTURE_DEJA_JOINTE}\n` : "") +
+    (!factures.length && o.envoiParEmail && !o.dejaJointe ? `CONSIGNE PRIORITAIRE : ${CONSIGNE_FACTURE_MANQUANTE}\n` : "");
+}
+
+/**
+ * La facture a-t-elle déjà été jointe au message de la messagerie lors d'une exécution précédente de cette mission ?
+ * Noté par le robot dans donnees.facture_jointe (date) dès qu'il la donne au sélecteur de fichiers de la messagerie,
+ * effacé quand l'IA ouvre un nouveau message. Ainsi, après « Miya prépare, je valide » ou une reprise, le message
+ * déjà rédigé part sans que la facture soit jointe une seconde fois.
+ */
+export function factureDejaJointe(donnees: unknown): boolean {
+  const v = objet(donnees).facture_jointe;
+  return typeof v === "string" && v.length > 0;
+}
+
+/** Le clic ouvre-t-il un nouveau message dans la messagerie (« Nouveau message », « Rédiger »…) ? */
+export function ouvreNouveauMessage(libelle: string): boolean {
+  return /^\s*(nouveau (message|courrier|mail|e-mail)|r[ée]diger|compose)\b/i.test(libelle);
 }
 
 /** Une facture fait-elle partie des fichiers donnés au sélecteur ? */
@@ -91,8 +118,8 @@ export function factureFournie(donnes: readonly string[], factures: ReadonlySet<
 /**
  * Garde-fou d'envoi dans la messagerie du magasin : pour une mission de facturation, un geste qui envoie la facture
  * (« Envoyer », Ctrl+Entrée) est refusé tant qu'aucune facture n'a été donnée au sélecteur de fichiers de la messagerie
- * pendant cette exécution. Rend le message pour l'IA (joindre la facture déjà dans Miya, sinon aller la chercher dans
- * le logiciel), ou null si rien ne s'y oppose. Les autres envois (autre site, mission qui ne facture pas, autre
+ * dans cette mission (factureJointe : pendant cette exécution, ou avant pour le même message, voir factureDejaJointe).
+ * Rend le message pour l'IA (joindre la facture déjà dans Miya, sinon aller la chercher dans le logiciel), ou null si rien ne s'y oppose. Les autres envois (autre site, mission qui ne facture pas, autre
  * opération) ne sont jamais concernés.
  */
 export function refusEnvoiSansFacture(c: {

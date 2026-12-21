@@ -46,7 +46,7 @@ import {
   agitSurLaPage, choisirOnglet, domaineAffiche, envoiFacturePossible, estMissionDeFacturation, fichiersAJoindre, listeOnglets, messageEnvoyeVisible,
   messageriesAAjouter, nomDuFichier, ongletDuRaccourci, phraseBascule, phraseMessagerie, raccourciEnvoi, refusFermeture, siteDeLAdresse,
 } from "../lib/robot-onglets";
-import { estFacture, factureFournie, idsDuLogiciel, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
+import { estFacture, factureDejaJointe, factureFournie, idsDuLogiciel, ouvreNouveauMessage, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
 import { etapeDeLaQuestion, rappelQuestion, suiteAttente, textesQuestion, type Question } from "../lib/robot-question";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
 import { chargerDefautsPlateformes } from "../lib/cartes-plateformes";
@@ -854,11 +854,20 @@ async function executerMission(m: MissionAvecBail) {
     await db.from("missions").update({ donnees }).eq("id", m.id).then(() => {}, () => {});
     avis.push(`Facture récupérée dans le logiciel et rangée dans le dossier : « ${nom} ». Elle fait maintenant partie des pièces joignables.`);
   };
-  // Une facture a été donnée au sélecteur de fichiers de la messagerie pendant cette exécution : sans elle,
-  // « Envoyer » est refusé dans une mission de facturation (refusEnvoiSansFacture)
-  let factureJointe = false;
+  // Une facture a été donnée au sélecteur de fichiers de la messagerie dans cette mission : sans elle, « Envoyer » est
+  // refusé dans une mission de facturation (refusEnvoiSansFacture). Noté dans la mission (donnees.facture_jointe) : après
+  // une validation ou une reprise, le message déjà rédigé garde sa facture, elle n'est pas jointe une seconde fois.
+  // Un « Nouveau message » remet l'exigence (le nouveau message n'a pas encore de pièce).
+  let factureJointe = facturation && factureDejaJointe(donnees);
+  const factureJointeAvant = factureJointe;
+  const noterFactureJointe = (jointe: boolean) => {
+    factureJointe = jointe;
+    if (jointe) donnees.facture_jointe = new Date().toISOString(); else delete donnees.facture_jointe;
+    db.from("missions").update({ donnees }).eq("id", m.id).then(() => {}, () => {});
+  };
   /** La liste exacte des pièces joignables pour l'IA (mission de facturation), avec l'état de la facture. */
-  const piecesPourIA = () => textePieces(fichiers.map((f) => ({ nom: nomDuFichier(f), facture: facturesFichiers.has(f) })), { envoiParEmail: envoiFacture && sites.some((s) => s.type === "email") });
+  const piecesPourIA = () => textePieces(fichiers.map((f) => ({ nom: nomDuFichier(f), facture: facturesFichiers.has(f) })),
+    { envoiParEmail: envoiFacture && sites.some((s) => s.type === "email"), dejaJointe: factureJointeAvant && factureJointe });
   // Branché sur chaque onglet (les plateformes ouvrent souvent les PDF dans un nouvel onglet)
   const brancher = (p: Page) => {
     // Sélecteur de fichier : le robot fournit les documents de la mission et ceux récupérés depuis (le plus récent
@@ -867,7 +876,7 @@ async function executerMission(m: MissionAvecBail) {
       const choix = fichiersAJoindre(fichiers, fc.isMultiple());
       const messagerie = site.type === "email";
       fc.setFiles(choix.fichiers).then(() => {
-        if (messagerie && factureFournie(choix.fichiers, facturesFichiers)) factureJointe = true;
+        if (messagerie && facturation && factureFournie(choix.fichiers, facturesFichiers)) noterFactureJointe(true);
         avis.push(choix.message);
         if (choix.fichiers.length) journal.push({ t: new Date().toISOString(), texte: `Pièces jointes : ${choix.fichiers.map(nomDuFichier).join(", ")}` });
       }).catch(() => { avis.push("Le sélecteur de fichiers n'a pas pu être rempli : aucune pièce n'a été jointe."); });
@@ -1013,6 +1022,8 @@ async function executerMission(m: MissionAvecBail) {
    */
   const garde = async (cible: CibleEcran, clics = 1): Promise<string | null> => {
     if (!cible.libelle) return null;
+    // Nouveau message dans la messagerie : il n'a pas encore la facture, il faudra la joindre avant « Envoyer »
+    if (factureJointe && site.type === "email" && ouvreNouveauMessage(cible.libelle)) noterFactureJointe(false);
     const geste = gesteEngageant({
       libelle: cible.libelle, ecran: cible.ecran, connexion: cible.connexion, apresMotDePasse,
       typeSite: site.type, typeMission: m.type, parcours, titreMission: m.titre, modification, facturation,

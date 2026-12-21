@@ -3,8 +3,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  CONSIGNE_FACTURE_MANQUANTE, REFUS_ENVOI_SANS_FACTURE, estFacture, estPdf, factureFournie, idsDuLogiciel, refusEnvoiSansFacture,
-  refusFactureAJoindre, textePieces,
+  CONSIGNE_FACTURE_MANQUANTE, FACTURE_DEJA_JOINTE, REFUS_ENVOI_SANS_FACTURE, estFacture, estPdf, factureDejaJointe, factureFournie,
+  idsDuLogiciel, ouvreNouveauMessage, refusEnvoiSansFacture, refusFactureAJoindre, textePieces,
 } from "../lib/facture-pdf";
 import { gesteEngageant, type ContexteGeste } from "../lib/robot-garde";
 import { PARCOURS } from "../lib/departs";
@@ -115,4 +115,44 @@ test("garde-fou : seule une facture du logiciel donnée au sélecteur compte com
   assert.ok(factureFournie(["/tmp/m/accord.pdf", "/tmp/m/abc-document-2026-12-21-1.pdf"], factures));
   assert.ok(!factureFournie(["/tmp/m/accord.pdf", "/tmp/m/ordonnance.pdf"], factures));
   assert.ok(!factureFournie([], factures));
+});
+
+test("garde-fou : la facture jointe reste notée dans la mission, « Envoyer » repart après une validation sans la rejoindre", () => {
+  // Rien de noté, ou une note qui n'est pas une date : la facture n'est pas jointe
+  assert.equal(factureDejaJointe(null), false);
+  assert.equal(factureDejaJointe({}), false);
+  assert.equal(factureDejaJointe({ facture_jointe: "" }), false);
+  assert.equal(factureDejaJointe({ facture_jointe: true }), false);
+  // Un message (« déjà jointe ») n'est pas une note du robot
+  assert.equal(factureDejaJointe({ consigne: "facture déjà jointe" }), false);
+  // Notée par le robot lors de l'exécution précédente (avant la demande de validation)
+  const donnees = { facture_jointe: "2026-12-21T17:40:00.000Z", validation_geste: { etat: "accordee" } };
+  assert.equal(factureDejaJointe(donnees), true);
+  // « Envoyer » validé par l'opticienne : permis tel quel, sans joindre la facture une seconde fois
+  assert.equal(refusEnvoiSansFacture({ typeSite: "email", facturation: true, operations: ["auto.envoi_facture"],
+    factureJointe: factureDejaJointe(donnees), facturesDisponibles: ["document-2026-12-21-1.pdf"] }), null);
+});
+
+test("garde-fou : un nouveau message doit recevoir la facture avant « Envoyer »", () => {
+  assert.ok(ouvreNouveauMessage("Nouveau message"));
+  assert.ok(ouvreNouveauMessage("  nouveau message "));
+  assert.ok(ouvreNouveauMessage("Rédiger"));
+  assert.ok(ouvreNouveauMessage("Nouveau courrier"));
+  assert.ok(ouvreNouveauMessage("Compose"));
+  assert.ok(!ouvreNouveauMessage("Envoyer"));
+  assert.ok(!ouvreNouveauMessage("Joindre des fichiers"));
+  assert.ok(!ouvreNouveauMessage("Boîte de réception"));
+  assert.ok(!ouvreNouveauMessage("Brouillons"));
+});
+
+test("pièces : facture déjà jointe au message, l'IA vérifie et ne la joint pas une seconde fois", () => {
+  const t = textePieces([{ nom: "document-2026-12-21-1.pdf", facture: true }], { envoiParEmail: true, dejaJointe: true });
+  assert.ok(t.includes(FACTURE_DEJA_JOINTE));
+  assert.match(FACTURE_DEJA_JOINTE, /ne la joins pas une seconde fois/);
+  assert.match(FACTURE_DEJA_JOINTE, /lire_page/);
+  assert.ok(!t.includes("CONSIGNE PRIORITAIRE"));
+  // Sans note, rien ne change
+  assert.ok(!textePieces([{ nom: "document-2026-12-21-1.pdf", facture: true }], { envoiParEmail: true }).includes(FACTURE_DEJA_JOINTE));
+  // Sans e-mail à écrire, rien n'est dit de la pièce jointe
+  assert.ok(!textePieces([], { envoiParEmail: false, dejaJointe: true }).includes(FACTURE_DEJA_JOINTE));
 });
