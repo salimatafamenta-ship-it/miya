@@ -35,6 +35,11 @@ export type MissionDossier = {
   created_at: string; updated_at?: string | null;
   /** `donnees.savoir_faire_id` : le parcours exécuté (missions « executer_savoir_faire »). */
   savoir_faire_id?: string | null;
+  /**
+   * Mission « à valider » prévue à une date et pas encore partie : « Prévue le … » (prevueLe, lib/mission-prevue.ts,
+   * calculé par l'appelant). Elle n'attend pas l'opticien : elle attend son jour.
+   */
+  prevue?: string | null;
 };
 export type EntreeEtat = {
   etape: string;
@@ -89,6 +94,9 @@ const MOTIFS_ATTENTE = {
   pause_budget: "En pause : plafond de dépense atteint",
 } as const;
 const motifAValider = (m: MissionDossier) => `La mission${texte(m.titre) ? ` « ${court(m.titre, 60)} »` : ""} attend votre validation pour partir`;
+/** Une mission prévue à une date : « La mission « … » est prévue le lundi 22 décembre 2026 ». */
+const motifPrevue = (m: MissionDossier) => `La mission${texte(m.titre) ? ` « ${court(m.titre, 60)} »` : ""} est ${texte(m.prevue).replace(/^Prévue/, "prévue")}`;
+const estPrevueDossier = (m: MissionDossier) => m.statut === "a_valider" && !!texte(m.prevue);
 
 const texte = (v: unknown) => (typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : "");
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -260,6 +268,10 @@ export function etatDuDossier(e: EntreeEtat): EtatDossier {
   }
 
   // 5. Mission prête, en file ou en cours
+  if (ref && estPrevueDossier(ref)) {
+    return fiche("preparation", `${motifPrevue(ref)}.`,
+      "Rien à faire d’ici là : elle partira d’elle-même ce jour-là. Vous pouvez aussi la lancer plus tôt depuis sa page.", null);
+  }
   if (ref?.statut === "a_valider") {
     return fiche("pret_a_envoyer", `${motifAValider(ref)}.`, "Valider la mission pour la lancer.", null);
   }
@@ -318,6 +330,8 @@ export type FileDossier =
   | { genre: "opticien"; missionId: string; motif: string; /** Statut de la mission (à valider, en pause…). */ statut: string }
   | { genre: "en_cours"; missionId: string }
   | { genre: "file"; missionId: string; position: number | null }
+  /** Mission prévue à une date : elle attend son jour, pas l'opticien. « libelle » : « Prévue le … ». */
+  | { genre: "prevue"; missionId: string; libelle: string }
   | null;
 
 /** Position de chaque mission « en attente » du magasin, par ancienneté (1 = la prochaine à partir). */
@@ -335,7 +349,7 @@ export function fileDuDossier(
   o: { attente?: unknown; motifs?: Map<string, string> } = {},
 ): FileDossier {
   const liste = [...(missions ?? [])].sort(parDateDecroissante);
-  const bloquee = liste.find((m) => MISSION_ATTEND_OPTICIEN.includes(m.statut));
+  const bloquee = liste.find((m) => MISSION_ATTEND_OPTICIEN.includes(m.statut) && !estPrevueDossier(m));
   if (bloquee) {
     const res = objet(bloquee.resultat);
     const documents = [res.documents, objet(o.attente).documents].flatMap((d) => (Array.isArray(d) ? d.map(texte).filter(Boolean) : []));
@@ -353,7 +367,9 @@ export function fileDuDossier(
   // Position inconnue (file non chargée) : la mission reste signalée « en attente », sans numéro inventé
   const rang = (m: MissionDossier) => positions.get(m.id) ?? Number.MAX_SAFE_INTEGER;
   const enFile = liste.filter((m) => m.statut === "en_attente").sort((a, b) => rang(a) - rang(b))[0];
-  return enFile ? { genre: "file", missionId: enFile.id, position: positions.get(enFile.id) ?? null } : null;
+  if (enFile) return { genre: "file", missionId: enFile.id, position: positions.get(enFile.id) ?? null };
+  const prevue = liste.find(estPrevueDossier);
+  return prevue ? { genre: "prevue", missionId: prevue.id, libelle: texte(prevue.prevue) } : null;
 }
 
 // ---------------------------------------------------------------- Lignes et compteur

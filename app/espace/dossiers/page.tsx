@@ -9,6 +9,8 @@ import {
 } from "@/lib/etat-dossier";
 import { Tableau, type CarteDossier } from "./Tableau";
 import { LIMITE_DOSSIERS, lireDossiers, lireFile } from "./lecture";
+import { prevueLe } from "@/lib/mission-prevue";
+import { maintenantParis } from "@/lib/tache-lancement";
 import "./liste.css";
 
 const LIMITE = LIMITE_DOSSIERS;
@@ -35,12 +37,20 @@ type Dossier = Omit<CarteDossier, "suivi"> & { type: string; parent_id: string |
 
 /** Mission à valider ou en pause : les boutons « Valider et lancer » et « Reprendre » sont sur la page des missions. */
 const LIEN_MISSION: Record<string, string> = { a_valider: "Valider la mission", pause_budget: "Voir la mission en pause" };
+/** Une mission prévue à une date n'attend pas l'opticien : son lien mène à sa page (« Lancer maintenant » y est). */
+const LIEN_PREVUE = "Voir la mission prévue";
 
 /** Ce que fait Miya sur le dossier : elle attend l'opticien (motif et lien vers la conversation), travaille, ou attend son tour. */
 function Miya({ id, file, dejaDit = "" }: { id: string; file: FileDossier; dejaDit?: string }) {
   if (!file) return null;
   if (file.genre === "en_cours") return <span className="suivi-miya"><span className="point-actif" aria-hidden />Miya y travaille</span>;
   if (file.genre === "file") return <span className="suivi-miya"><Clock size={16} strokeWidth={1.75} aria-hidden />{file.position ? `En attente, position ${file.position}` : "En attente"}</span>;
+  if (file.genre === "prevue") {
+    return <span className="suivi-miya">
+      {!dejaDit.toLowerCase().includes(file.libelle.toLowerCase()) && <span><Clock size={16} strokeWidth={1.75} aria-hidden />{file.libelle}</span>}
+      <Link href={`/espace/missions/${file.missionId}`} className="lien-conversation"><ChevronRight size={16} strokeWidth={1.75} aria-hidden />{LIEN_PREVUE}</Link>
+    </span>;
+  }
   // Le motif n'est pas répété quand la raison de l'état le donne déjà
   const motif = sansEmoji(file.motif);
   return (
@@ -62,14 +72,21 @@ export default async function DossiersPage({ searchParams }: {
   // Une lecture pour la liste, une pour la file de Miya. Si la lecture détaillée échoue, la liste d'avant
   // reste affichée telle quelle, sans état ni file.
   const filtres = { nom, q, etape, clos };
-  const [avecSuivi, enAttente] = await Promise.all([lireDossiers(supabase, filtres, true), lireFile(supabase)]);
+  // Les missions prévues à une date (« à valider » jusqu'à leur jour) : seule leur date de départ est lue
+  const [avecSuivi, enAttente, { data: lancements }] = await Promise.all([lireDossiers(supabase, filtres, true), lireFile(supabase),
+    supabase.from("missions").select("id, lancement:donnees->lancement").eq("statut", "a_valider").not("donnees->lancement", "is", null).limit(LIMITE)]);
   const suiviCharge = !avecSuivi.error;
   const { data, error } = suiviCharge ? avecSuivi : await lireDossiers(supabase, filtres, false);
   const positions = positionsDansLaFile(enAttente);
+  const maintenant = maintenantParis();
+  const prevues = new Map(((lancements ?? []) as { id: string; lancement: unknown }[]).flatMap((m) => {
+    const libelle = prevueLe({ statut: "a_valider", donnees: { lancement: m.lancement } }, maintenant);
+    return libelle ? [[m.id, libelle] as const] : [];
+  }));
 
   const tous: Dossier[] = data.map((d) => {
     const taches = d.taches ?? [];
-    const missions = d.missions ?? [];
+    const missions = (d.missions ?? []).map((m) => (m.statut === "a_valider" && prevues.has(m.id) ? { ...m, prevue: prevues.get(m.id) } : m));
     const pec = d.prises_en_charge?.[0] ?? null;
     // Question posée par Miya quand elle passe la main : elle est notée dans la tâche créée pour l'opticien
     const motifs = new Map(taches.filter((t) => t.type === "prise_en_main" && t.lien?.mission_id).map((t) => [t.lien!.mission_id!, t.detail ?? ""]));
@@ -236,7 +253,8 @@ export default async function DossiersPage({ searchParams }: {
           suivi: suivi ? {
             libelle: suivi.etat.libelle, ton: suivi.etat.ton,
             miya: suivi.file?.genre === "opticien" ? "Miya attend votre réponse" : suivi.file?.genre === "en_cours" ? "Miya y travaille"
-              : suivi.file?.genre === "file" ? (suivi.file.position ? `En attente, position ${suivi.file.position}` : "En attente") : undefined,
+              : suivi.file?.genre === "file" ? (suivi.file.position ? `En attente, position ${suivi.file.position}` : "En attente")
+              : suivi.file?.genre === "prevue" ? suivi.file.libelle : undefined,
           } : undefined,
         }))} />
       ) : (

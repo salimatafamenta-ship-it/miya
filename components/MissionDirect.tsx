@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, CheckCircle2, FolderOpen, Hand, Maximize, Minimize,
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { envoyerCommande, etatMission, relancerMission, type EtatMission } from "@/app/espace/actions";
+import { libelleMissionPrevue } from "@/app/espace/missions/prevue-actions";
 
 const STATUT: Record<string, string> = {
   a_valider: "À valider", en_attente: "Miya se prépare…", en_cours: "En direct — Miya travaille",
@@ -37,6 +38,14 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
   const journal = useRef<HTMLOListElement>(null);
   const suivreJournal = useRef(true);
   const aLaMain = etat.statut === "prise_en_main";
+  // Mission « à valider » prévue à une date : la puce dit « Prévue » (elle attend son jour, pas votre validation)
+  const [prevue, setPrevue] = useState<string | null>(null);
+  useEffect(() => {
+    if (etat.statut !== "a_valider") { setPrevue(null); return; }
+    let active = true;
+    libelleMissionPrevue(id).then((l) => { if (active) setPrevue(l); }).catch(() => { /* puce « À valider » gardée */ });
+    return () => { active = false; };
+  }, [id, etat.statut]);
 
   useEffect(() => {
     if (!ACTIF.includes(etat.statut)) return;
@@ -169,7 +178,7 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
           <p className="page-sous actions-ligne">
             {etat.statut === "en_cours" && <span className="point-actif" aria-hidden />}
             {formation && <span className="chip">Démonstration</span>}
-            <span className={`chip ${aLaMain ? "attention" : etat.statut === "terminee" ? "succes" : etat.statut === "echec" ? "danger" : ""}`}>{STATUT[etat.statut] ?? etat.statut}</span>
+            <span className={`chip ${aLaMain ? "attention" : etat.statut === "terminee" ? "succes" : etat.statut === "echec" ? "danger" : ""}`} title={prevue ?? undefined}>{prevue ? "Prévue" : STATUT[etat.statut] ?? etat.statut}</span>
           </p>
           {controle && <p className="muted live-controle" role="status">{controle}</p>}
         </div>
