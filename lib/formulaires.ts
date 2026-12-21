@@ -16,9 +16,18 @@ export type ChampBase = {
   colonnes?: number; unite?: string; facultatif?: boolean; large?: boolean; court?: boolean;
   /** Choix unique présenté en liste déroulante (le logiciel) : sa forme ne se règle pas. */
   deroulant?: boolean;
+  /**
+   * Partie de la page où la question est affichée (Nouvelle vente : un groupe de champs à l'écran). L'ordre ne
+   * change qu'à l'intérieur d'une même partie ; sans partie (inscription, questions ajoutées), comme avant.
+   */
+  partie?: string;
 };
 /** Un bloc (une page courte) : mêmes noms que « Page » de l'inscription. Ses autres propriétés doivent être facultatives. */
-export type BlocBase<C extends ChampBase = ChampBase> = { id: string; onglet: number; titre: string; intro?: string; questions: C[]; blocs?: unknown[] };
+export type BlocBase<C extends ChampBase = ChampBase> = {
+  id: string; onglet: number; titre: string; intro?: string; questions: C[]; blocs?: unknown[];
+  /** Titre jamais affiché à l'opticien (rubrique d'une seule page) : il ne se règle pas, la rubrique se renomme. */
+  titreFixe?: boolean;
+};
 export type Groupe = { n: number; titre: string };
 
 /** Ce qui définit un formulaire modifiable : ses groupes et ce que la créatrice ne peut ni masquer ni appauvrir. */
@@ -31,7 +40,25 @@ export type DefinitionFormulaire = {
  * Le formulaire d'origine et ses verrous : ce sur quoi les réglages s'appliquent.
  * pourquoi : pour une question ou un bloc d'origine qui n'apparaît que sous condition, la condition en clair.
  */
-export type BaseFormulaire = { blocs: BlocBase[]; groupes: Groupe[]; verrouilles: readonly string[]; pourquoi?: Readonly<Record<string, string>> };
+export type BaseFormulaire = {
+  blocs: BlocBase[]; groupes: Groupe[]; verrouilles: readonly string[]; pourquoi?: Readonly<Record<string, string>>;
+  /** Ce que la créatrice peut régler, quand l'écran de l'opticien ne suit pas tout (Nouvelle vente). Absent : tout. */
+  limites?: Limites;
+};
+/**
+ * Réglages permis d'un formulaire dont l'écran est écrit à la main (Nouvelle vente) : seuls les réglages que
+ * l'écran applique vraiment sont acceptés ; les autres sont refusés par les gestes et retirés à la validation.
+ */
+export type Limites = {
+  /** Question d'origine : libellé, texte d'aide, place dans sa partie et affichage seulement (ni choix, ni présentation, ni bloc, ni consigne). */
+  origineTextesSeuls?: boolean;
+  /** Blocs (pages) : ni ajout, ni masquage, ni changement d'ordre ; titre (sauf titreFixe) et introduction seulement. */
+  blocsFixes?: boolean;
+  /** Les onglets (rubriques) se renomment. */
+  groupesRenommables?: boolean;
+  /** Question ajoutée : sans « Autre », sans forme ni colonnes, et une condition seulement selon une autre question ajoutée. */
+  ajoutsSimples?: boolean;
+};
 
 export type Largeur = "normale" | "large" | "courte";
 export type Forme = "pastilles" | "cases";
@@ -62,6 +89,8 @@ export type Reglages = {
   ordreBlocs: string[];
   /** Ordre voulu des champs, bloc par bloc ; un champ absent garde sa place d'origine. */
   ordreChamps: Record<string, string[]>;
+  /** Titres d'onglets renommés (par numéro d'onglet), seulement si le formulaire le permet. Absent : aucun. */
+  groupes?: Record<string, { titre: string }>;
 };
 
 /** Propriétés qu'un champ peut porter en plus de celles de l'inscription. */
@@ -230,6 +259,10 @@ export function normaliser(brut: unknown): { reglages: Reglages; problemes: stri
       if (!ID_ORIGINE.test(id)) continue;
       const l = ids(v, ID_ORIGINE);
       if (l.length) r.ordreChamps[id] = l;
+    }
+    for (const [n, v] of Object.entries(objet(o.groupes))) {
+      const titre = ligne(objet(v).titre, BORNES.titre);
+      if (/^\d{1,2}$/.test(n) && titre) (r.groupes ??= {})[n] = { titre };
     }
     return { reglages: r, problemes };
   } catch {
@@ -417,6 +450,7 @@ export function validerReglages(base: BaseFormulaire, brut: unknown): { reglages
     const champsBase = new Map<string, ChampBase>();
     for (const b of base.blocs) for (const c of b.questions) if (!champsBase.has(c.id)) champsBase.set(c.id, c);
     const groupes = new Set([...base.groupes.map((g) => g.n), ...base.blocs.map((b) => b.onglet)]);
+    appliquerLimites(base, r, problemes, champsBase);
 
     r.blocsAjoutes = r.blocsAjoutes.filter((b) => {
       if (blocsBase.has(b.id)) { problemes.push(`Le bloc « ${b.titre} » reprenait un identifiant d’origine : il a été ignoré.`); return false; }
@@ -508,6 +542,49 @@ export function validerReglages(base: BaseFormulaire, brut: unknown): { reglages
   }
 }
 
+/** Retire ce que le formulaire ne permet pas de régler (BaseFormulaire.limites) et les titres d'onglets inconnus. */
+function appliquerLimites(base: BaseFormulaire, r: Reglages, problemes: string[], champsBase: Map<string, ChampBase>) {
+  const l = base.limites ?? {};
+  if (r.groupes) {
+    if (!l.groupesRenommables) { delete r.groupes; problemes.push("Les onglets de ce formulaire ne se renomment pas : leur titre d’origine est gardé."); }
+    else {
+      for (const [n, g] of Object.entries(r.groupes)) {
+        const origine = base.groupes.find((x) => String(x.n) === n);
+        if (!origine || g.titre === origine.titre) delete r.groupes[n];
+      }
+      if (!Object.keys(r.groupes).length) delete r.groupes;
+    }
+  }
+  if (l.blocsFixes) {
+    if (r.blocsAjoutes.length) { r.blocsAjoutes = []; problemes.push("Ce formulaire garde ses pages : les blocs ajoutés ont été ignorés."); }
+    r.ordreBlocs = [];
+    for (const [id, rb] of Object.entries(r.blocs)) {
+      if (rb.masque) { delete rb.masque; problemes.push("Les pages de ce formulaire restent affichées : un bloc ne se masque pas."); }
+      if (rb.titre && base.blocs.find((b) => b.id === id)?.titreFixe) delete rb.titre;
+      if (!Object.keys(rb).length) delete r.blocs[id];
+    }
+  }
+  if (l.origineTextesSeuls) {
+    for (const [id, rc] of Object.entries(r.champs)) {
+      const autres = Object.keys(rc).filter((k) => !["label", "aide", "masque"].includes(k));
+      if (!autres.length) continue;
+      for (const k of autres) delete rc[k as keyof ReglageChamp];
+      problemes.push(`« ${champsBase.get(id)?.label ?? id} » : seuls son libellé, son texte d’aide, sa place et son affichage se règlent dans ce formulaire.`);
+      if (!Object.keys(rc).length) delete r.champs[id];
+    }
+  }
+  if (l.ajoutsSimples) {
+    const ajoutes = new Set(r.champsAjoutes.map((c) => c.id));
+    for (const c of r.champsAjoutes) {
+      delete c.autre; delete c.forme; delete c.colonnes;
+      if (c.condition && !ajoutes.has(c.condition.champ)) {
+        delete c.condition;
+        problemes.push(`La condition de « ${c.label} » ne peut viser qu’une autre question ajoutée : elle a été retirée.`);
+      }
+    }
+  }
+}
+
 function blocDOrigine(base: BaseFormulaire, champId: string): string | undefined {
   return base.blocs.find((b) => b.questions.some((c) => c.id === champId))?.id;
 }
@@ -588,6 +665,7 @@ function tousLesIds(base: BaseFormulaire, r: Reglages): Set<string> {
 
 /** Ajouter un bloc à la fin d'un onglet. Son identifiant (« p-… ») ne change plus, même s'il est renommé. */
 export function ajouterBloc(base: BaseFormulaire, reglages: Reglages, groupe: number, titre: string, suffixe = suffixeParDefaut()): Geste {
+  if (base.limites?.blocsFixes) return refus(reglages, "Ce formulaire garde ses pages : ajoutez plutôt une question dans une page existante.");
   const t = ligne(titre, BORNES.titre);
   if (!t) return refus(reglages, "Donnez un titre au bloc.");
   if (!base.groupes.some((g) => g.n === groupe)) return refus(reglages, "Cet onglet n’existe pas.");
@@ -621,6 +699,8 @@ export function reglerBloc(base: BaseFormulaire, reglages: Reglages, blocId: str
   const origine = base.blocs.find((b) => b.id === blocId);
   if (!ajoute && !origine) return refus(reglages, "Ce bloc n’existe pas.");
   if (patch.titre !== undefined && !ligne(patch.titre, BORNES.titre)) return refus(reglages, "Le titre ne peut pas être vide.");
+  if (patch.titre !== undefined && origine?.titreFixe && ligne(patch.titre, BORNES.titre) !== origine.titre)
+    return refus(reglages, "Cette rubrique n’a qu’une page, dont le titre n’est pas affiché : renommez plutôt la rubrique.");
   if (ajoute) {
     if (patch.titre !== undefined) ajoute.titre = ligne(patch.titre, BORNES.titre);
     if (patch.intro !== undefined) { const i = ligne(patch.intro, BORNES.intro); if (i) ajoute.intro = i; else delete ajoute.intro; }
@@ -645,6 +725,12 @@ export function reglerChamp(base: BaseFormulaire, reglages: Reglages, champId: s
   const r = copie(reglages);
   if (patch.label !== undefined && !ligne(patch.label, BORNES.label)) return refus(reglages, "Le libellé ne peut pas être vide.");
   const ajoute = r.champsAjoutes.find((c) => c.id === champId);
+  const limites = base.limites ?? {};
+  if (ajoute && limites.ajoutsSimples) {
+    if (patch.autre || patch.forme || patch.colonnes) return refus(reglages, "Dans ce formulaire, une question ajoutée garde la présentation de Miya (sans « Autre », forme ni colonnes).");
+    if (patch.condition && !r.champsAjoutes.some((c) => c.id === patch.condition!.champ))
+      return refus(reglages, "Dans ce formulaire, une condition ne peut viser qu’une autre question ajoutée.");
+  }
   if (ajoute) {
     if (patch.type !== undefined) {
       if (!TYPES.has(patch.type)) return refus(reglages, "Type de réponse inconnu.");
@@ -677,6 +763,8 @@ export function reglerChamp(base: BaseFormulaire, reglages: Reglages, champId: s
 
   const origine = base.blocs.flatMap((b) => b.questions).find((c) => c.id === champId);
   if (!origine) return refus(reglages, "Cette question n’existe pas.");
+  if (limites.origineTextesSeuls && Object.keys(patch).some((k) => !["label", "aide"].includes(k)))
+    return refus(reglages, "Dans ce formulaire, une question de Miya garde ses choix et sa présentation : vous pouvez changer son libellé, son aide et sa place, ou la masquer si elle est facultative.");
   const verrou = champVerrouille(origine, base.verrouilles);
   const rc: ReglageChamp = { ...(r.champs[champId] ?? {}) };
   const ecart = <K extends keyof ReglageChamp>(k: K, v: ReglageChamp[K] | undefined, egalOrigine: boolean) => { if (v === undefined || egalOrigine) delete rc[k]; else rc[k] = v; };
@@ -725,6 +813,7 @@ export function masquer(base: BaseFormulaire, reglages: Reglages, id: string, ma
   const { bloc, champ } = trouver(base, reglages, id);
   if (!bloc && !champ) return refus(reglages, "Cet élément n’existe pas.");
   if (masque && champ?.verrouille) return refus(reglages, `« ${champ.champ.label} » ne peut pas être masquée : Miya s’en sert pour travailler.`);
+  if (masque && bloc && !champ && base.limites?.blocsFixes) return refus(reglages, "Les pages de ce formulaire restent affichées : masquez plutôt une question facultative.");
   if (masque && bloc && !champ && bloc.verrouille) {
     const c = bloc.champs.find((x) => x.verrouille);
     return refus(reglages, `Le bloc « ${bloc.bloc.titre} » ne peut pas être masqué : ${c ? `il contient « ${c.champ.label} », dont Miya se sert. Déplacez-la d’abord` : "Miya s’en sert"}.`);
@@ -748,13 +837,21 @@ export function deplacer(base: BaseFormulaire, reglages: Reglages, id: string, s
   const { vue, bloc, champ } = trouver(base, reglages, id);
   const r = copie(reglages);
   if (champ && bloc) {
-    const l = bloc.champs.map((c) => c.champ.id), i = l.indexOf(id), j = i + sens;
-    if (j < 0 || j >= l.length) return refus(reglages, sens < 0 ? "Cette question est déjà la première du bloc." : "Cette question est déjà la dernière du bloc.");
+    const l = bloc.champs.map((c) => c.champ.id), i = l.indexOf(id);
+    // Avec des parties (Nouvelle vente), la question passe devant ou derrière la voisine de la même partie
+    const partie = champ.champ.partie;
+    let j = i + sens;
+    while (j >= 0 && j < l.length && bloc.champs[j].champ.partie !== partie) j += sens;
+    if (j < 0 || j >= l.length) {
+      if (bloc.champs.some((c) => c.champ.partie)) return refus(reglages, sens < 0 ? "Cette question est déjà la première de son groupe de champs : à l’écran, l’ordre change à l’intérieur d’un même groupe." : "Cette question est déjà la dernière de son groupe de champs : à l’écran, l’ordre change à l’intérieur d’un même groupe.");
+      return refus(reglages, sens < 0 ? "Cette question est déjà la première du bloc." : "Cette question est déjà la dernière du bloc.");
+    }
     [l[i], l[j]] = [l[j], l[i]];
     r.ordreChamps[bloc.bloc.id] = l;
     return ok(base, r);
   }
   if (!bloc) return refus(reglages, "Cet élément n’existe pas.");
+  if (base.limites?.blocsFixes) return refus(reglages, "L’ordre des pages de ce formulaire reste celui de Miya.");
   const duGroupe = vue.filter((b) => b.groupe === bloc.groupe).map((b) => b.bloc.id), i = duGroupe.indexOf(id), j = i + sens;
   if (j < 0 || j >= duGroupe.length) return refus(reglages, sens < 0 ? "Ce bloc est déjà le premier de l’onglet." : "Ce bloc est déjà le dernier de l’onglet.");
   [duGroupe[i], duGroupe[j]] = [duGroupe[j], duGroupe[i]];
@@ -769,6 +866,7 @@ export function changerDeBloc(base: BaseFormulaire, reglages: Reglages, champId:
   if (!champ || !bloc) return refus(reglages, "Cette question n’existe pas.");
   if (!cible) return refus(reglages, "Ce bloc n’existe pas.");
   if (cible.bloc.id === bloc.bloc.id) return { reglages };
+  if (!champ.ajoute && base.limites?.origineTextesSeuls) return refus(reglages, "Une question de Miya reste dans sa page : seules les questions ajoutées changent de bloc.");
   if (cible.masque && champ.verrouille) return refus(reglages, "Ce bloc est masqué : Miya a besoin de cette question, elle doit rester visible.");
   const r = copie(reglages);
   const a = r.champsAjoutes.find((c) => c.id === champId);
@@ -799,6 +897,25 @@ export function changerGroupe(base: BaseFormulaire, reglages: Reglages, blocId: 
   return ok(base, r);
 }
 
+/** Renommer un onglet (une rubrique), si le formulaire le permet. Revenir au titre d'origine efface le réglage. */
+export function renommerGroupe(base: BaseFormulaire, reglages: Reglages, groupe: number, titre: string): Geste {
+  if (!base.limites?.groupesRenommables) return refus(reglages, "Les onglets de ce formulaire ne se renomment pas.");
+  const origine = base.groupes.find((g) => g.n === groupe);
+  if (!origine) return refus(reglages, "Cet onglet n’existe pas.");
+  const t = ligne(titre, BORNES.titre);
+  if (!t) return refus(reglages, "Le titre ne peut pas être vide.");
+  const r = copie(reglages);
+  const groupes = { ...(r.groupes ?? {}) };
+  if (t === origine.titre) delete groupes[String(groupe)]; else groupes[String(groupe)] = { titre: t };
+  if (Object.keys(groupes).length) r.groupes = groupes; else delete r.groupes;
+  return ok(base, r);
+}
+
+/** Les onglets avec leur titre réglé. */
+export function groupesRegles(base: Pick<BaseFormulaire, "groupes">, reglages: Pick<Reglages, "groupes">): Groupe[] {
+  return base.groupes.map((g) => ({ ...g, titre: reglages.groupes?.[String(g.n)]?.titre || g.titre }));
+}
+
 /** Supprimer un élément ajouté. Un élément d'origine se masque. Les réponses déjà données restent enregistrées. */
 export function supprimer(base: BaseFormulaire, reglages: Reglages, id: string): Geste {
   const r = copie(reglages);
@@ -823,7 +940,7 @@ export function supprimer(base: BaseFormulaire, reglages: Reglages, id: string):
 /** Questions que la condition d'une question ajoutée peut viser : celles qui ont des choix, autres qu'elle-même. */
 export function questionsPourCondition(base: BaseFormulaire, reglages: Reglages, champId: string): { id: string; label: string; options: string[] }[] {
   return vueEditeur(base, reglages).flatMap((b) => b.champs)
-    .filter((c) => c.champ.id !== champId && (c.champ.type === "choix" || c.champ.type === "multi"))
+    .filter((c) => c.champ.id !== champId && (c.champ.type === "choix" || c.champ.type === "multi") && (!base.limites?.ajoutsSimples || !!c.ajoute))
     .map((c) => ({ id: c.champ.id, label: c.champ.label, options: c.champ.options ?? [] }));
 }
 
@@ -891,7 +1008,12 @@ export function differences(base: BaseFormulaire, avant: Reglages, apres: Reglag
     const blocsA = new Map(va.map((b) => [b.bloc.id, b]));
     const champsA = new Map(va.flatMap((b) => b.champs.map((c) => [c.champ.id, { c, b }] as const)));
     const champsB = new Map(vb.flatMap((b) => b.champs.map((c) => [c.champ.id, { c, b }] as const)));
-    const nomGroupe = (n: number) => base.groupes.find((g) => g.n === n)?.titre ?? `Onglet ${n}`;
+    const nomGroupe = (n: number) => groupesRegles(base, apres).find((g) => g.n === n)?.titre ?? `Onglet ${n}`;
+    const ga = groupesRegles(base, avant), gb = groupesRegles(base, apres);
+    for (const g of gb) {
+      const a = ga.find((x) => x.n === g.n);
+      if (a && a.titre !== g.titre) lignes.push(`Titre de la rubrique modifié : « ${a.titre} » → « ${g.titre} »`);
+    }
 
     for (const b of vb) {
       const a = blocsA.get(b.bloc.id);
@@ -960,12 +1082,36 @@ export const VERROUILLES_INSCRIPTION: readonly string[] = [
   "apres_accord", "facturer_quand", "facture.jours_apres_accord", "auto.*", "2C", "3A",
 ];
 
+/**
+ * Nouvelle vente : ce que le serveur (creerVente, lireVente, lireFiche), la fiche du dossier, les points de départ
+ * ou le robot lisent pour travailler se renomme mais ne se masque pas. Restent masquables les précisions facultatives
+ * que Miya retrouve ailleurs (e-mail, adresse, assuré, n° client, visite à reprendre, réseau, budget, précisions et
+ * choix des articles, date et prescripteur de l'ordonnance, état du devis, priorité). Liste écrite ici, sans import :
+ * lib/formulaire-vente.ts la reprend pour sa base.
+ */
+export const VERROUILLES_VENTE: readonly string[] = [
+  "documents.pieces", "documents.ordonnance_lunettes", "documents.ordonnance_lentilles",
+  "client.nom", "client.prenom", "client.naissance", "client.telephone", "client.adherent", "visite.choix",
+  "mutuelle.couverture", "mutuelle.rechercher_garanties", "mutuelle.apres_garanties", "mutuelle.organisme", "mutuelle.plateforme",
+  "mutuelle.plateforme_autre", "mutuelle2.*",
+  "demande.*", "accord.*", "facture.*", "exception.rac", "exception.valider_avant_envoi",
+  "equipement.type", "equipement.type_optique", "equipement.avec_lentilles", "correction.*",
+  "monture.*", "verres.*", "lentilles.*",
+  "commande.*", "classement.*", "devis.signe", "suite.*",
+  "lancement.debut", "lancement.notes", "lancement.mode",
+];
+
 /** Les formulaires que la créatrice peut régler aujourd'hui. Un formulaire n'apparaît ici que s'il marche. */
 export const FORMULAIRES: readonly Omit<DefinitionFormulaire, "groupes">[] = [
   {
     cle: "inscription", titre: "Inscription du magasin",
     description: "Les questions posées à un nouvel opticien, en trois onglets : son magasin, ses outils, ses habitudes et autorisations.",
     verrouilles: VERROUILLES_INSCRIPTION,
+  },
+  {
+    cle: "vente", titre: "Nouvelle vente",
+    description: "Le formulaire de demande de l’opticien, en six rubriques : documents, client, mutuelle, équipement, après l’accord, récapitulatif. « Où en est le dossier ? » se règle dans Points de départ.",
+    verrouilles: VERROUILLES_VENTE,
   },
 ];
 export const definitionFormulaire = (cle: string) => FORMULAIRES.find((f) => f.cle === cle) ?? null;
