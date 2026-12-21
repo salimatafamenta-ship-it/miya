@@ -18,3 +18,5 @@
   .tableau-confier .carte-action > :not(.tuile-icone) { grid-column: 2; }
   .tableau-confier .carte-action .confier-recherche { grid-column: 1 / -1; margin-top: 8px; }
 }
+/* Résultat de la recherche : « Confier une tâche » (formulaire « Dossier existant ») et « Demander à Miya » (fiche) */
+.tableau-confier .confier-liens { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -264,6 +264,9 @@ export function Editeur({ cle, titre, base, initial, disponible, probleme, magas
           {cle === "vente" && (
             <p className="muted fm-note">« Où en est le dossier ? », la première question de Nouvelle vente, se règle dans <Link href="/espace/admin/taches/points-de-depart" className="link">Points de départ</Link>. « Plusieurs dossiers » reprend les questions ajoutées ici.</p>
           )}
+          {(cle === "dossier_existant" || cle === "tache_magasin") && (
+            <p className="muted fm-note">Chaque étape est une page de l’écran « Confier une tâche ». Les tâches proposées, les questions du parcours choisi et les boutons viennent de Miya et du magasin : ils ne se règlent pas ici. Vos questions s’affichent à la fin de leur étape, et leurs réponses sont gardées dans la mission{cle === "dossier_existant" ? " et dans le dossier" : ""}.</p>
+          )}
           {!limites.blocsFixes && <AjoutBloc desactive={lecture} ajouter={(titre) => geste(ajouterBloc(base, r(), groupe, titre), (g) => g.id && setSelection({ genre: "bloc", id: g.id }))} groupe={titreGroupe(groupe)} />}
         </aside>
 
@@ -292,6 +295,8 @@ export function Editeur({ cle, titre, base, initial, disponible, probleme, magas
                 <ul className="fm-liste">{modifs.map((l, i) => <li key={i}>{l}</li>)}</ul>
                 <p className="muted">{cle === "vente"
                   ? "Les opticiens voient la nouvelle version à la prochaine ouverture de Nouvelle vente. Les dossiers déjà créés gardent leurs réponses."
+                  : cle === "dossier_existant" || cle === "tache_magasin"
+                  ? "Les opticiens voient la nouvelle version à la prochaine ouverture du formulaire. Les missions déjà créées gardent leurs réponses."
                   : "Pour un magasin déjà inscrit, une consigne ou un libellé nouveau n’est transmis à Miya qu’au prochain enregistrement de son formulaire par le magasin."}</p>
                 {bloquants.length > 0 && (
                   <div className="fm-bloquants" role="alert">

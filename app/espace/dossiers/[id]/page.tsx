@@ -64,6 +64,7 @@ import { pointsDisponibles, type ParcoursPoints, type PlanProcessus } from "@/li
 import { PointsDossier } from "./PointsDossier";
 import type { ChoixVente } from "@/lib/vente";
 import { questionsAjouteesDuDossier } from "@/lib/formulaire-vente";
+import { estPrevue, libellePrevue, lireLancement, maintenantParis } from "@/lib/tache-lancement";
 
 type VenteDossier = ChoixVente & {
   point: { id: string; nom: string; dejaRealise?: string };
@@ -72,6 +73,8 @@ type VenteDossier = ChoixVente & {
 type MissionLue = {
   id: string; titre: string; statut: string; type: string | null; pec_id: string | null; resultat: unknown;
   created_at: string; updated_at: string | null; journal: unknown; numero: string | null; reprise: { attente_verification?: boolean } | null;
+  /** Mission prévue à une date (« Confier une tâche ») : { le, … }. */
+  lancement?: unknown;
 };
 
 function ParcoursVente({ plan }: { plan: PlanProcessus }) {
@@ -134,7 +137,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
       .select("id, organisme, plateforme, numero_pec, montant_demande, montant_accorde, statut, motif, date_validite, details, created_at")
       .eq("dossier_id", id).order("created_at", { ascending: false }),
     // Seuls le numéro de facture et l'état de reprise sont lus dans `donnees` (pas les choix de vente complets)
-    supabase.from("missions").select("id, titre, statut, type, pec_id, resultat, created_at, updated_at, journal, numero:donnees->>numero, reprise:donnees->reprise").eq("dossier_id", id),
+    supabase.from("missions").select("id, titre, statut, type, pec_id, resultat, created_at, updated_at, journal, numero:donnees->>numero, reprise:donnees->reprise, lancement:donnees->lancement").eq("dossier_id", id),
   ]);
   const idsFactures = (factures ?? []).map((f) => f.id as string);
   const [{ data: sousDossiers }, { data: tachesMiya }, { data: parent }, { data: paiements }, { data: relances }] = await Promise.all([
@@ -153,6 +156,10 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   ]);
   // Missions du dossier, de la plus récente à la plus ancienne
   const missions = ((missionsLues ?? []) as MissionLue[]).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  // Missions prévues à une date : « à valider » tant que leur jour n'est pas venu, affichées « Prévue le … »
+  const maintenant = maintenantParis();
+  const prevueLe = (m: MissionLue) => (m.statut === "a_valider" && estPrevue({ lancement: m.lancement }, maintenant) ? lireLancement({ lancement: m.lancement }) : null);
+  const prevues = missions.flatMap((m) => { const l = prevueLe(m); return l ? [{ id: m.id, titre: m.titre, libelle: libellePrevue(l) }] : []; });
 
   // Liens de téléchargement temporaires (1 h) vers le stockage privé
   const liens = new Map<string, string>();
@@ -172,7 +179,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     })),
     ...missions.map((m) => ({
       t: m.created_at, genre: "mission", qui: "Miya · robot",
-      texte: `${m.titre} — ${MISSION_STATUT[m.statut] ?? m.statut}`, lien: `/espace/missions/${m.id}`,
+      texte: `${m.titre} — ${prevues.find((p) => p.id === m.id)?.libelle.replace(/^Prévue/, "prévue") ?? MISSION_STATUT[m.statut] ?? m.statut}`, lien: `/espace/missions/${m.id}`,
     })),
     // Le robot attend une réponse : sa question devient un message de Miya dans la conversation
     ...missions.filter((m) => ["prise_en_main", "besoin_humain"].includes(m.statut) && questionDuRobot(m.journal)).map((m) => ({
@@ -228,7 +235,8 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   // Ce qui attend l'opticien : question du robot, missions arrêtées, documents manquants
   const manquants = d.etape === "attente_document" ? documentsManquants(d.attente) : [];
   const question = missions.filter((m) => ["prise_en_main", "besoin_humain"].includes(m.statut)).map((m) => questionDuRobot(m.journal)).find(Boolean) ?? null;
-  const blocages = missions.map((m, i) => blocageMission({ ...m, titre: m.titre, repriseAVerifier: !!m.reprise?.attente_verification }, { manquants, derniere: i === 0 }))
+  // Une mission prévue n'attend pas l'opticien : elle attend son jour
+  const blocages = missions.filter((m) => !prevueLe(m)).map((m, i) => blocageMission({ ...m, titre: m.titre, repriseAVerifier: !!m.reprise?.attente_verification }, { manquants, derniere: i === 0 }))
     .filter((b): b is Blocage => !!b);
   const action = prochaineAction({ question: question ? sansEmoji(question) : null, blocage: blocages[0], manquants,
     etapeSuivante: suivante && !suivante.blocage ? suivante.libelle : null, premiereTache: taches?.[0]?.titre ?? null });
@@ -425,6 +433,11 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
 
           <section className="carte">
             <h2>Demander à Miya</h2>
+            <Link href={`/espace/confier/dossier?dossier=${d.id}`} className="btn primaire">Confier une tâche sur ce dossier</Link>
+            {prevues.length > 0 && <ul className="lignes">{prevues.map((p) => <li key={p.id}>
+              <span className="ligne-texte"><strong>{sansEmoji(p.titre)}</strong><small>{p.libelle}</small></span>
+              <Link href={`/espace/missions/${p.id}`} className="btn fantome petit">Voir la mission</Link>
+            </li>)}</ul>}
             {tachesMiya?.length ? (
               <form action={lancerTacheMiya} className="stack">
                 <input type="hidden" name="dossier_id" value={d.id} />

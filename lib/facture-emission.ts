@@ -2,7 +2,7 @@
 // vaut ni commande, ni facture »). Elle naît en brouillon (lib/missions.ts, bloc facturation) ; elle passe « émise »
 // quand la mission « Facturer et télétransmettre » est terminée avec le numéro attribué par le logiciel.
 // Ni le robot du 7 décembre ni le nouveau ne touchent à la table `factures` : c'est le site qui le fait, à l'ouverture
-// du dossier et au passage quotidien de 3 h (app/api/cron, vercel.json). Sans numéro du logiciel, l'opticien confirme
+// du dossier et à chaque passage horaire (app/api/cron). Sans numéro du logiciel, l'opticien confirme
 // lui-même la facture depuis la fiche du dossier (app/espace/dossiers/[id]/facture-actions.ts).
 // Testé dans tests/facture-emission.test.ts.
 import type { SupabaseClient } from "@supabase/supabase-js";

@@ -1101,6 +1101,15 @@ export const VERROUILLES_VENTE: readonly string[] = [
   "lancement.debut", "lancement.notes", "lancement.mode",
 ];
 
+/**
+ * « Dossier existant » et « Tâche du magasin » (app/espace/confier) : ce que le serveur lit pour travailler se
+ * renomme mais ne se masque pas : la demande libre, « Quand », et pour une tâche du magasin la période et les
+ * sources du périmètre. Restent masquables les précisions facultatives (priorité, consignes, filtres du périmètre),
+ * dont l'absence ne change que ce que Miya filtre. Liste écrite ici, sans import : lib/formulaire-taches.ts la reprend.
+ */
+export const VERROUILLES_DOSSIER_EXISTANT: readonly string[] = ["tache.libre", "lancement.quand"];
+export const VERROUILLES_TACHE_MAGASIN: readonly string[] = ["tache.libre", "perimetre.periode", "perimetre.sources", "lancement.quand"];
+
 /** Les formulaires que la créatrice peut régler aujourd'hui. Un formulaire n'apparaît ici que s'il marche. */
 export const FORMULAIRES: readonly Omit<DefinitionFormulaire, "groupes">[] = [
   {
@@ -1112,6 +1121,16 @@ export const FORMULAIRES: readonly Omit<DefinitionFormulaire, "groupes">[] = [
     cle: "vente", titre: "Nouvelle vente",
     description: "Le formulaire de demande de l’opticien, en six rubriques : documents, client, mutuelle, équipement, après l’accord, récapitulatif. « Où en est le dossier ? » se règle dans Points de départ.",
     verrouilles: VERROUILLES_VENTE,
+  },
+  {
+    cle: "dossier_existant", titre: "Dossier existant",
+    description: "Confier une tâche sur un dossier, en trois étapes : quelle tâche, ce qui manque, quand et jusqu’où. Les questions du parcours choisi viennent du parcours.",
+    verrouilles: VERROUILLES_DOSSIER_EXISTANT,
+  },
+  {
+    cle: "tache_magasin", titre: "Tâche du magasin",
+    description: "Confier une tâche pour tout le magasin, sans client, en quatre étapes : mission, périmètre, planification, résultat attendu.",
+    verrouilles: VERROUILLES_TACHE_MAGASIN,
   },
 ];
 export const definitionFormulaire = (cle: string) => FORMULAIRES.find((f) => f.cle === cle) ?? null;
