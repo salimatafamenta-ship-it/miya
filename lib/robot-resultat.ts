@@ -27,19 +27,35 @@ export function numeroValable(numero: string | null | undefined): string | null 
   return /inconnu|non communi|a venir|en attente|aucun/.test(sansAccent(n)) ? null : n;
 }
 
-const CONFIRME = /\b(demande|prise en charge|commande|facture|teletransmission|annulation|dossier|lot)\b.{0,80}\b(bien )?(envoyee?|transmise?|enregistree?|prise en compte|effectuee?|confirmee?|acceptee?|accordee?|validee?)\b/;
-const A_ETE = /\ba (bien )?ete (envoyee?|transmise?|enregistree?|prise? en compte)\b/;
-// Une phrase qui nie, promet ou conditionne l'envoi n'est pas une confirmation
-const PAS_CONFIRME = /\b(non|pas|ne|sera|seront|serait|va|vont|doit|doivent|peut|pourra|impossible|erreur|echec|echoue|avant|apres|si|pour)\b|n'/;
+const OBJET = "(demande|prise en charge|pec|commande|facture|teletransmission|annulation|dossier|lot|envoi)";
+// Verbes qui disent que le site a reçu, et verbes qui ne le disent qu'avec une demande, une commande ou une facture
+// (« Dossier enregistré » ou « validé » peut n'être qu'une fiche gardée)
+const RECU = "(envoyee?s?|transmise?s?|recue?s?|prise?s? en compte)";
+const FAIBLE = "(enregistree?s?|effectuee?s?|confirmee?s?|acceptee?s?|accordee?s?|validee?s?)";
+const OBJET_FORT = /\b(demande|prise en charge|pec|commande|facture|teletransmission|annulation|envoi)\b/;
+// La formule de réception : « a bien été envoyée », « est confirmée », « bien reçue », « envoyée avec succès »
+const formule = (v: string) => new RegExp(`\\b(a|ont) (bien )?ete ${v}\\b|\\b(est|sont) (bien )?${v}\\b|\\bbien ${v}\\b|\\b${v} avec succes\\b`);
+const FORMULE_RECU = formule(RECU), FORMULE_FAIBLE = formule(FAIBLE);
+// Titre court sans chiffre : « Demande envoyée », « Demande de prise en charge transmise » (pas une ligne de liste)
+const TITRE = new RegExp(`^(votre |la |le |l )?${OBJET}( de prise en charge| de pec)? (bien )?${RECU}( avec succes)?[.!]?$`);
+// Une phrase qui nie, promet, conditionne l'envoi ou parle d'un brouillon n'est pas une confirmation
+const PAS_CONFIRME = /\b(non|pas|ne|sera|seront|serait|va|vont|doit|doivent|peut|pourra|impossible|erreur|echec|echoue|avant|apres|si|pour|brouillons?|attente|a (transmettre|envoyer|valider|confirmer|completer|signer))\b|n'/;
 
-/** L'écran dit-il noir sur blanc que le site a bien reçu l'envoi ? (sert de preuve avec la capture) */
+/**
+ * L'écran dit-il noir sur blanc que le site a bien reçu l'envoi ? (sert de preuve avec la capture)
+ * Il faut une formule de réception (« a bien été envoyée », « est confirmée »…) ou un titre court sans numéro :
+ * une ligne de liste (« Demande 123456 Envoyée 12/11/2026 »), un brouillon ou une simple fiche enregistrée ne comptent pas.
+ */
 export function confirmationVisible(texte: string | null | undefined): boolean {
-  const t = String(texte ?? "").slice(0, 8000).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const t = String(texte ?? "").slice(0, 8000).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[’'`]/g, "'");
   // Phrase par phrase : une question ou une négation ne confirme rien
   for (const brute of t.match(/[^.!?\n]+[.!?]?/g) ?? []) {
     const phrase = brute.replace(/\s+/g, " ").trim();
     if (phrase.endsWith("?") || PAS_CONFIRME.test(phrase)) continue;
-    if (/accuse de reception/.test(phrase) || CONFIRME.test(phrase) || A_ETE.test(phrase)) return true;
+    if (/accuse de reception/.test(phrase)) return true;
+    if (!new RegExp(`\\b${OBJET}\\b`).test(phrase)) continue;
+    if (FORMULE_RECU.test(phrase) || (OBJET_FORT.test(phrase) && FORMULE_FAIBLE.test(phrase))) return true;
+    if (!/\d/.test(phrase) && TITRE.test(phrase.replace(/'/g, " "))) return true;
   }
   return false;
 }
@@ -72,17 +88,26 @@ export function etatEnvoiGarde(actuel: unknown, nouveau: EtatEnvoi | null): Etat
   return a && RANG[a] > RANG[nouveau] ? a : nouveau;
 }
 
-export type LignePec = { id: string; statut: string; numero_pec: string | null; details: Record<string, unknown> | null; created_at?: string };
+export type LignePec = { id: string; statut: string; numero_pec: string | null; details: Record<string, unknown> | null; created_at?: string; plateforme?: string | null };
 
 /**
  * La demande du dossier que la mission concerne, quand la mission ne la désigne pas elle-même : celle qui porte
- * le même numéro, sinon la demande encore ouverte la plus récente. null : aucune ne correspond (à créer).
+ * le même numéro, sinon la demande encore ouverte. S'il y en a plusieurs, seule celle de la plateforme du site de la
+ * mission convient (la plus récente) : sans plateforme reconnue, aucune n'est choisie, pour ne jamais écrire le
+ * résultat sur la demande d'une autre plateforme. null : aucune ne correspond.
  */
-export function pecDuDossier(lignes: readonly LignePec[], numero: string | null): string | null {
+export function pecDuDossier(lignes: readonly LignePec[], numero: string | null, plateforme?: string | null): string | null {
   const n = numeroValable(numero);
   if (n) { const meme = lignes.find((l) => (l.numero_pec ?? "").trim() === n); if (meme) return meme.id; }
   const ouvertes = lignes.filter((l) => ["a_envoyer", "envoyee", "annulation_demandee"].includes(l.statut) && (!n || !(l.numero_pec ?? "").trim()));
-  return [...ouvertes].sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))[0]?.id ?? null;
+  const recente = (l: readonly LignePec[]) => [...l].sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))[0]?.id ?? null;
+  if (ouvertes.length <= 1) return recente(ouvertes);
+  const site = sansAccent(plateforme ?? "").replace(/[^a-z0-9]+/g, " ").trim();
+  if (!site) return null;
+  return recente(ouvertes.filter((l) => {
+    const p = sansAccent(l.plateforme ?? "").replace(/[^a-z0-9]+/g, " ").trim();
+    return !!p && (p.includes(site) || site.includes(p));
+  }));
 }
 
 const STATUTS_ANNONCES = ["envoyee", "accordee", "refusee", "annulee"];
@@ -93,7 +118,7 @@ export type MajPec = {
   colonnes: Record<string, string | number>;
   details: Record<string, unknown>;
   etat: EtatEnvoi | null;
-  /** Envoi tenté ou annoncé sans preuve (et jamais prouvé auparavant) : l'opticien doit vérifier sur le site. */
+  /** Envoi (ou modification, annulation) tenté ou annoncé sans preuve : l'opticien doit vérifier sur le site. */
   aVerifier: boolean;
 };
 
@@ -142,8 +167,8 @@ export function majPecApresMission(e: {
     if (e.fin.montant_accorde != null) colonnes.montant_accorde = e.fin.montant_accorde;
     if (e.fin.date_validite) colonnes.date_validite = e.fin.date_validite;
     if (e.fin.motif) colonnes.motif = e.fin.motif;
-  } else if (etat === "envoi_a_verifier") {
-    // Ce que Miya a relevé est conservé, sans valoir preuve
+  } else if (etatNouveau === "envoi_a_verifier") {
+    // Ce que Miya a relevé est conservé, sans valoir preuve (même si un envoi précédent, lui, était prouvé)
     details.a_verifier = {
       mission: e.missionId, date: e.maintenant, statut_annonce: typeAnnonce,
       ...(e.fin?.montant_accorde != null ? { montant_accorde: e.fin.montant_accorde } : {}),
@@ -151,7 +176,8 @@ export function majPecApresMission(e: {
       ...(e.fin?.motif ? { motif: e.fin.motif } : {}),
     };
   }
-  return { colonnes, details, etat, aVerifier: etat === "envoi_a_verifier" };
+  // Ce geste-ci n'est pas prouvé : l'opticien est prévenu, même si l'état affiché reste celui d'un envoi précédent prouvé
+  return { colonnes, details, etat, aVerifier: etatNouveau === "envoi_a_verifier" };
 }
 
 /**
@@ -170,6 +196,15 @@ export function etapeApresMission(e: { etapeActuelle: string | null | undefined;
 export const estMissionDeCommande = (typeMission: string, parcours: string | null | undefined): boolean =>
   typeMission === "commander_verres" || (!!parcours && parcours === PARCOURS.commander);
 
+/**
+ * Documents qui peuvent prouver un dépôt : ceux du site (pas du logiciel) téléchargés APRÈS le dernier geste qui
+ * engage. Un récapitulatif ouvert avant l'envoi, ou un document d'une exécution précédente, ne prouve pas ce dépôt.
+ * « avantGeste » : nombre de documents déjà téléchargés au moment du dernier geste (ou au début de l'exécution).
+ */
+export function documentsDePreuve(telecharges: readonly string[], duLogiciel: readonly string[], avantGeste: number): string[] {
+  return documentsAArchiver(telecharges.slice(Math.max(0, avantGeste)), duLogiciel);
+}
+
 /** Documents récupérés à ranger dans le logiciel : jamais ceux que le logiciel a produits lui-même. */
 export function documentsAArchiver(telecharges: readonly string[], duLogiciel: readonly string[] = []): string[] {
   const exclus = new Set(duLogiciel);
@@ -182,14 +217,16 @@ export function documentsAArchiver(telecharges: readonly string[], duLogiciel: r
  * - « Envoi à vérifier » écrit après un clic d'envoi sans preuve : ni nouvelle demande, ni modification ;
  * - demande notée envoyée sans preuve, « Envoyé » ou « Accord reçu » : pas de nouvelle demande.
  * Une demande refusée, annulée ou encore à envoyer ne retient rien.
+ * « accord » à false : une demande déjà accordée ne retient rien (mission qui ne désigne pas sa demande : une
+ * nouvelle demande sur un dossier dont l'ancienne est accordée est voulue, pas un doublon).
  */
-export function operationsDejaEngagees(lignes: readonly Pick<LignePec, "statut" | "details">[]): string[] {
+export function operationsDejaEngagees(lignes: readonly Pick<LignePec, "statut" | "details">[], o: { accord?: boolean } = {}): string[] {
   const r = new Set<string>();
   for (const l of lignes) {
     const declare = (l.details as Record<string, unknown> | null)?.etat_envoi;
     if (declare === "envoi_a_verifier") { r.add("auto.pec"); r.add("auto.modifier_pec"); continue; }
     const etat = etatAffiche({ statut: l.statut, details: l.details }).etat;
-    if (etat === "envoi_a_verifier" || etat === "envoye" || etat === "accord_recu") r.add("auto.pec");
+    if (etat === "envoi_a_verifier" || etat === "envoye" || (etat === "accord_recu" && o.accord !== false)) r.add("auto.pec");
   }
   return [...r];
 }

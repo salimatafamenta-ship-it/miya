@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  confirmationVisible, documentsAArchiver, estMissionDeCommande, etapeApresMission, etatEnvoiApres, etatEnvoiGarde, majPecApresMission,
+  confirmationVisible, documentsAArchiver, documentsDePreuve, estMissionDeCommande, etapeApresMission, etatEnvoiApres, etatEnvoiGarde, majPecApresMission,
   numeroValable, operationsDejaEngagees, pecDuDossier, preuveDeDepot, type FinMission, type Preuve,
 } from "../lib/robot-resultat";
 import { detailsApresEnvoi } from "../lib/envoi-pec";
@@ -28,7 +28,9 @@ test("preuve : un vrai numéro, sinon un document du site, sinon la capture d'un
 
 test("preuve : la capture ne vaut que si l'écran dit que le site a bien reçu", () => {
   assert.ok(confirmationVisible("Votre demande a bien été enregistrée."));
-  assert.ok(confirmationVisible("Demande de prise en charge transmise le 05/01/2027"));
+  assert.ok(confirmationVisible("Demande envoyée"));
+  assert.ok(confirmationVisible("Votre commande n° CMD-0001 a bien été enregistrée."));
+  assert.ok(confirmationVisible("L'envoi a bien été effectué."));
   assert.ok(confirmationVisible("Accusé de réception n° 12"));
   assert.ok(confirmationVisible("La commande est confirmée"));
   assert.ok(!confirmationVisible("Vérifiez la demande avant de l'envoyer"));
@@ -36,6 +38,13 @@ test("preuve : la capture ne vaut que si l'écran dit que le site a bien reçu",
   // Une négation, une promesse ou une question ne confirme rien
   for (const t of ["Une erreur est survenue. Demande non transmise ?", "La demande n'a pas été envoyée", "Demande pas encore transmise",
     "Votre demande sera envoyée après validation", "La demande n'a pas pu être enregistrée", "La commande est-elle confirmée ?"]) {
+    assert.ok(!confirmationVisible(t), t);
+  }
+  // Brouillon, attente, ligne d'une liste d'anciennes demandes, fiche simplement enregistrée : pas une preuve de dépôt
+  for (const t of ["Dossier enregistré", "Demande de prise en charge enregistrée en brouillon", "Demande 123456 Envoyée 12/11/2026",
+    "Demande de prise en charge transmise le 05/01/2027", "Le brouillon de la demande a été enregistré. Vous pouvez le compléter plus tard.",
+    "Demande enregistrée : en attente de transmission", "Dossier validé par l'utilisateur", "La demande est à valider",
+    "Demande enregistrée", "Votre demande est en attente de transmission."]) {
     assert.ok(!confirmationVisible(t), t);
   }
   // La confirmation peut suivre une autre phrase
@@ -67,8 +76,16 @@ test("demande du dossier : même numéro, sinon la demande ouverte la plus réce
     { id: "c", statut: "envoyee", numero_pec: null, details: null, created_at: "2027-01-03" },
   ];
   assert.equal(pecDuDossier(lignes, "PEC-1"), "a");
-  assert.equal(pecDuDossier(lignes, null), "c");
-  assert.equal(pecDuDossier(lignes, "PEC-9"), "c");
+  // Une seule demande ouverte : c'est elle
+  assert.equal(pecDuDossier([lignes[0], lignes[2]], null), "c");
+  assert.equal(pecDuDossier([lignes[0], lignes[2]], "PEC-9"), "c");
+  // Plusieurs demandes ouvertes : seule celle de la plateforme du site convient, sinon aucune
+  const deux = [{ ...lignes[1], plateforme: "Almerys" }, { ...lignes[2], plateforme: "Viamedis" }];
+  assert.equal(pecDuDossier(deux, null, "Almerys"), "b");
+  assert.equal(pecDuDossier(deux, null, "Viamedis (SP Santé)"), "c");
+  assert.equal(pecDuDossier(deux, null, "Harmonie"), null);
+  assert.equal(pecDuDossier(deux, null), null);
+  assert.equal(pecDuDossier(lignes, null), null);
   assert.equal(pecDuDossier([lignes[0]], null), null);
   // Une demande ouverte qui porte déjà un autre numéro n'est pas la bonne
   assert.equal(pecDuDossier([{ id: "d", statut: "envoyee", numero_pec: "PEC-7", details: null }], "PEC-9"), null);
@@ -175,6 +192,36 @@ test("demande : une annulation réussie avec preuve passe à « annulée », un 
   assert.deepEqual(refus?.colonnes, { statut: "refusee", numero_pec: "PEC-2027-0042", motif: "Droits fermés" });
 });
 
+test("demande : une annulation prouvée par le numéro de la demande annulée passe à « annulée »", () => {
+  const annule = majPecApresMission({
+    ...base, typeMission: "annuler_pec", gesteFait: true, prepare: false, preuve: { type: "numero", valeur: "PEC-778899", date: DATE },
+    fin: fin({ numero: "PEC-778899" }), actuel: { statut: "envoyee", numero_pec: "PEC-778899", details: { etat_envoi: "envoye", preuve: numero } },
+  });
+  assert.equal(annule?.colonnes.statut, "annulee");
+  assert.equal(annule?.aVerifier, false);
+});
+
+test("demande : un geste sans preuve sur une demande déjà « Envoyé » prévient l'opticien, sans changer le statut", () => {
+  const maj = majPecApresMission({
+    ...base, typeMission: "annuler_pec", gesteFait: true, prepare: false, preuve: null, fin: fin({ numero: "PEC-778899" }),
+    actuel: { statut: "envoyee", numero_pec: "PEC-778899", details: { etat_envoi: "envoye", preuve: numero } },
+  });
+  assert.ok(maj);
+  assert.deepEqual(maj.colonnes, {});
+  // L'envoi d'origine reste prouvé ; l'annulation, elle, est à vérifier
+  assert.equal(maj.etat, "envoye");
+  assert.equal(maj.aVerifier, true);
+  assert.equal((maj.details.a_verifier as Record<string, unknown>).statut_annonce, "annulee");
+});
+
+test("preuve : seuls les documents du site téléchargés après le dernier geste qui engage comptent", () => {
+  // « recap » ouvert avant le clic d'envoi, « facture-logiciel » produit par le logiciel
+  assert.deepEqual(documentsDePreuve(["recap", "accuse", "facture-logiciel"], ["facture-logiciel"], 1), ["accuse"]);
+  assert.deepEqual(documentsDePreuve(["recap"], [], 1), []);
+  assert.deepEqual(documentsDePreuve(["accord"], [], 0), ["accord"]);
+  assert.equal(preuveDeDepot({ documents: documentsDePreuve(["recap"], [], 1) }, DATE), null);
+});
+
 test("étape : un accord ne vaut pas commande", () => {
   // Accord de la mutuelle reçu par une mission de prise en charge : le dossier reste en « Devis »
   assert.equal(etapeApresMission({ etapeActuelle: "devis", commande: false, preuve: numero }), null);
@@ -240,6 +287,9 @@ test("reprise : une demande au dépôt incertain, déjà envoyée ou accordée n
   assert.deepEqual(operationsDejaEngagees([{ statut: "envoyee", details: null }]), ["auto.pec"]);
   assert.deepEqual(operationsDejaEngagees([{ statut: "a_envoyer", details: detailsApresEnvoi(null, "PEC-9", DATE) }]), ["auto.pec"]);
   assert.deepEqual(operationsDejaEngagees([{ statut: "accordee", details: null }]), ["auto.pec"]);
+  // Mission qui ne désigne pas sa demande : une ancienne demande accordée ne bloque pas une nouvelle demande
+  assert.deepEqual(operationsDejaEngagees([{ statut: "accordee", details: null }], { accord: false }), []);
+  assert.deepEqual(operationsDejaEngagees([{ statut: "envoyee", details: null }], { accord: false }), ["auto.pec"]);
   // Rien n'est parti, ou la demande est refusée ou annulée : rien n'est retenu
   for (const l of [{ statut: "a_envoyer", details: null }, { statut: "a_envoyer", details: { etat_envoi: "prepare" } },
     { statut: "a_envoyer", details: { etat_envoi: "attente_verification" } }, { statut: "refusee", details: null }, { statut: "annulee", details: null }]) {
