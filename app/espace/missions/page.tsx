@@ -7,6 +7,9 @@ import { annulerMission, relancerMission, verifierEtReprendreMission } from "../
 import { lancerPrevueMaintenant } from "../confier/actions";
 import { estPrevue, libellePrevue, lireLancement, maintenantParis } from "@/lib/tache-lancement";
 import "../confier/confier.css";
+import { EnvoyerApresPreparation } from "@/components/EnvoyerApresPreparation";
+import { evaluerEnvoi, lireContexteEnvoi, propsBouton, type MissionLue } from "@/lib/envoi-apres-preparation";
+import { estSansEnvoi } from "@/lib/robot-garde";
 
 const STATUT: Record<string, string> = {
   a_valider: "À valider", en_attente: "En file", en_cours: "En cours", prise_en_main: "À vous la main",
@@ -20,7 +23,7 @@ const TON: Record<string, string> = { pause_budget: "attention", a_valider: "att
 /** O05 — Ce que Miya fait seule sur le web : PEC, annulations, commandes, archivage. */
 export default async function MissionsPage({ searchParams }: { searchParams: Promise<{ vue?: string; info?: string }> }) {
   const { vue = "toutes", info } = await searchParams;
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
   const { data: missions, error } = await supabase.from("missions")
     .select("id, titre, type, statut, resultat, journal, capture, dossier_id, donnees, created_at, updated_at")
     .order("created_at", { ascending: false }).limit(100);
@@ -37,12 +40,21 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
   const prevue = (m: { statut: string; donnees: unknown }) => m.statut === "a_valider" && estPrevue(m.donnees, maintenant);
   const attend = (m: { statut: string; donnees: unknown }) => ATTENTION.includes(m.statut) && !prevue(m);
   const liste = missions ?? [];
-  const aVous = liste.filter(attend).length;
+  // Préparées sans envoyer, terminées : « C'est bon, envoyer » (le dossier est relu pour chacune, au plus 20)
+  const candidates = liste.filter((m) => m.statut === "terminee" && estSansEnvoi(m.donnees as Record<string, unknown> | null)
+    && !(m.donnees as { envoi_accorde?: unknown } | null)?.envoi_accorde).slice(0, 20);
+  const envois = new Map((await Promise.all(candidates.map(async (m) => {
+    const mission = m as MissionLue;
+    const props = propsBouton(mission, evaluerEnvoi(mission, await lireContexteEnvoi(supabase, user.id, mission)));
+    return [m.id as string, props] as const;
+  }))).filter(([, p]) => !!p));
+  const aEnvoyer = (m: { id: string }) => !envois.get(m.id)?.raison && envois.has(m.id);
+  const aVous = liste.filter((m) => attend(m) || aEnvoyer(m)).length;
   const estEssai = (m: (typeof liste)[number]) =>
     m.type === "apprentissage" || Boolean((m.donnees as Record<string, unknown> | null)?.entrainement_rejeu) || Boolean((m.donnees as Record<string, unknown> | null)?.essai);
   const vues = [
     { id: "toutes", label: "Toutes", test: (_: (typeof liste)[number]) => true },
-    { id: "intervention", label: "Besoin de vous", test: (m: (typeof liste)[number]) => attend(m) },
+    { id: "intervention", label: "Besoin de vous", test: (m: (typeof liste)[number]) => attend(m) || aEnvoyer(m) },
     { id: "essais", label: "Essais de formation", test: (m: (typeof liste)[number]) => estEssai(m) },
     { id: "production", label: "Vraies tâches", test: (m: (typeof liste)[number]) => !estEssai(m) },
     { id: "actives", label: "En cours", test: (m: (typeof liste)[number]) => ["en_attente", "en_cours"].includes(m.statut) },
@@ -82,12 +94,13 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
             const r = (m.resultat ?? {}) as { resume?: string; numero?: string; raison?: string; erreur?: string };
             const aVerifier = m.statut === "besoin_humain" && !!(m.donnees as { reprise?: { attente_verification?: boolean } } | null)?.reprise?.attente_verification;
             const lancement = prevue(m) ? lireLancement(m.donnees) : null;
+            const envoi = envois.get(m.id);
             return (
               <li key={m.id}>
-                <details className="depliable" open={attend(m) || undefined}>
+                <details className="depliable" open={attend(m) || aEnvoyer(m) || undefined}>
                   <summary>
                     <span className="mission-tete">
-                      <span className={`chip ${lancement ? "" : TON[m.statut] ?? ""}`}>{lancement ? "Prévue" : STATUT[m.statut] ?? m.statut}</span>
+                      <span className={`chip ${lancement ? "" : aEnvoyer(m) ? "attention" : TON[m.statut] ?? ""}`}>{lancement ? "Prévue" : aEnvoyer(m) ? "Préparée, à envoyer" : STATUT[m.statut] ?? m.statut}</span>
                       <span className="mission-titre">{sansEmoji(m.titre)}</span>
                       <small className="muted">{quand(m.updated_at)}</small>
                     </span>
@@ -96,6 +109,7 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
                   <div className="depliable-corps stack">
                     {lancement && <p className="notice mission-prevue" role="status"><span className="notice-texte"><strong>{libellePrevue(lancement)}.</strong> Elle part au début du jour choisi, avant l’ouverture du magasin. D’ici là, Miya n’y touche pas.</span></p>}
                     {(r.resume || r.raison || r.erreur) && <p className="pre">{r.resume ?? r.raison ?? r.erreur}{r.numero && `\nN° : ${r.numero}`}</p>}
+                    {envoi && <EnvoyerApresPreparation {...envoi} compact />}
                     <div className="actions-ligne">
                       <Link href={`/espace/missions/${m.id}`} className="btn primaire">
                         <MonitorPlay size={18} strokeWidth={1.75} aria-hidden />{m.statut === "en_cours" ? "Regarder en direct" : "Voir l'écran et les étapes"}
