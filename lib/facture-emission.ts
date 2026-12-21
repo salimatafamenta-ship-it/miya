@@ -2,14 +2,17 @@
 // vaut ni commande, ni facture »). Elle naît en brouillon (lib/missions.ts, bloc facturation) ; elle passe « émise »
 // quand la mission « Facturer et télétransmettre » est terminée avec le numéro attribué par le logiciel.
 // Ni le robot du 7 décembre ni le nouveau ne touchent à la table `factures` : c'est le site qui le fait, à l'ouverture
-// du dossier et au passage horaire (app/api/cron). Fonctions pures testées dans tests/facture-emission.test.ts.
+// du dossier et au passage quotidien de 3 h (app/api/cron, vercel.json). Sans numéro du logiciel, l'opticien confirme
+// lui-même la facture depuis la fiche du dossier (app/espace/dossiers/[id]/facture-actions.ts).
+// Testé dans tests/facture-emission.test.ts.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { numeroValable } from "./robot-resultat";
 
 /** Étapes du dossier qui précèdent la facture : seules celles-ci passent à « Facturé · attente paiement ». */
 export const ETAPES_AVANT_FACTURE = ["processus", "pec_a_faire", "devis", "commande", "a_facturer"];
 
-export { FACTURE_PREPAREE } from "./fiche-dossier";
+import { FACTURE_PREPAREE } from "./fiche-dossier";
+export { FACTURE_PREPAREE };
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 const compact = (s: string) => s.replace(/\s+/g, "").toUpperCase();
@@ -37,7 +40,9 @@ export type MissionFacturation = {
   numero: string | null; resultat?: unknown;
 };
 export type Emission = {
-  id: string; owner_id: string | null; dossier_id: string | null; numero: string; numeroLogiciel: string; missionId: string;
+  id: string; owner_id: string | null; dossier_id: string | null; numero: string; numeroLogiciel: string;
+  /** Mission qui a donné le numéro, ou null quand l'opticien a confirmé lui-même la facture. */
+  missionId: string | null;
   maj: { statut: "emise"; date_emission: string; echeance: string | null; details: Record<string, unknown> };
 };
 
@@ -45,9 +50,25 @@ const JOUR = 86_400_000;
 const decaler = (date: string, jours: number) => new Date(new Date(`${date}T00:00:00Z`).getTime() + jours * JOUR).toISOString().slice(0, 10);
 
 /**
- * Factures brouillon que le logiciel a confirmées. L'échéance garde le même délai qu'à la préparation, compté à partir
+ * La mise à jour qui émet une facture brouillon. L'échéance garde le même délai qu'à la préparation, compté à partir
  * du jour de l'émission. Le numéro du logiciel et la date sont ajoutés à `details` (rien n'est retiré).
  */
+export function emissionDe(f: FactureBrouillon, numeroLogiciel: string, aujourdhui: string, missionId: string | null): Emission {
+  const delai = f.date_emission && f.echeance
+    ? Math.round((new Date(`${f.echeance}T00:00:00Z`).getTime() - new Date(`${f.date_emission}T00:00:00Z`).getTime()) / JOUR)
+    : null;
+  return {
+    id: f.id, owner_id: f.owner_id ?? null, dossier_id: f.dossier_id, numero: f.numero, numeroLogiciel, missionId,
+    maj: {
+      statut: "emise", date_emission: aujourdhui,
+      echeance: delai != null && Number.isFinite(delai) ? decaler(aujourdhui, Math.max(0, delai)) : f.echeance ?? null,
+      details: { ...objet(f.details), numero_logiciel: numeroLogiciel, emise_le: aujourdhui,
+        ...(missionId ? { mission_facturation: missionId } : { confirmee_par: "opticien" }) },
+    },
+  };
+}
+
+/** Factures brouillon que le logiciel a confirmées (mission terminée avec un numéro du logiciel). */
 export function facturesAEmettre(factures: readonly FactureBrouillon[], missions: readonly MissionFacturation[], aujourdhui: string): Emission[] {
   const sortie: Emission[] = [];
   for (const f of factures) {
@@ -55,35 +76,44 @@ export function facturesAEmettre(factures: readonly FactureBrouillon[], missions
     const confirmee = missions.find((m) => m.statut === "terminee" && m.numero === f.numero && m.dossier_id === f.dossier_id
       && (!m.owner_id || !f.owner_id || m.owner_id === f.owner_id) && numeroFactureLogiciel(m.resultat, f.numero));
     if (!confirmee) continue;
-    const numeroLogiciel = numeroFactureLogiciel(confirmee.resultat, f.numero) as string;
-    const delai = f.date_emission && f.echeance
-      ? Math.round((new Date(`${f.echeance}T00:00:00Z`).getTime() - new Date(`${f.date_emission}T00:00:00Z`).getTime()) / JOUR)
-      : null;
-    sortie.push({
-      id: f.id, owner_id: f.owner_id ?? null, dossier_id: f.dossier_id, numero: f.numero, numeroLogiciel, missionId: confirmee.id,
-      maj: {
-        statut: "emise", date_emission: aujourdhui,
-        echeance: delai != null && Number.isFinite(delai) ? decaler(aujourdhui, Math.max(0, delai)) : f.echeance ?? null,
-        details: { ...objet(f.details), numero_logiciel: numeroLogiciel, emise_le: aujourdhui, mission_facturation: confirmee.id },
-      },
-    });
+    sortie.push(emissionDe(f, numeroFactureLogiciel(confirmee.resultat, f.numero) as string, aujourdhui, confirmee.id));
   }
   return sortie;
 }
 
 /**
- * Passe « émise » les factures brouillon dont la mission de facturation est terminée avec un numéro du logiciel,
- * puis classe le dossier « Facturé · attente paiement » (s'il n'est pas déjà plus loin) et le note dans le dossier.
+ * Applique une émission : la facture (seulement si elle est encore en brouillon, dans le magasin `proprietaire`),
+ * puis le dossier « Facturé · attente paiement » s'il n'est pas déjà plus loin, et une note dans le dossier.
+ * Rend false si la facture n'était plus en brouillon (déjà émise par un autre passage).
+ */
+export async function appliquerEmission(db: SupabaseClient, e: Emission, proprietaire: string): Promise<boolean> {
+  const { data: maj } = await db.from("factures").update(e.maj)
+    .eq("id", e.id).eq("owner_id", proprietaire).eq("statut", "brouillon").select("id");
+  if (!maj?.length) return false;
+  if (!e.dossier_id) return true;
+  await db.from("dossiers").update({ etape: "facture" })
+    .eq("id", e.dossier_id).eq("owner_id", proprietaire).in("etape", ETAPES_AVANT_FACTURE);
+  await db.from("observations").insert({
+    owner_id: proprietaire, dossier_id: e.dossier_id, auteur: "ia", agent_id: "robot",
+    texte: e.missionId
+      ? `Facture ${e.numero} créée dans le logiciel du magasin (n° ${e.numeroLogiciel}) : elle est maintenant émise.`
+      : `Facture ${e.numero} confirmée par l'opticien dans le logiciel du magasin (n° ${e.numeroLogiciel}) : elle est maintenant émise.`,
+  });
+  return true;
+}
+
+/**
+ * Passe « émise » les factures brouillon dont la mission de facturation est terminée avec un numéro du logiciel.
  * Une seule fois par facture : la mise à jour ne vise que les factures encore en brouillon.
- * `ownerId` nul : tous les magasins (client administrateur du passage horaire) ; chaque écriture reste limitée au
- * magasin de la facture.
+ * `ownerId` nul : tous les magasins (client administrateur du passage quotidien) ; chaque écriture reste limitée au
+ * magasin de la facture. Les brouillons les plus récents passent d'abord (200 au plus par passage).
  */
 export async function confirmerFacturesEmises(db: SupabaseClient, ownerId: string | null, dossierId?: string | null): Promise<number> {
   let qf = db.from("factures").select("id, owner_id, numero, dossier_id, date_emission, echeance, details")
     .eq("statut", "brouillon").not("dossier_id", "is", null);
   if (ownerId) qf = qf.eq("owner_id", ownerId);
   if (dossierId) qf = qf.eq("dossier_id", dossierId);
-  const { data: factures, error } = await qf.limit(200);
+  const { data: factures, error } = await qf.order("created_at", { ascending: false }).limit(200);
   if (error || !factures?.length) return 0;
   const dossiers = [...new Set(factures.map((f) => f.dossier_id as string))];
   let qm = db.from("missions").select("id, owner_id, dossier_id, statut, resultat, numero:donnees->>numero")
@@ -94,18 +124,100 @@ export async function confirmerFacturesEmises(db: SupabaseClient, ownerId: strin
   let emises = 0;
   for (const e of aEmettre) {
     const proprietaire = e.owner_id ?? ownerId;
-    if (!proprietaire) continue;
-    const { data: maj } = await db.from("factures").update(e.maj)
-      .eq("id", e.id).eq("owner_id", proprietaire).eq("statut", "brouillon").select("id");
-    if (!maj?.length) continue;
-    emises++;
-    if (!e.dossier_id) continue;
-    await db.from("dossiers").update({ etape: "facture" })
-      .eq("id", e.dossier_id).eq("owner_id", proprietaire).in("etape", ETAPES_AVANT_FACTURE);
-    await db.from("observations").insert({
-      owner_id: proprietaire, dossier_id: e.dossier_id, auteur: "ia", agent_id: "robot",
-      texte: `Facture ${e.numero} créée dans le logiciel du magasin (n° ${e.numeroLogiciel}) : elle est maintenant émise.`,
-    });
+    if (proprietaire && await appliquerEmission(db, e, proprietaire)) emises++;
   }
   return emises;
+}
+
+/** Statuts d'une mission de facturation qui n'avance plus : l'opticien peut alors confirmer la facture lui-même. */
+export const MISSIONS_ARRETEES = ["terminee", "echec", "annulee"];
+
+/**
+ * La facture préparée qui empêche d'en créer une seconde pour le dossier : un brouillon dont la mission « Facturer et
+ * télétransmettre » existe encore (non annulée). Un brouillon sans mission n'attend rien et ne bloque pas.
+ */
+export function factureEnAttente(
+  brouillons: readonly { numero: string }[], missions: readonly { statut: string; numero: string | null }[],
+): { numero: string; statutMission: string } | null {
+  for (const b of brouillons) {
+    const m = missions.find((x) => x.numero === b.numero && x.statut !== "annulee");
+    if (m) return { numero: b.numero, statutMission: m.statut };
+  }
+  return null;
+}
+
+/** Ce que Miya écrit dans le dossier quand une facture préparée attend encore et qu'aucune autre n'est créée. */
+export function messageFactureEnAttente(numero: string, statutMission: string): string {
+  const debut = `${FACTURE_PREPAREE} : la facture ${numero} n'a pas encore le numéro du logiciel, aucune nouvelle facture n'a été créée.`;
+  if (statutMission === "terminee") {
+    return `${debut} La mission « Facturer et télétransmettre » s'est terminée sans ce numéro : vérifiez la facture dans le logiciel du magasin, puis indiquez son numéro dans l'onglet « Facturation et paiements » du dossier.`;
+  }
+  if (statutMission === "echec") {
+    return `${debut} La mission « Facturer et télétransmettre » a échoué : relancez-la depuis la page Missions, ou, si vous avez créé la facture vous-même, indiquez son numéro dans l'onglet « Facturation et paiements » du dossier.`;
+  }
+  return `${debut} La mission « Facturer et télétransmettre » est en cours : la facture sera émise quand le logiciel lui aura donné son numéro.`;
+}
+
+/**
+ * Vente sans tiers payant dont les garanties sont vérifiées (`champs.vente.garanties`) : la base exige que sa facture
+ * soit émise avant la mission (déclencheur verifier_mission_vente, migration 20261227_vente_protections) et contrôle
+ * elle-même les montants. Ces dossiers gardent donc l'émission immédiate d'avant.
+ */
+export function venteAvecGaranties(champs: unknown): boolean {
+  const g = objet(objet(champs).vente).garanties;
+  return g !== undefined && g !== null;
+}
+
+/**
+ * Prépare la facture d'un dossier puis lance sa mission (`lancer`, qui rend l'identifiant de la mission ou null).
+ * - Une facture préparée attend encore sa mission : rien n'est créé, l'opticien est prévenu dans le dossier.
+ * - Sinon la facture est créée en brouillon ; si aucune mission ne part (« Je m'en occupe », accès au logiciel
+ *   manquant…), le brouillon est retiré : personne ne lui donnerait jamais son numéro du logiciel.
+ * - Vente avec garanties vérifiées : facture émise et dossier « Facturé » tout de suite, comme avant.
+ */
+export async function preparerFacture(db: SupabaseClient, ownerId: string, p: {
+  dossierId: string | null; client: string; donnees: Record<string, unknown>;
+}, lancer: (numero: string) => Promise<string | null>): Promise<string | null> {
+  const { dossierId, donnees: o } = p;
+  let garanties = false;
+  if (dossierId) {
+    const [{ data: brouillons }, { data: missions }, { data: dossier }] = await Promise.all([
+      db.from("factures").select("numero").eq("owner_id", ownerId).eq("dossier_id", dossierId).eq("statut", "brouillon"),
+      db.from("missions").select("statut, numero:donnees->>numero").eq("owner_id", ownerId).eq("dossier_id", dossierId)
+        .eq("type", "facturer_logiciel").neq("statut", "annulee"),
+      db.from("dossiers").select("champs").eq("owner_id", ownerId).eq("id", dossierId).maybeSingle(),
+    ]);
+    const attente = factureEnAttente((brouillons ?? []) as { numero: string }[], (missions ?? []) as { statut: string; numero: string | null }[]);
+    if (attente) {
+      await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot",
+        texte: messageFactureEnAttente(attente.numero, attente.statutMission) });
+      return null;
+    }
+    garanties = venteAvecGaranties(dossier?.champs);
+  }
+  const annee = new Date().getFullYear();
+  const { count } = await db.from("factures").select("id", { count: "exact", head: true })
+    .eq("owner_id", ownerId).gte("date_emission", `${annee}-01-01`);
+  const numero = `F-${annee}-${String((count ?? 0) + 1).padStart(4, "0")}`;
+  const echeance = new Date(Date.now() + Number(o.echeance_jours ?? 30) * JOUR).toISOString().slice(0, 10);
+  const { data: facture } = await db.from("factures").insert({
+    owner_id: ownerId, dossier_id: dossierId, numero, client_nom: String(o.client_nom ?? p.client),
+    montant_ttc: o.total_ttc, part_secu: o.part_secu, part_mutuelle: o.part_mutuelle,
+    reste_a_charge: o.reste_a_charge, echeance, details: o,
+    statut: garanties ? "emise" : "brouillon",
+  }).select("id").single();
+  if (!facture) return null;
+
+  const missionId = await lancer(numero);
+  if (garanties) {
+    if (dossierId) await db.from("dossiers").update({ etape: "facture" }).eq("id", dossierId).eq("owner_id", ownerId);
+  } else if (!missionId) {
+    await db.from("factures").delete().eq("id", facture.id).eq("owner_id", ownerId).eq("statut", "brouillon");
+    if (dossierId) {
+      await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot",
+        texte: `La facture ${numero} préparée par Miya n'a pas été gardée : aucune mission ne la créera dans le logiciel du magasin.` });
+    }
+  }
+  // Brouillon avec sa mission : le dossier reste à son étape jusqu'au numéro du logiciel (confirmerFacturesEmises)
+  return missionId;
 }
