@@ -4,7 +4,7 @@ import {
   LIGNES_MAX_PAR_PARTIE, brouillonPropre, classer, compter, confirmer, contradiction, corriger, ecrireMontant, extraireLignes, fusionnerGrille,
   identificationDepuis, lireMontant, lireTableau, natureDepuisTitre, partieDepuisTexte, partiesManquantes, prixDeVente, raisonsDe, reperColonnes,
   separateurDe, tableauDepuisLecture, unitesDepuisTexte, validiteDepassee, pagesPropres, remplacerPages, garderSeule,
-  brouillonsDe, inscriptionAvecBrouillon, LIGNES_MAX_BROUILLON,
+  garderBrouillonLocal, lireBrouillonLocal, LIGNES_MAX_BROUILLON, type Stockage,
   type Identification, type LigneImport,
 } from "../lib/grilles";
 import { fusionner, reponsesAdmises, tailleGrille, type Grille } from "../lib/inscription";
@@ -438,22 +438,28 @@ test("« Garder ce prix » laisse de côté les autres lignes du même verre, et
   assert.equal(garderSeule(suite, "inconnu"), suite);
 });
 
-test("un brouillon est rangé à part dans l'inscription, sans toucher au reste ni aux autres verriers", () => {
+test("un brouillon reste dans le navigateur, par compte et par verrier, jamais dans les réglages du magasin", () => {
+  const memoire = new Map<string, string>();
+  const stockage: Stockage = { getItem: (k) => memoire.get(k) ?? null, setItem: (k, v) => void memoire.set(k, v), removeItem: (k) => void memoire.delete(k) };
   const b = { version: 1 as const, verrier: "Hephilens", date: "2026-12-20", validiteDu: "", validiteAu: "", lignes: [ligne()] };
-  const insc = inscriptionAvecBrouillon({ version: 2, position: "3A", brouillons_grilles: { Zeiss: { ...b, verrier: "Zeiss" } } }, "Hephilens", b);
-  assert.equal(insc.version, 2);
-  assert.equal(insc.position, "3A");
-  const tous = brouillonsDe({ inscription: insc });
-  assert.deepEqual(Object.keys(tous).sort(), ["Hephilens", "Zeiss"]);
-  assert.equal(tous.Hephilens.lignes[0].prix, "45,00");
-  // Un brouillon rangé sous un autre nom de verrier est écarté à la relecture
-  assert.deepEqual(Object.keys(brouillonsDe({ inscription: { brouillons_grilles: { Essilor: b } } })), []);
-  // Retirer le brouillon d'un verrier garde celui de l'autre ; sans brouillon, la clé disparaît
-  const sans = inscriptionAvecBrouillon(insc, "Hephilens", null);
-  assert.deepEqual(Object.keys(sans.brouillons_grilles as object), ["Zeiss"]);
-  assert.equal("brouillons_grilles" in inscriptionAvecBrouillon(sans, "Zeiss", null), false);
-  assert.deepEqual(inscriptionAvecBrouillon(null, "Zeiss", null), {});
-  // Taille bornée
+  assert.deepEqual(garderBrouillonLocal(stockage, "compteA", "Hephilens", b), { ok: true });
+  assert.deepEqual(garderBrouillonLocal(stockage, "compteA", "Zeiss", { ...b, verrier: "Zeiss" }), { ok: true });
+  assert.equal(lireBrouillonLocal(stockage, "compteA", "Hephilens")?.lignes[0].prix, "45,00");
+  // Un autre compte du même ordinateur ne voit rien ; un brouillon rangé sous un autre verrier est écarté
+  assert.equal(lireBrouillonLocal(stockage, "compteB", "Hephilens"), null);
+  memoire.set("miya-grille-brouillon:compteA:Essilor", JSON.stringify(b));
+  assert.equal(lireBrouillonLocal(stockage, "compteA", "Essilor"), null);
+  // Retirer le brouillon d'un verrier garde celui de l'autre
+  garderBrouillonLocal(stockage, "compteA", "Hephilens", null);
+  assert.equal(lireBrouillonLocal(stockage, "compteA", "Hephilens"), null);
+  assert.equal(lireBrouillonLocal(stockage, "compteA", "Zeiss")?.verrier, "Zeiss");
+  // Taille bornée ; mémoire pleine : message clair, rien n'est perdu en silence ; texte illisible : aucun brouillon
   const gros = { ...b, lignes: Array.from({ length: LIGNES_MAX_BROUILLON + 5 }, (_, i) => ligne({ id: `l${i}` })) };
-  assert.equal(brouillonsDe({ inscription: inscriptionAvecBrouillon({}, "Hephilens", gros) }).Hephilens.lignes.length, LIGNES_MAX_BROUILLON);
+  garderBrouillonLocal(stockage, "compteA", "Hephilens", gros);
+  assert.equal(lireBrouillonLocal(stockage, "compteA", "Hephilens")?.lignes.length, LIGNES_MAX_BROUILLON);
+  const plein: Stockage = { ...stockage, setItem: () => { throw new Error("QuotaExceededError"); } };
+  assert.equal(garderBrouillonLocal(plein, "compteA", "Hephilens", b).ok, false);
+  memoire.set("miya-grille-brouillon:compteA:Hephilens", "{pas du json");
+  assert.equal(lireBrouillonLocal(stockage, "compteA", "Hephilens"), null);
+  assert.equal(garderBrouillonLocal(stockage, "", "Hephilens", b).ok, false);
 });

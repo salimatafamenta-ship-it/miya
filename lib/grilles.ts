@@ -650,31 +650,37 @@ export function garderSeule(lignes: LigneImport[], id: string): LigneImport[] {
   return lignes.map((l) => (l.id === id ? { ...l, garder: true } : `${l.section}|${cleUnique(clesDe(l))}` === cle ? { ...l, garder: false } : l));
 }
 
-// ------------------------------------------------------------------ Brouillons gardés dans les réglages du magasin
+// ------------------------------------------------------------------ Brouillon gardé dans le navigateur
 
 /** Lignes au plus dans un brouillon d'import. */
 export const LIGNES_MAX_BROUILLON = 1500;
 
 /**
- * Les brouillons d'import sont rangés dans « parametres.inscription.brouillons_grilles » : cette partie des réglages
- * n'est transmise ni aux assistants ni au robot, les lignes en attente restent donc hors de tout calcul.
+ * Le brouillon d'import reste dans le navigateur de l'opticien, jamais dans les réglages du magasin : le robot en
+ * service lit ces réglages en entier, et les lignes en attente doivent rester hors de tout calcul. `compte` : clé tirée
+ * du compte connecté (action « cleBrouillonGrille »), pour que deux comptes du même ordinateur restent séparés.
  */
-export function brouillonsDe(parametres: Record<string, unknown> | null | undefined): Record<string, BrouillonImport> {
-  const insc = parametres?.inscription as Record<string, unknown> | undefined;
-  const brut = insc && typeof insc === "object" ? (insc.brouillons_grilles as Record<string, unknown> | undefined) : undefined;
-  const sortie: Record<string, BrouillonImport> = {};
-  if (!brut || typeof brut !== "object" || Array.isArray(brut)) return sortie;
-  for (const [verrier, b] of Object.entries(brut)) { const propre = brouillonPropre(b, verrier); if (propre) sortie[verrier] = propre; }
-  return sortie;
+export type Stockage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+const cleStockage = (compte: string, verrier: string) => `miya-grille-brouillon:${compte}:${verrier}`;
+
+/** Brouillon gardé pour ce compte et ce verrier, nettoyé ; null s'il n'y en a pas ou s'il est illisible. */
+export function lireBrouillonLocal(stockage: Stockage, compte: string, verrier: string): BrouillonImport | null {
+  if (!compte) return null;
+  try {
+    const brut = stockage.getItem(cleStockage(compte, verrier));
+    return brut ? brouillonPropre(JSON.parse(brut), verrier) : null;
+  } catch { return null; }
 }
 
-/** Range (ou retire, avec null) le brouillon d'un verrier sans toucher au reste de « parametres.inscription ». */
-export function inscriptionAvecBrouillon(inscription: unknown, verrier: string, brouillon: BrouillonImport | null): Record<string, unknown> {
-  const insc = inscription && typeof inscription === "object" && !Array.isArray(inscription) ? { ...(inscription as Record<string, unknown>) } : {};
-  const avant = insc.brouillons_grilles;
-  const tous = avant && typeof avant === "object" && !Array.isArray(avant) ? { ...(avant as Record<string, unknown>) } : {};
-  const propre = brouillon ? brouillonPropre({ ...brouillon, lignes: brouillon.lignes.slice(0, LIGNES_MAX_BROUILLON) }, verrier) : null;
-  if (propre) tous[verrier] = propre; else delete tous[verrier];
-  if (Object.keys(tous).length) insc.brouillons_grilles = tous; else delete insc.brouillons_grilles;
-  return insc;
+/** Garde (ou retire, avec null) le brouillon de ce compte et de ce verrier. Les autres verriers ne changent pas. */
+export function garderBrouillonLocal(stockage: Stockage, compte: string, verrier: string, brouillon: BrouillonImport | null): { ok: boolean; erreur?: string } {
+  if (!compte) return { ok: false, erreur: "Le brouillon n’a pas pu être gardé : rechargez la page." };
+  try {
+    const propre = brouillon ? brouillonPropre({ ...brouillon, lignes: brouillon.lignes.slice(0, LIGNES_MAX_BROUILLON) }, verrier) : null;
+    if (propre) stockage.setItem(cleStockage(compte, verrier), JSON.stringify(propre));
+    else stockage.removeItem(cleStockage(compte, verrier));
+    return { ok: true };
+  } catch {
+    return { ok: false, erreur: "Le brouillon n’a pas pu être gardé sur cet appareil (mémoire du navigateur pleine ou désactivée). La grille n’a pas changé." };
+  }
 }

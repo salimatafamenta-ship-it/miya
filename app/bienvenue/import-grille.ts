@@ -1,18 +1,18 @@
 "use server";
 
-// Import d'une grille tarifaire : lecture d'une photo ou d'un PDF, et brouillon d'import du magasin.
+// Import d'une grille tarifaire : lecture d'une photo ou d'un PDF, et clé du brouillon d'import du compte.
 // La lecture passe par le même appel à l'IA que les assistants (budget, plafonds, choix du modèle) ; le document
 // n'est ni conservé ni transmis ailleurs. Rien n'est écrit dans la grille ici : c'est l'écran appelant qui
 // enregistre la grille validée. Toute lecture et toute écriture portent sur le seul magasin du compte connecté.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
-import { PDFDocument } from "pdf-lib";
 import { z } from "zod";
 import { requireUser } from "@/lib/supabase/server";
 import { appelerClaude } from "@/lib/agents/run";
 import { estBudgetAtteint } from "@/lib/ia/budget";
 import { SERVICE_INDISPONIBLE, alerterCreateur } from "@/lib/alerte-createur";
-import { brouillonPropre, brouillonsDe, inscriptionAvecBrouillon, pagesPropres, type BrouillonImport, type PageLue } from "@/lib/grilles";
+import { pagesPropres, type PageLue } from "@/lib/grilles";
+import { TAILLE_MAX, preparerDocument } from "@/lib/grilles-document";
 
 export type LectureGrille =
   | {
@@ -25,12 +25,6 @@ export type LectureGrille =
       suivante: number | null;
     }
   | { ok: false; erreur: string };
-
-const IMAGES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-/** Pages d'un PDF envoyées ensemble à la lecture (au-delà, la réponse risque d'être coupée). */
-const PAGES_PAR_LECTURE = 3;
-const PAGES_MAX = 40;
-const TAILLE_MAX = 9 * 1024 * 1024;
 
 const SYSTEME = `Tâche : recopier une grille tarifaire de verres d'optique (photo ou PDF), ligne par ligne, sans rien interpréter.
 - Une ligne par verre ou par supplément : libellé, référence, indice, traitements inclus, couleurs, panier, type.
@@ -70,47 +64,27 @@ export async function lireGrilleDocument(form: FormData): Promise<LectureGrille>
   const { supabase, user } = await requireUser();
   const f = form.get("fichier");
   if (!f || typeof f === "string" || f.size === 0) return { ok: false, erreur: "Choisissez une photo ou un PDF." };
-  const nom = f.name.toLowerCase();
-  const pdf = f.type === "application/pdf" || nom.endsWith(".pdf");
-  if (/\.(heic|heif)$/.test(nom) || /hei[cf]/.test(f.type))
-    return { ok: false, erreur: "Les photos HEIC ne peuvent pas être lues. Utilisez « Prendre une photo » sur cet écran, ou enregistrez la photo en JPG." };
-  if (!pdf && !IMAGES.includes(f.type)) return { ok: false, erreur: "Ce fichier n’est ni une photo (JPG, PNG) ni un PDF." };
   if (f.size > TAILLE_MAX) return { ok: false, erreur: "Ce fichier dépasse 9 Mo : envoyez une photo moins lourde ou seulement les pages utiles." };
+  const prepare = await preparerDocument({ nom: f.name, type: f.type, octets: new Uint8Array(await f.arrayBuffer()) }, entier(form.get("debut"), 1), entier(form.get("numero"), 1));
+  if ("erreur" in prepare) return { ok: false, erreur: prepare.erreur };
 
   const { data: magasin } = await supabase.from("magasins").select("mode_demo").eq("owner_id", user.id).maybeSingle();
   if (!magasin) return { ok: false, erreur: "Votre magasin est introuvable. Rechargez la page." };
   // Mode démo : aucun appel à l'IA, aucun crédit consommé
   if (magasin.mode_demo)
     return { ok: false, erreur: "Mode démo actif : la lecture d’une photo ou d’un PDF a besoin de l’intelligence artificielle. Collez le tableau depuis Excel ou saisissez la grille, ou désactivez le mode démo dans Réglages." };
-
-  const octets = Buffer.from(await f.arrayBuffer());
-  const debut = entier(form.get("debut"), 1), numero = entier(form.get("numero"), 1);
-  let base64 = octets.toString("base64"), total = 1, fin = 1;
-  if (pdf) {
-    let doc: PDFDocument;
-    try { doc = await PDFDocument.load(octets, { ignoreEncryption: true }); } catch { return { ok: false, erreur: "Ce PDF ne s’ouvre pas. Essayez une photo des pages." }; }
-    total = doc.getPageCount();
-    if (total > PAGES_MAX) return { ok: false, erreur: `Ce PDF a ${total} pages : envoyez seulement les pages de vos verres (${PAGES_MAX} au plus).` };
-    if (debut > total) return { ok: false, erreur: "Cette page n’existe pas dans le PDF." };
-    fin = Math.min(total, debut + PAGES_PAR_LECTURE - 1);
-    if (debut > 1 || fin < total) {
-      const extrait = await PDFDocument.create();
-      for (const p of await extrait.copyPages(doc, Array.from({ length: fin - debut + 1 }, (_, i) => debut - 1 + i))) extrait.addPage(p);
-      base64 = Buffer.from(await extrait.save()).toString("base64");
-    }
-  } else if (debut > 1) return { ok: false, erreur: "Une photo n’a qu’une page." };
-  const premiere = numero, derniere = numero + (pdf ? fin - debut : 0);
+  const { premiere, derniere } = prepare;
 
   try {
     const sortie = await appelerClaude({
       system: SYSTEME, schema: SCHEMA, effort: "medium",
-      fichiers: [{ nom: f.name.slice(0, 120), type: pdf ? "application/pdf" : f.type, base64 }],
+      fichiers: [{ nom: f.name.slice(0, 120), type: prepare.type, base64: prepare.base64 }],
       suivi: { ownerId: user.id, operationId: randomUUID(), route: "grille", categorie: "agent" },
       texte: premiere === derniere
         ? `Le document joint est la page ${premiere} de la grille. Donne-lui le numéro ${premiere}.`
         : `Le document joint contient les pages ${premiere} à ${derniere} de la grille, dans l'ordre : numérote-les de ${premiere} à ${derniere}.`,
     });
-    return { ok: true, pages: pagesPropres(sortie, premiere, derniere), totalPages: total, suivante: pdf && fin < total ? fin + 1 : null };
+    return { ok: true, pages: pagesPropres(sortie, premiere, derniere), totalPages: prepare.totalPages, suivante: prepare.suivante };
   } catch (e) {
     if ((e instanceof Anthropic.APIError && /credit balance/i.test(e.message)) || e instanceof Anthropic.AuthenticationError)
       await alerterCreateur("IA indisponible : crédits épuisés ou clé invalide", `${e instanceof Error ? e.message : String(e)}\nLecture d'une grille tarifaire.`);
@@ -124,29 +98,13 @@ export async function lireGrilleDocument(form: FormData): Promise<LectureGrille>
   }
 }
 
-const verrierValide = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0 && v.length < 120;
-
-/** Brouillon d'import d'un verrier, pour le magasin du compte connecté. */
-export async function lireBrouillonGrille(verrier: string): Promise<BrouillonImport | null> {
-  const { supabase, user } = await requireUser();
-  if (!verrierValide(verrier)) return null;
-  const { data } = await supabase.from("magasins").select("parametres").eq("owner_id", user.id).maybeSingle();
-  return brouillonsDe(data?.parametres as Record<string, unknown> | null)[verrier] ?? null;
-}
-
 /**
- * Garde (ou retire, avec null) le brouillon d'import d'un verrier. Seule la partie « brouillons » des réglages du
- * magasin change : la grille et toutes les autres réponses restent telles qu'elles sont.
+ * Clé du brouillon d'import du compte connecté, gardé dans le navigateur. Le brouillon n'est pas rangé dans les réglages
+ * du magasin : le robot en service (version du 7 décembre) lit tous ces réglages, et les lignes en attente lui
+ * arriveraient. La clé est tirée du compte (jamais son identifiant en clair) : deux comptes sur le même ordinateur
+ * ne voient pas le brouillon l'un de l'autre.
  */
-export async function enregistrerBrouillonGrille(verrier: string, brouillon: BrouillonImport | null): Promise<{ ok: boolean; erreur?: string }> {
-  const { supabase, user } = await requireUser();
-  if (!verrierValide(verrier)) return { ok: false, erreur: "Verrier inconnu." };
-  const propre = brouillon ? brouillonPropre({ ...brouillon, verrier, date: new Date().toISOString() }, verrier) : null;
-  if (brouillon && !propre) return { ok: false, erreur: "Ce brouillon est vide." };
-  const { data: m, error } = await supabase.from("magasins").select("parametres").eq("owner_id", user.id).maybeSingle();
-  if (error || !m) return { ok: false, erreur: "Votre magasin est introuvable. Rechargez la page." };
-  const p = { ...((m.parametres as Record<string, unknown> | null) ?? {}) };
-  p.inscription = inscriptionAvecBrouillon(p.inscription, verrier, propre);
-  const { error: echec } = await supabase.from("magasins").update({ parametres: p }).eq("owner_id", user.id);
-  return echec ? { ok: false, erreur: "Le brouillon n’a pas été gardé : réessayez." } : { ok: true };
+export async function cleBrouillonGrille(): Promise<string> {
+  const { user } = await requireUser();
+  return createHash("sha256").update(`miya-grille:${user.id}`).digest("hex").slice(0, 24);
 }
