@@ -26,7 +26,7 @@ import { relierAccesVersion, validerParcours, validerCommun } from "./versions-a
 import type { GroupeVersions } from "./versions-donnees";
 import { accesAUtiliser, accesDeLaFiche, lignesRegles, lireRegles, nbRegles, proposerRegles, SUJETS, type AccesMagasin, type Lieu } from "@/lib/versions-action";
 import type { ActionCatalogue, LienVersion } from "@/lib/departs-createur";
-import { chaineParcours, phraseCompteCourte } from "@/lib/parcours-chaine";
+import { chaineParcours, phraseCompteOnglet } from "@/lib/parcours-chaine";
 import { CadreTemps, type Temps } from "./CadreTemps";
 import { estReglesParcours, etiquetteMode } from "@/lib/parcours";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
@@ -122,7 +122,7 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
     { id: "service", titre: "Mise en service", sous: t.publie ? "Active pour les opticiens" : "En préparation", fait: Boolean(t.publie) },
   ] : [
     { id: "nom", numero: 1, titre: "Je le nomme", sous: "Nom, quand, à quoi ça sert", fait: Boolean(t.titre && t.description) },
-    { id: "aligner", numero: 2, titre: "J’aligne ses actions", sous: compteChaine ? phraseCompteCourte(compteChaine) : `${nbBriques} action${nbBriques > 1 ? "s" : ""} dans l’ordre`, fait: nbBriques > 0 },
+    { id: "aligner", numero: 2, titre: "J’aligne ses actions", sous: (compteChaine && phraseCompteOnglet(compteChaine)) ?? `${nbBriques} action${nbBriques > 1 ? "s" : ""} dans l’ordre`, fait: nbBriques > 0 },
     { id: "regles", numero: 3, titre: "Miya me questionne", sous: communValide ? "validé" : `${nSi} « si… » · ${nAttentes} attente${nAttentes > 1 ? "s" : ""}`, fait: communValide },
     { id: "refaire", numero: 4, titre: "Miya le déroule", sous: etatFormation.libelle, fait: refaite },
     { id: "montrer", titre: "Démonstration", sous: montree ? "Montré à Miya" : "facultatif" },

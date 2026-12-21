@@ -124,6 +124,11 @@ export function phraseCompteCourte(c: CompteChaine): string {
   return `${c.enTout} en tout${differentes}, dont ${pluriel(c.reliees, "reliée")}`;
 }
 
+/** Sous-titre de l'onglet du temps 2, où la place est très courte : « 15 en tout » ; rien sans aucune action. */
+export function phraseCompteOnglet(c: CompteChaine): string | null {
+  return c.enTout > 0 ? `${c.enTout} en tout` : null;
+}
+
 /** Écrite, ou sans étapes (« à former ») ; une action sans étapes communes peut être écrite dans ses versions. */
 export function etatEcriture(m: Pick<MaillonChaine, "ecrite" | "versions">): { texte: string; ok: boolean } {
   if (m.ecrite) return { texte: "écrite", ok: true };

@@ -5,7 +5,7 @@ import path from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { etapesRetenues, resumeEtapes, type ActionCatalogue, type LienVersion } from "../lib/departs-createur";
 import {
-  chaineParcours, etatEcriture, etatEssai, etatVersion, phraseCompte, phraseCompteCourte, resumeVersions, SANS_MAGASIN, texteRobotCommun,
+  chaineParcours, etatEcriture, etatEssai, etatVersion, phraseCompte, phraseCompteCourte, phraseCompteOnglet, resumeVersions, SANS_MAGASIN, texteRobotCommun,
 } from "../lib/parcours-chaine";
 import type { Etape } from "../lib/taches-miya";
 
@@ -112,6 +112,7 @@ test("même liste que le robot : l’écran liste exactement les actions de la p
   assert.deepEqual(chaine.compte, { reliees: 6, appelees: 9, enTout: 15, distinctes: 15, arrets: 0, aFormer: 2 });
   assert.equal(phraseCompte(chaine.compte), "6 reliées au parcours · 9 appelées par une autre action · 15 en tout");
   assert.equal(phraseCompteCourte(chaine.compte), "15 en tout, dont 6 reliées");
+  assert.equal(phraseCompteOnglet(chaine.compte), "15 en tout");
   const demande = chaine.maillons.find((m) => m.id === "15")!;
   const suivi = chaine.maillons.find((m) => m.id === "16")!;
   assert.deepEqual([demande.rang, demande.niveau, demande.appeleePar?.titre], ["3.3.2", 2, "Gérer le tiers payant"]);
@@ -183,4 +184,12 @@ test("boucle, action disparue et trop de niveaux : affichées, et le robot ne le
   const tropLoin = chaine.maillons.find((m) => m.arret && /Trop de niveaux/.test(m.arret))!;
   assert.match(envoyee!.procedure, new RegExp(`^\\s*${tropLoin.rang.replace(/\./g, "\\.")}\\. .*\\(trop de niveaux de mini-tâches\\)$`, "m"));
   assert.equal(chaine.compte.arrets, 3);
+});
+
+test("onglet du temps 2 : un parcours fait seulement d’étapes écrites n’affiche pas « 0 en tout »", async () => {
+  const catalogue = await catalogueDe(lignes);
+  const c = chaineParcours({ id: "releve", etapes: [{ texte: "Relever les paiements reçus" }] }, catalogue, liens).compte;
+  assert.deepEqual([c.reliees, c.appelees, c.enTout], [0, 0, 0]);
+  // Rien : l'onglet garde alors son ancien texte (« 0 action dans l’ordre »)
+  assert.equal(phraseCompteOnglet(c), null);
 });

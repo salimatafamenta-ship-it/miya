@@ -133,7 +133,7 @@ export function AlignerParcours({ id, etapes, maj, actions, chaine, modifie = fa
   return (
     <div className="pc-deux">
       <div className="pc-chaine-zone">
-        {calcul && (
+        {calcul && calcul.compte.enTout > 0 && (
           <div className="pc-compte">
             <strong>{phraseCompte(calcul.compte)}</strong>
             <small className="muted">Dans l’ordre où le robot les reçoit, numérotées comme il les lit. Les actions appelées se corrigent dans leur action.</small>
