@@ -2,8 +2,12 @@ import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { accesDuMagasin } from "@/lib/acces-magasin";
 import { formationTache, type EssaiCatalogue } from "@/lib/catalogue-miya";
+import { etapesDe } from "@/lib/taches-miya";
+import { lignesRegles } from "@/lib/versions-action";
+import type { ActionCatalogue, LienVersion } from "@/lib/departs-createur";
 import { chargerVersions } from "./versions-donnees";
 import { VueAction } from "./VueAction";
+import "./chaine.css";
 
 /** Page d'une action ou d'un parcours de Miya, en 4 temps : je la nomme, je la montre, ses règles, Miya la refait. */
 export default async function TacheMiya({ params, searchParams }: {
@@ -42,7 +46,7 @@ export default async function TacheMiya({ params, searchParams }: {
   const questions = (demandes ?? []).filter((d) => !(d.lien as Record<string, unknown> | null)?.regle_traitee && String(d.detail ?? "").trim())
     .slice(0, 6).map((d) => ({ id: d.id as string, texte: String(d.detail).slice(0, 400), le: d.created_at as string }));
   // Un parcours aligne des actions, jamais la version d'une action : les versions sortent de la liste proposée
-  const { data: liens } = await supabase.from("methodes_competences").select("methode_id");
+  const { data: liens } = await supabase.from("methodes_competences").select("competence_id, methode_id, magasin_id, plateforme, fiche");
   const estVersion = new Set((liens ?? []).map((l) => l.methode_id as string));
   const actions = (minis ?? []).filter((m) => !estVersion.has(m.id as string));
   // Cette page est-elle la version d'une action (créée pour une fiche de la norme) ?
@@ -52,8 +56,26 @@ export default async function TacheMiya({ params, searchParams }: {
   const statut = formationTache(t, (missions ?? []) as EssaiCatalogue[]).statut;
   const versionsAction = t.declencheur === "etape" && !parent
     ? await chargerVersions(supabase, t, { reussi: statut === "test_reussi" || statut === "maitrisee" }) : null;
+  // Parcours : toutes les actions (versions comprises), comme les lit la procédure envoyée au robot (procedureComplete),
+  // avec leur état d'essai, pour montrer au temps 2 la chaîne complète. Lecture seule.
+  let chaine: { catalogue: ActionCatalogue[]; liens: LienVersion[] } | null = null;
+  if (t.declencheur !== "etape") {
+    const [{ data: actionsChaine }, { data: essais }] = await Promise.all([
+      supabase.from("savoir_faire").select("id, titre, site, etapes, procedure, publie, regles, commun_valide_le").eq("declencheur", "etape"),
+      supabase.from("missions").select("id, type, statut, donnees, resultat, created_at").eq("owner_id", user.id)
+        .not("donnees->>savoir_faire_id", "is", null).order("created_at", { ascending: false }).limit(500),
+    ]);
+    chaine = {
+      catalogue: (actionsChaine ?? []).map((a) => {
+        const s = formationTache(a, (essais ?? []) as EssaiCatalogue[]).statut;
+        return { id: a.id as string, titre: a.titre as string, site: (a.site as string | null) ?? null, etapes: etapesDe(a),
+          essayee: s === "test_reussi" || s === "maitrisee", regles: a.commun_valide_le ? lignesRegles(a.regles) : [] };
+      }),
+      liens: (liens ?? []) as LienVersion[],
+    };
+  }
   return (
-    <VueAction
+    <VueAction chaine={chaine}
       t={t} userId={user.id} acces={acces} missions={missions} minis={actions} plans={plans} toutes={toutes} versions={versions}
       versionsAction={versionsAction} parent={parent} questions={questions}
       retourBibliotheque={retourBibliotheque} erreur={erreur} detail={detail} restauree={restauree} cree={cree}
