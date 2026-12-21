@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { catalogueInscription } from "@/lib/inscription-serveur";
 import { ONGLETS, POURQUOI_INSCRIPTION, pagesInscription, type Reponses } from "@/lib/inscription";
 import { formulairePublie } from "@/lib/formulaires-publies";
+import { GROUPES_VENTE, baseVente } from "@/lib/formulaire-vente";
 import {
   definitionFormulaire, etatDepuisLigne, etatVide, fusionnerOrdre, normaliser,
   type BaseFormulaire, type BlocBase, type DefinitionFormulaire, type EtatFormulaire, type Reglages,
@@ -115,12 +116,14 @@ function reunir(a: BlocBase[], b: BlocBase[]): BlocBase[] {
 
 /**
  * Le formulaire d'origine tel que l'éditeur le montre, avec sa définition. Pour l'inscription : les pages
- * communes (les fiches de chaque plateforme, mutuelle ou verrier se règlent dans « La norme »).
+ * communes (les fiches de chaque plateforme, mutuelle ou verrier se règlent dans « La norme »). Pour Nouvelle
+ * vente : les six rubriques et leurs pages, telles que l'écran de l'opticien les montre (rien n'est lu en base).
  * ownerId : le compte de la créatrice ; seul le catalogue commun est lu, sans accès ni réponse de magasin.
  */
 export async function baseFormulaire(cle: string, ownerId: string): Promise<{ definition: DefinitionFormulaire; base: BaseFormulaire } | null> {
   const def = definitionFormulaire(cle);
   if (!def) return null;
+  if (cle === "vente") return { definition: { ...def, groupes: GROUPES_VENTE }, base: baseVente() };
   const groupes = ONGLETS.map((o) => ({ n: o.n, titre: o.titre }));
   const definition: DefinitionFormulaire = { ...def, groupes };
   try {

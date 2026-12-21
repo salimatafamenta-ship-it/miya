@@ -200,7 +200,7 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
   const intro = reglee?.pages[page]?.intro;
 
   return (
-    <form ref={form} action={action} onChange={relire} className="vente-ecran-form" aria-busy={pending || undefined}>
+    <form ref={form} action={action} onChange={relire} onSubmit={apercu ? (e) => e.preventDefault() : undefined} className="vente-ecran-form" aria-busy={pending || undefined}>
       {/* Entrée dans un champ texte envoie le formulaire par son premier bouton : désactivé, il n'envoie rien */}
       <button type="submit" disabled aria-hidden="true" tabIndex={-1} style={{ display: "none" }} />
       <input type="hidden" name="vente_id" value={idVente} />

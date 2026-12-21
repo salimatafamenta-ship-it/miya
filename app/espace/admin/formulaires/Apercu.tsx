@@ -51,6 +51,31 @@ export function ApercuChamp({ q, valeur, maj, choisi, choisir }: { q: Champ; val
       </label>
     );
   }
+  // Nouvelle vente : pièces jointes, grille de correction et case à cocher, montrées sans rien envoyer
+  if (q.type === "fichier")
+    return (
+      <div className={classe} onClickCapture={choisir}>
+        {entete}
+        <span className="insc-note">Ici, l’opticien ajoute ses fichiers (photo ou PDF).</span>
+      </div>
+    );
+  if (q.type === "mesures")
+    return (
+      <div className={classe} onClickCapture={choisir}>
+        {entete}
+        <span className="insc-note">Ici, l’opticien saisit la correction de chaque œil : sphère, cylindre, axe et addition.</span>
+      </div>
+    );
+  if (q.type === "case")
+    return (
+      <label className={`${classe} fm-case`} onClickCapture={choisir}>
+        <span className="fm-case-ligne">
+          <input type="checkbox" checked={choisis[0] === "oui"} onChange={(e) => maj(e.target.checked ? "oui" : "")} />
+          <span className="insc-label">{q.label}</span>
+        </span>
+        {q.aide && <small className="insc-aide">{q.aide}</small>}
+      </label>
+    );
   if (q.type === "autonomie")
     return (
       <div className={classe} role="radiogroup" aria-label={q.label} onClickCapture={choisir}>
