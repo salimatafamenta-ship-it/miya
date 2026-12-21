@@ -12,19 +12,17 @@ import { sujetsDe } from "@/lib/connaissances";
 import { bilanParcours, type ActionCatalogue, type LienVersion } from "@/lib/departs-createur";
 import { PARCOURS } from "@/lib/departs";
 import {
-  STATUTS_EN_COURS, gardeMission, instructionsSavoir, messageDejaEnCours, messagePecDejaEnvoyee, operationsDuSavoir, pecDejaEnvoyee,
+  STATUTS_EN_COURS, gardeMission, messageDejaEnCours, messagePecDejaEnvoyee, operationsDuSavoir, pecDejaEnvoyee,
 } from "@/lib/garde-mission";
 import { OPERATIONS } from "@/lib/inscription";
 import { chercherAcces, missionEnCoursDuDossier, trouverAcces } from "@/lib/missions";
 import { dossierPourMission, procedureComplete } from "@/lib/savoirs";
 import { etapesDe } from "@/lib/taches-miya";
 import { lignesRegles, messageAccesManquant, reponsesDesFiches } from "@/lib/versions-action";
-import { MODE_SANS_ENVOI, estChoixVente } from "@/lib/vente";
-import { blocDemande, enTete, etatDuParcours, signatureDemande, type EtatTache, type Perimetre, type Resultat } from "@/lib/tache-confier";
-import { lignesReponses } from "@/lib/tache-questions";
-import {
-  consigneLancement, jourSuivant, libellePrevue, lireLancement, maintenantParis, momentAtteint, aLancer, repetitionEnClair, statutDeCreation, type Lancement,
-} from "@/lib/tache-lancement";
+import { estChoixVente } from "@/lib/vente";
+import { etatDuParcours, signatureDemande, type EtatTache } from "@/lib/tache-confier";
+import { PROCEDURE_LIBRE, dossierDeDemande, ligneMissionTache, missionIdentique, type DemandeTache } from "@/lib/tache-mission";
+import { jourSuivant, libellePrevue, lireLancement, maintenantParis, aLancer, type Lancement } from "@/lib/tache-lancement";
 
 type Db = SupabaseClient;
 
@@ -80,21 +78,7 @@ export async function etatsDesParcours(ownerId: string): Promise<{
 
 // ------------------------------------------------------------------ La mission
 
-export type DemandeTache = {
-  genre: "dossier" | "magasin";
-  /** Le parcours ou la tâche publiée ; null pour une demande libre. */
-  savoirFaireId: string | null;
-  libre?: string;
-  dossierId: string | null;
-  /** Réponses retenues (reponsesRetenues), par identifiant de question. */
-  reponses: Record<string, string>;
-  perimetre?: Perimetre | null;
-  resultat?: Resultat | null;
-  /** « attente » : enregistrée sans départ ; « preparer » : rien n'est envoyé ; « confier » : Miya agit selon les autorisations. */
-  mode: "attente" | "preparer" | "confier";
-  priorite?: "normale" | "urgente";
-  consigne?: string;
-};
+export type { DemandeTache };
 
 export type IssueTache =
   | { genre: "creee"; missionId: string; prevue: string | null }
@@ -110,8 +94,7 @@ const MESSAGE_IDENTIQUE = "Une demande identique est déjà en cours : je n’en
 async function demandeIdentique(db: Db, ownerId: string, signature: string, suite: boolean): Promise<string | null> {
   const { data } = await db.from("missions").select("id, statut, donnees").eq("owner_id", ownerId)
     .in("statut", [...STATUTS_EN_COURS]).eq("donnees->tache->>signature", signature).limit(20);
-  const trouvee = (data ?? []).find((m) => !suite || (m.statut === "a_valider" && !!lireLancement(m.donnees) && !lireLancement(m.donnees)?.parti_le));
-  return (trouvee?.id as string | undefined) ?? null;
+  return missionIdentique((data ?? []) as { id: string; statut: string; donnees: unknown }[], signature, suite);
 }
 
 /**
@@ -123,7 +106,7 @@ async function demandeIdentique(db: Db, ownerId: string, signature: string, suit
 export async function creerMissionTache(
   db: Db, ownerId: string, demande: DemandeTache, lancement: Lancement | null, o: { suite?: boolean; maintenant?: Date } = {},
 ): Promise<IssueTache> {
-  const dossierId = demande.genre === "dossier" ? demande.dossierId : null;
+  const dossierId = dossierDeDemande(demande);
   if (demande.genre === "dossier" && !dossierId) return { genre: "refus", message: "Choisissez d’abord le dossier." };
   if (dossierId) {
     const { data: d } = await db.from("dossiers").select("id").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
@@ -184,44 +167,22 @@ export async function creerMissionTache(
     return { genre: "refus", message: garde.message ?? "" };
   }
 
-  const maintenant = maintenantParis(o.maintenant);
-  const enAttente = demande.mode === "attente";
-  const statut = enAttente ? "a_valider" : statutDeCreation(garde.statut, lancement, maintenant);
-  // Prévue : le moment n'est pas atteint, la mission attend « à valider » ; sinon elle part tout de suite (marquée partie)
-  const prevue = !enAttente && lancement && !momentAtteint(lancement, maintenant) ? lancement : null;
-  const lancementEcrit = enAttente || !lancement ? null
-    : { ...lancement, apres: garde.statut, ...(prevue ? {} : { parti_le: (o.maintenant ?? new Date()).toISOString() }) };
-  const sansEnvoi = demande.mode === "preparer" || demande.resultat === "analyser" || demande.resultat === "preparer";
-  const tete = enTete({ sansEnvoi, lancement: lancementEcrit && !lancementEcrit.parti_le ? consigneLancement(lancementEcrit) : null });
-  const reponses = lignesReponses(demande.reponses);
-  const procedure = sf ? (complete?.procedure || String(sf.procedure ?? ""))
-    : "1. Lis la demande de l'opticien ci-dessous et fais seulement ce qu'elle demande, dans les limites des autorisations du magasin.\n" +
-      "2. Si la demande est ambiguë ou demande une action non autorisée, arrête-toi et demande à l'opticien (demander_prise_en_main).";
-  const instructions = (tete ? `${tete}\n\n` : "") + instructionsSavoir({
-    titre, procedure, contexte: duDossier?.contexte, source: "dossier", autorisations: garde.consignes, methodes: complete?.methodes,
-  }) + blocDemande({
-    genre: demande.genre, libre: libre || undefined, perimetre: demande.perimetre, resultat: demande.resultat ?? null, reponses,
-    consigne: demande.consigne, priorite: demande.priorite, repetition: lancement?.frequence ? repetitionEnClair(lancement) : undefined,
-  });
-
   await demanderSiNouveau(db, ownerId, sujetsDe({ typeMission: "executer_savoir_faire" }));
   const autres = new Set<string>((complete?.accesIds ?? []).filter((id) => id && id !== choix.acces!.id));
   for (const site of complete?.sites ?? []) {
     const a = await trouverAcces(db, ownerId, null, site, parametres);
     if (a && a.id !== choix.acces.id) autres.add(a.id);
   }
-  const { data, error } = await db.from("missions").insert({
-    owner_id: ownerId, acces_id: choix.acces.id, autres_acces_ids: [...autres], type: "executer_savoir_faire", dossier_id: dossierId,
-    document_ids: duDossier?.documentIds ?? [], titre, instructions,
-    donnees: {
-      ...(sf ? { savoir_faire_id: sf.id } : {}), origine: lancement?.frequence ? "planifie" : "manuel",
-      ...(estChoixVente(duDossier?.vente) ? { vente: duDossier!.vente } : {}), ...(complete?.versions.length ? { versions: complete.versions } : {}),
-      ...(sansEnvoi ? { sans_envoi: true, mode: MODE_SANS_ENVOI } : {}),
-      ...(lancementEcrit ? { lancement: lancementEcrit } : {}),
-      tache: { signature, demande, en_attente: enAttente },
-    },
-    statut,
-  }).select("id").single();
+  const instant = (o.maintenant ?? new Date()).toISOString();
+  const { ligne, prevue, lancement: lancementEcrit } = ligneMissionTache({
+    ownerId, demande, titre, signature, accesId: choix.acces.id, autresAcces: [...autres], documentIds: duDossier?.documentIds ?? [],
+    savoirFaireId: (sf?.id as string | undefined) ?? null, procedure: sf ? (complete?.procedure || String(sf.procedure ?? "")) : PROCEDURE_LIBRE,
+    contexteDossier: duDossier?.contexte, autorisations: garde.consignes, methodes: complete?.methodes,
+    vente: estChoixVente(duDossier?.vente) ? duDossier!.vente! : null, versions: complete?.versions,
+    statutGarde: garde.statut, lancement, maintenant: maintenantParis(o.maintenant), instant,
+  });
+  const enAttente = demande.mode === "attente";
+  const { data, error } = await db.from("missions").insert(ligne).select("id").single();
   if (error || !data) return { genre: "refus", message: "La mission n’a pas pu être enregistrée. Réessayez dans un instant." };
   // Tâche répétée qui part dès aujourd'hui : la suivante est préparée tout de suite
   const suivant = lancementEcrit?.parti_le ? jourSuivant(lancementEcrit) : null;

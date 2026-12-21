@@ -9,7 +9,8 @@ import { QUESTIONS_TACHES, lignesReponses, questionsUtiles, reponsesRetenues } f
 import {
   aLancer, estPrevue, jourSuivant, libellePrevue, lireLancement, maintenantParis, momentAtteint, premierJour, statutDeCreation,
 } from "../lib/tache-lancement";
-import { CONSIGNE_SANS_ENVOI } from "../lib/vente";
+import { CONSIGNE_SANS_ENVOI, MODE_SANS_ENVOI } from "../lib/vente";
+import { dossierDeDemande, ligneMissionTache, missionIdentique, type DemandeTache } from "../lib/tache-mission";
 
 const prete: EtatTache = { etat: "prete", raison: "" };
 const tous = (e: EtatTache | null) => new Map<string, EtatTache | null>(Object.values(PARCOURS).map((id) => [id, e]));
@@ -200,4 +201,71 @@ test("répétition : premier jour et jour suivant, libellé en clair", () => {
   assert.equal(libellePrevue({ le: "2026-12-21", frequence: "hebdomadaire", jour_semaine: 1 }), "Prévue le lundi 21 décembre 2026, puis chaque lundi");
   assert.equal(lireLancement({ lancement: { le: "2026-12-21", heure: "25:00", frequence: "jamais" } })?.heure, undefined);
   assert.match(maintenantParis(new Date("2026-12-21T23:30:00Z")).date, /^2026-12-22$/);
+});
+
+// ------------------------------------------------------------------ La ligne écrite en base (lib/tache-mission.ts)
+
+const base = (demande: Partial<DemandeTache>, plus: Partial<Parameters<typeof ligneMissionTache>[0]> = {}) => ligneMissionTache({
+  ownerId: "o1", demande: { genre: "magasin", savoirFaireId: "s1", dossierId: null, reponses: {}, mode: "confier", ...demande },
+  titre: "Prises en charge en attente", signature: "sig", accesId: "a1", autresAcces: [], documentIds: [], savoirFaireId: "s1",
+  procedure: "1. Ouvrir le logiciel", autorisations: ["- Relancer : autorisé"], statutGarde: "en_attente", lancement: null,
+  maintenant: { date: "2026-12-21", heure: "10:00" }, instant: "2026-12-21T09:00:00.000Z", ...plus,
+});
+
+test("une tâche du magasin ne crée aucun dossier, même si le formulaire en envoie un", () => {
+  assert.equal(dossierDeDemande({ genre: "magasin", dossierId: "d1" }), null);
+  assert.equal(dossierDeDemande({ genre: "dossier", dossierId: "d1" }), "d1");
+  const { ligne } = base({ dossierId: "d1", perimetre: lirePerimetre({ periode: "mois_dernier" }), resultat: "analyser" });
+  assert.equal(ligne.dossier_id, null);
+  assert.ok(ligne.instructions.includes(CONSIGNE_PERIMETRE_MAGASIN));
+  // « Analyser » : rien n'est envoyé, comme « Préparer sans envoyer » de Nouvelle vente
+  assert.ok(ligne.instructions.startsWith(CONSIGNE_SANS_ENVOI));
+  assert.equal(ligne.donnees.mode, MODE_SANS_ENVOI);
+  assert.equal(ligne.donnees.sans_envoi, true);
+  // Le bloc d'autorisations est celui de gardeMission, écrit une seule fois
+  assert.equal(ligne.instructions.split("Autorisations du magasin pour cette mission").length, 2);
+});
+
+test("ligne de mission : une mission prévue n'est jamais « en attente » avant sa date", () => {
+  const prevue = base({}, { lancement: { le: "2026-12-24" } });
+  assert.equal(prevue.ligne.statut, "a_valider");
+  assert.deepEqual(prevue.ligne.donnees.lancement, { le: "2026-12-24", apres: "en_attente" });
+  assert.match(prevue.ligne.instructions, /^DATE DE DÉPART/);
+  assert.ok(prevue.prevue);
+  // Le jour même : elle part, marquée partie
+  const jourJ = base({}, { lancement: { le: "2026-12-21" } });
+  assert.equal(jourJ.ligne.statut, "en_attente");
+  assert.equal(jourJ.lancement?.parti_le, "2026-12-21T09:00:00.000Z");
+  // « Enregistrer en attente » : à valider, sans départ automatique
+  const attente = base({ mode: "attente" }, { lancement: { le: "2026-12-24" } });
+  assert.equal(attente.ligne.statut, "a_valider");
+  assert.equal(attente.ligne.donnees.lancement, undefined);
+  assert.equal(attente.ligne.donnees.tache.en_attente, true);
+  // Le magasin valide d'abord : reste à valider même le jour venu
+  assert.equal(base({}, { statutGarde: "a_valider" }).ligne.statut, "a_valider");
+});
+
+test("ligne de mission : « Préparer sans envoyer » sur un dossier, réponses et consigne transmises", () => {
+  const { ligne } = base({ genre: "dossier", dossierId: "d1", mode: "preparer", reponses: { "annulation.motif": "Doublon" }, consigne: "Appeler avant", priorite: "urgente" },
+    { contexteDossier: "Client : MARTIN Claire" });
+  assert.equal(ligne.dossier_id, "d1");
+  assert.ok(ligne.instructions.startsWith(CONSIGNE_SANS_ENVOI));
+  assert.match(ligne.instructions, /Pourquoi faut-il l’annuler \? Doublon/);
+  assert.match(ligne.instructions, /Consigne complémentaire de l'opticien : Appeler avant/);
+  assert.match(ligne.instructions, /Priorité : urgente/);
+  assert.match(ligne.instructions, /Client : MARTIN Claire/);
+  assert.ok(!ligne.instructions.includes(CONSIGNE_PERIMETRE_MAGASIN));
+  assert.equal(ligne.donnees.savoir_faire_id, "s1");
+  assert.deepEqual(ligne.donnees.tache.demande.reponses, { "annulation.motif": "Doublon" });
+});
+
+test("demande identique : renvoie la mission existante ; la suite d'une répétition ne compte que les missions encore prévues", () => {
+  const missions = [
+    { id: "m1", statut: "en_attente", donnees: { tache: { signature: "sig" }, lancement: { le: "2026-12-21", parti_le: "x" } } },
+    { id: "m2", statut: "a_valider", donnees: { tache: { signature: "autre" }, lancement: { le: "2026-12-28" } } },
+  ];
+  assert.equal(missionIdentique(missions, "sig", false), "m1");
+  assert.equal(missionIdentique(missions, "sig", true), null);
+  assert.equal(missionIdentique([...missions, { id: "m3", statut: "a_valider", donnees: { tache: { signature: "sig" }, lancement: { le: "2026-12-28" } } }], "sig", true), "m3");
+  assert.equal(missionIdentique(missions, "inconnue", false), null);
 });
