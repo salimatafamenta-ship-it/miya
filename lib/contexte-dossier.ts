@@ -2,7 +2,7 @@
 // dossier donne (mutuelle, plateforme) et les choix de la vente. Fonctions pures : aucune lecture de base ici.
 import { CHAMPS, ETAPE_LIBELLE } from "./dossiers";
 import { libelleEtapeDossier } from "./facture-logiciel";
-import { consigneCommande, estChoixVente } from "./vente";
+import { MODE_SANS_ENVOI, consigneCommande, estChoixVente } from "./vente";
 import { siteNomme } from "./versions-action";
 import { etatEnvoi } from "./statut-demande";
 import { lignesQuestionsDuDossier } from "./formulaire-vente";
@@ -79,7 +79,9 @@ export function venteDuDossier(champs: unknown): Record<string, unknown> | undef
   const c = objet(champs);
   if (!c.vente || typeof c.vente !== "object" || Array.isArray(c.vente)) return undefined;
   const mutuelle = dit(c.mutuelle);
-  return { ...(c.vente as Record<string, unknown>), ...(mutuelle ? { mutuelle } : {}) };
+  // « Préparer sans envoyer » vaut pour la mission lancée à ce moment-là, jamais pour les suivantes du dossier
+  const { mode, ...vente } = c.vente as Record<string, unknown>;
+  return { ...vente, ...(mode !== undefined && mode !== MODE_SANS_ENVOI ? { mode } : {}), ...(mutuelle ? { mutuelle } : {}) };
 }
 
 /** En tête des réponses gardées dans le dossier : une mission confiée ensuite porte aussi ses propres réponses, plus récentes. */

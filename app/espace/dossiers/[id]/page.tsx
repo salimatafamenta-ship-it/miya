@@ -21,6 +21,9 @@ import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { Tache, type TacheRow } from "@/components/Tache";
 import { BoutonEnvoi } from "@/components/BoutonEnvoi";
+import { EnvoyerApresPreparation } from "@/components/EnvoyerApresPreparation";
+import { evaluerEnvoi, lireContexteEnvoi, propsBouton, type MissionLue as MissionEnvoi } from "@/lib/envoi-apres-preparation";
+import { estSansEnvoi } from "@/lib/robot-garde";
 import { ListePaginee } from "@/components/ListePaginee";
 import { PiecesJointes } from "@/components/PiecesJointes";
 import { BoutonAide } from "@/components/BoutonAide";
@@ -166,6 +169,17 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     : { data: [] as { dossier_id: string; statut: string; details: unknown }[] };
   // Missions du dossier, de la plus récente à la plus ancienne
   const missions = ((missionsLues ?? []) as MissionLue[]).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  // Missions « Préparer sans envoyer » terminées : bouton « C'est bon, envoyer » (une seule fois, selon les autorisations)
+  const { data: preparees } = await supabase.from("missions")
+    .select("id, statut, type, titre, donnees, resultat, dossier_id, updated_at")
+    .eq("dossier_id", id).eq("owner_id", user.id).eq("statut", "terminee");
+  const aEnvoyer = ((preparees ?? []) as MissionEnvoi[]).filter((m) => {
+    const dn = m.donnees as Record<string, unknown> | null | undefined;
+    return estSansEnvoi(dn) && !dn?.envoi_accorde;
+  });
+  const envois = (await Promise.all(aEnvoyer.map(async (m) => {
+    try { return propsBouton(m, evaluerEnvoi(m, await lireContexteEnvoi(supabase, user.id, m))); } catch { return null; }
+  }))).filter((p): p is NonNullable<typeof p> => !!p);
   // Missions prévues à une date : « à valider » tant que leur jour n'est pas venu, affichées « Prévue le … »
   const maintenant = maintenantParis();
   const prevueLe = (m: MissionLue) => (m.statut === "a_valider" && estPrevue({ lancement: m.lancement }, maintenant) ? lireLancement({ lancement: m.lancement }) : null);
@@ -385,6 +399,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
       </details>}
 
       {blocages.slice(0, 3).map((b) => <MissionBloquee key={b.id} b={b} />)}
+      {envois.map((p) => <EnvoyerApresPreparation key={p.missionId} {...p} compact />)}
 
       <OngletsDossier sousDossiers={sousDossiers?.length ?? 0} />
 
