@@ -4,7 +4,7 @@ import { useActionState, useMemo, useState, type ReactNode } from "react";
 import { confierTache, type EtatConfier } from "./actions";
 import { QuestionsAjouteesTache } from "./QuestionsAjoutees";
 import { PERIODES, RESULTATS, SOURCES, TYPES_PERIMETRE, recapitulatif, type Resultat } from "@/lib/tache-confier";
-import { questionsUtiles, type ContexteQuestions, type QuestionTache } from "@/lib/tache-questions";
+import { ORIGINE_DEJA_DONNEE, questionsUtiles, type ContexteQuestions, type QuestionTache } from "@/lib/tache-questions";
 import { DEPART_MATIN, jourEnClair, premierJour, repetitionEnClair, type Frequence } from "@/lib/tache-lancement";
 import type { CleParcours } from "@/lib/tache-confier";
 import {
@@ -136,6 +136,8 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
 
   return (
     <form action={action} className="conf-form" aria-busy={pending || undefined}
+      // Entrée dans un champ n'envoie rien (le premier bouton serait « Enregistrer en attente ») : l'opticien choisit son bouton
+      onKeyDown={(e) => { if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT") e.preventDefault(); }}
       onSubmit={(e) => { const m = verifier(etapes.length - 1) || manque(etapes.length) || (quand === "date" && !le ? "Choisissez la date de départ." : ""); if (m) { e.preventDefault(); setAlerte(m); } }}>
       <input type="hidden" name="genre" value={d.genre} />
       {d.dossier && <input type="hidden" name="dossier_id" value={d.dossier.id} />}
@@ -193,7 +195,7 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
                 <dl className="conf-connu">{questions.connues.map((c) => <div key={c.question.id}>
                   <dt>{c.question.label}</dt>
                   <dd>{c.valeur} <small className="muted">· {c.origine}</small>
-                    {c.question.source === "magasin" && !c.question.fixe && c.question.type !== "pec" && <details className="conf-modifier">
+                    {(c.question.source === "magasin" || c.origine === ORIGINE_DEJA_DONNEE) && !c.question.fixe && c.question.type !== "pec" && <details className="conf-modifier">
                       <summary>Modifier pour ce dossier</summary>
                       <Champ q={c.question} valeur={saisies[c.question.id] ?? ""} changer={(v) => setSaisies({ ...saisies, [c.question.id]: v })} />
                     </details>}
@@ -306,12 +308,14 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
             {etape > 0 && <button type="button" className="secondary" onClick={() => aller(etape - 1)}>Retour</button>}
             {!derniere && <button type="button" onClick={() => aller(etape + 1)}>Suivant</button>}
             {derniere && <div className="conf-boutons">
-              <button name="mode" value="attente" className="secondary" disabled={pending}>Enregistrer en attente</button>
+              {quand === "maintenant" && <button name="mode" value="attente" className="secondary" disabled={pending}>Enregistrer en attente</button>}
               {d.genre === "dossier" && <button name="mode" value="preparer" className="secondary" disabled={pending}>Préparer sans envoyer</button>}
               <button name="mode" value="confier" disabled={pending}>{pending ? "Envoi…" : "Confier à Miya"}</button>
             </div>}
           </div>
-          {derniere && <p className="muted conf-aide-boutons">« Enregistrer en attente » garde la demande sans la lancer : vous la lancez depuis « Missions de Miya ».
+          {derniere && <p className="muted conf-aide-boutons">{quand === "maintenant"
+            ? "« Enregistrer en attente » garde la demande sans la lancer : vous la lancez depuis « Missions de Miya »."
+            : "Avec une date, « Confier à Miya » garde la mission prévue jusqu’à ce jour. Pour la garder sans date, choisissez « Maintenant » puis « Enregistrer en attente »."}
             {d.genre === "dossier" ? " « Préparer sans envoyer » : Miya prépare tout et n’envoie rien." : ""}</p>}
         </div>
 
