@@ -1,6 +1,7 @@
 // Ce qu'une mission lancée depuis un dossier emporte : le dossier mis en texte pour le robot, les noms que le
 // dossier donne (mutuelle, plateforme) et les choix de la vente. Fonctions pures : aucune lecture de base ici.
 import { CHAMPS, ETAPE_LIBELLE } from "./dossiers";
+import { libelleEtapeDossier } from "./facture-logiciel";
 import { consigneCommande, estChoixVente } from "./vente";
 import { siteNomme } from "./versions-action";
 import { etatEnvoi } from "./statut-demande";
@@ -138,7 +139,10 @@ export function lignePec(pec: PecMission | null | undefined): string | null {
  * la vente, dernière demande de prise en charge et pièces jointes. Rien n'est inventé : une information absente
  * du dossier est dite absente, jamais remplacée.
  */
-export function contexteDossier(d: { dossier: DossierMission; pec?: PecMission | null; pieces?: readonly PieceMission[]; piecesNonJointes?: number }): string {
+/** Une facture du dossier, telle que la mission la reçoit (numéro, état, envoi à la mutuelle). */
+export type FactureMission = { numero: string; statut: string; details?: unknown };
+
+export function contexteDossier(d: { dossier: DossierMission; pec?: PecMission | null; pieces?: readonly PieceMission[]; piecesNonJointes?: number; factures?: readonly FactureMission[] }): string {
   const champs = objet(d.dossier.champs), vente = objet(champs.vente);
   const { plateformes, mutuelles } = nomsDuDossier(champs, d.pec);
   const remplis = CHAMPS.filter((c) => c.id !== "mutuelle" && dit(champs[c.id])).map((c) => `- ${c.label} : ${dit(champs[c.id])}`);
@@ -157,7 +161,8 @@ export function contexteDossier(d: { dossier: DossierMission; pec?: PecMission |
   return [
     `Client : ${d.dossier.titre}`,
     dit(d.dossier.type) && `Type de dossier : ${dit(d.dossier.type)}`,
-    dit(d.dossier.etape) && `Étape du dossier dans Miya : ${ETAPE_LIBELLE[dit(d.dossier.etape)] ?? dit(d.dossier.etape)}`,
+    dit(d.dossier.etape) && `Étape du dossier dans Miya : ${libelleEtapeDossier(dit(d.dossier.etape), ETAPE_LIBELLE, d.factures ?? [])}`,
+    ...lignesFactures(d.factures ?? []),
     `Mutuelle : ${mutuelles.join(", ") || "non indiquée dans le dossier (à lire sur la carte du client ou dans le logiciel)"}`,
     `Plateforme de tiers payant : ${plateformes.join(", ") || "non indiquée dans le dossier (à lire sur la carte du client, sans en choisir une au hasard)"}`,
     remplis.length ? `Champs du dossier :\n${remplis.join("\n")}` : "",
@@ -175,4 +180,16 @@ export function contexteDossier(d: { dossier: DossierMission; pec?: PecMission |
         (d.piecesNonJointes ? `. ${d.piecesNonJointes} pièce(s) plus ancienne(s) restent dans le dossier, non jointes.` : "")
       : "Pièces du dossier : aucune pièce enregistrée dans Miya.",
   ].filter(Boolean).join("\n");
+}
+
+/**
+ * Les factures émises du dossier, dites au robot : leur numéro, et si elles sont déjà envoyées à la mutuelle. Une facture
+ * enregistrée dans Miya existe dans le logiciel : ne jamais la refaire ; « pas encore envoyée » : l'envoi reste à faire.
+ */
+export function lignesFactures(factures: readonly FactureMission[]): string[] {
+  return factures.filter((f) => !["brouillon", "annulee"].includes(f.statut) && f.numero).slice(0, 3).map((f) => {
+    const envoi = (f.details && typeof f.details === "object" ? (f.details as Record<string, unknown>).envoi_mutuelle : undefined);
+    const etat = envoi === "a_faire" ? " : pas encore envoyée à la mutuelle" : envoi === "envoyee" ? " : déjà envoyée à la mutuelle" : "";
+    return `Facture n°${f.numero} déjà faite dans le logiciel (ne jamais la refaire)${etat}.`;
+  });
 }

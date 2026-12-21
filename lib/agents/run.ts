@@ -162,9 +162,13 @@ async function chargerContexte(
 
   const champsFacture = "numero, client_nom, date_emission, echeance, montant_ttc, part_secu, part_mutuelle, reste_a_charge, montant_paye, statut";
   if (besoins.includes("impayes")) {
-    const { data } = await db.from("factures").select(champsFacture).eq("owner_id", ownerId)
+    const { data } = await db.from("factures").select(`${champsFacture}, details`).eq("owner_id", ownerId)
       .in("statut", ["emise", "payee_partiel", "en_retard"]).order("date_emission");
-    ctx.impayes = data ?? [];
+    // Une facture pas encore envoyée à la mutuelle, ou dont le montant reste à compléter, n'est pas un impayé
+    ctx.impayes = ((data ?? []) as Record<string, unknown>[]).filter((f) => {
+      const d = (f.details ?? {}) as Record<string, unknown>;
+      return d.envoi_mutuelle !== "a_faire" && d.montant_a_completer !== true;
+    }).map(({ details: _details, ...f }) => f);
   }
   if (besoins.includes("facture") && input.facture_id) {
     const { data } = await db.from("factures").select(`${champsFacture}, details`)

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Bell, ChevronRight, Clock, CornerDownRight, FolderOpen, Info, MessageCircle, Plus, Search, Trash2 } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
+import { dossiersFactureNonEnvoyee, FACTURE_PAS_ENVOYEE } from "@/lib/facture-logiciel";
 import { ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
 import { sansEmoji } from "@/lib/affichage-texte";
 import {
@@ -28,8 +29,8 @@ const euros = (v?: string) => {
 
 /** Étape : libellé sobre ; seule l'attente de document (attention) et le payé (succès) sont colorés. */
 const TON: Record<string, string> = { attente_document: "attention", paye: "succes" };
-function EtapeChip({ etape }: { etape: string }) {
-  return <span className={`chip ${TON[etape] ?? ""}`}>{ETAPE_LIBELLE[etape] ?? etape}</span>;
+function EtapeChip({ etape, libelle }: { etape: string; libelle?: string }) {
+  return <span className={`chip ${TON[etape] ?? ""}`}>{libelle ?? ETAPE_LIBELLE[etape] ?? etape}</span>;
 }
 
 type Suivi = { etat: EtatDossier; plateforme: string | null; file: FileDossier };
@@ -67,7 +68,7 @@ export default async function DossiersPage({ searchParams }: {
   searchParams: Promise<{ vue?: string; nom?: string; q?: string; etape?: string; clos?: string; corbeille?: string; plateforme?: string; etat?: string }>;
 }) {
   const { vue = "liste", nom = "", q = "", etape = "", clos, corbeille, plateforme = "", etat = "" } = await searchParams;
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
 
   // Une lecture pour la liste, une pour la file de Miya. Si la lecture détaillée échoue, la liste d'avant
   // reste affichée telle quelle, sans état ni file.
@@ -138,6 +139,8 @@ export default async function DossiersPage({ searchParams }: {
 
   // Une ligne par dossier, chaque dossier une seule fois : le compteur est le nombre de lignes
   const lignes = lignesDossiers(dossiers);
+  // « Facturé » ne veut pas dire « envoyé » : les dossiers dont la facture n'est pas encore partie chez la mutuelle
+  const nonEnvoyees = await dossiersFactureNonEnvoyee(supabase, user.id, tous.filter((d) => d.etape === "facture").map((d) => d.id));
   const titres = new Map(tous.map((d) => [d.id, d.titre]));
   const sousDossiers = dossiers.filter((d) => d.parent_id).length;
 
@@ -250,6 +253,7 @@ export default async function DossiersPage({ searchParams }: {
       ) : vue === "tableau" ? (
         <Tableau dossiers={dossiers.map(({ suivi, ...d }) => ({
           ...d,
+          libelleFacture: nonEnvoyees.has(d.id) ? FACTURE_PAS_ENVOYEE : undefined,
           suivi: suivi ? {
             libelle: suivi.etat.libelle, ton: suivi.etat.ton,
             miya: suivi.file?.genre === "opticien" ? "Miya attend votre réponse" : suivi.file?.genre === "en_cours" ? "Miya y travaille"
@@ -284,7 +288,7 @@ export default async function DossiersPage({ searchParams }: {
                         <small className="suivi-sous">{d.type}{d.parent_id && !niveau ? ` · sous-dossier de ${titres.get(d.parent_id) ?? "un dossier masqué par les filtres"}` : ""}</small>
                         <small className="suivi-sous date">Mis à jour le {date(d.updated_at)}</small>
                       </td>
-                      <td><EtapeChip etape={d.etape} /></td>
+                      <td><EtapeChip etape={d.etape} libelle={nonEnvoyees.has(d.id) ? FACTURE_PAS_ENVOYEE : undefined} /></td>
                       <td>
                         {d.champs.mutuelle || vide}
                         {s && <small className="suivi-sous">{s.plateforme ?? "Plateforme non renseignée"}</small>}
@@ -331,7 +335,7 @@ export default async function DossiersPage({ searchParams }: {
                       <ChevronRight size={20} strokeWidth={1.75} aria-hidden />
                     </Link>
                     <p className="carte-pastilles">
-                      <span className="sr-only">Étape : </span><EtapeChip etape={d.etape} />
+                      <span className="sr-only">Étape : </span><EtapeChip etape={d.etape} libelle={nonEnvoyees.has(d.id) ? FACTURE_PAS_ENVOYEE : undefined} />
                       {s && <><span className="sr-only">État de traitement : </span>{etatChip(s)}</>}
                     </p>
                     {s && <p className="carte-raison">{sansEmoji(s.etat.raison)}</p>}

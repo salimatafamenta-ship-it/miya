@@ -9,8 +9,10 @@ const aujourdhui = () => new Date().toISOString().slice(0, 10);
 
 /** Quotidien : passe les factures échues en retard et prépare les relances. */
 export async function jobRelances(db: SupabaseClient, ownerId: string) {
+  // Une facture pas encore envoyée à la mutuelle, ou au montant à compléter, n'a pas d'échéance : jamais en retard
   await db.from("factures").update({ statut: "en_retard" })
-    .eq("owner_id", ownerId).in("statut", ["emise", "payee_partiel"]).lt("echeance", aujourdhui());
+    .eq("owner_id", ownerId).in("statut", ["emise", "payee_partiel"]).lt("echeance", aujourdhui())
+    .or("details->>envoi_mutuelle.is.null,details->>envoi_mutuelle.neq.a_faire");
 
   const { data: retards } = await db.from("factures")
     .select("id, numero, client_nom, montant_ttc, montant_paye")

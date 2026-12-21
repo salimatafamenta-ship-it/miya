@@ -103,10 +103,12 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string, ch
 export async function dossierPourMission(db: SupabaseClient, ownerId: string, dossierId: string) {
   const { data: dossier } = await db.from("dossiers").select("titre, type, etape, champs").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
   if (!dossier) return null;
-  const [{ data: pecs }, { data: docs }] = await Promise.all([
+  const [{ data: pecs }, { data: docs }, { data: factures }] = await Promise.all([
     db.from("prises_en_charge").select("statut, numero_pec, organisme, plateforme, montant_demande, montant_accorde, date_validite, motif, updated_at, details")
       .eq("dossier_id", dossierId).eq("owner_id", ownerId).order("created_at", { ascending: false }).limit(1),
     db.from("documents").select("id, nom, expire_le").eq("dossier_id", dossierId).eq("owner_id", ownerId).order("created_at", { ascending: false }),
+    // Les factures du dossier : le robot sait qu'elles existent dans le logiciel et si elles sont envoyées
+    db.from("factures").select("numero, statut, details").eq("dossier_id", dossierId).eq("owner_id", ownerId).order("created_at", { ascending: false }).limit(5),
   ]);
   const pec = ((pecs ?? [])[0] as PecMission | undefined) ?? null;
   // Seulement les pièces encore présentes : une ordonnance temporaire dont le délai est passé n'est plus jointe
@@ -115,7 +117,7 @@ export async function dossierPourMission(db: SupabaseClient, ownerId: string, do
     .filter((d) => !d.expire_le || d.expire_le > maintenant).map(({ id, nom }) => ({ id, nom }));
   const pieces = toutes.slice(0, MAX_PIECES_MISSION);
   return {
-    contexte: contexteDossier({ dossier: dossier as { titre: string; type: string | null; etape: string | null; champs: unknown }, pec, pieces, piecesNonJointes: toutes.length - pieces.length }),
+    contexte: contexteDossier({ dossier: dossier as { titre: string; type: string | null; etape: string | null; champs: unknown }, pec, pieces, piecesNonJointes: toutes.length - pieces.length, factures: (factures ?? []) as { numero: string; statut: string; details?: unknown }[] }),
     documentIds: pieces.map((p) => p.id), vente: venteDuDossier(dossier.champs), noms: nomsDuDossier(dossier.champs, pec),
   };
 }

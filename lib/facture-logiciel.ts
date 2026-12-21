@@ -348,3 +348,24 @@ export function envoiEnregistre(f: { statut: string; details?: unknown }, envoye
   if (d.envoi_mutuelle !== "a_faire") return { erreur: "Cette facture n’attend pas d’envoi : rechargez la page pour voir son état." };
   return { details: { ...d, envoi_mutuelle: "envoyee", envoyee_le: envoyeeLe }, echeance: d.montant_a_completer === true ? null : echeanceApresEnvoi(envoyeeLe) };
 }
+
+/**
+ * Parmi ces dossiers, ceux dont une facture émise n'est pas encore envoyée à la mutuelle (`envoi_mutuelle = "a_faire"`),
+ * pour afficher « Facturé · pas encore envoyé » dans les listes. Lecture limitée au magasin ; en cas d'erreur, aucun
+ * dossier (l'affichage d'avant reste).
+ */
+export async function dossiersFactureNonEnvoyee(db: SupabaseClient, ownerId: string | null, dossierIds: readonly string[]): Promise<Set<string>> {
+  const ids = [...new Set(dossierIds.filter(Boolean))];
+  const sortie = new Set<string>();
+  for (let i = 0; i < ids.length; i += 200) {
+    let q = db.from("factures").select("dossier_id, statut, details").in("dossier_id", ids.slice(i, i + 200))
+      .eq("details->>envoi_mutuelle", "a_faire");
+    if (ownerId) q = q.eq("owner_id", ownerId);
+    const { data, error } = await q;
+    if (error) return new Set();
+    for (const f of (data ?? []) as { dossier_id: string | null; statut: string; details?: unknown }[]) {
+      if (f.dossier_id && factureNonEnvoyee([f])) sortie.add(f.dossier_id);
+    }
+  }
+  return sortie;
+}

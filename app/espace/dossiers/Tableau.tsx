@@ -10,6 +10,8 @@ export type CarteDossier = {
   id: string; titre: string; etape: string; resume: string;
   champs: Record<string, string>; updated_at: string; taches: number;
   type?: string; parent_id?: string | null;
+  /** Étape « facture » dont la facture n'est pas encore envoyée à la mutuelle : libellé à afficher à la place. */
+  libelleFacture?: string;
   /** État de traitement de la demande et file de Miya (calculés par la page). */
   suivi?: { libelle: string; ton: string; miya?: string };
 };
@@ -43,7 +45,7 @@ export function Tableau({ dossiers }: { dossiers: CarteDossier[] }) {
                 onDragStart={(e) => e.dataTransfer.setData("text/plain", d.id)}>
                 <strong>{d.titre}</strong>
                 {(d.parent_id || (d.type && d.type !== "Lunettes")) && <span className="muted carte-type">{d.parent_id && <CornerDownRight size={13} strokeWidth={1.6} aria-label="Sous-dossier" />}{d.type}</span>}
-                {d.etape === "facture" && <span className="chip">Facturé · attente paiement</span>}
+                {d.etape === "facture" && <span className="chip">{d.libelleFacture ?? "Facturé · attente paiement"}</span>}
                 {d.suivi && (
                   <span className="carte-suivi-kanban">
                     <span className={`chip ${d.suivi.ton}`}>{d.suivi.libelle}</span>
