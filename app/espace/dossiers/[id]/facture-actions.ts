@@ -5,6 +5,7 @@ import { z } from "zod";
 import { requireUser } from "@/lib/supabase/server";
 import { appliquerEmission, emissionParOpticien, MISSIONS_ARRETEES, type FactureBrouillon } from "@/lib/facture-emission";
 import type { RetourActionProtegee } from "@/components/FormulaireActionProtegee";
+import { enregistrerFactureLogiciel, jourParis, montantSaisi } from "@/lib/facture-logiciel";
 
 /**
  * « J'ai vérifié, la facture existe dans le logiciel » : l'opticien donne le numéro du logiciel d'une facture préparée
@@ -29,4 +30,35 @@ export async function confirmerFactureDansLogiciel(dossierId: string, factureId:
   if (!(await appliquerEmission(supabase, e, user.id))) return { ok: false, message: "La facture n’a pas pu être confirmée : rechargez la page pour voir son état." };
   revalidatePath(`/espace/dossiers/${dossierId}`);
   return { ok: true, message: "Facture confirmée : elle est maintenant émise." };
+}
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * « Facture déjà faite dans le logiciel » : l'opticien enregistre dans Miya une facture qu'il (ou le robot) a créée
+ * dans le logiciel du magasin. Même enregistrement que la facture retrouvée automatiquement (lib/facture-logiciel.ts) :
+ * dossier du compte seulement, numéro déjà connu dans le dossier refusé, aucun montant deviné.
+ */
+export async function enregistrerFactureDejaFaite(dossierId: string, form: FormData): Promise<RetourActionProtegee> {
+  const { supabase, user } = await requireUser();
+  if (!z.uuid().safeParse(dossierId).success) return { ok: false, message: "Dossier invalide." };
+  const { data: dossier } = await supabase.from("dossiers").select("id").eq("id", dossierId).eq("owner_id", user.id).maybeSingle();
+  if (!dossier) return { ok: false, message: "Ce dossier n’est pas accessible." };
+  const aujourdhui = jourParis(new Date());
+  const date = String(form.get("date") ?? "").trim() || aujourdhui;
+  if (!DATE.test(date) || Number.isNaN(new Date(`${date}T00:00:00Z`).getTime())) return { ok: false, message: "Vérifiez la date de la facture." };
+  if (date > aujourdhui) return { ok: false, message: "La date de la facture ne peut pas être dans le futur." };
+  const montantTtc = montantSaisi(form.get("montant_ttc"));
+  const partMutuelle = montantSaisi(form.get("part_mutuelle"));
+  if (Number.isNaN(montantTtc) || Number.isNaN(partMutuelle)) return { ok: false, message: "Écrivez les montants en euros, par exemple 420 ou 420,50 (ou laissez-les vides)." };
+  if (montantTtc != null && partMutuelle != null && partMutuelle > montantTtc) return { ok: false, message: "La part mutuelle ne peut pas dépasser le montant TTC." };
+  const r = await enregistrerFactureLogiciel(supabase, user.id, {
+    dossierId, numero: String(form.get("numero") ?? ""), date, montantTtc, partMutuelle, par: "opticien",
+    // Déjà envoyée à la mutuelle : le délai de paiement part de la date de la facture
+    envoyeeLe: form.get("envoyee") === "oui" ? date : null,
+  });
+  if (!r.ok) return r;
+  revalidatePath(`/espace/dossiers/${dossierId}`);
+  revalidatePath("/espace/factures");
+  return { ok: true, message: "Facture enregistrée dans Miya." };
 }
