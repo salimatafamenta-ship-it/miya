@@ -97,9 +97,12 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
   // « Documents » comme si l'opticien les avait déposées. Une valeur sans champ affiché pour ce départ est montrée à part.
   const [nonPlaces, setNonPlaces] = useState<string[]>([]);
   const [initiales, setInitiales] = useState<Record<string, string>>({});
+  const prerempliPose = useRef(false);
   useEffect(() => {
     const f = form.current;
-    if (!prerempli || !f) return;
+    // Une seule fois, même si l'effet est rejoué (mode strict en développement) : les pièces ne sont jamais déposées deux fois
+    if (!prerempli || !f || prerempliPose.current) return;
+    prerempliPose.current = true;
     const valeurs: Record<string, string> = { ...prerempli.client.valeurs, ...(org ? { mutuelle: org.mutuelle, plateforme: org.plateforme } : {}),
       ...(org?.plateformeAutre ? { plateforme_autre: org.plateformeAutre } : {}) };
     setInitiales(valeurs);

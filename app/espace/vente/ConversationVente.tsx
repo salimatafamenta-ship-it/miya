@@ -236,7 +236,7 @@ function Existants({ c }: { c: ClientConversation }) {
           <small>{d.type} · {d.etape}{d.majLe ? ` · mis à jour le ${jour(d.majLe)}` : ""} · {CERTITUDE[d.certitude]}</small></span>
         <span className="vente-conv-gestes">
           <Link href={`/espace/dossiers/${d.id}`} className="btn secondaire petit">Compléter ce dossier</Link>
-          <Link href={`/espace/confier/dossier?dossier=${d.id}`} className="link" title="Confier une tâche à Miya sur ce dossier">Dossier existant</Link>
+          <Link href={`/espace/confier/dossier?dossier=${d.id}`} className="btn fantome petit" title="Confier une tâche à Miya sur ce dossier">Dossier existant</Link>
           {d.mission && <Reprise mission={d.mission} />}
         </span>
       </li>)}
