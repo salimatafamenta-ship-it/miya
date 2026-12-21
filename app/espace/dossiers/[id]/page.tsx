@@ -29,7 +29,7 @@ import { AGENTS } from "@/lib/agents/definitions";
 import { etatEnvoi, LIBELLE_PREUVE } from "@/lib/statut-demande";
 import {
   NON_RENSEIGNE, blocageMission, classementDossier, classerDocument, documentsManquants, echeanceDossier, etapesFacture,
-  etatParcours, euro, jour, prochaineAction, resolutionBlocage, vuesEquipement, vuesPriseEnCharge, type Blocage, type LigneInfo,
+  etatParcours, euro, jour, prochaineAction, resolutionBlocage, vuesEquipement, vuesPriseEnCharge, STATUT_PREVUE, type Blocage, type LigneInfo,
 } from "@/lib/fiche-dossier";
 
 const LIBELLE_AGENT = new Map<string, string>([
@@ -64,6 +64,7 @@ import { pointsDisponibles, type ParcoursPoints, type PlanProcessus } from "@/li
 import { PointsDossier } from "./PointsDossier";
 import type { ChoixVente } from "@/lib/vente";
 import { questionsAjouteesDuDossier } from "@/lib/formulaire-vente";
+import { CLE_DOSSIER_QUESTIONS, reponsesTacheEnregistrees } from "@/lib/formulaire-taches";
 import { estPrevue, libellePrevue, lireLancement, maintenantParis } from "@/lib/tache-lancement";
 
 type VenteDossier = ChoixVente & {
@@ -211,6 +212,10 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const parcours = (d.champs as { parcours_points?: ParcoursPoints } | null)?.parcours_points;
   // Réponses aux questions ajoutées par la créatrice dans Nouvelle vente, rangées par onglet (gardées même si la question a disparu depuis)
   const ajoutees = questionsAjouteesDuDossier(d.champs);
+  // Réponses aux questions ajoutées des formulaires de tâche (« Dossier existant »), gardées dans le dossier : libellé et valeur, jamais la consigne
+  const ajouteesTaches: LigneInfo[] = reponsesTacheEnregistrees((d.champs as Record<string, unknown> | null)?.[CLE_DOSSIER_QUESTIONS])
+    .map((r) => ({ label: r.libelle, valeur: r.valeur }));
+  const informationsAjoutees = [...(ajoutees["vue-ensemble"] ?? []), ...ajouteesTaches];
   const processus = parcours?.processus ?? vente?.processus;
   const choixPoints = processus ? [] : await pointsDisponibles(supabase, user.id, "existant");
   // Le magasin pilote garde le rejeu surveillé et son découpage d'avant ; ailleurs, une étape part en mission ordinaire
@@ -225,7 +230,10 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const refus = processus && suivante && magasin
     ? refusDuMagasin(processus.plan, suivante, magasin.parametres as Record<string, unknown> | null, magasin.autonomie as string | null) : null;
   const formulaire = suivante ? formulaireEtape(suivante, pilote, refus) : null;
-  const etatDuParcours = etatParcours({ etapes: etapesProcessus, statuts: statutProcessus, confirmees, missionsDossier: missions.map((m) => m.statut) });
+  // Une mission prévue à une date est « Mission prévue · Prévue le … », jamais « à valider »
+  const statutVu = (m: MissionLue) => (prevueLe(m) ? STATUT_PREVUE : m.statut);
+  const etatDuParcours = etatParcours({ etapes: etapesProcessus, statuts: new Map(missions.map((m) => [m.id, statutVu(m)])), confirmees,
+    missionsDossier: missions.map(statutVu), prevues: new Map(prevues.map((p) => [p.id, p.libelle])) });
   const etapeBloquee = etapesProcessus.find((e) => e.blocage && !confirmees.has(e.id) && statutProcessus.get(e.id) !== "terminee");
   const resolution = etapeBloquee?.blocage ? resolutionBlocage(etapeBloquee.blocage) : null;
   // Mission du robot en cours : son écran s'affiche en direct en haut de la fiche
@@ -426,9 +434,9 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             </form>
           </InfosDossier>
 
-          {ajoutees["vue-ensemble"] && <section className="carte">
+          {informationsAjoutees.length > 0 && <section className="carte">
             <h2>Informations ajoutées</h2>
-            <Lignes lignes={ajoutees["vue-ensemble"]} />
+            <Lignes lignes={informationsAjoutees} />
           </section>}
 
           <section className="carte">

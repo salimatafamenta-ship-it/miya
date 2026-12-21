@@ -81,6 +81,24 @@ function VoirVente({ page }: { page: string | undefined }) {
   );
 }
 
+/**
+ * « Dossier existant » et « Tâche du magasin », « Voir comme l'opticien » : le vrai écran « Confier une tâche », avec
+ * le brouillon ou la version publiée, dans un nouvel onglet. Les envois y sont coupés.
+ */
+function VoirTache({ cle }: { cle: string }) {
+  const [version, setVersion] = useState("brouillon");
+  const lien = `/espace/admin/formulaires/${encodeURIComponent(cle)}/apercu${version === "publie" ? "?version=publie" : ""}`;
+  return (
+    <div className="fm-voir">
+      <select aria-label="Version de l’aperçu" value={version} onChange={(e) => setVersion(e.target.value)}>
+        <option value="brouillon">Avec mon brouillon</option>
+        <option value="publie">Version publiée</option>
+      </select>
+      <a className="btn secondary" href={lien} target="_blank" rel="noopener" title="Le vrai écran « Confier une tâche ». Rien n’y est enregistré ni envoyé.">Voir comme l’opticien</a>
+    </div>
+  );
+}
+
 /** Un texte enregistré quand on quitte le champ (ou avec Entrée pour une ligne). */
 function Texte({ label, valeur, valider, zone, aide, desactive }: { label: string; valeur: string; valider: (v: string) => void; zone?: boolean; aide?: string; desactive?: boolean }) {
   const [v, setV] = useState(valeur);
@@ -210,6 +228,7 @@ export function Editeur({ cle, titre, base, initial, disponible, probleme, magas
         <div className="fm-actions">
           {magasins && <VoirCommeOpticien magasins={magasins} page={blocSel?.bloc.id} />}
           {cle === "vente" && <VoirVente page={blocSel?.bloc.id} />}
+          {(cle === "dossier_existant" || cle === "tache_magasin") && <VoirTache cle={cle} />}
           <button type="button" disabled={lecture || occupe || !modifs.length} onClick={() => setConfirmation("publier")}>Publier</button>
           <button type="button" className="secondary" disabled={lecture || occupe || !modifs.length} onClick={() => setConfirmation("annuler")}>Annuler mes modifications</button>
           <button type="button" className="secondary" disabled={lecture || occupe || !etat.precedent} onClick={() => setConfirmation("revenir")}>Revenir à la version précédente</button>

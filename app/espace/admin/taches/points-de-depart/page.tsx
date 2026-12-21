@@ -12,10 +12,12 @@ import { conditionsManquantes, type Methode, type PointDepart } from "@/lib/poin
 import { formationTache, methodePourMagasin, type EssaiCatalogue } from "@/lib/catalogue-miya";
 import { etapesDe } from "@/lib/taches-miya";
 import {
-  BROUILLONS, CHOIX_DEPART, PARCOURS, autorisationsDuChoix, autorisationsSansEnvoi, blocAutorisationsVente, choixDepart, choixPourMagasin, consignesDuChoix, etapeDuChoix, etapeDuDepart, lireChoix,
+  BROUILLONS, CHOIX_DEPART, PARCOURS, autorisationsDuChoix, brouillonPourMagasin, autorisationsSansEnvoi, blocAutorisationsVente, choixDepart, choixPourMagasin, consignesDuChoix, etapeDuChoix, etapeDuDepart, lireChoix,
   reglagesDuChoix, type ChoixPropose, type LigneBrouillon,
 } from "@/lib/departs";
 import { lignesDeparts } from "@/lib/departs-serveur";
+import { venteRegleePubliee } from "@/lib/formulaire-vente-serveur";
+import { lignesQuestionsApercu } from "@/lib/apercu-vente";
 import { niveauxDemandes } from "@/lib/points-depart";
 import { RESPONSABLES_VERRES, TYPES_OPTIQUES, suiteDeVente } from "@/lib/vente";
 import { ETAPE_LIBELLE } from "@/lib/dossiers";
@@ -61,13 +63,14 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
   // Les accès du magasin choisi, lus côté serveur et limités à ce magasin (ni identifiant ni mot de passe).
   // Ses réglages (réponses sur ses plateformes, logiciel, autorisations), lus pour ce seul magasin.
   // « Où en est le dossier ? » tel que l'opticien de ce magasin le voit : la même fonction que « Nouvelle vente ».
-  const [accesMagasin, { data: essais }, { data: reglagesMagasin }, defautsPlateformes, lignesVente] = await Promise.all([
+  const [accesMagasin, { data: essais }, { data: reglagesMagasin }, defautsPlateformes, lignesVente, venteFormulaire] = await Promise.all([
     accesDuMagasin(magasinActif),
     admin.from("missions").select("id, type, statut, donnees, resultat, created_at").in("owner_id", [...new Set([user.id, magasinActif])])
       .not("donnees->>savoir_faire_id", "is", null).order("created_at", { ascending: false }).limit(500),
     admin.from("magasins").select("parametres, autonomie").eq("owner_id", magasinActif).maybeSingle(),
     chargerDefautsPlateformes(admin),
     lignesDeparts(),
+    venteRegleePubliee({ pourOpticien: false }),
   ]);
   const proposes = choixPourMagasin(lignesVente, magasinActif);
   const propose = (id: string) => proposes.find((x) => x.id === id);
@@ -197,10 +200,17 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
   const missionPrevue = Boolean(c) && etatDepart(r, suiteOpticien === "mission" ? "mission" : "preparation", { proprietaire }).etat === "mission";
   // Les autorisations de la vente, calculées comme creerVente : le seul bloc d'autorisations de la mission
   const responsableVerres = vente.commande?.responsable;
+  // La ligne reliée au choix, telle que creerVente la retient pour ce magasin : son parcours est celui réellement lancé
+  const ligneReliee = variante.cible.point && brouillonPourMagasin(pointSuivi as LigneBrouillon | undefined, magasinActif) ? pointSuivi : undefined;
   const autorisations = c ? autorisationsDuChoix(c.id, {
     equipement: vente.equipement, commande: responsableVerres === RESPONSABLES_VERRES[0] ? "miya" : responsableVerres ? "opticien" : null,
     commandePartie: variante.commandePartie, derogation: vente.typeOptique === TYPES_OPTIQUES[1],
+    // Comme Nouvelle vente : les opérations du parcours relié par la créatrice, s'il n'est pas celui prévu pour ce choix
+    parcoursLance: ligneReliee && ligneReliee.processus_id
+      ? { id: ligneReliee.processus_id, operations: operationsDuSavoir({ id: ligneReliee.processus_id }) } : null,
   }, parametresMagasin, autonomieMagasin) : null;
+  // Les questions ajoutées au formulaire « Nouvelle vente » (version publiée), écrites au robot avec leurs consignes
+  const questionsVente = lignesQuestionsApercu(venteFormulaire, pc.id);
   const lignesAut = autorisations ? autorisationsSansEnvoi(autorisations.lignes, autorisations.preparerSeulement) : [];
   // Ce que le formulaire demande pour ce cas (niveaux réglés sur la ligne reliée)
   const demandesCas = reglagesCas ? niveauxDemandes([reglagesCas], vente).map((n) =>
@@ -225,6 +235,7 @@ export default async function PointsDepartPage({ searchParams }: { searchParams:
       const consignes = mission
         ? consignesRobot(c.id, { commandePartie: variante.commandePartie, dejaRealise, brouillon: r.genre === "point", parcours: { etapes: etapesDe(t) }, titres,
           ra: variante.cible.depart === "ra", apresAccord: habitudesVente(parametresMagasin).apresAccord, label: pc.label })
+          .concat(questionsVente ? ["", ...questionsVente.split("\n")] : [])
         : undefined;
       const principaleAut = autorisations?.principale;
       const garde = mission ? {

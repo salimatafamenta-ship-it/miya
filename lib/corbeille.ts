@@ -1,6 +1,6 @@
 // Corbeille des dossiers clients : règles de sécurité (module pur, testé dans tests/corbeille.test.ts).
 // Un dossier ne part pas à la corbeille tant qu'une mission du robot le concerne ; une prise en charge déjà
-// envoyée ou une facture demande une seconde confirmation, en les nommant.
+// envoyée, une facture émise ou une facture préparée par Miya demande une seconde confirmation, en les nommant.
 
 /** Missions terminées : tout autre statut veut dire que le robot travaille, attend ou peut reprendre. */
 export const MISSIONS_FINIES = ["terminee", "echec", "annulee"];
@@ -30,6 +30,11 @@ export function verifierSuppression(c: ContenuDossier): Verdict {
   if (pecs) avertissements.push(`${pluriel(pecs, "prise en charge déjà envoyée à un organisme", "prises en charge déjà envoyées à un organisme")}`);
   const factures = c.factures.filter((f) => !FACTURES_SANS_EFFET.includes(f.statut ?? "brouillon")).length;
   if (factures) avertissements.push(`${pluriel(factures, "facture émise", "factures émises")}`);
+  // Une facture « brouillon » est préparée par Miya (lib/facture-emission.ts) : sa mission l'a peut-être déjà créée dans le logiciel
+  const preparees = c.factures.filter((f) => f.statut === "brouillon").length;
+  if (preparees) {
+    avertissements.push(`${pluriel(preparees, "facture préparée par Miya, peut-être déjà créée dans le logiciel", "factures préparées par Miya, peut-être déjà créées dans le logiciel")}`);
+  }
   return { bloque, avertissements };
 }
 

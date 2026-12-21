@@ -51,9 +51,9 @@ export default async function TachesMiya({ searchParams }: { searchParams: Promi
   const parcours: LigneParcours[] = lignes.filter((t) => t.declencheur !== "etape").sort(parTitre).map((t) => {
     const chaine = chaineParcours({ id: t.id, etapes: t.etapes }, catalogue, (liens ?? []) as LienVersion[]);
     const ids = chaine.maillons.flatMap((m) => (m.id && !m.arret && idsActions.has(m.id) ? [m.id] : []));
-    // « 15 en tout, dont 6 reliées » : affiché sous le nom du parcours choisi
-    const compte = chaine.compte.enTout ? ` · ${phraseCompteCourte(chaine.compte)}` : "";
-    return { id: t.id, titre: t.titre, publie: Boolean(t.publie), libelle: `${t.formation.libelle}${compte}`, actions: [...new Set(ids)] };
+    // « 15 en tout, dont 6 reliées » : affiché sous le nom de chaque parcours de la liste
+    return { id: t.id, titre: t.titre, publie: Boolean(t.publie), libelle: t.formation.libelle, actions: [...new Set(ids)],
+      ...(chaine.compte.enTout ? { compte: phraseCompteCourte(chaine.compte) } : {}) };
   });
   const retour = "/espace/admin/taches";
   const ouvrirAssistant = action === "creer" || action === "montrer" || action === "ecrire";

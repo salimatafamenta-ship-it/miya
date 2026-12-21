@@ -1835,7 +1835,7 @@ export async function etatMission(id: string): Promise<EtatMission | null> {
  */
 export async function relancerMission(id: string) {
   const { supabase, user } = await requireUser();
-  const { data: m } = await supabase.from("missions").select("id, statut, instructions, journal, donnees").eq("id", id).maybeSingle();
+  const { data: m } = await supabase.from("missions").select("id, statut, instructions, journal, donnees, dossier_id, titre").eq("id", id).maybeSingle();
   if (!m) return;
   if (m.statut === "pause_budget") {
     const { data: dispo, error } = await createAdminClient().rpc("ia_disponible", { p_owner: user.id, p_operation: m.id });
@@ -1848,6 +1848,19 @@ export async function relancerMission(id: string) {
   // Seul ce chemin écrit l'accord ; une relance depuis la conversation ne le fait jamais.
   const donneesLues = (m.donnees ?? {}) as Record<string, unknown>;
   const geste = donneesLues.validation_geste as Record<string, unknown> | undefined;
+  // Mission prévue par un formulaire de tâche (« Dossier existant », « Tâche du magasin »), pas encore partie : « Valider
+  // et lancer » la fait partir comme « Lancer maintenant », après avoir relu les autorisations du magasin et l'état du
+  // dossier (demarrerPrevue) ; arrêtée et signalée si le magasin ne la permet plus.
+  const { prevueParFormulaire } = await import("@/lib/mission-prevue");
+  if (geste?.etat !== "demandee" && prevueParFormulaire({ statut: m.statut as string, donnees: m.donnees })) {
+    const { demarrerPrevue } = await import("@/lib/tache-serveur");
+    await demarrerPrevue(supabase, { id: m.id as string, owner_id: user.id, donnees: m.donnees, instructions: m.instructions, dossier_id: m.dossier_id, titre: m.titre },
+      new Date(), { feuVert: true });
+    revalidatePath("/espace/missions");
+    revalidatePath(`/espace/missions/${id}`);
+    if (m.dossier_id) revalidatePath(`/espace/dossiers/${m.dossier_id}`);
+    return;
+  }
   const accord = m.statut === "a_valider" && geste?.etat === "demandee"
     ? { donnees: { ...donneesLues, validation_geste: { ...geste, etat: "accordee", accordee_le: new Date().toISOString(), accordee_par: user.id } } }
     : {};

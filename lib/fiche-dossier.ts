@@ -89,18 +89,23 @@ export type EtatParcours = {
   detail: string;
 };
 
-const MISSION_ACTIVE = ["a_valider", "en_attente", "en_cours", "prise_en_main"];
+/**
+ * « prevue » n'est pas un statut de la base : c'est une mission « à valider » prévue à une date, pas encore partie
+ * (prevueLe, lib/mission-prevue.ts). L'appelant la passe ainsi pour qu'elle ne soit pas dite « à valider ».
+ */
+export const STATUT_PREVUE = "prevue";
+const MISSION_ACTIVE = ["a_valider", "en_attente", "en_cours", "prise_en_main", STATUT_PREVUE];
 const MISSION_BLOQUEE = ["besoin_humain", "attente_document", "pause_budget", "echec", "annulee"];
 export const MISSION_LIBELLE: Record<string, string> = {
   a_valider: "à valider", en_attente: "en attente", en_cours: "en cours", prise_en_main: "prise en main",
   terminee: "terminée", echec: "échec", besoin_humain: "besoin de vous", attente_document: "en attente de document",
-  annulee: "annulée", pause_budget: "en pause (budget)",
+  annulee: "annulée", pause_budget: "en pause (budget)", [STATUT_PREVUE]: "prévue à une date",
 };
 /** Le même état, dit dans une phrase : « Une mission a besoin de vous. » plutôt que « est besoin de vous ». */
 const MISSION_PHRASE: Record<string, string> = {
   a_valider: "attend votre validation", en_attente: "attend son tour", en_cours: "est en cours", prise_en_main: "est entre vos mains",
   terminee: "est terminée", echec: "a échoué", besoin_humain: "a besoin de vous", attente_document: "attend un document",
-  annulee: "a été annulée", pause_budget: "est en pause (budget atteint)",
+  annulee: "a été annulée", pause_budget: "est en pause (budget atteint)", [STATUT_PREVUE]: "attend son jour de départ",
 };
 const phraseMission = (statut: string) => MISSION_PHRASE[statut] ?? `est ${MISSION_LIBELLE[statut] ?? statut}`;
 
@@ -112,9 +117,13 @@ export function etatParcours(o: {
   etapes: readonly EtapeParcours[];
   statuts: ReadonlyMap<string, string>;
   confirmees: ReadonlySet<string>;
-  /** Statuts de toutes les missions du dossier, de la plus récente à la plus ancienne. */
+  /** Statuts de toutes les missions du dossier, de la plus récente à la plus ancienne (« prevue » pour une mission prévue). */
   missionsDossier?: readonly string[];
+  /** Missions prévues à une date : identifiant → « Prévue le … », de la plus récente à la plus ancienne. */
+  prevues?: ReadonlyMap<string, string>;
 }): EtatParcours {
+  // Une mission prévue : « Prévue le … », jamais « à valider » (elle attend son jour, pas l'opticien)
+  const prevue = (detail: string): EtatParcours => ({ cle: "lancee", libelle: "Mission prévue", ton: "", detail });
   if (!o.etapes.length) {
     const missions = o.missionsDossier ?? [];
     const derniere = missions[0];
@@ -124,6 +133,7 @@ export function etatParcours(o: {
     if (attend) {
       return { cle: "bloque", libelle: "Parcours bloqué", ton: "attention", detail: `Une mission ${phraseMission(attend)}.` };
     }
+    if (derniere === STATUT_PREVUE) return prevue(`${[...(o.prevues?.values() ?? [])][0] ?? "Mission prévue à une date"}.`);
     if (MISSION_ACTIVE.includes(derniere)) {
       return { cle: "lancee", libelle: "Mission lancée", ton: derniere === "a_valider" || derniere === "prise_en_main" ? "attention" : "",
         detail: `Mission ${MISSION_LIBELLE[derniere] ?? derniere}.` };
@@ -143,6 +153,7 @@ export function etatParcours(o: {
     return { cle: "bloque", libelle: "Parcours bloqué", ton: "attention",
       detail: `« ${suivante.libelle} » : la mission ${phraseMission(statut)}.` };
   }
+  if (statut === STATUT_PREVUE) return prevue(`« ${suivante.libelle} » : ${(o.prevues?.get(suivante.id) ?? "prévue à une date").replace(/^Prévue/, "prévue")}.`);
   if (statut) {
     return { cle: "lancee", libelle: "Mission lancée", ton: statut === "a_valider" || statut === "prise_en_main" ? "attention" : "",
       detail: `« ${suivante.libelle} » : mission ${MISSION_LIBELLE[statut] ?? statut}.` };
@@ -157,6 +168,8 @@ export function etatParcours(o: {
 
 export type MissionFiche = {
   id: string; titre: string; statut: string; journal?: unknown; resultat?: unknown;
+  /** Mission « à valider » prévue à une date (« Prévue le … ») : elle n'attend pas l'opticien, elle attend son jour. */
+  prevue?: string | null;
   /** Le robot a bloqué la reprise : une action sensible a peut-être déjà été faite. */
   repriseAVerifier?: boolean;
 };
@@ -177,6 +190,7 @@ const STATUTS_BLOCAGE = ["a_valider", "prise_en_main", "besoin_humain", "attente
 export function blocageMission(m: MissionFiche, o: { manquants?: string[]; derniere?: boolean } = {}): Blocage | null {
   // Un échec ne compte que pour la mission la plus récente du dossier (les anciennes ont été remplacées)
   if (!STATUTS_BLOCAGE.includes(m.statut) && !(m.statut === "echec" && o.derniere)) return null;
+  if (m.statut === "a_valider" && m.prevue) return null;
   const journal = (Array.isArray(m.journal) ? m.journal : []).map((e) => texte(objet(e).texte)).filter(Boolean);
   const question = [...journal].reverse().find((t) => QUESTION.test(t))?.replace(QUESTION, "") ?? null;
   const etape = [...journal].reverse().find((t) => !QUESTION.test(t)) ?? null;

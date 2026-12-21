@@ -8,6 +8,8 @@ import { seDeconnecter } from "@/app/login/actions";
 import { dateFr, etatAcces, type Abonnement } from "@/lib/abonnements";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { BoutonAide } from "@/components/BoutonAide";
+import { sansPrevues } from "@/lib/mission-prevue";
+import { maintenantParis } from "@/lib/tache-lancement";
 
 export default async function EspaceLayout({ children }: { children: React.ReactNode }) {
   const { supabase, user } = await requireUser();
@@ -18,13 +20,16 @@ export default async function EspaceLayout({ children }: { children: React.React
   ]);
   const admin = user.app_metadata?.role === "admin";
   // Pastilles « Support » (réponses non lues) et « Tickets » (demandes non lues, côté équipe Miya)
-  const [{ count: nonLus }, { count: nbInterventions }] = await Promise.all([
+  const [{ count: nonLus }, { data: aTraiter }] = await Promise.all([
     admin
       ? createAdminClient().from("tickets").select("id", { count: "exact", head: true }).eq("non_lu_admin", true)
       : supabase.from("tickets").select("id", { count: "exact", head: true }).eq("non_lu_opticien", true),
-    supabase.from("missions").select("id", { count: "exact", head: true })
+    // Seule la date de départ est lue dans `donnees` : une mission prévue à une date n'attend pas l'opticien
+    supabase.from("missions").select("id, statut, lancement:donnees->lancement")
       .in("statut", ["a_valider", "besoin_humain", "prise_en_main", "pause_budget"]),
   ]);
+  const nbInterventions = sansPrevues(((aTraiter ?? []) as { statut: string; lancement?: unknown }[])
+    .map((m) => ({ statut: m.statut, donnees: { lancement: m.lancement } })), maintenantParis()).length;
   // Le questionnaire d'accueil est obligatoire avant d'utiliser l'espace (sauf pour le compte créateur)
   if (!magasin?.onboarding_termine && !admin) redirect("/bienvenue");
   const nomMagasin = magasin?.nom || (admin ? "Sola Santé" : "Mon magasin");
