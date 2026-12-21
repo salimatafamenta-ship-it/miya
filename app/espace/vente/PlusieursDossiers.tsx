@@ -3,8 +3,10 @@
 import { LoaderCircle, Plus, Upload, X } from "lucide-react";
 import Link from "next/link";
 import { useRef, useState } from "react";
-import { ANTIREFLETS, COULEURS_TRANSITION, COUVERTURES, RESPONSABLES_VERRES, TYPES_PIECE_VENTE } from "@/lib/vente";
-import { bilanLot, controlerLot, EQUIPEMENTS_LOT, formulaireDeLigne, lignesAEnvoyer, MAX_LIGNES_LOT, type LigneLot, type ResultatLigne } from "@/lib/vente-lot";
+import { ANTIREFLETS, COULEURS_TRANSITION, COUVERTURES, RESPONSABLES_VERRES, TYPES_PIECE_VENTE, lireVente } from "@/lib/vente";
+import { bilanLot, controlerLot, EQUIPEMENTS_LOT, formulaireDeLigne, lignesAEnvoyer, MAX_LIGNES_LOT, type ExigencesLigne, type LigneLot, type ResultatLigne } from "@/lib/vente-lot";
+import { reglagesDuChoix } from "@/lib/departs";
+import { exigencesPoints, facultativesPoints } from "@/lib/points-depart";
 import { typePieceDevine } from "@/lib/vente-formulaire";
 import { lancerVente } from "../actions";
 import { ChampVente } from "./ChampVente";
@@ -41,11 +43,31 @@ export function PlusieursDossiers({ donnees }: { donnees: DonneesVente }) {
   const [transition, setTransition] = useState("");
   const [couleur, setCouleur] = useState("");
   const envoi = useRef(false);
-  const etats = new Map(controlerLot(lignes).map((e) => [e.numero, e]));
   const disponibles = departs.filter((d) => d.disponible);
-  const bilan = bilanLot(Object.values(resultats));
-  const prets = lignesAEnvoyer(lignes, resultats).length;
   const sansTiersPayant = couverture === COUVERTURES[2];
+  // Ce que le point de départ choisi exige (la même ligne que « Un dossier à la fois » et que le serveur), ligne par ligne
+  const propose = departs.find((d) => d.id === choix);
+  const reglages = propose ? reglagesDuChoix(propose, commandePartie) : null;
+  // Les choix communs du lot, tels qu'ils partent avec chaque ligne
+  const communDuLot = (mode: string): Record<string, string> => ({
+    mode, choix, couverture, responsable_verres: responsable, commande_partie: choix === "commande" ? commandePartie : "",
+    ...(sansTiersPayant ? { rechercher_garanties: garanties, apres_garanties: garanties === "oui" ? apresGaranties : "" } : {}),
+    ...(responsable === RESPONSABLES_VERRES[0] ? { paire_ordonnance_antireflet: antireflet, paire_ordonnance_transition: transition,
+      paire_ordonnance_couleur: transition === "Oui" ? couleur : "" } : {}),
+  });
+  // La vente de chaque ligne est lue comme le serveur la lira : une exigence « requise si » suit les vrais choix
+  const exigences: ExigencesLigne | undefined = reglages
+    ? (l) => exigencesPoints([reglages], lireVente(formulaireDeLigne(communDuLot(""), l, "")).vente ?? undefined)
+    : undefined;
+  // Le téléphone et les notes n'apparaissent sur une ligne que si le point de départ les demande (requis ou facultatifs)
+  const infosDemandees = (l: LigneLot): string[] => {
+    if (!reglages) return [];
+    const vente = lireVente(formulaireDeLigne(communDuLot(""), l, "")).vente ?? undefined;
+    return [...exigencesPoints([reglages], vente).informations, ...facultativesPoints([reglages], vente).informations];
+  };
+  const etats = new Map(controlerLot(lignes, exigences, TYPES_PIECE_VENTE).map((e) => [e.numero, e]));
+  const bilan = bilanLot(Object.values(resultats));
+  const prets = lignesAEnvoyer(lignes, resultats, exigences, TYPES_PIECE_VENTE).length;
   const miyaCommande = responsable === RESPONSABLES_VERRES[0] && lignes.some((l) => l.equipement === "Lunettes");
   // Ce que le lot attend encore avant de partir (sinon chaque ligne reviendrait « À reprendre » sans champ pour répondre)
   const manqueCommun = [
@@ -64,14 +86,9 @@ export function PlusieursDossiers({ donnees }: { donnees: DonneesVente }) {
   async function envoyer(mode: string) {
     if (envoi.current || manqueCommun.length) return; // double clic : un seul envoi à la fois
     envoi.current = true;
-    const commun: Record<string, string> = {
-      mode, choix, couverture, responsable_verres: responsable, commande_partie: choix === "commande" ? commandePartie : "",
-      ...(sansTiersPayant ? { rechercher_garanties: garanties, apres_garanties: garanties === "oui" ? apresGaranties : "" } : {}),
-      ...(responsable === RESPONSABLES_VERRES[0] ? { paire_ordonnance_antireflet: antireflet, paire_ordonnance_transition: transition,
-        paire_ordonnance_couleur: transition === "Oui" ? couleur : "" } : {}),
-    };
+    const commun = communDuLot(mode);
     try {
-      for (const ligne of lignesAEnvoyer(lignes, resultats)) {
+      for (const ligne of lignesAEnvoyer(lignes, resultats, exigences, TYPES_PIECE_VENTE)) {
         setEnCours(ligne.id);
         let r: ResultatLigne;
         try {
@@ -102,7 +119,10 @@ export function PlusieursDossiers({ donnees }: { donnees: DonneesVente }) {
           </ChampVente>
           {choix === "commande" && <ChampVente id="lot.commande_partie">
             <select value={commandePartie} onChange={(e) => setCommandePartie(e.target.value)}>
-              <option value="">Je ne sais pas</option><option value="oui">Oui</option><option value="non">Non</option>
+              {/* Une réponse dont la ligne n'est pas prête pour le magasin n'est pas proposée (comme « Un dossier à la fois ») */}
+              <option value="" disabled={!propose?.commandePartie?.oui}>Je ne sais pas</option>
+              <option value="oui" disabled={!propose?.commandePartie?.oui}>Oui</option>
+              <option value="non" disabled={!propose?.commandePartie?.non}>Non</option>
             </select>
           </ChampVente>}
           <ChampVente id="lot.couverture" habitude={h.reprises.includes("couverture") ? (couverture === h.couverture ? "reprise" : "exception") : null}>
@@ -146,6 +166,7 @@ export function PlusieursDossiers({ donnees }: { donnees: DonneesVente }) {
           {lignes.map((l) => {
             const r = resultats[l.id], e = etats.get(l.numero), cree = !!r?.dossierId;
             const avant = o.mutuelles.find((x) => cle(x.nom) === cle(l.mutuelle ?? ""))?.plateforme ?? null;
+            const infos = infosDemandees(l);
             return <li key={l.id} className="vente-lot-ligne" data-ligne={l.numero}>
               <div className="vente-lot-num" aria-label={`Dossier ${l.numero}`}>{l.numero}</div>
               <fieldset className="vente-lot-champs" disabled={cree || !!enCours}>
@@ -176,6 +197,12 @@ export function PlusieursDossiers({ donnees }: { donnees: DonneesVente }) {
                 </ChampVente>
                 {l.plateforme === o.autre && <ChampVente id="lot.plateforme_autre">
                   <input value={l.plateformeAutre ?? ""} autoComplete="off" onChange={(ev) => modifier(l.id, { plateformeAutre: ev.target.value })} />
+                </ChampVente>}
+                {infos.includes("telephone") && <ChampVente id="lot.telephone">
+                  <input type="tel" value={l.telephone ?? ""} autoComplete="off" onChange={(ev) => modifier(l.id, { telephone: ev.target.value })} />
+                </ChampVente>}
+                {infos.includes("notes") && <ChampVente id="lot.notes">
+                  <input value={l.notes ?? ""} autoComplete="off" onChange={(ev) => modifier(l.id, { notes: ev.target.value })} />
                 </ChampVente>}
                 <ChampVente id="lot.pieces" forme="groupe" className="vente-lot-pieces">
                   <ul className="vente-lot-fichiers">

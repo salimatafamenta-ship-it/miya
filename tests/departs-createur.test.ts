@@ -261,7 +261,8 @@ test("vue opticien : un point de départ repère les actions déjà faites, que 
   const lignes = consignesRobot("pec_envoyee", { dejaRealise, brouillon: true, parcours: leParcours, titres });
   assert.equal(lignes[0], "Où en est le dossier : 3. PEC envoyée, réponse attendue.");
   assert.match(lignes[1], /^Garde-fous \(à respecter strictement\) :\n- La demande a déjà été envoyée/);
-  assert.equal(lignes[2], `Déjà réalisé par le magasin : ${dejaRealise}. Vérifie-le dans le logiciel sans le refaire, puis reprends à l’étape suivante.`);
+  // (le point final du texte enregistré n'est pas doublé)
+  assert.equal(lignes[2], `Déjà réalisé par le magasin : ${dejaRealise.slice(0, -1)}. Vérifie-le dans le logiciel sans le refaire, puis reprends à l’étape suivante.`);
   assert.equal(lignes[3], consigneDepartParcours(departDansParcours(leParcours.etapes, titres, dejaRealise)));
   assert.match(lignes[3], /commence directement à l'action « Demander la prise en charge »/);
   assert.equal(lignes.length, 4);

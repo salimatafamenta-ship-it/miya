@@ -23,6 +23,9 @@ export type LigneLot = {
   plateformeAutre?: string;
   /** « Où en est le dossier ? » pour cette ligne ; sinon celui du lot. */
   choix?: string;
+  /** Téléphone et notes de ce dossier, quand le point de départ du lot les demande (envoyés sous `telephone` et `notes`). */
+  telephone?: string;
+  notes?: string;
   pieces: PieceLot[];
 };
 
@@ -58,6 +61,8 @@ export function formulaireDeLigne(commun: Readonly<Record<string, string>>, l: L
   if (l.mutuelle?.trim()) f.set("mutuelle", l.mutuelle.trim());
   if (l.plateforme?.trim()) f.set("plateforme", l.plateforme.trim());
   if (l.plateformeAutre?.trim()) f.set("plateforme_autre", l.plateformeAutre.trim());
+  if (l.telephone?.trim()) f.set("telephone", l.telephone.trim());
+  if (l.notes?.trim()) f.set("notes", l.notes.trim());
   if (l.choix) f.set("choix", l.choix);
   if (!f.get("choix")) f.set("choix", "pec");
   // Ni commande de verres ni sous-dossier lentilles dans un lot : la ligne lentilles est son propre dossier
@@ -73,12 +78,38 @@ export function formulaireDeLigne(commun: Readonly<Record<string, string>>, l: L
 }
 
 export type EtatLigne = { numero: number; etat: "pret" | "a_completer" | "a_verifier"; motifs: string[] };
+/** Ce que le point de départ du lot exige pour une ligne (exigencesPoints) : noms des informations et des pièces. */
+export type ExigencesLigne = (l: LigneLot) => { informations: readonly string[]; documents: readonly string[] };
+
+/** Les pièces qu'une ligne peut porter : les types de la vente, rangés comme le serveur les range. */
+const typeRange = (t: string) => (/^ordonnance\b/i.test(t.trim()) ? "Ordonnance" : t.trim() || "Autre");
+
+/**
+ * Ce qui manque à une ligne pour le point de départ choisi : la mutuelle, la plateforme, le téléphone, les notes, une
+ * pièce d'un type demandé. Une information propre au départ ou une pièce hors des types de la vente se saisit dans
+ * « Un dossier à la fois ».
+ */
+function manqueExigences(l: LigneLot, e: ReturnType<ExigencesLigne>, typesVente: readonly string[]): string[] {
+  const manque: string[] = [];
+  for (const nom of e.informations) {
+    if (nom === "mutuelle") { if (!l.mutuelle?.trim()) manque.push("la mutuelle (demandée par ce point de départ)"); }
+    else if (nom === "plateforme") { if (!l.plateforme?.trim() || l.plateforme === "Je ne sais pas") manque.push("la plateforme (demandée par ce point de départ)"); }
+    else if (nom === "telephone") { if (!l.telephone?.trim()) manque.push("le téléphone (demandé par ce point de départ)"); }
+    else if (nom === "notes") { if (!l.notes?.trim()) manque.push("les notes pour Miya (demandées par ce point de départ)"); }
+    else manque.push(`« ${nom} », demandé par ce point de départ : à saisir dans « Un dossier à la fois »`);
+  }
+  for (const nom of e.documents) {
+    if (!typesVente.some((t) => typeRange(t) === nom)) manque.push(`la pièce « ${nom} », demandée par ce point de départ : à déposer dans « Un dossier à la fois »`);
+    else if (!l.pieces.some((p) => typeRange(p.type) === nom)) manque.push(`une pièce « ${nom} » (demandée par ce point de départ)`);
+  }
+  return manque;
+}
 
 /**
  * Ce que chaque ligne attend avant d'être envoyée. Une ligne « à compléter » ou « à vérifier » n'empêche jamais
  * les autres de partir : elle attend seule.
  */
-export function controlerLot(lignes: readonly LigneLot[]): EtatLigne[] {
+export function controlerLot(lignes: readonly LigneLot[], exigences?: ExigencesLigne, typesVente: readonly string[] = []): EtatLigne[] {
   const cle = (l: LigneLot) => `${l.beneficiaire.trim().toLocaleLowerCase("fr").replace(/\s+/g, " ")}|${l.equipement}`;
   const ids = new Map<string, number>(), personnes = new Map<string, number>();
   for (const l of lignes) {
@@ -92,6 +123,7 @@ export function controlerLot(lignes: readonly LigneLot[]): EtatLigne[] {
     if (!l.beneficiaire.trim()) manque.push("le bénéficiaire");
     if (!(EQUIPEMENTS_LOT as readonly string[]).includes(l.equipement)) manque.push("lunettes ou lentilles");
     if (!l.pieces.length && !l.mutuelle?.trim()) manque.push("une pièce (ordonnance, carte) ou la mutuelle");
+    if (exigences) manque.push(...manqueExigences(l, exigences(l), typesVente));
     if (l.beneficiaire.trim() && (personnes.get(cle(l)) ?? 0) > 1) verifier.push("même bénéficiaire et même équipement sur une autre ligne");
     return { numero: l.numero, etat: manque.length ? "a_completer" : verifier.length ? "a_verifier" : "pret", motifs: [...manque, ...verifier] };
   });
@@ -110,8 +142,10 @@ export type ResultatLigne = {
 };
 
 /** Les lignes prêtes qui n'ont pas encore de dossier : renvoyer le lot ne renvoie jamais une ligne déjà créée. */
-export function lignesAEnvoyer(lignes: readonly LigneLot[], resultats: Readonly<Record<string, ResultatLigne | undefined>>): LigneLot[] {
-  const etats = new Map(controlerLot(lignes).map((e) => [e.numero, e.etat]));
+export function lignesAEnvoyer(
+  lignes: readonly LigneLot[], resultats: Readonly<Record<string, ResultatLigne | undefined>>, exigences?: ExigencesLigne, typesVente: readonly string[] = [],
+): LigneLot[] {
+  const etats = new Map(controlerLot(lignes, exigences, typesVente).map((e) => [e.numero, e.etat]));
   return lignes.filter((l) => etats.get(l.numero) === "pret" && !resultats[l.id]?.dossierId);
 }
 

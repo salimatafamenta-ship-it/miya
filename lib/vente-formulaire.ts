@@ -41,6 +41,8 @@ export const CHAMPS_VENTE = {
     aide: "Une seule question : Miya reprend là où vous en êtes, sans refaire ce qui est déjà fait dans votre logiciel." },
   "depart.commande_partie": { page: "depart.choix", noms: ["commande_partie"], libelle: "La commande est-elle déjà partie ?",
     aide: "En cas de doute, Miya consulte le fournisseur avant tout nouvel envoi." },
+  "depart.demandes": { page: "depart.choix", noms: ["point_information_*", "point_document_*"], libelle: "Demandé pour ce point de départ",
+    aide: "Réglé dans Miya pour ce départ : sans ce qui est requis, le dossier n’est pas créé." },
   "depart.cas_particuliers": { page: "depart.choix", noms: [], libelle: "Cas particuliers" },
 
   // 1. Documents
@@ -164,6 +166,8 @@ export const CHAMPS_VENTE = {
   "lot.mutuelle": { page: "lot.lignes", noms: ["mutuelle"], libelle: "Mutuelle" },
   "lot.plateforme": { page: "lot.lignes", noms: ["plateforme"], libelle: "Plateforme" },
   "lot.plateforme_autre": { page: "lot.lignes", noms: ["plateforme_autre"], libelle: "Nom lu sur la carte" },
+  "lot.telephone": { page: "lot.lignes", noms: ["telephone"], libelle: "Téléphone", aide: "Demandé par ce point de départ." },
+  "lot.notes": { page: "lot.lignes", noms: ["notes"], libelle: "Notes pour Miya", aide: "Pour ce dossier seulement." },
   "lot.pieces": { page: "lot.lignes", noms: ["pieces", "pieces_type"], libelle: "Pièces de ce dossier" },
   "lot.mode": { page: "lot.lignes", noms: ["mode"], libelle: "Que doit faire Miya pour les dossiers prêts ?" },
 } as const satisfies Record<string, DefChamp>;

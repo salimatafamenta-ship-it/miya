@@ -3,11 +3,12 @@
 import { Check, ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { useActionState, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import type { choixDisponibles } from "@/lib/departs";
-import { CAS_PARTICULIERS, choixDepart, raccourciVente } from "@/lib/departs";
+import { CAS_PARTICULIERS, raccourciVente, reglagesDuChoix, type ChoixPropose } from "@/lib/departs";
+import { cleExigence, DOCS_DEPART, INFOS_DEPART, niveauxDemandes, type NiveauDemande } from "@/lib/points-depart";
 import {
   CHOIX_ARTICLES, CHOIX_VISITE, CLASSEMENTS, COULEURS_TRANSITION, COUVERTURES, DEBUTS, DEVIS_SIGNE, EQUIPEMENTS_DETAIL, EQUIPEMENTS_VENTE,
   ETATS_DEVIS, PRIORITES, QUI_FAIT, RESPONSABLES_VERRES, SUITES_APRES_ACCORD, TYPES_OPTIQUES, TYPES_PIECE_VENTE,
+  CONDITIONS_VENTE, pieceRangee, type ChoixVente,
 } from "@/lib/vente";
 import { libelleClassement, type HabitudesVente, type OrganismesVente } from "@/lib/vente-habitudes";
 import {
@@ -19,7 +20,8 @@ import { ChampVente, type MarqueHabitude } from "./ChampVente";
 import { CommandeVerres } from "./CommandeVerres";
 import { Mesures } from "./Mesures";
 
-export type DepartVente = ReturnType<typeof choixDisponibles>[number];
+/** Un choix de « Où en est le dossier ? » tel que le magasin le voit (choixPourMagasin : code et lignes de la créatrice). */
+export type DepartVente = ChoixPropose;
 export type DonneesVente = { idVente: string; departs: DepartVente[]; habitudes: HabitudesVente; organismes: OrganismesVente };
 
 const I = { size: 20, strokeWidth: 1.75, "aria-hidden": true } as const;
@@ -30,11 +32,15 @@ const cle = (s: string) => s.trim().toLocaleLowerCase("fr").normalize("NFD").rep
 function lire(form: HTMLFormElement) {
   const v: Record<string, string> = {};
   let pieces = 0;
-  for (const [k, x] of new FormData(form)) {
+  const f = new FormData(form);
+  for (const [k, x] of f) {
     if (typeof x !== "string") { if (x.size > 0) pieces++; continue; }
     if (!(k in v)) v[k] = x;
   }
-  return { v, pieces };
+  // Le type de chaque pièce déposée, rangé comme le serveur le range (« Ordonnance lunettes » compte pour « Ordonnance »)
+  const types = f.getAll("pieces_type").map(String);
+  const typesPieces = f.getAll("pieces").flatMap((x, i) => (typeof x !== "string" && x.size > 0 ? [pieceRangee(types[i] || "Autre").type] : []));
+  return { v, pieces, typesPieces };
 }
 
 /** Nouvelle vente, « Un dossier à la fois » : « Où en est le dossier ? », puis les six rubriques, une sous-page à la fois. */
@@ -56,7 +62,7 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
   const [deuxieme, setDeuxieme] = useState(false);
   const [responsable, setResponsable] = useState<string>(h.responsable);
   const [transition, setTransition] = useState("Non");
-  const [instant, setInstant] = useState<{ v: Record<string, string>; pieces: number }>({ v: {}, pieces: 0 });
+  const [instant, setInstant] = useState<{ v: Record<string, string>; pieces: number; typesPieces: string[] }>({ v: {}, pieces: 0, typesPieces: [] });
   const relire = () => { if (form.current) setInstant(lire(form.current)); };
   useEffect(relire, [page, choix, type, couverture, responsable, plateforme, deuxieme]);
   const v = instant.v;
@@ -76,13 +82,29 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
   }, []);
   const lunettes = type === "Lunettes";
   const estRA = lunettes && optique === TYPES_OPTIQUES[2];
-  const choisi = choixDepart(choix);
+  // Le choix tel que la créatrice l'a réglé (libellé, aide, ce qu'il demande), le même que le serveur contrôle
+  const choisi = departs.find((d) => d.id === choix);
   const existant = existantDuChoix(choix, commandePartie);
   const sansMutuelle = couverture === COUVERTURES[3];
   const mutuelleConnue = o.mutuelles.find((m) => cle(m.nom) === cle(mutuelle));
   const principaux = departs.filter((d) => d.groupe === "creation" && d.disponible);
   const commences = departs.filter((d) => d.groupe === "deja_commence" && d.disponible);
   const partie = departs.find((d) => d.id === "commande")?.commandePartie;
+  // Ce que demande la ligne reliée au choix : requis, requis si… (selon cette vente), facultatif. Rien : formulaire habituel.
+  const reglages = choisi ? reglagesDuChoix(choisi, commandePartie) : null;
+  const venteSaisie = {
+    equipement: type, typeOptique: lunettes ? optique : null, avecLentilles: lunettes && avecLentilles, couverture,
+    garanties: garanties === "oui" ? {} : null, commande: lunettes && responsable ? { responsable, paires: [], correctionAutorisee: false } : null,
+  } as unknown as ChoixVente;
+  const demandes = reglages ? niveauxDemandes([reglages], venteSaisie) : [];
+  const requise = (nom: string) => demandes.some((n) => n.genre === "information" && n.nom === nom && n.requis);
+  const plateformeRequise = requise("plateforme") && !sansMutuelle;
+  const docsManquants = demandes.filter((n) => n.genre === "document" && n.requis && pieceDuVente(n.nom) && !instant.typesPieces.includes(n.nom)).map((n) => n.nom);
+  const selectPlateforme = useRef<HTMLSelectElement>(null);
+  useEffect(() => {
+    // « Je ne sais pas » ne suffit pas quand le départ exige la plateforme : le navigateur ramène à ce champ
+    selectPlateforme.current?.setCustomValidity(plateformeRequise && plateforme === o.inconnue ? "Choisissez la plateforme : ce point de départ en a besoin." : "");
+  }, [plateformeRequise, plateforme, o.inconnue]);
 
   // Habitudes reprises : « Habitude du magasin » tant que la valeur est la même, « Exception pour cette vente » sinon
   const marque = (champ: string, valeur: string | undefined, habitude: string): MarqueHabitude =>
@@ -122,7 +144,16 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
     if (!f) return;
     const invalide = Array.from(f.elements).find((el): el is HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement =>
       (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) && !el.checkValidity());
-    if (!invalide) return;
+    if (!invalide) {
+      // Une pièce exigée par le point de départ manque : la page des documents la montre, rien n'est envoyé
+      const etat = lire(f);
+      if (demandes.some((n) => n.genre === "document" && n.requis && pieceDuVente(n.nom) && !etat.typesPieces.includes(n.nom))) {
+        e.preventDefault();
+        setInstant(etat);
+        aller("documents.pieces");
+      }
+      return;
+    }
     e.preventDefault();
     const p = invalide.closest<HTMLElement>("[data-page]")?.dataset.page as IdPage | undefined;
     if (p) setPage(p);
@@ -198,7 +229,23 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
               </div>
               {(!partie.oui || !partie.non) && <p className="vente-aide">{!partie.oui && !partie.non ? "« Oui », « Non » et « Je ne sais pas » ne sont" : !partie.oui ? "« Oui » et « Je ne sais pas » ne sont" : "« Non » n’est"} pas encore prêts pour votre magasin : Miya ne peut pas les lancer.</p>}
             </ChampVente>}
-            {choisi && <p className="vente-garde"><strong>Garde-fou :</strong> {choisi.garde}</p>}
+            {choisi?.garde && <p className="vente-garde"><strong>Garde-fou :</strong> {choisi.garde}</p>}
+            {demandes.length > 0 && <ChampVente id="depart.demandes" forme="groupe">
+              <ul className="vente-demandes">
+                {demandes.map((n) => <li key={`${n.genre}:${n.nom}`}>
+                  <span>{libelleDemande(n)}</span>
+                  <span className={`chip${n.requis ? " attention" : ""}`}>{niveauDemande(n)}</span>
+                  {!n.requis && n.niveau === "requis_si" && n.si && <small className="vente-aide">Requis si : {CONDITIONS_VENTE[n.si]}</small>}
+                  {ouSaisir(n) && <small className="vente-aide">{ouSaisir(n)}</small>}
+                </li>)}
+              </ul>
+              {demandes.filter((n) => n.genre === "information" && !INFOS_DEPART.some((x) => x === n.nom)).map((n) =>
+                <label key={`i:${n.nom}`} className="vente-champ"><span className="vente-libelle">{n.nom}</span>
+                  <input name={cleExigence("information", n.nom)} required={n.requis} maxLength={1000} autoComplete="off" /></label>)}
+              {demandes.filter((n) => n.genre === "document" && !pieceDuVente(n.nom)).map((n) =>
+                <label key={`d:${n.nom}`} className="vente-champ"><span className="vente-libelle">{n.nom}</span>
+                  <input type="file" name={cleExigence("document", n.nom)} required={n.requis} accept="image/*,application/pdf" /></label>)}
+            </ChampVente>}
             <ChampVente id="depart.cas_particuliers" forme="groupe">
               <div className="vente-cas">
                 {CAS_PARTICULIERS.map((c) => {
@@ -216,6 +263,9 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
             <ChampVente id="documents.pieces" forme="groupe">
               <PiecesJointes name="pieces" texte="Ordonnance, carte de mutuelle, devis, accord…" types={TYPES_PIECE_VENTE} deviner={typePieceDevine} />
             </ChampVente>
+            {docsManquants.length > 0 && <p className="vente-garde" role="status">
+              <strong>Demandé pour ce point de départ :</strong> {docsManquants.map((d) => `« ${d} »`).join(", ")}. Déposez la pièce et choisissez ce type dans la liste.
+            </p>}
             {lunettes && avecLentilles && <div className="champs-2">
               <ChampVente id="documents.ordonnance_lunettes"><input type="file" name="ordonnance_lunettes" accept="image/*,application/pdf" /></ChampVente>
               <ChampVente id="documents.ordonnance_lentilles"><input type="file" name="ordonnance_lentilles" accept="image/*,application/pdf" /></ChampVente>
@@ -227,7 +277,7 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
             <ChampVente id="client.nom"><input name="nom" required autoComplete="off" /></ChampVente>
             <ChampVente id="client.prenom"><input name="prenom" autoComplete="off" /></ChampVente>
             <ChampVente id="client.naissance"><input name="naissance" type="date" /></ChampVente>
-            <ChampVente id="client.telephone"><input name="telephone" type="tel" inputMode="tel" autoComplete="off" placeholder="06…" /></ChampVente>
+            <ChampVente id="client.telephone"><input name="telephone" type="tel" inputMode="tel" autoComplete="off" placeholder="06…" required={requise("telephone")} /></ChampVente>
             <ChampVente id="client.email"><input name="email" type="email" autoComplete="off" /></ChampVente>
             <ChampVente id="client.adresse"><input name="adresse" autoComplete="off" /></ChampVente>
           </div>)}
@@ -268,7 +318,7 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
               <div className="champs-2">
                 <ChampVente id="mutuelle.organisme" aide={mutuelle && !mutuelleConnue
                   ? "Mutuelle absente du catalogue : choisissez la plateforme « Autre » avec le nom lu sur la carte, ou « Je ne sais pas / À identifier »." : undefined}>
-                  <input name="mutuelle" list="vente-mutuelles" value={mutuelle} autoComplete="off" placeholder="ex. MGEN"
+                  <input name="mutuelle" list="vente-mutuelles" value={mutuelle} autoComplete="off" placeholder="ex. MGEN" required={requise("mutuelle")}
                     onChange={(e) => {
                       setMutuelle(e.target.value);
                       const m = o.mutuelles.find((x) => cle(x.nom) === cle(e.target.value));
@@ -278,7 +328,7 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
                 </ChampVente>
                 <ChampVente id="mutuelle.plateforme" aide={!plateformeTouchee && mutuelleConnue?.plateforme && plateforme === mutuelleConnue.plateforme
                   ? `Proposée d’après le catalogue : ${mutuelleConnue.nom} passe par ${mutuelleConnue.plateforme}. Vérifiez sur la carte.` : undefined}>
-                  <select name="plateforme" value={plateforme} onChange={(e) => { setPlateforme(e.target.value); setPlateformeTouchee(true); }}>
+                  <select ref={selectPlateforme} name="plateforme" value={plateforme} onChange={(e) => { setPlateforme(e.target.value); setPlateformeTouchee(true); }}>
                     {optionsPlateformes(o.inconnue)}
                   </select>
                 </ChampVente>
@@ -458,7 +508,7 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
               {pages.includes("apres_accord.suite") && <Ligne titre="Facturation et suivi" valeur={SUITES_APRES_ACCORD.filter((s) => v[s.champ]).map((s) => `${s.label} : ${libelleDe(QUI_FAIT, v[s.champ])}`).join(" ; ")} manque="Selon les autorisations du magasin" modifier={() => aller("apres_accord.suite")} />}
             </dl>
             {exceptions.length > 0 && <p className="vente-garde"><strong>Exceptions pour cette vente</strong> (les réglages du magasin ne changent pas) : {exceptions.join(" ; ")}.</p>}
-            {choisi && <p className="vente-aide"><strong>Garde-fou :</strong> {choisi.garde}</p>}
+            {choisi?.garde && <p className="vente-aide"><strong>Garde-fou :</strong> {choisi.garde}</p>}
             <div className="champs-2">
               <ChampVente id="lancement.debut">
                 <select name="debut" defaultValue="maintenant">{DEBUTS.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}</select>
@@ -470,7 +520,9 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
                 <select name="priorite" defaultValue="normale">{PRIORITES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select>
               </ChampVente>
             </div>
-            <ChampVente id="lancement.notes"><textarea name="notes" rows={3} maxLength={2000} placeholder="Particularités, souhaits du client…" /></ChampVente>
+            <ChampVente id="lancement.notes" aide={requise("notes") ? "Demandées pour ce point de départ : dites ce que Miya doit savoir." : undefined}>
+              <textarea name="notes" rows={3} maxLength={2000} placeholder="Particularités, souhaits du client…" required={requise("notes")} />
+            </ChampVente>
             {etat?.erreur && <p className="error" role="alert">{etat.erreur}</p>}
             <ChampVente id="lancement.mode" forme="groupe">
               <div className="vente-boutons">
@@ -519,6 +571,17 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
       </div>
     </form>
   );
+}
+
+/** Une pièce que l'on dépose avec les autres pièces de la vente (sinon le départ a son propre champ). */
+const pieceDuVente = (nom: string) => ([...TYPES_PIECE_VENTE, ...DOCS_DEPART] as readonly string[]).includes(nom);
+const NOMS_INFOS: Record<string, string> = { telephone: "Téléphone", mutuelle: "Mutuelle", plateforme: "Plateforme", notes: "Notes pour Miya" };
+const libelleDemande = (n: NiveauDemande) => (n.genre === "information" ? NOMS_INFOS[n.nom] ?? n.nom : n.nom);
+const niveauDemande = (n: NiveauDemande) => (n.requis ? "Requis" : n.niveau === "requis_si" ? "Pas requis pour cette vente" : "Facultatif");
+/** Où l'opticien remplit ce que le départ demande. */
+function ouSaisir(n: NiveauDemande): string {
+  if (n.genre === "document") return pieceDuVente(n.nom) ? `Dans « Documents », type « ${n.nom} ».` : "";
+  return { telephone: "Dans « Client et visite ».", mutuelle: "Dans « Mutuelle ».", plateforme: "Dans « Mutuelle ».", notes: "Dans « Récapitulatif »." }[n.nom] ?? "";
 }
 
 const CHAMPS_AIDE_VISITE = "Miya commence dans votre logiciel : elle cherche la fiche, la visite, les devis et les demandes existantes avant de créer quoi que ce soit.";

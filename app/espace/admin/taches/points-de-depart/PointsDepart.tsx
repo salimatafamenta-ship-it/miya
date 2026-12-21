@@ -28,6 +28,8 @@ export type ChoixVue = {
   id: string; numero: number; label: string; aide: string; garde: string; groupe: "creation" | "deja_commence";
   /** Départ d'origine de Miya (Devis, PEC à faire, À facturer) : lecture seule. */
   origine: boolean;
+  /** Ce qui n'est pas proposé dans « Nouvelle vente » au magasin regardé, et pourquoi (choixPourMagasin). */
+  raisons: string[]; disponible: boolean;
   variantes: {
     cle: string; quand: string; etat: EtatDepart; raison: string;
     parcours: { id: string; titre: string; publie: boolean } | null;
@@ -103,8 +105,10 @@ function Gestion({ point, modifier, choisir }: { point: PointSaisi; modifier: ()
 }
 
 /** Les points de départ : les sept choix de « Où en est le dossier ? », les brouillons qu'ils suivent, et les vôtres. */
-export function PointsDepart({ points, parcours, choix, vues, vueInitiale, reglagesFins, nbAFormer, erreur, depuis }: {
+export function PointsDepart({ points, parcours, choix, publies, vues, vueInitiale, reglagesFins, nbAFormer, erreur, depuis }: {
   points: PointSaisi[]; parcours: ParcoursDepart[]; choix: ChoixVue[];
+  /** Vos départs publiés que l'opticien voit sous « J'ai déjà commencé dans mon logiciel », dans son ordre. */
+  publies: { id: string; numero: number; label: string }[];
   /** Rubriques calculées sur le serveur, en lecture seule. */
   vues: Record<Exclude<Vue, "choix">, ReactNode>; vueInitiale: Vue;
   /** « Nouvelle vente » sait lire « Facultatif » et « Requis si… » sans bloquer la vente. */
@@ -222,7 +226,13 @@ export function PointsDepart({ points, parcours, choix, vues, vueInitiale, regla
                   <small className="pa-sur">Sur une création</small>
                   <ul>{choix.filter((c) => c.groupe === "creation").map((c) => <LigneChoix key={c.id} c={c} actif={sel === `c:${c.id}`} onClick={() => choisir(`c:${c.id}`)} />)}</ul>
                   <small className="pa-sur">J’ai déjà commencé dans mon logiciel</small>
-                  <ul>{choix.filter((c) => c.groupe !== "creation").map((c) => <LigneChoix key={c.id} c={c} actif={sel === `c:${c.id}`} onClick={() => choisir(`c:${c.id}`)} />)}</ul>
+                  <ul>{choix.filter((c) => c.groupe !== "creation").map((c) => <LigneChoix key={c.id} c={c} actif={sel === `c:${c.id}`} onClick={() => choisir(`c:${c.id}`)} />)}
+                    {publies.map((x) => (
+                      <li key={x.id}><button type="button" className="aa-parc" aria-pressed={sel === x.id} onClick={() => choisir(x.id)}>
+                        <span className="aa-rang">{x.numero}</span>
+                        <span className="aa-nom"><strong>{x.label}</strong><small>Votre départ publié · {LIBELLE_ETAT.preparation}</small></span>
+                      </button></li>
+                    ))}</ul>
                   <small className="pa-sur">Vos autres départs</small>
                   <ul>
                     {autres.map((x) => (
@@ -238,6 +248,7 @@ export function PointsDepart({ points, parcours, choix, vues, vueInitiale, regla
                   <section className="aa-col pt-detail" aria-labelledby="pt-choix">
                     <div className="aa-colt"><h2 id="pt-choix"><span className="pd-num">{leChoix.numero}</span>{leChoix.label}</h2>
                       <span className="chip">{leChoix.origine ? "Départ d’origine · lecture seule" : "Suit un brouillon relié"}</span></div>
+                    {leChoix.raisons.length > 0 && <p className="pt-alerte">{leChoix.disponible ? "En partie proposé" : "Pas proposé"} dans « Nouvelle vente » : {leChoix.raisons.join(" ; ")}.</p>}
                     <dl className="pt-def">
                       <dt>Aide affichée à l’opticien</dt><dd>{leChoix.aide}</dd>
                       <dt>Ce que Miya ne fait jamais</dt><dd>{leChoix.garde}</dd>
@@ -270,10 +281,11 @@ export function PointsDepart({ points, parcours, choix, vues, vueInitiale, regla
                       <dt>Emplacement</dt><dd>{libelleEmplacement(p.contexte)}</dd>
                       <dt>Parcours</dt><dd>{leParcours ? <Link href={`/espace/admin/taches/${leParcours.id}`}>{leParcours.titre}</Link> : "introuvable"}</dd>
                       <dt>Miya commence à</dt><dd>{actions[debut] ?? "—"}</dd>
-                      {p.etape_entree && <><dt>Étape du dossier à la création</dt><dd>{ETAPE_LIBELLE[p.etape_entree] ?? p.etape_entree} <small className="muted">· enregistrée, pas encore lue : le dossier est rangé selon la réponse de l’opticien</small></dd></>}
+                      {p.etape_entree && <><dt>Étape du dossier à la création</dt><dd>{ETAPE_LIBELLE[p.etape_entree] ?? p.etape_entree}</dd></>}
                       <dt>Champs et pièces demandés</dt>
                       <dd>{Object.entries(niveaux).filter(([, n]) => n.niveau !== "cache").map(([cle, n]) => `${cle.slice(cle.indexOf(":") + 1)} · ${NIVEAUX.find((x) => x.id === n.niveau)?.label}${n.si ? ` ${CONDITIONS_VENTE[n.si]}` : ""}`).join(" ; ") || "Rien de plus que « Nouvelle vente »"}</dd>
                     </dl>
+                    {p.publie && p.actif && !p.relie && <Link className="pd-lien" href={`/espace/admin/taches/points-de-depart?vue=opticien&choix=point:${p.id}`}>Voir comme l’opticien</Link>}
                     <Gestion key={p.id} point={p} modifier={() => { setEdition(true); montrerDetail(); }} choisir={choisir} />
                   </section>
                 ) : p ? (
@@ -281,7 +293,7 @@ export function PointsDepart({ points, parcours, choix, vues, vueInitiale, regla
                     <section className="aa-col" aria-labelledby="pd-avoir">
                       <div className="aa-colt"><h2 id="pd-avoir"><span className="pd-num">2</span>Ce qu’il faut avoir</h2>
                         {sel !== NOUVEAU && <button type="button" className="link pt-fermer" onClick={() => setEdition(false)}>Fermer</button>}</div>
-                      {p.relie && <p className="pt-relie">Sert au {p.relie}. « Nouvelle vente » en lit le parcours, l’action de reprise et le texte « déjà fait ». Les niveaux, l’emplacement et l’étape sont enregistrés, pas encore lus pour ce choix.</p>}
+                      {p.relie && <p className="pt-relie">Sert au {p.relie}. « Nouvelle vente » en lit le libellé, l’aide, l’emplacement, les niveaux, le parcours, l’action de reprise, le texte « déjà fait » et l’étape.</p>}
                       <label>Libellé<input name="nom" required maxLength={120} value={p.nom} onChange={(e) => { setCorrige(true); maj({ nom: e.target.value }); }} placeholder="Ex. Accord reçu, verres à commander" /></label>
                       <label>Aide courte<input name="description" maxLength={300} value={p.description} onChange={(e) => maj({ description: e.target.value })} placeholder="Une phrase sous le libellé (facultatif)" /></label>
                       <label>Emplacement<select name="contexte" value={p.contexte} onChange={(e) => maj({ contexte: e.target.value })}>
@@ -327,7 +339,7 @@ export function PointsDepart({ points, parcours, choix, vues, vueInitiale, regla
                         <option value="">Celle que prévoit le parcours</option>
                         {ETAPES_DEPART_CONFIGURATION.map((x) => <option key={x} value={x}>{ETAPE_LIBELLE[x] ?? x}</option>)}
                       </select></label>
-                      <small className="muted">Enregistrée, mais pas encore lue : à la création, le dossier est rangé selon la réponse de l’opticien à « Où en est le dossier ? », pas selon ce réglage.</small>
+                      <small className="muted">Sans réglage, le dossier est rangé selon la réponse de l’opticien à « Où en est le dossier ? ».</small>
                       <label className="pd-etat">Où il en est
                         <select value={etat} onChange={(e) => maj({ actif: e.target.value !== "retire", publie: e.target.value === "visible" })}>
                           <option value="brouillon">Brouillon · les opticiens ne le voient pas</option>
@@ -352,7 +364,7 @@ function LigneChoix({ c, actif, onClick }: { c: ChoixVue; actif: boolean; onClic
   return (
     <li><button type="button" className="aa-parc" aria-pressed={actif} onClick={onClick}>
       <span className="aa-rang">{c.numero}</span>
-      <span className="aa-nom"><strong>{c.label}</strong><small>{etats.length === 1 ? LIBELLE_ETAT[etats[0]] : "Selon le cas"}{c.origine ? " · lecture seule" : ""}</small></span>
+      <span className="aa-nom"><strong>{c.label}</strong><small>{!c.disponible ? "Pas proposé à ce magasin" : etats.length === 1 ? LIBELLE_ETAT[etats[0]] : "Selon le cas"}{c.origine ? " · lecture seule" : ""}</small></span>
     </button></li>
   );
 }
