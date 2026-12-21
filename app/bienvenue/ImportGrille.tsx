@@ -9,7 +9,7 @@ import { SECTIONS_GRILLE, type Grille } from "@/lib/inscription";
 import {
   LIBELLE_CHAMP, NATURES, ONGLETS_RELECTURE, classer, colonnePrix, compter, confirmer, contradiction, corriger, extraireLignes,
   fusionnerGrille, garderSeule, identificationDepuis, lireTableau, partiesManquantes, remplacerPages, reperColonnes,
-  tableauDepuisLecture, validiteDepassee,
+  tableauDepuisLecture, validiteDepassee, MESSAGE_TROP_LOURD, TAILLE_MAX_DOCUMENT,
   type BilanFusion, type BrouillonImport, type Champ, type ChampLigne, type Identification, type LigneClassee, type LigneImport,
   type ModeFusion, type PageLue, type Panier, type Reperage, type Statut, type TypePartie,
 } from "@/lib/grilles";
@@ -62,6 +62,27 @@ async function texteDuFichier(f: File): Promise<string> {
   try { return new TextDecoder("utf-8", { fatal: true }).decode(octets); } catch { return new TextDecoder("windows-1252").decode(octets); }
 }
 
+// Photos allégées dans le navigateur avant l'envoi, comme les pièces jointes (components/PiecesJointes.tsx) :
+// Vercel refuse les envois de plus de ~4,5 Mo
+const COTE_MAX = 2200;
+async function alleger(f: File): Promise<File> {
+  if (!f.type.startsWith("image/") || f.type === "image/gif" || f.size < 700_000) return f;
+  try {
+    const img = await createImageBitmap(f);
+    const r = Math.min(1, COTE_MAX / Math.max(img.width, img.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.width * r);
+    canvas.height = Math.round(img.height * r);
+    canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, "image/jpeg", 0.85));
+    if (!blob || blob.size >= f.size) return f;
+    return new File([blob], f.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+  } catch {
+    return f; // format non lisible par le navigateur (ex. HEIC) : refusé ensuite avec un message clair
+  }
+}
+const ECHEC_ENVOI = "La lecture n’a pas abouti. Vérifiez votre connexion, puis réessayez.";
+
 /** Décompression des classeurs Excel, faite par le navigateur. */
 async function decompresser(donnees: Uint8Array): Promise<Uint8Array> {
   const flux = new Blob([donnees as BlobPart]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
@@ -93,8 +114,13 @@ export function ImportGrille({
   const [retenues, setRetenues] = useState<Set<string>>(new Set());
   // Étape 4
   const [fait, setFait] = useState<BilanFusion | null>(null);
+  /** Les lignes en attente ont bien été gardées en brouillon après la validation. */
+  const [restesGardes, setRestesGardes] = useState(false);
   const [brouillonActuel, setBrouillonActuel] = useState<BrouillonImport | null>(brouillon ?? null);
   const compteur = useRef(0);
+  /** Ce qui a produit les lignes de la relecture : revenir à l'étape 2 sans rien changer garde les corrections. */
+  const extraitDe = useRef<{ source: Source; reperage: Reperage; id: Identification } | null>(null);
+  const corrigees = useRef(false);
   const haut = useRef<HTMLDivElement>(null);
 
   useEffect(() => { setPhotoPossible(window.matchMedia("(pointer: coarse)").matches); }, []);
@@ -111,6 +137,7 @@ export function ImportGrille({
     const tableau = s.tableau.filter((l) => l.some(Boolean));
     if (tableau.length < 2) { setMessage({ type: "erreur", texte: "Je n’ai trouvé aucune ligne de tarif dans ce tableau." }); return; }
     const r = reperColonnes(tableau, { prixForces: s.prixForces });
+    extraitDe.current = null; corrigees.current = false;
     setSource({ ...s, tableau });
     setReperage(r);
     setId(identificationDepuis(r));
@@ -168,8 +195,10 @@ export function ImportGrille({
         let debut: number | null = 1;
         while (debut !== null) {
           setOccupe(`Lecture du document ${k + 1} sur ${documents.length}${debut > 1 ? `, à partir de la page ${debut}` : ""}…`);
+          const fichier = await alleger(d.fichier);
+          if (fichier.size > TAILLE_MAX_DOCUMENT) { setMessage({ type: "erreur", texte: `${d.fichier.name} : ${MESSAGE_TROP_LOURD}` }); return; }
           const form = new FormData();
-          form.set("fichier", d.fichier); form.set("debut", String(debut)); form.set("numero", String(numero));
+          form.set("fichier", fichier); form.set("debut", String(debut)); form.set("numero", String(numero));
           const r = await lireDocument(form);
           if (!r.ok) { setMessage({ type: "erreur", texte: `${d.fichier.name} : ${r.erreur}` }); return; }
           for (const p of r.pages) libelles[p.page] = r.totalPages > 1 ? `${d.fichier.name}, page ${debut + p.page - numero}` : d.fichier.name;
@@ -179,6 +208,8 @@ export function ImportGrille({
         }
       }
       setLecture({ pages, libelles });
+    } catch {
+      setMessage({ type: "erreur", texte: ECHEC_ENVOI });
     } finally { setOccupe(null); }
   }
 
@@ -188,17 +219,22 @@ export function ImportGrille({
     setOccupe(`Lecture de la page ${n}…`);
     setMessage(null);
     try {
+      const fichier = await alleger(f);
+      if (fichier.size > TAILLE_MAX_DOCUMENT) { setMessage({ type: "erreur", texte: MESSAGE_TROP_LOURD }); return; }
       const form = new FormData();
-      form.set("fichier", f); form.set("debut", "1"); form.set("numero", String(n));
+      form.set("fichier", fichier); form.set("debut", "1"); form.set("numero", String(n));
       const r = await lireDocument(form);
       if (!r.ok) { setMessage({ type: "erreur", texte: r.erreur }); return; }
       setLecture({ pages: remplacerPages(lecture.pages, r.pages.slice(0, 1)), libelles: { ...lecture.libelles, [n]: `${f.name} (page ${n} reprise)` } });
+    } catch {
+      setMessage({ type: "erreur", texte: ECHEC_ENVOI });
     } finally { setOccupe(null); }
   }
 
   function reprendreBrouillon() {
     if (!brouillonActuel) return;
     setSource(null); setReperage(null); setId(null);
+    extraitDe.current = null; corrigees.current = false;
     setLignes(brouillonActuel.lignes);
     setValidite({ du: brouillonActuel.validiteDu, au: brouillonActuel.validiteAu });
     setOnglet("nouvelle"); setPage(0); setRetenues(new Set());
@@ -252,9 +288,15 @@ export function ImportGrille({
     if (!source || !reperage || !id) return;
     const manque = questionsSansReponse();
     if (manque.length) { setMessage({ type: "erreur", texte: `Il manque ${manque.join(", ")}.` }); return; }
+    const avant = extraitDe.current;
+    if (avant && avant.source === source && avant.reperage === reperage && avant.id === id && lignes.length) { setMessage(null); setEtape(3); return; }
+    if (avant && corrigees.current && lignes.length
+      && !window.confirm("Les colonnes ou les réponses ont changé : la relecture va repartir du fichier, et vos corrections seront perdues. Continuer ?")) return;
     const extraites = extraireLignes(source.tableau, reperage, id, { verrier, origines: source.origines, lectureAuto: source.lectureAuto, prefixe: source.prefixe });
     if (!extraites.length) { setMessage({ type: "erreur", texte: "Aucune ligne de verre n’a été trouvée avec ces colonnes." }); return; }
     setLignes(extraites);
+    extraitDe.current = { source, reperage, id };
+    corrigees.current = false;
     setValidite({ du: id.validiteDu, au: id.validiteAu });
     const n = compter(classer(extraites, grilleActuelle));
     setOnglet((ONGLETS_RELECTURE.find((o) => n[o.id] > 0)?.id) ?? "nouvelle");
@@ -271,6 +313,7 @@ export function ImportGrille({
 
   /** Une ligne modifiée reste affichée dans l'onglet ouvert jusqu'au changement d'onglet. */
   function modifier(ids: string[], f: (l: LigneImport) => LigneImport) {
+    corrigees.current = true;
     setRetenues((r) => new Set([...r, ...ids]));
     setLignes((ls) => ls.map((l) => (ids.includes(l.id) ? f(l) : l)));
   }
@@ -293,13 +336,18 @@ export function ImportGrille({
       const r = await onValider(grille, bilan);
       if (r && !r.ok) { setMessage({ type: "erreur", texte: r.erreur ?? "La grille n’a pas été mise à jour : réessayez." }); return; }
     } finally { setOccupe(null); }
-    // Les lignes gardées qui ne sont pas entrées restent en brouillon, hors de la grille
+    // Les lignes gardées qui ne sont pas entrées restent en brouillon, hors de la grille.
+    // Si le brouillon n'a pas pu être gardé, le bilan le dit (jamais « gardées en brouillon » à tort).
+    let garde = false, ok = true;
     if (onBrouillon) {
-      if (restantes.length) await garderBrouillon(nouveauBrouillon(restantes), "");
-      else if (brouillonActuel) await garderBrouillon(null, "");
+      if (restantes.length) ok = garde = await garderBrouillon(nouveauBrouillon(restantes), "");
+      else if (brouillonActuel) ok = await garderBrouillon(null, "");
     }
     setLignes(restantes);
-    setMessage(null);
+    if (ok) setMessage(null);
+    else if (restantes.length)
+      setMessage({ type: "erreur", texte: `La grille est complétée, mais les lignes en attente n’ont pas pu être gardées en brouillon${brouillonSurCetAppareil ? " sur cet appareil" : ""} : relisez-les maintenant, avant de fermer.` });
+    setRestesGardes(garde);
     setFait(bilan);
   }
 
@@ -339,7 +387,7 @@ export function ImportGrille({
             {fait.dejaPresentes > 0 && <li>{fait.dejaPresentes} déjà présente{fait.dejaPresentes > 1 ? "s" : ""} : rien n’a changé</li>}
             {fait.enAttente + fait.prixNonModifies + fait.refuseesPleine > 0 && (
               <li>{fait.enAttente + fait.prixNonModifies + fait.refuseesPleine} ligne{fait.enAttente + fait.prixNonModifies + fait.refuseesPleine > 1 ? "s" : ""} en attente, hors de la grille
-                {onBrouillon ? ` (gardées en brouillon${brouillonSurCetAppareil ? " sur cet appareil" : ""})` : ""}</li>
+                {restesGardes ? ` (gardées en brouillon${brouillonSurCetAppareil ? " sur cet appareil" : ""})` : onBrouillon ? " (pas gardées en brouillon : relisez-les avant de fermer)" : ""}</li>
             )}
           </ul>
           {bandeau}
@@ -546,6 +594,7 @@ export function ImportGrille({
 
                 <details className="igr-details">
                   <summary>Période de validité (facultatif)</summary>
+                  <p className="muted">Elle sert seulement à vous prévenir si la grille n’est plus valable : elle n’est pas enregistrée avec la grille.</p>
                   <div className="row">
                     <label className="igr-champ">Du <input type="date" value={id.validiteDu} onChange={(e) => setId({ ...id, validiteDu: e.target.value })} /></label>
                     <label className="igr-champ">Au <input type="date" value={id.validiteAu} onChange={(e) => setId({ ...id, validiteAu: e.target.value })} /></label>
@@ -588,7 +637,7 @@ export function ImportGrille({
                       onCorriger={(champ, v) => modifier([c.ligne.id], (l) => corriger(l, champ, v))}
                       onGarder={(g) => modifier([c.ligne.id], (l) => ({ ...l, garder: g }))}
                       onConfirmer={() => modifier([c.ligne.id], confirmer)}
-                      onChoisir={() => { setRetenues((r) => new Set([...r, ...surLaPage.map((x) => x.ligne.id)])); setLignes((ls) => garderSeule(ls, c.ligne.id)); }} />
+                      onChoisir={() => { corrigees.current = true; setRetenues((r) => new Set([...r, ...surLaPage.map((x) => x.ligne.id)])); setLignes((ls) => garderSeule(ls, c.ligne.id)); }} />
                   ))}
                 </ul>
                 {pages > 1 && (
@@ -673,6 +722,8 @@ function LigneRelue({ c, onCorriger, onGarder, onConfirmer, onChoisir }: {
 }) {
   const l = c.ligne;
   const supplement = l.section === "Suppléments";
+  // « C'est vérifié » seulement quand il lève un doute de la ligne elle-même (pas un verre visé deux fois)
+  const leveUnDoute = l.motifs.length > 0 && confirmer(l) !== l;
   const champ = (k: ChampLigne, libelle: string, etroit = false) => (
     <label className={`igr-champ${etroit ? " etroit" : ""}`}>{libelle}
       <input type="text" value={String(l[k as keyof LigneImport] ?? "")} onChange={(e) => onCorriger(k, e.target.value)} disabled={!l.garder} />
@@ -710,10 +761,10 @@ function LigneRelue({ c, onCorriger, onGarder, onConfirmer, onChoisir }: {
         </p>
       )}
       {c.raisons.length > 0 && <ul className="igr-raisons">{c.raisons.map((r) => <li key={r}>{r}</li>)}</ul>}
-      {c.statut === "a_verifier" && l.garder && (c.conflit || confirmer(l) !== l) && (
+      {c.statut === "a_verifier" && l.garder && (c.conflit || leveUnDoute) && (
         <div className="row">
           {c.conflit ? <button type="button" className="secondary petit" onClick={onChoisir}>Garder ce prix</button>
-            : confirmer(l) !== l && <button type="button" className="secondary petit" onClick={onConfirmer}>C’est vérifié</button>}
+            : <button type="button" className="secondary petit" onClick={onConfirmer}>C’est vérifié</button>}
         </div>
       )}
     </li>

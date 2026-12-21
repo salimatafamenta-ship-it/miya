@@ -11,7 +11,7 @@ import { requireUser } from "@/lib/supabase/server";
 import { appelerClaude } from "@/lib/agents/run";
 import { estBudgetAtteint } from "@/lib/ia/budget";
 import { SERVICE_INDISPONIBLE, alerterCreateur } from "@/lib/alerte-createur";
-import { pagesPropres, type PageLue } from "@/lib/grilles";
+import { MESSAGE_TROP_LOURD, pagesPropres, type PageLue } from "@/lib/grilles";
 import { TAILLE_MAX, preparerDocument } from "@/lib/grilles-document";
 
 export type LectureGrille =
@@ -64,7 +64,7 @@ export async function lireGrilleDocument(form: FormData): Promise<LectureGrille>
   const { supabase, user } = await requireUser();
   const f = form.get("fichier");
   if (!f || typeof f === "string" || f.size === 0) return { ok: false, erreur: "Choisissez une photo ou un PDF." };
-  if (f.size > TAILLE_MAX) return { ok: false, erreur: "Ce fichier dépasse 9 Mo : envoyez une photo moins lourde ou seulement les pages utiles." };
+  if (f.size > TAILLE_MAX) return { ok: false, erreur: MESSAGE_TROP_LOURD };
   const prepare = await preparerDocument({ nom: f.name, type: f.type, octets: new Uint8Array(await f.arrayBuffer()) }, entier(form.get("debut"), 1), entier(form.get("numero"), 1));
   if ("erreur" in prepare) return { ok: false, erreur: prepare.erreur };
 

@@ -44,6 +44,8 @@ test("photo et fichiers refusés : messages clairs, aucun envoi", async () => {
   assert.match(await erreur({ nom: "long.pdf", type: "application/pdf", octets: await pdf(PAGES_MAX + 1) }), /41 pages/);
   assert.match(await erreur({ nom: "grille.pdf", type: "application/pdf", octets: await pdf(2) }, 3), /n’existe pas/);
   assert.match(await erreur({ nom: "vide.jpg", type: "image/jpeg", octets: new Uint8Array() }), /Choisissez/);
+  // Au-delà de 4 Mo, Vercel refuserait l'envoi : le message le dit avant tout appel
+  assert.match(await erreur({ nom: "lourde.jpg", type: "image/jpeg", octets: new Uint8Array(4 * 1024 * 1024 + 1) }), /dépasse 4 Mo/);
 });
 
 test("réponse simulée de la lecture : nettoyée, page d'origine gardée, rien n'entre sans relecture", async () => {

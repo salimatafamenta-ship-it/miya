@@ -2,12 +2,13 @@
 // du PDF en morceaux de quelques pages. Aucun appel à l'IA ici (testable sans rien dépenser) : l'action serveur
 // « lireGrilleDocument » envoie le morceau préparé, puis nettoie la réponse avec « pagesPropres » (lib/grilles.ts).
 import { PDFDocument } from "pdf-lib";
+import { MESSAGE_TROP_LOURD, TAILLE_MAX_DOCUMENT } from "./grilles";
 
 export const IMAGES_LISIBLES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 /** Pages d'un PDF envoyées ensemble à la lecture (au-delà, la réponse risque d'être coupée). */
 export const PAGES_PAR_LECTURE = 3;
 export const PAGES_MAX = 40;
-export const TAILLE_MAX = 9 * 1024 * 1024;
+export const TAILLE_MAX = TAILLE_MAX_DOCUMENT;
 
 export type DocumentPrepare = {
   /** Contenu à envoyer à la lecture : la photo telle quelle, ou les pages `debut` à `fin` du PDF. */
@@ -36,7 +37,7 @@ export async function preparerDocument(
   if (/\.(heic|heif)$/.test(nom) || /hei[cf]/.test(f.type))
     return { erreur: "Les photos HEIC ne peuvent pas être lues. Utilisez « Prendre une photo » sur cet écran, ou enregistrez la photo en JPG." };
   if (!pdf && !IMAGES_LISIBLES.includes(f.type)) return { erreur: "Ce fichier n’est ni une photo (JPG, PNG) ni un PDF." };
-  if (f.octets.length > TAILLE_MAX) return { erreur: "Ce fichier dépasse 9 Mo : envoyez une photo moins lourde ou seulement les pages utiles." };
+  if (f.octets.length > TAILLE_MAX) return { erreur: MESSAGE_TROP_LOURD };
   const octets = Buffer.from(f.octets.buffer, f.octets.byteOffset, f.octets.byteLength);
   if (!pdf) {
     if (debut > 1) return { erreur: "Une photo n’a qu’une page." };
