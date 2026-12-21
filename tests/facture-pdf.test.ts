@@ -1,9 +1,10 @@
-// La facture du logiciel dans une mission de facturation : pièces joignables, garde-fou d'envoi, pièces à la reprise.
+// La facture dans une mission de facturation : pièces joignables et garde-fou d'envoi.
 // Tests GRATUITS : aucun appel à l'IA, aucun navigateur, aucune base.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  CONSIGNE_FACTURE_MANQUANTE, REFUS_ENVOI_SANS_FACTURE, estPdf, factureFournie, idsDuLogiciel, refusEnvoiSansFacture, textePieces,
+  CONSIGNE_FACTURE_MANQUANTE, REFUS_ENVOI_SANS_FACTURE, estFacture, estPdf, factureFournie, idsDuLogiciel, refusEnvoiSansFacture,
+  refusFactureAJoindre, textePieces,
 } from "../lib/facture-pdf";
 import { gesteEngageant, type ContexteGeste } from "../lib/robot-garde";
 import { PARCOURS } from "../lib/departs";
@@ -17,6 +18,20 @@ test("pièces : la facture du logiciel vient seulement de la reprise ou de la no
   assert.deepEqual(idsDuLogiciel({ consigne: "PDF déjà téléchargé : document-2026-12-21-1.pdf" }), []);
 });
 
+test("pièces : la facture déjà dans Miya compte, qu'elle vienne du logiciel ou de l'onglet Documents", () => {
+  const logiciel = new Set(["f1"]);
+  // Gardée depuis le logiciel pour cette mission (nom sans « facture »)
+  assert.ok(estFacture({ id: "f1", nom: "document-2026-12-21-1.pdf", type: "application/pdf" }, logiciel));
+  // Ajoutée à la main par l'opticienne, rangée « Facture » par la fiche du dossier d'après son nom
+  assert.ok(estFacture({ id: "x", nom: "Facture 5409 ZEMZEMI.pdf", type: "application/pdf" }, logiciel));
+  assert.ok(estFacture({ id: "x", nom: "facture-5409.pdf", type: "" }, new Set()));
+  // Pas une facture : autre genre, pas un PDF, ou un PDF quelconque qui ne vient pas du logiciel
+  assert.ok(!estFacture({ id: "x", nom: "accord almerys.pdf", type: "application/pdf" }, logiciel));
+  assert.ok(!estFacture({ id: "x", nom: "Facture 5409.jpg", type: "image/jpeg" }, logiciel));
+  assert.ok(!estFacture({ id: "f1", nom: "document.png", type: "image/png" }, logiciel));
+  assert.ok(!estFacture({ id: "y", nom: "document-2026-12-21-1.pdf", type: "application/pdf" }, logiciel));
+});
+
 test("pièces : PDF reconnu par son type, sinon par son nom", () => {
   assert.ok(estPdf({ type: "application/pdf", nom: "x" }));
   assert.ok(!estPdf({ type: "application/octet-stream", nom: "facture.pdf" }));
@@ -25,30 +40,30 @@ test("pièces : PDF reconnu par son type, sinon par son nom", () => {
 });
 
 test("pièces : facture absente, la consigne prioritaire est donnée mot pour mot", () => {
-  const t = textePieces([{ nom: "accord.pdf", factureLogiciel: false }, { nom: "ordonnance.pdf", factureLogiciel: false }], { envoiParEmail: true });
+  const t = textePieces([{ nom: "accord.pdf", facture: false }, { nom: "ordonnance.pdf", facture: false }], { envoiParEmail: true });
   assert.match(t, /PIÈCES JOIGNABLES/);
   assert.match(t, /- « accord\.pdf »\n- « ordonnance\.pdf »/);
-  assert.match(t, /Facture du logiciel : pas encore récupérée\./);
+  assert.match(t, /Facture : pas encore dans Miya\./);
   assert.ok(t.includes(`CONSIGNE PRIORITAIRE : ${CONSIGNE_FACTURE_MANQUANTE}`));
   assert.ok(CONSIGNE_FACTURE_MANQUANTE.startsWith("La facture n'est pas encore récupérée : ouvre-la d'abord dans le logiciel (aperçu ou impression de la facture)"));
   assert.match(CONSIGNE_FACTURE_MANQUANTE, /seule cette liste compte\.$/);
 });
 
 test("pièces : facture présente, elle est nommée et aucune consigne de récupération n'est donnée", () => {
-  const t = textePieces([{ nom: "accord.pdf", factureLogiciel: false }, { nom: "document-2026-12-21-1.pdf", factureLogiciel: true }], { envoiParEmail: true });
-  assert.match(t, /- « document-2026-12-21-1\.pdf » : facture du logiciel/);
-  assert.match(t, /Facture du logiciel : récupérée \(« document-2026-12-21-1\.pdf »\)\. Joins-la/);
+  const t = textePieces([{ nom: "accord.pdf", facture: false }, { nom: "document-2026-12-21-1.pdf", facture: true }], { envoiParEmail: true });
+  assert.match(t, /- « document-2026-12-21-1\.pdf » : la facture/);
+  assert.match(t, /Facture : déjà dans Miya \(« document-2026-12-21-1\.pdf »\)\. Inutile de retourner la chercher dans le logiciel : joins-la/);
   assert.ok(!t.includes("CONSIGNE PRIORITAIRE"));
 });
 
 test("pièces : sans e-mail à écrire, la liste est donnée sans consigne d'e-mail ; aucune pièce est dit", () => {
   const t = textePieces([], { envoiParEmail: false });
   assert.match(t, /- aucune/);
-  assert.match(t, /pas encore récupérée/);
+  assert.match(t, /pas encore dans Miya/);
   assert.ok(!t.includes("CONSIGNE PRIORITAIRE"));
   assert.ok(!t.includes("e-mail"));
   // Doublons (même pièce chargée deux fois) : une seule ligne
-  const d = textePieces([{ nom: "a.pdf", factureLogiciel: false }, { nom: "a.pdf", factureLogiciel: false }], { envoiParEmail: false });
+  const d = textePieces([{ nom: "a.pdf", facture: false }, { nom: "a.pdf", facture: false }], { envoiParEmail: false });
   assert.equal(d.match(/« a\.pdf »/g)?.length, 1);
 });
 
@@ -66,6 +81,17 @@ test("garde-fou : dans la messagerie, « Envoyer » et Ctrl+Entrée sont refusé
   assert.match(REFUS_ENVOI_SANS_FACTURE, /joins-la/);
   // Facture jointe : plus d'objection (les réglages du magasin décident ensuite, comme avant)
   assert.equal(refus("Envoyer", "email", true), null);
+});
+
+test("garde-fou : la facture déjà dans Miya mais pas jointe, il suffit de la joindre", () => {
+  const r = refusEnvoiSansFacture({ typeSite: "email", facturation: true, operations: ["auto.envoi_facture"], factureJointe: false,
+    facturesDisponibles: ["Facture 5409.pdf", "Facture 5409.pdf"] });
+  assert.equal(r, refusFactureAJoindre(["Facture 5409.pdf"]));
+  assert.match(r ?? "", /déjà dans Miya \(« Facture 5409\.pdf »\)/);
+  assert.match(r ?? "", /inutile de retourner dans le logiciel/);
+  assert.match(r ?? "", /rien n'est parti/);
+  // Jointe : permis
+  assert.equal(refusEnvoiSansFacture({ typeSite: "email", facturation: true, operations: ["auto.envoi_facture"], factureJointe: true, facturesDisponibles: ["Facture 5409.pdf"] }), null);
 });
 
 test("garde-fou : les autres envois ne changent pas", () => {

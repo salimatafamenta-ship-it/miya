@@ -46,7 +46,7 @@ import {
   agitSurLaPage, choisirOnglet, domaineAffiche, envoiFacturePossible, estMissionDeFacturation, fichiersAJoindre, listeOnglets, messageEnvoyeVisible,
   messageriesAAjouter, nomDuFichier, ongletDuRaccourci, phraseBascule, phraseMessagerie, raccourciEnvoi, refusFermeture, siteDeLAdresse,
 } from "../lib/robot-onglets";
-import { estPdf, factureFournie, idsDuLogiciel, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
+import { estFacture, factureFournie, idsDuLogiciel, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
 import { etapeDeLaQuestion, rappelQuestion, suiteAttente, textesQuestion, type Question } from "../lib/robot-question";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
 import { chargerDefautsPlateformes } from "../lib/cartes-plateformes";
@@ -737,8 +737,9 @@ async function executerMission(m: MissionAvecBail) {
   // Documents à déposer : téléchargés dans un dossier temporaire du robot
   const dossierTmp = await mkdtemp(path.join(tmpdir(), "mission-"));
   const fichiers: string[] = [];
-  // Factures du logiciel déjà gardées pour cette mission lors d'une exécution précédente (reconnues par leur identifiant,
-  // jamais par leur nom ni par ce qu'en dit un message) ; et, parmi les fichiers joignables, ceux qui en sont une
+  // La facture déjà dans Miya : un PDF gardé depuis le logiciel pour cette mission lors d'une exécution précédente
+  // (reconnu par son identifiant), ou un PDF du dossier que la fiche range comme « Facture » d'après son nom (ajouté à
+  // la main, par exemple). Jamais ce qu'en dit un message. facturesFichiers : les fichiers joignables qui en sont une.
   const idsFactures = new Set(idsDuLogiciel(donnees));
   const facturesFichiers = new Set<string>();
   const { data: docs } = await db.from("documents").select("id, nom, chemin, temporaire, type")
@@ -750,7 +751,7 @@ async function executerMission(m: MissionAvecBail) {
       let f = path.join(dossierTmp, d.nom);
       if (fichiers.includes(f)) { await mkdir(path.join(dossierTmp, d.id), { recursive: true }); f = path.join(dossierTmp, d.id, d.nom); }
       await writeFile(f, Buffer.from(await data.arrayBuffer())); fichiers.push(f);
-      if (idsFactures.has(d.id) && estPdf(d)) facturesFichiers.add(f);
+      if (estFacture(d, idsFactures)) facturesFichiers.add(f);
     }
   }
   // Reprise : les pièces récupérées avant la pause (facture du logiciel, accord…) restent joignables dans la mission
@@ -761,7 +762,7 @@ async function executerMission(m: MissionAvecBail) {
       const { data } = await db.storage.from("documents").download(d.chemin);
       if (data) {
         const f = path.join(dossierTmp, `${randomUUID()}-${d.nom}`); await writeFile(f, Buffer.from(await data.arrayBuffer())); fichiers.push(f);
-        if (idsFactures.has(d.id) && estPdf(d)) facturesFichiers.add(f);
+        if (estFacture(d, idsFactures)) facturesFichiers.add(f);
       }
     }
   }
@@ -842,7 +843,7 @@ async function executerMission(m: MissionAvecBail) {
   // Pièce récupérée pendant la mission : joignable aussitôt dans la même mission (sélecteur de fichiers)
   const joignable = (f: string) => { if (!fichiers.includes(f)) fichiers.push(f); };
   /**
-   * PDF du logiciel rangé dans le dossier pendant une mission de facturation : c'est la facture du logiciel. Le fichier
+   * PDF du logiciel rangé dans le dossier pendant une mission de facturation : c'est la facture. Le fichier
    * est marqué comme tel, la mission le note durablement (donnees.factures_logiciel, relu à la reprise même après une
    * fin « terminée ») et l'IA l'apprend dans le résultat de son action suivante.
    */
@@ -851,13 +852,13 @@ async function executerMission(m: MissionAvecBail) {
     facturesFichiers.add(f);
     donnees.factures_logiciel = [...new Set([...idsDuLogiciel({ factures_logiciel: donnees.factures_logiciel }), id])].slice(-20);
     await db.from("missions").update({ donnees }).eq("id", m.id).then(() => {}, () => {});
-    avis.push(`Facture du logiciel récupérée et rangée dans le dossier : « ${nom} ». Elle fait maintenant partie des pièces joignables.`);
+    avis.push(`Facture récupérée dans le logiciel et rangée dans le dossier : « ${nom} ». Elle fait maintenant partie des pièces joignables.`);
   };
-  // Une facture du logiciel a été donnée au sélecteur de fichiers de la messagerie pendant cette exécution : sans elle,
+  // Une facture a été donnée au sélecteur de fichiers de la messagerie pendant cette exécution : sans elle,
   // « Envoyer » est refusé dans une mission de facturation (refusEnvoiSansFacture)
   let factureJointe = false;
-  /** La liste exacte des pièces joignables pour l'IA (mission de facturation), avec l'état de la facture du logiciel. */
-  const piecesPourIA = () => textePieces(fichiers.map((f) => ({ nom: nomDuFichier(f), factureLogiciel: facturesFichiers.has(f) })), { envoiParEmail: envoiFacture && sites.some((s) => s.type === "email") });
+  /** La liste exacte des pièces joignables pour l'IA (mission de facturation), avec l'état de la facture. */
+  const piecesPourIA = () => textePieces(fichiers.map((f) => ({ nom: nomDuFichier(f), facture: facturesFichiers.has(f) })), { envoiParEmail: envoiFacture && sites.some((s) => s.type === "email") });
   // Branché sur chaque onglet (les plateformes ouvrent souvent les PDF dans un nouvel onglet)
   const brancher = (p: Page) => {
     // Sélecteur de fichier : le robot fournit les documents de la mission et ceux récupérés depuis (le plus récent
@@ -1021,12 +1022,15 @@ async function executerMission(m: MissionAvecBail) {
     const unique = !!geste?.sur && geste.operations.some((o) => OPERATIONS_UNIQUES.includes(o));
     const verdict = deciderGeste(geste, { ...regles, clics, dejaClique: unique && envoisCliques.has(cle) });
     const t = new Date().toISOString();
-    // Messagerie, mission de facturation : pas d'envoi tant que la facture du logiciel n'est pas jointe (avant même
-    // une demande de validation : l'opticien ne valide pas un e-mail sans sa facture). Un refus des réglages l'emporte.
+    // Messagerie, mission de facturation : pas d'envoi tant que la facture n'est pas jointe (avant même une demande de
+    // validation : l'opticien ne valide pas un e-mail sans sa facture). Un refus des réglages l'emporte. Facture déjà
+    // dans Miya : il suffit de la joindre ; sinon, la chercher d'abord dans le logiciel.
     if (verdict.action !== "refuser") {
-      const sansFacture = refusEnvoiSansFacture({ typeSite: site.type, facturation, operations: geste?.operations, factureJointe });
+      const facturesDisponibles = fichiers.filter((f) => facturesFichiers.has(f)).map(nomDuFichier);
+      const sansFacture = refusEnvoiSansFacture({ typeSite: site.type, facturation, operations: geste?.operations, factureJointe, facturesDisponibles });
       if (sansFacture) {
-        journal.push({ t, texte: `« ${cible.libelle} » refusé : la facture du logiciel n'est pas jointe au message. Miya doit d'abord la récupérer dans le logiciel.` });
+        journal.push({ t, texte: `« ${cible.libelle} » refusé : la facture n'est pas jointe au message.` +
+          (facturesDisponibles.length ? " Elle est déjà dans Miya : Miya la joint d'abord." : " Miya doit d'abord la récupérer dans le logiciel.") });
         await diffuser();
         return sansFacture;
       }

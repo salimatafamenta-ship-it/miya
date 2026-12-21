@@ -1,26 +1,38 @@
-// La facture du logiciel dans une mission de facturation : ce que le robot a vraiment entre les mains.
+// La facture dans une mission de facturation : ce que le robot a vraiment entre les mains.
 // 21/12 (dossier ZEMZEMI) : relancé avec « PDF déjà téléchargé », le robot est allé droit à Gmail sans la facture ;
-// le sélecteur de fichiers ne proposait que l'accord et l'ordonnance. Désormais :
-// - le robot dit à l'IA la liste exacte des pièces joignables et si la facture du logiciel en fait partie ;
-// - dans la messagerie, « Envoyer » est refusé tant que la facture du logiciel n'a pas été jointe dans cette exécution.
-// Une facture « du logiciel » = un PDF gardé depuis le logiciel du magasin pendant cette mission, ou lors d'une exécution
-// précédente de la même mission (donnees.reprise.du_logiciel, donnees.factures_logiciel). Un document du dossier dont on
-// ne sait pas d'où il vient n'en est pas une : son nom ne suffit pas.
+// le sélecteur de fichiers ne proposait que l'accord et l'ordonnance. Demande de l'opticienne : « Si elle est dans
+// Miya il le fait, si elle n'y est pas il va la chercher. » Désormais :
+// - le robot dit à l'IA la liste exacte des pièces joignables et si la facture en fait partie ;
+// - dans la messagerie, « Envoyer » est refusé tant que la facture n'a pas été jointe dans cette exécution.
+// « La facture » = un PDF parmi les pièces joignables qui est :
+// - soit gardé depuis le logiciel du magasin pour cette mission (pendant cette exécution, ou une précédente :
+//   donnees.reprise.du_logiciel, donnees.factures_logiciel) ;
+// - soit un document du dossier que la fiche du dossier range comme « Facture » d'après son nom (classerDocument),
+//   même ajouté à la main par l'opticienne dans l'onglet Documents.
+// Ce qu'un message en dit (« déjà téléchargée ») ne compte jamais.
 // Fonctions pures, testées dans tests/facture-pdf.test.ts, appelées par worker/robot.ts.
+import { classerDocument } from "./fiche-dossier";
 
 /** Une pièce que le robot peut donner au sélecteur de fichiers. */
-export type PieceJoignable = { nom: string; factureLogiciel: boolean };
+export type PieceJoignable = { nom: string; facture: boolean };
 
-/** La consigne prioritaire quand la facture du logiciel n'est pas parmi les pièces joignables. */
+/** La consigne prioritaire quand la facture n'est pas parmi les pièces joignables. */
 export const CONSIGNE_FACTURE_MANQUANTE = "La facture n'est pas encore récupérée : ouvre-la d'abord dans le logiciel " +
   "(aperçu ou impression de la facture) pour qu'elle soit rangée dans le dossier, puis seulement écris l'e-mail. Un " +
   "message disant qu'elle est déjà téléchargée ne suffit pas : seule cette liste compte.";
 
-/** Le message rendu à l'IA quand « Envoyer » est refusé faute de facture jointe (le message n'est pas parti). */
+/** « Envoyer » refusé, aucune facture dans les pièces : la chercher dans le logiciel (le message n'est pas parti). */
 export const REFUS_ENVOI_SANS_FACTURE = "Refusé : la facture n'est pas jointe à ce message, rien n'est parti. Retourne " +
   "dans le logiciel du magasin récupérer la facture (ouvre son aperçu ou son impression, pour qu'elle soit rangée dans " +
   "le dossier), puis reviens sur ce message, joins-la avec l'icône trombone, relis « À », « Objet » et les pièces " +
   "jointes, et seulement alors clique sur « Envoyer ».";
+
+/** « Envoyer » refusé alors que la facture est déjà dans Miya : il suffit de la joindre (le message n'est pas parti). */
+export function refusFactureAJoindre(noms: readonly string[]): string {
+  return `Refusé : la facture n'est pas jointe à ce message, rien n'est parti. Elle est déjà dans Miya (${noms.map((n) => `« ${n} »`).join(", ")}) : ` +
+    "inutile de retourner dans le logiciel. Joins-la avec l'icône trombone, relis « À », « Objet » et les pièces jointes, " +
+    "et seulement alors clique sur « Envoyer ».";
+}
 
 const liste = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.length > 0) : []);
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
@@ -43,40 +55,53 @@ export function estPdf(doc: { nom?: string | null; type?: string | null }): bool
 }
 
 /**
+ * Un document de la mission (ou du dossier) est-il la facture ? Un PDF gardé depuis le logiciel pour cette mission
+ * (idsLogiciel), ou un PDF que la fiche du dossier range comme « Facture » d'après son nom.
+ */
+export function estFacture(doc: { id: string; nom: string; type?: string | null }, idsLogiciel: ReadonlySet<string>): boolean {
+  if (!estPdf(doc)) return false;
+  return idsLogiciel.has(doc.id) || classerDocument({ nom: doc.nom }).genre === "Facture";
+}
+
+/**
  * Ce que le robot dit à l'IA dans une mission de facturation, au départ et à chaque reprise : la liste exacte des pièces
- * joignables, si la facture du logiciel en fait partie, et, si elle n'y est pas et qu'un e-mail doit partir, la consigne
+ * joignables, si la facture en fait partie, et, si elle n'y est pas et qu'un e-mail doit partir, la consigne
  * prioritaire d'aller la chercher dans le logiciel d'abord.
  */
 export function textePieces(pieces: readonly PieceJoignable[], o: { envoiParEmail: boolean }): string {
   const vues = new Set<string>();
-  const uniques = pieces.filter((p) => { const k = `${p.nom}|${p.factureLogiciel}`; if (vues.has(k)) return false; vues.add(k); return true; });
-  const factures = uniques.filter((p) => p.factureLogiciel);
+  const uniques = pieces.filter((p) => { const k = `${p.nom}|${p.facture}`; if (vues.has(k)) return false; vues.add(k); return true; });
+  const factures = uniques.filter((p) => p.facture);
   const lignes = uniques.length
-    ? uniques.map((p) => `- « ${p.nom} »${p.factureLogiciel ? " : facture du logiciel" : ""}`).join("\n")
+    ? uniques.map((p) => `- « ${p.nom} »${p.facture ? " : la facture" : ""}`).join("\n")
     : "- aucune";
   const etat = factures.length
-    ? `Facture du logiciel : récupérée (${factures.map((p) => `« ${p.nom} »`).join(", ")}).` +
-      (o.envoiParEmail ? " Joins-la à l'e-mail avec l'icône trombone." : "")
-    : "Facture du logiciel : pas encore récupérée.";
+    ? `Facture : déjà dans Miya (${factures.map((p) => `« ${p.nom} »`).join(", ")}).` +
+      (o.envoiParEmail ? " Inutile de retourner la chercher dans le logiciel : joins-la à l'e-mail avec l'icône trombone." : "")
+    : "Facture : pas encore dans Miya.";
   return `PIÈCES JOIGNABLES (liste exacte tenue par le robot ; seules ces pièces peuvent être jointes) :\n${lignes}\n${etat}\n` +
     (!factures.length && o.envoiParEmail ? `CONSIGNE PRIORITAIRE : ${CONSIGNE_FACTURE_MANQUANTE}\n` : "");
 }
 
-/** Une facture du logiciel fait-elle partie des fichiers donnés au sélecteur ? */
+/** Une facture fait-elle partie des fichiers donnés au sélecteur ? */
 export function factureFournie(donnes: readonly string[], factures: ReadonlySet<string>): boolean {
   return donnes.some((f) => factures.has(f));
 }
 
 /**
  * Garde-fou d'envoi dans la messagerie du magasin : pour une mission de facturation, un geste qui envoie la facture
- * (« Envoyer », Ctrl+Entrée) est refusé tant qu'aucun PDF de facture du logiciel n'a été donné au sélecteur de fichiers
- * de la messagerie pendant cette exécution. Rend le message pour l'IA, ou null si rien ne s'y oppose. Les autres
- * envois (autre site, mission qui ne facture pas, autre opération) ne sont jamais concernés.
+ * (« Envoyer », Ctrl+Entrée) est refusé tant qu'aucune facture n'a été donnée au sélecteur de fichiers de la messagerie
+ * pendant cette exécution. Rend le message pour l'IA (joindre la facture déjà dans Miya, sinon aller la chercher dans
+ * le logiciel), ou null si rien ne s'y oppose. Les autres envois (autre site, mission qui ne facture pas, autre
+ * opération) ne sont jamais concernés.
  */
 export function refusEnvoiSansFacture(c: {
   typeSite: string | null | undefined; facturation: boolean; operations: readonly string[] | null | undefined; factureJointe: boolean;
+  /** Noms des factures déjà parmi les pièces joignables (dans Miya), s'il y en a. */
+  facturesDisponibles?: readonly string[];
 }): string | null {
   if (c.typeSite !== "email" || !c.facturation || c.factureJointe) return null;
   if (!(c.operations ?? []).includes("auto.envoi_facture")) return null;
-  return REFUS_ENVOI_SANS_FACTURE;
+  const dispo = [...new Set(c.facturesDisponibles ?? [])];
+  return dispo.length ? refusFactureAJoindre(dispo) : REFUS_ENVOI_SANS_FACTURE;
 }
