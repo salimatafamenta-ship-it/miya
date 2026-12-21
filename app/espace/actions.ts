@@ -24,6 +24,7 @@ import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { reprendreSiDocument } from "@/lib/attente";
 import { CONDITIONS_VENTE, CONSIGNE_SANS_ENVOI, COUVERTURES, consigneDebut, ficheSansEnvoi, MODE_SANS_ENVOI, RESPONSABLES_VERRES, TYPES_OPTIQUES, champsDepuisFiche, consigneCommande, ligneCorrection, lignesFiche, lireFiche, lireVente, modeDeVente, pieceRangee, sansVides, suiteDeVente, titreDeVente, TYPES_PIECE_VENTE } from "@/lib/vente";
 import { autorisationsDuChoix, autorisationsSansEnvoi, blocAutorisationsVente, brouillonPourMagasin, choixPourMagasin, consigneApresAccord, consignesDuDepart, etapeDuChoix, etapeDuDepart, lireChoix, lireDepart, nomDuChoix, optionsMissionVente, refusAcces, type CibleDepart, type LigneBrouillon, type LignePoint } from "@/lib/departs";
+import { operationsDuSavoir } from "@/lib/garde-mission";
 import { lignesDeparts } from "@/lib/departs-serveur";
 import { libelleOperation } from "@/lib/autorisations";
 import { ecartsHabitudes, habitudesVente } from "@/lib/vente-habitudes";
@@ -243,6 +244,9 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     equipement: vente.equipement, commande: responsable === RESPONSABLES_VERRES[0] ? "miya" : responsable ? "opticien" : null,
     commandePartie: choisi.commandePartie, derogation: vente.typeOptique === TYPES_OPTIQUES[1],
     suites: fiche.apresAccord.suites, validerAvantEnvoi: fiche.exceptions.validerAvantEnvoi,
+    // Parcours relié par la créatrice à la ligne du choix : ses opérations, s'il n'est pas celui prévu pour ce choix
+    parcoursLance: cible?.point && brouillon?.processus_id
+      ? { id: brouillon.processus_id, operations: operationsDuSavoir({ id: brouillon.processus_id }) } : null,
   }, parametres, magasin?.autonomie as string | null | undefined) : null;
   const lancer = mode !== "brouillon";
   // « Préparer sans envoyer », ou opération principale réglée sur « Je m'en occupe » : rien ne part

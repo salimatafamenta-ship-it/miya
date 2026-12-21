@@ -437,13 +437,52 @@ export type ContexteAutorisations = {
   suites?: SuitesVente;
   /** « Validation avant envoi » demandée pour cette vente. */
   validerAvantEnvoi?: boolean;
+  /**
+   * Le parcours réellement lancé quand il vient de la ligne « point de départ » reliée au choix (`processus_id`), avec
+   * ses opérations (`operationsDuSavoir`, lib/garde-mission.ts, calculées par l'appelant).
+   */
+  parcoursLance?: { id: string; operations: OperationsMission } | null;
 };
+
+/** Le parcours que lance chaque brouillon « point de départ » tel qu'il a été créé (cahier du 19 décembre). */
+export const PARCOURS_DES_BROUILLONS: Record<keyof typeof BROUILLONS, string> = {
+  pec_envoyee: PARCOURS.suivi_pec, accord_recu: PARCOURS.vente_pec, commande_a_passer: PARCOURS.commander,
+  commande_passee: PARCOURS.suivi_commandes, facture_emise: PARCOURS.suivi_paiements,
+};
+
+/** Les parcours prévus pour un choix : ceux dont `operationsDuChoix` décrit déjà les opérations. */
+export function parcoursDuChoix(id: ChoixDepart["id"], c: Pick<ContexteAutorisations, "commandePartie">): string[] {
+  switch (id) {
+    case "devis": return [PARCOURS.devis];
+    case "pec": return [PARCOURS.vente_pec, PARCOURS.lentilles, PARCOURS.ra];
+    case "facturer": return [PARCOURS.facturer];
+    case "commande": return [PARCOURS_DES_BROUILLONS[c.commandePartie === false ? "commande_a_passer" : "commande_passee"]];
+    case "pec_envoyee": return [PARCOURS_DES_BROUILLONS.pec_envoyee];
+    case "accord_recu": return [PARCOURS_DES_BROUILLONS.accord_recu];
+    case "facture": return [PARCOURS_DES_BROUILLONS.facture_emise];
+  }
+}
 
 /**
  * Les opérations qu'un choix peut entraîner, la principale d'abord (null : le choix ne fait que consulter et suivre).
  * « L'opticien commande » retire seulement la commande : la demande de prise en charge reste l'opération principale.
+ * Quand la créatrice a relié le point de départ du choix à un autre parcours que celui prévu, ce sont les opérations
+ * du parcours réellement lancé qui comptent (un suivi des paiements ne rappelle pas la demande de prise en charge).
  */
 export function operationsDuChoix(id: ChoixDepart["id"], c: ContexteAutorisations): { principale: IdOperation | null; operations: IdOperation[] } {
+  const lance = c.parcoursLance;
+  if (lance?.id && !parcoursDuChoix(id, c).includes(lance.id)) {
+    // « L'opticien commande » retire la commande ici aussi
+    const retirees: string[] = c.commande === "opticien" ? ["auto.commande", "auto.commande_lentilles"] : [];
+    const garder = (o: string | null | undefined): o is IdOperation => !!o && !retirees.includes(o);
+    const operations = [...new Set([lance.operations.principale, ...lance.operations.autres].filter(garder))] as IdOperation[];
+    // Sans principale (parcours inconnu ou de suivi), celle du choix reste si le parcours lancé la comprend :
+    // « Je m'en occupe » sur cette opération ne fait toujours que préparer
+    const duChoix = operationsDuChoix(id, { ...c, parcoursLance: null }).principale;
+    const principale = garder(lance.operations.principale) ? lance.operations.principale
+      : duChoix && operations.includes(duChoix) ? duChoix : null;
+    return { principale, operations: principale ? [principale, ...operations.filter((o) => o !== principale)] : operations };
+  }
   const lentilles = c.equipement === "Lentilles";
   const commande: IdOperation[] = c.commande === "miya" ? [lentilles ? "auto.commande_lentilles" : "auto.commande"] : [];
   // Le parcours de vente (14, ou 13 pour des lentilles seules) peut commander : sans réponse de la vente sur la

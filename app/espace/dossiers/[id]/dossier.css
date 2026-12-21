@@ -150,3 +150,8 @@
 .fiche-dossier .facture-fiche { border-top: 1px solid var(--border); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
 .fiche-dossier .facture-fiche:first-of-type { border-top: 0; padding-top: 0; }
 .fiche-dossier .facture-tete { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+/* Facture préparée : l'opticien confirme lui-même le numéro du logiciel */
+.fiche-dossier .facture-confirmer > summary { cursor: pointer; font-weight: 600; }
+.fiche-dossier .facture-confirmer .action-protegee-champs { display: flex; flex-direction: column; gap: 10px; border: 0; padding: 0; margin: 10px 0 0; min-width: 0; }
+.fiche-dossier .facture-confirmer label:not(.case) { display: flex; flex-direction: column; gap: 4px; }
+.fiche-dossier .facture-confirmer .action-protegee-champs > .btn { align-self: flex-start; }

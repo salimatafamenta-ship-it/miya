@@ -5,6 +5,7 @@ import {
   type CatalogueInscription, type EtatFiche, type FicheInscription,
 } from "@/lib/inscription";
 import { slug } from "@/lib/connaissances";
+import { etatValidite, texteValidite } from "@/lib/grille-validite";
 import { Bandeau } from "../Bandeau";
 
 type Classe = "succes" | "attention" | "";
@@ -171,9 +172,14 @@ export function VueConfiguration({ catalogue, magasin: m, robots }: { catalogue:
       lignes: [
         ...choisies.verriers.map((v): Ligne => {
           const n = tailleGrille(grilles[v.nom]);
+          // Période de validité enregistrée avec la grille : dite ici, avec l'alerte si elle est dépassée
+          const periode = texteValidite(grilles[v.nom]?.validite);
+          const expiree = etatValidite(grilles[v.nom]?.validite, new Date().toISOString().slice(0, 10)) === "expiree";
           return {
-            nom: `Grille de prix · ${v.nom}`, etat: n ? `${n} ligne${n > 1 ? "s" : ""}` : "Pas de grille", classe: n ? "succes" : "",
-            detail: n ? undefined : "Sans grille, Miya reprend seulement les prix déjà fixés sur vos devis.",
+            nom: `Grille de prix · ${v.nom}`, etat: n ? (expiree ? "Plus valable" : `${n} ligne${n > 1 ? "s" : ""}`) : "Pas de grille",
+            classe: n ? (expiree ? "attention" : "succes") : "",
+            detail: n ? (periode ? `${periode}.${expiree ? " Miya ne s’en sert pas sans votre confirmation." : ""}` : undefined)
+              : "Sans grille, Miya reprend seulement les prix déjà fixés sur vos devis.",
             lien: { href: `/bienvenue?page=${encodeURIComponent(`3A:${slug(v.nom)}`)}`, texte: n ? "Modifier" : "Saisir" },
           };
         }),

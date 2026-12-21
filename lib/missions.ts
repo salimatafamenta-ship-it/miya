@@ -7,6 +7,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { genererPdf } from "@/lib/pdf";
 import type { Fichier } from "@/lib/agents/run";
 import { choisirAcces, marquerNonUtilises, reponsesDesFiches, siteNomme, type AccesChoisi, type AccesConnu } from "@/lib/versions-action";
+import { preparerFacture } from "@/lib/facture-emission";
 import { blocAutorisations, gardeMission, messageDejaEnCours, messagePecDejaEnvoyee, missionMemeOperation, operationDuType, pecDejaEnvoyee, STATUTS_EN_COURS } from "@/lib/garde-mission";
 
 type TypeAcces = "logiciel" | "portail_mutuelle" | "verrier";
@@ -392,34 +393,22 @@ export async function missionsApresAgent(db: SupabaseClient, ownerId: string, ct
     return dejaEnCours;
   }
 
-  // Facture : enregistrée, puis saisie et télétransmise dans le logiciel du magasin par le robot
+  // Facture : préparée en brouillon, puis saisie et télétransmise dans le logiciel du magasin par le robot. Elle ne
+  // devient « émise » (et le dossier « Facturé ») qu'avec le numéro du logiciel : lib/facture-emission.ts.
   if (agentId === "facturation") {
-    const annee = new Date().getFullYear();
-    const { count } = await db.from("factures").select("id", { count: "exact", head: true })
-      .eq("owner_id", ownerId).gte("date_emission", `${annee}-01-01`);
-    const numero = `F-${annee}-${String((count ?? 0) + 1).padStart(4, "0")}`;
-    const echeance = new Date(Date.now() + Number(o.echeance_jours ?? 30) * 86400000).toISOString().slice(0, 10);
-    const { data: facture } = await db.from("factures").insert({
-      owner_id: ownerId, dossier_id: dossierId, numero, client_nom: String(o.client_nom ?? client),
-      montant_ttc: o.total_ttc, part_secu: o.part_secu, part_mutuelle: o.part_mutuelle,
-      reste_a_charge: o.reste_a_charge, echeance, details: o,
-      statut: "emise",
-    }).select("id").single();
-
-    if (facture) {
+    principale = await preparerFacture(db, ownerId, { dossierId, client, donnees: o }, async (numero) => {
       const css = String(o.regime ?? "").startsWith("css");
       const docId = await pdfEtArchive(db, ownerId, dossierId, magasin, autonomie,
         `Facture ${numero}`, `facture-${numero}.pdf`, { numero, ...o }, client);
-      principale = await creerMission(db, ownerId, {
+      return creerMission(db, ownerId, {
         type: "facturer_logiciel", titre: `Facturer et télétransmettre ${numero} — ${client}${css ? " (CSS)" : ""}`,
         acces: "logiciel", autonomie, dossierId, documentIds: docId ? [docId] : [], donnees: { numero, ...o },
         instructions: `Dans le logiciel du magasin, ouvre la fiche du client « ${client} » et crée la facture correspondant exactement à ces données : ${JSON.stringify({ numero, ...o })}.
 ${css ? "Le client est bénéficiaire de la Complémentaire santé solidaire (CSS, ex-CMU) : sélectionne ce régime / la complémentaire CSS, en tiers payant intégral, reste à charge 0. " : ""}Vérifie que les montants Sécurité sociale / complémentaire / client affichés par le logiciel correspondent avant de valider.
 ${o.teletransmission ? `Puis lance la télétransmission (feuille de soins électronique) et valide-la directement. SEULEMENT si le logiciel bloque en demandant une validation de l'opticien (application e-CPS, code), appelle attendre_validation_humaine avec la raison affichée ; sinon ne sollicite pas l'opticien. Vérifie à l'écran que l'envoi est accepté.` : "Pas de télétransmission demandée pour cette facture."}
-Télécharge ensuite la facture et l'accusé / le lot de télétransmission s'ils sont proposés. Indique dans terminer_mission le numéro de facture du logiciel et le numéro de lot ou de FSE.${consigneDoutes}`,
+Télécharge ensuite la facture et l'accusé / le lot de télétransmission s'ils sont proposés. Dans terminer_mission, mets dans « numero » le numéro de facture attribué par le logiciel (pas ${numero}, qui est la référence de Miya) et indique dans le compte rendu le numéro de lot ou de FSE. Sans numéro du logiciel, Miya garde la facture en brouillon, à confirmer par l'opticien.${consigneDoutes}`,
       });
-      if (dossierId) await db.from("dossiers").update({ etape: "facture" }).eq("id", dossierId);
-    }
+    });
   }
 
   // Renouvellement adapté : lire l'ordonnance dans le logiciel et y reporter les nouvelles corrections

@@ -4,6 +4,7 @@
 // qu'il ne l'a pas validée, et une question passée ne donne aucune autorisation.
 // Pas d'import serveur : partagé entre la page, son écran, son enregistrement, le robot et les tests.
 import { slug } from "./connaissances";
+import { consignesValiditeGrilles, validitePropre, type ValiditeGrille } from "./grille-validite";
 import type { ChampNorme } from "./norme";
 import { appliquerReglages, normaliser, VERROUILLES_INSCRIPTION, type Condition, type Forme, type Reglages } from "./formulaires";
 
@@ -105,7 +106,8 @@ export const OPERATIONS = [
 export const SECTIONS_GRILLE = ["Panier A · Unifocaux", "Panier A · Progressifs", "Panier B · Unifocaux", "Panier B · Progressifs", "Suppléments"] as const;
 export type SectionGrille = (typeof SECTIONS_GRILLE)[number];
 export type LigneGrille = { libelle: string; reference?: string; indice?: string; traitements?: string; couleurs?: string; prix_ttc_par_verre: string };
-export type Grille = Partial<Record<SectionGrille, LigneGrille[]>>;
+/** Grille de prix d'un verrier : ses parties, et à côté sa période de validité (lib/grille-validite.ts). */
+export type Grille = Partial<Record<SectionGrille, LigneGrille[]>> & { validite?: ValiditeGrille };
 
 const CANAL_PEC = ["Sur son site (portail)", "Depuis mon logiciel (PEC électronique)", "Par email", "Je ne l'utilise pas"];
 const CANAL_COMMANDE = ["Depuis mon logiciel (EDI)", "Sur leur site", "Par email", "Par téléphone / commercial"];
@@ -563,7 +565,10 @@ function grillePropre(v: unknown): Grille | null {
     }).filter((l) => l.libelle || l.prix_ttc_par_verre);
     if (gardees.length) g[section] = gardees;
   }
-  return Object.keys(g).length ? g : null;
+  if (!Object.keys(g).length) return null;
+  // La période de validité reste avec la grille (une période seule, sans ligne, n'est pas une grille)
+  const validite = validitePropre((v as Record<string, unknown>).validite);
+  return validite ? { ...g, validite } : g;
 }
 
 /**
@@ -683,6 +688,8 @@ export function autonomieMagasin(parametres: Parametres | null | undefined): "to
 export function consignesAutorisations(parametres: Parametres | null | undefined): string {
   if (!INSCRIT(parametres)) return "";
   const lignes: string[] = [], sans: string[] = [];
+  // Grilles de prix avec une période de validité : hors période, pas sans la confirmation de l'opticien
+  const grilles = consignesValiditeGrilles(parametres?.grilles);
   for (const o of OPERATIONS) {
     const v = autorisation(parametres, o.id);
     if (v === AUTONOMIE[0].valeur) lignes.push(`- ${o.label} : Miya le fait seule.`);
@@ -690,11 +697,12 @@ export function consignesAutorisations(parametres: Parametres | null | undefined
     else if (v === AUTONOMIE[2].valeur) lignes.push(`- ${o.label} : l'opticien s'en occupe lui-même. Ne le fais jamais ; préviens-le quand le dossier est prêt pour cette étape.`);
     else sans.push(o.label.toLowerCase());
   }
-  if (!lignes.length && !NOUVEAU(parametres)) return "";
+  if (!lignes.length && !NOUVEAU(parametres) && !grilles.length) return "";
   if (sans.length && NOUVEAU(parametres))
     lignes.push(`- Sans réponse du magasin (${sans.join(" ; ")}) : aucune autorisation. Ne le fais que si l'opticien l'a demandé pour ce dossier ; sinon demande-lui avant.`);
   const suite = texte(parametres?.apres_accord as Valeur);
   if (suite) lignes.push(`- Après l'accord de la mutuelle : ${suite.toLowerCase()}.`);
+  lignes.push(...grilles);
   return `Autorisations du magasin, opération par opération (à respecter strictement) :\n${lignes.join("\n")}`;
 }
 
