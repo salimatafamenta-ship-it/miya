@@ -3,9 +3,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  confirmationVisible, documentsAArchiver, etapeApresMission, etatEnvoiApres, etatEnvoiGarde, majPecApresMission,
-  numeroValable, pecDuDossier, preuveDeDepot, type FinMission, type Preuve,
+  confirmationVisible, documentsAArchiver, estMissionDeCommande, etapeApresMission, etatEnvoiApres, etatEnvoiGarde, majPecApresMission,
+  numeroValable, operationsDejaEngagees, pecDuDossier, preuveDeDepot, type FinMission, type Preuve,
 } from "../lib/robot-resultat";
+import { detailsApresEnvoi } from "../lib/envoi-pec";
+import { etatEnvoi } from "../lib/statut-demande";
+import { PARCOURS } from "../lib/departs";
 
 const DATE = "2027-01-05T10:00:00.000Z";
 const fin = (f: Partial<FinMission> = {}): FinMission => ({
@@ -192,4 +195,55 @@ test("documents : un document produit par le logiciel n'est jamais renvoyé dans
   assert.deepEqual(documentsAArchiver(["facture-logiciel"], ["facture-logiciel"]), []);
   assert.deepEqual(documentsAArchiver(["accord"]), ["accord"]);
   assert.deepEqual(documentsAArchiver([], ["x"]), []);
+});
+
+test("étape : seule une mission de commande peut faire passer le dossier à « Commandé »", () => {
+  assert.equal(estMissionDeCommande("commander_verres", null), true);
+  assert.equal(estMissionDeCommande("executer_savoir_faire", PARCOURS.commander), true);
+  // Vente complète ou prise en charge : le numéro rendu est celui de la demande, jamais celui d'une commande
+  for (const [type, parcours] of [["executer_savoir_faire", PARCOURS.vente_pec], ["envoyer_pec", null], ["dossier_pec_complet", null], ["executer_savoir_faire", null]] as const) {
+    assert.equal(estMissionDeCommande(type, parcours), false, `${type} ${parcours}`);
+  }
+});
+
+test("demande : même écriture que le site (detailsApresEnvoi), lue comme le site l'affiche", () => {
+  const fait = (actuel: { statut: string; numero_pec: string | null; details: Record<string, unknown> | null }, preuve: Preuve, f = fin({ numero: preuve.type === "numero" ? preuve.valeur : null })) =>
+    majPecApresMission({ ...base, typeMission: "envoyer_pec", gesteFait: true, prepare: false, preuve, fin: f, actuel })!;
+  // Numéro : même résultat que la déclaration faite sur le site, autres clés gardées
+  const avant = { remarque: "garder", etat_envoi: "attente_verification" };
+  const maj = fait({ statut: "a_envoyer", numero_pec: null, details: avant }, numero);
+  const site = detailsApresEnvoi(avant, numero.valeur, DATE);
+  assert.equal(maj.details.etat_envoi, site.etat_envoi);
+  assert.deepEqual(maj.details.preuve, site.preuve);
+  assert.equal(maj.details.remarque, "garder");
+  assert.equal(etatEnvoi({ statut: String(maj.colonnes.statut), details: maj.details }).libelle, "Envoyé");
+  // Le même numéro déjà enregistré par le site garde sa date d'origine
+  const deja = fait({ statut: "envoyee", numero_pec: null, details: { etat_envoi: "envoye", preuve: { type: "numero", valeur: numero.valeur, date: "2027-01-01T08:00:00.000Z" } } },
+    { ...numero, date: DATE });
+  assert.equal((deja.details.preuve as Preuve).date, "2027-01-01T08:00:00.000Z");
+  // Une capture ne remplace pas un numéro déjà enregistré
+  const capture: Preuve = { type: "capture", valeur: "m1-preuve.jpg", date: DATE };
+  const garde = fait({ statut: "envoyee", numero_pec: "PEC-1", details: { preuve: { type: "numero", valeur: "PEC-1", date: "2027-01-01" } } }, capture, fin());
+  assert.deepEqual(garde.details.preuve, { type: "numero", valeur: "PEC-1", date: "2027-01-01" });
+  // Sans preuve enregistrée, la capture devient la preuve, lisible par la fiche
+  const neuve = fait({ statut: "a_envoyer", numero_pec: null, details: null }, capture, fin());
+  assert.deepEqual(neuve.details.preuve, capture);
+  assert.equal(etatEnvoi({ statut: String(neuve.colonnes.statut), details: neuve.details }).libelle, "Envoyé");
+  // Sans preuve : la fiche affiche « Envoi à vérifier »
+  const sans = majPecApresMission({ ...base, typeMission: "envoyer_pec", gesteFait: true, prepare: false, preuve: null, fin: fin(), actuel: { statut: "a_envoyer", numero_pec: null, details: null } })!;
+  assert.equal(etatEnvoi({ statut: "a_envoyer", details: sans.details }).libelle, "Envoi à vérifier");
+});
+
+test("reprise : une demande au dépôt incertain, déjà envoyée ou accordée n'est pas redéposée sans validation", () => {
+  assert.deepEqual(operationsDejaEngagees([{ statut: "a_envoyer", details: { etat_envoi: "envoi_a_verifier" } }]).sort(), ["auto.modifier_pec", "auto.pec"]);
+  // Notée « envoyée » sur le site sans numéro (« Envoi à vérifier »), envoyée avec preuve, accord reçu : pas de nouvelle demande
+  assert.deepEqual(operationsDejaEngagees([{ statut: "envoyee", details: null }]), ["auto.pec"]);
+  assert.deepEqual(operationsDejaEngagees([{ statut: "a_envoyer", details: detailsApresEnvoi(null, "PEC-9", DATE) }]), ["auto.pec"]);
+  assert.deepEqual(operationsDejaEngagees([{ statut: "accordee", details: null }]), ["auto.pec"]);
+  // Rien n'est parti, ou la demande est refusée ou annulée : rien n'est retenu
+  for (const l of [{ statut: "a_envoyer", details: null }, { statut: "a_envoyer", details: { etat_envoi: "prepare" } },
+    { statut: "a_envoyer", details: { etat_envoi: "attente_verification" } }, { statut: "refusee", details: null }, { statut: "annulee", details: null }]) {
+    assert.deepEqual(operationsDejaEngagees([l]), [], JSON.stringify(l));
+  }
+  assert.deepEqual(operationsDejaEngagees([]), []);
 });

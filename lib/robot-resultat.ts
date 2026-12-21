@@ -1,6 +1,10 @@
 // Ce que le robot a le droit d'écrire à la fin d'une mission : preuve de dépôt, état de l'envoi, demande de prise
 // en charge du dossier, étape du dossier, documents à ranger dans le logiciel.
 // Fonctions pures (testées dans tests/robot-resultat.test.ts). Règle commune : sans preuve, rien n'est déclaré fait.
+// Même convention que le site : details.etat_envoi et details.preuve (lib/envoi-pec.ts, lib/statut-demande.ts).
+import { detailsApresEnvoi } from "./envoi-pec";
+import { etatEnvoi as etatAffiche, lirePreuve } from "./statut-demande";
+import { PARCOURS } from "./departs";
 
 /** Convention commune aux lots : prises_en_charge.details.etat_envoi et details.preuve. */
 export type EtatEnvoi = "prepare" | "attente_verification" | "envoi_a_verifier" | "envoye";
@@ -125,7 +129,10 @@ export function majPecApresMission(e: {
   const details: Record<string, unknown> = { ...detailsAvant, etat_envoi: etat, etat_envoi_le: e.maintenant, etat_envoi_mission: e.missionId };
   const colonnes: Record<string, string | number> = {};
   if (etatNouveau === "envoye" && preuve && e.fin) {
-    details.preuve = preuve;
+    // Comme le site (detailsApresEnvoi) : un numéro déjà enregistré comme preuve garde sa date d'origine ;
+    // une capture ou un document ne remplace jamais une preuve déjà enregistrée
+    Object.assign(details, detailsApresEnvoi(details, preuve.type === "numero" ? preuve.valeur : null, preuve.date));
+    if (preuve.type !== "numero" && !lirePreuve(detailsAvant)) details.preuve = preuve;
     const statutActuel = e.actuel?.statut ?? "a_envoyer";
     const statut = typeAnnonce ?? "envoyee";
     // Un statut définitif n'est jamais remplacé par un simple « envoyée »
@@ -155,8 +162,34 @@ export function etapeApresMission(e: { etapeActuelle: string | null | undefined;
   return e.commande && e.preuve && e.preuve.type !== "capture" && e.etapeActuelle === "devis" ? "commande" : null;
 }
 
+/**
+ * Mission dont le but est la commande des verres : ancienne mission « commander_verres » ou parcours publié
+ * « Commander ». Une autre mission (vente complète, prise en charge) ne fait jamais passer le dossier à « Commandé » :
+ * son numéro est celui de la demande, pas celui d'une commande.
+ */
+export const estMissionDeCommande = (typeMission: string, parcours: string | null | undefined): boolean =>
+  typeMission === "commander_verres" || (!!parcours && parcours === PARCOURS.commander);
+
 /** Documents récupérés à ranger dans le logiciel : jamais ceux que le logiciel a produits lui-même. */
 export function documentsAArchiver(telecharges: readonly string[], duLogiciel: readonly string[] = []): string[] {
   const exclus = new Set(duLogiciel);
   return telecharges.filter((id) => !exclus.has(id));
+}
+
+/**
+ * Opérations que le robot ne refait pas sans la validation de l'opticien, d'après les demandes du dossier telles que
+ * la fiche les affiche (lib/statut-demande.ts) :
+ * - « Envoi à vérifier » écrit après un clic d'envoi sans preuve : ni nouvelle demande, ni modification ;
+ * - demande notée envoyée sans preuve, « Envoyé » ou « Accord reçu » : pas de nouvelle demande.
+ * Une demande refusée, annulée ou encore à envoyer ne retient rien.
+ */
+export function operationsDejaEngagees(lignes: readonly Pick<LignePec, "statut" | "details">[]): string[] {
+  const r = new Set<string>();
+  for (const l of lignes) {
+    const declare = (l.details as Record<string, unknown> | null)?.etat_envoi;
+    if (declare === "envoi_a_verifier") { r.add("auto.pec"); r.add("auto.modifier_pec"); continue; }
+    const etat = etatAffiche({ statut: l.statut, details: l.details }).etat;
+    if (etat === "envoi_a_verifier" || etat === "envoye" || etat === "accord_recu") r.add("auto.pec");
+  }
+  return [...r];
 }
