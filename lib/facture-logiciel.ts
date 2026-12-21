@@ -1,0 +1,350 @@
+// Une facture faite dans le logiciel du magasin, enregistrée dans Miya (21/12 : la facture n°5409 émise par le robot
+// dans MyEasy restait inconnue de Miya, la mission ayant fini en échec faute de PDF).
+// Deux chemins, un seul enregistrement (enregistrerFactureLogiciel) :
+// - le site retrouve le numéro rendu par une mission de facturation arrêtée (retrouverFacturesLogiciel, appelée par
+//   confirmerFacturesEmises : passage horaire et ouverture du dossier) ;
+// - l'opticien indique une facture déjà faite dans son logiciel (« Facture déjà faite dans le logiciel » sur la fiche).
+// Aucun montant n'est deviné : sans montant connu, la facture porte `details.montant_a_completer`.
+// Une facture enregistrée ici n'est pas « envoyée » tant que rien ne le dit (`details.envoi_mutuelle`) : elle n'a pas
+// d'échéance, donc ni retard ni relance, jusqu'à ce que l'opticien indique son envoi ; ni tant que son montant est
+// à compléter (aucune relance d'une facture de « 0,00 € »).
+// Testé dans tests/facture-logiciel.test.ts.
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { PARCOURS } from "./departs";
+import { numeroValable } from "./robot-resultat";
+
+/** Étapes du dossier qui précèdent la facture (même liste que lib/facture-emission.ts, qui la réexporte). */
+export const ETAPES_AVANT_FACTURE = ["processus", "pec_a_faire", "devis", "commande", "a_facturer"];
+
+/**
+ * Missions de facturation dont le numéro est lu : `terminee` et `echec` (le robot a fini et rendu son compte rendu ;
+ * le 21/12, la facture était émise mais la mission en échec) et `besoin_humain` (le robot s'est arrêté pour demander
+ * de l'aide, souvent après avoir émis la facture : elle existe dans le logiciel, quoi qu'il arrive ensuite).
+ * Jamais `annulee` : l'opticien a arrêté la mission lui-même, Miya ne passe pas outre ; il peut enregistrer la facture
+ * avec le bouton de la fiche, prérempli avec ce numéro. Ni une mission en cours : son compte rendu n'est pas écrit.
+ */
+export const STATUTS_FACTURE_RETROUVEE = ["terminee", "echec", "besoin_humain"];
+
+/** Délai de paiement compté à partir de l'envoi, quand rien d'autre n'est connu (même défaut que la préparation). */
+export const DELAI_PAIEMENT_JOURS = 30;
+
+const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
+const texte = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+const compact = (s: string) => s.replace(/\s+/g, "").toUpperCase();
+const echapper = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Ce qu'il faut d'une mission pour savoir si elle facture (colonnes ou `donnees` complètes). */
+export type MissionAFacturer = {
+  type: string; titre?: string | null;
+  donnees?: unknown;
+  /** Lectures à plat de `donnees` (requêtes qui ne lisent pas tout `donnees`). */
+  savoir_faire_id?: string | null; vente_choix?: string | null; vente_point?: string | null;
+};
+
+const PARCOURS_AUTRES = new Set<string>(Object.entries(PARCOURS).filter(([cle]) => cle !== "facturer").map(([, id]) => id));
+
+/**
+ * Une mission « de facturation » : `facturer_logiciel` (« Facturer et télétransmettre »), ou un parcours lancé par le
+ * robot qui facture : le parcours « Facturation · Vente prête à facturer », un titre qui commence par « Facturation »,
+ * ou une vente au départ « À facturer » (`donnees.vente.choix` ou `donnees.vente.point.id`). Une vente « À facturer »
+ * garde ses choix dans les missions lancées ensuite depuis le dossier : un autre parcours publié (annuler une PEC,
+ * suivre les paiements…) n'est donc jamais pris pour une facturation.
+ */
+export function estMissionFacturation(m: MissionAFacturer): boolean {
+  if (m.type === "facturer_logiciel") return true;
+  if (m.type !== "executer_savoir_faire") return false;
+  const d = objet(m.donnees);
+  const vente = objet(d.vente);
+  const savoir = texte(m.savoir_faire_id ?? d.savoir_faire_id);
+  if (savoir === PARCOURS.facturer) return true;
+  if (/^facturation\b/i.test(texte(m.titre))) return true;
+  if (savoir && PARCOURS_AUTRES.has(savoir)) return false;
+  return texte(m.vente_choix ?? vente.choix) === "facturer" || texte(m.vente_point ?? objet(vente.point).id) === "facturer";
+}
+
+/** Un mot qui dit que le numéro voisin n'est pas celui d'une facture. */
+const AUTRE_NUMERO = /prise en charge|\bpec\b|commande|dossier|devis|adh[ée]rent|accord|ordonnance|\bfse\b|\blot\b/i;
+
+/**
+ * Le numéro de facture du logiciel rendu par une mission de facturation, ou null.
+ * Le robot remplit `resultat.numero` avec « le n° de prise en charge, de commande ou de dossier obtenu » : le numéro
+ * n'est donc pris pour une facture que si le compte rendu le dit (« Facture mutuelle n°5409 »), ou pour une mission
+ * « Facturer et télétransmettre » réussie, dont c'est le contrat. Jamais la référence Miya (`donnees.numero`), ni un
+ * numéro de prise en charge du dossier (`exclus`).
+ */
+export function numeroFactureDeMission(m: MissionAFacturer & { resultat?: unknown; numero?: string | null }, exclus: readonly string[] = []): string | null {
+  if (!estMissionFacturation(m)) return null;
+  const r = objet(m.resultat);
+  const n = numeroValable(typeof r.numero === "string" ? r.numero : null);
+  if (!n) return null;
+  const c = compact(n);
+  const reference = texte(m.numero ?? objet(m.donnees).numero);
+  if (reference && compact(reference) === c) return null;
+  if (exclus.some((x) => x && compact(x) === c)) return null;
+  if (m.type === "facturer_logiciel" && r.succes !== false) return n;
+  const compteRendu = [texte(r.resume), texte(r.motif)].join(" ");
+  const re = new RegExp(`factur[a-zéèê]*([^.;:!?\\n]{0,40}?)(?<![0-9A-Za-z])${echapper(n)}(?![0-9A-Za-z])`, "gi");
+  for (const t of compteRendu.matchAll(re)) if (!AUTRE_NUMERO.test(t[1] ?? "")) return n;
+  return null;
+}
+
+/** Date AAAA-MM-JJ, à l'heure de Paris. */
+export function jourParis(iso: string | Date): string {
+  const d = typeof iso === "string" ? new Date(iso) : iso;
+  if (Number.isNaN(d.getTime())) return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(d);
+}
+
+/** La date d'émission dite par le compte rendu (« émise le 21/12/2026 »), sinon celle de la fin de la mission. */
+export function dateEmissionDeMission(m: { resultat?: unknown; updated_at?: string | null; created_at?: string | null }): string {
+  const r = objet(m.resultat);
+  const dite = /[ée]mise?s? le (\d{2})\/(\d{2})\/(\d{4})/i.exec([texte(r.resume), texte(r.motif)].join(" "));
+  if (dite) {
+    const iso = `${dite[3]}-${dite[2]}-${dite[1]}`;
+    if (!Number.isNaN(new Date(`${iso}T00:00:00Z`).getTime())) return iso;
+  }
+  return jourParis(m.updated_at ?? m.created_at ?? new Date().toISOString());
+}
+
+export type MissionLueFacture = MissionAFacturer & {
+  id: string; owner_id?: string | null; dossier_id: string | null; statut: string;
+  resultat?: unknown; numero?: string | null; created_at?: string | null; updated_at?: string | null;
+};
+export type FactureExistante = { owner_id?: string | null; dossier_id: string | null; numero: string; statut: string; details?: unknown };
+export type FactureRetrouvee = { ownerId: string; dossierId: string; numero: string; date: string; missionId: string };
+
+/** Le numéro d'une facture tel que le logiciel le connaît : son numéro, ou celui du logiciel noté à la confirmation. */
+const numerosDe = (f: FactureExistante) => [f.numero, texte(objet(f.details).numero_logiciel)].filter(Boolean).map(compact);
+
+/**
+ * Les factures à enregistrer : une par numéro et par dossier, la mission la plus récente d'abord. Rien pour un dossier
+ * qui a déjà une facture à ce numéro (quel que soit son état, annulée comprise) ou de cette mission, ni pour un dossier
+ * dont une facture préparée par Miya attend encore son numéro (elle a son propre chemin). Chaque facture et chaque
+ * numéro exclu ne comptent que dans le magasin de la mission.
+ */
+export function facturesRetrouvees(
+  missions: readonly MissionLueFacture[], factures: readonly FactureExistante[],
+  numerosExclus: readonly { owner_id?: string | null; dossier_id: string | null; numero: string | null }[] = [],
+): FactureRetrouvee[] {
+  const sortie: FactureRetrouvee[] = [];
+  const ordre = [...missions].sort((a, b) => String(b.updated_at ?? b.created_at ?? "").localeCompare(String(a.updated_at ?? a.created_at ?? "")));
+  for (const m of ordre) {
+    if (!m.dossier_id || !m.owner_id || !STATUTS_FACTURE_RETROUVEE.includes(m.statut)) continue;
+    const memeDossier = <T extends { owner_id?: string | null; dossier_id: string | null }>(x: T) =>
+      x.dossier_id === m.dossier_id && (!x.owner_id || x.owner_id === m.owner_id);
+    const exclus = numerosExclus.filter(memeDossier).map((x) => x.numero ?? "");
+    const numero = numeroFactureDeMission(m, exclus);
+    if (!numero) continue;
+    const duDossier = factures.filter(memeDossier);
+    if (duDossier.some((f) => f.statut === "brouillon")) continue;
+    if (duDossier.some((f) => numerosDe(f).includes(compact(numero)) || texte(objet(f.details).mission_id) === m.id)) continue;
+    if (sortie.some((s) => s.ownerId === m.owner_id && s.dossierId === m.dossier_id && compact(s.numero) === compact(numero))) continue;
+    sortie.push({ ownerId: m.owner_id, dossierId: m.dossier_id, numero, date: dateEmissionDeMission(m), missionId: m.id });
+  }
+  return sortie;
+}
+
+/**
+ * Le numéro proposé dans le formulaire « Facture déjà faite dans le logiciel » : celui rendu par la dernière mission
+ * de facturation du dossier (annulée comprise), s'il y en a un.
+ */
+export function dernierNumeroFacturation(missions: readonly (MissionAFacturer & { statut: string; resultat?: unknown; numero?: string | null; created_at?: string | null })[], exclus: readonly string[] = []): string {
+  const ordre = [...missions].sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
+  for (const m of ordre) {
+    const n = numeroFactureDeMission(m, exclus);
+    if (n) return n;
+  }
+  return "";
+}
+
+/** Facture enregistrée sans montant connu : « Montant à compléter » au lieu de « 0,00 € », jamais comptée payée. */
+export const montantACompleter = (details: unknown) => objet(details).montant_a_completer === true;
+export const MONTANT_A_COMPLETER = "Montant à compléter";
+
+/**
+ * Une part (Sécu, mutuelle, reste client) que personne n'a saisie sur une facture faite dans le logiciel : la base y
+ * met 0, Miya affiche un tiret plutôt qu'un « 0,00 € » qui aurait l'air connu.
+ */
+export const partInconnue = (details: unknown, valeur: unknown) => objet(details).source === "logiciel" && !(Number(valeur) > 0);
+
+/** Montant saisi par l'opticien (« 120 », « 120,50 », « 1 200,00 € ») ; vide → null ; illisible ou négatif → NaN. */
+export function montantSaisi(v: unknown): number | null {
+  const brut = String(v ?? "").replace(/[\s\u00a0\u202f€]/g, "");
+  if (!brut) return null;
+  const s = brut.includes(",") ? brut.replace(/\./g, "").replace(",", ".") : brut;
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return Number.NaN;
+  return Number(s);
+}
+
+const JOUR_MS = 86_400_000;
+const decaler = (date: string, jours: number) => new Date(new Date(`${date}T00:00:00Z`).getTime() + jours * JOUR_MS).toISOString().slice(0, 10);
+
+/** L'échéance d'une facture envoyée : le délai de paiement court à partir de l'envoi, jamais avant. */
+export const echeanceApresEnvoi = (envoyeeLe: string, jours = DELAI_PAIEMENT_JOURS) => decaler(envoyeeLe, jours);
+
+export type FactureLogiciel = {
+  dossierId: string; numero: string;
+  /** Date d'émission AAAA-MM-JJ. */ date: string;
+  montantTtc?: number | null; partMutuelle?: number | null;
+  /** Mission qui a rendu le numéro (chemin automatique). */ missionId?: string | null;
+  par: "robot" | "opticien";
+  /** Date d'envoi à la mutuelle, si l'opticien dit l'avoir déjà envoyée. */ envoyeeLe?: string | null;
+};
+export type Enregistrement = { ok: true; id: string } | { ok: false; message: string };
+
+/** Ce qui est écrit dans la table `factures` (sans l'appel à la base, pour les tests). */
+export function ligneFactureLogiciel(ownerId: string, f: FactureLogiciel, clientNom: string) {
+  const montant = f.montantTtc != null && Number.isFinite(f.montantTtc) && f.montantTtc > 0 ? f.montantTtc : null;
+  const mutuelle = f.partMutuelle != null && Number.isFinite(f.partMutuelle) && f.partMutuelle >= 0 ? f.partMutuelle : null;
+  return {
+    owner_id: ownerId, dossier_id: f.dossierId, numero: f.numero, client_nom: clientNom, statut: "emise" as const,
+    date_emission: f.date,
+    // Pas d'échéance tant que la facture n'est pas envoyée, ni tant que son montant est inconnu : ni retard ni relance
+    echeance: f.envoyeeLe && montant != null ? echeanceApresEnvoi(f.envoyeeLe) : null,
+    ...(montant != null ? { montant_ttc: montant } : {}),
+    ...(mutuelle != null ? { part_mutuelle: mutuelle } : {}),
+    details: {
+      source: "logiciel", numero_logiciel: f.numero, emise_le: f.date, enregistree_par: f.par,
+      ...(f.missionId ? { mission_id: f.missionId } : {}),
+      ...(montant == null ? { montant_a_completer: true } : {}),
+      envoi_mutuelle: f.envoyeeLe ? "envoyee" : "a_faire",
+      ...(f.envoyeeLe ? { envoyee_le: f.envoyeeLe } : {}),
+    },
+  };
+}
+
+/** Le nom du client tel que le titre du dossier le donne (« MARTIN Sophie — progressifs » → « MARTIN Sophie »). */
+export const clientDuTitre = (titre: string) => titre.split(/\s+[—–·-]\s+/)[0]?.trim() || titre.trim();
+
+/**
+ * Enregistre une facture faite dans le logiciel du magasin : la facture « émise », puis le dossier « Facturé » s'il
+ * n'est pas déjà plus loin, et une note dans la conversation. Toujours dans le magasin `ownerId` : un dossier d'un
+ * autre magasin n'est pas trouvé. Refuse un numéro déjà connu dans ce dossier, et un dossier dont une facture préparée
+ * par Miya attend son numéro (« J'ai vérifié, la facture existe dans le logiciel » sert à celle-ci).
+ */
+export async function enregistrerFactureLogiciel(db: SupabaseClient, ownerId: string, f: FactureLogiciel): Promise<Enregistrement> {
+  const numero = numeroValable(f.numero);
+  if (!numero) return { ok: false, message: "Indiquez le numéro de la facture tel qu'il apparaît dans le logiciel du magasin (au moins 3 caractères, dont un chiffre)." };
+  const { data: dossier } = await db.from("dossiers").select("id, titre, etape").eq("id", f.dossierId).eq("owner_id", ownerId).maybeSingle();
+  if (!dossier) return { ok: false, message: "Ce dossier n’est pas accessible." };
+  const { data: factures } = await db.from("factures").select("numero, statut, details").eq("owner_id", ownerId).eq("dossier_id", f.dossierId);
+  const existantes = (factures ?? []) as FactureExistante[];
+  if (existantes.some((x) => x.statut === "brouillon")) {
+    return { ok: false, message: "Une facture préparée par Miya attend déjà son numéro dans ce dossier : indiquez-le sous cette facture (« J'ai vérifié, la facture existe dans le logiciel »)." };
+  }
+  if (existantes.some((x) => numerosDe(x).includes(compact(numero)) || (f.missionId && texte(objet(x.details).mission_id) === f.missionId))) {
+    return { ok: false, message: `La facture n°${numero} est déjà enregistrée dans ce dossier.` };
+  }
+  const ligne = ligneFactureLogiciel(ownerId, { ...f, numero }, clientDuTitre(String(dossier.titre ?? "")));
+  const { data: creee, error } = await db.from("factures").insert(ligne).select("id").single();
+  if (error || !creee) {
+    return { ok: false, message: error?.code === "23505"
+      ? `Le numéro ${numero} est déjà utilisé par une autre facture de Miya : vérifiez le numéro dans le logiciel du magasin.`
+      : "La facture n’a pas pu être enregistrée. Réessayez dans un instant." };
+  }
+  await db.from("dossiers").update({ etape: "facture" })
+    .eq("id", f.dossierId).eq("owner_id", ownerId).in("etape", ETAPES_AVANT_FACTURE);
+  const complement = [ligne.details.montant_a_completer ? "Montant à compléter" : "", f.envoyeeLe ? "" : "Pas encore envoyée à la mutuelle"].filter(Boolean).join(", ");
+  await db.from("observations").insert({
+    owner_id: ownerId, dossier_id: f.dossierId, auteur: "ia", agent_id: "robot",
+    texte: (f.par === "robot"
+      ? `Facture n°${numero} retrouvée dans le logiciel et enregistrée dans Miya.`
+      : `Facture n°${numero} faite dans le logiciel, enregistrée dans Miya.`) + (complement ? ` ${complement}.` : ""),
+  });
+  return { ok: true, id: creee.id as string };
+}
+
+/**
+ * Filtre de base (PostgREST) des missions qui peuvent facturer : un sur-ensemble de estMissionFacturation, qui trie
+ * ensuite chaque mission lue.
+ */
+export const FILTRE_MISSIONS_FACTURATION = [
+  "type.eq.facturer_logiciel", "titre.ilike.Facturation*", "donnees->>savoir_faire_id.eq." + PARCOURS.facturer,
+  "donnees->vente->>choix.eq.facturer", "donnees->vente->point->>id.eq.facturer",
+].join(",");
+
+/**
+ * Retrouve les factures que le robot a faites dans le logiciel sans que Miya les connaisse (mission de facturation
+ * arrêtée avec un numéro de facture), et les enregistre. Deux passages n'en font qu'une : la facture existante, puis la
+ * clé unique (magasin, numéro) de la base, l'empêchent. `ownerId` nul : tous les magasins (passage horaire, client
+ * administrateur) ; chaque lecture du dossier et chaque écriture restent limitées au magasin de la mission.
+ * Rend le nombre de factures enregistrées.
+ */
+export async function retrouverFacturesLogiciel(db: SupabaseClient, ownerId: string | null, dossierId?: string | null): Promise<number> {
+  const lire = (filtrees: boolean) => {
+    let qm = db.from("missions")
+      .select("id, owner_id, dossier_id, statut, type, titre, resultat, created_at, updated_at, numero:donnees->>numero, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, vente_point:donnees->vente->point->>id")
+      .in("statut", STATUTS_FACTURE_RETROUVEE).in("type", ["facturer_logiciel", "executer_savoir_faire"])
+      .not("dossier_id", "is", null).not("resultat->>numero", "is", null);
+    // Seulement les missions qui peuvent facturer : les demandes de PEC et les commandes, qui rendent aussi un numéro,
+    // ne repoussent pas une facturation au-delà des 200 lignes lues
+    if (filtrees) qm = qm.or(FILTRE_MISSIONS_FACTURATION);
+    if (ownerId) qm = qm.eq("owner_id", ownerId);
+    if (dossierId) qm = qm.eq("dossier_id", dossierId);
+    return qm.order("updated_at", { ascending: false }).limit(200);
+  };
+  let { data: lues, error } = await lire(true);
+  // Filtre refusé par la base : la lecture d'avant, sans ce filtre (estMissionFacturation trie ensuite)
+  if (error) ({ data: lues, error } = await lire(false));
+  if (error || !lues?.length) return 0;
+  const missions = (lues as MissionLueFacture[]).filter((m) => m.owner_id && (!ownerId || m.owner_id === ownerId) && numeroFactureDeMission(m));
+  if (!missions.length) return 0;
+  const dossiers = [...new Set(missions.map((m) => m.dossier_id as string))];
+  let qf = db.from("factures").select("owner_id, dossier_id, numero, statut, details").in("dossier_id", dossiers);
+  let qp = db.from("prises_en_charge").select("owner_id, dossier_id, numero:numero_pec").in("dossier_id", dossiers);
+  if (ownerId) { qf = qf.eq("owner_id", ownerId); qp = qp.eq("owner_id", ownerId); }
+  const [{ data: factures, error: ef }, { data: pecs }] = await Promise.all([qf, qp]);
+  // Sans la liste des factures existantes, rien n'est écrit
+  if (ef) return 0;
+  let enregistrees = 0;
+  for (const r of facturesRetrouvees(missions, (factures ?? []) as FactureExistante[], (pecs ?? []) as { owner_id: string | null; dossier_id: string | null; numero: string | null }[])) {
+    const e = await enregistrerFactureLogiciel(db, r.ownerId, { dossierId: r.dossierId, numero: r.numero, date: r.date, missionId: r.missionId, par: "robot" });
+    if (e.ok) enregistrees++;
+  }
+  return enregistrees;
+}
+
+// ---------------------------------------------------------------- « Facturé » ne veut pas dire « envoyé »
+
+/** Libellé de l'étape « facture » quand la facture n'est pas encore envoyée à la mutuelle. */
+export const FACTURE_PAS_ENVOYEE = "Facturé · pas encore envoyé";
+
+type FactureEnvoi = { statut: string; details?: unknown };
+
+/**
+ * Le dossier a une facture émise que rien ne dit envoyée (`details.envoi_mutuelle = "a_faire"`). Les factures
+ * d'avant ce réglage (sans `envoi_mutuelle`) ne sont jamais concernées : elles gardent leur affichage.
+ */
+export function factureNonEnvoyee(factures: readonly FactureEnvoi[]): boolean {
+  return factures.some((f) => !["brouillon", "annulee"].includes(f.statut) && objet(f.details).envoi_mutuelle === "a_faire");
+}
+
+/** Le libellé de l'étape d'un dossier : « Facturé · pas encore envoyé » au lieu de « Facturé · attente paiement » si besoin. */
+export function libelleEtapeDossier(etape: string, libelles: Record<string, string>, factures: readonly FactureEnvoi[]): string {
+  if (etape === "facture" && factureNonEnvoyee(factures)) return FACTURE_PAS_ENVOYEE;
+  return libelles[etape] ?? etape;
+}
+
+/** La ligne « Envoi » d'une facture enregistrée ici, ou null pour les autres (affichage d'avant). */
+export function envoiMutuelle(details: unknown): { valeur: string; detail?: string } | null {
+  const d = objet(details);
+  if (d.envoi_mutuelle === "a_faire") return { valeur: "Pas encore envoyée à la mutuelle", detail: "Le délai de paiement et les relances partiront de la date d’envoi" };
+  if (d.envoi_mutuelle === "envoyee") {
+    const le = texte(d.envoyee_le);
+    return { valeur: le ? `Envoyée à la mutuelle le ${le.split("-").reverse().join("/")}` : "Envoyée à la mutuelle",
+      ...(d.montant_a_completer === true ? { detail: "Pas de relance tant que le montant n’est pas complété" } : {}) };
+  }
+  return null;
+}
+
+/**
+ * La mise à jour qui marque une facture envoyée à la mutuelle : `details` gardés et complétés, l'échéance comptée à
+ * partir de l'envoi (aucune tant que le montant est à compléter : pas de relance d'une facture de « 0,00 € »).
+ * Refusée si la facture n'attend pas d'envoi (déjà envoyée, ou facture d'avant ce réglage).
+ */
+export function envoiEnregistre(f: { statut: string; details?: unknown }, envoyeeLe: string): { details: Record<string, unknown>; echeance: string | null } | { erreur: string } {
+  if (f.statut === "brouillon" || f.statut === "annulee") return { erreur: "Cette facture n’est pas émise : elle ne peut pas être marquée envoyée." };
+  const d = objet(f.details);
+  if (d.envoi_mutuelle !== "a_faire") return { erreur: "Cette facture n’attend pas d’envoi : rechargez la page pour voir son état." };
+  return { details: { ...d, envoi_mutuelle: "envoyee", envoyee_le: envoyeeLe }, echeance: d.montant_a_completer === true ? null : echeanceApresEnvoi(envoyeeLe) };
+}

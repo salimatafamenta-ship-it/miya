@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ArrowLeft, Bell, ChartNoAxesColumn, Plus, Receipt } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { ajouterPaiement } from "../actions";
+import { factureNonEnvoyee, MONTANT_A_COMPLETER, montantACompleter, partInconnue } from "@/lib/facture-logiciel";
 
 const euros = (n: number) => Number(n).toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
 const date = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(iso));
@@ -15,11 +16,13 @@ const TON: Record<string, string> = { payee: "succes", en_retard: "attention", p
 export default async function FacturesPage() {
   const { supabase } = await requireUser();
   const { data: factures, error } = await supabase.from("factures")
-    .select("id, numero, client_nom, date_emission, echeance, montant_ttc, part_secu, part_mutuelle, reste_a_charge, montant_paye, statut")
+    .select("id, numero, client_nom, date_emission, echeance, montant_ttc, part_secu, part_mutuelle, reste_a_charge, montant_paye, statut, details")
     .order("date_emission", { ascending: false }).limit(200);
   const liste = factures ?? [];
   const ouvertes = liste.filter((f) => !["payee", "annulee", "brouillon"].includes(f.statut));
-  const du = ouvertes.reduce((s, f) => s + Number(f.montant_ttc) - Number(f.montant_paye), 0);
+  // Une facture faite dans le logiciel sans montant connu reste ouverte, mais n'entre pas dans le reste à encaisser
+  const du = ouvertes.filter((f) => !montantACompleter(f.details)).reduce((s, f) => s + Number(f.montant_ttc) - Number(f.montant_paye), 0);
+  const sansMontant = ouvertes.filter((f) => montantACompleter(f.details)).length;
   const retard = liste.filter((f) => f.statut === "en_retard").length;
 
   return (
@@ -40,7 +43,7 @@ export default async function FacturesPage() {
       {!error && <section className="stats quatre" aria-label="Chiffres des factures affichées">
         <div className="stat"><span className="stat-libelle">Factures affichées</span><span className="stat-valeur">{liste.length}</span></div>
         <div className="stat"><span className="stat-libelle">Non soldées</span><span className="stat-valeur">{ouvertes.length}</span></div>
-        <div className="stat"><span className="stat-libelle">Reste à encaisser</span><span className="stat-valeur">{euros(du)}</span></div>
+        <div className="stat"><span className="stat-libelle">Reste à encaisser</span><span className="stat-valeur">{euros(du)}</span>{sansMontant > 0 && <span className="stat-libelle">+ {sansMontant} montant{sansMontant > 1 ? "s" : ""} à compléter</span>}</div>
         <div className={`stat${retard ? " attention" : ""}`}><span className="stat-libelle">En retard</span><span className="stat-valeur">{retard}</span></div>
       </section>}
 
@@ -67,9 +70,18 @@ export default async function FacturesPage() {
                   <td>{f.numero}</td><td>{f.client_nom}</td>
                   <td className="date">{date(f.date_emission)}</td>
                   <td className="date">{f.echeance ? date(f.echeance) : "—"}</td>
-                  <td className="montant">{euros(f.montant_ttc)}</td><td className="montant">{euros(f.part_secu)}</td><td className="montant">{euros(f.part_mutuelle)}</td>
-                  <td className="montant">{euros(f.reste_a_charge)}</td><td className="montant">{euros(f.montant_paye)}</td>
-                  <td><span className={`chip ${TON[f.statut] ?? ""}`}>{STATUTS[f.statut] ?? f.statut}</span></td>
+                  {montantACompleter(f.details) ? <>
+                    <td className="montant">{MONTANT_A_COMPLETER}</td><td className="montant">—</td>
+                    <td className="montant">{Number(f.part_mutuelle) > 0 ? euros(f.part_mutuelle) : "—"}</td><td className="montant">—</td>
+                  </> : <>
+                    {/* Facture faite dans le logiciel : les parts que personne n'a saisies restent en tiret */}
+                    <td className="montant">{euros(f.montant_ttc)}</td>
+                    <td className="montant">{partInconnue(f.details, f.part_secu) ? "—" : euros(f.part_secu)}</td>
+                    <td className="montant">{partInconnue(f.details, f.part_mutuelle) ? "—" : euros(f.part_mutuelle)}</td>
+                    <td className="montant">{partInconnue(f.details, f.reste_a_charge) ? "—" : euros(f.reste_a_charge)}</td>
+                  </>}
+                  <td className="montant">{euros(f.montant_paye)}</td>
+                  <td><span className={`chip ${TON[f.statut] ?? ""}`}>{f.statut === "emise" && factureNonEnvoyee([f]) ? "Pas encore envoyée" : STATUTS[f.statut] ?? f.statut}</span></td>
                   <td>
                     {f.statut === "brouillon" ? <span className="vide">À confirmer dans le logiciel</span> : f.statut !== "payee" && f.statut !== "annulee" ? (
                       <details className="encaissement-detail"><summary>Encaisser</summary><form action={ajouterPaiement} className="encaisser">

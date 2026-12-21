@@ -1,0 +1,95 @@
+// Ce que la mission peut réellement faire, donné à l'assistant de la conversation du dossier (lib/agents/commentaire.ts).
+// 21/12 : à « si tu peux pas télécharger, mets-le dans le Drive Google » puis « envoie à Almerys », l'assistant a
+// répondu « C'est noté. Je transmets vos consignes au robot… », alors que la mission n'avait ni Drive ni messagerie.
+// Ici : la liste des sites et des pièces de chaque mission (des noms seulement, jamais d'identifiant ni de mot de
+// passe), la consigne de ne rien promettre d'autre, et le garde-fou sur « je transmets ».
+// Testé dans tests/conversation-moyens.test.ts.
+
+export type MissionMoyens = {
+  id: string; titre: string; statut: string;
+  acces_id?: string | null; autres_acces_ids?: readonly string[] | null; document_ids?: readonly string[] | null;
+};
+export type AccesNomme = { id: string; nom: string; type?: string | null };
+export type PieceNommee = { id: string; nom: string };
+
+const GENRE: Record<string, string> = {
+  logiciel: "logiciel", portail_mutuelle: "plateforme", email: "messagerie", verrier: "verrier", monture: "fournisseur",
+  administratif: "démarches",
+};
+const nomAcces = (a: AccesNomme) => (a.type && GENRE[a.type] ? `${a.nom} (${GENRE[a.type]})` : a.nom);
+
+/** Consigne ajoutée aux règles de l'assistant de la conversation. */
+export const CONSIGNE_MOYENS = `Ce que le robot peut réellement faire : une mission n'ouvre que les sites listés pour elle dans
+« Ce que chaque mission peut ouvrir et joindre », et ne joint que les pièces listées. Elle ne peut rien faire d'autre.
+- Si le commentaire demande un site ou un outil absent de la liste de la mission (par exemple un Google Drive, une
+  messagerie, une plateforme ou un site qui n'est pas enregistré dans « Sites & accès »), dis-le clairement dans
+  « reponse » : la mission n'y a pas accès. N'écris pas « C'est noté », ne promets pas que le robot le fera, et ne mets
+  pas cette partie dans la consigne envoyée au robot. Propose ce qui est possible : ajouter l'accès dans
+  « Sites & accès » puis relancer la mission, ou le faire vous-même.
+- N'écris « je transmets » que si tu choisis "consigne_mission" ou "relancer_mission" avec une consigne, pour une
+  mission qui peut encore la recevoir.`;
+
+/**
+ * Le bloc du contexte : pour chaque mission, les sites qu'elle peut ouvrir et les pièces qu'elle peut joindre, puis les
+ * sites enregistrés par le magasin. Un accès introuvable (supprimé, ou d'un autre magasin) n'est pas nommé.
+ */
+export function blocMoyensMissions(missions: readonly MissionMoyens[], acces: readonly AccesNomme[], pieces: readonly PieceNommee[]): string {
+  const parId = new Map(acces.map((a) => [a.id, a]));
+  const pieceParId = new Map(pieces.map((p) => [p.id, p.nom]));
+  const lignes = missions.filter((m) => m.statut !== "annulee").map((m) => {
+    const ids = [...new Set([m.acces_id, ...(m.autres_acces_ids ?? [])].filter((x): x is string => !!x))];
+    const sites = ids.map((id) => parId.get(id)).filter((a): a is AccesNomme => !!a).map(nomAcces);
+    const jointes = (m.document_ids ?? []).map((id) => pieceParId.get(id)).filter((n): n is string => !!n);
+    return `- id ${m.id} · ${m.titre} (statut ${m.statut}) : sites ${sites.join(", ") || "aucun"} ; pièces ${jointes.join(", ") || "aucune"}`;
+  });
+  const enregistres = acces.map(nomAcces);
+  return [
+    `Ce que chaque mission peut ouvrir et joindre (rien d'autre) :\n${lignes.join("\n") || "aucune mission"}`,
+    `Sites enregistrés dans « Sites & accès » du magasin : ${enregistres.join(", ") || "aucun"}`,
+  ].join("\n");
+}
+
+/** Outils courants qu'une opticienne peut demander, et ce qui, dans les accès, les rend possibles. */
+const OUTILS: { nom: string; demande: RegExp; present: (a: AccesNomme) => boolean }[] = [
+  { nom: "Google Drive", demande: /\bdrive\b/i, present: (a) => /drive/i.test(a.nom) },
+  { nom: "Dropbox", demande: /\bdropbox\b/i, present: (a) => /dropbox/i.test(a.nom) },
+  { nom: "la messagerie du magasin", demande: /\b(gmail|e-?mail|mail|messagerie|courriel|outlook)\b/i, present: (a) => a.type === "email" || /gmail|mail|outlook/i.test(a.nom) },
+];
+
+/**
+ * Les outils nommés par le commentaire qu'aucune mission du dossier ne peut ouvrir (rien si aucune mission n'est
+ * concernée) : rappelés à l'assistant pour qu'il le dise au lieu de le promettre.
+ */
+export function outilsAbsents(commentaire: string, missions: readonly MissionMoyens[], acces: readonly AccesNomme[]): string[] {
+  const actives = missions.filter((m) => m.statut !== "annulee");
+  if (!actives.length) return [];
+  const ids = new Set(actives.flatMap((m) => [m.acces_id, ...(m.autres_acces_ids ?? [])]).filter((x): x is string => !!x));
+  const ouverts = acces.filter((a) => ids.has(a.id));
+  return OUTILS.filter((o) => o.demande.test(commentaire) && !ouverts.some(o.present)).map((o) => o.nom);
+}
+
+/** La ligne d'alerte ajoutée au texte envoyé à l'IA, ou "". */
+export function alerteOutilsAbsents(outils: readonly string[]): string {
+  return outils.length
+    ? `ATTENTION : le commentaire demande ${outils.join(" et ")}, qu'aucune mission de ce dossier ne peut ouvrir. Dis-le clairement, ne le promets pas.`
+    : "";
+}
+
+const PROMESSE = /\bje (vous |lui )?(les |la |le |l'|l’)?(transmets|transmettrai|fais suivre)\b|\btransmise?s? au robot\b/i;
+
+/**
+ * La réponse écrite dans la conversation : si elle dit transmettre au robot alors qu'aucune consigne n'est partie
+ * (`commandes_mission`), elle est remplacée par ce qui s'est réellement passé.
+ */
+export function reponseSansPromesse(reponse: string, transmise: boolean): string {
+  if (transmise || !PROMESSE.test(reponse)) return reponse;
+  return "Je n'ai rien transmis au robot : aucune mission de ce dossier ne peut recevoir cette consigne maintenant. " +
+    "Dites-moi ce que vous voulez lancer, ou faites-le vous-même ; s'il manque un site, ajoutez-le dans « Sites & accès ».";
+}
+
+/** Le texte complet envoyé à l'IA : contexte, commentaire, et l'alerte sur les outils absents. */
+export function texteCommentaire(contexte: string, commentaire: string, o: { confirme?: boolean; alerte?: string } = {}): string {
+  return `${contexte}\n\nNOUVEAU COMMENTAIRE DE L'OPTICIEN :\n${commentaire}` + (o.confirme
+    ? "\n\nL'opticien confirme la demande juste avant ton message « Confirmation nécessaire » : exécute cette demande-là, et elle seule." : "")
+    + (o.alerte ? `\n\n${o.alerte}` : "");
+}

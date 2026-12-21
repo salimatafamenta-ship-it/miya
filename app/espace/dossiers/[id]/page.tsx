@@ -41,7 +41,9 @@ const LIBELLE_AGENT = new Map<string, string>([
 export const maxDuration = 300;
 import { CHAMPS, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER } from "@/lib/dossiers";
 import { confirmerFacturesEmises, MISSIONS_ARRETEES } from "@/lib/facture-emission";
-import { confirmerFactureDansLogiciel } from "./facture-actions";
+import { confirmerFactureDansLogiciel, enregistrerFactureDejaFaite, marquerFactureEnvoyee } from "./facture-actions";
+import { dernierNumeroFacturation, envoiMutuelle, FACTURE_PAS_ENVOYEE, factureNonEnvoyee, jourParis, libelleEtapeDossier, MONTANT_A_COMPLETER, montantACompleter } from "@/lib/facture-logiciel";
+import "./facture-logiciel.css";
 import { DirectDossier } from "@/components/DirectDossier";
 import { ajouterDocumentsDossier, ajouterTacheDossier, etatMission, missionActiveDuDossier, changerEtape, creerSousDossier, dupliquerDossier, lancerTacheMiya, majChamps, majPec, relancerMission, verifierEtReprendreMission } from "../../actions";
 
@@ -76,6 +78,8 @@ type MissionLue = {
   created_at: string; updated_at: string | null; journal: unknown; numero: string | null; reprise: { attente_verification?: boolean } | null;
   /** Mission prévue à une date (« Confier une tâche ») : { le, … }. */
   lancement?: unknown;
+  /** Lus à plat dans `donnees` : savoir si la mission facture (lib/facture-logiciel.ts). */
+  savoir_faire_id?: string | null; vente_choix?: string | null; vente_point?: string | null;
 };
 
 function ParcoursVente({ plan }: { plan: PlanProcessus }) {
@@ -138,7 +142,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
       .select("id, organisme, plateforme, numero_pec, montant_demande, montant_accorde, statut, motif, date_validite, details, created_at")
       .eq("dossier_id", id).order("created_at", { ascending: false }),
     // Seuls le numéro de facture et l'état de reprise sont lus dans `donnees` (pas les choix de vente complets)
-    supabase.from("missions").select("id, titre, statut, type, pec_id, resultat, created_at, updated_at, journal, numero:donnees->>numero, reprise:donnees->reprise, lancement:donnees->lancement").eq("dossier_id", id),
+    supabase.from("missions").select("id, titre, statut, type, pec_id, resultat, created_at, updated_at, journal, numero:donnees->>numero, reprise:donnees->reprise, lancement:donnees->lancement, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, vente_point:donnees->vente->point->>id").eq("dossier_id", id),
   ]);
   const idsFactures = (factures ?? []).map((f) => f.id as string);
   const [{ data: sousDossiers }, { data: tachesMiya }, { data: parent }, { data: paiements }, { data: relances }] = await Promise.all([
@@ -155,6 +159,11 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
       ? supabase.from("taches").select("facture_id, titre, statut, created_at").eq("type", "relance").in("facture_id", idsFactures).order("created_at")
       : Promise.resolve({ data: [] as { facture_id: string; titre: string; statut: string; created_at: string }[] }),
   ]);
+  // Sous-dossiers « Facturé » : leur facture est-elle envoyée ? (« Facturé · pas encore envoyé » sinon)
+  const sousFactures = (sousDossiers ?? []).filter((s) => s.etape === "facture").map((s) => s.id as string);
+  const { data: facturesSous } = sousFactures.length
+    ? await supabase.from("factures").select("dossier_id, statut, details").eq("owner_id", user.id).in("dossier_id", sousFactures)
+    : { data: [] as { dossier_id: string; statut: string; details: unknown }[] };
   // Missions du dossier, de la plus récente à la plus ancienne
   const missions = ((missionsLues ?? []) as MissionLue[]).sort((a, b) => b.created_at.localeCompare(a.created_at));
   // Missions prévues à une date : « à valider » tant que leur jour n'est pas venu, affichées « Prévue le … »
@@ -248,6 +257,9 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     .filter((b): b is Blocage => !!b);
   const action = prochaineAction({ question: question ? sansEmoji(question) : null, blocage: blocages[0], manquants,
     etapeSuivante: suivante && !suivante.blocage ? suivante.libelle : null, premiereTache: taches?.[0]?.titre ?? null });
+  // « Facture déjà faite dans le logiciel » : numéro rendu par la dernière mission de facturation, date du jour
+  const numeroPropose = dernierNumeroFacturation(missions.map((m) => ({ ...m, type: m.type ?? "" })), (pecs ?? []).map((p) => String(p.numero_pec ?? "")));
+  const aujourdhui = jourParis(new Date());
   const echeance = echeanceDossier({ etape: d.etape, attente: d.attente, pecs: pecs ?? [], factures: factures ?? [] });
 
   const type = d.type ?? "Lunettes";
@@ -278,7 +290,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
         <div>
           <div className="tete-titre">
             <h1>{d.titre}</h1>
-            <span className={`chip ${TON_ETAPE[d.etape as string] ?? ""}`}>{ETAPE_LIBELLE[d.etape] ?? d.etape}</span>
+            <span className={`chip ${TON_ETAPE[d.etape as string] ?? ""}`}>{libelleEtapeDossier(d.etape, ETAPE_LIBELLE, factures ?? [])}</span>
           </div>
           <p className="tete-sous"><span>{type}</span>{champs.mutuelle && <span>{champs.mutuelle}</span>}</p>
         </div>
@@ -482,7 +494,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
           {(sousDossiers ?? []).map((s) => (
             <li key={s.id} className="row between">
               <Link href={`/espace/dossiers/${s.id}`}><CornerDownRight size={16} strokeWidth={1.75} aria-hidden /><strong>{s.type}</strong></Link>
-              <span className={`chip ${TON_ETAPE[s.etape as string] ?? ""}`}>{ETAPE_LIBELLE[s.etape] ?? s.etape}</span>
+              <span className={`chip ${TON_ETAPE[s.etape as string] ?? ""}`}>{libelleEtapeDossier(s.etape, ETAPE_LIBELLE, (facturesSous ?? []).filter((f) => f.dossier_id === s.id))}</span>
             </li>
           ))}
         </ul>
@@ -622,20 +634,34 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
       {/* ---------------- Facturation et paiements ---------------- */}
       <section className="carte" id="facturation" data-section-dossier="facturation">
         <h2>Facturation et paiements</h2>
-        <Lignes lignes={[classementDossier(d.etape)]} />
+        <Lignes lignes={[d.etape === "facture" && factureNonEnvoyee(factures ?? [])
+          ? { label: "Classement", valeur: `Dossier classé « ${FACTURE_PAS_ENVOYEE} »` } : classementDossier(d.etape)]} />
         {factures?.length ? factures.map((f) => {
           const missionFacture = missions.find((m) => m.type === "facturer_logiciel" && m.numero === f.numero) ?? null;
+          const aCompleter = montantACompleter(f.details);
+          const envoi = envoiMutuelle(f.details);
           return <div key={f.id ?? f.numero} className="facture-fiche">
             <div className="facture-tete">
               <strong>{f.numero}</strong>
-              <span className={`chip ${{ payee: "succes", en_retard: "attention", payee_partiel: "attention" }[f.statut as string] ?? ""}`}>{FACTURE_STATUT[f.statut] ?? f.statut}</span>
-              <small className="muted">{euro(f.montant_ttc)} · payé {euro(f.montant_paye)}</small>
+              <span className={`chip ${{ payee: "succes", en_retard: "attention", payee_partiel: "attention" }[f.statut as string] ?? ""}`}>{f.statut === "emise" && factureNonEnvoyee([f]) ? "Pas encore envoyée" : FACTURE_STATUT[f.statut] ?? f.statut}</span>
+              <small className="muted">{aCompleter ? MONTANT_A_COMPLETER : euro(f.montant_ttc)} · payé {euro(f.montant_paye)}</small>
             </div>
+            {/* Sans montant connu (facture faite dans le logiciel), aucun « payé X sur 0,00 € » */}
             <Lignes lignes={etapesFacture(f, {
               paiements: (paiements ?? []).filter((p) => p.facture_id === f.id),
               relances: (relances ?? []).filter((r) => r.facture_id === f.id),
               mission: missionFacture,
-            })} />
+            }).map((l) => (aCompleter && l.label === "Règlements" && l.detail ? { ...l, detail: `Total : ${MONTANT_A_COMPLETER.toLowerCase()}` }
+              : l.label === "Envoi" && envoi ? { ...l, ...envoi, absent: false } : l))} />
+            {/* Facture enregistrée depuis le logiciel, pas encore envoyée : l'opticien indique l'envoi */}
+            {f.id && f.statut !== "annulee" && (f.details as { envoi_mutuelle?: string } | null)?.envoi_mutuelle === "a_faire" && <details className="facture-confirmer facture-envoyee">
+              <summary>Envoyée à la mutuelle</summary>
+              <FormulaireActionProtegee action={marquerFactureEnvoyee.bind(null, id, f.id)} libelle="Enregistrer l’envoi" attente="Enregistrement…">
+                <label>Date d’envoi
+                  <input name="envoyee_le" type="date" required defaultValue={aujourdhui} max={aujourdhui} />
+                </label>
+              </FormulaireActionProtegee>
+            </details>}
             {/* Facture préparée que le robot n'a pas confirmée (mission arrêtée ou absente) : l'opticien donne le numéro */}
             {f.statut === "brouillon" && f.id && (!missionFacture || MISSIONS_ARRETEES.includes(missionFacture.statut)) && <details className="facture-confirmer">
               <summary>J&apos;ai vérifié, la facture existe dans le logiciel</summary>
@@ -648,6 +674,33 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             </details>}
           </div>;
         }) : <p className="muted">Aucune facture pour ce dossier.</p>}
+        {/* Pas encore de facture (une facture préparée par Miya a son propre formulaire ci-dessus) */}
+        {!(factures ?? []).some((f) => f.statut !== "annulee") && <details className="facture-confirmer facture-deja-faite">
+          <summary>Facture déjà faite dans le logiciel</summary>
+          <p className="muted">La facture existe dans le logiciel du magasin : enregistrez-la ici pour que Miya la connaisse.</p>
+          <FormulaireActionProtegee action={enregistrerFactureDejaFaite.bind(null, id)} libelle="Enregistrer la facture" attente="Enregistrement…">
+            <div className="facture-deja-faite-grille">
+              <label>Numéro de la facture
+                <input name="numero" required maxLength={80} autoComplete="off" defaultValue={numeroPropose} />
+                {numeroPropose && <small className="muted">Numéro rendu par la dernière mission de facturation : vérifiez-le dans le logiciel.</small>}
+              </label>
+              <label>Date de la facture
+                <input name="date" type="date" required defaultValue={aujourdhui} max={aujourdhui} />
+              </label>
+              <label>Montant TTC (facultatif)
+                <input name="montant_ttc" inputMode="decimal" autoComplete="off" placeholder="Ex. 420,00" />
+              </label>
+              <label>Part mutuelle (facultatif)
+                <input name="part_mutuelle" inputMode="decimal" autoComplete="off" placeholder="Ex. 300,00" />
+              </label>
+            </div>
+            <fieldset className="facture-envoi-choix">
+              <legend>Déjà envoyée à la mutuelle ?</legend>
+              <label className="case"><input type="radio" name="envoyee" value="non" defaultChecked /> Non</label>
+              <label className="case"><input type="radio" name="envoyee" value="oui" /> Oui</label>
+            </fieldset>
+          </FormulaireActionProtegee>
+        </details>}
         {ajoutees.facturation && <><h3>Informations ajoutées</h3><Lignes lignes={ajoutees.facturation} /></>}
       </section>
     </CadreDossier>

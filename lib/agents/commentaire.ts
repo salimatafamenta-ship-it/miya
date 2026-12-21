@@ -13,6 +13,9 @@ import { alerterCreateur } from "@/lib/alerte-createur";
 import { AGENT_CONFIRMATION, confirmationValide, messageConfirmation, questionSuiviPec, reponseSuiviPec, sensibleDeLaDecision, type MissionSuivie, type PecSuivie } from "@/lib/conversation-garde";
 import { estUneReprise, instructionsDeReprise } from "@/lib/reprise-mission";
 import { messagePecDejaEnvoyee, pecDejaEnvoyee } from "@/lib/garde-mission";
+import { alerteOutilsAbsents, blocMoyensMissions, CONSIGNE_MOYENS, outilsAbsents, reponseSansPromesse, texteCommentaire, type AccesNomme, type MissionMoyens, type PieceNommee } from "@/lib/conversation-moyens";
+import { autresAvecMessagerie } from "@/lib/messagerie-mission";
+import { libelleEtapeDossier } from "@/lib/facture-logiciel";
 
 const SYSTEM = `Tâche : l'opticien vient d'écrire un commentaire dans le fil d'un dossier client.
 Tu es Miya, son assistante : lis le commentaire avec tout le contexte du dossier et AGIS.
@@ -34,7 +37,9 @@ change l'étape, ajoute des tâches « À faire » pour l'opticien.
 
 Champ « reponse » : ce que tu écris dans le fil, court, en t'adressant à l'opticien (« Je relance… »,
 « C'est noté… »). Si le commentaire est une simple note entre collègues qui ne te demande rien,
-mets repondre = false. N'invente jamais une donnée.`;
+mets repondre = false. N'invente jamais une donnée.
+
+${CONSIGNE_MOYENS}`;
 
 const SCHEMA = z.object({
   repondre: z.boolean(),
@@ -90,19 +95,33 @@ export async function reagirAuCommentaire(
   const [{ data: obs }, { data: missions }, { data: taches }, { data: docs }, { data: savoirs }] = await Promise.all([
     db.from("observations").select("auteur, agent_id, texte, created_at").eq("dossier_id", dossierId)
       .order("created_at", { ascending: false }).limit(20),
-    db.from("missions").select("id, titre, statut, type, created_at, updated_at").eq("dossier_id", dossierId)
+    db.from("missions").select("id, titre, statut, type, created_at, updated_at, acces_id, autres_acces_ids, document_ids").eq("dossier_id", dossierId)
       .order("created_at", { ascending: false }).limit(10),
     db.from("taches").select("titre, detail, type").eq("dossier_id", dossierId).eq("statut", "a_faire"),
     db.from("documents").select("nom, type, chemin").eq("dossier_id", dossierId).order("created_at", { ascending: false }).limit(10),
     db.from("savoir_faire").select("id, titre, site, description").eq("publie", true),
   ]);
 
+  // Ce que les missions peuvent ouvrir et joindre : des noms seulement (jamais identifiant ni mot de passe)
+  const idsPieces = [...new Set((missions ?? []).flatMap((m) => (m.document_ids ?? []) as string[]))];
+  const [{ data: accesMagasin }, { data: piecesMissions }, { data: facturesDossier }] = await Promise.all([
+    db.from("acces").select("id, nom, type").eq("owner_id", ownerId).order("nom"),
+    idsPieces.length ? db.from("documents").select("id, nom").eq("owner_id", ownerId).in("id", idsPieces) : Promise.resolve({ data: [] as PieceNommee[] }),
+    // Étape « Facturé » : la facture est-elle envoyée ? (« Facturé · pas encore envoyé » sinon)
+    d.etape === "facture"
+      ? db.from("factures").select("statut, details").eq("dossier_id", dossierId).eq("owner_id", ownerId)
+      : Promise.resolve({ data: [] as { statut: string; details: unknown }[] }),
+  ]);
+  const moyens = (missions ?? []) as MissionMoyens[];
+  const accesNommes = (accesMagasin ?? []) as AccesNomme[];
+
   const contexte = [
-    `Dossier : ${d.titre} (${d.type ?? "Lunettes"}), étape « ${ETAPE_LIBELLE[d.etape] ?? d.etape} ».`,
+    `Dossier : ${d.titre} (${d.type ?? "Lunettes"}), étape « ${libelleEtapeDossier(d.etape, ETAPE_LIBELLE, (facturesDossier ?? []) as { statut: string; details: unknown }[])} ».`,
     `Résumé : ${d.resume || "—"}`,
     `Champs : ${JSON.stringify(d.champs ?? {})}`,
     `Fil (du plus récent au plus ancien) :\n${(obs ?? []).map((o) => `- ${o.created_at.slice(0, 16)} ${o.auteur === "ia" ? `Miya (${o.agent_id ?? ""})` : "Opticien"} : ${o.texte}`).join("\n") || "—"}`,
     `Missions du robot :\n${(missions ?? []).map((m) => `- id ${m.id} · ${m.titre} · statut ${m.statut} · maj ${String(m.updated_at ?? m.created_at).slice(0, 16)}`).join("\n") || "aucune"}`,
+    blocMoyensMissions(moyens, accesNommes, (piecesMissions ?? []) as PieceNommee[]),
     `Tâches à faire :\n${(taches ?? []).map((t) => `- [${t.type}] ${t.titre}${t.detail ? ` — ${String(t.detail).slice(0, 600)}` : ""}`).join("\n") || "aucune"}`,
     `Documents joints : ${(docs ?? []).map((x) => x.nom).join(", ") || "aucun"}`,
     `Assistants disponibles :\n${AGENTS.map((a) => `- ${a.id} : ${a.titre} — entrées : ${a.champs.map((c) => `${c.name}${c.options ? ` (${c.options.join(" | ")})` : ""}`).join(", ") || "aucune"}`).join("\n")}`,
@@ -116,8 +135,7 @@ export async function reagirAuCommentaire(
     r = await appelerClaude({
       system: SYSTEM, schema: SCHEMA, effort: "medium", fichiers: [],
       suivi: { ownerId, route: "commentaire", categorie: "commentaire" },
-      texte: `${contexte}\n\nNOUVEAU COMMENTAIRE DE L'OPTICIEN :\n${commentaire}` + (confirme
-        ? "\n\nL'opticien confirme la demande juste avant ton message « Confirmation nécessaire » : exécute cette demande-là, et elle seule." : ""),
+      texte: texteCommentaire(contexte, commentaire, { confirme, alerte: alerteOutilsAbsents(outilsAbsents(commentaire, moyens, accesNommes)) }),
     });
   } catch (e) {
     const panne = (e instanceof Anthropic.APIError && /credit balance/i.test(e.message)) || e instanceof Anthropic.AuthenticationError;
@@ -154,10 +172,12 @@ export async function reagirAuCommentaire(
   }
   // Action retenue par un garde-fou : Miya a déjà dit pourquoi, sa réponse prévue (« Je lance… ») n'est pas écrite
   let retenue = false;
+  // Une consigne réellement partie au robot (commandes_mission) : seule condition pour écrire « je transmets »
+  let transmise = false;
   const res = await agir(r);
   // La réponse va dans la conversation, avec le lien pour suivre la mission en direct
   const lien = res.missionId ? `\n/espace/missions/${res.missionId}` : "";
-  if (!retenue && ((r.repondre && r.reponse.trim()) || lien)) await dire(`${r.reponse.trim() || "C'est parti."}${lien}`);
+  if (!retenue && ((r.repondre && r.reponse.trim()) || lien)) await dire(`${reponseSansPromesse(r.reponse.trim(), transmise) || "C'est parti."}${lien}`);
   return res;
 
   async function agir(r: z.infer<typeof SCHEMA>): Promise<Reaction> {
@@ -166,12 +186,16 @@ export async function reagirAuCommentaire(
       case "relancer_mission": {
         if (!mission || !ARRETEES.includes(mission.statut)) break;
         await reprendre(mission.id, ARRETEES);
-        if (r.consigne?.trim()) await db.from("commandes_mission").insert({ mission_id: mission.id, type: "consigne", donnees: { texte: r.consigne.trim() } });
+        if (r.consigne?.trim()) {
+          const { error } = await db.from("commandes_mission").insert({ mission_id: mission.id, type: "consigne", donnees: { texte: r.consigne.trim() } });
+          transmise = !error;
+        }
         return { missionId: mission.id };
       }
       case "consigne_mission": {
         if (!mission || !ACTIVES.includes(mission.statut)) break;
-        await db.from("commandes_mission").insert({ mission_id: mission.id, type: "consigne", donnees: { texte: (r.consigne || commentaire).trim() } });
+        const { error } = await db.from("commandes_mission").insert({ mission_id: mission.id, type: "consigne", donnees: { texte: (r.consigne || commentaire).trim() } });
+        transmise = !error;
         if (mission.statut === "besoin_humain") await reprendre(mission.id, ["besoin_humain"]);
         return { missionId: mission.id };
       }
@@ -214,11 +238,16 @@ export async function reagirAuCommentaire(
    * déjà commencée reçoit en tête la consigne de reprise prudente.
    */
   async function reprendre(id: string, depuis: string[]) {
-    const { data: m } = await db.from("missions").select("statut, instructions, journal, donnees").eq("id", id).eq("owner_id", ownerId).maybeSingle();
+    const { data: m } = await db.from("missions").select("statut, instructions, journal, donnees, type, titre, acces_id, autres_acces_ids").eq("id", id).eq("owner_id", ownerId).maybeSingle();
     if (!m || !depuis.includes(m.statut as string)) return;
+    // Mission de facturation sans la messagerie du magasin : elle la reçoit à la reprise (comme relancerMission)
+    const autresAvant = (m.autres_acces_ids ?? []) as string[];
+    const autres = await autresAvecMessagerie(db, ownerId, { type: m.type as string, titre: m.titre as string, donnees: m.donnees },
+      { autres: autresAvant, principal: (m.acces_id as string | null) ?? null });
     await db.from("missions").update({
       statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
       ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
+      ...(autres.length !== autresAvant.length ? { autres_acces_ids: autres } : {}),
     }).eq("id", id).eq("owner_id", ownerId).eq("statut", m.statut);
   }
 }

@@ -11,6 +11,7 @@ import { sujetsDe } from "@/lib/connaissances";
 import { etapesPourVente, sansActionsFaites } from "@/lib/points-depart";
 import { estChoixVente, type ChoixVente } from "@/lib/vente";
 import { missionEnCoursDuDossier, trouverAcces } from "@/lib/missions";
+import { autresAvecMessagerie } from "@/lib/messagerie-mission";
 
 type Savoir = { id: string; titre: string; procedure: string; acces_id: string | null };
 
@@ -193,7 +194,10 @@ export async function missionDepuisSavoir(
     const a = await trouverAcces(db, ownerId, null, site, parametres);
     if (a && a.id !== sf.acces_id) autresSet.add(a.id);
   }
-  const autres = [...autresSet];
+  // Mission de facturation : la messagerie du magasin, pour envoyer la facture (sauf « Je m'en occupe » pour cet envoi)
+  const autres = await autresAvecMessagerie(db, ownerId, {
+    type: "executer_savoir_faire", titre: sf.titre, donnees: { savoir_faire_id: sf.id, ...(choixVente ? { vente: choixVente } : {}) },
+  }, { autres: [...autresSet], principal: sf.acces_id, magasin: { parametres, autonomie: (mag?.autonomie as string | null) ?? null } });
   const { data, error } = await db.from("missions").insert({
     ...(options.id ? { id: options.id } : {}),
     owner_id: ownerId, acces_id: sf.acces_id, autres_acces_ids: autres, type: "executer_savoir_faire", dossier_id: dossierId,
