@@ -47,6 +47,7 @@ import {
   messageriesAAjouter, nomDuFichier, ongletDuRaccourci, phraseBascule, phraseMessagerie, raccourciEnvoi, refusFermeture, siteDeLAdresse,
 } from "../lib/robot-onglets";
 import { estFacture, factureDejaJointe, factureFournie, idsDuLogiciel, ouvreNouveauMessage, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
+import { piecesALaReprise } from "../lib/pieces-reprise";
 import { etapeDeLaQuestion, rappelQuestion, suiteAttente, textesQuestion, type Question } from "../lib/robot-question";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
 import { chargerDefautsPlateformes } from "../lib/cartes-plateformes";
@@ -737,6 +738,16 @@ async function executerMission(m: MissionAvecBail) {
   // Documents à déposer : téléchargés dans un dossier temporaire du robot
   const dossierTmp = await mkdtemp(path.join(tmpdir(), "mission-"));
   const fichiers: string[] = [];
+  // Mission de facturation : à chaque démarrage, les documents actuels du dossier rejoignent ses pièces (facture rangée
+  // lors d'un essai précédent, ou ajoutée par l'opticienne dans l'onglet Documents), quel que soit le chemin qui l'a
+  // relancée (bouton, conversation du dossier, Nouvelle vente, étape du processus). Rien n'est retiré.
+  if (facturation && !demo && !parcoursSurveille) {
+    const pieces = await piecesALaReprise(db, m.owner_id, m);
+    if (pieces) {
+      m.document_ids = pieces;
+      await db.from("missions").update({ document_ids: pieces }).eq("id", m.id).eq("owner_id", m.owner_id).then(() => {}, () => {});
+    }
+  }
   // La facture déjà dans Miya : un PDF gardé depuis le logiciel pour cette mission lors d'une exécution précédente
   // (reconnu par son identifiant), ou un PDF du dossier que la fiche range comme « Facture » d'après son nom (ajouté à
   // la main, par exemple). Jamais ce qu'en dit un message. facturesFichiers : les fichiers joignables qui en sont une.
