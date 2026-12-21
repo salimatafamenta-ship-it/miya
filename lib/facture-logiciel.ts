@@ -6,7 +6,8 @@
 // - l'opticien indique une facture déjà faite dans son logiciel (« Facture déjà faite dans le logiciel » sur la fiche).
 // Aucun montant n'est deviné : sans montant connu, la facture porte `details.montant_a_completer`.
 // Une facture enregistrée ici n'est pas « envoyée » tant que rien ne le dit (`details.envoi_mutuelle`) : elle n'a pas
-// d'échéance, donc ni retard ni relance, jusqu'à ce que l'opticien indique son envoi.
+// d'échéance, donc ni retard ni relance, jusqu'à ce que l'opticien indique son envoi ; ni tant que son montant est
+// à compléter (aucune relance d'une facture de « 0,00 € »).
 // Testé dans tests/facture-logiciel.test.ts.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { PARCOURS } from "./departs";
@@ -160,6 +161,12 @@ export function dernierNumeroFacturation(missions: readonly (MissionAFacturer & 
 export const montantACompleter = (details: unknown) => objet(details).montant_a_completer === true;
 export const MONTANT_A_COMPLETER = "Montant à compléter";
 
+/**
+ * Une part (Sécu, mutuelle, reste client) que personne n'a saisie sur une facture faite dans le logiciel : la base y
+ * met 0, Miya affiche un tiret plutôt qu'un « 0,00 € » qui aurait l'air connu.
+ */
+export const partInconnue = (details: unknown, valeur: unknown) => objet(details).source === "logiciel" && !(Number(valeur) > 0);
+
 /** Montant saisi par l'opticien (« 120 », « 120,50 », « 1 200,00 € ») ; vide → null ; illisible ou négatif → NaN. */
 export function montantSaisi(v: unknown): number | null {
   const brut = String(v ?? "").replace(/[\s\u00a0\u202f€]/g, "");
@@ -192,8 +199,8 @@ export function ligneFactureLogiciel(ownerId: string, f: FactureLogiciel, client
   return {
     owner_id: ownerId, dossier_id: f.dossierId, numero: f.numero, client_nom: clientNom, statut: "emise" as const,
     date_emission: f.date,
-    // Pas d'échéance tant que la facture n'est pas envoyée : ni retard ni relance avant l'envoi
-    echeance: f.envoyeeLe ? echeanceApresEnvoi(f.envoyeeLe) : null,
+    // Pas d'échéance tant que la facture n'est pas envoyée, ni tant que son montant est inconnu : ni retard ni relance
+    echeance: f.envoyeeLe && montant != null ? echeanceApresEnvoi(f.envoyeeLe) : null,
     ...(montant != null ? { montant_ttc: montant } : {}),
     ...(mutuelle != null ? { part_mutuelle: mutuelle } : {}),
     details: {
@@ -307,18 +314,20 @@ export function envoiMutuelle(details: unknown): { valeur: string; detail?: stri
   if (d.envoi_mutuelle === "a_faire") return { valeur: "Pas encore envoyée à la mutuelle", detail: "Le délai de paiement et les relances partiront de la date d’envoi" };
   if (d.envoi_mutuelle === "envoyee") {
     const le = texte(d.envoyee_le);
-    return { valeur: le ? `Envoyée à la mutuelle le ${le.split("-").reverse().join("/")}` : "Envoyée à la mutuelle" };
+    return { valeur: le ? `Envoyée à la mutuelle le ${le.split("-").reverse().join("/")}` : "Envoyée à la mutuelle",
+      ...(d.montant_a_completer === true ? { detail: "Pas de relance tant que le montant n’est pas complété" } : {}) };
   }
   return null;
 }
 
 /**
  * La mise à jour qui marque une facture envoyée à la mutuelle : `details` gardés et complétés, l'échéance comptée à
- * partir de l'envoi. Refusée si la facture n'attend pas d'envoi (déjà envoyée, ou facture d'avant ce réglage).
+ * partir de l'envoi (aucune tant que le montant est à compléter : pas de relance d'une facture de « 0,00 € »).
+ * Refusée si la facture n'attend pas d'envoi (déjà envoyée, ou facture d'avant ce réglage).
  */
-export function envoiEnregistre(f: { statut: string; details?: unknown }, envoyeeLe: string): { details: Record<string, unknown>; echeance: string } | { erreur: string } {
+export function envoiEnregistre(f: { statut: string; details?: unknown }, envoyeeLe: string): { details: Record<string, unknown>; echeance: string | null } | { erreur: string } {
   if (f.statut === "brouillon" || f.statut === "annulee") return { erreur: "Cette facture n’est pas émise : elle ne peut pas être marquée envoyée." };
   const d = objet(f.details);
   if (d.envoi_mutuelle !== "a_faire") return { erreur: "Cette facture n’attend pas d’envoi : rechargez la page pour voir son état." };
-  return { details: { ...d, envoi_mutuelle: "envoyee", envoyee_le: envoyeeLe }, echeance: echeanceApresEnvoi(envoyeeLe) };
+  return { details: { ...d, envoi_mutuelle: "envoyee", envoyee_le: envoyeeLe }, echeance: d.montant_a_completer === true ? null : echeanceApresEnvoi(envoyeeLe) };
 }

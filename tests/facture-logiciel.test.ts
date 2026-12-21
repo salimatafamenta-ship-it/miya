@@ -113,6 +113,11 @@ test("ligne de facture : aucun montant inventé, pas d'échéance avant l'envoi"
   assert.equal(avec.echeance, "2027-01-21");
   assert.equal(avec.details.envoi_mutuelle, "envoyee");
   assert.equal("montant_a_completer" in avec.details, false);
+  // Déjà envoyée mais sans montant : pas d'échéance, donc ni retard ni relance d'une facture de « 0,00 € »
+  const envoyeeSansMontant = ligneFactureLogiciel("o1", { dossierId: "d1", numero: "5409", date: "2026-12-21", par: "opticien", envoyeeLe: "2026-12-21" }, "X");
+  assert.equal(envoyeeSansMontant.echeance, null);
+  assert.equal(envoyeeSansMontant.details.envoi_mutuelle, "envoyee");
+  assert.equal(envoyeeSansMontant.details.montant_a_completer, true);
   assert.equal(montantSaisi(""), null);
   assert.equal(montantSaisi("1 200,50 €"), 1200.5);
   assert.ok(Number.isNaN(montantSaisi("-3") as number));
@@ -253,4 +258,19 @@ test("« Facturé » ne veut pas dire « envoyé » : libellé, ligne Envoi, env
   assert.ok("erreur" in envoiEnregistre({ statut: "emise", details: { envoi_mutuelle: "envoyee" } }, "2026-12-22"));
   assert.ok("erreur" in envoiEnregistre({ statut: "emise", details: {} }, "2026-12-22"));
   assert.ok("erreur" in envoiEnregistre({ statut: "brouillon", details: { envoi_mutuelle: "a_faire" } }, "2026-12-22"));
+  // Montant à compléter : l'envoi est noté, sans échéance (aucune relance à « 0,00 € »)
+  const sansMontant = envoiEnregistre({ statut: "emise", details: { envoi_mutuelle: "a_faire", montant_a_completer: true } }, "2026-12-22");
+  assert.deepEqual(sansMontant, { details: { envoi_mutuelle: "envoyee", montant_a_completer: true, envoyee_le: "2026-12-22" }, echeance: null });
+  assert.equal(envoiMutuelle({ envoi_mutuelle: "envoyee", envoyee_le: "2026-12-22", montant_a_completer: true })?.detail, "Pas de relance tant que le montant n’est pas complété");
+  assert.equal(envoiMutuelle({ envoi_mutuelle: "envoyee", envoyee_le: "2026-12-22" })?.detail, undefined);
+});
+
+test("page Factures : les parts jamais saisies d'une facture faite dans le logiciel restent en tiret", async () => {
+  const { partInconnue } = await import("../lib/facture-logiciel");
+  assert.equal(partInconnue({ source: "logiciel" }, 0), true);
+  assert.equal(partInconnue({ source: "logiciel" }, "0.00"), true);
+  assert.equal(partInconnue({ source: "logiciel" }, 300), false);
+  // Les autres factures gardent leur affichage, même à 0
+  assert.equal(partInconnue({}, 0), false);
+  assert.equal(partInconnue(null, 0), false);
 });

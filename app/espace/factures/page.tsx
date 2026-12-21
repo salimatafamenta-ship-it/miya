@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ArrowLeft, Bell, ChartNoAxesColumn, Plus, Receipt } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { ajouterPaiement } from "../actions";
-import { factureNonEnvoyee, MONTANT_A_COMPLETER, montantACompleter } from "@/lib/facture-logiciel";
+import { factureNonEnvoyee, MONTANT_A_COMPLETER, montantACompleter, partInconnue } from "@/lib/facture-logiciel";
 
 const euros = (n: number) => Number(n).toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
 const date = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(iso));
@@ -74,8 +74,11 @@ export default async function FacturesPage() {
                     <td className="montant">{MONTANT_A_COMPLETER}</td><td className="montant">—</td>
                     <td className="montant">{Number(f.part_mutuelle) > 0 ? euros(f.part_mutuelle) : "—"}</td><td className="montant">—</td>
                   </> : <>
-                    <td className="montant">{euros(f.montant_ttc)}</td><td className="montant">{euros(f.part_secu)}</td><td className="montant">{euros(f.part_mutuelle)}</td>
-                    <td className="montant">{euros(f.reste_a_charge)}</td>
+                    {/* Facture faite dans le logiciel : les parts que personne n'a saisies restent en tiret */}
+                    <td className="montant">{euros(f.montant_ttc)}</td>
+                    <td className="montant">{partInconnue(f.details, f.part_secu) ? "—" : euros(f.part_secu)}</td>
+                    <td className="montant">{partInconnue(f.details, f.part_mutuelle) ? "—" : euros(f.part_mutuelle)}</td>
+                    <td className="montant">{partInconnue(f.details, f.reste_a_charge) ? "—" : euros(f.reste_a_charge)}</td>
                   </>}
                   <td className="montant">{euros(f.montant_paye)}</td>
                   <td><span className={`chip ${TON[f.statut] ?? ""}`}>{f.statut === "emise" && factureNonEnvoyee([f]) ? "Pas encore envoyée" : STATUTS[f.statut] ?? f.statut}</span></td>
