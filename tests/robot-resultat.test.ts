@@ -47,6 +47,12 @@ test("preuve : la capture ne vaut que si l'écran dit que le site a bien reçu",
     "Demande enregistrée", "Votre demande est en attente de transmission."]) {
     assert.ok(!confirmationVisible(t), t);
   }
+  // Une phrase voisine dit que rien n'est encore parti : l'écran entier ne vaut pas preuve
+  for (const t of ["Votre demande a bien été enregistrée. Elle sera transmise après signature.",
+    "Votre demande a été enregistrée avec succès. Vous pourrez la transmettre depuis votre espace.",
+    "Votre demande a bien été enregistrée.\nStatut : en attente de signature"]) {
+    assert.ok(!confirmationVisible(t), t);
+  }
   // La confirmation peut suivre une autre phrase
   assert.ok(confirmationVisible("Merci.\nVotre demande a bien été transmise. Numéro de suivi à venir."));
   assert.ok(!confirmationVisible(""));

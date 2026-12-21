@@ -40,14 +40,18 @@ const FORMULE_RECU = formule(RECU), FORMULE_FAIBLE = formule(FAIBLE);
 const TITRE = new RegExp(`^(votre |la |le |l )?${OBJET}( de prise en charge| de pec)? (bien )?${RECU}( avec succes)?[.!]?$`);
 // Une phrase qui nie, promet, conditionne l'envoi ou parle d'un brouillon n'est pas une confirmation
 const PAS_CONFIRME = /\b(non|pas|ne|sera|seront|serait|va|vont|doit|doivent|peut|pourra|impossible|erreur|echec|echoue|avant|apres|si|pour|brouillons?|attente|a (transmettre|envoyer|valider|confirmer|completer|signer))\b|n'/;
+// Lu sur tout l'écran : une phrase voisine dit que rien n'est encore parti (« Elle sera transmise après signature »)
+const PAS_PARTI = /\bbrouillon\b|\b(sera|seront) (transmise?s?|envoyee?s?)\b|\ba (transmettre|envoyer|signer)\b|\bpourr(ez|a) (la |le |les )?(transmettre|envoyer)\b|\ben attente de (transmission|signature|validation|envoi)\b|\bapres (votre )?signature\b/;
 
 /**
  * L'écran dit-il noir sur blanc que le site a bien reçu l'envoi ? (sert de preuve avec la capture)
  * Il faut une formule de réception (« a bien été envoyée », « est confirmée »…) ou un titre court sans numéro :
- * une ligne de liste (« Demande 123456 Envoyée 12/11/2026 »), un brouillon ou une simple fiche enregistrée ne comptent pas.
+ * une ligne de liste (« Demande 123456 Envoyée 12/11/2026 »), un brouillon ou une simple fiche enregistrée ne comptent pas,
+ * ni un écran qui dit ailleurs que rien n'est encore parti (« sera transmise », « à signer », « en attente de transmission »).
  */
 export function confirmationVisible(texte: string | null | undefined): boolean {
   const t = String(texte ?? "").slice(0, 8000).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[’'`]/g, "'");
+  if (PAS_PARTI.test(t.replace(/\s+/g, " "))) return false;
   // Phrase par phrase : une question ou une négation ne confirme rien
   for (const brute of t.match(/[^.!?\n]+[.!?]?/g) ?? []) {
     const phrase = brute.replace(/\s+/g, " ").trim();
