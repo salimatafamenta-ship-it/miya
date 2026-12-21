@@ -1,0 +1,209 @@
+// Onglets du navigateur du robot, factures récupérées dans le logiciel, pièces à joindre et messagerie du magasin.
+// Fonctions pures (testées dans tests/robot-onglets.test.ts), appelées par worker/robot.ts.
+// Le robot regarde et agit toujours dans UN onglet : ces règles disent lequel montrer quand un onglet s'ouvre ou se
+// ferme, ce que l'IA peut lire des onglets (jamais l'adresse complète, qui peut contenir des jetons), et quand une
+// mission de facturation garde la facture du logiciel et peut l'envoyer depuis la messagerie du magasin.
+import { autorisationsDeLaVente, deciderGeste } from "./robot-garde";
+import { PARCOURS } from "./departs";
+
+// ---------------------------------------------------------------------------
+// Mission de facturation
+// ---------------------------------------------------------------------------
+const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
+
+/**
+ * La mission facture-t-elle dans le logiciel ? Mission « Facturer et télétransmettre » (facturer_logiciel), parcours
+ * « Vente prête à facturer », ou vente lancée depuis « À facturer » (donnees.vente.choix / point.id), ou vente dont les
+ * autorisations écrites par Nouvelle vente comprennent la facture (« auto.facture ») autrement que « Jamais Miya ».
+ */
+export function estMissionDeFacturation(m: { type: string; donnees?: unknown }): boolean {
+  if (m.type === "facturer_logiciel") return true;
+  const donnees = objet(m.donnees);
+  if (donnees.savoir_faire_id === PARCOURS.facturer) return true;
+  const vente = objet(donnees.vente);
+  if (vente.choix === "facturer" || objet(vente.point).id === "facturer") return true;
+  const facture = autorisationsDeLaVente(donnees)["auto.facture"];
+  return !!facture && facture !== "jamais";
+}
+
+// ---------------------------------------------------------------------------
+// Messagerie du magasin (accès de type « email ») pour envoyer la facture
+// ---------------------------------------------------------------------------
+type AccesMin = { id: string; owner_id?: string | null; type?: string | null; nom: string };
+
+/** Le magasin laisse-t-il Miya envoyer la facture (« Miya le fait seule » ou « Miya prépare, je valide ») ? */
+export function envoiFacturePossible(r: {
+  parametres: Record<string, unknown> | null | undefined; autonomie?: string | null;
+  vente?: Readonly<Record<string, "seule" | "valider" | "jamais">>; sansEnvoi?: boolean;
+}): boolean {
+  if (r.sansEnvoi) return false;
+  const v = deciderGeste({ operations: ["auto.envoi_facture"], sur: true }, { parametres: r.parametres, autonomie: r.autonomie, vente: r.vente });
+  return v.action !== "refuser";
+}
+
+/**
+ * Les messageries du magasin à ajouter aux sites d'une mission de facturation qui peut envoyer la facture : seulement
+ * si aucun site de la mission n'est déjà une messagerie, et jamais l'accès d'un autre magasin.
+ */
+export function messageriesAAjouter<T extends AccesMin>(e: {
+  ownerId: string; facturation: boolean; envoiPossible: boolean; sites: readonly AccesMin[]; tous: readonly T[];
+}): T[] {
+  if (!e.facturation || !e.envoiPossible) return [];
+  if (e.sites.some((s) => s.type === "email")) return [];
+  const vus = new Set(e.sites.map((s) => s.id));
+  const r: T[] = [];
+  for (const a of e.tous) {
+    if (a.type !== "email" || a.owner_id !== e.ownerId || vus.has(a.id)) continue;
+    vus.add(a.id); r.push(a);
+  }
+  return r;
+}
+
+/** La phrase ajoutée au texte de départ du robot (noms des accès seulement, jamais d'identifiant). */
+export function phraseMessagerie(noms: readonly string[]): string {
+  if (!noms.length) return "";
+  const liste = noms.map((n) => `« ${n} »`).join(" ou ");
+  return `Pour envoyer la facture à la mutuelle par e-mail : ouvre la messagerie du magasin avec ouvrir_site (${liste}), ` +
+    "dans un onglet à côté du logiciel, sans fermer le logiciel, et joins la facture et les pièces récupérées. " +
+    "Le destinataire doit être écrit dans la procédure, la fiche de la plateforme ou le dossier : n'invente jamais une " +
+    "adresse ; sinon, appelle demander_prise_en_main.\n";
+}
+
+/**
+ * La messagerie confirme l'envoi (« Message envoyé », « Votre message a bien été envoyé ») : une phrase courte, au
+ * singulier (le dossier « Messages envoyés » de la messagerie ne compte pas).
+ */
+export function messageEnvoyeVisible(texte: string | null | undefined): boolean {
+  const t = String(texte ?? "").slice(0, 8000).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[’'`]/g, "'");
+  for (const brute of t.split(/[\n.!?]+/)) {
+    const p = brute.replace(/\s+/g, " ").trim();
+    if (/^(votre |le |l')?(message|e-?mail|mail|courriel) (a (bien )?ete |bien )?envoye( avec succes)?$/.test(p)) return true;
+  }
+  return false;
+}
+
+/** Ctrl+Entrée (ou Cmd+Entrée) : envoie le message dans une messagerie, comme le bouton « Envoyer ». */
+export function raccourciEnvoi(combo: string): boolean {
+  const k = combo.toLowerCase().split("+").map((x) => x.trim());
+  return k.length >= 2 && /^(return|enter|kp_enter)$/.test(k[k.length - 1]) && k.some((x) => ["ctrl", "control", "cmd", "meta", "super"].includes(x));
+}
+
+// ---------------------------------------------------------------------------
+// Onglets
+// ---------------------------------------------------------------------------
+/** Ce que l'IA peut lire d'une adresse : le nom de domaine seulement (jamais le chemin ni les paramètres). */
+export function domaineAffiche(url: string | null | undefined): string {
+  const u = String(url ?? "").trim();
+  if (!u || u === "about:blank") return "page vide";
+  if (/^data:/i.test(u)) return "document";
+  if (/^file:/i.test(u)) return "fichier du poste";
+  if (/^(chrome|chrome-extension|edge|about):/i.test(u)) return "page du navigateur";
+  try {
+    const h = new URL(/^blob:/i.test(u) ? u.slice(5) : u).hostname.replace(/^www\./, "");
+    return h || "document";
+  } catch { return "adresse illisible"; }
+}
+
+/** Titre d'onglet lisible et court. */
+const titreCourt = (t: string | null | undefined) => (String(t ?? "").replace(/\s+/g, " ").trim().slice(0, 80) || "sans titre");
+
+export type Onglet = { titre: string; url: string; actuel: boolean };
+
+/** La liste des onglets pour l'IA : numéro, titre, domaine ; l'onglet actuel est marqué. */
+export function listeOnglets(onglets: readonly Onglet[]): string {
+  if (!onglets.length) return "Aucun onglet ouvert.";
+  return "Onglets ouverts :\n" + onglets.map((o, i) =>
+    `${i + 1}. « ${titreCourt(o.titre)} » (${domaineAffiche(o.url)})${o.actuel ? " : onglet actuel" : ""}`).join("\n");
+}
+
+/**
+ * L'onglet à montrer au début de l'action suivante : le dernier onglet ouvert par l'action précédente (encore ouvert),
+ * sinon, si l'onglet actuel s'est fermé, le précédent encore ouvert (historique), sinon le dernier ouvert.
+ */
+export function choisirOnglet<T>(e: { actuel: T; ouverts: readonly T[]; nouveaux: readonly T[]; historique: readonly T[] }):
+  { onglet: T | null; raison: "nouveau" | "ferme" | "inchange" } {
+  const nouveau = [...e.nouveaux].reverse().find((p) => e.ouverts.includes(p) && p !== e.actuel);
+  if (nouveau !== undefined) return { onglet: nouveau, raison: "nouveau" };
+  if (e.ouverts.includes(e.actuel)) return { onglet: e.actuel, raison: "inchange" };
+  const precedent = [...e.historique].reverse().find((p) => p !== e.actuel && e.ouverts.includes(p))
+    ?? (e.ouverts.length ? e.ouverts[e.ouverts.length - 1] : undefined);
+  return precedent === undefined ? { onglet: null, raison: "ferme" } : { onglet: precedent, raison: "ferme" };
+}
+
+/** La phrase dite à l'IA quand le robot a changé d'onglet tout seul. */
+export function phraseBascule(raison: "nouveau" | "ferme", titre: string, url: string): string {
+  const quoi = `« ${titreCourt(titre)} » (${domaineAffiche(url)})`;
+  return raison === "nouveau"
+    ? `Un nouvel onglet s'est ouvert : ${quoi}. Tu es maintenant dessus ; les autres onglets restent ouverts (outil onglets pour les voir ou revenir).`
+    : `L'onglet où tu étais s'est fermé : tu es revenue sur l'onglet ${quoi}.`;
+}
+
+/**
+ * Raccourcis clavier de changement d'onglet (Ctrl+Tab, Ctrl+Maj+Tab, Ctrl+PageSuivante, Ctrl+PagePrécédente,
+ * Ctrl+1 à Ctrl+8, Ctrl+9 = dernier) : l'index (à partir de 0) de l'onglet visé, ou null si ce n'est pas un tel raccourci.
+ * Envoyés à la page, ils ne changeraient pas d'onglet : le robot change d'onglet lui-même.
+ */
+export function ongletDuRaccourci(combo: string, actuel: number, nombre: number): number | null {
+  const k = combo.toLowerCase().split("+").map((x) => x.trim()).filter(Boolean);
+  if (k.length < 2 || nombre < 1) return null;
+  const mods = new Set(k.slice(0, -1).map((x) => (x === "control" ? "ctrl" : x === "cmd" || x === "meta" || x === "super" ? "meta" : x)));
+  const touche = k[k.length - 1];
+  const ctrl = mods.has("ctrl"), meta = mods.has("meta"), shift = mods.has("shift"), alt = mods.has("alt");
+  if (alt || !(ctrl || meta)) return null;
+  const suivant = (actuel + 1) % nombre, precedent = (actuel - 1 + nombre) % nombre;
+  if (ctrl && touche === "tab") return shift ? precedent : suivant;
+  if (ctrl && !shift && ["pagedown", "page_down", "next"].includes(touche)) return suivant;
+  if (ctrl && !shift && ["pageup", "page_up", "prior"].includes(touche)) return precedent;
+  if (!shift && /^[1-9]$/.test(touche)) {
+    const n = Number(touche);
+    if (n === 9) return nombre - 1;
+    return n <= nombre ? n - 1 : null;
+  }
+  return null;
+}
+
+/** Fermer l'onglet n° i (à partir de 0) : refusé pour le dernier onglet, et pour le dernier onglet du logiciel du magasin. */
+export function refusFermeture(onglets: readonly { logiciel: boolean }[], i: number): string | null {
+  if (!Number.isInteger(i) || i < 0 || i >= onglets.length) return `Aucun onglet n° ${i + 1} : appelle onglets avec action « lister ».`;
+  if (onglets.length === 1) return "Refusé : c'est le seul onglet ouvert.";
+  if (onglets[i].logiciel && onglets.filter((o) => o.logiciel).length === 1) return "Refusé : c'est le dernier onglet du logiciel du magasin, il reste ouvert.";
+  return null;
+}
+
+/**
+ * Le site de la mission qui correspond à l'adresse d'un onglet : même nom d'hôte d'abord, sinon même domaine.
+ * null : l'onglet n'est sur aucun site connu (aperçu, PDF…) ; le robot garde alors le site où il était.
+ */
+export function siteDeLAdresse<T extends { url: string }>(url: string, sites: readonly T[]): T | null {
+  const hote = (u: string) => { try { return new URL(u).hostname.toLowerCase(); } catch { return ""; } };
+  const domaine = (h: string) => h.split(".").slice(-2).join(".");
+  const h = hote(url);
+  if (!h) return null;
+  return sites.find((s) => hote(s.url) === h) ?? sites.find((s) => { const x = hote(s.url); return !!x && domaine(x) === domaine(h); }) ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Pièces à joindre
+// ---------------------------------------------------------------------------
+/** Nom lisible d'un fichier temporaire du robot (sans le dossier ni le préfixe unique ajouté au téléchargement). */
+export function nomDuFichier(chemin: string): string {
+  const base = chemin.split(/[\\/]/).pop() ?? chemin;
+  return base.replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/i, "");
+}
+
+/**
+ * Ce que le robot donne au sélecteur de fichiers, et ce qu'il en dit à l'IA : toutes les pièces si le champ en
+ * accepte plusieurs, sinon la plus récente (la dernière récupérée).
+ */
+export function fichiersAJoindre(fichiers: readonly string[], multiple: boolean): { fichiers: string[]; message: string } {
+  const uniques = [...new Set(fichiers)];
+  if (!uniques.length) return { fichiers: [], message: "Le sélecteur de fichiers s'est ouvert, mais aucune pièce n'est disponible à joindre pour l'instant." };
+  if (multiple || uniques.length === 1) {
+    return { fichiers: uniques, message: `Fichiers joints : ${uniques.map((f) => `« ${nomDuFichier(f)} »`).join(", ")}.` };
+  }
+  const dernier = uniques[uniques.length - 1];
+  return {
+    fichiers: [dernier],
+    message: `Ce champ n'accepte qu'un fichier : seul le plus récent, « ${nomDuFichier(dernier)} », a été joint.`,
+  };
+}
