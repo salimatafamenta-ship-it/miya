@@ -472,8 +472,16 @@ export function parcoursDuChoix(id: ChoixDepart["id"], c: Pick<ContexteAutorisat
 export function operationsDuChoix(id: ChoixDepart["id"], c: ContexteAutorisations): { principale: IdOperation | null; operations: IdOperation[] } {
   const lance = c.parcoursLance;
   if (lance?.id && !parcoursDuChoix(id, c).includes(lance.id)) {
-    const principale = (lance.operations.principale ?? null) as IdOperation | null;
-    return { principale, operations: [...new Set([...(principale ? [principale] : []), ...lance.operations.autres])] as IdOperation[] };
+    // « L'opticien commande » retire la commande ici aussi
+    const retirees: string[] = c.commande === "opticien" ? ["auto.commande", "auto.commande_lentilles"] : [];
+    const garder = (o: string | null | undefined): o is IdOperation => !!o && !retirees.includes(o);
+    const operations = [...new Set([lance.operations.principale, ...lance.operations.autres].filter(garder))] as IdOperation[];
+    // Sans principale (parcours inconnu ou de suivi), celle du choix reste si le parcours lancé la comprend :
+    // « Je m'en occupe » sur cette opération ne fait toujours que préparer
+    const duChoix = operationsDuChoix(id, { ...c, parcoursLance: null }).principale;
+    const principale = garder(lance.operations.principale) ? lance.operations.principale
+      : duChoix && operations.includes(duChoix) ? duChoix : null;
+    return { principale, operations: principale ? [principale, ...operations.filter((o) => o !== principale)] : operations };
   }
   const lentilles = c.equipement === "Lentilles";
   const commande: IdOperation[] = c.commande === "miya" ? [lentilles ? "auto.commande_lentilles" : "auto.commande"] : [];

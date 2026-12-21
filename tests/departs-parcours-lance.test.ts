@@ -42,11 +42,30 @@ test("parcours lancé : le parcours prévu pour le choix garde les opérations d
   assert.equal(PARCOURS_DES_BROUILLONS.facture_emise, PARCOURS.suivi_paiements);
 });
 
-test("parcours lancé : un autre parcours publié apporte sa principale ; un parcours inconnu rappelle toutes les réponses", () => {
+test("parcours lancé : un autre parcours publié apporte sa principale ; un parcours inconnu rappelle toutes les réponses et garde la principale du choix", () => {
   const facturer = operationsDuChoix("pec_envoyee", { equipement: "Lunettes", parcoursLance: lance(PARCOURS.facturer) });
   assert.equal(facturer.principale, "auto.facture");
   assert.deepEqual(facturer.operations, ["auto.facture", "auto.vente", "auto.teletransmission", "auto.envoi_facture"]);
   const inconnu = operationsDuChoix("accord_recu", { equipement: "Lunettes", parcoursLance: lance("00000000-0000-4000-8000-000000000000") });
-  assert.equal(inconnu.principale, null);
-  assert.deepEqual(inconnu.operations, OPERATIONS.map((o) => o.id));
+  // La principale du choix reste : « Je m'en occupe » sur la vente ne fait toujours que préparer
+  assert.equal(inconnu.principale, "auto.vente");
+  assert.deepEqual([...inconnu.operations].sort(), OPERATIONS.map((o) => o.id).sort());
+  const jeMenOccupe = autorisationsDuChoix("accord_recu", { equipement: "Lunettes", parcoursLance: lance("00000000-0000-4000-8000-000000000000") },
+    { connaissances: { "auto.vente": { valeur: "Jamais Miya" } } }, "totale"); // « Je m’en occupe »
+  assert.equal(jeMenOccupe.principale?.operation, "auto.vente");
+  assert.equal(jeMenOccupe.preparerSeulement, true);
+});
+
+test("parcours lancé : « L'opticien commande » retire la commande des opérations du parcours lancé", () => {
+  // Brouillon « PEC envoyée » relié au parcours de vente avec PEC (14), verres commandés par l'opticien
+  const r = operationsDuChoix("pec_envoyee", { equipement: "Lunettes", commande: "opticien", parcoursLance: lance(PARCOURS.vente_pec) });
+  assert.ok(r.operations.length > 0);
+  assert.ok(!r.operations.includes("auto.commande") && !r.operations.includes("auto.commande_lentilles"), r.operations.join(", "));
+  assert.notEqual(r.principale, "auto.commande");
+  // Sans cette réponse, la commande du parcours lancé reste rappelée
+  const miya = operationsDuChoix("pec_envoyee", { equipement: "Lunettes", commande: "miya", parcoursLance: lance(PARCOURS.vente_pec) });
+  assert.ok(miya.operations.includes("auto.commande"));
+  // Parcours inconnu : la commande est retirée aussi
+  const inconnu = operationsDuChoix("accord_recu", { equipement: "Lunettes", commande: "opticien", parcoursLance: lance("00000000-0000-4000-8000-000000000000") });
+  assert.ok(!inconnu.operations.includes("auto.commande") && !inconnu.operations.includes("auto.commande_lentilles"));
 });
