@@ -434,14 +434,18 @@ export type ContexteAutorisations = {
 export function operationsDuChoix(id: ChoixDepart["id"], c: ContexteAutorisations): { principale: IdOperation | null; operations: IdOperation[] } {
   const lentilles = c.equipement === "Lentilles";
   const commande: IdOperation[] = c.commande === "miya" ? [lentilles ? "auto.commande_lentilles" : "auto.commande"] : [];
+  // Le parcours de vente (14, ou 13 pour des lentilles seules) peut commander : sans réponse de la vente sur la
+  // commande (lentilles seules), la règle du magasin est rappelée ; « l'opticien commande » la retire (consigneCommande)
+  const commandeParcours: IdOperation[] = c.commande === "opticien" ? [] : [lentilles ? "auto.commande_lentilles" : "auto.commande"];
   switch (id) {
     case "devis": return { principale: "auto.devis", operations: ["auto.devis", "auto.visite"] };
     case "pec": {
-      const ops: IdOperation[] = ["auto.pec", ...(c.derogation ? ["auto.derogation" as const] : []), "auto.visite", "auto.devis", "auto.vente", ...commande, "auto.facture"];
+      const ops: IdOperation[] = ["auto.pec", ...(c.derogation ? ["auto.derogation" as const] : []), "auto.visite", "auto.devis", "auto.vente", ...commandeParcours, "auto.facture"];
       return { principale: "auto.pec", operations: ops };
     }
     case "pec_envoyee": return { principale: null, operations: ["auto.vente", ...commande] };
-    case "accord_recu": return { principale: "auto.vente", operations: ["auto.vente", ...commande, "auto.facture"] };
+    // Le parcours de vente relancé après l'accord peut encore créer la visite et le devis (jamais la demande : déjà faite)
+    case "accord_recu": return { principale: "auto.vente", operations: ["auto.vente", "auto.visite", "auto.devis", ...commandeParcours, "auto.facture"] };
     case "commande": {
       if (c.commandePartie === false) {
         const ops: IdOperation[] = [lentilles ? "auto.commande_lentilles" : "auto.commande", "auto.relance_fournisseur"];
@@ -449,7 +453,8 @@ export function operationsDuChoix(id: ChoixDepart["id"], c: ContexteAutorisation
       }
       return { principale: null, operations: ["auto.relance_fournisseur"] };
     }
-    case "facturer": return { principale: "auto.facture", operations: ["auto.facture", "auto.envoi_facture", "auto.teletransmission"] };
+    // Le parcours « Vente prête à facturer » peut transformer le devis en vente avant de facturer
+    case "facturer": return { principale: "auto.facture", operations: ["auto.facture", "auto.vente", "auto.envoi_facture", "auto.teletransmission"] };
     case "facture": return { principale: null, operations: ["auto.envoi_facture", "auto.relance", "auto.lettrage"] };
   }
 }

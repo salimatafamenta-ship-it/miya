@@ -3,12 +3,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  BROUILLONS, CONSIGNE_VALIDATION, autorisationsDuChoix, autorisationsSansEnvoi, blocAutorisationsVente, choixPourMagasin, consignesDuDepart,
-  etapeDuChoix, etapeDuDepart, lireChoix, nomDuChoix, optionsMissionVente, reglagesDuChoix, refusAcces, type LignePoint,
+  BROUILLONS, CONSIGNE_VALIDATION, PARCOURS, autorisationsDuChoix, autorisationsSansEnvoi, blocAutorisationsVente, choixPourMagasin, consignesDuDepart,
+  etapeDuChoix, etapeDuDepart, lireChoix, nomDuChoix, operationsDuChoix, optionsMissionVente, reglagesDuChoix, refusAcces, type LignePoint,
 } from "../lib/departs";
 import { conditionsManquantes, departDansParcours, exigencesPoints, facultativesPoints, niveauxDemandes, sansActionsFaites } from "../lib/points-depart";
 import { consignesRobot, lectureTolerante, texteRobot, type ActionCatalogue } from "../lib/departs-createur";
-import { gardeMission } from "../lib/garde-mission";
+import { gardeMission, operationsDuParcours } from "../lib/garde-mission";
 import { COUVERTURES, RESPONSABLES_VERRES, TYPES_OPTIQUES, type ChoixVente } from "../lib/vente";
 import type { Etape } from "../lib/taches-miya";
 
@@ -195,6 +195,41 @@ test("autorisations : « Accord déjà reçu » n'est jamais jugé sur l'envoi d
   assert.equal(garde.creer, true);
   // (sans elles, elle la refusait au nom de la demande de prise en charge)
   assert.equal(gardeMission({ principale: "auto.pec", autres: [] }, p, null, "vente").creer, false);
+});
+
+test("autorisations : chaque opération que le parcours lancé peut engager figure dans le bloc de la vente", () => {
+  // Le parcours lancé par chaque choix (brouillons tels que créés en production), et les seuls écarts voulus
+  const cas: { id: Parameters<typeof operationsDuChoix>[0]; c: Parameters<typeof operationsDuChoix>[1]; parcours: string; voulus: string[] }[] = [
+    { id: "devis", c: { equipement: "Lunettes", commande: "opticien" }, parcours: PARCOURS.devis, voulus: [] },
+    // Lunettes : la commande de lentilles n'est pas de cette vente ; l'opticien commande : consigneCommande l'interdit
+    { id: "pec", c: { equipement: "Lunettes", commande: "miya" }, parcours: PARCOURS.vente_pec, voulus: ["auto.commande_lentilles"] },
+    { id: "pec", c: { equipement: "Lunettes", commande: "opticien" }, parcours: PARCOURS.vente_pec, voulus: ["auto.commande", "auto.commande_lentilles"] },
+    { id: "pec", c: { equipement: "Lentilles", commande: null }, parcours: PARCOURS.lentilles, voulus: [] },
+    { id: "pec", c: { equipement: "Lunettes", commande: "miya" }, parcours: PARCOURS.ra, voulus: [] },
+    { id: "pec_envoyee", c: { equipement: "Lunettes", commande: "opticien" }, parcours: PARCOURS.suivi_pec, voulus: [] },
+    // L'accord est reçu : la demande de prise en charge n'est jamais rejouée (consigne du choix)
+    { id: "accord_recu", c: { equipement: "Lunettes", commande: "miya" }, parcours: PARCOURS.vente_pec, voulus: ["auto.pec", "auto.commande_lentilles"] },
+    { id: "accord_recu", c: { equipement: "Lentilles", commande: null }, parcours: PARCOURS.vente_pec, voulus: ["auto.pec", "auto.commande"] },
+    { id: "commande", c: { equipement: "Lunettes", commandePartie: false }, parcours: PARCOURS.commander, voulus: [] },
+    { id: "commande", c: { equipement: "Lunettes", commandePartie: true }, parcours: PARCOURS.suivi_commandes, voulus: [] },
+    { id: "facturer", c: { equipement: "Lunettes", commande: "opticien" }, parcours: PARCOURS.facturer, voulus: [] },
+    { id: "facture", c: { equipement: "Lunettes", commande: "opticien" }, parcours: PARCOURS.suivi_paiements, voulus: [] },
+  ];
+  for (const { id, c, parcours, voulus } of cas) {
+    const p = operationsDuParcours(parcours)!;
+    const vente = operationsDuChoix(id, c).operations;
+    const manque = [p.principale, ...p.autres].filter((o): o is string => !!o && !vente.includes(o as never) && !voulus.includes(o));
+    assert.deepEqual(manque, [], `${id} ${c.equipement} ${c.commande ?? ""}`);
+  }
+  // Ce que l'essai des relecteurs a montré : le bloc rappelle désormais la règle du magasin pour ces opérations
+  const p = magasin({ "auto.vente": "Jamais Miya", "auto.devis": "Jamais Miya", "auto.visite": "Miya prépare, je valide", "auto.commande_lentilles": "Jamais Miya" });
+  assert.match(blocAutorisationsVente(autorisationsDuChoix("facturer", { equipement: "Lunettes" }, p).lignes), /Transformer le devis en vente/);
+  const accord = autorisationsDuChoix("accord_recu", { equipement: "Lunettes", commande: "opticien" }, p);
+  assert.equal(accord.lignes.find((l) => l.operation === "auto.devis")?.decision, "jamais");
+  assert.equal(accord.lignes.find((l) => l.operation === "auto.visite")?.decision, "valider");
+  assert.ok(!accord.lignes.some((l) => l.operation === "auto.pec" || l.operation === "auto.commande"));
+  const lentilles = autorisationsDuChoix("pec", { equipement: "Lentilles", commande: null }, p);
+  assert.equal(lentilles.lignes.find((l) => l.operation === "auto.commande_lentilles")?.decision, "jamais");
 });
 
 test("accès : un accès déclaré non utilisé n'est pas annoncé comme manquant", () => {
