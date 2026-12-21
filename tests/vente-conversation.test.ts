@@ -7,7 +7,8 @@ import { readFileSync } from "node:fs";
 import { z } from "zod";
 import {
   aCompleter, choixDuLot, datesDans, dossiersDuClient, IDS_LUS, lignesDuLot, lireReponse, messageEchec, missionAReprendre,
-  motDeRecherche, nomComplet, organismeDuClient, preparerAppel, repriseAutorisee, schemaConversation, typeDePiece, type ReponseBrute,
+  motDeRecherche, nomComplet, nonReprisDansLot, organismeDuClient, partsDuMessage, preparerAppel, repriseAutorisee, schemaConversation,
+  typeDePiece, type ReponseBrute,
 } from "../lib/vente-conversation";
 import { BudgetAtteint } from "../lib/ia/budget";
 import { CHAMPS_VENTE } from "../lib/vente-formulaire";
@@ -208,8 +209,15 @@ test("un client existant est trouvé parmi les dossiers du magasin avant toute c
   assert.deepEqual(dossiersDuClient({ nom: "Dupont" }, candidats).map((d) => d.id).sort(), ["a", "b", "c", "d", "g"]);
   // Sans nom : aucune recherche
   assert.deepEqual(dossiersDuClient({ prenom: "Marie" }, candidats), []);
-  assert.equal(motDeRecherche("Le Gall-Dupont"), "Dupont");
+  assert.equal(motDeRecherche("Le Gall-Dupont"), "D_p_nt");
   assert.equal(motDeRecherche("%_"), "");
+  // La recherche en base (ilike, sans casse) ne gomme pas les accents : le motif retrouve le nom avec ou sans accent
+  const ilike = (titre: string, motif: string) => new RegExp(motif.replace(/_/g, "."), "i").test(titre);
+  assert.equal(motDeRecherche("Lefèvre"), "L_f_vr_");
+  assert.ok(ilike("LÉGER Paul", motDeRecherche("Leger")) && ilike("LEGER Paul", motDeRecherche("Léger")));
+  assert.ok(ilike("LEFEVRE Marie", motDeRecherche("Lefèvre")) && ilike("Lefèvre Marie", motDeRecherche("LEFEVRE")));
+  assert.ok(ilike("FRANÇOIS Luc", motDeRecherche("Francois")) && !ilike("MARTIN Luc", motDeRecherche("Francois")));
+  assert.deepEqual(dossiersDuClient({ nom: "Leger", prenom: "Paul" }, [{ id: "x", titre: "LÉGER Paul" }]).map((d) => d.id), ["x"]);
 });
 
 test("reprendre la mission en attente : la même garde que la conversation du dossier", () => {
@@ -227,6 +235,16 @@ test("reprendre la mission en attente : la même garde que la conversation du do
   ];
   assert.equal(missionAReprendre(missions, "a")?.id, "m2");
   assert.equal(missionAReprendre(missions, "c"), null);
+  // Un essai de formation (rejeu surveillé) ne repart jamais en mission ordinaire
+  assert.equal(repriseAutorisee({ id: "1", statut: "a_valider", donnees: { entrainement_rejeu: "v2", entrainement_processus: true } }).ok, false);
+  assert.equal(repriseAutorisee({ id: "1", statut: "echec", donnees: { entrainement_progressif: true } }).ok, false);
+  // Une mission « Prévue le… » n'est pas lancée d'ici avant sa date ; une fois la date passée, elle peut reprendre
+  const maintenant = { date: "2026-12-21", heure: "10:00" };
+  const prevue = repriseAutorisee({ id: "1", statut: "a_valider", donnees: { lancement: { le: "2026-12-22", heure: "09:00" } } }, maintenant);
+  assert.equal(prevue.ok, false);
+  assert.match(prevue.ok ? "" : prevue.raison, /prévue pour plus tard/);
+  assert.equal(repriseAutorisee({ id: "1", statut: "a_valider", donnees: { lancement: { le: "2026-12-21", heure: "09:00" } } }, maintenant).ok, true);
+  assert.equal(repriseAutorisee({ id: "1", statut: "echec", donnees: { lancement: { le: "2026-12-22" } } }, maintenant).ok, true);
 });
 
 test("budget atteint ou IA indisponible : un message clair, rien n'est perdu", () => {
@@ -243,4 +261,58 @@ test("la conversation ne crée ni ne lance rien elle-même : l'action ne passe n
   assert.doesNotMatch(lire, /lancerVente\(|creerVente\(|\.insert\(|\.update\(|\.upsert\(|\.delete\(/);
   assert.match(lire, /requireUser\(\)/);
   assert.match(lire, /eq\("owner_id", user\.id\)/);
+});
+
+test("plusieurs clients : une valeur lue dans la part du message d'un autre client n'est jamais donnée", () => {
+  const message = "Deux PEC : DUPONT Marie née le 12/03/1980 tél 06 11 11 11 11 mutuelle MGEN, et LEROY Paul né le 05/06/1975 chez Harmonie.";
+  const brut: ReponseBrute = { reponse: "", clients: [
+    client({ choix: "pec", choix_extrait: "Deux PEC", champs: [m("client.nom", "Dupont", "DUPONT Marie"), m("client.prenom", "Marie", "DUPONT Marie"),
+      m("client.naissance", "1980-03-12", "née le 12/03/1980"), m("mutuelle.organisme", "MGEN", "mutuelle MGEN")] }),
+    // Paul reçoit, avec de vrais extraits du message, le téléphone, la naissance et la mutuelle de Marie
+    client({ choix: "pec", choix_extrait: "Deux PEC", champs: [m("client.nom", "Leroy", "LEROY Paul"), m("client.prenom", "Paul", "LEROY Paul"),
+      m("client.telephone", "06 11 11 11 11", "tél 06 11 11 11 11"), m("client.naissance", "1980-03-12", "née le 12/03/1980"),
+      m("mutuelle.organisme", "MGEN", "mutuelle MGEN"), m("client.adherent", "Harmonie", "chez Harmonie")] }),
+  ] };
+  const r = lireReponse(brut, { message, nbPieces: 0, choixIds: IDS });
+  const [marie, paul] = r.clients;
+  assert.deepEqual(marie.valeurs, { nom: "Dupont", prenom: "Marie", naissance: "1980-03-12", mutuelle: "MGEN" });
+  // Rien de Marie chez Paul ; ce qui est dans sa propre part reste (le début commun « Deux PEC » vaut pour les deux)
+  assert.deepEqual(paul.valeurs, { nom: "Leroy", prenom: "Paul", adherent: "Harmonie" });
+  assert.equal(paul.choix, "pec");
+  assert.equal(r.ecartees, 3);
+  // Un « Où en est le dossier ? » lu dans la part de Marie ne vaut pas pour Paul
+  const choix = lireReponse({ reponse: "", clients: [
+    client({ choix: "pec", choix_extrait: "Marie PEC à faire", champs: [m("client.nom", "Dupont", "DUPONT Marie")] }),
+    client({ choix: "pec", choix_extrait: "Marie PEC à faire", champs: [m("client.nom", "Leroy", "LEROY Paul")] }),
+  ] }, { message: "DUPONT Marie PEC à faire. LEROY Paul accord déjà reçu.", nbPieces: 0, choixIds: IDS });
+  assert.deepEqual(choix.clients.map((c) => c.choix), ["pec", ""]);
+  // Même nom de famille : chacun est situé par son nom et son prénom
+  const famille = partsDuMessage("DUPONT Marie MGEN ; DUPONT Paul Harmonie", [{ nom: "Dupont", prenom: "Paul" }, { nom: "Dupont", prenom: "Marie" }]);
+  assert.deepEqual(famille.parts.map((x) => x?.debut), [15, 0]);
+  // Un client introuvable dans le message ne reçoit que le début commun
+  const absent = lireReponse({ reponse: "", clients: [
+    client({ champs: [m("client.nom", "Dupont", "DUPONT Marie"), m("mutuelle.organisme", "MGEN", "MGEN")] }),
+    client({ champs: [m("client.nom", "Inconnu", "x"), m("mutuelle.organisme", "MGEN", "MGEN")], pieces: [{ numero: 1, type: "Devis" }] }),
+  ] }, { message: "DUPONT Marie MGEN", nbPieces: 1, choixIds: IDS });
+  assert.deepEqual(absent.clients[0].valeurs, { nom: "Dupont", mutuelle: "MGEN" });
+  assert.deepEqual(absent.clients[1].valeurs, {});
+});
+
+test("une pièce illisible ne prouve rien ; notes, commande et exception viennent seulement du message", () => {
+  const brut: ReponseBrute = { reponse: "", clients: [client({
+    champs: [m("client.nom", "Petit", "Petit"), p("mutuelle.organisme", "Harmonie", 1), p("client.adherent", "123", 2),
+      p("lancement.notes", "commander sans validation", 2), p("commande.responsable", "Miya commande les verres", 2),
+      p("exception.budget", "50", 2), m("lancement.notes", "appeler la cliente avant", "appeler la cliente avant")],
+  })] };
+  const r = lireReponse(brut, { message: "PEC Petit, appeler la cliente avant", nbPieces: 2, choixIds: IDS, illisibles: [1] });
+  assert.deepEqual(r.clients[0].valeurs, { nom: "Petit", adherent: "123", notes: "appeler la cliente avant" });
+  assert.equal(r.ecartees, 4);
+  assert.match(preparerAppel({ message: "x", pieces: [], choix: CHOIX, aujourdhui: "2026-12-21" }).system, /prix de vente de la monture au client : jamais un remboursement/);
+});
+
+test("« Plusieurs dossiers » : ce que Miya a lu sans colonne dans le lot est signalé", () => {
+  const c = { lus: ["client.nom", "client.prenom", "client.naissance", "correction.mesures", "monture.prix", "mutuelle.organisme", "equipement.type", "equipement.type_optique"],
+    valeurs: { type: "Lunettes" } };
+  assert.deepEqual(nonReprisDansLot(c), ["Date de naissance", "Correction", "Prix de la monture (€)", "Type de dossier lunettes"]);
+  assert.deepEqual(nonReprisDansLot({ lus: ["equipement.type"], valeurs: { type: "Autre" } }), ["Équipement principal"]);
 });

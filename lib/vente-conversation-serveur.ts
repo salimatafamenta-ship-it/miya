@@ -56,11 +56,13 @@ export type ExistantVente = {
  * avec leur mission en attente. null : la vérification n'a pas pu se faire (l'écran le dit).
  */
 export async function existantsDuClient(db: SupabaseClient, ownerId: string, c: ClientCompris): Promise<ExistantVente[] | null> {
-  const mot = motDeRecherche(c.valeurs.nom ?? "");
-  if (!mot) return [];
-  const { data, error } = await db.from("dossiers").select("id, titre, type, etape, parent_id, updated_at, champs")
-    .eq("owner_id", ownerId).is("supprime_le", null).is("parent_id", null).ilike("titre", `%${mot}%`)
-    .order("updated_at", { ascending: false }).limit(40);
+  if (!c.valeurs.nom?.trim()) return [];
+  // Préfiltre large (motif où les lettres accentuables valent « _ ») ; dossiersDuClient fait le vrai tri ensuite
+  const mot = motDeRecherche(c.valeurs.nom);
+  let requete = db.from("dossiers").select("id, titre, type, etape, parent_id, updated_at, champs")
+    .eq("owner_id", ownerId).is("supprime_le", null).is("parent_id", null);
+  if (mot) requete = requete.ilike("titre", `%${mot}%`);
+  const { data, error } = await requete.order("updated_at", { ascending: false }).limit(200);
   if (error) return null;
   const trouves = dossiersDuClient({ nom: c.valeurs.nom, prenom: c.valeurs.prenom, naissance: c.valeurs.naissance }, (data ?? []) as DossierCandidat[]).slice(0, 5);
   if (!trouves.length) return [];

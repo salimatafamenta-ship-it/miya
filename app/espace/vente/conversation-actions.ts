@@ -22,7 +22,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Miya lit le message et les pièces, puis cherche chaque client compris parmi les dossiers du magasin connecté. */
 export async function comprendreVente(form: FormData): Promise<ReponseConversation> {
   const { supabase, user } = await requireUser();
-  const message = String(form.get("message") ?? "").trim().slice(0, 8000);
+  // La fin est gardée : c'est le dernier message (une correction comme « c'est Dupond, pas Dupont ») qui compte le plus
+  const message = String(form.get("message") ?? "").trim().slice(-8000).trim();
   const types = form.getAll("pieces_type").map(String);
   const pieces = form.getAll("pieces").flatMap((f, i) => (typeof f === "string" || f.size === 0 ? [] : [{ fichier: f as File, type: types[i] || "Autre" }]));
   if (!message && !pieces.length) return { ok: false, message: "Écrivez à Miya ce qu’il faut faire, ou joignez une pièce." };
@@ -49,7 +50,10 @@ export async function comprendreVente(form: FormData): Promise<ReponseConversati
     await signalerPanne(e);
     return { ok: false, message: messageEchec(e) };
   }
-  const compris = lireReponse(brut, { message, nbPieces: pieces.length, choixIds: choix.map((c) => c.id) });
+  const compris = lireReponse(brut, {
+    message, nbPieces: pieces.length, choixIds: choix.map((c) => c.id),
+    illisibles: lisibles.flatMap((ok, i) => (ok ? [] : [i + 1])),
+  });
   // Avant d'ouvrir le formulaire : le même client parmi les dossiers du magasin connecté (owner_id), jamais ailleurs
   const clients = await Promise.all(compris.clients.map(async (c) => ({ ...c, existants: await existantsDuClient(supabase, user.id, c).catch(() => null) })));
   // Rappel pour la relecture : la lecture ne touche à aucun dossier ; la recherche filtre sur eq("owner_id", user.id)
