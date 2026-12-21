@@ -701,7 +701,8 @@ async function executerMission(m: MissionAvecBail) {
   // de la mission, pour envoyer la facture depuis un onglet à côté du logiciel (aussi pour une mission créée avant)
   const envoiFacture = facturation && envoiFacturePossible({ parametres: parametresMagasin, autonomie: autonomieMagasin, vente: autorisationsVente, sansEnvoi });
   const messageriesAjoutees = messageriesAAjouter({ ownerId: m.owner_id, facturation, envoiPossible: envoiFacture, sites, tous: tous ?? [] });
-  for (const s of messageriesAjoutees) { sites.push(s); hotes.add(hoteDe(s.url)); }
+  // (sans chercher d'autres comptes sur le même domaine : google.com porte aussi les sites « à trouver »)
+  sites.push(...messageriesAjoutees);
   const comptes = [...sites, ...(tous ?? []).filter((a) => hotes.has(hoteDe(a.url)) && !sites.some((x) => x.id === a.id))];
   let site = acces; // site sur lequel le robot travaille en ce moment
   const motsDePasse = new Map<string, string>();
