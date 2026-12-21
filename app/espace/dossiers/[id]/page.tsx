@@ -159,6 +159,11 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
       ? supabase.from("taches").select("facture_id, titre, statut, created_at").eq("type", "relance").in("facture_id", idsFactures).order("created_at")
       : Promise.resolve({ data: [] as { facture_id: string; titre: string; statut: string; created_at: string }[] }),
   ]);
+  // Sous-dossiers « Facturé » : leur facture est-elle envoyée ? (« Facturé · pas encore envoyé » sinon)
+  const sousFactures = (sousDossiers ?? []).filter((s) => s.etape === "facture").map((s) => s.id as string);
+  const { data: facturesSous } = sousFactures.length
+    ? await supabase.from("factures").select("dossier_id, statut, details").eq("owner_id", user.id).in("dossier_id", sousFactures)
+    : { data: [] as { dossier_id: string; statut: string; details: unknown }[] };
   // Missions du dossier, de la plus récente à la plus ancienne
   const missions = ((missionsLues ?? []) as MissionLue[]).sort((a, b) => b.created_at.localeCompare(a.created_at));
   // Missions prévues à une date : « à valider » tant que leur jour n'est pas venu, affichées « Prévue le … »
@@ -489,7 +494,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
           {(sousDossiers ?? []).map((s) => (
             <li key={s.id} className="row between">
               <Link href={`/espace/dossiers/${s.id}`}><CornerDownRight size={16} strokeWidth={1.75} aria-hidden /><strong>{s.type}</strong></Link>
-              <span className={`chip ${TON_ETAPE[s.etape as string] ?? ""}`}>{ETAPE_LIBELLE[s.etape] ?? s.etape}</span>
+              <span className={`chip ${TON_ETAPE[s.etape as string] ?? ""}`}>{libelleEtapeDossier(s.etape, ETAPE_LIBELLE, (facturesSous ?? []).filter((f) => f.dossier_id === s.id))}</span>
             </li>
           ))}
         </ul>

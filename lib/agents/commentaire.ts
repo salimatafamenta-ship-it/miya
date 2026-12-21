@@ -15,6 +15,7 @@ import { estUneReprise, instructionsDeReprise } from "@/lib/reprise-mission";
 import { messagePecDejaEnvoyee, pecDejaEnvoyee } from "@/lib/garde-mission";
 import { alerteOutilsAbsents, blocMoyensMissions, CONSIGNE_MOYENS, outilsAbsents, reponseSansPromesse, texteCommentaire, type AccesNomme, type MissionMoyens, type PieceNommee } from "@/lib/conversation-moyens";
 import { autresAvecMessagerie } from "@/lib/messagerie-mission";
+import { libelleEtapeDossier } from "@/lib/facture-logiciel";
 
 const SYSTEM = `Tâche : l'opticien vient d'écrire un commentaire dans le fil d'un dossier client.
 Tu es Miya, son assistante : lis le commentaire avec tout le contexte du dossier et AGIS.
@@ -103,15 +104,19 @@ export async function reagirAuCommentaire(
 
   // Ce que les missions peuvent ouvrir et joindre : des noms seulement (jamais identifiant ni mot de passe)
   const idsPieces = [...new Set((missions ?? []).flatMap((m) => (m.document_ids ?? []) as string[]))];
-  const [{ data: accesMagasin }, { data: piecesMissions }] = await Promise.all([
+  const [{ data: accesMagasin }, { data: piecesMissions }, { data: facturesDossier }] = await Promise.all([
     db.from("acces").select("id, nom, type").eq("owner_id", ownerId).order("nom"),
     idsPieces.length ? db.from("documents").select("id, nom").eq("owner_id", ownerId).in("id", idsPieces) : Promise.resolve({ data: [] as PieceNommee[] }),
+    // Étape « Facturé » : la facture est-elle envoyée ? (« Facturé · pas encore envoyé » sinon)
+    d.etape === "facture"
+      ? db.from("factures").select("statut, details").eq("dossier_id", dossierId).eq("owner_id", ownerId)
+      : Promise.resolve({ data: [] as { statut: string; details: unknown }[] }),
   ]);
   const moyens = (missions ?? []) as MissionMoyens[];
   const accesNommes = (accesMagasin ?? []) as AccesNomme[];
 
   const contexte = [
-    `Dossier : ${d.titre} (${d.type ?? "Lunettes"}), étape « ${ETAPE_LIBELLE[d.etape] ?? d.etape} ».`,
+    `Dossier : ${d.titre} (${d.type ?? "Lunettes"}), étape « ${libelleEtapeDossier(d.etape, ETAPE_LIBELLE, (facturesDossier ?? []) as { statut: string; details: unknown }[])} ».`,
     `Résumé : ${d.resume || "—"}`,
     `Champs : ${JSON.stringify(d.champs ?? {})}`,
     `Fil (du plus récent au plus ancien) :\n${(obs ?? []).map((o) => `- ${o.created_at.slice(0, 16)} ${o.auteur === "ia" ? `Miya (${o.agent_id ?? ""})` : "Opticien"} : ${o.texte}`).join("\n") || "—"}`,
