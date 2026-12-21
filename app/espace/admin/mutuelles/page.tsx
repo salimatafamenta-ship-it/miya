@@ -140,7 +140,7 @@ export default async function MutuellesCreateurPage() {
             )}
           </span>
         </div>
-        <p className="muted">Ce bouton reprend seulement la liste des sites du magasin pilote : le nom de chaque plateforme ou mutuelle, son type et son adresse publique. Ses identifiants, ses consignes d&apos;accès, ses habitudes, ses réponses et ses notes ne sont jamais recopiés. Ce qui existe déjà ici n&apos;est jamais modifié ; les nouveaux sites arrivent en brouillon « à vérifier » et ne sont pas utilisables avant votre vérification. Sites écartés car ce ne sont ni des mutuelles ni des plateformes : {EXCLUS_PREREMPLISSAGE.join(", ")}.</p>
+        <p className="muted">Ce bouton reprend seulement la liste des sites du magasin pilote : le nom de chaque plateforme ou mutuelle, son type et son adresse publique. Ses identifiants, ses consignes d&apos;accès, ses habitudes, ses réponses et ses notes ne sont jamais recopiés. Ce qui existe déjà ici n&apos;est jamais modifié ; les nouveaux sites arrivent en brouillon « à vérifier » et ne sont pas utilisables avant votre vérification.{cartesDispo ? " Vos propres accès qui ne sont reliés à rien sont aussi reliés aux sites du catalogue dont l'adresse correspond (seulement les vôtres, sans lire identifiants ni mots de passe)." : ""} Sites écartés car ce ne sont ni des mutuelles ni des plateformes : {EXCLUS_PREREMPLISSAGE.join(", ")}.</p>
       </section>
 
       <section className="carte stack" aria-labelledby="titre-cartes">
