@@ -193,3 +193,6 @@ main .vente-conv { gap: 16px; }
 .vente-prerempli { display: flex; flex-direction: column; gap: 6px; }
 .vente-prerempli p { margin: 0; }
 .chip.vente-miya:not(.attention) { background: var(--accent-soft); }
+
+/* Plusieurs dossiers rempli d'après la conversation : ce que Miya a compris pour chaque client */
+.vente-lot-lus { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }

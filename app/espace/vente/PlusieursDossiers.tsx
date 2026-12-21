@@ -13,6 +13,7 @@ import { lancerVente } from "../actions";
 import { ChampVente } from "./ChampVente";
 import { useVenteReglee } from "./contexte-vente";
 import { ChampAjoute } from "./QuestionsAjoutees";
+import type { LotPrerempli } from "./contexte-conversation";
 import type { DonneesVente } from "./FormulaireVente";
 
 const cle = (s: string) => s.trim().toLocaleLowerCase("fr").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -29,14 +30,15 @@ const MODES_LOT = [
  * sa mutuelle). Les lignes partent une par une ; une ligne à compléter ou en erreur ne retient pas les autres, et un
  * second envoi ne recrée jamais une ligne déjà créée (le serveur retrouve son dossier par son identifiant).
  * `initial` (mode « Conversation avec Miya ») : une ligne par client compris, avec ses seules valeurs et ses seules pièces.
+ * Si Miya n'a pas compris un même point pour tous, « Où en sont ces dossiers ? » reste à choisir : rien ne part avant.
  */
-export function PlusieursDossiers({ donnees, initial = null }: { donnees: DonneesVente; initial?: { lignes: LigneLot[]; choix: string } | null }) {
+export function PlusieursDossiers({ donnees, initial = null }: { donnees: DonneesVente; initial?: LotPrerempli | null }) {
   const { departs, habitudes: h, organismes: o, apercu = false } = donnees;
   const [lot] = useState(() => crypto.randomUUID());
   const [lignes, setLignes] = useState<LigneLot[]>(() => (initial?.lignes.length ? initial.lignes : [nouvelleLigne(1)]));
   const [resultats, setResultats] = useState<Record<string, ResultatLigne>>({});
   const [enCours, setEnCours] = useState<string | null>(null);
-  const [choix, setChoix] = useState(() => (initial?.choix && departs.some((d) => d.id === initial.choix && d.disponible) ? initial.choix : "pec"));
+  const [choix, setChoix] = useState(() => (!initial ? "pec" : departs.some((d) => d.id === initial.choix && d.disponible) ? initial.choix : ""));
   const [commandePartie, setCommandePartie] = useState("");
   const [couverture, setCouverture] = useState<string>(h.couverture);
   const [responsable, setResponsable] = useState<string>(h.responsable);
@@ -91,6 +93,7 @@ export function PlusieursDossiers({ donnees, initial = null }: { donnees: Donnee
   const miyaCommande = responsable === RESPONSABLES_VERRES[0] && lignes.some((l) => l.equipement === "Lunettes");
   // Ce que le lot attend encore avant de partir (sinon chaque ligne reviendrait « À reprendre » sans champ pour répondre)
   const manqueCommun = [
+    !choix && "choisissez « Où en sont ces dossiers ? »",
     sansTiersPayant && !garanties && "dites si Miya doit rechercher les garanties",
     sansTiersPayant && garanties === "oui" && !apresGaranties && "dites ce que Miya fait une fois les garanties obtenues",
     miyaCommande && (!antireflet || !transition) && "choisissez l’antireflet et la transition des verres que Miya commande",
@@ -131,11 +134,21 @@ export function PlusieursDossiers({ donnees, initial = null }: { donnees: Donnee
       <section className="carte vente-section">
         <h2>Réglages communs au lot</h2>
         <p className="vente-aide">Une ligne par dossier : le bénéficiaire, les pièces, la mutuelle et la plateforme d’une ligne ne passent jamais à une autre. Les autres réglages suivent les habitudes du magasin.</p>
-        {initial && <p className="vente-garde" role="status"><strong>Rempli d’après votre conversation avec Miya :</strong> une ligne par client compris. Relisez chaque ligne et les réglages communs avant d’envoyer ; rien n’est créé avant.</p>}
+        {initial && <div className="vente-garde vente-prerempli" role="status">
+          <p><strong>Rempli d’après votre conversation avec Miya :</strong> une ligne par client compris. Relisez chaque ligne et les réglages communs avant d’envoyer ; rien n’est créé avant.</p>
+          {!initial.choix && <p><strong>Ces clients n’en sont pas au même point</strong> (ou Miya ne l’a pas compris) : choisissez « Où en sont ces dossiers ? » avant d’envoyer, ou traitez-les un par un depuis la conversation.</p>}
+          {initial.clients?.some((c) => c.nonRepris.length || (!initial.choix && c.choix)) && <ul className="vente-lot-lus">
+            {initial.clients.map((c, i) => <li key={i}><strong>{c.beneficiaire}</strong>
+              {!initial.choix && c.choix && <> · compris : {c.choix}</>}
+              {c.nonRepris.length > 0 && <> · lu par Miya mais sans colonne dans ce lot : {c.nonRepris.join(", ")}</>}</li>)}
+          </ul>}
+          {initial.clients?.some((c) => c.nonRepris.length) && <p>Pour garder ces informations, revenez à la conversation et choisissez « Traiter ce client seul ».</p>}
+        </div>}
         <fieldset className="champs-2 vente-lot-communs" disabled={!!enCours}>
           <legend className="sr-only">Réglages communs au lot</legend>
           <ChampVente id="lot.choix">
             <select value={choix} onChange={(e) => setChoix(e.target.value)}>
+              {!choix && <option value="" disabled>Choisir…</option>}
               {disponibles.map((d) => <option key={d.id} value={d.id}>{d.numero}. {d.label}</option>)}
             </select>
           </ChampVente>

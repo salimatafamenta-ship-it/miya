@@ -9,10 +9,9 @@ import { useRef, useState, type FormEvent } from "react";
 import { PiecesJointes } from "@/components/PiecesJointes";
 import { COUVERTURES, TYPES_PIECE_VENTE } from "@/lib/vente";
 import { CHAMPS_VENTE, typePieceDevine } from "@/lib/vente-formulaire";
-import { aCompleter, choixDuLot, lignesDuLot, nomComplet, organismeDuClient, typeDePiece, type Certitude } from "@/lib/vente-conversation";
-import type { LigneLot } from "@/lib/vente-lot";
+import { aCompleter, choixDuLot, lignesDuLot, nomComplet, nonReprisDansLot, organismeDuClient, typeDePiece, type Certitude } from "@/lib/vente-conversation";
 import { comprendreVente, reprendreMissionVente, type ClientConversation, type ReponseConversation, type ResultatReprise } from "./conversation-actions";
-import type { PreremplissageVente } from "./contexte-conversation";
+import type { LotPrerempli, PreremplissageVente } from "./contexte-conversation";
 import type { DonneesVente } from "./FormulaireVente";
 
 type Lecture = Extract<ReponseConversation, { ok: true }> & { fichiers: File[]; types: string[] };
@@ -46,7 +45,7 @@ export function ConversationVente({ donnees, remplir, remplirLot, formulaireVide
   /** Ouvre « Un dossier à la fois » prérempli pour un client. */
   remplir: (p: PreremplissageVente) => void;
   /** Ouvre « Plusieurs dossiers » prérempli, une ligne par client. */
-  remplirLot: (l: { lignes: LigneLot[]; choix: string }) => void;
+  remplirLot: (l: LotPrerempli) => void;
   /** Revient au formulaire, sans rien changer à ce qui y est déjà saisi. */
   formulaireVide: () => void;
 }) {
@@ -98,6 +97,11 @@ export function ConversationVente({ donnees, remplir, remplirLot, formulaireVide
         const fichier = l.fichiers[n - 1];
         return fichier ? { fichier, type: pieces.get(fichier) || "Autre", nom: fichier.name } : null;
       }, () => crypto.randomUUID()),
+      // Pour le bandeau du lot : le point compris pour chacun et ce que le lot ne reprend pas
+      clients: clients.map((c) => {
+        const d = donnees.departs.find((x) => x.id === c.choix);
+        return { beneficiaire: nomComplet(c) || "Client sans nom", choix: d ? `${d.numero}. ${d.label}` : "", nonRepris: nonReprisDansLot(c) };
+      }),
     });
   };
 
@@ -197,7 +201,7 @@ function Compris({ lecture: l, active, donnees, ouvrir, ouvrirLot, formulaireVid
         </div>
       </li>)}
     </ol>
-    {!memePoint && <p className="vente-aide">Ces clients n’en sont pas au même point : dans « Plusieurs dossiers », choisissez « Où en sont ces dossiers ? », ou traitez-les un par un.</p>}
+    {!memePoint && <p className="vente-aide">Ces clients n’en sont pas au même point : dans « Plusieurs dossiers », vous devrez choisir « Où en sont ces dossiers ? » avant d’envoyer, ou traitez-les un par un.</p>}
     {aClasser}
     <div className="vente-conv-boutons">
       <button type="button" className="btn primaire" disabled={!choisis.length} onClick={() => ouvrirLot(l, choisis)}>
