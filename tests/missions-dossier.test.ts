@@ -5,6 +5,7 @@ import { choisirAcces, choisirVersion, marquerNonUtilises, messageAccesManquant,
 import { gardeMission, instructionsSavoir, operationDuType, operationsDuSavoir } from "../lib/garde-mission";
 import { PARCOURS } from "../lib/departs";
 import { COUVERTURES, EQUIPEMENTS_VENTE, RESPONSABLES_VERRES } from "../lib/vente";
+import { fusionnerReponsesDossier, reponsesTacheEnregistrees } from "../lib/formulaire-taches";
 
 const rep = (valeur: string) => ({ valeur, source: "opticien", date: "2026-12-20" });
 
@@ -252,4 +253,33 @@ test("contexte : une mission lancée plus tard depuis le dossier reçoit les que
   const t = contexteDossier({ dossier: { titre: "DURAND", champs: { vente: { questionsAjoutees: [{ libelle: "Nom du parrain", valeur: "M. Martin", consigne: "Le noter" }] } } } });
   assert.match(t, /- Nom du parrain : M\. Martin\. Ce que Miya doit en faire : Le noter/);
   assert.doesNotMatch(contexteDossier({ dossier: { titre: "X", champs: {} } }), /parrain/);
+});
+
+test("contexte : une mission lancée plus tard depuis le dossier reçoit les réponses des formulaires de tâche", () => {
+  const champs = {
+    // Questions ajoutées par la créatrice dans « Dossier existant » (fusionnerReponsesDossier), avec leur consigne
+    questions_ajoutees_taches: fusionnerReponsesDossier(undefined, [
+      { id: "q1", libelle: "Opticien référent", valeur: "Mme Roux", etape: "Quelle tâche ?", consigne: "La citer à la mutuelle" },
+      { id: "q2", libelle: "Pièces vérifiées", valeur: ["Ordonnance", "Carte mutuelle"], etape: "Que manque-t-il ?" },
+    ], "Demander la prise en charge", "2026-12-21"),
+    // Réponses gardées par retenirReponses : une stable (reprise), une propre à la demande et une préférence du magasin (pas reprises)
+    reponses_taches: {
+      "vente.couverture": { valeur: "Mutuelle avec tiers payant", date: "2026-12-21" },
+      "annulation.motif": { valeur: "Doublon", date: "2026-12-21" },
+      "commande.qui": { valeur: "Miya", date: "2026-12-21" },
+    },
+  };
+  const t = contexteDossier({ dossier: { titre: "DURAND", champs } });
+  assert.match(t, /Informations ajoutées par l'opticien lors de tâches précédentes sur ce dossier \(si la demande de cette mission répond autrement, c'est sa réponse qui compte\) :/);
+  assert.match(t, /- Opticien référent : Mme Roux\. Ce que Miya doit en faire : La citer à la mutuelle/);
+  assert.match(t, /- Pièces vérifiées : Ordonnance, Carte mutuelle/);
+  assert.match(t, /Réponses déjà données pour ce dossier lors de tâches précédentes .*:\n- Quelle couverture s’applique \? : Mutuelle avec tiers payant/);
+  assert.doesNotMatch(t, /Doublon/);
+  assert.doesNotMatch(t, /Qui commande/);
+  // Un dossier sans réponse, ou des réponses abîmées : rien n'est ajouté
+  const vide = contexteDossier({ dossier: { titre: "X", champs: { questions_ajoutees_taches: "abîmé", reponses_taches: ["x"] } } });
+  assert.doesNotMatch(vide, /tâches précédentes/);
+  // La fiche du dossier relit les mêmes réponses : libellé et valeur, la consigne reste pour Miya
+  assert.deepEqual(reponsesTacheEnregistrees(champs.questions_ajoutees_taches).map((r) => [r.libelle, r.valeur]),
+    [["Opticien référent", "Mme Roux"], ["Pièces vérifiées", "Ordonnance, Carte mutuelle"]]);
 });

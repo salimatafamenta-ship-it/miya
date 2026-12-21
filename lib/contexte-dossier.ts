@@ -5,6 +5,8 @@ import { consigneCommande, estChoixVente } from "./vente";
 import { siteNomme } from "./versions-action";
 import { etatEnvoi } from "./statut-demande";
 import { lignesQuestionsDuDossier } from "./formulaire-vente";
+import { CLE_DOSSIER_QUESTIONS, lignesQuestionsTache, reponsesTacheEnregistrees } from "./formulaire-taches";
+import { QUESTIONS_TACHES, lignesReponses } from "./tache-questions";
 
 export type DossierMission = { titre: string; type?: string | null; etape?: string | null; champs?: unknown };
 export type PecMission = {
@@ -79,6 +81,34 @@ export function venteDuDossier(champs: unknown): Record<string, unknown> | undef
   return { ...(c.vente as Record<string, unknown>), ...(mutuelle ? { mutuelle } : {}) };
 }
 
+/** En tête des réponses gardées dans le dossier : une mission confiée ensuite porte aussi ses propres réponses, plus récentes. */
+const PRIORITE_DEMANDE = "si la demande de cette mission répond autrement, c'est sa réponse qui compte";
+
+/**
+ * Les réponses aux questions ajoutées par la créatrice dans « Dossier existant », gardées dans le dossier
+ * (champs.questions_ajoutees_taches) : libellé, réponse et consigne pour Miya.
+ */
+export function lignesQuestionsTachesDuDossier(champs: unknown): string | null {
+  const t = lignesQuestionsTache(reponsesTacheEnregistrees(objet(champs)[CLE_DOSSIER_QUESTIONS]));
+  return t ? t.replace(/^[^\n]*/, `Informations ajoutées par l'opticien lors de tâches précédentes sur ce dossier (${PRIORITE_DEMANDE}) :`) : null;
+}
+
+/**
+ * Les réponses données pour une tâche précédente et gardées dans le dossier (champs.reponses_taches, écrites par
+ * retenirReponses, lib/tache-serveur.ts) : seulement celles qui décrivent le dossier (questions « stables »). Une
+ * réponse propre à une demande (quelle PEC, quel motif…) ou une préférence du magasin n'est pas reprise.
+ */
+export function lignesReponsesTaches(champs: unknown): string | null {
+  const brut = objet(objet(champs).reponses_taches);
+  const stables = Object.fromEntries(Object.entries(brut).flatMap(([id, v]) => {
+    if (!QUESTIONS_TACHES.some((q) => q.id === id && q.stable === true)) return [];
+    const valeur = dit(v && typeof v === "object" && !Array.isArray(v) ? (v as { valeur?: unknown }).valeur : v);
+    return valeur ? [[id, valeur]] : [];
+  }));
+  const lignes = lignesReponses(stables);
+  return lignes.length ? [`Réponses déjà données pour ce dossier lors de tâches précédentes (${PRIORITE_DEMANDE}) :`, ...lignes.map((l) => `- ${l.question} : ${l.valeur}`)].join("\n") : null;
+}
+
 /** La dernière demande de prise en charge du dossier, en une ligne. */
 export function lignePec(pec: PecMission | null | undefined): string | null {
   if (!pec) return null;
@@ -135,6 +165,9 @@ export function contexteDossier(d: { dossier: DossierMission; pec?: PecMission |
     choix && `Choix de la vente : ${choix}.`,
     depart && `Point de départ choisi à la vente : ${depart}.`,
     lignesQuestionsDuDossier(d.dossier.champs),
+    // Formulaires de tâche (« Dossier existant ») : réponses aux questions ajoutées par la créatrice, avec leur consigne
+    lignesQuestionsTachesDuDossier(champs),
+    lignesReponsesTaches(champs),
     v ? consigneCommande(v) : null,
     lignePec(d.pec),
     pieces.length
