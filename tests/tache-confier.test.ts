@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { PARCOURS } from "../lib/departs";
 import {
-  CONSIGNE_PERIMETRE_MAGASIN, RUBRIQUES_DOSSIER, TACHES_DOSSIER, blocDemande, enTete, erreurPerimetre, etatDuParcours, lignesPerimetre,
+  CONSIGNE_PERIMETRE_MAGASIN, RUBRIQUES_DOSSIER, decisionsDuMagasin, TACHES_DOSSIER, blocDemande, enTete, erreurPerimetre, etatDuParcours, lignesPerimetre,
   lirePerimetre, parcoursConseilles, recapitulatif, signatureDemande, tachesPourDossier, tachesPourMagasin, type EtatTache,
 } from "../lib/tache-confier";
 import { QUESTIONS_TACHES, lignesReponses, questionsUtiles, reponsesRetenues } from "../lib/tache-questions";
@@ -77,15 +77,18 @@ test("récapitulatif : consulter, modifier, envoyer d'après les autorisations d
   const rep = (valeur: string) => ({ valeur, source: "opticien", date: "2026-12-21" });
   const parametres = { inscription: { version: 2, nouveau: true }, connaissances: { "auto.relance": rep("Miya le fait seule"), "auto.lettrage": rep("Jamais Miya") } };
   const ops = ["auto.relance", "auto.lettrage", "auto.facture"];
-  const exec = recapitulatif({ operations: ops, parametres, autonomie: null, resultat: "executer", consulter: ["Logiciel"] });
+  const decisions = decisionsDuMagasin(parametres, null);
+  const exec = recapitulatif({ operations: ops, decisions, resultat: "executer", consulter: ["Logiciel"] });
   assert.deepEqual(exec.consulter, ["Logiciel"]);
   assert.ok(exec.envoyer.some((l) => /Relancer.*seule/.test(l)));
   assert.ok(exec.modifier.some((l) => /Facturer.*vous validez/.test(l)));
   assert.ok(exec.jamais.some((l) => /paiements/.test(l)));
-  const analyse = recapitulatif({ operations: ops, parametres, autonomie: null, resultat: "analyser", consulter: [] });
+  const analyse = recapitulatif({ operations: ops, decisions, resultat: "analyser", consulter: [] });
   assert.deepEqual([analyse.modifier, analyse.envoyer], [[], []]);
-  const prepa = recapitulatif({ operations: ops, parametres, autonomie: null, resultat: "preparer", consulter: [] });
+  const prepa = recapitulatif({ operations: ops, decisions, resultat: "preparer", consulter: [] });
   assert.ok(prepa.envoyer.every((l) => /rien n’est validé ni envoyé/.test(l)));
+  // Sans décision connue : jamais plus permissif que « Miya prépare, vous validez »
+  assert.ok(recapitulatif({ operations: ["auto.pec"], decisions: {}, resultat: "executer", consulter: [] }).envoyer[0].endsWith("vous validez"));
 });
 
 test("doublons : même tâche, même périmètre, même répétition = même signature", () => {

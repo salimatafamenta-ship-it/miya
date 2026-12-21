@@ -266,20 +266,25 @@ const MODIFIE = new Set(["auto.visite", "auto.devis", "auto.vente", "auto.factur
 
 export type Recapitulatif = { consulter: string[]; modifier: string[]; envoyer: string[]; jamais: string[] };
 
+/** Ce que le magasin a décidé pour chaque opération (decisionPour), à passer à l'écran sans ses autres réglages. */
+export function decisionsDuMagasin(parametres: Record<string, unknown> | null | undefined, autonomie: string | null | undefined): Record<string, Decision> {
+  return Object.fromEntries(OPERATIONS.map((o) => [o.id, decisionPour(o.id, parametres, autonomie)]));
+}
+
 /**
  * Ce que Miya va consulter, ce qu'elle peut modifier et ce qu'elle peut envoyer, d'après les autorisations du magasin
- * (decisionPour). « Analyser » et « Préparer » n'envoient jamais rien ; « Analyser » ne modifie rien non plus.
+ * (decisionsDuMagasin). « Analyser » et « Préparer » n'envoient jamais rien ; « Analyser » ne modifie rien non plus.
+ * Une opération sans décision connue est traitée comme « Miya prépare, vous validez » (jamais plus permissif).
  */
 export function recapitulatif(o: {
-  operations: readonly string[]; parametres: Record<string, unknown> | null | undefined; autonomie: string | null | undefined;
-  resultat: Resultat; consulter: readonly string[];
+  operations: readonly string[]; decisions: Readonly<Record<string, Decision>>; resultat: Resultat; consulter: readonly string[];
 }): Recapitulatif {
   const r: Recapitulatif = { consulter: [...o.consulter], modifier: [], envoyer: [], jamais: [] };
   const vues = new Set<string>();
   for (const op of o.operations) {
     if (vues.has(op) || !OPERATIONS.some((x) => x.id === op)) continue;
     vues.add(op);
-    const d: Decision = decisionPour(op, o.parametres, o.autonomie);
+    const d: Decision = o.decisions[op] ?? "valider";
     const nom = libelleOperation(op);
     if (d === "jamais") { r.jamais.push(nom); continue; }
     const modifie = MODIFIE.has(op);

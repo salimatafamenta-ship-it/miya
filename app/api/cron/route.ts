@@ -5,6 +5,7 @@ import { distillerLecons, executerTachesPlanifiees, ordonnancesTemporaires } fro
 import { fermerTicketsInactifs } from "@/lib/tickets-serveur";
 import { suivreDocumentsManquants } from "@/lib/attente";
 import { executerPlanifications } from "@/lib/savoirs";
+import { lancerMissionsPrevues } from "@/lib/tache-serveur";
 
 export const maxDuration = 300;
 
@@ -30,6 +31,8 @@ export async function GET(req: NextRequest) {
   if (!passage) return NextResponse.json({ bilan: ["déjà passé cette heure-ci"] });
   const bilan = await executerTachesPlanifiees(admin);
   bilan.push(`savoir-faire planifies:${await executerPlanifications(admin)}`);
+  // Missions prévues à une date (« Dossier existant », « Tâche du magasin ») : elles partent le jour venu
+  bilan.push(`missions prevues:${await lancerMissionsPrevues(admin).catch(() => "erreur")}`);
   bilan.push(await ordonnancesTemporaires(admin));
   bilan.push(await fermerTicketsInactifs(admin));
   bilan.push(await suivreDocumentsManquants(admin));
