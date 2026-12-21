@@ -4,7 +4,7 @@
 // la liste des missions et sur la fiche du dossier : les props viennent de evaluerEnvoi (lib/envoi-apres-preparation.ts).
 import { CheckCircle2, Info, Send } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { envoyerApresPreparation } from "@/app/espace/missions/envoi-actions";
 import "./envoyer-apres-preparation.css";
 
@@ -31,6 +31,13 @@ export function EnvoyerApresPreparation({ missionId, envoie, aVous, raison, resu
   const [etape, setEtape] = useState<"bouton" | "confirmer" | "envoi" | "fait">("bouton");
   const [message, setMessage] = useState<{ ok: boolean; texte: string } | null>(null);
   const verrou = useRef(false);
+  const boutonConfirmer = useRef<HTMLButtonElement>(null);
+  // Le second clic reste visible, même sur un petit écran (au-dessus de la barre du bas)
+  useEffect(() => {
+    if (etape !== "confirmer") return;
+    boutonConfirmer.current?.scrollIntoView({ block: "center" });
+    boutonConfirmer.current?.focus({ preventScroll: true });
+  }, [etape]);
   const titreId = `envoi-prep-${missionId}`;
   const prepare = resume ? resumeCourt(resume) : "";
 
@@ -62,7 +69,7 @@ export function EnvoyerApresPreparation({ missionId, envoie, aVous, raison, resu
       {!compact && prepare && <p className="pre envoi-prep-resume">{prepare}</p>}
       {raison
         ? <p className="notice attention" role="status"><Info size={20} strokeWidth={1.75} aria-hidden /><span className="notice-texte">{raison}</span></p>
-        : envoie.length > 0 && <p className="muted">Ce que Miya envoie : {liste(envoie)}.</p>}
+        : envoie.length > 0 && <p className="muted">Ce que Miya fera : {liste(envoie)}.</p>}
       {aVous.length > 0 && <p className="muted">Ce que vous faites vous-même : {liste(aVous)}.</p>}
       {message && (
         <p className={`notice ${message.ok ? "succes" : "attention"}`} role={message.ok ? "status" : "alert"}>
@@ -81,7 +88,7 @@ export function EnvoyerApresPreparation({ missionId, envoie, aVous, raison, resu
           <div className="stack envoi-prep-confirmer">
             <p><strong>Miya reprend la mission et envoie ce qui a été préparé, une seule fois.</strong> Elle vérifie d’abord à l’écran ce qui existe déjà.</p>
             <div className="actions-ligne">
-              <button type="button" className="btn primaire" disabled={etape === "envoi"} onClick={confirmer}>
+              <button type="button" className="btn primaire" disabled={etape === "envoi"} onClick={confirmer} ref={boutonConfirmer}>
                 <Send size={18} strokeWidth={1.75} aria-hidden />{etape === "envoi" ? "Envoi en cours…" : "Je confirme l’envoi"}
               </button>
               <button type="button" className="btn secondaire" disabled={etape === "envoi"} onClick={() => setEtape("bouton")}>Annuler</button>
