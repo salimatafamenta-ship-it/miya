@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/supabase/server";
 import { departsDuMagasin } from "@/lib/departs-serveur";
 import { chargerCatalogue } from "@/lib/mutuelles-serveur";
 import { habitudesVente, organismesVente } from "@/lib/vente-habitudes";
+import { venteRegleePubliee } from "@/lib/formulaire-vente-serveur";
 import { EcranVente } from "./EcranVente";
 import { RetourEnHaut } from "./RetourEnHaut";
 import "./vente.css";
@@ -20,13 +21,15 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export default async function NouvelleVente({ searchParams }: { searchParams: Promise<{ suivant?: string }> }) {
   const { supabase, user } = await requireUser();
   const { suivant } = await searchParams;
-  const [departs, { data: magasin }, catalogue, precedent] = await Promise.all([
+  const [departs, { data: magasin }, catalogue, precedent, formulaire] = await Promise.all([
     departsDuMagasin(user.id),
     supabase.from("magasins").select("parametres").eq("owner_id", user.id).maybeSingle(),
     chargerCatalogue(supabase, user.id).catch(() => null),
     suivant && UUID.test(suivant)
       ? supabase.from("dossiers").select("id, titre").eq("id", suivant).eq("owner_id", user.id).maybeSingle().then((r) => r.data)
       : Promise.resolve(null),
+    // La version publiée par la créatrice, sans ses consignes pour Miya (relues par le serveur à l'envoi)
+    venteRegleePubliee({ pourOpticien: true }),
   ]);
   const parametres = (magasin?.parametres ?? {}) as Record<string, unknown>;
   const donnees = {
@@ -35,6 +38,7 @@ export default async function NouvelleVente({ searchParams }: { searchParams: Pr
     departs,
     habitudes: habitudesVente(parametres),
     organismes: organismesVente(catalogue?.disponible ? catalogue : null, parametres),
+    formulaire,
   };
   return (
     <div className="page page-formulaire vente vente-large">
