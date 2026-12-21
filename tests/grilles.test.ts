@@ -454,12 +454,38 @@ test("un brouillon reste dans le navigateur, par compte et par verrier, jamais d
   assert.equal(lireBrouillonLocal(stockage, "compteA", "Hephilens"), null);
   assert.equal(lireBrouillonLocal(stockage, "compteA", "Zeiss")?.verrier, "Zeiss");
   // Taille bornée ; mémoire pleine : message clair, rien n'est perdu en silence ; texte illisible : aucun brouillon
+  // Trop de lignes : refusé avec un message, jamais coupé en silence ; l'ancien brouillon reste
+  garderBrouillonLocal(stockage, "compteA", "Hephilens", b);
   const gros = { ...b, lignes: Array.from({ length: LIGNES_MAX_BROUILLON + 5 }, (_, i) => ligne({ id: `l${i}` })) };
-  garderBrouillonLocal(stockage, "compteA", "Hephilens", gros);
+  const refus = garderBrouillonLocal(stockage, "compteA", "Hephilens", gros);
+  assert.equal(refus.ok, false);
+  assert.match(refus.erreur!, /trop long/);
+  assert.equal(lireBrouillonLocal(stockage, "compteA", "Hephilens")?.lignes.length, 1);
+  const juste = { ...b, lignes: gros.lignes.slice(0, LIGNES_MAX_BROUILLON) };
+  assert.deepEqual(garderBrouillonLocal(stockage, "compteA", "Hephilens", juste), { ok: true });
   assert.equal(lireBrouillonLocal(stockage, "compteA", "Hephilens")?.lignes.length, LIGNES_MAX_BROUILLON);
   const plein: Stockage = { ...stockage, setItem: () => { throw new Error("QuotaExceededError"); } };
   assert.equal(garderBrouillonLocal(plein, "compteA", "Hephilens", b).ok, false);
   memoire.set("miya-grille-brouillon:compteA:Hephilens", "{pas du json");
   assert.equal(lireBrouillonLocal(stockage, "compteA", "Hephilens"), null);
   assert.equal(garderBrouillonLocal(stockage, "", "Hephilens", b).ok, false);
+});
+
+test("deux verres de l'import pour une seule ligne de la grille (saisie sans indice) : aucun n'écrase l'autre", () => {
+  const grille: Grille = { "Panier A · Unifocaux": [{ libelle: "Verre X", prix_ttc_par_verre: "50,00" }] };
+  const a = ligne({ id: "l1", libelle: "Verre X", indice: "1.5", prix: "60,00" }), b = ligne({ id: "l2", libelle: "Verre X", indice: "1.6", prix: "80,00" });
+  const classees = classer([a, b], grille);
+  assert.deepEqual(classees.map((c) => c.statut), ["a_verifier", "a_verifier"]);
+  assert.match(classees[0].raisons[0], /une seule ligne de votre grille/);
+  const { grille: suite, bilan, restantes } = fusionnerGrille(grille, [a, b], "mettre_a_jour");
+  assert.deepEqual(suite, grille);
+  assert.equal(bilan.modifiees, 0);
+  assert.equal(restantes.length, 2);
+  // L'opticien laisse de côté le 1.6 : le 1.5 met à jour la ligne, une seule modification annoncée
+  const choisi = fusionnerGrille(grille, [a, { ...b, garder: false }], "mettre_a_jour");
+  assert.deepEqual(choisi.grille["Panier A · Unifocaux"], [{ libelle: "Verre X", prix_ttc_par_verre: "60,00" }]);
+  assert.equal(choisi.bilan.modifiees, 1);
+  // Une ligne de la grille avec indice : chaque verre trouve la sienne, comme avant
+  const precise: Grille = { "Panier A · Unifocaux": [{ libelle: "Verre X", indice: "1.5", prix_ttc_par_verre: "50,00" }, { libelle: "Verre X", indice: "1.6", prix_ttc_par_verre: "70,00" }] };
+  assert.deepEqual(classer([a, b], precise).map((c) => [c.statut, c.rangExistant]), [["modifiee", 0], ["modifiee", 1]]);
 });

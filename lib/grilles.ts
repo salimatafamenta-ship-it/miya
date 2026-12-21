@@ -473,7 +473,7 @@ export function classer(lignes: LigneImport[], grille: Grille | null | undefined
     g.prix.add(lireMontant(l.prix)!);
     groupes.set(cleDe(l), g);
   }
-  return lignes.map((ligne) => {
+  const classees = lignes.map((ligne): LigneClassee => {
     const raisons = raisonsDe(ligne);
     if (raisons.length) return { ligne, statut: "a_verifier", raisons };
     const groupe = ligne.garder ? groupes.get(cleDe(ligne)) : undefined;
@@ -485,6 +485,15 @@ export function classer(lignes: LigneImport[], grille: Grille | null | undefined
     if (trouvee.prix === prix) return { ligne, statut: "presente", raisons: [], rangExistant: trouvee.rang };
     return { ligne, statut: "modifiee", raisons: [], ancienPrix: trouvee.brut, rangExistant: trouvee.rang };
   });
+  // Plusieurs verres gardés de l'import pour une seule ligne de la grille (ex. ligne saisie sans indice) :
+  // aucun n'écrase l'autre en silence, l'opticien choisit
+  const visees = new Map<string, number>();
+  const viseeDe = (c: LigneClassee) => (c.ligne.garder && c.rangExistant !== undefined ? `${c.ligne.section}|${c.rangExistant}` : "");
+  for (const c of classees) if (viseeDe(c)) visees.set(viseeDe(c), (visees.get(viseeDe(c)) ?? 0) + 1);
+  return classees.map((c) => (viseeDe(c) && visees.get(viseeDe(c))! > 1
+    ? { ligne: c.ligne, statut: "a_verifier", ancienPrix: c.ancienPrix,
+        raisons: ["Plusieurs verres de ce fichier correspondent à une seule ligne de votre grille : laissez de côté ceux que vous ne voulez pas, ou précisez leur libellé"] }
+    : c));
 }
 
 // ------------------------------------------------------------------ Fusion dans la grille
@@ -576,6 +585,10 @@ export type LigneLue = {
   montants: { titre: string; valeur: string }[];
 };
 export type PageLue = { page: number; illisible: boolean; lignes: LigneLue[] };
+
+/** Poids au plus d'une photo ou d'un PDF envoyé à la lecture : Vercel refuse les envois de plus de ~4,5 Mo. */
+export const TAILLE_MAX_DOCUMENT = 4 * 1024 * 1024;
+export const MESSAGE_TROP_LOURD = "Ce fichier dépasse 4 Mo : envoyez une photo moins lourde, ou seulement les pages utiles du PDF.";
 
 const TITRES_LECTURE = ["Libellé", "Référence", "Indice", "Traitements inclus", "Couleurs", "Panier", "Type"] as const;
 
@@ -675,8 +688,11 @@ export function lireBrouillonLocal(stockage: Stockage, compte: string, verrier: 
 /** Garde (ou retire, avec null) le brouillon de ce compte et de ce verrier. Les autres verriers ne changent pas. */
 export function garderBrouillonLocal(stockage: Stockage, compte: string, verrier: string, brouillon: BrouillonImport | null): { ok: boolean; erreur?: string } {
   if (!compte) return { ok: false, erreur: "Le brouillon n’a pas pu être gardé : rechargez la page." };
+  // Jamais de brouillon coupé en silence : l'ancien reste tel quel
+  if (brouillon && brouillon.lignes.length > LIGNES_MAX_BROUILLON)
+    return { ok: false, erreur: `Le brouillon est trop long pour être gardé (${LIGNES_MAX_BROUILLON} lignes au plus) : ajoutez d’abord les lignes validées à la grille.` };
   try {
-    const propre = brouillon ? brouillonPropre({ ...brouillon, lignes: brouillon.lignes.slice(0, LIGNES_MAX_BROUILLON) }, verrier) : null;
+    const propre = brouillon ? brouillonPropre(brouillon, verrier) : null;
     if (propre) stockage.setItem(cleStockage(compte, verrier), JSON.stringify(propre));
     else stockage.removeItem(cleStockage(compte, verrier));
     return { ok: true };
