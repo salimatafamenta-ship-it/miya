@@ -31,6 +31,16 @@ export type LienNav = { href: string; label: string; icone: string; badge?: numb
 export type GroupeNav = { titre?: string; href?: string; liens: LienNav[]; replieParDefaut?: boolean };
 export type CompteNav = { nom: string; detail?: string; initiale: string; parametresHref?: string };
 
+/** « Formulaires » (questions posées aux opticiens), sous « Former Miya », juste après « La norme » : espace créateur seulement. */
+const FORMULAIRES: LienNav = { href: "/espace/admin/formulaires", label: "Formulaires", icone: "reglages" };
+function avecFormulaires(groupes: GroupeNav[]): GroupeNav[] {
+  return groupes.map((g) => {
+    const i = g.liens.findIndex((l) => l.href === "/espace/admin/former");
+    if (g.titre !== "Former Miya" || i < 0 || g.liens.some((l) => l.href === FORMULAIRES.href)) return g;
+    return { ...g, liens: [...g.liens.slice(0, i + 1), FORMULAIRES, ...g.liens.slice(i + 1)] };
+  });
+}
+
 function estActif(chemin: string, l: LienNav) {
   const racine = l.racine ?? l.href.split(/[?#]/)[0];
   return chemin === racine || (!l.exact && chemin.startsWith(`${racine}/`));
@@ -216,7 +226,7 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
               <Icone nom={bouton.icone} /><span className="nav-libelle">{bouton.label}</span>
             </Link>
           )}
-          {groupes.map((g, i) => {
+          {avecFormulaires(groupes).map((g, i) => {
             const cle = g.titre ?? `g${i}`;
             const replie = !!replies[cle];
             return (

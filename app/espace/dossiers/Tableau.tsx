@@ -10,6 +10,8 @@ export type CarteDossier = {
   id: string; titre: string; etape: string; resume: string;
   champs: Record<string, string>; updated_at: string; taches: number;
   type?: string; parent_id?: string | null;
+  /** État de traitement de la demande et file de Miya (calculés par la page). */
+  suivi?: { libelle: string; ton: string; miya?: string };
 };
 
 /** Tableau par étape : on glisse une carte d'une colonne à l'autre (Miya apprend de la correction). */
@@ -42,6 +44,12 @@ export function Tableau({ dossiers }: { dossiers: CarteDossier[] }) {
                 <strong>{d.titre}</strong>
                 {(d.parent_id || (d.type && d.type !== "Lunettes")) && <span className="muted carte-type">{d.parent_id && <CornerDownRight size={13} strokeWidth={1.6} aria-label="Sous-dossier" />}{d.type}</span>}
                 {d.etape === "facture" && <span className="chip">Facturé · attente paiement</span>}
+                {d.suivi && (
+                  <span className="carte-suivi-kanban">
+                    <span className={`chip ${d.suivi.ton}`}>{d.suivi.libelle}</span>
+                    {d.suivi.miya && <span className="muted">{d.suivi.miya}</span>}
+                  </span>
+                )}
                 {(d.champs.mutuelle || d.champs.offre) && (
                   <span className="muted">{[d.champs.mutuelle, d.champs.offre && `offre ${d.champs.offre.slice(0, 1)}`].filter(Boolean).join(" · ")}</span>
                 )}

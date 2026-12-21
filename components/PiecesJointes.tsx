@@ -44,8 +44,10 @@ function typeParDefaut(nom: string, dejaOrdonnance: boolean) {
  * Pièces jointes à ajouter en plusieurs fois : aperçu, type de chaque pièce, retrait avant l'envoi.
  * Les fichiers partent dans le champ `name`, leurs types dans `${name}_type` (même ordre).
  */
-export function PiecesJointes({ name, texte = "Ordonnance, carte mutuelle, devis signé…", sansType = false }: {
+export function PiecesJointes({ name, texte = "Ordonnance, carte mutuelle, devis signé…", sansType = false, types = TYPES_PIECE, deviner = typeParDefaut }: {
   name: string; texte?: string; /** Pas de type par pièce (ex. captures pour un ticket) */ sansType?: boolean;
+  /** Types proposés pour chaque pièce (Nouvelle vente propose sa propre liste) et type deviné d'après le nom du fichier. */
+  types?: readonly string[]; deviner?: (nom: string, dejaOrdonnance: boolean) => string;
 }) {
   const [pieces, setPieces] = useState<Piece[]>([]);
   const [survol, setSurvol] = useState(false);
@@ -82,10 +84,10 @@ export function PiecesJointes({ name, texte = "Ordonnance, carte mutuelle, devis
     const legers = await Promise.all(tous.map(alleger));
     setPrepa(false);
     setPieces((avant) => {
-      let ordo = avant.some((p) => p.type === "Ordonnance");
+      let ordo = avant.some((p) => p.type.startsWith("Ordonnance"));
       return [...avant, ...legers.map((f) => {
-        const type = sansType ? "Autre" : typeParDefaut(f.name, ordo);
-        if (type === "Ordonnance") ordo = true;
+        const type = sansType ? "Autre" : deviner(f.name, ordo);
+        if (type.startsWith("Ordonnance")) ordo = true;
         return { id: crypto.randomUUID(), fichier: f, type, apercu: URL.createObjectURL(f) };
       })];
     });
@@ -131,7 +133,7 @@ export function PiecesJointes({ name, texte = "Ordonnance, carte mutuelle, devis
                 {sansType ? <input type="hidden" name={`${name}_type`} value="Autre" /> : (
                   <select name={`${name}_type`} value={p.type} aria-label={`Type du document ${i + 1}`}
                     onChange={(e) => setPieces((l) => l.map((x) => (x.id === p.id ? { ...x, type: e.target.value } : x)))}>
-                    {TYPES_PIECE.map((t) => <option key={t}>{t}</option>)}
+                    {types.map((t) => <option key={t}>{t}</option>)}
                   </select>
                 )}
               </div>

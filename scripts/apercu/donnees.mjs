@@ -118,6 +118,7 @@ export const DONNEES = {
     { robot_id: id("8", 1), owner_id: OPT, connecte_le: il(2), version_robot: "fictif-1", version_desktop: "1.1.0" },
     { robot_id: id("8", 2), owner_id: OPT, connecte_le: il(1), version_robot: "fictif-2", version_desktop: "1.1.0" },
   ],
+  formulaires: [],
   documents: [], observations: [], prises_en_charge: [], paiements: [], montures: [], connaissances_demandes: [],
   ticket_messages: [], retours: [], agent_runs: [], taches_planifiees: [], savoir_faire_versions: [], codes_jumelage: [], commandes_mission: [],
   // Budget IA (exemple fictif : compteurs seulement)

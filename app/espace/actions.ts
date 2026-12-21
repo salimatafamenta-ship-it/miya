@@ -11,12 +11,25 @@ import { reagirAuCommentaire } from "@/lib/agents/commentaire";
 import { chiffrer, dechiffrer } from "@/lib/crypto";
 import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
 import { missionDepuisSavoir, procedureComplete } from "@/lib/savoirs";
-import { rangerDocument } from "@/lib/missions";
+import { chercherAcces, missionEnCoursDuDossier, rangerDocument } from "@/lib/missions";
+import { messageAccesManquant, siteNomme } from "@/lib/versions-action";
+import { detailsApresEnvoi } from "@/lib/envoi-pec";
+import { etapeCommandee, ligneAccord } from "@/lib/accord-pec";
+import { estUneReprise, instructionsDeReprise } from "@/lib/reprise-mission";
+import { identiteDansParametres } from "@/lib/identite-magasin";
+import { reglagesEnClair, reponsesDepuis } from "@/lib/inscription";
+import { catalogueInscription } from "@/lib/inscription-serveur";
 import { verifierOperationVente } from "@/lib/vente-garde";
 import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { reprendreSiDocument } from "@/lib/attente";
-import { CONDITIONS_VENTE, RESPONSABLES_VERRES, TYPES_OPTIQUES, consigneCommande, ligneCorrection, lireVente, suiteDeVente } from "@/lib/vente";
-import { cleExigence, combinerPlans, conditionsManquantes, exigencesPoints, INFOS_DEPART, instantaneProcessus, pointSchema, pointsDisponibles, type Methode, type TacheProcessus } from "@/lib/points-depart";
+import { CONDITIONS_VENTE, CONSIGNE_SANS_ENVOI, COUVERTURES, consigneDebut, ficheSansEnvoi, MODE_SANS_ENVOI, RESPONSABLES_VERRES, TYPES_OPTIQUES, champsDepuisFiche, consigneCommande, ligneCorrection, lignesFiche, lireFiche, lireVente, modeDeVente, pieceRangee, sansVides, suiteDeVente, titreDeVente, TYPES_PIECE_VENTE } from "@/lib/vente";
+import { autorisationsDuChoix, autorisationsSansEnvoi, blocAutorisationsVente, brouillonPourMagasin, choixPourMagasin, consigneApresAccord, consignesDuDepart, etapeDuChoix, etapeDuDepart, lireChoix, lireDepart, nomDuChoix, optionsMissionVente, refusAcces, type CibleDepart, type LigneBrouillon, type LignePoint } from "@/lib/departs";
+import { lignesDeparts } from "@/lib/departs-serveur";
+import { libelleOperation } from "@/lib/autorisations";
+import { ecartsHabitudes, habitudesVente } from "@/lib/vente-habitudes";
+import { lireLigneLot, type ResultatLigne } from "@/lib/vente-lot";
+import { cleExigence, combinerPlans, conditionsManquantes, departDansParcours, DOCS_DEPART, exigencesPoints, facultativesPoints, INFOS_DEPART, instantaneProcessus, pointSchema, type Methode, type PointDepart, type TacheProcessus } from "@/lib/points-depart";
+import { conditionInformation, lectureTolerante, reglagesSchema, repartirReglages } from "@/lib/departs-createur";
 import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
 import { questionDuRobot } from "@/lib/question-robot";
 import { estTypeAcces, type TypeAcces } from "@/lib/categories-acces";
@@ -96,122 +109,229 @@ async function noter(supabase: Awaited<ReturnType<typeof requireUser>>["supabase
 }
 
 // ---------------------------------------------------------------- Dossiers
-export type EtatVente = { erreur?: string } | null;
+export type EtatVente = { erreur?: string; ligne?: ResultatLigne } | null;
 
 /**
- * Nouvelle vente, un seul formulaire : crée le dossier (+ sous-dossier lentilles si coché), joint les
- * pièces et lance Miya sur l'étape choisie (PEC, devis, facturation ou RA). L'ordonnance n'est jamais
- * conservée : l'agent la lit puis l'oublie.
+ * Nouvelle vente : crée le dossier (+ sous-dossier lentilles si coché), joint les pièces, enregistre chaque champ
+ * des six rubriques et, selon le bouton choisi, confie la suite à Miya. Le contrat des champs et des boutons est
+ * écrit dans docs/nouvelle-vente-processus.md. L'ordonnance n'est jamais conservée : l'agent la lit puis l'oublie.
+ * Mode « Plusieurs dossiers » (champs lot et lot_ligne) : aucune redirection, la réponse dit ce qui est arrivé à la ligne.
  */
 export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVente> {
   const { supabase, user } = await requireUser();
-  const titre = txt(form, "titre");
+  const lot = lireLigneLot(form);
+  if (lot && "erreur" in lot) return { erreur: lot.erreur };
+  const fin = await creerVente(supabase, user.id, form, lot);
+  if (lot) {
+    const venteId = txt(form, "vente_id");
+    return { ligne: "erreur" in fin ? { numero: lot.ligne, venteId, etat: "erreur", message: fin.erreur }
+      : { numero: lot.ligne, venteId, etat: fin.deja ? "deja_cree" : "cree", dossierId: fin.dossierId, missionId: fin.missionId, message: fin.message, ...(fin.incomplet ? { incomplet: true } : {}) } };
+  }
+  if ("erreur" in fin) return { erreur: fin.erreur };
+  redirect(fin.aller);
+}
+
+type FinVente = { erreur: string } | { dossierId: string; missionId?: string; message: string; aller: string; deja?: boolean; incomplet?: boolean };
+
+async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { lot: string; ligne: number } | null): Promise<FinVente> {
+  const mode = modeDeVente(form);
+  if (!mode) return { erreur: "Choisissez comment enregistrer la vente." };
+  const lueFiche = lireFiche(form);
+  if (!lueFiche.fiche) return { erreur: lueFiche.erreur };
+  const fiche = lueFiche.fiche;
+  const titre = titreDeVente(txt(form, "titre"), fiche);
   if (!titre) return { erreur: "Indiquez le nom du client." };
   const lue = lireVente(form);
   if (!lue.vente) return { erreur: lue.erreur };
   const vente = lue.vente;
   const type = vente.typeOptique === TYPES_OPTIQUES[2] ? "Renouvellement adapté (RA)"
     : vente.typeOptique === TYPES_OPTIQUES[1] ? "Dérogation" : vente.equipement;
-  const identifiants = [...new Set(form.getAll("points").map(String))].sort();
+  // « Où en est le dossier ? » : la même liste que l'écran (choixPourMagasin), lignes de la créatrice comprises.
+  // Un départ publié par la créatrice arrive comme « point:<id> » ; l'ancien champ « points » reste accepté.
+  const lignesPoints = await lignesDeparts();
+  const proposes = choixPourMagasin(lignesPoints, ownerId);
+  const saisi = lireChoix(txt(form, "choix"));
+  const identifiants = [...new Set([...form.getAll("points").map(String), ...(saisi.point ? [saisi.point] : [])])].sort();
   if (identifiants.length > 10) return { erreur: "Sélectionnez au plus dix points de départ." };
-  const cataloguePoints = identifiants.length ? await pointsDisponibles(supabase, user.id, "nouveau") : [];
-  const points = cataloguePoints.filter((p) => identifiants.includes(p.id));
+  // Seulement les départs publiés que la liste propose à ce magasin (actifs, visibles, pour une nouvelle vente)
+  const points = proposes.flatMap((c) => (c.point && identifiants.includes(c.point) ? lignesPoints.filter((l) => l.id === c.point) : [])) as unknown as PointDepart[];
   const parcours = points.length > 0;
-  const historique = DEPART_VENTE.find((d) => d.id === txt(form, "depart"));
-  if (identifiants.length !== points.length || (!parcours && !historique) || (parcours && historique)) {
-    return { erreur: "Vérifiez les points de départ sélectionnés." };
+  if (identifiants.length !== points.length) return { erreur: "Vérifiez les points de départ sélectionnés." };
+  // Un des sept choix, ou les anciens champs (depart, points) toujours acceptés
+  const lu = lireDepart({ choix: saisi.choix, depart: txt(form, "depart"), points: points.length, commandePartie: txt(form, "commande_partie") },
+    { equipement: vente.equipement, ra: vente.typeOptique === TYPES_OPTIQUES[2], derogation: vente.typeOptique === TYPES_OPTIQUES[1], sansMutuelle: vente.couverture === COUVERTURES[3] });
+  if ("erreur" in lu) return { erreur: lu.erreur };
+  const choisi = "choix" in lu ? lu : null;
+  const cible = choisi?.cible ?? null;
+  const propose = choisi ? proposes.find((c) => c.id === choisi.choix.id) : undefined;
+  // Un choix retiré, réservé à « Dossier existant » ou à d'autres magasins n'est plus proposé : il n'est pas accepté non plus
+  const reponse = choisi?.commandePartie === false ? "non" : "oui";
+  if (choisi && (!propose?.disponible || (propose.commandePartie && !propose.commandePartie[reponse]))) {
+    return { erreur: "Ce point de départ n’est plus proposé pour votre magasin : rechargez « Nouvelle vente » et choisissez-en un autre." };
   }
-  if (historique?.id === "ra" && vente.equipement !== "Lunettes") {
-    return { erreur: "Le départ Renouvellement adapté nécessite un équipement lunettes." };
-  }
-  const depart = historique && (vente.typeOptique === TYPES_OPTIQUES[2] ? DEPART_VENTE.find((d) => d.id === "ra") : historique);
-  const etapeEntree = depart?.etape ?? "processus";
-  const nomDepart = parcours ? points.map((p) => p.nom).join(" · ") : depart?.label ?? "";
+  const depart = cible?.depart ? DEPART_VENTE.find((d) => d.id === cible.depart) ?? null : null;
+  // La ligne reliée au choix (choix 3, 4, 5 et 7), telle que la créatrice l'a réglée dans « Points de départ »
+  const brouillon: LignePoint | null = cible?.point ? lignesPoints.find((l) => l.id === cible.point && brouillonPourMagasin(l, ownerId)) ?? null : null;
+  // Étape du dossier : celle réglée sur le départ, sinon celle du choix (ou « Processus en cours » pour un départ publié)
+  const etapeEntree = parcours ? etapeDuDepart(points.find((p) => etapeDuDepart(p, "") !== ""), "processus")
+    : choisi ? etapeDuDepart(brouillon, etapeDuChoix(choisi.choix.id, { commandePartie: choisi.commandePartie })) : "processus";
+  const nomDepart = parcours ? points.map((p) => p.nom).join(" · ")
+    : choisi?.origine === "ancien" && depart ? depart.label
+    : nomDuChoix(propose?.label ?? choisi?.choix.label ?? "", { ra: cible?.depart === "ra", commandePartie: choisi?.commandePartie });
   const v = Object.fromEntries(["telephone", "mutuelle", "plateforme", "od", "og", "transition", "couleur", "notes"]
     .map((k) => [k, txt(form, k)]));
   const pieces = piecesDuFormulaire(form, "pieces");
   const lentilles = vente.avecLentilles ? piecesDuFormulaire(form, "ordonnance_lentilles").map((p) => ({ ...p, type: "Ordonnance" })) : [];
   if (vente.avecLentilles) pieces.push(...piecesDuFormulaire(form, "ordonnance_lunettes").map((p) => ({ ...p, type: "Ordonnance" })));
-  const exigences = exigencesPoints(points);
-  for (const nom of exigences.documents) {
+  // Toute ordonnance (lunettes, lentilles, d'origine) est rangée comme ordonnance temporaire, sa précision devant le nom
+  for (const p of pieces) {
+    if (![...TYPES_PIECE_VENTE, ...DOCS_DEPART].some((t) => t === p.type)) p.type = "Autre"; // une pièce non reconnue reste à classer
+    const r = pieceRangee(p.type);
+    if (r.type === "Ordonnance" && r.prefixe) p.fichier = new File([p.fichier], `${r.prefixe} - ${p.fichier.name}`, { type: p.fichier.type });
+    p.type = r.type;
+  }
+  // Ce que demande le départ : les départs publiés choisis, ou la ligne reliée au choix (niveaux réglés par la créatrice)
+  const departsExigences = parcours ? points : brouillon ? [brouillon] : [];
+  const exigences = exigencesPoints(departsExigences, vente);
+  const facultatives = facultativesPoints(departsExigences, vente);
+  for (const nom of [...exigences.documents, ...facultatives.documents]) {
     const fichier = form.get(cleExigence("document", nom));
     if (fichier instanceof File && fichier.size > 0) pieces.push({ type: nom, fichier });
   }
-  const informations = Object.fromEntries(exigences.informations.map((nom) => [
-    nom, INFOS_DEPART.some((cle) => cle === nom) ? v[nom] : txt(form, cleExigence("information", nom)).slice(0, 1000),
-  ]));
+  const valeurInfo = (nom: string) => (INFOS_DEPART.some((cle) => cle === nom) ? v[nom] : txt(form, cleExigence("information", nom)).slice(0, 1000));
+  const informations = Object.fromEntries([
+    ...exigences.informations.map((nom) => [nom, valeurInfo(nom)]),
+    ...facultatives.informations.flatMap((nom) => (valeurInfo(nom) ? [[nom, valeurInfo(nom)]] : [])),
+  ]);
   const manqueInfos = exigences.informations.filter((nom) => !informations[nom] || (nom === "plateforme" && informations[nom] === "Je ne sais pas"));
   const manqueDocs = exigences.documents.filter((nom) => !pieces.some((piece) => piece.type === nom));
   if (manqueInfos.length || manqueDocs.length) return { erreur: `Éléments nécessaires : ${[...manqueInfos, ...manqueDocs].join(", ")}.` };
-  const incompatible = conditionsManquantes(points, informations);
+  const incompatible = conditionsManquantes(departsExigences as Pick<PointDepart, "nom" | "condition_information">[], informations);
   if (incompatible.length) return { erreur: `Conditions de départ non remplies : ${incompatible.join(", ")}.` };
   let processus = null;
   if (parcours) {
     const [{ data: catalogue, error: erreurCatalogue }, { data: methodes, error: erreurMethodes }, { data: acces, error: erreurAcces }] = await Promise.all([
       supabase.from("savoir_faire").select("id, titre, site, declencheur, procedure, etapes, updated_at, owner_id, publie").eq("statut", "valide"),
       supabase.from("methodes_competences").select("*"),
-      supabase.from("acces").select("nom").eq("owner_id", user.id),
+      supabase.from("acces").select("nom").eq("owner_id", ownerId),
     ]);
     if (erreurCatalogue || erreurMethodes || erreurAcces) return { erreur: "Impossible de vérifier le processus et les accès du magasin." };
     const plans = [];
     for (const point of points) {
-      const tache = catalogue?.find((t) => t.id === point.processus_id && (t.owner_id === user.id || t.publie));
+      const tache = catalogue?.find((t) => t.id === point.processus_id && (t.owner_id === ownerId || t.publie));
       if (!tache) return { erreur: "Un processus associé aux points de départ n’est plus disponible." };
       plans.push(instantaneProcessus(tache as TacheProcessus, catalogue as TacheProcessus[], (methodes ?? []) as Methode[],
-        (acces ?? []).map((a) => a.nom as string), user.id, vente, informations, point.deja_realise ?? ""));
+        (acces ?? []).map((a) => a.nom as string), ownerId, vente, informations, point.deja_realise ?? ""));
     }
     processus = { plan: combinerPlans(plans.map((p) => p.plan), nomDepart), indisponibles: [...new Set(plans.flatMap((p) => p.indisponibles))] };
+  }
+
+  // Réglages du magasin : habitudes reprises (exceptions de cette vente) et autorisations opération par opération
+  const { data: magasin } = await supabase.from("magasins").select("parametres, autonomie").eq("owner_id", ownerId).maybeSingle();
+  const parametres = (magasin?.parametres ?? {}) as Record<string, unknown>;
+  const habitudes = habitudesVente(parametres);
+  const exceptions = ecartsHabitudes(habitudes, vente, fiche, { responsable: !!txt(form, "responsable_verres") });
+  const responsable = vente.commande?.responsable;
+  const autorisations = choisi ? autorisationsDuChoix(choisi.choix.id, {
+    equipement: vente.equipement, commande: responsable === RESPONSABLES_VERRES[0] ? "miya" : responsable ? "opticien" : null,
+    commandePartie: choisi.commandePartie, derogation: vente.typeOptique === TYPES_OPTIQUES[1],
+    suites: fiche.apresAccord.suites, validerAvantEnvoi: fiche.exceptions.validerAvantEnvoi,
+  }, parametres, magasin?.autonomie as string | null | undefined) : null;
+  const lancer = mode !== "brouillon";
+  // « Préparer sans envoyer », ou opération principale réglée sur « Je m'en occupe » : rien ne part
+  const sansEnvoi = lancer && (mode === "preparer" || !!autorisations?.preparerSeulement);
+  // Sans envoi, aucune ligne ne dit « Miya le fait seule » : ni dans la mission, ni dans le dossier
+  const lignesAut = autorisations ? autorisationsSansEnvoi(autorisations.lignes, sansEnvoi) : null;
+
+  // Avant de créer quoi que ce soit : le parcours à suivre existe-t-il pour ce magasin, avec son accès ?
+  let regle: RegleVente | null = null;
+  if (lancer && cible && suiteDeVente(vente, { lancer, parcours, echecsDocuments: 0 }).suite === "mission") {
+    const r = await regleDuDepart(supabase, ownerId, cible, brouillon);
+    if (r.erreur) return { erreur: r.erreur };
+    regle = r.regle;
   }
 
   const id = txt(form, "vente_id");
   if (!zod.string().uuid().safeParse(id).success) return { erreur: "Rechargez Nouvelle vente avant de créer le dossier." };
   const instantane = {
-    ...vente, etapeEntree, point: { id: points[0]?.id ?? depart?.id, nom: nomDepart, dejaRealise: points[0]?.deja_realise },
+    ...vente, etapeEntree, mode: sansEnvoi ? MODE_SANS_ENVOI : mode,
+    ...(choisi ? { choix: choisi.choix.id, commandePartie: choisi.commandePartie } : {}),
+    point: { id: points[0]?.id ?? cible?.point ?? depart?.id ?? cible?.parcours, nom: nomDepart, dejaRealise: points[0]?.deja_realise ?? brouillon?.deja_realise ?? undefined },
     points: points.map((p) => ({ id: p.id, nom: p.nom, dejaRealise: p.deja_realise })), informations,
-    processus, plateforme: v.plateforme,
+    processus, plateforme: v.plateforme, fiche: sansVides(fiche) ?? {}, exceptions,
+    // La correction saisie, là où la fiche du dossier la lit (onglet Équipements : vente.od / vente.og)
+    ...(fiche.correction.od ? { od: fiche.correction.od } : {}), ...(fiche.correction.og ? { og: fiche.correction.og } : {}),
+    ...(lignesAut ? { autorisations: lignesAut.map(({ operation, decision, exception }) => ({ operation, decision, ...(exception ? { exception } : {}) })) } : {}),
+    ...(lot ? { lot } : {}),
   };
   const verificationDocuments = processus !== null && exigences.documents.length > 0;
   const champs = {
     ...Object.fromEntries(Object.entries({ mutuelle: v.mutuelle, transition: v.transition, couleur: v.transition === "Oui" ? v.couleur : "" }).filter(([, x]) => x)),
+    ...champsDepuisFiche(fiche),
     vente: verificationDocuments ? { ...instantane, processus: null } : instantane,
   };
   const { data, error: erreurDossier } = await supabase.from("dossiers").insert({ id, titre, type, etape: etapeEntree, champs }).select("id, updated_at").single();
   if (erreurDossier?.code === "23505") {
-    const { data: deja } = await supabase.from("dossiers").select("id").eq("id", id).eq("owner_id", user.id).maybeSingle();
-    if (deja) redirect(`/espace/dossiers/${deja.id}`);
+    // Double clic, retour arrière ou coupure juste après l'envoi : le dossier existe déjà, rien n'est recréé ni relancé
+    const { data: deja } = await supabase.from("dossiers").select("id").eq("id", id).eq("owner_id", ownerId).maybeSingle();
+    if (deja) {
+      // L'envoi précédent a pu s'arrêter entre la création du dossier et celle de la mission : on le dit, sans rien relancer
+      const [{ data: mission }, { data: tache }] = await Promise.all([
+        supabase.from("missions").select("id").eq("dossier_id", deja.id).eq("owner_id", ownerId).limit(1).maybeSingle(),
+        supabase.from("taches").select("id").eq("dossier_id", deja.id).eq("titre", "Préparer la suite de la vente").limit(1).maybeSingle(),
+      ]);
+      const incomplet = mode !== "brouillon" && !mission && !tache;
+      if (incomplet) await noter(supabase, deja.id as string, "Vente envoyée à nouveau : le dossier existait déjà, mais aucune mission n’y est attachée. Si rien n’apparaît d’ici quelques instants, confiez la suite à Miya depuis ce dossier.");
+      return { dossierId: deja.id as string, missionId: (mission?.id as string) ?? undefined, deja: true, incomplet, aller: `/espace/dossiers/${deja.id}`,
+        message: incomplet ? "Ce dossier existait déjà, mais rien n’a encore été confié à Miya : ouvrez le dossier et confiez-lui la suite si rien n’apparaît d’ici quelques instants."
+          : "Ce dossier avait déjà été créé : rien n’a été recréé ni relancé." };
+    }
   }
   if (!data) return { erreur: "Le dossier n'a pas pu être créé." };
+  const vers = (missionId?: string) => mode === "confier_suivant" ? `/espace/vente?suivant=${data.id}`
+    : missionId ? `/espace/missions/${missionId}` : `/espace/dossiers/${data.id}`;
   await supabase.from("observations").insert({
     dossier_id: data.id, auteur: "opticien",
     texte: `Nouvelle vente : ${type}, départ « ${instantane.point.nom} ».${v.telephone ? ` Tél. ${v.telephone}.` : ""}${v.notes ? ` ${v.notes}` : ""}`,
   });
-  const docs = await rangerPieces(supabase, user.id, data.id, pieces);
+  const docs = await rangerPieces(supabase, ownerId, data.id, pieces);
   if (verificationDocuments && !docs.echecs) {
     const { data: lie } = await supabase.from("dossiers").update({ champs: { ...champs, vente: instantane } })
-      .eq("id", data.id).eq("owner_id", user.id).eq("updated_at", data.updated_at).select("id").maybeSingle();
+      .eq("id", data.id).eq("owner_id", ownerId).eq("updated_at", data.updated_at).select("id").maybeSingle();
     if (!lie) await noter(supabase, data.id, "Le dossier a changé pendant l’ajout des pièces. Ouvrez Démarrer un processus pour valider les éléments requis.");
+  }
+  // Après la mise à jour ci-dessus : noter() change la date du dossier, qui sert de garde à cette mise à jour
+  if (exceptions.length) {
+    await noter(supabase, data.id, `Exceptions pour cette vente (les réglages du magasin ne changent pas) : ${exceptions.map((e) => `${e.label} : ${e.vente} au lieu de ${e.habitude}`).join(" ; ")}.`);
   }
   if (pieces.length) {
     await noter(supabase, data.id, `Documents joints : ${docs.noms.join(", ") || "aucun"}.` +
       (docs.echecs ? ` ${docs.echecs} document(s) n'ont pas pu être enregistrés : ajoutez-les depuis le dossier.` : ""));
   }
   if (vente.avecLentilles) {
+    // La correction, la monture et les verres des lunettes ne sont pas recopiés dans le sous-dossier lentilles
+    const ficheLentilles = sansVides({ ...fiche, correction: null, monture: null, verres: null, transition: "", couleur: "" }) ?? {};
     const { data: enfant } = await supabase.from("dossiers").insert({
       titre, type: "Lentilles", etape: etapeEntree, parent_id: data.id,
-      champs: { mutuelle: v.mutuelle, vente: { ...instantane, equipement: "Lentilles", typeOptique: null, commande: null, avecLentilles: false, processus: null } },
+      champs: { mutuelle: v.mutuelle, vente: { ...instantane, equipement: "Lentilles", typeOptique: null, commande: null, avecLentilles: false, processus: null, fiche: ficheLentilles, od: undefined, og: undefined } },
     }).select("id").single();
     if (!enfant) await noter(supabase, data.id, "Le sous-dossier lentilles n’a pas pu être créé.");
     else if (lentilles.length) {
-      const joints = await rangerPieces(supabase, user.id, enfant.id, lentilles);
+      const joints = await rangerPieces(supabase, ownerId, enfant.id, lentilles);
       if (joints.echecs) await noter(supabase, enfant.id, "Ajoutez à nouveau l’ordonnance lentilles depuis ce sous-dossier.");
     }
   }
 
   // Le responsable de la commande des verres ne retient plus la demande : elle part vers le robot avec ce choix
-  const suite = suiteDeVente(vente, { lancer: form.get("lancer") === "on", parcours, echecsDocuments: docs.echecs });
+  const suite = suiteDeVente(vente, { lancer, parcours, echecsDocuments: docs.echecs });
+  if (suite.suite === "aucune") {
+    await noter(supabase, data.id, "Vente enregistrée en brouillon : rien n’est lancé. Confiez la suite à Miya depuis le dossier quand vous le souhaitez.");
+    return { dossierId: data.id, message: "Dossier enregistré en brouillon : rien n’est lancé.", aller: `/espace/dossiers/${data.id}` };
+  }
   const commandeVerres = consigneCommande(vente);
-  if (suite.suite === "preparation") {
+  const preparer = async (motifs: string[]) => {
     const synthese = [
+      `Rien n’est envoyé : Miya prépare seulement la suite (${motifs.join(", ")}).`,
       processus?.indisponibles.length && `Compétences à former ou accès à vérifier : ${processus.indisponibles.join(", ")}.`,
       vente.garanties && (vente.garanties.apres === "directe"
         ? "Rechercher les garanties et confirmer les remboursements et le reste à charge avant facturation."
@@ -221,61 +341,170 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
     ].filter(Boolean).join(" ");
     await supabase.from("taches").insert({ dossier_id: data.id, titre: "Préparer la suite de la vente", detail: synthese, type: "autre", source: "opticien" });
     await noter(supabase, data.id, synthese);
-    redirect(`/espace/dossiers/${data.id}`);
-  }
+    return { dossierId: data.id, message: synthese, aller: vers() };
+  };
+  if (suite.suite === "preparation") return preparer(suite.motifs);
 
-  if (form.get("lancer") === "on" && depart) {
-    // Règle de Miya réglée sur ce départ (ex. « Nouvelle vente RA ») : elle passe avant l'assistant
-    const regle = await regleDeVente(supabase, user.id, depart.id);
-    if (regle) {
-      const contexte = [`Client : ${titre}`, `Type : ${type}`, v.telephone && `Téléphone : ${v.telephone}`,
-        v.mutuelle && `Mutuelle : ${v.mutuelle}`, v.plateforme && `Plateforme : ${v.plateforme}`,
-        ligneCorrection({ od: v.od, og: v.og, ra: depart.id === "ra", piecesJointes: docs.ids.length > 0 }),
-        v.transition === "Oui" && `Transition ${v.couleur || ""}`.trim(),
-        v.notes && `Remarques : ${v.notes}`,
-        commandeVerres,
-        docs.noms.length && `Documents joints à la mission (ouvrables depuis ton dossier de téléchargement) : ${docs.noms.join(" ; ")}`,
-      ].filter(Boolean).join("\n");
-      if (!regle.accesId) {
-        await noter(supabase, data.id, `Règle « ${regle.titre} » : ajoutez d'abord votre accès « ${regle.site} » dans Réglages › Accès.`);
-        redirect(`/espace/dossiers/${data.id}`);
-      }
-      const missionId = await missionDepuisSavoir(supabase, user.id,
-        { id: regle.id, titre: regle.titre, procedure: regle.procedure, acces_id: regle.accesId }, "vente", data.id, contexte, docs.ids, { ...instantane, mutuelle: v.mutuelle });
-      await noter(supabase, data.id, `Règle Miya lancée : ${regle.titre}.`, "ia");
-      if (missionId) redirect(`/espace/missions/${missionId}`);
-      redirect(`/espace/dossiers/${data.id}`);
+  const choix = choisi?.choix;
+  const principale = autorisations?.principale;
+  const debut = consigneDebut(fiche.debut);
+  // Choix relié à un brouillon : l'action du parcours où Miya commence (« Miya commence à : … »)
+  const departBrouillon = cible?.point && regle ? await departDuBrouillon(regle, brouillon?.deja_realise ?? "") : null;
+  const contexte = [
+    sansEnvoi && CONSIGNE_SANS_ENVOI,
+    debut,
+    autorisations?.preparerSeulement && principale && `« ${libelleOperation(principale.operation)} » est réglé sur « Je m’en occupe » pour ce magasin : prépare seulement, l’opticien s’en charge.`,
+    // Les mêmes lignes que « Voir comme l'opticien » (consignesDuDepart, lib/departs.ts)
+    ...(choix ? consignesDuDepart({ id: choix.id, numero: choix.numero, nom: nomDepart, commandePartie: choisi?.commandePartie,
+      dejaRealise: brouillon?.deja_realise, depart: cible?.point && regle ? departBrouillon : undefined }) : []),
+    lignesAut && blocAutorisationsVente(lignesAut),
+    choix && consigneApresAccord(choix.id, habitudes.apresAccord),
+    `Client : ${titre}`, `Type : ${type}`,
+    ...lignesFiche(sansEnvoi ? ficheSansEnvoi(fiche) : fiche),
+    ligneCorrection({ od: fiche.correction.od, og: fiche.correction.og, ra: cible?.depart === "ra", piecesJointes: docs.ids.length > 0 }),
+    v.transition === "Oui" && `Transition ${v.couleur || ""}`.trim(),
+    commandeVerres,
+    exceptions.length && `Exceptions pour cette vente (les réglages du magasin ne changent pas) : ${exceptions.map((e) => `${e.label} : ${e.vente}`).join(" ; ")}.`,
+    docs.noms.length && `Documents joints à la mission (ouvrables depuis ton dossier de téléchargement) : ${docs.noms.join(" ; ")}`,
+  ].filter(Boolean).join("\n");
+
+  if (regle?.accesId) {
+    const missionId = await missionDepuisSavoir(supabase, ownerId,
+      { id: regle.id, titre: regle.titre, procedure: regle.procedure, acces_id: regle.accesId }, "vente", data.id, contexte, docs.ids, { ...instantane, mutuelle: v.mutuelle },
+      // Une seule source d'autorisations (celles de la vente) et, pour un brouillon, la procédure à partir de l'action de reprise
+      optionsMissionVente({ autorisations: !!lignesAut, brouillon: !!cible?.point, depart: departBrouillon }));
+    if (!missionId) {
+      await noter(supabase, data.id, `La mission « ${regle.titre} » n’a pas été créée : rien n’est parti. Si Miya en a donné la raison, elle est juste au-dessus ; sinon, confiez-la à nouveau depuis le dossier.`);
+      return { dossierId: data.id, incomplet: true, message: "Miya n’a rien lancé : la raison est écrite dans le dossier (réglage du magasin ou demande déjà envoyée).", aller: `/espace/dossiers/${data.id}` };
     }
-    const fichiers = (await Promise.all(pieces.map((p) => fichierDepuisFile(p.fichier))))
-      .filter((f): f is NonNullable<typeof f> => !!f);
-    // Pièces déjà rangées dans le dossier ci-dessus : l'assistant ne les conserve pas une 2e fois
-    const res = await executerAgent(supabase, user.id, depart.agent,
-      entreeAgentVente(depart.id, { ...v, notes: [v.notes, commandeVerres].filter(Boolean).join(" "), client: titre, equipement: type }),
-      fichiers, { dossierId: data.id, conserver: false });
-    if (res.ok && res.missionId) redirect(`/espace/missions/${res.missionId}`);
-    if (!res.ok) {
-      await supabase.from("observations").insert({ dossier_id: data.id, auteur: "opticien", texte: `Miya n'a pas pu lancer la suite : ${res.error}` });
-    }
+    const retenue = debut ? await retenirJusquauDebut(supabase, ownerId, data.id, missionId) : false;
+    if (sansEnvoi) await enTeteSansEnvoi(supabase, ownerId, data.id, missionId);
+    const message = (sansEnvoi ? `Miya prépare « ${regle.titre} » sans rien envoyer${autorisations?.preparerSeulement ? " (votre réglage : vous vous en occupez)" : ""}.`
+      : `Mission confiée à Miya : ${regle.titre}.`) + (retenue ? ` Elle attend le début choisi : lancez-la depuis « À traiter » le moment venu.` : "");
+    await noter(supabase, data.id, sansEnvoi ? message : `Règle Miya lancée : ${regle.titre}.`, "ia");
+    return { dossierId: data.id, missionId, message, aller: vers(missionId) };
   }
-  redirect(`/espace/dossiers/${data.id}`);
+  // Sans parcours publié pour ce départ : l'ancien assistant, seulement si Miya a le droit d'envoyer
+  if (!depart) {
+    await noter(supabase, data.id, "Rien n’a été lancé : aucun parcours n’est disponible pour ce départ. Confiez la suite à Miya depuis le dossier quand il le sera.");
+    return { dossierId: data.id, message: "Le dossier est créé, mais rien n’a été lancé : aucun parcours n’est disponible pour ce départ.", aller: `/espace/dossiers/${data.id}` };
+  }
+  if (sansEnvoi) return preparer(["aucun parcours publié pour ce départ, préparation sans envoi"]);
+  const fichiers = (await Promise.all(pieces.map((p) => fichierDepuisFile(p.fichier))))
+    .filter((f): f is NonNullable<typeof f> => !!f);
+  // Pièces déjà rangées dans le dossier ci-dessus : l'assistant ne les conserve pas une 2e fois
+  const consignes = [v.notes, commandeVerres, ...(lignesAut?.map((l) => l.consigne) ?? [])].filter(Boolean).join(" ");
+  const res = await executerAgent(supabase, ownerId, depart.agent,
+    entreeAgentVente(depart.id, { ...v, od: fiche.correction.od, og: fiche.correction.og,
+      notes: [lignesFiche(fiche).join(" "), consignes].filter(Boolean).join(" "), client: titre, equipement: type }),
+    fichiers, { dossierId: data.id, conserver: false });
+  if (res.ok && res.missionId) {
+    const retenue = debut ? await retenirJusquauDebut(supabase, ownerId, data.id, res.missionId) : false;
+    return { dossierId: data.id, missionId: res.missionId, message: `Mission confiée à Miya.${retenue ? " Elle attend le début choisi : lancez-la depuis « À traiter » le moment venu." : ""}`, aller: vers(res.missionId) };
+  }
+  if (!res.ok) {
+    await supabase.from("observations").insert({ dossier_id: data.id, auteur: "opticien", texte: `Miya n'a pas pu lancer la suite : ${res.error}` });
+    return { dossierId: data.id, message: `Le dossier est créé, mais Miya n’a pas pu lancer la suite : ${res.error}`, aller: `/espace/dossiers/${data.id}` };
+  }
+  return { dossierId: data.id, message: "Le dossier est créé.", aller: vers() };
 }
 
 /**
- * Tâche de Miya déclenchée par le départ d'une vente : celle du magasin (le créateur teste les siennes
- * avant publication), sinon une tâche publiée. Avec l'accès au site correspondant, s'il existe.
+ * « Préparer sans envoyer » écrit tout en haut des instructions, au-dessus de la procédure (elle figure déjà dans le
+ * bloc d'informations dès la création). Seulement tant que le robot n'a pas pris la mission ; sinon le dossier le dit.
  */
-async function regleDeVente(supabase: Db, ownerId: string, depart: string) {
-  const { data: taches } = await supabase.from("savoir_faire").select("id, owner_id, titre, procedure, etapes, site, publie")
-    .eq("declencheur", depart).or(`publie.eq.true,owner_id.eq.${ownerId}`).order("updated_at", { ascending: false });
+async function enTeteSansEnvoi(supabase: Db, ownerId: string, dossierId: string, missionId: string) {
+  const { data: m } = await supabase.from("missions").select("instructions").eq("id", missionId).eq("owner_id", ownerId).maybeSingle();
+  const instructions = String(m?.instructions ?? "");
+  if (!m || instructions.startsWith(CONSIGNE_SANS_ENVOI)) return;
+  const { data: fait } = await supabase.from("missions").update({ instructions: `${CONSIGNE_SANS_ENVOI}\n\n${instructions}` })
+    .eq("id", missionId).eq("owner_id", ownerId).in("statut", ["en_attente", "a_valider"]).select("id").maybeSingle();
+  if (!fait) await noter(supabase, dossierId, "La mission a démarré avant que « Préparer sans envoyer » soit placé en tête de ses instructions : la consigne y figure dans les informations de l’opticien. Vérifiez la mission.");
+}
+
+/** « Début souhaité » : la mission attend l'opticien (« à valider », visible dans « À traiter ») au lieu de partir tout de suite. */
+async function retenirJusquauDebut(supabase: Db, ownerId: string, dossierId: string, missionId: string) {
+  const { data } = await supabase.from("missions").update({ statut: "a_valider" })
+    .eq("id", missionId).eq("owner_id", ownerId).eq("statut", "en_attente").select("id").maybeSingle();
+  await noter(supabase, dossierId, data ? "La mission attend le début choisi : lancez-la depuis « À traiter » le moment venu."
+    : "La mission a démarré avant d’avoir pu être retenue jusqu’au début choisi : la consigne de ne rien faire avant ce moment lui est écrite. Vérifiez la mission.");
+  return !!data;
+}
+
+type RegleVente = {
+  id: string; titre: string; site: string | null; procedure: string; accesId: string | null; etapes: Etape[];
+  /** Pourquoi aucun accès n'est pris : absent, ou présent mais déclaré non utilisé (chercherAcces). */
+  motif?: string;
+};
+
+/**
+ * Choix 3, 4, 5 et 7 : l'action du parcours relié où Miya commence, d'après le « déjà réalisé » du brouillon.
+ * Les noms des actions sont lus par le serveur (une action non partagée n'est pas lisible avec le compte de
+ * l'opticien), seulement « id, titre » et seulement pour les actions de ce parcours.
+ */
+async function departDuBrouillon(regle: RegleVente, dejaRealise: string) {
+  const briques = [...new Set(regle.etapes.flatMap((e) => (e.brique ? [e.brique] : [])))];
+  let titres: { id: string; titre: string }[] = [];
+  if (briques.length) {
+    try {
+      const { data } = await createAdminClient().from("savoir_faire").select("id, titre").in("id", briques);
+      titres = (data ?? []) as { id: string; titre: string }[];
+    } catch { /* sans les noms, la consigne générale est écrite : Miya vérifie chaque action */ }
+  }
+  return departDansParcours(regle.etapes, new Map(titres.map((t) => [t.id, t.titre])), dejaRealise);
+}
+
+/**
+ * Le parcours à lancer pour un départ : départ d'origine (par son déclencheur), parcours désigné (lentilles seules),
+ * ou parcours relié au brouillon « point de départ ». `erreur` dit en clair à l’opticien ce qui empêche de lancer.
+ */
+async function regleDuDepart(supabase: Db, ownerId: string, cible: CibleDepart, brouillon: LigneBrouillon | null): Promise<{ regle: RegleVente | null; erreur: string }> {
+  const manque = (quoi: string) => ({ regle: null, erreur: `Miya ne peut pas lancer ce départ : il manque ${quoi}. Complétez-le, ou choisissez « Enregistrer en brouillon » pour créer le dossier sans rien lancer.` });
+  let regle: RegleVente | null = null;
+  if (cible.point) {
+    if (!brouillon?.processus_id) return manque("ce point de départ pour votre magasin (il a été retiré ou n’est pas encore prêt)");
+    regle = await regleDeVente(supabase, ownerId, { parcours: brouillon.processus_id });
+    if (!regle) return manque("le parcours relié à ce point de départ (il n’est pas accessible à votre magasin)");
+  } else if (cible.parcours) {
+    // Lentilles seules : parcours 13, sinon le parcours de vente avec PEC (lunettes ou lentilles)
+    regle = (await regleDeVente(supabase, ownerId, { parcours: cible.parcours })) ?? (await regleDeVente(supabase, ownerId, "pec"));
+  } else if (cible.depart) {
+    regle = await regleDeVente(supabase, ownerId, cible.depart);
+  }
+  // Accès absent, ou présent mais déclaré non utilisé : chaque cas a son message (« Sites et accès »)
+  if (regle && !regle.accesId) return { regle, erreur: refusAcces(regle.site, regle.motif ?? "absent") };
+  return { regle, erreur: "" };
+}
+
+/**
+ * Tâche de Miya déclenchée par le départ d'une vente (par son déclencheur) ou désignée par son identifiant : celle du
+ * magasin (le créateur teste les siennes avant publication), sinon une tâche publiée. Avec l'accès au site
+ * correspondant ; sans site, l'accès au logiciel du magasin, jamais un accès pris au hasard.
+ */
+async function regleDeVente(supabase: Db, ownerId: string, depart: string | { parcours: string }): Promise<RegleVente | null> {
+  const colonnes = "id, owner_id, titre, procedure, etapes, site, publie";
+  const { data: taches } = typeof depart === "string"
+    ? await supabase.from("savoir_faire").select(colonnes).eq("declencheur", depart).or(`publie.eq.true,owner_id.eq.${ownerId}`).order("updated_at", { ascending: false })
+    : await supabase.from("savoir_faire").select(colonnes).eq("id", depart.parcours).neq("declencheur", "etape").or(`publie.eq.true,owner_id.eq.${ownerId}`);
   const t = taches?.find((x) => x.owner_id === ownerId) ?? taches?.find((x) => x.publie);
   if (!t) return null;
   // Mini-tâches remplacées par leurs étapes du moment (une correction de mini-tâche vaut partout)
   const complete = await procedureComplete(supabase, t.id as string);
   const procedure = complete?.procedure?.trim() || t.procedure?.trim() || procedureDepuisEtapes(etapesDe(t));
   if (!procedure) return null;
-  const { data: acces } = await supabase.from("acces").select("id").eq("owner_id", ownerId)
-    .ilike("nom", `%${(t.site ?? "").replace(/[%_]/g, "")}%`).limit(1).maybeSingle(); // « Myeasy » trouve « Myeasy optic »
-  return { id: t.id as string, titre: t.titre as string, site: t.site as string | null, procedure, accesId: (acces?.id as string) ?? null };
+  const site = String(t.site ?? "").trim();
+  // La même recherche que toutes les missions : un site nommé par son nom ou son adresse (« Myeasy » trouve
+  // « Myeasy optic »), sinon le logiciel du magasin ; un site que le magasin dit ne pas utiliser n'est jamais pris.
+  const choix = await chercherAcces(supabase, ownerId, { site: site || null });
+  let accesId: string | null = choix.acces?.id ?? null;
+  if (!accesId && !site && choix.motif === "absent") {
+    // Ancien compte dont le logiciel n'est pas rangé : son seul accès, s'il n'est rangé dans aucune autre catégorie
+    // (jamais un portail, un fournisseur, une messagerie…)
+    const { data: tous } = await supabase.from("acces").select("id, type").eq("owner_id", ownerId);
+    const seul = tous?.length === 1 && (!tous[0].type || tous[0].type === "autre") ? tous[0] : null;
+    accesId = (seul?.id as string) ?? null;
+  }
+  return { id: t.id as string, titre: t.titre as string, site: (t.site as string | null) || null, procedure, accesId, etapes: etapesDe(t), motif: choix.motif };
 }
 
 /** Sous-dossier rattaché (comme une sous-tâche Asana), ex. les lentilles du client. */
@@ -548,28 +777,42 @@ export async function enregistrerPec(runId: string) {
 
 /** Suivi : envoyée, accordée (n°, montant, validité), refusée (motif → apprentissage), annulée. */
 export async function majPec(form: FormData) {
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
   const id = txt(form, "pec_id");
   const statut = txt(form, "statut");
   const motif = txt(form, "motif");
+  const numero = txt(form, "numero_pec");
   const montant = txt(form, "montant_accorde").replace(",", ".");
+  const { data: avant } = await supabase.from("prises_en_charge").select("details").eq("id", id).eq("owner_id", user.id).maybeSingle();
+  if (!avant) return;
   const { data: pec } = await supabase.from("prises_en_charge")
     .update({
       statut, motif,
-      ...(txt(form, "numero_pec") ? { numero_pec: txt(form, "numero_pec") } : {}),
+      ...(numero ? { numero_pec: numero } : {}),
       ...(montant ? { montant_accorde: Number(montant) } : {}),
       ...(txt(form, "date_validite") ? { date_validite: txt(form, "date_validite") } : {}),
+      // Envoyée : l'état d'envoi est noté, et la preuve de dépôt seulement si un numéro est saisi (fusion des détails)
+      ...(statut === "envoyee" ? { details: detailsApresEnvoi(avant.details, numero, new Date().toISOString()) } : {}),
       updated_at: new Date().toISOString(),
     })
-    .eq("id", id).select("dossier_id, run_id, client_nom, organisme").single();
+    .eq("id", id).eq("owner_id", user.id).select("dossier_id, run_id, client_nom, organisme").single();
   if (!pec) return;
+
+  // Un accord ne vaut pas commande : le dossier ne passe à « Commandé » que si une commande est confirmée
+  // avec sa référence dans le suivi de la vente
+  const { data: dossier } = statut === "accordee" && pec.dossier_id
+    ? await supabase.from("dossiers").select("etape, champs").eq("id", pec.dossier_id).eq("owner_id", user.id).maybeSingle()
+    : { data: null };
+  const commandee = dossier ? etapeCommandee(dossier.etape as string | null, dossier.champs) : null;
 
   const libelle: Record<string, string> = {
     envoyee: "envoyée", accordee: "ACCORDÉE", refusee: "REFUSÉE", annulee: "annulée",
   };
-  await noter(supabase, pec.dossier_id, `PEC ${pec.organisme} ${libelle[statut] ?? statut}` +
-    (txt(form, "numero_pec") ? ` — n° ${txt(form, "numero_pec")}` : "") +
-    (montant ? ` — ${montant} € accordés` : "") + (motif ? ` — motif : ${motif}` : "") + ".");
+  await noter(supabase, pec.dossier_id, statut === "accordee"
+    ? ligneAccord({ organisme: pec.organisme, numero, montant }, !!commandee, dossier?.etape as string | null | undefined)
+    : `PEC ${pec.organisme} ${libelle[statut] ?? statut}` +
+      (numero ? ` — n° ${numero}` : "") +
+      (montant ? ` — ${montant} € accordés` : "") + (motif ? ` — motif : ${motif}` : "") + ".");
 
   // Un refus nourrit l'amélioration continue (sans donnée personnelle dans la leçon finale)
   if (statut === "refusee") {
@@ -583,8 +826,8 @@ export async function majPec(form: FormData) {
       detail: `Motif : ${motif || "non précisé"}\nCorriger et renvoyer la demande, ou préparer une dérogation.`,
     });
   }
-  if (statut === "accordee" && pec.dossier_id) {
-    await supabase.from("dossiers").update({ etape: "commande" }).eq("id", pec.dossier_id).eq("etape", "devis");
+  if (commandee && pec.dossier_id) {
+    await supabase.from("dossiers").update({ etape: commandee }).eq("id", pec.dossier_id).eq("owner_id", user.id).eq("etape", "devis");
   }
   if (pec.dossier_id) revalidatePath(`/espace/dossiers/${pec.dossier_id}`);
 }
@@ -708,7 +951,12 @@ export async function envoyerBrouillon(form: FormData) {
   await envoyerEmail(user.id, { to: txt(form, "to"), subject: txt(form, "subject"), text: txt(form, "text"), pieces });
   if (t) await supabase.from("taches").update({ statut: "fait" }).eq("id", t.id);
   if (lien.pec_id) {
-    await supabase.from("prises_en_charge").update({ statut: "envoyee", updated_at: new Date().toISOString() }).eq("id", lien.pec_id);
+    // Envoi noté (details.etat_envoi), sans preuve de dépôt : un e-mail parti n'en est pas une, la fiche lit « Envoi à vérifier »
+    const { data: demande } = await supabase.from("prises_en_charge").select("details").eq("id", lien.pec_id).eq("owner_id", user.id).maybeSingle();
+    const maintenant = new Date().toISOString();
+    await supabase.from("prises_en_charge").update({
+      statut: "envoyee", updated_at: maintenant, ...(demande ? { details: detailsApresEnvoi(demande.details, null, maintenant) } : {}),
+    }).eq("id", lien.pec_id).eq("owner_id", user.id);
   }
   if (t?.dossier_id) {
     await supabase.from("observations").insert({ owner_id: user.id, dossier_id: t.dossier_id, auteur: "opticien",
@@ -1425,16 +1673,33 @@ export async function lancerTacheMiya(form: FormData) {
   const { data: sf } = await supabase.from("savoir_faire").select("id, titre, procedure, site, publie")
     .eq("id", txt(form, "tache_id")).eq("publie", true).maybeSingle();
   if (!sf) return;
-  const { data: acces } = await supabase.from("acces").select("id").eq("nom", sf.site ?? "").limit(1).maybeSingle();
-  if (!acces) {
-    if (!dossierId) redirect(`/espace/tableau?manque=${encodeURIComponent(sf.site ?? "")}`);
-    await noter(supabase, dossierId, `Tâche « ${sf.titre} » : ajoutez d'abord votre accès « ${sf.site} » dans Accès.`);
+  // Une seule recherche d'accès : ce magasin seulement, le site de la tâche par son nom, sinon le logiciel du magasin
+  const choix = await chercherAcces(supabase, user.id, { site: sf.site });
+  if (!choix.acces) {
+    // Le motif et la tâche permettent au tableau de bord d'afficher le message exact (accès absent, ou non utilisé)
+    if (!dossierId) redirect(`/espace/tableau?manque=${encodeURIComponent(siteNomme(sf.site) ? String(sf.site).trim() : "votre logiciel")}&motif=${encodeURIComponent(choix.motif)}&tache=${encodeURIComponent(String(sf.id))}`);
+    await noter(supabase, dossierId, messageAccesManquant(sf.titre, sf.site, choix.motif), "ia");
     revalidatePath(`/espace/dossiers/${dossierId}`);
     return;
   }
-  const missionId = await missionDepuisSavoir(supabase, user.id, { ...sf, acces_id: acces.id }, "manuel", dossierId);
-  if (dossierId) await noter(supabase, dossierId, `Tâche Miya lancée : ${sf.titre}.`);
+  // Jamais deux fois la même opération sur un dossier : la mission déjà en cours est ouverte
+  const deja = dossierId ? await missionEnCoursDuDossier(supabase, user.id, dossierId, { type: "executer_savoir_faire", savoirFaireId: sf.id }) : null;
+  if (deja) {
+    await noter(supabase, dossierId, `« ${sf.titre} » est déjà en cours sur ce dossier : je ne la lance pas une deuxième fois.`, "ia");
+    redirect(`/espace/missions/${deja}`);
+  }
+  // Depuis un dossier, la mission emporte le dossier ; les autorisations du magasin s'appliquent toujours
+  const missionId = await missionDepuisSavoir(supabase, user.id, { ...sf, acces_id: choix.acces.id }, "manuel", dossierId,
+    "", [], undefined, { autorisations: true });
+  // Pas de mission (le magasin s'en occupe lui-même) : le message est déjà dans le fil du dossier
+  if (dossierId && missionId) await noter(supabase, dossierId, `Tâche Miya lancée : ${sf.titre}.`);
+  if (dossierId) revalidatePath(`/espace/dossiers/${dossierId}`);
   if (missionId) redirect(`/espace/missions/${missionId}`);
+  // Depuis le tableau de bord, sans mission : la tâche « à faire par vous » et son motif sont dans la liste de tâches
+  if (!dossierId) {
+    revalidatePath("/espace", "layout");
+    redirect("/espace/a-traiter");
+  }
 }
 
 // ---------------------------------------------------------------- Missions du robot navigateur
@@ -1549,7 +1814,7 @@ export async function etatMission(id: string): Promise<EtatMission | null> {
  */
 export async function relancerMission(id: string) {
   const { supabase, user } = await requireUser();
-  const { data: m } = await supabase.from("missions").select("id, statut").eq("id", id).maybeSingle();
+  const { data: m } = await supabase.from("missions").select("id, statut, instructions, journal, donnees").eq("id", id).maybeSingle();
   if (!m) return;
   if (m.statut === "pause_budget") {
     const { data: dispo, error } = await createAdminClient().rpc("ia_disponible", { p_owner: user.id, p_operation: m.id });
@@ -1558,8 +1823,12 @@ export async function relancerMission(id: string) {
       redirect("/espace/missions?info=budget");
     }
   }
-  await supabase.from("missions").update({ statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString() })
-    .eq("id", id).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget", "annulee"]);
+  // Mission déjà commencée : consulter d'abord l'état réel, ne jamais recommencer un dépôt au résultat incertain.
+  // Le statut lu est revérifié : deux reprises simultanées n'en font qu'une.
+  await supabase.from("missions").update({
+    statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
+    ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
+  }).eq("id", id).eq("statut", m.statut).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget", "annulee"]);
   revalidatePath("/espace/missions");
   revalidatePath(`/espace/missions/${id}`);
 }
@@ -1570,14 +1839,16 @@ export async function relancerMission(id: string) {
  */
 export async function verifierEtReprendreMission(id: string) {
   const { supabase, user } = await requireUser();
-  const { data: m } = await supabase.from("missions").select("statut, donnees").eq("id", id).maybeSingle();
+  const { data: m } = await supabase.from("missions").select("statut, donnees, instructions").eq("id", id).maybeSingle();
   if (!m || m.statut !== "besoin_humain") return;
   const donnees = { ...((m.donnees ?? {}) as Record<string, unknown>) };
   const reprise = donnees.reprise as Record<string, unknown> | undefined;
   if (!reprise?.attente_verification) return;
   donnees.reprise = { ...reprise, attente_verification: false, verifiee: true, verifiee_par: user.id, verifiee_le: new Date().toISOString() };
-  await supabase.from("missions").update({ statut: "en_attente", tentatives: 0, donnees, updated_at: new Date().toISOString() })
-    .eq("id", id).eq("statut", "besoin_humain");
+  // Reprise prudente : l'état réel d'abord, jamais un dépôt au résultat incertain recommencé
+  await supabase.from("missions").update({
+    statut: "en_attente", tentatives: 0, donnees, instructions: instructionsDeReprise(m.instructions as string | null), updated_at: new Date().toISOString(),
+  }).eq("id", id).eq("statut", "besoin_humain");
   revalidatePath("/espace/missions");
 }
 
@@ -1585,7 +1856,21 @@ export async function verifierEtReprendreMission(id: string) {
 export async function majMagasin(form: FormData) {
   const { supabase, user } = await requireUser();
   const champs = ["nom", "adresse", "siret", "numero_adeli", "finess", "telephone", "email", "mentions_facture"];
-  await supabase.from("magasins").update(Object.fromEntries(champs.map((c) => [c, txt(form, c)]))).eq("owner_id", user.id);
+  const valeurs = Object.fromEntries(champs.map((c) => [c, txt(form, c)]));
+  const { data: avant } = await supabase.from("magasins").select("nom, adresse, siret, numero_adeli, finess, telephone, email, mentions_facture, parametres").eq("owner_id", user.id).maybeSingle();
+  const { error } = await supabase.from("magasins").update(valeurs).eq("owner_id", user.id);
+  // La correction est aussi reportée dans les réglages que le robot lit, par fusion : seuls les champs changés
+  const reglages = avant && !error
+    ? identiteDansParametres(avant.parametres as Record<string, unknown> | null, avant, valeurs, new Date().toISOString())
+    : null;
+  // Le texte en clair des réponses (« reglages_magasin »), lu lui aussi par le robot, est refait avec la correction :
+  // une seule valeur partout. Catalogue illisible : l'ancien texte est gardé tel quel.
+  if (reglages?.reglages_magasin && typeof reglages.reglages_magasin === "object") {
+    try {
+      reglages.reglages_magasin = reglagesEnClair(await catalogueInscription(user.id, true), reponsesDepuis(reglages).reponses);
+    } catch { /* texte d'avant gardé */ }
+  }
+  if (reglages) await supabase.from("magasins").update({ parametres: reglages }).eq("owner_id", user.id);
   revalidatePath("/espace", "layout");
 }
 
@@ -1626,17 +1911,38 @@ export async function enregistrerPointDepart(id: string | null, form: FormData) 
   const champ = txt(form, "condition_champ");
   const valeur = txt(form, "condition_valeur");
   const magasinsIds = [...new Set(form.getAll("magasins").map(String))].filter(Boolean);
+  // Ce qui est déjà enregistré : un champ, une pièce ou un réglage que le formulaire ne présente pas garde sa valeur.
+  const { data: existant } = id ? await supabase.from("points_depart").select("requis, documents, condition_information")
+    .eq("id", id).eq("owner_id", user.id).maybeSingle() : { data: null };
+  let niveaux: ReturnType<typeof repartirReglages> | null = null;
+  if (form.has("reglages")) {
+    let brut: unknown = null;
+    try { brut = JSON.parse(txt(form, "reglages")); } catch { /* refusé juste après */ }
+    const saisis = reglagesSchema.safeParse(brut);
+    if (!saisis.success) return { ok: false, message: "Vérifiez le niveau de chaque champ et de chaque pièce." };
+    niveaux = repartirReglages(existant ?? { requis: [], documents: [], condition_information: null }, saisis.data);
+  }
+  const etapeEntree = form.has("etape_entree") ? txt(form, "etape_entree") || null : undefined;
   const lu = pointSchema.safeParse({
     nom: txt(form, "nom"), description: txt(form, "description"), objectif: txt(form, "objectif"), processus_id: processusId,
-    requis: lignesExigences("requis"), documents: lignesExigences("documents"), deja_realise: txt(form, "deja_realise"),
+    requis: niveaux?.requis ?? lignesExigences("requis"), documents: niveaux?.documents ?? lignesExigences("documents"), deja_realise: txt(form, "deja_realise"),
     position: txt(form, "position"), magasin_id: null, magasins_ids: magasinsIds, actif: form.has("actif"), publie: form.has("publie"),
-    contexte: txt(form, "contexte"), condition_information: champ || valeur ? { champ, valeur } : null,
+    contexte: txt(form, "contexte"), condition_information: champ || valeur ? { champ, valeur } : null, etape_entree: etapeEntree,
   });
   if (!lu.success) return { ok: false, message: "Vérifiez le nom, le processus et les prérequis du point de départ." };
   const p = lu.data;
   if (p.condition_information && !p.requis.includes(p.condition_information.champ)) {
     return { ok: false, message: "La condition doit utiliser une information nécessaire de ce point de départ." };
   }
+  // « Facultatif » et « Requis si… » vont dans condition_information. Sans condition, on ne les écrit que si
+  // « Nouvelle vente » sait les lire sans bloquer la vente ; sinon les réglages déjà enregistrés sont gardés
+  // tant que le départ a une condition, et la colonne est vidée quand il n'en a plus (elle bloquerait ses ventes).
+  const tolerante = lectureTolerante(conditionsManquantes);
+  const finsEcrites = Boolean(niveaux) && (Boolean(p.condition_information) || tolerante);
+  const finsVoulues = Boolean(niveaux && (niveaux.fins.facultatifs.length || Object.keys(niveaux.fins.requis_si).length));
+  const ligne = { ...p, condition_information: conditionInformation(existant?.condition_information, p.condition_information ?? null, finsEcrites ? niveaux!.fins : undefined, tolerante) };
+  const enAttente = finsVoulues && !finsEcrites
+    ? " « Facultatif » et « Requis si… » ne sont pas encore enregistrés : « Nouvelle vente » ne sait pas encore les lire sans bloquer la vente." : "";
   if (magasinsIds.length) {
     const { data: magasins } = await createAdminClient().from("magasins").select("owner_id").in("owner_id", magasinsIds);
     if (new Set(magasins?.map((magasin) => magasin.owner_id)).size !== magasinsIds.length) {
@@ -1686,7 +1992,7 @@ export async function enregistrerPointDepart(id: string | null, form: FormData) 
     if (erreurs.length) return { ok: false, message: erreurs.join(" ") };
     brouillons.push({ id: processusId, titre, description: txt(form, "processus_description").slice(0, 1500),
       etapes, procedure: procedureDepuisEtapes(etapes, new Map(noeuds.map((n) => [n.id, n]))), declencheur: "manuel", publie: p.publie });
-    const { error } = await supabase.rpc("composer_point_depart", { p_point: p, p_id: id, p_briques: brouillons });
+    const { error } = await supabase.rpc("composer_point_depart", { p_point: ligne, p_id: id, p_briques: brouillons });
     if (error) return { ok: false, message: "Le point de départ et ses nouvelles tâches n’ont pas été enregistrés." };
   } else {
     const { data: t } = await supabase.from("savoir_faire").select("id, publie, declencheur, procedure, etapes").eq("id", p.processus_id)
@@ -1694,13 +2000,13 @@ export async function enregistrerPointDepart(id: string | null, form: FormData) 
     if (!t || (p.publie && (!etapesDe(t).length || (!t.publie && !(magasinsIds.length === 1 && magasinsIds[0] === user.id))))) {
       return { ok: false, message: "Pour publier ce départ, choisissez un processus renseigné et publié, ou limitez-le à votre magasin." };
     }
-    const action = id ? supabase.from("points_depart").update(p).eq("id", id).eq("owner_id", user.id) : supabase.from("points_depart").insert(p);
+    const action = id ? supabase.from("points_depart").update(ligne).eq("id", id).eq("owner_id", user.id) : supabase.from("points_depart").insert(ligne);
     const { data, error } = await action.select("id").maybeSingle();
     if (error || !data) return { ok: false, message: "Point de départ non enregistré. Vérifiez la disponibilité du catalogue." };
   }
   revalidatePath("/espace/admin/taches/points-de-depart");
   revalidatePath("/espace/vente");
-  return { ok: true, message: "Point de départ enregistré." };
+  return { ok: true, message: `Point de départ enregistré.${enAttente}` };
 }
 
 export async function creerBriqueProcessus(form: FormData) {

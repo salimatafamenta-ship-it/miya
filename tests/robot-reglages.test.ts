@@ -62,7 +62,7 @@ test("tout arrive en clair : autorisations, réglages, grilles, réponses de fic
   assert.match(t, /Sans réponse du magasin \(.*\) : aucune autorisation/);
   // Réglages simples, avec la question posée à l'opticien
   assert.match(t, /Réglages du magasin \(réponses de l'opticien à l'inscription, à respecter\) :/);
-  assert.match(t, /\[Votre logiciel et vos plateformes\]\n- Quel logiciel utilisez-vous \? → Logiciel d'essai/);
+  assert.match(t, /\[Votre logiciel\]\n- Quel logiciel utilisez-vous \? → Logiciel d'essai/);
   // Grille de prix de vente, ligne par ligne
   assert.match(t, /Grilles de prix de vente du magasin/);
   assert.match(t, /\[Verrier Essai\] Panier A · Unifocaux\n- Unifocal essai \| indice 1\.5 → prix de vente TTC par verre : 63/);
