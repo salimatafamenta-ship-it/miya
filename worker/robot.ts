@@ -803,6 +803,11 @@ async function executerMission(m: MissionAvecBail) {
   detacher.push(() => contexte.off("page", surNouvelOnglet));
   // Onglets où le robot est passé, du plus ancien au plus récent : pour revenir au précédent quand l'actuel se ferme
   const historiqueOnglets: Page[] = [page];
+  // Site ouvert par ouvrir_site dans chaque onglet : retrouvé au retour sur l'onglet même si son adresse a changé
+  // (ex. accès enregistré « gmail.com », onglet sur « mail.google.com »)
+  // Le site retenu sert tant que l'onglet reste sur la même adresse d'hôte ; ailleurs, l'adresse décide d'abord.
+  const siteDeOnglet = new WeakMap<Page, { site: typeof site; hote: string }>();
+  const hoteDeOnglet = (p: Page) => { try { return new URL(p.url()).hostname.toLowerCase(); } catch { return ""; } };
   // À dire à l'IA dans le résultat de l'action suivante (fichiers joints, changement d'onglet pendant une prise en main)
   const avis: string[] = [];
   // Reprise après une pause de budget : les documents déjà récupérés et le journal sont repris tels quels
@@ -866,7 +871,9 @@ async function executerMission(m: MissionAvecBail) {
     detacher.push(() => { p.off("filechooser", surFichier); p.off("download", surTelechargement); p.off("response", surReponse); });
   };
   if (!parcoursSurveille) {
-    brancher(page);
+    // Tous les onglets déjà ouverts (le Chrome du magasin garde ceux d'une mission précédente, ex. la messagerie),
+    // puis chaque onglet qui s'ouvrira
+    for (const p of contexte.pages()) if (!p.isClosed()) brancher(p);
     contexte.on("page", brancher);
     detacher.push(() => contexte.off("page", brancher));
   }
@@ -913,7 +920,8 @@ async function executerMission(m: MissionAvecBail) {
     await p.waitForLoadState("domcontentloaded", { timeout: 10_000 }).catch(() => {});
     // Onglet d'un site de la mission (ex. la messagerie) : les garde-fous jugent ses boutons pour ce site.
     // Aperçu ou PDF hors des sites connus : le site où le robot était reste le même.
-    const s = siteDeLAdresse(p.url(), sites);
+    const retenu = siteDeOnglet.get(p);
+    const s = (retenu && retenu.hote === hoteDeOnglet(p) ? retenu.site : null) ?? siteDeLAdresse(p.url(), sites) ?? retenu?.site;
     if (s) site = s;
   };
   /**
@@ -1984,6 +1992,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             }
             site = cible;
             await attendreStabilisationPage(page, 10_000);
+            siteDeOnglet.set(page, { site: cible, hote: hoteDeOnglet(page) });
             journal.push({ t: new Date().toISOString(), texte: `🌐 Ouvre ${cible.nom}` });
             await diffuser();
             texte = `Site « ${cible.nom} » ouvert (les autres onglets restent ouverts). Consignes pour ce site : ${cible.consignes || "aucune"}. Prends une capture d'écran.`;
@@ -2010,7 +2019,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             if (action === "fermer") {
               // Jamais le dernier onglet, ni le dernier onglet du logiciel du magasin
               const logiciels = sites.filter((s) => s.type === "logiciel");
-              const refusOnglet = refusFermeture(ouverts.map((p) => ({ logiciel: !!siteDeLAdresse(p.url(), logiciels) })), n - 1);
+              const refusOnglet = refusFermeture(ouverts.map((p) => ({ logiciel: !!siteDeLAdresse(p.url(), logiciels) || siteDeOnglet.get(p)?.site.type === "logiciel" })), n - 1);
               if (refusOnglet) { texte = refusOnglet; erreur = true; break; }
               const titre = await titreDe(cible);
               const etaitActuel = cible === page;
