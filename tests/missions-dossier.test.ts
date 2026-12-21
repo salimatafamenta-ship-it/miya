@@ -247,3 +247,9 @@ test("autorisations : un parcours de suivi n'a pas d'opération principale, une 
   assert.equal(operationsDuSavoir({ id: "x" }).principale, null);
   assert.equal(operationDuType("archiver_document"), null);
 });
+
+test("contexte : une mission lancée plus tard depuis le dossier reçoit les questions ajoutées à la vente", () => {
+  const t = contexteDossier({ dossier: { titre: "DURAND", champs: { vente: { questionsAjoutees: [{ libelle: "Nom du parrain", valeur: "M. Martin", consigne: "Le noter" }] } } } });
+  assert.match(t, /- Nom du parrain : M\. Martin\. Ce que Miya doit en faire : Le noter/);
+  assert.doesNotMatch(contexteDossier({ dossier: { titre: "X", champs: {} } }), /parrain/);
+});

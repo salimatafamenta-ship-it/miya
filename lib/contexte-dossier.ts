@@ -4,6 +4,7 @@ import { CHAMPS, ETAPE_LIBELLE } from "./dossiers";
 import { consigneCommande, estChoixVente } from "./vente";
 import { siteNomme } from "./versions-action";
 import { etatEnvoi } from "./statut-demande";
+import { lignesQuestionsDuDossier } from "./formulaire-vente";
 
 export type DossierMission = { titre: string; type?: string | null; etape?: string | null; champs?: unknown };
 export type PecMission = {
@@ -133,6 +134,7 @@ export function contexteDossier(d: { dossier: DossierMission; pec?: PecMission |
     infos.length ? `Informations données au départ du parcours :\n${infos.join("\n")}` : "",
     choix && `Choix de la vente : ${choix}.`,
     depart && `Point de départ choisi à la vente : ${depart}.`,
+    lignesQuestionsDuDossier(d.dossier.champs),
     v ? consigneCommande(v) : null,
     lignePec(d.pec),
     pieces.length

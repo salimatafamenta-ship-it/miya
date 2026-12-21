@@ -1833,11 +1833,19 @@ export async function relancerMission(id: string) {
       redirect("/espace/missions?info=budget");
     }
   }
+  // « Miya prépare, je valide » : le bouton de validation de l'opticien accorde le geste que le robot attend.
+  // Seul ce chemin écrit l'accord ; une relance depuis la conversation ne le fait jamais.
+  const donneesLues = (m.donnees ?? {}) as Record<string, unknown>;
+  const geste = donneesLues.validation_geste as Record<string, unknown> | undefined;
+  const accord = m.statut === "a_valider" && geste?.etat === "demandee"
+    ? { donnees: { ...donneesLues, validation_geste: { ...geste, etat: "accordee", accordee_le: new Date().toISOString(), accordee_par: user.id } } }
+    : {};
   // Mission déjà commencée : consulter d'abord l'état réel, ne jamais recommencer un dépôt au résultat incertain.
   // Le statut lu est revérifié : deux reprises simultanées n'en font qu'une.
   await supabase.from("missions").update({
     statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
     ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
+    ...accord,
   }).eq("id", id).eq("statut", m.statut).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget", "annulee"]);
   revalidatePath("/espace/missions");
   revalidatePath(`/espace/missions/${id}`);

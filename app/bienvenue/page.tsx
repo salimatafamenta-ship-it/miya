@@ -4,6 +4,9 @@ import { objet, reponsesDepuis } from "@/lib/inscription";
 import { pourOpticien } from "@/lib/formulaires";
 import { Inscription } from "./Inscription";
 
+// Miya peut lire une photo ou un PDF de grille pendant l'import (action lireGrilleDocument)
+export const maxDuration = 300;
+
 const chaines = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
 /**
