@@ -1,0 +1,8 @@
+/* « C'est bon, envoyer » après « Préparer sans envoyer » (components/EnvoyerApresPreparation.tsx) */
+.carte.envoi-prep { cursor: auto; gap: 12px; border-color: var(--primary); }
+.envoi-prep p { margin: 0; }
+.envoi-prep-titre { font-size: 15px; }
+.envoi-prep-resume { color: var(--muted); max-height: 9em; overflow: auto; overflow-wrap: anywhere; }
+.envoi-prep-compact { padding: 16px; }
+.envoi-prep-confirmer { gap: 8px; }
+.envoi-prep .btn { max-width: 100%; }

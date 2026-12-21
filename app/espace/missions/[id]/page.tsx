@@ -9,6 +9,13 @@ import { questionsAjouteesDeMission } from "@/lib/formulaire-taches";
 import { etatMission } from "../../actions";
 import { lancerPrevueMaintenant } from "../../confier/actions";
 import "../../confier/confier.css";
+import { EnvoyerApresPreparation } from "@/components/EnvoyerApresPreparation";
+import { evaluerMission, propsBouton } from "@/lib/envoi-apres-preparation";
+
+const dateCourte = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : ` le ${new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" }).format(d)}`;
+};
 
 export default async function MissionPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ deja?: string }> }) {
   const { id } = await params;
@@ -21,6 +28,10 @@ export default async function MissionPage({ params, searchParams }: { params: Pr
   const lancement = m?.statut === "a_valider" && estPrevue(m.donnees, maintenantParis()) ? lireLancement(m.donnees) : null;
   // Réponses aux questions ajoutées par la créatrice (Dossier existant, Tâche du magasin) ; la consigne pour Miya n'est pas affichée
   const ajoutees = questionsAjouteesDeMission(m?.donnees);
+  // Préparée sans envoyer : « C'est bon, envoyer » (ou la phrase qui dit pourquoi rien ne peut partir)
+  const envoi = await evaluerMission(supabase, user.id, id);
+  const bouton = envoi ? propsBouton(envoi.mission, envoi.evaluation) : null;
+  const accorde = envoi?.evaluation.cas === "deja_accorde" ? envoi.evaluation.le : null;
   return (
     <div className="page">
       <div className="section-tete">
@@ -37,7 +48,11 @@ export default async function MissionPage({ params, searchParams }: { params: Pr
         <h2 id="conf-infos-titre">Informations ajoutées</h2>
         <dl className="conf-connu">{ajoutees.map((a, i) => <div key={i}><dt>{a.label}</dt><dd>{a.valeur}</dd></div>)}</dl>
       </section>}
-      <MissionDirect id={id} initial={etat} />
+      {bouton && <EnvoyerApresPreparation {...bouton} />}
+      {accorde && <p className="notice" role="status"><Info size={20} strokeWidth={1.75} aria-hidden />
+        <span className="notice-texte">Envoi accordé par vous après la préparation{dateCourte(accorde)}{["en_attente", "en_cours"].includes(etat.statut) ? " : Miya reprend cette mission, rien ne part deux fois" : ""}.</span></p>}
+      {/* Remonté quand le statut change (après « Je confirme l'envoi ») : l'écran en direct se remet à suivre la mission */}
+      <MissionDirect key={etat.statut} id={id} initial={etat} />
     </div>
   );
 }
