@@ -68,6 +68,17 @@ export function emissionDe(f: FactureBrouillon, numeroLogiciel: string, aujourdh
   };
 }
 
+/**
+ * L'opticien confirme lui-même une facture préparée (mission terminée sans numéro, en échec, ou facture créée à la
+ * main) : il donne le numéro attribué par le logiciel, qui ne peut être ni vide ni la référence Miya.
+ */
+export function emissionParOpticien(f: FactureBrouillon, saisi: string, aujourdhui: string): Emission | { erreur: string } {
+  const numero = numeroValable(saisi);
+  if (!numero) return { erreur: "Indiquez le numéro de la facture tel qu'il apparaît dans le logiciel du magasin (au moins 3 caractères, dont un chiffre)." };
+  if (compact(numero) === compact(f.numero)) return { erreur: `${f.numero} est la référence de Miya : indiquez le numéro que le logiciel a attribué à la facture.` };
+  return emissionDe(f, numero, aujourdhui, null);
+}
+
 /** Factures brouillon que le logiciel a confirmées (mission terminée avec un numéro du logiciel). */
 export function facturesAEmettre(factures: readonly FactureBrouillon[], missions: readonly MissionFacturation[], aujourdhui: string): Emission[] {
   const sortie: Emission[] = [];

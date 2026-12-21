@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { facturesAEmettre, numeroFactureLogiciel, ETAPES_AVANT_FACTURE } from "../lib/facture-emission";
+import { emissionParOpticien, facturesAEmettre, numeroFactureLogiciel, ETAPES_AVANT_FACTURE, MISSIONS_ARRETEES } from "../lib/facture-emission";
 import { etapesFacture, FACTURE_PREPAREE } from "../lib/fiche-dossier";
 
 const valeur = (lignes: { label: string; valeur: string; detail?: string }[], label: string) => lignes.find((l) => l.label === label);
@@ -48,4 +48,30 @@ test("fiche : une facture brouillon dit « Facture préparée, à confirmer dans
   assert.match(sansNumero?.detail ?? "", /sans numéro de facture du logiciel/);
   const emise = valeur(etapesFacture({ numero: "F-2026-0007", statut: "emise", date_emission: "2026-12-21", details: { numero_logiciel: "FAC 004512" } }), "Émission");
   assert.equal(emise?.valeur, "Émise le 21/12/2026 · n° du logiciel FAC 004512");
+});
+
+test("fiche : la facture préparée dit quoi faire selon l'état de sa mission", () => {
+  const detail = (mission: { statut: string } | null) => valeur(etapesFacture({ numero: "F-2026-0007", statut: "brouillon" }, { mission }), "Émission")?.detail ?? "";
+  assert.match(detail({ statut: "terminee" }), /indiquez son numéro ci-dessous/);
+  assert.match(detail({ statut: "echec" }), /a échoué : relancez-la/);
+  assert.match(detail(null), /Aucune mission/);
+  assert.match(detail({ statut: "annulee" }), /Aucune mission/);
+  assert.match(detail({ statut: "en_cours" }), /Elle sera émise/);
+  // Le formulaire de confirmation n'est proposé que si la mission n'avance plus
+  assert.deepEqual(MISSIONS_ARRETEES, ["terminee", "echec", "annulee"]);
+});
+
+test("confirmation par l'opticien : numéro du logiciel exigé, jamais la référence Miya", () => {
+  const brouillon = { id: "f1", owner_id: "o1", numero: "F-2026-0007", dossier_id: "d1", date_emission: "2026-12-01", echeance: "2026-12-31", details: { total_ttc: 420 } };
+  assert.ok("erreur" in emissionParOpticien(brouillon, "", "2026-12-21"));
+  assert.ok("erreur" in emissionParOpticien(brouillon, "en attente", "2026-12-21"));
+  assert.ok("erreur" in emissionParOpticien(brouillon, "f-2026-0007", "2026-12-21"));
+  const e = emissionParOpticien(brouillon, " FAC 004512 ", "2026-12-21");
+  assert.ok(!("erreur" in e));
+  if ("erreur" in e) return;
+  assert.equal(e.numeroLogiciel, "FAC 004512");
+  assert.equal(e.missionId, null);
+  assert.equal(e.maj.statut, "emise");
+  assert.equal(e.maj.echeance, "2027-01-20");
+  assert.deepEqual(e.maj.details, { total_ttc: 420, numero_logiciel: "FAC 004512", emise_le: "2026-12-21", confirmee_par: "opticien" });
 });

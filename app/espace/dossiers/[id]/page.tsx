@@ -40,7 +40,8 @@ const LIBELLE_AGENT = new Map<string, string>([
 // Miya peut relancer un assistant depuis un commentaire : laisser le temps à Claude
 export const maxDuration = 300;
 import { CHAMPS, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER } from "@/lib/dossiers";
-import { confirmerFacturesEmises } from "@/lib/facture-emission";
+import { confirmerFacturesEmises, MISSIONS_ARRETEES } from "@/lib/facture-emission";
+import { confirmerFactureDansLogiciel } from "./facture-actions";
 import { DirectDossier } from "@/components/DirectDossier";
 import { ajouterDocumentsDossier, ajouterTacheDossier, etatMission, missionActiveDuDossier, changerEtape, creerSousDossier, dupliquerDossier, lancerTacheMiya, majChamps, majPec, relancerMission, verifierEtReprendreMission } from "../../actions";
 
@@ -118,10 +119,11 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const { id } = await params;
   const { supabase, user } = await requireUser();
 
+  // Facture brouillon dont le logiciel a donné le numéro (mission terminée) : elle devient émise, et le dossier
+  // « Facturé », avant la lecture du dossier et de ses factures
+  await confirmerFacturesEmises(supabase, user.id, id);
   const { data: d } = await supabase.from("dossiers").select("*").eq("id", id).maybeSingle();
   if (!d) notFound();
-  // Facture brouillon dont le logiciel a donné le numéro (mission terminée) : elle devient émise avant l'affichage
-  await confirmerFacturesEmises(supabase, user.id, id);
 
   const [{ data: obs }, { data: docs }, { data: taches }, { data: factures }, { data: pecs }, { data: missionsLues }] = await Promise.all([
     supabase.from("observations").select("id, auteur, auteur_nom, agent_id, genre, texte, created_at").eq("dossier_id", id),
@@ -600,8 +602,9 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
       <section className="carte" id="facturation" data-section-dossier="facturation">
         <h2>Facturation et paiements</h2>
         <Lignes lignes={[classementDossier(d.etape)]} />
-        {factures?.length ? factures.map((f) => (
-          <div key={f.id ?? f.numero} className="facture-fiche">
+        {factures?.length ? factures.map((f) => {
+          const missionFacture = missions.find((m) => m.type === "facturer_logiciel" && m.numero === f.numero) ?? null;
+          return <div key={f.id ?? f.numero} className="facture-fiche">
             <div className="facture-tete">
               <strong>{f.numero}</strong>
               <span className={`chip ${{ payee: "succes", en_retard: "attention", payee_partiel: "attention" }[f.statut as string] ?? ""}`}>{FACTURE_STATUT[f.statut] ?? f.statut}</span>
@@ -610,10 +613,20 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             <Lignes lignes={etapesFacture(f, {
               paiements: (paiements ?? []).filter((p) => p.facture_id === f.id),
               relances: (relances ?? []).filter((r) => r.facture_id === f.id),
-              mission: missions.find((m) => m.type === "facturer_logiciel" && m.numero === f.numero) ?? null,
+              mission: missionFacture,
             })} />
-          </div>
-        )) : <p className="muted">Aucune facture pour ce dossier.</p>}
+            {/* Facture préparée que le robot n'a pas confirmée (mission arrêtée ou absente) : l'opticien donne le numéro */}
+            {f.statut === "brouillon" && f.id && (!missionFacture || MISSIONS_ARRETEES.includes(missionFacture.statut)) && <details className="facture-confirmer">
+              <summary>J&apos;ai vérifié, la facture existe dans le logiciel</summary>
+              <FormulaireActionProtegee action={confirmerFactureDansLogiciel.bind(null, id, f.id)} libelle="Confirmer la facture" attente="Confirmation…">
+                <label>Numéro de la facture dans le logiciel du magasin
+                  <input name="numero_logiciel" required maxLength={80} autoComplete="off" />
+                </label>
+                <label className="case"><input type="checkbox" name="confirme" required /> Je confirme que cette facture existe dans le logiciel du magasin</label>
+              </FormulaireActionProtegee>
+            </details>}
+          </div>;
+        }) : <p className="muted">Aucune facture pour ce dossier.</p>}
         {ajoutees.facturation && <><h3>Informations ajoutées</h3><Lignes lignes={ajoutees.facturation} /></>}
       </section>
     </CadreDossier>

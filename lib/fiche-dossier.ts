@@ -364,7 +364,9 @@ export function etapesFacture(f: FactureFiche, o: {
   const resultat = objet(o.mission?.resultat);
 
   const emission = f.statut === "brouillon" ? ligne("Émission", FACTURE_PREPAREE, o.mission?.statut === "terminee"
-      ? "Mission terminée sans numéro de facture du logiciel : vérifiez la facture dans le logiciel du magasin"
+      ? "Mission terminée sans numéro de facture du logiciel : vérifiez la facture dans le logiciel du magasin, puis indiquez son numéro ci-dessous"
+      : o.mission?.statut === "echec" ? "La mission de facturation a échoué : relancez-la, ou indiquez ci-dessous le numéro si vous avez créé la facture vous-même"
+      : !o.mission || o.mission.statut === "annulee" ? "Aucune mission ne la crée dans le logiciel : indiquez ci-dessous son numéro une fois la facture créée"
       : "Elle sera émise quand le logiciel du magasin lui aura donné son numéro")
     : f.date_emission ? ligne("Émission", `Émise le ${jour(f.date_emission)}${texte(details.numero_logiciel) ? ` · n° du logiciel ${texte(details.numero_logiciel)}` : ""}`,
       f.echeance ? `Échéance le ${jour(f.echeance)}` : undefined)
