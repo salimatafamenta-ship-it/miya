@@ -2411,6 +2411,8 @@ i.version-point, .version-point.ecrite, .version-point.prete { display: inline-b
 .pa-pied .btn { min-height: 48px; padding-inline: 22px; font-size: 15px; }
 .pa-pied .btn.primaire { min-width: 220px; justify-content: space-between; }
 .pa-aide { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+/* Sur écran étroit ou bas, l'aide du pied reste masquée (la règle ci-dessus ne doit pas l'écraser en colonne) */
+@media (max-width: 980px), (max-height: 620px) { .pa-aide { display: none; } }
 .pa-points { display: flex; gap: 6px; }
 .pa-points i { width: 8px; height: 8px; border-radius: 999px; background: var(--border); transition: width .3s var(--ease), background .3s; }
 .pa-points i.vu { background: var(--ok); }
