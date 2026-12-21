@@ -7,7 +7,7 @@ import {
 } from "../lib/tache-confier";
 import { QUESTIONS_TACHES, lignesReponses, questionsUtiles, reponsesRetenues } from "../lib/tache-questions";
 import {
-  aLancer, estPrevue, jourSuivant, libellePrevue, lireLancement, maintenantParis, momentAtteint, premierJour, statutDeCreation,
+  aLancer, departVenteEnClair, estPrevue, lancementDeDebut, jourSuivant, libellePrevue, lireLancement, maintenantParis, momentAtteint, premierJour, statutDeCreation,
 } from "../lib/tache-lancement";
 import { CONSIGNE_SANS_ENVOI, MODE_SANS_ENVOI } from "../lib/vente";
 import { dossierDeDemande, ligneMissionTache, missionIdentique, type DemandeTache } from "../lib/tache-mission";
@@ -268,4 +268,20 @@ test("demande identique : renvoie la mission existante ; la suite d'une répéti
   assert.equal(missionIdentique(missions, "sig", true), null);
   assert.equal(missionIdentique([...missions, { id: "m3", statut: "a_valider", donnees: { tache: { signature: "sig" }, lancement: { le: "2026-12-28" } } }], "sig", true), "m3");
   assert.equal(missionIdentique(missions, "inconnue", false), null);
+});
+
+test("Nouvelle vente, début à une date et une heure : la mission part d'elle-même ce jour-là, jamais avant", () => {
+  const ici = { date: "2026-12-21", heure: "10:00" };
+  const l = lancementDeDebut({ quand: "date", valeur: "2026-12-24T14:30" }, ici);
+  assert.deepEqual(l, { le: "2026-12-24", heure: "14:30", apres: "en_attente" });
+  assert.equal(estPrevue({ lancement: l }, ici), true);
+  assert.equal(aLancer({ statut: "a_valider", donnees: { lancement: l }, journal: [] }, { date: "2026-12-24", heure: "14:00" }), false);
+  assert.equal(aLancer({ statut: "a_valider", donnees: { lancement: l }, journal: [] }, { date: "2026-12-24", heure: "14:30" }), true);
+  assert.match(departVenteEnClair(l!), /jeudi 24 décembre 2026 à 14 h 30/);
+  // Date passée, illisible, ou autre début : rien d'automatique, l'opticien lance lui-même comme avant
+  assert.equal(lancementDeDebut({ quand: "date", valeur: "2026-12-20T09:00" }, ici), null);
+  assert.equal(lancementDeDebut({ quand: "date", valeur: "demain matin" }, ici), null);
+  assert.equal(lancementDeDebut({ quand: "date", valeur: "2026-02-31T09:00" }, ici), null);
+  assert.equal(lancementDeDebut({ quand: "evenement", valeur: "accord reçu" }, ici), null);
+  assert.equal(lancementDeDebut({ quand: "pieces", valeur: "" }, ici), null);
 });

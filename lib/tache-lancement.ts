@@ -159,3 +159,21 @@ export function consigneLancement(l: Lancement): string {
   return `DATE DE DÉPART — consigne de l'opticien, plus forte que la procédure : cette mission est prévue le ${jourEnClair(l.le)}` +
     `${l.heure ? ` à partir de ${l.heure}` : ""}. Si ce jour n'est pas arrivé, ne fais rien et préviens l'opticien (demander_prise_en_main).`;
 }
+
+/**
+ * « Début souhaité : à une date et une heure » de Nouvelle vente : la mission, déjà retenue « à valider », part
+ * d'elle-même ce jour-là, à cette heure (passage horaire). Une date illisible ou déjà passée ne donne rien : la
+ * mission reste à lancer par l'opticien, comme avant.
+ */
+export function lancementDeDebut(debut: { quand: string; valeur: string }, maintenant: { date: string; heure: string }): Lancement | null {
+  if (debut.quand !== "date") return null;
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(debut.valeur.trim());
+  if (!m || !jourValide(m[1]) || !HEURE.test(m[2])) return null;
+  const l: Lancement = { le: m[1], heure: m[2], apres: "en_attente" };
+  return momentAtteint(l, maintenant) ? null : l;
+}
+
+/** Ce que l'écran dit d'une mission de Nouvelle vente prévue à une date et une heure. */
+export function departVenteEnClair(l: Lancement): string {
+  return `Elle part d’elle-même le ${jourEnClair(l.le)}${l.heure ? ` à ${l.heure.replace(":", " h ")}` : ""} (au passage horaire suivant) ; d’ici là, Miya n’y touche pas.`;
+}

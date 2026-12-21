@@ -29,6 +29,7 @@ import { libelleOperation } from "@/lib/autorisations";
 import { ecartsHabitudes, habitudesVente } from "@/lib/vente-habitudes";
 import { lireLigneLot, type ResultatLigne } from "@/lib/vente-lot";
 import { lignesQuestionsAjoutees, lireReponsesAjoutees, pagesDeLaVente } from "@/lib/formulaire-vente";
+import { departVenteEnClair, lancementDeDebut, libellePrevue, maintenantParis } from "@/lib/tache-lancement";
 import { venteRegleePubliee } from "@/lib/formulaire-vente-serveur";
 import { cleExigence, combinerPlans, conditionsManquantes, departDansParcours, DOCS_DEPART, exigencesPoints, facultativesPoints, INFOS_DEPART, instantaneProcessus, pointSchema, type Methode, type PointDepart, type TacheProcessus } from "@/lib/points-depart";
 import { conditionInformation, lectureTolerante, reglagesSchema, repartirReglages } from "@/lib/departs-createur";
@@ -388,9 +389,11 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
       return { dossierId: data.id, incomplet: true, message: "Miya n’a rien lancé : la raison est écrite dans le dossier (réglage du magasin ou demande déjà envoyée).", aller: `/espace/dossiers/${data.id}` };
     }
     const retenue = debut ? await retenirJusquauDebut(supabase, ownerId, data.id, missionId) : false;
+    // Début à une date et une heure : la mission retenue part d'elle-même ce jour-là (passage horaire)
+    const prevu = retenue ? await prevoirDepartVente(supabase, ownerId, data.id, missionId, fiche.debut) : null;
     if (sansEnvoi) await enTeteSansEnvoi(supabase, ownerId, data.id, missionId);
     const message = (sansEnvoi ? `Miya prépare « ${regle.titre} » sans rien envoyer${autorisations?.preparerSeulement ? " (votre réglage : vous vous en occupez)" : ""}.`
-      : `Mission confiée à Miya : ${regle.titre}.`) + (retenue ? ` Elle attend le début choisi : lancez-la depuis « À traiter » le moment venu.` : "");
+      : `Mission confiée à Miya : ${regle.titre}.`) + (prevu ? ` ${prevu}` : retenue ? ` Elle attend le début choisi : lancez-la depuis « À traiter » le moment venu.` : "");
     await noter(supabase, data.id, sansEnvoi ? message : `Règle Miya lancée : ${regle.titre}.`, "ia");
     return { dossierId: data.id, missionId, message, aller: vers(missionId) };
   }
@@ -410,7 +413,8 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     fichiers, { dossierId: data.id, conserver: false });
   if (res.ok && res.missionId) {
     const retenue = debut ? await retenirJusquauDebut(supabase, ownerId, data.id, res.missionId) : false;
-    return { dossierId: data.id, missionId: res.missionId, message: `Mission confiée à Miya.${retenue ? " Elle attend le début choisi : lancez-la depuis « À traiter » le moment venu." : ""}`, aller: vers(res.missionId) };
+    const prevu = retenue ? await prevoirDepartVente(supabase, ownerId, data.id, res.missionId, fiche.debut) : null;
+    return { dossierId: data.id, missionId: res.missionId, message: `Mission confiée à Miya.${prevu ? ` ${prevu}` : retenue ? " Elle attend le début choisi : lancez-la depuis « À traiter » le moment venu." : ""}`, aller: vers(res.missionId) };
   }
   if (!res.ok) {
     await supabase.from("observations").insert({ dossier_id: data.id, auteur: "opticien", texte: `Miya n'a pas pu lancer la suite : ${res.error}` });
@@ -2073,4 +2077,24 @@ export async function associerMethodeCompetence(form: FormData) {
   revalidatePath("/espace/admin/taches/points-de-depart");
   revalidatePath(`/espace/admin/taches/${competence}`);
   return { ok: true, message: "Méthode associée." };
+}
+
+/**
+ * Nouvelle vente, « Début souhaité : à une date et une heure » : la mission déjà retenue « à valider » reçoit
+ * donnees.lancement ; le passage horaire (app/api/cron) la fait partir ce jour-là, à cette heure, jamais avant.
+ * Les données existantes de la mission sont gardées (fusion). Rend la phrase à afficher, ou null (rien de changé :
+ * l'opticien la lance lui-même depuis « À traiter », comme avant).
+ */
+async function prevoirDepartVente(supabase: Db, ownerId: string, dossierId: string, missionId: string, debut: { quand: string; valeur: string }) {
+  const lancement = lancementDeDebut(debut, maintenantParis());
+  if (!lancement) return null;
+  const { data: m } = await supabase.from("missions").select("donnees").eq("id", missionId).eq("owner_id", ownerId).eq("statut", "a_valider").maybeSingle();
+  if (!m) return null;
+  const donnees = { ...((m.donnees as Record<string, unknown> | null) ?? {}), lancement };
+  const { data: fait } = await supabase.from("missions").update({ donnees })
+    .eq("id", missionId).eq("owner_id", ownerId).eq("statut", "a_valider").select("id").maybeSingle();
+  if (!fait) return null;
+  const phrase = departVenteEnClair(lancement);
+  await noter(supabase, dossierId, `${libellePrevue(lancement)}. ${phrase}`);
+  return phrase;
 }
