@@ -57,3 +57,10 @@ test("conversation : « je transmets » seulement si la consigne est partie au r
   const honnete = "La mission n'a pas accès à Google Drive : ajoutez-le dans « Sites & accès », ou déposez la facture vous-même.";
   assert.equal(reponseSansPromesse(honnete, false), honnete);
 });
+
+test("conversation : une facture absente des pièces n'empêche pas de relancer une facturation", () => {
+  const bloc = blocMoyensMissions([{ id: "m1", titre: "Facturation", statut: "echec", acces_id: "a1", document_ids: [] }], [{ id: "a1", nom: "MyEasy", type: "logiciel" }], []);
+  assert.match(bloc, /va la chercher dans le logiciel/);
+  assert.match(bloc, /n'empêche donc pas de relancer/);
+  assert.match(CONSIGNE_MOYENS, /récupère elle-même en cours de route/);
+});

@@ -20,7 +20,8 @@ const nomAcces = (a: AccesNomme) => (a.type && GENRE[a.type] ? `${a.nom} (${GENR
 
 /** Consigne ajoutée aux règles de l'assistant de la conversation. */
 export const CONSIGNE_MOYENS = `Ce que le robot peut réellement faire : une mission n'ouvre que les sites listés pour elle dans
-« Ce que chaque mission peut ouvrir et joindre », et ne joint que les pièces listées. Elle ne peut rien faire d'autre.
+« Ce que chaque mission peut ouvrir et joindre », et ne joint que les pièces listées, plus les documents qu'elle
+récupère elle-même en cours de route (voir le paragraphe qui suit cette liste : une facture du logiciel, par exemple).
 - Si le commentaire demande un site ou un outil absent de la liste de la mission (par exemple un Google Drive, une
   messagerie, une plateforme ou un site qui n'est pas enregistré dans « Sites & accès »), dis-le clairement dans
   « reponse » : la mission n'y a pas accès. N'écris pas « C'est noté », ne promets pas que le robot le fera, et ne mets
@@ -28,6 +29,17 @@ export const CONSIGNE_MOYENS = `Ce que le robot peut réellement faire : une mis
   « Sites & accès » puis relancer la mission, ou le faire vous-même.
 - N'écris « je transmets » que si tu choisis "consigne_mission" ou "relancer_mission" avec une consigne, pour une
   mission qui peut encore la recevoir.`;
+
+/**
+ * Ce que le robot fait des pièces pendant une mission (worker/robot.ts, lib/facture-pdf.ts, lib/pieces-reprise.ts) :
+ * dit à la conversation pour qu'elle ne refuse pas de relancer une facturation « faute de facture dans les pièces ».
+ */
+export const PIECES_EN_COURS_DE_MISSION = "Pendant une mission, un document ouvert ou téléchargé sur un site est rangé " +
+  "dans les documents du dossier et peut être joint dans la même mission. Dans une mission de facturation, si la facture " +
+  "n'est pas déjà dans les documents du dossier, le robot va la chercher dans le logiciel (aperçu ou impression), elle " +
+  "est rangée dans le dossier, puis il la joint à l'e-mail ; il n'envoie jamais l'e-mail sans elle. À chaque relance, " +
+  "les documents actuels du dossier rejoignent les pièces de la mission. Une facture absente des pièces n'empêche donc " +
+  "pas de relancer : si le fil dit le contraire, c'est dépassé.";
 
 /**
  * Le bloc du contexte : pour chaque mission, les sites qu'elle peut ouvrir et les pièces qu'elle peut joindre, puis les
@@ -44,7 +56,8 @@ export function blocMoyensMissions(missions: readonly MissionMoyens[], acces: re
   });
   const enregistres = acces.map(nomAcces);
   return [
-    `Ce que chaque mission peut ouvrir et joindre (rien d'autre) :\n${lignes.join("\n") || "aucune mission"}`,
+    `Ce que chaque mission peut ouvrir et joindre au départ :\n${lignes.join("\n") || "aucune mission"}`,
+    PIECES_EN_COURS_DE_MISSION,
     `Sites enregistrés dans « Sites & accès » du magasin : ${enregistres.join(", ") || "aucun"}`,
   ].join("\n");
 }
