@@ -7,9 +7,10 @@
 // Testé dans tests/facture-emission.test.ts.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { numeroValable } from "./robot-resultat";
+import { ETAPES_AVANT_FACTURE, retrouverFacturesLogiciel } from "./facture-logiciel";
 
 /** Étapes du dossier qui précèdent la facture : seules celles-ci passent à « Facturé · attente paiement ». */
-export const ETAPES_AVANT_FACTURE = ["processus", "pec_a_faire", "devis", "commande", "a_facturer"];
+export { ETAPES_AVANT_FACTURE };
 
 import { FACTURE_PREPAREE } from "./fiche-dossier";
 export { FACTURE_PREPAREE };
@@ -114,12 +115,21 @@ export async function appliquerEmission(db: SupabaseClient, e: Emission, proprie
 }
 
 /**
- * Passe « émise » les factures brouillon dont la mission de facturation est terminée avec un numéro du logiciel.
+ * Passe « émise » les factures brouillon dont la mission de facturation est terminée avec un numéro du logiciel, puis
+ * enregistre les factures que le robot a faites dans le logiciel sans facture préparée (retrouverFacturesLogiciel).
  * Une seule fois par facture : la mise à jour ne vise que les factures encore en brouillon.
  * `ownerId` nul : tous les magasins (client administrateur du passage quotidien) ; chaque écriture reste limitée au
  * magasin de la facture. Les brouillons les plus récents passent d'abord (200 au plus par passage).
  */
 export async function confirmerFacturesEmises(db: SupabaseClient, ownerId: string | null, dossierId?: string | null): Promise<number> {
+  const emises = await emettreBrouillons(db, ownerId, dossierId);
+  // Facture faite par le robot dans le logiciel sans facture préparée par Miya (mission de facturation arrêtée avec
+  // son numéro) : elle est enregistrée telle quelle (lib/facture-logiciel.ts). Une erreur ici n'arrête pas le reste.
+  const retrouvees = await retrouverFacturesLogiciel(db, ownerId, dossierId).catch(() => 0);
+  return emises + retrouvees;
+}
+
+async function emettreBrouillons(db: SupabaseClient, ownerId: string | null, dossierId?: string | null): Promise<number> {
   let qf = db.from("factures").select("id, owner_id, numero, dossier_id, date_emission, echeance, details")
     .eq("statut", "brouillon").not("dossier_id", "is", null);
   if (ownerId) qf = qf.eq("owner_id", ownerId);

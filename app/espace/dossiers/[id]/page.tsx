@@ -42,6 +42,7 @@ export const maxDuration = 300;
 import { CHAMPS, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER } from "@/lib/dossiers";
 import { confirmerFacturesEmises, MISSIONS_ARRETEES } from "@/lib/facture-emission";
 import { confirmerFactureDansLogiciel } from "./facture-actions";
+import { MONTANT_A_COMPLETER, montantACompleter } from "@/lib/facture-logiciel";
 import { DirectDossier } from "@/components/DirectDossier";
 import { ajouterDocumentsDossier, ajouterTacheDossier, etatMission, missionActiveDuDossier, changerEtape, creerSousDossier, dupliquerDossier, lancerTacheMiya, majChamps, majPec, relancerMission, verifierEtReprendreMission } from "../../actions";
 
@@ -625,17 +626,19 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
         <Lignes lignes={[classementDossier(d.etape)]} />
         {factures?.length ? factures.map((f) => {
           const missionFacture = missions.find((m) => m.type === "facturer_logiciel" && m.numero === f.numero) ?? null;
+          const aCompleter = montantACompleter(f.details);
           return <div key={f.id ?? f.numero} className="facture-fiche">
             <div className="facture-tete">
               <strong>{f.numero}</strong>
               <span className={`chip ${{ payee: "succes", en_retard: "attention", payee_partiel: "attention" }[f.statut as string] ?? ""}`}>{FACTURE_STATUT[f.statut] ?? f.statut}</span>
-              <small className="muted">{euro(f.montant_ttc)} · payé {euro(f.montant_paye)}</small>
+              <small className="muted">{aCompleter ? MONTANT_A_COMPLETER : euro(f.montant_ttc)} · payé {euro(f.montant_paye)}</small>
             </div>
+            {/* Sans montant connu (facture faite dans le logiciel), aucun « payé X sur 0,00 € » */}
             <Lignes lignes={etapesFacture(f, {
               paiements: (paiements ?? []).filter((p) => p.facture_id === f.id),
               relances: (relances ?? []).filter((r) => r.facture_id === f.id),
               mission: missionFacture,
-            })} />
+            }).map((l) => (aCompleter && l.label === "Règlements" && l.detail ? { ...l, detail: `Total : ${MONTANT_A_COMPLETER.toLowerCase()}` } : l))} />
             {/* Facture préparée que le robot n'a pas confirmée (mission arrêtée ou absente) : l'opticien donne le numéro */}
             {f.statut === "brouillon" && f.id && (!missionFacture || MISSIONS_ARRETEES.includes(missionFacture.statut)) && <details className="facture-confirmer">
               <summary>J&apos;ai vérifié, la facture existe dans le logiciel</summary>
