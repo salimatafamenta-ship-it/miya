@@ -338,6 +338,8 @@ export type ReponseEcrite = { question: string; valeur: string; consigne?: strin
 export function blocDemande(o: {
   genre: "dossier" | "magasin"; libre?: string; perimetre?: Perimetre | null; resultat?: Resultat | null;
   reponses: readonly ReponseEcrite[]; consigne?: string; priorite?: "normale" | "urgente"; repetition?: string;
+  /** Réponses aux questions ajoutées par la créatrice (lignesQuestionsTache), déjà écrites. */
+  ajoutees?: string | null;
 }): string {
   const lignes: string[] = [];
   if (o.genre === "magasin") lignes.push(CONSIGNE_PERIMETRE_MAGASIN);
@@ -349,6 +351,7 @@ export function blocDemande(o: {
   if (o.reponses.length) {
     lignes.push(`Réponses de l'opticien :\n${o.reponses.map((r) => `- ${r.question} ${r.valeur}${r.consigne ? ` (${r.consigne})` : ""}`).join("\n")}`);
   }
+  if (o.ajoutees) lignes.push(o.ajoutees);
   if (o.consigne) lignes.push(`Consigne complémentaire de l'opticien : ${o.consigne}`);
   if (o.priorite === "urgente") lignes.push("Priorité : urgente pour l'opticien.");
   if (o.repetition) lignes.push(`Tâche répétée ${o.repetition} : traite seulement ce qui est nouveau depuis le passage précédent, sans refaire ce qui est déjà fait.`);

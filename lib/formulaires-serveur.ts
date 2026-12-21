@@ -5,6 +5,7 @@ import { catalogueInscription } from "@/lib/inscription-serveur";
 import { ONGLETS, POURQUOI_INSCRIPTION, pagesInscription, type Reponses } from "@/lib/inscription";
 import { formulairePublie } from "@/lib/formulaires-publies";
 import { GROUPES_VENTE, baseVente } from "@/lib/formulaire-vente";
+import { GROUPES_TACHES, baseTache, estCleTache } from "@/lib/formulaire-taches";
 import {
   definitionFormulaire, etatDepuisLigne, etatVide, fusionnerOrdre, normaliser,
   type BaseFormulaire, type BlocBase, type DefinitionFormulaire, type EtatFormulaire, type Reglages,
@@ -124,6 +125,8 @@ export async function baseFormulaire(cle: string, ownerId: string): Promise<{ de
   const def = definitionFormulaire(cle);
   if (!def) return null;
   if (cle === "vente") return { definition: { ...def, groupes: GROUPES_VENTE }, base: baseVente() };
+  // « Dossier existant » et « Tâche du magasin » : leurs étapes, telles que l'écran de l'opticien les montre
+  if (estCleTache(cle)) return { definition: { ...def, groupes: GROUPES_TACHES[cle] }, base: baseTache(cle) };
   const groupes = ONGLETS.map((o) => ({ n: o.n, titre: o.titre }));
   const definition: DefinitionFormulaire = { ...def, groupes };
   try {

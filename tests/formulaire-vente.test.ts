@@ -32,7 +32,7 @@ const ecran = readdirSync(join(racine, "app/espace/vente")).filter((f) => f.ends
 
 test("la définition « vente » : six rubriques, leurs sous-pages et les champs que l'écran affiche", () => {
   assert.ok(definitionFormulaire("vente"));
-  assert.deepEqual(FORMULAIRES.map((f) => f.cle), ["inscription", "vente"]);
+  assert.deepEqual(FORMULAIRES.map((f) => f.cle), ["inscription", "vente", "dossier_existant", "tache_magasin"]);
   assert.deepEqual(GROUPES_VENTE.map((g) => g.n), [1, 2, 3, 4, 5, 6]);
   const pages = RUBRIQUES_VENTE.filter((r) => r.ecran === "un" && r.numero > 0).flatMap((r) => r.pages.map((p) => p.id));
   assert.deepEqual(BASE.blocs.map((b) => pageDuBloc(b.id)), pages);

@@ -22,6 +22,7 @@ import { lignesRegles, messageAccesManquant, reponsesDesFiches } from "@/lib/ver
 import { estChoixVente } from "@/lib/vente";
 import { etatDuParcours, signatureDemande, type EtatTache } from "@/lib/tache-confier";
 import { PROCEDURE_LIBRE, dossierDeDemande, ligneMissionTache, missionIdentique, type DemandeTache } from "@/lib/tache-mission";
+import { CLE_DOSSIER_QUESTIONS, fusionnerReponsesDossier } from "@/lib/formulaire-taches";
 import { jourSuivant, libellePrevue, lireLancement, maintenantParis, aLancer, type Lancement } from "@/lib/tache-lancement";
 
 type Db = SupabaseClient;
@@ -194,23 +195,30 @@ export async function creerMissionTache(
     const quand = enAttente ? " Elle est enregistrée en attente : lancez-la depuis « Missions de Miya » quand vous voulez."
       : prevue ? ` ${libellePrevue(prevue)}.` : "";
     await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "opticien", texte: `Tâche confiée à Miya : ${titre}.${quand}` });
-    await retenirReponses(db, ownerId, dossierId, demande.reponses, (o.maintenant ?? new Date()).toISOString().slice(0, 10));
+    await retenirReponses(db, ownerId, dossierId, demande, titre, (o.maintenant ?? new Date()).toISOString().slice(0, 10));
   }
   return { genre: "creee", missionId: data.id as string, prevue: prevue ? libellePrevue(prevue) : null };
 }
 
 /**
- * Les réponses données sont gardées dans le dossier (champs.reponses_taches), pour ne plus être redemandées :
- * fusion, jamais de remplacement des autres champs ni des autres réponses.
+ * Les réponses données sont gardées dans le dossier (champs.reponses_taches), pour ne plus être redemandées, et les
+ * réponses aux questions ajoutées par la créatrice sous leur clé à part (CLE_DOSSIER_QUESTIONS) : fusion, jamais de
+ * remplacement des autres champs ni des autres réponses.
  */
-async function retenirReponses(db: Db, ownerId: string, dossierId: string, reponses: Record<string, string>, date: string) {
-  if (!Object.keys(reponses).length) return;
+async function retenirReponses(db: Db, ownerId: string, dossierId: string, demande: DemandeTache, titre: string, date: string) {
+  const reponses = demande.reponses;
+  const ajoutees = demande.questionsAjoutees ?? [];
+  if (!Object.keys(reponses).length && !ajoutees.length) return;
   const { data: d } = await db.from("dossiers").select("champs").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
   if (!d) return;
   const champs = (d.champs && typeof d.champs === "object" ? d.champs : {}) as Record<string, unknown>;
-  const avant = (champs.reponses_taches && typeof champs.reponses_taches === "object" ? champs.reponses_taches : {}) as Record<string, unknown>;
-  const ajout = Object.fromEntries(Object.entries(reponses).map(([k, valeur]) => [k, { valeur, date }]));
-  await db.from("dossiers").update({ champs: { ...champs, reponses_taches: { ...avant, ...ajout } } }).eq("id", dossierId).eq("owner_id", ownerId);
+  const suite: Record<string, unknown> = { ...champs };
+  if (Object.keys(reponses).length) {
+    const avant = (champs.reponses_taches && typeof champs.reponses_taches === "object" ? champs.reponses_taches : {}) as Record<string, unknown>;
+    suite.reponses_taches = { ...avant, ...Object.fromEntries(Object.entries(reponses).map(([k, valeur]) => [k, { valeur, date }])) };
+  }
+  if (ajoutees.length) suite[CLE_DOSSIER_QUESTIONS] = fusionnerReponsesDossier(champs[CLE_DOSSIER_QUESTIONS], ajoutees, titre, date);
+  await db.from("dossiers").update({ champs: suite }).eq("id", dossierId).eq("owner_id", ownerId);
 }
 
 // ------------------------------------------------------------------ Le départ des missions prévues

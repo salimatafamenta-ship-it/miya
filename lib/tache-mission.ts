@@ -4,6 +4,7 @@ import { instructionsSavoir } from "./garde-mission";
 import { MODE_SANS_ENVOI } from "./vente";
 import { blocDemande, enTete, type Perimetre, type Resultat } from "./tache-confier";
 import { lignesReponses } from "./tache-questions";
+import { lignesQuestionsTache, type ReponseAjouteeTache } from "./formulaire-taches";
 import { consigneLancement, lireLancement, momentAtteint, repetitionEnClair, statutDeCreation, type Lancement } from "./tache-lancement";
 
 export type DemandeTache = {
@@ -20,6 +21,8 @@ export type DemandeTache = {
   mode: "attente" | "preparer" | "confier";
   priorite?: "normale" | "urgente";
   consigne?: string;
+  /** Réponses aux questions ajoutées par la créatrice dans l'éditeur de formulaires (lireReponsesTache). */
+  questionsAjoutees?: ReponseAjouteeTache[];
 };
 
 /** Une tâche du magasin n'a jamais de dossier, quoi que le formulaire envoie. */
@@ -71,6 +74,7 @@ export function ligneMissionTache(o: {
     genre: d.genre, libre: o.savoirFaireId ? undefined : libre || undefined, perimetre: d.perimetre, resultat: d.resultat ?? null,
     reponses: lignesReponses(d.reponses), consigne: d.consigne, priorite: d.priorite,
     repetition: o.lancement?.frequence ? repetitionEnClair(o.lancement) : undefined,
+    ajoutees: lignesQuestionsTache(d.questionsAjoutees),
   });
   const ligne = {
     owner_id: o.ownerId, acces_id: o.accesId, autres_acces_ids: [...o.autresAcces], type: "executer_savoir_faire", dossier_id: dossierDeDemande(d),
@@ -80,6 +84,7 @@ export function ligneMissionTache(o: {
       ...(o.vente ? { vente: o.vente } : {}), ...(o.versions?.length ? { versions: [...o.versions] } : {}),
       ...(sansEnvoi ? { sans_envoi: true, mode: MODE_SANS_ENVOI } : {}),
       ...(lancement ? { lancement } : {}),
+      ...(d.questionsAjoutees?.length ? { questionsAjoutees: d.questionsAjoutees } : {}),
       tache: { signature: o.signature, demande: d, en_attente: enAttente },
     },
   };
