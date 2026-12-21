@@ -2,11 +2,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  deciderGeste, estSansEnvoi, gesteEngageant, gestesFaits, intentionMission, messagePourIA, messagePourOpticien,
+  autorisationsDeLaVente, deciderGeste, estSansEnvoi, gesteEngageant, gestesFaits, intentionMission, messagePourIA, messagePourOpticien,
   validationALaReprise, type ContexteGeste,
 } from "../lib/robot-garde";
 import { PARCOURS } from "../lib/departs";
 import { OPERATIONS } from "../lib/inscription";
+import { MODE_SANS_ENVOI } from "../lib/vente";
+import { autorisationsDuChoix, autorisationsSansEnvoi } from "../lib/departs";
 
 const rep = (valeur: string) => ({ valeur, source: "opticien", date: "2026-12-19" });
 const SEULE = "Miya le fait seule", VALIDER = "Miya prépare, je valide", JAMAIS = "Jamais Miya";
@@ -139,7 +141,7 @@ test("décision : en cas de doute, la réponse la plus prudente s'applique", () 
 });
 
 test("décision : « préparer sans envoyer » refuse tout geste qui engage, même autorisé, même validé", () => {
-  assert.equal(estSansEnvoi({ vente: { mode: "preparer_sans_envoyer" } }), true);
+  assert.equal(estSansEnvoi({ vente: { mode: MODE_SANS_ENVOI } }), true);
   assert.equal(estSansEnvoi({ sans_envoi: true }), true);
   assert.equal(estSansEnvoi({ sans_envoi: "oui" }), true);
   for (const d of [{}, null, undefined, { sans_envoi: false }, { sans_envoi: "false" }, { vente: { mode: "envoyer" } }, { vente: "x" }]) assert.equal(estSansEnvoi(d), false);
@@ -231,4 +233,35 @@ test("geste : un écran qui parle à la fois d'une demande et d'une annulation g
   assert.equal(deciderGeste(g, reglages(SEULE, SEULE)).action, "continuer");
   // L'écran ne parle que de l'annulation : l'annulation seule
   assert.deepEqual(gesteEngageant(portail("Oui", { ecran: "Confirmer l'annulation ?" }))?.operations, ["auto.annuler_pec"]);
+});
+
+test("vente : « Préparer sans envoyer » est lu sur la valeur écrite par Nouvelle vente (MODE_SANS_ENVOI)", () => {
+  assert.equal(estSansEnvoi({ vente: { mode: MODE_SANS_ENVOI, choix: "pec" } }), true);
+  // Les autres boutons de la vente n'empêchent rien
+  for (const mode of ["confier", "confier_suivant", "preparer", "brouillon"]) assert.equal(estSansEnvoi({ vente: { mode } }), false, mode);
+});
+
+test("vente : les autorisations écrites pour la vente ne peuvent que rendre le robot plus prudent", () => {
+  // Le magasin laisse Miya faire seule ; la vente demande la validation avant envoi
+  const p = { parametres: { inscription: { version: 2, nouveau: true }, connaissances: { "auto.pec": rep(SEULE), "auto.facture": rep(SEULE), "auto.commande": rep(VALIDER) } }, autonomie: "validation" };
+  const lignes = autorisationsDuChoix("pec", { equipement: "Lunettes", commande: "miya", validerAvantEnvoi: true, suites: { facture: "jamais" } }, p.parametres, p.autonomie);
+  const donnees = { vente: { mode: "confier", autorisations: lignes.lignes.map(({ operation, decision }) => ({ operation, decision })) } };
+  const vente = autorisationsDeLaVente(donnees);
+  assert.equal(vente["auto.pec"], "valider");
+  assert.equal(vente["auto.facture"], "jamais");
+  assert.equal(deciderGeste(gesteEngageant(portail("Envoyer la demande")), p).action, "continuer");
+  assert.equal(deciderGeste(gesteEngageant(portail("Envoyer la demande")), { ...p, vente }).action, "valider");
+  assert.equal(deciderGeste(gesteEngageant(logiciel("Facturer")), { ...p, vente }).action, "refuser");
+  // Une vente ne peut jamais élargir : « seule » écrit pour la vente ne lève pas la validation du magasin
+  const large = autorisationsDeLaVente({ vente: { autorisations: [{ operation: "auto.commande", decision: "seule" }] } });
+  assert.equal(deciderGeste(gesteEngageant(verrier("Commander")), { ...p, vente: large }).action, "valider");
+  // Sans envoi : la vente écrit « valider » partout où le magasin disait « seule »
+  const sansEnvoi = autorisationsSansEnvoi(lignes.lignes, true).map(({ operation, decision }) => ({ operation, decision }));
+  assert.ok(Object.values(autorisationsDeLaVente({ vente: { autorisations: sansEnvoi } })).every((d) => d !== "seule"));
+  // Lignes illisibles ignorées, deux lignes pour la même opération : la plus prudente
+  assert.deepEqual(autorisationsDeLaVente({ vente: { autorisations: [null, { operation: "auto.pec" }, { operation: "auto.pec", decision: "peut-être" }] } }), {});
+  assert.deepEqual(autorisationsDeLaVente({ vente: { autorisations: [{ operation: "auto.pec", decision: "jamais" }, { operation: "auto.pec", decision: "seule" }] } }), { "auto.pec": "jamais" });
+  for (const d of [null, undefined, {}, { vente: "x" }, { vente: { autorisations: "x" } }]) assert.deepEqual(autorisationsDeLaVente(d), {});
+  // Le magasin pilote sans vente : rien ne change
+  assert.equal(deciderGeste(gesteEngageant(portail("Envoyer la demande")), { ...pilote, vente: autorisationsDeLaVente({}) }).action, "continuer");
 });

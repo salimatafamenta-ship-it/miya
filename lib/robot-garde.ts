@@ -4,6 +4,7 @@
 // Ces règles ne font que restreindre : elles n'autorisent jamais ce que le magasin n'a pas confié à Miya.
 import { decisionPour, libelleOperation, type Decision } from "./autorisations";
 import { PARCOURS } from "./departs";
+import { MODE_SANS_ENVOI } from "./vente";
 
 /** Les opérations de l'inscription (lib/inscription.ts, OPERATIONS) qu'un clic du robot peut engager. */
 export type Operation =
@@ -197,7 +198,29 @@ export function estSansEnvoi(donnees: Record<string, unknown> | null | undefined
   const v = donnees?.sans_envoi;
   if (v !== undefined && v !== null && v !== false && v !== 0 && v !== "" && v !== "false" && v !== "non") return true;
   const vente = donnees?.vente;
-  return !!vente && typeof vente === "object" && (vente as Record<string, unknown>).mode === "preparer_sans_envoyer";
+  return !!vente && typeof vente === "object" && (vente as Record<string, unknown>).mode === MODE_SANS_ENVOI;
+}
+
+const DECISIONS: readonly Decision[] = ["seule", "valider", "jamais"];
+const PRUDENCE: Record<Decision, number> = { jamais: 0, valider: 1, seule: 2 };
+
+/**
+ * Les autorisations écrites par « Nouvelle vente » pour cette vente (donnees.vente.autorisations), opération par
+ * opération. Elles sont toujours au moins aussi prudentes que la règle du magasin : le robot garde la plus prudente
+ * des deux. Une ligne illisible est ignorée (la règle du magasin s'applique).
+ */
+export function autorisationsDeLaVente(donnees: Record<string, unknown> | null | undefined): Record<string, Decision> {
+  const vente = donnees?.vente;
+  const lignes = vente && typeof vente === "object" ? (vente as Record<string, unknown>).autorisations : null;
+  const r: Record<string, Decision> = {};
+  if (!Array.isArray(lignes)) return r;
+  for (const l of lignes) {
+    const x = l && typeof l === "object" ? (l as Record<string, unknown>) : {};
+    if (typeof x.operation !== "string" || !DECISIONS.includes(x.decision as Decision)) continue;
+    const d = x.decision as Decision;
+    r[x.operation] = r[x.operation] && PRUDENCE[r[x.operation]] < PRUDENCE[d] ? r[x.operation] : d;
+  }
+  return r;
 }
 
 export type Verdict =
@@ -205,10 +228,9 @@ export type Verdict =
   | { action: "valider"; operation: Operation; motif: "autorisation" | "deja_tente" }
   | { action: "refuser"; operation: Operation | null; motif: "jamais" | "sans_envoi" | "double_clic" };
 
-const PRUDENCE: Record<Decision, number> = { jamais: 0, valider: 1, seule: 2 };
-
 /**
- * Ce que le robot fait d'un geste, avec les réglages du magasin (decisionPour de lib/autorisations.ts) :
+ * Ce que le robot fait d'un geste, avec les réglages du magasin (decisionPour de lib/autorisations.ts) et, s'il y en
+ * a, ceux de la vente (la plus prudente des deux décisions) :
  * - « préparer sans envoyer » : tout geste qui engage est refusé ;
  * - « jamais » pour une des opérations possibles : refusé, l'opticien est prévenu ;
  * - « valider », ou opération déjà tentée avant une pause : le robot s'arrête et demande la validation,
@@ -217,6 +239,8 @@ const PRUDENCE: Record<Decision, number> = { jamais: 0, valider: 1, seule: 2 };
  */
 export function deciderGeste(g: Geste | null, r: {
   parametres: Record<string, unknown> | null | undefined; autonomie?: string | null; sansEnvoi?: boolean;
+  /** Décisions écrites pour cette vente (autorisationsDeLaVente) : elles ne peuvent que rendre le robot plus prudent. */
+  vente?: Readonly<Record<string, Decision>>;
   /** Opérations que l'opticien a validées pour cette reprise de la mission. */
   validees?: readonly string[];
   /** Opérations déjà tentées pendant une exécution précédente de la mission (résultat peut-être incertain). */
@@ -226,8 +250,11 @@ export function deciderGeste(g: Geste | null, r: {
 }): Verdict {
   if (!g || !g.operations.length) return { action: "continuer", operations: [] };
   if (r.sansEnvoi) return { action: "refuser", operation: g.operations[0], motif: "sans_envoi" };
-  const decisions = g.operations.map((operation) => ({ operation, decision: decisionPour(operation, r.parametres, r.autonomie) }))
-    .sort((a, b) => PRUDENCE[a.decision] - PRUDENCE[b.decision]);
+  const decisions = g.operations.map((operation) => {
+    const magasin = decisionPour(operation, r.parametres, r.autonomie);
+    const vente = r.vente?.[operation];
+    return { operation, decision: vente && PRUDENCE[vente] < PRUDENCE[magasin] ? vente : magasin };
+  }).sort((a, b) => PRUDENCE[a.decision] - PRUDENCE[b.decision]);
   const interdit = decisions.find((d) => d.decision === "jamais");
   if (interdit) return { action: "refuser", operation: interdit.operation, motif: "jamais" };
   const validees = r.validees ?? [];
