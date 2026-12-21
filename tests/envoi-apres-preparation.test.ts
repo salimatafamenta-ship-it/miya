@@ -1,11 +1,11 @@
 // Après « Préparer sans envoyer » : le bouton « C'est bon, envoyer ». Mission reconnue ou non, instructions sans la
-// consigne « sans envoi » et avec la reprise, données de la mission qui repart. Tests GRATUITS.
+// consigne « sans envoi » et avec la reprise, autorisations du magasin relues, double clic. Tests GRATUITS, base fictive.
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   ENTETE_ENVOI_ACCORDE, EXCEPTION_SANS_ENVOI, LIGNE_VALIDATION_DONNEE, LIGNE_VALIDER_AVANT_ENVOI, NOTE_ACCORD, NOTE_ENVOI_ACCORDE, PHRASE_REPRISE,
-  accorderEnvoi, donneesPourEnvoi, evaluerEnvoi, instructionsPourEnvoi, type ContexteEnvoi, type MissionLue,
+  accorderEnvoi, donneesPourEnvoi, evaluerEnvoi, instructionsPourEnvoi, propsBouton, type ContexteEnvoi, type MissionLue,
 } from "../lib/envoi-apres-preparation";
 import { PARCOURS, autorisationsSansEnvoi, blocAutorisationsVente } from "../lib/departs";
 import { consigneDecision } from "../lib/autorisations";
@@ -132,6 +132,48 @@ test("tâche confiée pour « analyser » : rien à envoyer", () => {
   assert.equal(e.cas, "bloque");
 });
 
+// ------------------------------------------------------------------ 2. Autorisations relues
+
+test("autorisations : « seule » part, « valider » est accordée par le clic, « Je m'en occupe » reste refusée", () => {
+  const e = evaluerEnvoi(missionVente(), contexte());
+  assert.equal(e.cas, "pret");
+  if (e.cas !== "pret") return;
+  const d = donneesPourEnvoi(missionVente().donnees, e, { le: "2026-12-21T09:00:00.000Z", par: "u1" });
+  // Le robot à jour lit la validation de l'opticien pour cette mission seulement, et rien pour « Je m'en occupe »
+  const v = validationALaReprise(d.validation_geste);
+  assert.deepEqual(v.validees, ["auto.pec"]);
+  assert.ok(!v.validees.includes("auto.commande"));
+  const lignes = (d.vente as { autorisations: { operation: string; decision: string; exception?: string }[] }).autorisations;
+  assert.equal(lignes.find((l) => l.operation === "auto.visite")?.decision, "seule");
+  assert.equal(lignes.find((l) => l.operation === "auto.commande")?.decision, "jamais");
+  assert.ok(lignes.every((l) => l.exception !== EXCEPTION_SANS_ENVOI));
+});
+
+test("autorisations : la règle du magasin du jour compte (passée à « Je m'en occupe » depuis la préparation)", () => {
+  const e = evaluerEnvoi(missionVente(), contexte({ parametres: reglages({ "auto.pec": "Jamais Miya" }) }));
+  assert.equal(e.cas, "bloque");
+  assert.match(e.cas === "bloque" ? e.raison : "", /« Je m’en occupe » pour « .+ » : Miya ne l’envoie pas/);
+  // Un « valider » de la vente reste au moins « valider » même si le magasin est passé à « seule »
+  const plusSur = evaluerEnvoi(missionVente({ decisions: { "auto.pec": "valider" } }), contexte({ parametres: reglages({ "auto.pec": "Miya le fait seule" }) }));
+  assert.deepEqual(plusSur.cas === "pret" ? plusSur.accordees : null, ["auto.pec"]);
+  // Une ligne abaissée par « Préparer sans envoyer » retrouve « seule » si le magasin le permet toujours
+  const retrouve = evaluerEnvoi(missionVente({ decisions: { "auto.pec": "seule" } }), contexte({ parametres: reglages({ "auto.pec": "Miya le fait seule" }) }));
+  assert.deepEqual(retrouve.cas === "pret" ? retrouve.seules : null, ["auto.pec"]);
+});
+
+test("ce que le bouton affiche : ce que Miya envoie, ce que vous faites vous-même, ou la phrase sans bouton", () => {
+  const m = missionVente();
+  const pret = propsBouton(m, evaluerEnvoi(m, contexte()));
+  assert.equal(pret?.raison, null);
+  assert.ok(pret?.envoie.some((l) => /prise en charge/i.test(l)));
+  assert.ok(pret?.aVous.some((l) => /[Cc]ommander/.test(l)));
+  assert.match(pret?.resume ?? "", /^Préparé sans envoyer/);
+  const bloque = propsBouton(m, evaluerEnvoi(m, contexte({ parametres: reglages({ "auto.pec": "Jamais Miya" }) })));
+  assert.deepEqual(bloque?.envoie, []);
+  assert.match(bloque?.raison ?? "", /Je m’en occupe/);
+  assert.equal(propsBouton(m, evaluerEnvoi({ ...m, statut: "en_cours" }, contexte())), null);
+});
+
 // ------------------------------------------------------------------ 3. Instructions et données de la mission qui repart
 
 test("instructions : plus aucune consigne « sans envoi », reprise prudente en tête, fiche et autorisations normales", () => {
@@ -206,4 +248,93 @@ test("données : drapeaux « sans envoi » retirés, trace du clic, le reste gar
   assert.match(trace.preparation.resume, /^Préparé sans envoyer/);
   // Repassée « terminée » plus tard, elle n'est plus jamais proposée
   assert.equal(evaluerEnvoi({ ...m, donnees: d }, contexte()).cas, "deja_accorde");
+});
+
+// ------------------------------------------------------------------ 4. Double clic, deux onglets : un seul départ
+
+type Ligne = Record<string, unknown>;
+/** Base en mémoire : select / eq / not in / maybeSingle, update conditionnel, insert. Un autre magasin n'est jamais rendu. */
+function base(tables: Record<string, Ligne[]>) {
+  const ecrits: { table: string; valeurs: Ligne }[] = [];
+  const db = {
+    from(table: string) {
+      const filtres: ((l: Ligne) => boolean)[] = [];
+      let maj: Ligne | null = null;
+      const lignes = () => (tables[table] ?? []).filter((l) => filtres.every((f) => f(l)));
+      const executer = async () => {
+        await new Promise((r) => setTimeout(r, 1));
+        const trouvees = lignes();
+        if (maj) for (const l of trouvees) { Object.assign(l, maj); ecrits.push({ table, valeurs: maj }); }
+        return { data: trouvees.map((l) => ({ ...l })), error: null };
+      };
+      const q = {
+        select: () => q,
+        update: (v: Ligne) => { maj = v; return q; },
+        insert: async (v: Ligne) => { (tables[table] ??= []).push(v); ecrits.push({ table, valeurs: v }); return { data: null, error: null }; },
+        eq: (col: string, v: unknown) => { filtres.push((l) => l[col] === v); return q; },
+        not: (col: string, _op: string, liste: string) => { const l2 = liste.replace(/[()]/g, "").split(","); filtres.push((l) => !l2.includes(String(l[col]))); return q; },
+        maybeSingle: async () => { const r = await executer(); return { data: r.data[0] ?? null, error: null }; },
+        then: (ok: (r: unknown) => unknown) => executer().then(ok),
+      };
+      return q;
+    },
+  } as unknown as SupabaseClient;
+  return { db, ecrits };
+}
+
+function tablesDeTest() {
+  const m = missionVente();
+  return {
+    missions: [{ ...m, owner_id: MAGASIN, tentatives: 3 } as Ligne, { ...missionVente({ id: "autre" }), owner_id: "magasin-2" } as Ligne],
+    magasins: [{ owner_id: MAGASIN, parametres: PEC_VALIDER, autonomie: null }],
+    prises_en_charge: [], factures: [], savoir_faire: [], observations: [] as Ligne[], dossiers: [{ id: "d1", owner_id: MAGASIN }],
+  };
+}
+
+test("le clic fait repartir la même mission une seule fois, avec la note dans le dossier", async () => {
+  const tables = tablesDeTest();
+  const { db } = base(tables);
+  const r = await accorderEnvoi(db, MAGASIN, "u1", "m1", new Date("2026-12-21T09:00:00.000Z"));
+  assert.equal(r.ok, true);
+  const m = tables.missions[0];
+  assert.equal(m.statut, "en_attente");
+  assert.equal(m.tentatives, 0);
+  assert.ok(!String(m.instructions).includes(CONSIGNE_SANS_ENVOI));
+  assert.ok(String(m.instructions).startsWith(ENTETE_REPRISE));
+  assert.equal(estSansEnvoi(m.donnees as Ligne), false);
+  assert.equal(tables.observations.length, 1);
+  assert.ok(String(tables.observations[0].texte).startsWith(NOTE_ENVOI_ACCORDE));
+  assert.equal(tables.observations[0].owner_id, MAGASIN);
+});
+
+test("double clic ou deux onglets : un seul départ, une seule note", async () => {
+  const tables = tablesDeTest();
+  const { db, ecrits } = base(tables);
+  const [a, b] = await Promise.all([accorderEnvoi(db, MAGASIN, "u1", "m1"), accorderEnvoi(db, MAGASIN, "u1", "m1")]);
+  assert.equal([a, b].filter((r) => r.ok).length, 1);
+  assert.equal(ecrits.filter((e) => e.table === "missions").length, 1);
+  assert.equal(tables.observations.length, 1);
+  // Un troisième clic plus tard : déjà accordé
+  const c = await accorderEnvoi(db, MAGASIN, "u1", "m1");
+  assert.equal(c.ok, false);
+  assert.match(c.message, /déjà été accordé/);
+});
+
+test("une mission d'un autre magasin n'est ni lue ni modifiée", async () => {
+  const tables = tablesDeTest();
+  const { db, ecrits } = base(tables);
+  const r = await accorderEnvoi(db, MAGASIN, "u1", "autre");
+  assert.equal(r.ok, false);
+  assert.equal(ecrits.length, 0);
+  assert.equal(tables.missions[1].statut, "terminee");
+});
+
+test("rien ne change pour une mission qui n'est pas « sans envoi »", async () => {
+  const tables = tablesDeTest();
+  tables.missions[0].donnees = { savoir_faire_id: PARCOURS.vente_pec, vente: { mode: "confier" } };
+  const { db, ecrits } = base(tables);
+  const r = await accorderEnvoi(db, MAGASIN, "u1", "m1");
+  assert.equal(r.ok, false);
+  assert.equal(ecrits.length, 0);
+  assert.equal(tables.missions[0].statut, "terminee");
 });
