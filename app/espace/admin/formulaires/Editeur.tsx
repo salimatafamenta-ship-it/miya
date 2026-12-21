@@ -5,8 +5,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  FORMES, LARGEURS, TYPES_AJOUT, ajouterBloc, ajouterChamp, appliquerReglages, changerDeBloc, changerGroupe, deplacer, differences, masquer,
-  problemesPublication, questionsPourCondition, reglerBloc, reglerChamp, supprimer, vueEditeur,
+  FORMES, LARGEURS, TYPES_AJOUT, ajouterBloc, ajouterChamp, appliquerReglages, changerDeBloc, changerGroupe, deplacer, differences, groupesRegles, masquer,
+  problemesPublication, questionsPourCondition, reglerBloc, reglerChamp, renommerGroupe, supprimer, vueEditeur,
   type BaseFormulaire, type BlocVue, type ChampVue, type EtatElement, type EtatFormulaire, type Geste, type Largeur, type PatchChamp, type TypeAjout,
 } from "@/lib/formulaires";
 import { annulerBrouillon, enregistrerBrouillon, publierFormulaire, revenirVersionPrecedente, type ReponseFormulaire } from "./actions";
@@ -63,6 +63,24 @@ function VoirCommeOpticien({ magasins, page }: { magasins: { id: string; nom: st
   );
 }
 
+/**
+ * Nouvelle vente, « Voir comme l'opticien » : le vrai écran, sur la page choisie, avec le brouillon ou la version
+ * publiée, dans un nouvel onglet. Les envois y sont coupés.
+ */
+function VoirVente({ page }: { page: string | undefined }) {
+  const [version, setVersion] = useState("brouillon");
+  const lien = `/espace/vente/apercu?${new URLSearchParams({ ...(page ? { page } : {}), ...(version === "publie" ? { version } : {}) })}`;
+  return (
+    <div className="fm-voir">
+      <select aria-label="Version de l’aperçu" value={version} onChange={(e) => setVersion(e.target.value)}>
+        <option value="brouillon">Avec mon brouillon</option>
+        <option value="publie">Version publiée</option>
+      </select>
+      <a className="btn secondary" href={lien} target="_blank" rel="noopener" title="Le vrai écran Nouvelle vente. Rien n’y est enregistré ni envoyé.">Voir comme l’opticien</a>
+    </div>
+  );
+}
+
 /** Un texte enregistré quand on quitte le champ (ou avec Entrée pour une ligne). */
 function Texte({ label, valeur, valider, zone, aide, desactive }: { label: string; valeur: string; valider: (v: string) => void; zone?: boolean; aide?: string; desactive?: boolean }) {
   const [v, setV] = useState(valeur);
@@ -114,6 +132,8 @@ export function Editeur({ cle, titre, base, initial, disponible, probleme, magas
   const champSel = selection?.genre === "champ" ? vue.flatMap((b) => b.champs).find((c) => c.champ.id === selection.id) : undefined;
   const blocSel = selection?.genre === "bloc" ? vue.find((b) => b.bloc.id === selection.id) : champSel ? vue.find((b) => b.champs.includes(champSel)) : undefined;
   const lecture = !disponible;
+  const limites = base.limites ?? {};
+  const groupes = useMemo(() => groupesRegles(base, etat.brouillon), [base, etat.brouillon]);
 
   useEffect(() => { if (blocSel && blocSel.groupe !== groupe) setGroupe(blocSel.groupe); }, [blocSel, groupe]);
 
@@ -176,7 +196,7 @@ export function Editeur({ cle, titre, base, initial, disponible, probleme, magas
   const r = () => etatRef.current.brouillon;
 
   const duGroupe = vue.filter((b) => b.groupe === groupe);
-  const titreGroupe = (n: number) => base.groupes.find((g) => g.n === n)?.titre ?? "";
+  const titreGroupe = (n: number) => groupes.find((g) => g.n === n)?.titre ?? "";
 
   return (
     <div className="fm" data-zone={zone}>
@@ -189,6 +209,7 @@ export function Editeur({ cle, titre, base, initial, disponible, probleme, magas
         </div>
         <div className="fm-actions">
           {magasins && <VoirCommeOpticien magasins={magasins} page={blocSel?.bloc.id} />}
+          {cle === "vente" && <VoirVente page={blocSel?.bloc.id} />}
           <button type="button" disabled={lecture || occupe || !modifs.length} onClick={() => setConfirmation("publier")}>Publier</button>
           <button type="button" className="secondary" disabled={lecture || occupe || !modifs.length} onClick={() => setConfirmation("annuler")}>Annuler mes modifications</button>
           <button type="button" className="secondary" disabled={lecture || occupe || !etat.precedent} onClick={() => setConfirmation("revenir")}>Revenir à la version précédente</button>
@@ -204,7 +225,7 @@ export function Editeur({ cle, titre, base, initial, disponible, probleme, magas
       <div className="fm-corps" ref={corps}>
         <aside className="fm-structure" aria-label="Structure du formulaire">
           <div className="fm-onglets" role="tablist" aria-label="Onglets du formulaire">
-            {base.groupes.map((g) => (
+            {groupes.map((g) => (
               <button key={g.n} type="button" role="tab" aria-selected={g.n === groupe} className={g.n === groupe ? "secondary actif" : "secondary"}
                 onClick={() => { setGroupe(g.n); const premier = vue.find((b) => b.groupe === g.n); if (premier) setSelection({ genre: "bloc", id: premier.bloc.id }); }}>
                 <span className="fm-numero">{g.n}</span>{g.titre}
@@ -218,13 +239,13 @@ export function Editeur({ cle, titre, base, initial, disponible, probleme, magas
                 <li key={b.bloc.id}>
                   <button type="button" className={`secondary fm-ligne${selection?.genre === "bloc" && selection.id === b.bloc.id ? " actif" : ""}`} aria-expanded={ouvert}
                     onClick={() => setSelection({ genre: "bloc", id: b.bloc.id })}>
-                    <span className="fm-nom">{b.bloc.titre}</span><Pastilles etat={b.etat} masque={b.masque} condition={sousCondition(base, b.bloc.id)} />
+                    <span className="fm-nom">{b.bloc.titreFixe ? titreGroupe(b.groupe) : b.bloc.titre}</span><Pastilles etat={b.etat} masque={b.masque} condition={sousCondition(base, b.bloc.id)} />
                   </button>
                   {ouvert && (
                     <ul>
                       {b.champs.map((c) => (
                         <li key={c.champ.id}>
-                          <button type="button" className={`secondary fm-ligne fm-sous${selection?.id === c.champ.id ? " actif" : ""}`}
+                          <button type="button" className={`secondary fm-ligne fm-sous${selection?.genre === "champ" && selection.id === c.champ.id ? " actif" : ""}`}
                             onClick={() => setSelection({ genre: "champ", id: c.champ.id })}>
                             <span className="fm-nom">{c.champ.label}</span><Pastilles etat={c.etat} masque={c.masque} condition={sousCondition(base, c.champ.id) || !!c.ajoute?.condition} />
                           </button>
@@ -240,7 +261,10 @@ export function Editeur({ cle, titre, base, initial, disponible, probleme, magas
           {cle === "inscription" && groupe === 2 && (
             <p className="muted fm-note">Après « Voulez-vous compléter les fiches choisies ? », une fiche par plateforme, mutuelle ou verrier choisi : ses questions se règlent dans <Link href="/espace/admin/former" className="link">La norme</Link>.</p>
           )}
-          <AjoutBloc desactive={lecture} ajouter={(titre) => geste(ajouterBloc(base, r(), groupe, titre), (g) => g.id && setSelection({ genre: "bloc", id: g.id }))} groupe={titreGroupe(groupe)} />
+          {cle === "vente" && (
+            <p className="muted fm-note">« Où en est le dossier ? », la première question de Nouvelle vente, se règle dans <Link href="/espace/admin/taches/points-de-depart" className="link">Points de départ</Link>. « Plusieurs dossiers » reprend les questions ajoutées ici.</p>
+          )}
+          {!limites.blocsFixes && <AjoutBloc desactive={lecture} ajouter={(titre) => geste(ajouterBloc(base, r(), groupe, titre), (g) => g.id && setSelection({ genre: "bloc", id: g.id }))} groupe={titreGroupe(groupe)} />}
         </aside>
 
         <section className="fm-apercu" aria-label="Aperçu, tel que l’opticien le verra">
@@ -252,7 +276,7 @@ export function Editeur({ cle, titre, base, initial, disponible, probleme, magas
             <ReglerChamp key={champSel.champ.id} base={base} vue={vue} c={champSel} bloc={blocSel} lecture={lecture} geste={geste} r={r}
               apresSuppression={() => setSelection({ genre: "bloc", id: blocSel.bloc.id })} />
           ) : blocSel ? (
-            <ReglerBloc key={blocSel.bloc.id} base={base} b={blocSel} lecture={lecture} geste={geste} r={r}
+            <ReglerBloc key={blocSel.bloc.id} base={base} b={blocSel} lecture={lecture} geste={geste} r={r} titreGroupe={titreGroupe}
               ouvrir={(id) => setSelection({ genre: "champ", id })} apresSuppression={() => setSelection(duGroupe[0] && duGroupe[0].bloc.id !== blocSel.bloc.id ? { genre: "bloc", id: duGroupe[0].bloc.id } : null)} />
           ) : <p className="muted">Choisissez un bloc ou une question.</p>}
         </aside>
@@ -266,7 +290,9 @@ export function Editeur({ cle, titre, base, initial, disponible, probleme, magas
                 <h2 id="fm-confirmation">Publier ces modifications ?</h2>
                 <p className="muted">Ce qui change pour les opticiens :</p>
                 <ul className="fm-liste">{modifs.map((l, i) => <li key={i}>{l}</li>)}</ul>
-                <p className="muted">Pour un magasin déjà inscrit, une consigne ou un libellé nouveau n’est transmis à Miya qu’au prochain enregistrement de son formulaire par le magasin.</p>
+                <p className="muted">{cle === "vente"
+                  ? "Les opticiens voient la nouvelle version à la prochaine ouverture de Nouvelle vente. Les dossiers déjà créés gardent leurs réponses."
+                  : "Pour un magasin déjà inscrit, une consigne ou un libellé nouveau n’est transmis à Miya qu’au prochain enregistrement de son formulaire par le magasin."}</p>
                 {bloquants.length > 0 && (
                   <div className="fm-bloquants" role="alert">
                     <strong>À corriger avant de publier :</strong>
@@ -339,7 +365,7 @@ function ApercuBloc({ base, etat, bloc, essai, selection, choisir, titreGroupe }
         <div className="insc-page-tete">
           <div>
             <p className="insc-compteur">{titreGroupe(bloc.groupe)}{page ? ` · page ${duGroupe.indexOf(page) + 1} sur ${duGroupe.length}` : ""}</p>
-            <h2>{bloc.bloc.titre}</h2>
+            <h2>{bloc.bloc.titreFixe ? titreGroupe(bloc.groupe) : bloc.bloc.titre}</h2>
             {bloc.bloc.intro && <p className="muted">{bloc.bloc.intro}</p>}
           </div>
         </div>
@@ -368,32 +394,43 @@ function ApercuBloc({ base, etat, bloc, essai, selection, choisir, titreGroupe }
 
 type GesteProps = { base: BaseFormulaire; lecture: boolean; geste: (g: Geste, apres?: (g: Geste) => void) => void; r: () => EtatFormulaire["brouillon"] };
 
-function ReglerBloc({ base, b, lecture, geste, r, ouvrir, apresSuppression }: GesteProps & { b: BlocVue; ouvrir: (id: string) => void; apresSuppression: () => void }) {
+function ReglerBloc({ base, b, lecture, geste, r, ouvrir, apresSuppression, titreGroupe }: GesteProps & { b: BlocVue; ouvrir: (id: string) => void; apresSuppression: () => void; titreGroupe: (n: number) => string }) {
   const [label, setLabel] = useState("");
   const [type, setType] = useState<TypeAjout>("texte");
+  const limites = base.limites ?? {};
   return (
     <div className="fm-panneau">
       <div className="fm-panneau-tete"><h2>Régler ce bloc</h2><Pastilles etat={b.etat} masque={b.masque} /></div>
-      <Texte label="Titre" valeur={b.bloc.titre} desactive={lecture} valider={(v) => geste(reglerBloc(base, r(), b.bloc.id, { titre: v }))} />
+      {limites.groupesRenommables && (
+        <Texte label="Titre de la rubrique" valeur={titreGroupe(b.groupe)} desactive={lecture} valider={(v) => geste(renommerGroupe(base, r(), b.groupe, v))}
+          aide="Le nom de la rubrique dans le menu de l’opticien." />
+      )}
+      {b.bloc.titreFixe
+        ? <p className="muted fm-verrou">Cette rubrique n’a qu’une page : son titre est celui de la rubrique.</p>
+        : <Texte label={limites.groupesRenommables ? "Titre de la page" : "Titre"} valeur={b.bloc.titre} desactive={lecture} valider={(v) => geste(reglerBloc(base, r(), b.bloc.id, { titre: v }))} />}
       <Texte label="Texte d’introduction" zone valeur={b.bloc.intro ?? ""} desactive={lecture} valider={(v) => geste(reglerBloc(base, r(), b.bloc.id, { intro: v }))} />
       {b.ajoute && (
         <Choix titre="Onglet" valeur={b.groupe} options={base.groupes.map((g) => ({ id: g.n, titre: g.titre }))} desactive={lecture}
           choisir={(n) => geste(changerGroupe(base, r(), b.bloc.id, n))} />
       )}
       {base.pourquoi?.[b.bloc.id] && <Pourquoi titre="Pourquoi ce bloc ?" texte={base.pourquoi[b.bloc.id]} />}
-      {b.verrouille && <p className="muted fm-verrou">Ce bloc contient des réponses dont Miya se sert pour travailler : il ne peut pas être masqué.</p>}
+      {limites.blocsFixes
+        ? <p className="muted fm-verrou">Les pages de ce formulaire gardent leur place et restent affichées selon le dossier. Vous pouvez masquer une question facultative ou ajouter les vôtres ; elles s’affichent en fin de page.</p>
+        : b.verrouille && <p className="muted fm-verrou">Ce bloc contient des réponses dont Miya se sert pour travailler : il ne peut pas être masqué.</p>}
       <form className="fm-groupe fm-encadre" onSubmit={(e) => { e.preventDefault(); if (label.trim()) geste(ajouterChamp(base, r(), b.bloc.id, label, type), (g) => { setLabel(""); if (g.id) ouvrir(g.id); }); }}>
         <span className="fm-titre-groupe">Ajouter une question dans ce bloc</span>
         <input type="text" aria-label="La question posée à l’opticien" placeholder="La question posée à l’opticien" value={label} disabled={lecture} onChange={(e) => setLabel(e.target.value)} />
         <Choix titre="Type de réponse" valeur={type} options={TYPES_AJOUT} choisir={setType} desactive={lecture} />
         <div className="row"><button type="submit" className="petit" disabled={lecture || !label.trim()}>Ajouter la question</button></div>
       </form>
-      <div className="fm-boutons">
-        <button type="button" className="secondary petit" disabled={lecture} onClick={() => geste(deplacer(base, r(), b.bloc.id, -1))}>Monter</button>
-        <button type="button" className="secondary petit" disabled={lecture} onClick={() => geste(deplacer(base, r(), b.bloc.id, 1))}>Descendre</button>
-        <button type="button" className="secondary petit" disabled={lecture || (!b.masque && b.verrouille)} onClick={() => geste(masquer(base, r(), b.bloc.id, !b.masque))}>{b.masque ? "Réafficher" : "Masquer"}</button>
-        {b.etat === "ajoute" && <button type="button" className="secondary petit" disabled={lecture} onClick={() => geste(supprimer(base, r(), b.bloc.id), apresSuppression)}>Supprimer ce bloc</button>}
-      </div>
+      {!limites.blocsFixes && (
+        <div className="fm-boutons">
+          <button type="button" className="secondary petit" disabled={lecture} onClick={() => geste(deplacer(base, r(), b.bloc.id, -1))}>Monter</button>
+          <button type="button" className="secondary petit" disabled={lecture} onClick={() => geste(deplacer(base, r(), b.bloc.id, 1))}>Descendre</button>
+          <button type="button" className="secondary petit" disabled={lecture || (!b.masque && b.verrouille)} onClick={() => geste(masquer(base, r(), b.bloc.id, !b.masque))}>{b.masque ? "Réafficher" : "Masquer"}</button>
+          {b.etat === "ajoute" && <button type="button" className="secondary petit" disabled={lecture} onClick={() => geste(supprimer(base, r(), b.bloc.id), apresSuppression)}>Supprimer ce bloc</button>}
+        </div>
+      )}
     </div>
   );
 }
@@ -413,6 +450,10 @@ function ReglerChamp({ base, vue, c, bloc, lecture, geste, r, apresSuppression }
   const largeur: Largeur = q.large ? "large" : q.court ? "courte" : "normale";
   const deplacerOption = (i: number, j: number) => { const l = [...options]; [l[i], l[j]] = [l[j], l[i]]; regler({ options: l }); };
   const cond = ajoute?.condition;
+  const limites = base.limites ?? {};
+  // Nouvelle vente : une question d'origine garde ses choix, sa présentation, sa page et sa consigne
+  const texteSeul = !ajoute && !!limites.origineTextesSeuls;
+  const simple = !!ajoute && !!limites.ajoutsSimples;
   const pourquoi = ajoute
     ? cond ? `Seulement si « ${cibleCondition?.label ?? "une autre question"} » ${cond.valeur ? `a la réponse « ${cond.valeur} »` : "a une réponse"} (condition réglée plus bas).` : "Toujours posée. Vous pouvez la soumettre à une condition plus bas."
     : base.pourquoi?.[id] ?? "Toujours posée.";
@@ -421,12 +462,15 @@ function ReglerChamp({ base, vue, c, bloc, lecture, geste, r, apresSuppression }
     <div className="fm-panneau">
       <div className="fm-panneau-tete"><h2>Régler ce champ</h2><Pastilles etat={c.etat} masque={c.masque} /></div>
       <Pourquoi texte={pourquoi} />
-      {c.verrouille && <p className="muted fm-verrou">Miya se sert de cette réponse pour travailler : vous pouvez changer son libellé, son aide, sa présentation et sa place, mais pas la masquer ni retirer un choix d’origine.</p>}
+      {c.verrouille && <p className="muted fm-verrou">{texteSeul
+        ? "Miya se sert de cette réponse pour travailler : vous pouvez changer son libellé, son aide et sa place dans son groupe de champs, mais pas la masquer."
+        : "Miya se sert de cette réponse pour travailler : vous pouvez changer son libellé, son aide, sa présentation et sa place, mais pas la masquer ni retirer un choix d’origine."}</p>}
+      {texteSeul && !c.verrouille && <p className="muted fm-verrou">Question facultative : vous pouvez changer son libellé, son aide et sa place dans son groupe de champs, ou la masquer.</p>}
       <Texte label="Libellé (la question posée)" valeur={q.label} desactive={lecture} valider={(v) => regler({ label: v })} />
       <Texte label="Texte d’aide" zone valeur={q.aide ?? ""} desactive={lecture} valider={(v) => regler({ aide: v })} />
       {ajoute && <Choix titre="Type de réponse" valeur={ajoute.type} options={TYPES_AJOUT} desactive={lecture} choisir={(t) => regler({ type: t })} />}
 
-      {aChoix && q.type !== "autonomie" && (
+      {aChoix && q.type !== "autonomie" && !texteSeul && (
         <div className="fm-groupe">
           <span className="fm-titre-groupe">Choix proposés</span>
           <ul className="fm-options">
@@ -449,18 +493,20 @@ function ReglerChamp({ base, vue, c, bloc, lecture, geste, r, apresSuppression }
             <input type="text" aria-label="Ajouter un choix" placeholder="Ajouter un choix" value={nouveau} disabled={lecture} onChange={(e) => setNouveau(e.target.value)} />
             <button type="submit" className="petit" disabled={lecture || !nouveau.trim()}>Ajouter</button>
           </form>
-          <label className="case"><input type="checkbox" checked={!!q.autre} disabled={lecture || (c.verrouille && !!c.origine?.autre)} onChange={(e) => regler({ autre: e.target.checked })} />Proposer « Autre », à préciser</label>
-          {q.deroulant
+          {!simple && <label className="case"><input type="checkbox" checked={!!q.autre} disabled={lecture || (c.verrouille && !!c.origine?.autre)} onChange={(e) => regler({ autre: e.target.checked })} />Proposer « Autre », à préciser</label>}
+          {simple ? null : q.deroulant
             ? <p className="muted">Présentée en liste déroulante à l’opticien : sa forme ne se change pas.</p>
             : <Choix titre="Forme" valeur={q.forme ?? (q.type === "multi" && q.colonnes ? "cases" : "pastilles")} options={FORMES} desactive={lecture} choisir={(f) => regler({ forme: f })} />}
-          {!q.deroulant && (q.forme === "cases" || (q.forme !== "pastilles" && q.type === "multi" && q.colonnes)) && (
+          {!simple && !q.deroulant && (q.forme === "cases" || (q.forme !== "pastilles" && q.type === "multi" && q.colonnes)) && (
             <Choix titre="Colonnes" valeur={q.colonnes ?? 3} options={[1, 2, 3, 4].map((n) => ({ id: n, titre: String(n) }))} desactive={lecture} choisir={(n) => regler({ colonnes: n })} />
           )}
         </div>
       )}
-      <Choix titre="Largeur" valeur={largeur} options={LARGEURS} desactive={lecture} choisir={(l) => regler({ largeur: l })} />
-      <Choix titre="Réponse" valeur={q.facultatif ? "f" : "o"} options={[{ id: "o", titre: "Obligatoire" }, { id: "f", titre: "Facultative" }]} desactive={lecture || c.verrouille}
-        choisir={(v) => regler({ facultatif: v === "f" })} />
+      {!texteSeul && <>
+        <Choix titre="Largeur" valeur={largeur} options={LARGEURS} desactive={lecture} choisir={(l) => regler({ largeur: l })} />
+        <Choix titre="Réponse" valeur={q.facultatif ? "f" : "o"} options={[{ id: "o", titre: "Obligatoire" }, { id: "f", titre: "Facultative" }]} desactive={lecture || c.verrouille}
+          choisir={(v) => regler({ facultatif: v === "f" })} />
+      </>}
 
       {ajoute && (
         <div className="fm-groupe">
@@ -480,12 +526,12 @@ function ReglerChamp({ base, vue, c, bloc, lecture, geste, r, apresSuppression }
         </div>
       )}
 
-      {q.type === "autonomie"
+      {texteSeul ? null : q.type === "autonomie"
         ? <p className="muted">Question d’autorisation : pas de consigne pour Miya ici, l’opticien seul décide de ce que Miya peut faire.</p>
         : <Texte label="Ce que Miya doit en faire" zone valeur={q.consigne ?? ""} desactive={lecture} valider={(v) => regler({ consigne: v })}
             aide="Une consigne en clair, que Miya lira avec la réponse de l’opticien. Exemple : « Reprendre ce nom sur les devis »." />}
 
-      <label className="fm-champ">
+      {!texteSeul && <label className="fm-champ">
         <span>Placer dans le bloc</span>
         <select value={bloc.bloc.id} disabled={lecture} onChange={(e) => geste(changerDeBloc(base, r(), id, e.target.value))}>
           {base.groupes.map((g) => (
@@ -494,7 +540,7 @@ function ReglerChamp({ base, vue, c, bloc, lecture, geste, r, apresSuppression }
             </optgroup>
           ))}
         </select>
-      </label>
+      </label>}
       <div className="fm-boutons">
         <button type="button" className="secondary petit" disabled={lecture} onClick={() => geste(deplacer(base, r(), id, -1))}>Monter</button>
         <button type="button" className="secondary petit" disabled={lecture} onClick={() => geste(deplacer(base, r(), id, 1))}>Descendre</button>

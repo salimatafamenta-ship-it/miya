@@ -153,3 +153,9 @@ fieldset.vente-bloc[hidden] { display: none !important; }
 @media (max-width: 700px) {
   .vente-lot-champs [data-champ="lot.plateforme"], .vente-lot-champs [data-champ="lot.plateforme_autre"] { grid-column: 1 / -1; }
 }
+
+/* Questions ajoutées par la créatrice : en fin de page, à la taille choisie */
+.vente-ajouts { margin-top: 4px; }
+.vente-ajouts > .vente-ajout-large, .vente-lot-communs .vente-ajout-large { grid-column: 1 / -1; }
+.vente-ajouts > .vente-ajout-court :is(input, select) { max-width: 16rem; }
+.vente-ajouts > fieldset.vente-groupe { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }

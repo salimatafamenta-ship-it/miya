@@ -2,7 +2,7 @@
 
 import { Check, ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
 import Link from "next/link";
-import { useActionState, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { Fragment, isValidElement, useActionState, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { CAS_PARTICULIERS, raccourciVente, reglagesDuChoix, type ChoixPropose } from "@/lib/departs";
 import { cleExigence, DOCS_DEPART, INFOS_DEPART, niveauxDemandes, type NiveauDemande } from "@/lib/points-depart";
 import {
@@ -14,15 +14,27 @@ import { libelleClassement, type HabitudesVente, type OrganismesVente } from "@/
 import {
   existantDuChoix, pagesVisibles, RUBRIQUES_VENTE, rubriqueDePage, typePieceDevine, type IdPage,
 } from "@/lib/vente-formulaire";
+import { titreRubrique, type VenteReglee } from "@/lib/formulaire-vente";
 import { PiecesJointes } from "@/components/PiecesJointes";
 import { lancerVente, type EtatVente } from "../actions";
 import { ChampVente, type MarqueHabitude } from "./ChampVente";
+import { useVenteReglee } from "./contexte-vente";
+import { QuestionsAjoutees } from "./QuestionsAjoutees";
+import { Rangee, ranger } from "./Rangee";
 import { CommandeVerres } from "./CommandeVerres";
 import { Mesures } from "./Mesures";
 
 /** Un choix de « Où en est le dossier ? » tel que le magasin le voit (choixPourMagasin : code et lignes de la créatrice). */
 export type DepartVente = ChoixPropose;
-export type DonneesVente = { idVente: string; departs: DepartVente[]; habitudes: HabitudesVente; organismes: OrganismesVente };
+export type DonneesVente = {
+  idVente: string; departs: DepartVente[]; habitudes: HabitudesVente; organismes: OrganismesVente;
+  /** Réglages publiés par la créatrice (sans ses consignes pour Miya) ; absents ou null : le formulaire d'origine. */
+  formulaire?: VenteReglee | null;
+  /** « Voir comme l'opticien » (créatrice) : le vrai formulaire, sans aucun envoi possible. */
+  apercu?: boolean;
+  /** Sous-page ouverte d'abord (aperçu de la créatrice). */
+  pageInitiale?: IdPage;
+};
 
 const I = { size: 20, strokeWidth: 1.75, "aria-hidden": true } as const;
 const libelleDe = (l: readonly { id: string; label: string }[], id: string) => l.find((x) => x.id === id)?.label ?? id;
@@ -31,24 +43,28 @@ const cle = (s: string) => s.trim().toLocaleLowerCase("fr").normalize("NFD").rep
 /** Les valeurs du formulaire à l'instant (première valeur de chaque nom), pour le résumé et les habitudes. */
 function lire(form: HTMLFormElement) {
   const v: Record<string, string> = {};
+  // Réponses aux questions ajoutées par la créatrice (toutes les valeurs : un choix multiple en a plusieurs)
+  const ajouts: Record<string, string[]> = {};
   let pieces = 0;
   const f = new FormData(form);
   for (const [k, x] of f) {
     if (typeof x !== "string") { if (x.size > 0) pieces++; continue; }
+    if (k.startsWith("ajout:") && x.trim()) (ajouts[k.slice(6)] ??= []).push(x);
     if (!(k in v)) v[k] = x;
   }
   // Le type de chaque pièce déposée, rangé comme le serveur le range (« Ordonnance lunettes » compte pour « Ordonnance »)
   const types = f.getAll("pieces_type").map(String);
   const typesPieces = f.getAll("pieces").flatMap((x, i) => (typeof x !== "string" && x.size > 0 ? [pieceRangee(types[i] || "Autre").type] : []));
-  return { v, pieces, typesPieces };
+  return { v, pieces, typesPieces, ajouts };
 }
 
 /** Nouvelle vente, « Un dossier à la fois » : « Où en est le dossier ? », puis les six rubriques, une sous-page à la fois. */
 export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
-  const { idVente, departs, habitudes: h, organismes: o } = donnees;
+  const { idVente, departs, habitudes: h, organismes: o, apercu = false } = donnees;
+  const reglee = useVenteReglee();
   const [etat, action, pending] = useActionState<EtatVente, FormData>(lancerVente, null);
   const form = useRef<HTMLFormElement>(null);
-  const [page, setPage] = useState<IdPage>("depart.choix");
+  const [page, setPage] = useState<IdPage>(donnees.pageInitiale ?? "depart.choix");
   const [choix, setChoix] = useState("");
   const [commandePartie, setCommandePartie] = useState("");
   const [type, setType] = useState<string>("Lunettes");
@@ -62,7 +78,7 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
   const [deuxieme, setDeuxieme] = useState(false);
   const [responsable, setResponsable] = useState<string>(h.responsable);
   const [transition, setTransition] = useState("Non");
-  const [instant, setInstant] = useState<{ v: Record<string, string>; pieces: number; typesPieces: string[] }>({ v: {}, pieces: 0, typesPieces: [] });
+  const [instant, setInstant] = useState<ReturnType<typeof lire>>({ v: {}, pieces: 0, typesPieces: [], ajouts: {} });
   const relire = () => { if (form.current) setInstant(lire(form.current)); };
   useEffect(relire, [page, choix, type, couverture, responsable, plateforme, deuxieme]);
   const v = instant.v;
@@ -173,14 +189,18 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
   const rubriques = RUBRIQUES_VENTE.filter((r) => r.ecran === "un" && r.pages.some((p) => pages.includes(p.id)));
   const rubrique = rubriqueDePage(page);
   const sousPages = rubrique.pages.filter((p) => pages.includes(p.id));
-  const section = (id: IdPage, contenu: ReactNode) => pages.includes(id) && (
+  // Questions ajoutées par la créatrice : à la fin de la sous-page (avant les boutons pour le récapitulatif)
+  const ajouts = (id: IdPage) => <QuestionsAjoutees page={id} pages={pages} valeurs={instant.ajouts} />;
+  const section = (id: IdPage, contenu: ReactNode, ajoutsALaFin = true) => pages.includes(id) && (
     <section key={id} className="vente-page stack" data-page={id} hidden={page !== id} aria-labelledby={`titre-${id}`}>
-      {contenu}
+      {reglee ? ranger(isValidElement<{ children?: ReactNode }>(contenu) && contenu.type === Fragment ? contenu.props.children : contenu, reglee.rangs) : contenu}
+      {ajoutsALaFin && ajouts(id)}
     </section>
   );
+  const intro = reglee?.pages[page]?.intro;
 
   return (
-    <form ref={form} action={action} onChange={relire} className="vente-ecran-form" aria-busy={pending || undefined}>
+    <form ref={form} action={action} onChange={relire} onSubmit={apercu ? (e) => e.preventDefault() : undefined} className="vente-ecran-form" aria-busy={pending || undefined}>
       {/* Entrée dans un champ texte envoie le formulaire par son premier bouton : désactivé, il n'envoie rien */}
       <button type="submit" disabled aria-hidden="true" tabIndex={-1} style={{ display: "none" }} />
       <input type="hidden" name="vente_id" value={idVente} />
@@ -191,8 +211,8 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
         {rubriques.map((r) => {
           const premiere = r.pages.find((p) => pages.includes(p.id))!.id;
           return <button key={r.id} type="button" className={`secondaire vente-rubrique${rubrique.id === r.id ? " actif" : ""}`} aria-current={rubrique.id === r.id ? "step" : undefined}
-            title={r.titre} onClick={() => aller(premiere)}>
-            {r.numero > 0 && <span className="vente-rubrique-num">{r.numero}</span>}{r.court}
+            title={r.numero > 0 ? titreRubrique(reglee, r.numero) : r.titre} onClick={() => aller(premiere)}>
+            {r.numero > 0 && <span className="vente-rubrique-num">{r.numero}</span>}{reglee?.rubriques[String(r.numero)] ?? r.court}
           </button>;
         })}
       </nav>
@@ -200,11 +220,12 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
       <div className="vente-colonnes">
         <div className="carte vente-section vente-principal">
           <header className="vente-page-tete">
-            <h2 id={`titre-${page}`}>{rubrique.numero > 0 ? `${rubrique.numero}. ` : ""}{rubrique.titre}</h2>
+            <h2 id={`titre-${page}`}>{rubrique.numero > 0 ? `${rubrique.numero}. ${titreRubrique(reglee, rubrique.numero)}` : rubrique.titre}</h2>
             {sousPages.length > 1 && <div className="vente-sous-pages" role="group" aria-label="Sous-pages">
               {sousPages.map((p, i) => <button key={p.id} type="button" className={`secondaire chip${p.id === page ? " actif" : ""}`} aria-current={p.id === page ? "page" : undefined}
-                onClick={() => aller(p.id)}>{rubrique.numero}.{i + 1} · {p.titre}</button>)}
+                onClick={() => aller(p.id)}>{rubrique.numero}.{i + 1} · {reglee?.pages[p.id]?.titre ?? p.titre}</button>)}
             </div>}
+            {intro && <p className="vente-aide">{intro}</p>}
           </header>
 
           {section("depart.choix", <>
@@ -236,7 +257,7 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
                   <span>{libelleDemande(n)}</span>
                   <span className={`chip${n.requis ? " attention" : ""}`}>{niveauDemande(n)}</span>
                   {!n.requis && n.niveau === "requis_si" && n.si && <small className="vente-aide">Requis si : {CONDITIONS_VENTE[n.si]}</small>}
-                  {ouSaisir(n) && <small className="vente-aide">{ouSaisir(n)}</small>}
+                  {ouSaisir(n, reglee) && <small className="vente-aide">{ouSaisir(n, reglee)}</small>}
                 </li>)}
               </ul>
               {demandes.filter((n) => n.genre === "information" && !INFOS_DEPART.some((x) => x === n.nom)).map((n) =>
@@ -266,24 +287,24 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
             {docsManquants.length > 0 && <p className="vente-garde" role="status">
               <strong>Demandé pour ce point de départ :</strong> {docsManquants.map((d) => `« ${d} »`).join(", ")}. Déposez la pièce et choisissez ce type dans la liste.
             </p>}
-            {lunettes && avecLentilles && <div className="champs-2">
+            {lunettes && avecLentilles && <Rangee className="champs-2">
               <ChampVente id="documents.ordonnance_lunettes"><input type="file" name="ordonnance_lunettes" accept="image/*,application/pdf" /></ChampVente>
               <ChampVente id="documents.ordonnance_lentilles"><input type="file" name="ordonnance_lentilles" accept="image/*,application/pdf" /></ChampVente>
-            </div>}
+            </Rangee>}
             <p className="vente-aide">L’ordonnance sert à Miya puis est rangée dans les scans de votre logiciel ; elle n’est pas gardée dans Miya (5 jours au plus si elle n’a pas pu être scannée).</p>
           </>)}
 
-          {section("client.identite", <div className="champs-2">
+          {section("client.identite", <Rangee className="champs-2">
             <ChampVente id="client.nom"><input name="nom" required autoComplete="off" /></ChampVente>
             <ChampVente id="client.prenom"><input name="prenom" autoComplete="off" /></ChampVente>
             <ChampVente id="client.naissance"><input name="naissance" type="date" /></ChampVente>
             <ChampVente id="client.telephone"><input name="telephone" type="tel" inputMode="tel" autoComplete="off" placeholder="06…" required={requise("telephone")} /></ChampVente>
             <ChampVente id="client.email"><input name="email" type="email" autoComplete="off" /></ChampVente>
             <ChampVente id="client.adresse"><input name="adresse" autoComplete="off" /></ChampVente>
-          </div>)}
+          </Rangee>)}
 
           {section("client.visite", <>
-            <div className="champs-2">
+            <Rangee className="champs-2">
               <ChampVente id="client.assure"><input name="assure" autoComplete="off" /></ChampVente>
               <ChampVente id="client.adherent"><input name="adherent" autoComplete="off" /></ChampVente>
               <ChampVente id="client.numero_client"><input name="numero_client" autoComplete="off" /></ChampVente>
@@ -291,12 +312,12 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
                 <select name="visite" defaultValue="auto">{CHOIX_VISITE.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select>
               </ChampVente>
               {(v.visite === "existante" || v.visite === "devis") && <ChampVente id="visite.reference"><input name="visite_reference" /></ChampVente>}
-            </div>
+            </Rangee>
             <p className="vente-aide">{CHAMPS_AIDE_VISITE}</p>
           </>)}
 
           {section("mutuelle.organisme", <>
-            <div className="champs-2">
+            <Rangee className="champs-2">
               <ChampVente id="mutuelle.couverture" habitude={marque("couverture", couverture, h.couverture)}>
                 <select name="couverture" value={couverture} onChange={(e) => { setCouverture(e.target.value); setGaranties(""); }}>
                   {COUVERTURES.map((c) => <option key={c}>{c}</option>)}
@@ -312,10 +333,10 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
                   <option value="directe">Facturer directement</option><option value="validation">Attendre la validation de l’opticien</option>
                 </select>
               </ChampVente>}
-            </div>
+            </Rangee>
             {sansMutuelle && choix === "pec" && <p className="error" role="alert">Sans mutuelle, il n’y a pas de demande de prise en charge à faire : choisissez « Devis ou estimation » ou une autre couverture.</p>}
             {!sansMutuelle && <>
-              <div className="champs-2">
+              <Rangee className="champs-2">
                 <ChampVente id="mutuelle.organisme" aide={mutuelle && !mutuelleConnue
                   ? "Mutuelle absente du catalogue : choisissez la plateforme « Autre » avec le nom lu sur la carte, ou « Je ne sais pas / À identifier »." : undefined}>
                   <input name="mutuelle" list="vente-mutuelles" value={mutuelle} autoComplete="off" placeholder="ex. MGEN" required={requise("mutuelle")}
@@ -338,47 +359,47 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
                     {o.reseaux.map((r) => <option key={r.nom} value={r.nom}>{r.nom}{r.duMagasin ? " (partenaire du magasin)" : ""}</option>)}
                   </select>
                 </ChampVente>}
-              </div>
+              </Rangee>
               <datalist id="vente-mutuelles">{o.mutuelles.map((m) => <option key={m.nom} value={m.nom}>{m.duMagasin ? "Votre magasin" : ""}</option>)}</datalist>
               {!o.catalogue && <p className="vente-aide">Le catalogue des organismes n’a pas pu être lu : la liste habituelle des plateformes est proposée.</p>}
-              {deuxieme ? <div className="champs-2 vente-encadre">
+              {deuxieme ? <Rangee className="champs-2 vente-encadre">
                 <ChampVente id="mutuelle2.organisme"><input name="mutuelle2" list="vente-mutuelles" autoComplete="off" /></ChampVente>
                 <ChampVente id="mutuelle2.plateforme"><select name="plateforme2" defaultValue="">{optionsPlateformes("")}</select></ChampVente>
                 <ChampVente id="mutuelle2.adherent"><input name="adherent2" autoComplete="off" /></ChampVente>
                 <div className="vente-bas"><button type="button" className="btn secondaire" onClick={() => setDeuxieme(false)}>Retirer la deuxième mutuelle</button></div>
-              </div> : <button type="button" className="btn secondaire vente-gauche" onClick={() => setDeuxieme(true)}>Ajouter une deuxième mutuelle</button>}
+              </Rangee> : <button type="button" className="btn secondaire vente-gauche" onClick={() => setDeuxieme(true)}>Ajouter une deuxième mutuelle</button>}
             </>}
           </>)}
 
           {section("mutuelle.existant", <>
-            {existant.demande && <div className="champs-2">
+            {existant.demande && <Rangee className="champs-2">
               <ChampVente id="demande.reference"><input name="pec_reference" autoComplete="off" /></ChampVente>
               <ChampVente id="demande.date"><input name="pec_date" type="date" /></ChampVente>
-            </div>}
-            {existant.accord && <div className="champs-2">
+            </Rangee>}
+            {existant.accord && <Rangee className="champs-2">
               <ChampVente id="accord.montant"><input name="accord_montant" inputMode="decimal" autoComplete="off" /></ChampVente>
               <ChampVente id="accord.date"><input name="accord_date" type="date" /></ChampVente>
               <ChampVente id="accord.validite"><input name="accord_validite" type="date" /></ChampVente>
-            </div>}
-            {existant.facture && <div className="champs-2">
+            </Rangee>}
+            {existant.facture && <Rangee className="champs-2">
               <ChampVente id="facture.numero"><input name="facture_numero" autoComplete="off" /></ChampVente>
               <ChampVente id="facture.date"><input name="facture_date" type="date" /></ChampVente>
               <ChampVente id="facture.envoyee">
                 <select name="facture_envoyee" defaultValue=""><option value="">Je ne sais pas</option><option value="oui">Oui</option><option value="non">Non</option></select>
               </ChampVente>
-            </div>}
-            {!existant.demande && !existant.accord && !existant.facture && <p className="vente-aide">La commande se précise dans « Après l’accord ».</p>}
+            </Rangee>}
+            {!existant.demande && !existant.accord && !existant.facture && <p className="vente-aide">La commande se précise dans « {nomRubrique(reglee, 5, "Après l’accord")} ».</p>}
             <p className="vente-aide">Tout est facultatif : Miya retrouve d’abord ce qui existe dans votre logiciel et sur la plateforme, et vérifie avant toute nouvelle soumission.</p>
           </>)}
 
           {section("mutuelle.exceptions", <>
             <p className="vente-aide">Pour cette vente seulement : les réglages du magasin ne changent pas.</p>
-            <div className="champs-2">
+            <Rangee className="champs-2">
               <ChampVente id="exception.rac" aide={h.racPlafond ? `Plafond du magasin : ${h.racPlafond} %.` : "Aucun plafond réglé pour le magasin."}>
                 <input name="exception_rac" inputMode="numeric" maxLength={3} autoComplete="off" placeholder={h.racPlafond || ""} />
               </ChampVente>
               <ChampVente id="exception.budget"><input name="exception_budget" inputMode="decimal" autoComplete="off" /></ChampVente>
-            </div>
+            </Rangee>
             <ChampVente id="exception.valider_avant_envoi" forme="case"><input type="checkbox" name="valider_avant_envoi" /></ChampVente>
           </>)}
 
@@ -391,15 +412,15 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
                 </label>)}
               </div>
             </ChampVente>
-            <fieldset className="vente-bloc stack" hidden={!lunettes} disabled={!lunettes}>
-            <div className="champs-2">
+            <Rangee as="fieldset" className="vente-bloc stack" hidden={!lunettes} disabled={!lunettes}>
+            <Rangee className="champs-2">
               <ChampVente id="equipement.type_optique">
                 <select name="type_optique" value={optique} onChange={(e) => setOptique(e.target.value)}>{TYPES_OPTIQUES.map((t) => <option key={t}>{t}</option>)}</select>
               </ChampVente>
               <ChampVente id="equipement.articles">
                 <select name="articles" defaultValue=""><option value="">Non précisé</option>{CHOIX_ARTICLES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select>
               </ChampVente>
-            </div>
+            </Rangee>
             <ChampVente id="equipement.avec_lentilles" forme="case">
               <input type="checkbox" name="avec_lentilles" checked={avecLentilles} onChange={(e) => setAvecLentilles(e.target.checked)} />
             </ChampVente>
@@ -408,26 +429,26 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
                 {EQUIPEMENTS_DETAIL.map((e) => <label key={e} className="vente-case"><input type="checkbox" name="equipements" value={e} /><span>{e}</span></label>)}
               </div>
             </ChampVente>
-            </fieldset>
+            </Rangee>
           </>)}
 
           {section("equipement.ordonnance", <>
-            <ChampVente id="correction.mesures" forme="groupe" libelle={estRA ? "Nouvelle correction validée" : "Correction"}
+            <ChampVente id="correction.mesures" forme="groupe" libelle={estRA ? "Nouvelle correction validée" : undefined}
               aide={estRA ? "Renouvellement adapté : saisissez la nouvelle correction ; sans elle, Miya vous la demandera avant de créer quoi que ce soit." : undefined}>
               <Mesures prefixe="" />
             </ChampVente>
-            <div className="champs-2">
+            <Rangee className="champs-2">
               <ChampVente id="ordonnance.date"><input name="ordonnance_date" type="date" /></ChampVente>
               <ChampVente id="ordonnance.prescripteur"><input name="prescripteur" autoComplete="off" /></ChampVente>
-            </div>
+            </Rangee>
           </>)}
 
           {section("equipement.articles", <>
-            <fieldset className="vente-bloc champs-2" hidden={type === "Lentilles"} disabled={type === "Lentilles"}>
+            <Rangee as="fieldset" className="vente-bloc champs-2" hidden={type === "Lentilles"} disabled={type === "Lentilles"}>
               <ChampVente id="monture.designation"><input name="monture" autoComplete="off" /></ChampVente>
               <ChampVente id="monture.prix"><input name="prix_monture" inputMode="decimal" autoComplete="off" /></ChampVente>
-            </fieldset>
-            <fieldset className="vente-bloc champs-2" hidden={!lunettes} disabled={!lunettes}>
+            </Rangee>
+            <Rangee as="fieldset" className="vente-bloc champs-2" hidden={!lunettes} disabled={!lunettes}>
               <ChampVente id="verres.designation"><input name="verres" autoComplete="off" /></ChampVente>
               <ChampVente id="verres.verrier" aide={h.verrier ? `Verrier principal du magasin : ${h.verrier}.` : undefined}>
                 <input name="verrier" list="vente-verriers" autoComplete="off" />
@@ -438,30 +459,30 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
               {transition === "Oui" && <ChampVente id="verres.couleur">
                 <select name="couleur" defaultValue={COULEURS_TRANSITION[0]}>{COULEURS_TRANSITION.map((c) => <option key={c}>{c}</option>)}</select>
               </ChampVente>}
-            </fieldset>
+            </Rangee>
             <datalist id="vente-verriers">{h.verriers.map((n) => <option key={n} value={n} />)}</datalist>
-            <fieldset className="vente-bloc champs-2" hidden={!(type === "Lentilles" || avecLentilles)} disabled={!(type === "Lentilles" || avecLentilles)}>
+            <Rangee as="fieldset" className="vente-bloc champs-2" hidden={!(type === "Lentilles" || avecLentilles)} disabled={!(type === "Lentilles" || avecLentilles)}>
               <ChampVente id="lentilles.od"><input name="lentilles_od" autoComplete="off" /></ChampVente>
               <ChampVente id="lentilles.og"><input name="lentilles_og" autoComplete="off" /></ChampVente>
               <ChampVente id="lentilles.boites"><input name="lentilles_boites" autoComplete="off" /></ChampVente>
-            </fieldset>
+            </Rangee>
           </>)}
 
           {section("apres_accord.commande", <>
             {lunettes ? <CommandeVerres responsable={responsable} modifier={setResponsable} habitude={marque("responsable", responsable, h.responsable)} />
               : <p className="vente-aide">Lentilles ou autre équipement : la commande suit les autorisations du magasin.</p>}
-            {((lunettes && responsable === RESPONSABLES_VERRES[2]) || existant.commande) && <div className="champs-2 vente-encadre">
+            {((lunettes && responsable === RESPONSABLES_VERRES[2]) || existant.commande) && <Rangee className="champs-2 vente-encadre">
               <ChampVente id="commande.fournisseur"><input name="commande_fournisseur" autoComplete="off" /></ChampVente>
               <ChampVente id="commande.reference"><input name="commande_reference" autoComplete="off" /></ChampVente>
               <ChampVente id="commande.date"><input name="commande_date" type="date" /></ChampVente>
               <ChampVente id="commande.livraison"><input name="commande_livraison" type="date" /></ChampVente>
-            </div>}
+            </Rangee>}
             {lunettes && responsable === RESPONSABLES_VERRES[3] && <ChampVente id="commande.reprise"><input name="commande_reprise" autoComplete="off" /></ChampVente>}
             {lunettes && responsable === RESPONSABLES_VERRES[0] && <ChampVente id="commande.consignes"><textarea name="commande_consignes" rows={2} maxLength={500} /></ChampVente>}
           </>)}
 
           {section("apres_accord.suite", <>
-            <div className="champs-2">
+            <Rangee className="champs-2">
               <ChampVente id="classement.quand" habitude={marqueClassement()}>
                 <select name="classement" defaultValue={h.classement.quand}><option value="">Non précisé</option>
                   {CLASSEMENTS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
@@ -481,15 +502,15 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
               <ChampVente id="devis.etat">
                 <select name="devis_etat" defaultValue=""><option value="">Non précisé</option>{ETATS_DEVIS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</select>
               </ChampVente>
-            </div>
+            </Rangee>
             <h3 className="vente-sous-titre">Qui effectue la suite ?</h3>
-            <div className="champs-2">
+            <Rangee className="champs-2">
               {SUITES_APRES_ACCORD.map((s) => <ChampVente key={s.id} id={`suite.${SUITE_ID[s.id]}`} habitude={marque(`suites.${s.id}`, v[s.champ], h.suites[s.id])}>
                 <select name={s.champ} defaultValue={h.suites[s.id]}><option value="">Selon les autorisations du magasin</option>
                   {QUI_FAIT.map((q) => <option key={q.id} value={q.id}>{q.label}</option>)}
                 </select>
               </ChampVente>)}
-            </div>
+            </Rangee>
             <p className="vente-aide">Un choix fait ici ne peut que rendre Miya plus prudente que les autorisations du magasin.</p>
           </>)}
 
@@ -509,7 +530,7 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
             </dl>
             {exceptions.length > 0 && <p className="vente-garde"><strong>Exceptions pour cette vente</strong> (les réglages du magasin ne changent pas) : {exceptions.join(" ; ")}.</p>}
             {choisi?.garde && <p className="vente-aide"><strong>Garde-fou :</strong> {choisi.garde}</p>}
-            <div className="champs-2">
+            <Rangee className="champs-2">
               <ChampVente id="lancement.debut">
                 <select name="debut" defaultValue="maintenant">{DEBUTS.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}</select>
               </ChampVente>
@@ -519,33 +540,35 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
               <ChampVente id="lancement.priorite">
                 <select name="priorite" defaultValue="normale">{PRIORITES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select>
               </ChampVente>
-            </div>
+            </Rangee>
             <ChampVente id="lancement.notes" aide={requise("notes") ? "Demandées pour ce point de départ : dites ce que Miya doit savoir." : undefined}>
               <textarea name="notes" rows={3} maxLength={2000} placeholder="Particularités, souhaits du client…" required={requise("notes")} />
             </ChampVente>
+            {ajouts("recapitulatif.lancement")}
             {etat?.erreur && <p className="error" role="alert">{etat.erreur}</p>}
+            {apercu && <p className="vente-garde" role="status"><strong>Aperçu :</strong> rien n’est enregistré ni envoyé depuis cette page.</p>}
             <ChampVente id="lancement.mode" forme="groupe">
               <div className="vente-boutons">
                 <div className="vente-bouton">
-                  <button type="submit" name="mode" value="brouillon" className="btn secondaire" disabled={pending} onClick={verifier}>Enregistrer en brouillon</button>
+                  <button type="submit" name="mode" value="brouillon" className="btn secondaire" disabled={pending || apercu} onClick={verifier}>Enregistrer en brouillon</button>
                   <small>Le dossier est créé, rien n’est lancé.</small>
                 </div>
                 <div className="vente-bouton">
-                  <button type="submit" name="mode" value="preparer" className="btn secondaire" disabled={pending} onClick={verifier}>Préparer sans envoyer</button>
+                  <button type="submit" name="mode" value="preparer" className="btn secondaire" disabled={pending || apercu} onClick={verifier}>Préparer sans envoyer</button>
                   <small>Miya prépare tout, sans transmission, commande ni facture.</small>
                 </div>
                 <div className="vente-bouton">
-                  <button type="submit" name="mode" value="confier" className="btn primaire" disabled={pending} onClick={verifier}>Confier à Miya</button>
+                  <button type="submit" name="mode" value="confier" className="btn primaire" disabled={pending || apercu} onClick={verifier}>Confier à Miya</button>
                   <small>Miya lance la mission, dans les limites de vos autorisations.</small>
                 </div>
                 <div className="vente-bouton">
-                  <button type="submit" name="mode" value="confier_suivant" className="btn primaire" disabled={pending} onClick={verifier}>Confier à Miya et créer le dossier suivant</button>
+                  <button type="submit" name="mode" value="confier_suivant" className="btn primaire" disabled={pending || apercu} onClick={verifier}>Confier à Miya et créer le dossier suivant</button>
                   <small>Puis un formulaire vierge : seules les habitudes du magasin sont reprises.</small>
                 </div>
               </div>
               {pending && <p className="vente-aide" role="status"><LoaderCircle {...I} className="vente-spinner" /> Création du dossier en cours…</p>}
             </ChampVente>
-          </>)}
+          </>, false)}
 
           <div className="vente-nav">
             {index > 0 && <button type="button" className="btn secondaire vente-precedent" onClick={() => aller(pages[index - 1])}><ChevronLeft {...I} />Précédent</button>}
@@ -578,10 +601,14 @@ const pieceDuVente = (nom: string) => ([...TYPES_PIECE_VENTE, ...DOCS_DEPART] as
 const NOMS_INFOS: Record<string, string> = { telephone: "Téléphone", mutuelle: "Mutuelle", plateforme: "Plateforme", notes: "Notes pour Miya" };
 const libelleDemande = (n: NiveauDemande) => (n.genre === "information" ? NOMS_INFOS[n.nom] ?? n.nom : n.nom);
 const niveauDemande = (n: NiveauDemande) => (n.requis ? "Requis" : n.niveau === "requis_si" ? "Pas requis pour cette vente" : "Facultatif");
+/** Le nom d'une rubrique dans un renvoi : celui donné par la créatrice, sinon le texte d'origine du renvoi. */
+const nomRubrique = (reglee: VenteReglee | null, numero: number, origine: string) => reglee?.rubriques[String(numero)] || origine;
 /** Où l'opticien remplit ce que le départ demande. */
-function ouSaisir(n: NiveauDemande): string {
-  if (n.genre === "document") return pieceDuVente(n.nom) ? `Dans « Documents », type « ${n.nom} ».` : "";
-  return { telephone: "Dans « Client et visite ».", mutuelle: "Dans « Mutuelle ».", plateforme: "Dans « Mutuelle ».", notes: "Dans « Récapitulatif »." }[n.nom] ?? "";
+function ouSaisir(n: NiveauDemande, reglee: VenteReglee | null): string {
+  if (n.genre === "document") return pieceDuVente(n.nom) ? `Dans « ${nomRubrique(reglee, 1, "Documents")} », type « ${n.nom} ».` : "";
+  const mutuelle = `Dans « ${nomRubrique(reglee, 3, "Mutuelle")} ».`;
+  return { telephone: `Dans « ${nomRubrique(reglee, 2, "Client et visite")} ».`, mutuelle, plateforme: mutuelle,
+    notes: `Dans « ${nomRubrique(reglee, 6, "Récapitulatif")} ».` }[n.nom] ?? "";
 }
 
 const CHAMPS_AIDE_VISITE = "Miya commence dans votre logiciel : elle cherche la fiche, la visite, les devis et les demandes existantes avant de créer quoi que ce soit.";

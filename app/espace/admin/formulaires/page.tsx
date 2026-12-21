@@ -20,7 +20,7 @@ export default async function Formulaires() {
     <div className="fm-accueil stack">
       <div>
         <h1>Formulaires</h1>
-        <p className="muted">Les questions que Miya pose aux opticiens. Vous changez les titres, l’ordre, les choix proposés et la présentation, vous ajoutez des blocs et des questions. Vos réglages restent un brouillon tant que vous ne les publiez pas.</p>
+        <p className="muted">Les questions que Miya pose aux opticiens. Vous changez les titres, les textes d’aide et l’ordre, vous ajoutez vos questions ; ce qui se règle dépend du formulaire. Vos réglages restent un brouillon tant que vous ne les publiez pas.</p>
       </div>
       <ul className="fm-cartes">
         {lignes.map(({ f, lecture, n }) => (

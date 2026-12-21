@@ -61,6 +61,7 @@ type Evenement = { t: string; qui: string; texte: string; genre: string; lien?: 
 import { pointsDisponibles, type ParcoursPoints, type PlanProcessus } from "@/lib/points-depart";
 import { PointsDossier } from "./PointsDossier";
 import type { ChoixVente } from "@/lib/vente";
+import { questionsAjouteesDuDossier } from "@/lib/formulaire-vente";
 
 type VenteDossier = ChoixVente & {
   point: { id: string; nom: string; dejaRealise?: string };
@@ -196,6 +197,8 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const vente = (d.champs as { vente?: VenteDossier } | null)?.vente;
   const suiviVente = (d.champs as { vente_suivi?: EtatVente } | null)?.vente_suivi ?? {};
   const parcours = (d.champs as { parcours_points?: ParcoursPoints } | null)?.parcours_points;
+  // Réponses aux questions ajoutées par la créatrice dans Nouvelle vente, rangées par onglet (gardées même si la question a disparu depuis)
+  const ajoutees = questionsAjouteesDuDossier(d.champs);
   const processus = parcours?.processus ?? vente?.processus;
   const choixPoints = processus ? [] : await pointsDisponibles(supabase, user.id, "existant");
   // Le magasin pilote garde le rejeu surveillé et son découpage d'avant ; ailleurs, une étape part en mission ordinaire
@@ -410,6 +413,11 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             </form>
           </InfosDossier>
 
+          {ajoutees["vue-ensemble"] && <section className="carte">
+            <h2>Informations ajoutées</h2>
+            <Lignes lignes={ajoutees["vue-ensemble"]} />
+          </section>}
+
           <section className="carte">
             <h2>Demander à Miya</h2>
             {tachesMiya?.length ? (
@@ -461,6 +469,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
         </form>
         <div className="vues-courtes">
           {vues.map((v) => <div key={v.id} className="vue-courte"><h3>{v.titre}</h3><Lignes lignes={v.lignes} /></div>)}
+          {ajoutees.equipements && <div className="vue-courte"><h3>Informations ajoutées</h3><Lignes lignes={ajoutees.equipements} /></div>}
         </div>
       </section>
 
@@ -528,6 +537,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
               </>,
             };
           })} />
+        {ajoutees.documents && <><h3>Informations ajoutées</h3><Lignes lignes={ajoutees.documents} /></>}
       </section>
 
       {/* ---------------- Prise en charge ---------------- */}
@@ -579,6 +589,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
         <div className="vues-courtes">
           {vuesPec.garanties && <div className="vue-courte"><h3>Garanties</h3><Lignes lignes={vuesPec.garanties} /></div>}
           <div className="vue-courte"><h3>Tiers payant</h3><Lignes lignes={vuesPec.tiersPayant} /></div>
+          {ajoutees["prise-en-charge"] && <div className="vue-courte"><h3>Informations ajoutées</h3><Lignes lignes={ajoutees["prise-en-charge"]} /></div>}
         </div>
       </section>
 
@@ -600,6 +611,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             })} />
           </div>
         )) : <p className="muted">Aucune facture pour ce dossier.</p>}
+        {ajoutees.facturation && <><h3>Informations ajoutées</h3><Lignes lignes={ajoutees.facturation} /></>}
       </section>
     </CadreDossier>
   );

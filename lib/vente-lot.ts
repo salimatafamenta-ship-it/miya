@@ -3,6 +3,7 @@
 // propre identifiant : une ligne en erreur ou en attente ne retient pas les autres, et renvoyer une ligne déjà
 // créée (double clic, coupure juste après l'envoi) retrouve son dossier au lieu d'en créer un second.
 // Fonctions pures, utilisables par l'écran comme par le serveur et les tests.
+import { nomQuestion } from "./formulaire-vente";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const MAX_LIGNES_LOT = 60;
@@ -27,6 +28,8 @@ export type LigneLot = {
   telephone?: string;
   notes?: string;
   pieces: PieceLot[];
+  /** Réponses aux questions ajoutées par la créatrice (celles de la ligne et celles posées une fois pour le lot). */
+  ajouts?: Record<string, string[]>;
 };
 
 /**
@@ -68,6 +71,7 @@ export function formulaireDeLigne(commun: Readonly<Record<string, string>>, l: L
   // Ni commande de verres ni sous-dossier lentilles dans un lot : la ligne lentilles est son propre dossier
   if (l.equipement !== "Lunettes") { f.delete("responsable_verres"); f.delete("type_optique"); }
   if (f.get("responsable_verres") === "Miya commande les verres") f.set("paire", "ordonnance");
+  for (const [id, valeurs] of Object.entries(l.ajouts ?? {})) for (const v of valeurs) if (v.trim()) f.append(nomQuestion(id), v.trim());
   for (const p of l.pieces) {
     f.append("pieces", p.fichier, p.nom ?? (p.fichier instanceof File ? p.fichier.name : "piece"));
     f.append("pieces_type", p.type || "Autre");
@@ -107,9 +111,9 @@ function manqueExigences(l: LigneLot, e: ReturnType<ExigencesLigne>, typesVente:
 
 /**
  * Ce que chaque ligne attend avant d'être envoyée. Une ligne « à compléter » ou « à vérifier » n'empêche jamais
- * les autres de partir : elle attend seule.
+ * les autres de partir : elle attend seule. manqueAjouts : les questions ajoutées requises restées sans réponse.
  */
-export function controlerLot(lignes: readonly LigneLot[], exigences?: ExigencesLigne, typesVente: readonly string[] = []): EtatLigne[] {
+export function controlerLot(lignes: readonly LigneLot[], exigences?: ExigencesLigne, typesVente: readonly string[] = [], manqueAjouts?: (l: LigneLot) => string[]): EtatLigne[] {
   const cle = (l: LigneLot) => `${l.beneficiaire.trim().toLocaleLowerCase("fr").replace(/\s+/g, " ")}|${l.equipement}`;
   const ids = new Map<string, number>(), personnes = new Map<string, number>();
   for (const l of lignes) {
@@ -124,6 +128,7 @@ export function controlerLot(lignes: readonly LigneLot[], exigences?: ExigencesL
     if (!(EQUIPEMENTS_LOT as readonly string[]).includes(l.equipement)) manque.push("lunettes ou lentilles");
     if (!l.pieces.length && !l.mutuelle?.trim()) manque.push("une pièce (ordonnance, carte) ou la mutuelle");
     if (exigences) manque.push(...manqueExigences(l, exigences(l), typesVente));
+    if (manqueAjouts) manque.push(...manqueAjouts(l));
     if (l.beneficiaire.trim() && (personnes.get(cle(l)) ?? 0) > 1) verifier.push("même bénéficiaire et même équipement sur une autre ligne");
     return { numero: l.numero, etat: manque.length ? "a_completer" : verifier.length ? "a_verifier" : "pret", motifs: [...manque, ...verifier] };
   });
@@ -144,8 +149,9 @@ export type ResultatLigne = {
 /** Les lignes prêtes qui n'ont pas encore de dossier : renvoyer le lot ne renvoie jamais une ligne déjà créée. */
 export function lignesAEnvoyer(
   lignes: readonly LigneLot[], resultats: Readonly<Record<string, ResultatLigne | undefined>>, exigences?: ExigencesLigne, typesVente: readonly string[] = [],
+  manqueAjouts?: (l: LigneLot) => string[],
 ): LigneLot[] {
-  const etats = new Map(controlerLot(lignes, exigences, typesVente).map((e) => [e.numero, e.etat]));
+  const etats = new Map(controlerLot(lignes, exigences, typesVente, manqueAjouts).map((e) => [e.numero, e.etat]));
   return lignes.filter((l) => etats.get(l.numero) === "pret" && !resultats[l.id]?.dossierId);
 }
 

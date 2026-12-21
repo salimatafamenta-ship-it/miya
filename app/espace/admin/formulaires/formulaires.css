@@ -118,3 +118,7 @@
   .fm-voir { flex: 1 1 100%; }
   .fm-voir select { flex: 1; max-width: none; }
 }
+
+/* Nouvelle vente : case à cocher et pièces jointes dans l'aperçu de l'éditeur */
+.fm-case-ligne { display: flex; align-items: center; gap: 8px; }
+.fm-case-ligne input { width: auto; accent-color: var(--primary); }
