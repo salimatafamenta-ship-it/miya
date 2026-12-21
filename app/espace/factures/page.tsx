@@ -71,7 +71,7 @@ export default async function FacturesPage() {
                   <td className="montant">{euros(f.reste_a_charge)}</td><td className="montant">{euros(f.montant_paye)}</td>
                   <td><span className={`chip ${TON[f.statut] ?? ""}`}>{STATUTS[f.statut] ?? f.statut}</span></td>
                   <td>
-                    {f.statut !== "payee" && f.statut !== "annulee" ? (
+                    {f.statut === "brouillon" ? <span className="vide">À confirmer dans le logiciel</span> : f.statut !== "payee" && f.statut !== "annulee" ? (
                       <details className="encaissement-detail"><summary>Encaisser</summary><form action={ajouterPaiement} className="encaisser">
                         <input type="hidden" name="facture_id" value={f.id} />
                         <input name="montant" placeholder="Montant €" inputMode="decimal" required aria-label={`Montant encaissé, facture ${f.numero}`} />

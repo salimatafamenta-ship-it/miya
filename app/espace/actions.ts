@@ -911,6 +911,9 @@ export async function ajouterPaiement(form: FormData) {
   const { supabase } = await requireUser();
   const montant = Number(txt(form, "montant").replace(",", "."));
   if (!(montant > 0)) return;
+  // Une facture préparée par Miya (brouillon) n'existe peut-être pas encore dans le logiciel : rien ne s'y encaisse
+  const { data: facture } = await supabase.from("factures").select("statut").eq("id", txt(form, "facture_id")).maybeSingle();
+  if (!facture || facture.statut === "brouillon" || facture.statut === "annulee") return;
   await supabase.from("paiements").insert({
     facture_id: txt(form, "facture_id"), montant, payeur: txt(form, "payeur"), mode: txt(form, "mode"),
   });
