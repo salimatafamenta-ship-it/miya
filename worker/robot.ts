@@ -32,15 +32,14 @@ import { reglagesPourRobot } from "../lib/connaissances-serveur";
 import { texteReglesMutuelles } from "../lib/mutuelles-serveur";
 import { ouvrirTicketBlocage } from "../lib/tickets-robot";
 import { libelleOperation } from "../lib/autorisations";
-import { PARCOURS } from "../lib/departs";
 import {
-  deciderGeste, estSansEnvoi, gesteEngageant, gestesFaits, intentionMission, messagePourIA, messagePourOpticien, validationALaReprise,
-  type GesteFait, type ValidationGeste, type Verdict,
+  autorisationsDeLaVente, deciderGeste, estSansEnvoi, gesteEngageant, gestesFaits, intentionMission, messagePourIA, messagePourOpticien,
+  validationALaReprise, type GesteFait, type Operation, type ValidationGeste, type Verdict,
 } from "../lib/robot-garde";
 import { cibleDuClic, cibleElement, cibleEntree, type CibleEcran } from "../lib/robot-ecran";
 import {
-  confirmationVisible, documentsAArchiver, etapeApresMission, etatEnvoiApres, majPecApresMission, pecDuDossier, preuveDeDepot,
-  type LignePec, type MajPec, type Preuve,
+  confirmationVisible, documentsAArchiver, estMissionDeCommande, etapeApresMission, etatEnvoiApres, majPecApresMission, operationsDejaEngagees,
+  pecDuDossier, preuveDeDepot, type LignePec, type MajPec, type Preuve,
 } from "../lib/robot-resultat";
 import { etapeDeLaQuestion, rappelQuestion, suiteAttente, textesQuestion, type Question } from "../lib/robot-question";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
@@ -597,6 +596,8 @@ async function executerMission(m: MissionAvecBail) {
   const parametresMagasin = (magasin?.parametres ?? null) as Record<string, unknown> | null;
   const autonomieMagasin = (magasin?.autonomie ?? null) as string | null;
   const sansEnvoi = estSansEnvoi(donnees);
+  // Décisions écrites par « Nouvelle vente » pour cette vente : jamais moins prudentes que celles du magasin
+  const autorisationsVente = autorisationsDeLaVente(donnees);
   const parcours = typeof donnees.savoir_faire_id === "string" ? donnees.savoir_faire_id : null;
   const validationReprise = validationALaReprise(donnees.validation_geste, new Date().toISOString());
   if (validationReprise.change && !demo) {
@@ -610,15 +611,17 @@ async function executerMission(m: MissionAvecBail) {
   // Déjà tentés : ceux qu'aucune vérification de l'opticien (« J'ai vérifié, reprendre ») n'a suivis
   const verifieLe = reprise?.verifiee ? String(reprise.verifiee_le ?? reprise.le ?? "") : "";
   const dejaTentees = new Set<string>(gestesEngages.filter((g) => !verifieLe || g.t > verifieLe).flatMap((g) => g.operations));
-  // Demande de prise en charge dont le dernier envoi n'est pas prouvé : jamais renvoyée sans vérification
-  let envoiAVerifier = false;
+  // Demande du dossier dont l'envoi est incertain, déjà envoyée ou accordée (comme la fiche l'affiche) : pas de
+  // nouveau dépôt sans la validation de l'opticien
+  let demandeDejaEngagee = false;
   if (!demo && (m.pec_id || m.dossier_id)) {
     try {
-      const q = db.from("prises_en_charge").select("id, details").eq("owner_id", m.owner_id);
+      const q = db.from("prises_en_charge").select("statut, details").eq("owner_id", m.owner_id);
       const { data: lignes } = await (m.pec_id ? q.eq("id", m.pec_id) : q.eq("dossier_id", m.dossier_id as string));
-      envoiAVerifier = (lignes ?? []).some((l) => (l.details as Record<string, unknown> | null)?.etat_envoi === "envoi_a_verifier");
+      const ops = operationsDejaEngagees((lignes ?? []) as Pick<LignePec, "statut" | "details">[]);
+      for (const op of ops) dejaTentees.add(op);
+      demandeDejaEngagee = ops.length > 0;
     } catch { /* lecture impossible : les autres garde-fous restent en place */ }
-    if (envoiAVerifier) { dejaTentees.add("auto.pec"); dejaTentees.add("auto.modifier_pec"); }
   }
 
   // Reprise après une pause : contrôle par le code AVANT de relancer l'IA. Si une action sensible a déjà été faite
@@ -786,7 +789,8 @@ async function executerMission(m: MissionAvecBail) {
   // Gestes qui engagent faits pendant cette exécution, refus et arrêts décidés par les garde-fous
   const gestesReprise: GesteFait[] = reprise?.verifiee ? [] : [...(reprise?.gestes ?? [])];
   const refus: { verdict: Extract<Verdict, { action: "refuser" }>; libelle: string; site: string }[] = [];
-  let aValider: { verdict: Extract<Verdict, { action: "valider" }>; libelle: string; site: string; sur: boolean } | null = null;
+  type ArretValidation = { verdict: Extract<Verdict, { action: "valider" }>; libelle: string; site: string; sur: boolean; texte?: string };
+  let aValider: ArretValidation | null = null;
   let arretGarde = false;           // plusieurs gestes refusés : la mission s'arrête, « préparée »
   let questionLiberee: Question | null = null; // question restée sans réponse : la mission attend, la file est libérée
   let apresMotDePasse = false;      // le robot vient de saisir le mot de passe (le bouton suivant est celui de la connexion)
@@ -817,7 +821,7 @@ async function executerMission(m: MissionAvecBail) {
       typeSite: site.type, typeMission: m.type, parcours, titreMission: m.titre, modification,
     });
     const verdict = deciderGeste(geste, {
-      parametres: parametresMagasin, autonomie: autonomieMagasin, sansEnvoi, validees: [...validees], dejaTentees: [...dejaTentees], clics,
+      parametres: parametresMagasin, autonomie: autonomieMagasin, sansEnvoi, vente: autorisationsVente, validees: [...validees], dejaTentees: [...dejaTentees], clics,
     });
     const t = new Date().toISOString();
     if (verdict.action === "continuer") {
@@ -1525,14 +1529,19 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
   sites.some((x) => estMyEasy(x.url, x.nom)) ? `\n\n${GUIDE_MYEASY}` : ""}`;
 
     // Réponses écrites par l'opticien pendant que la mission attendait (elles seront aussi lues comme consignes)
-    const { data: reponsesEnAttente } = reprise?.question && !donnees.validation_geste
+    // Reprise après un arrêt pour validation (et non après une question) : la question enregistrée est le motif de l'arrêt
+    const repriseValidation = !!reprise?.question && validationReprise.validation?.demandee_le === reprise.question.posee_le;
+    const { data: reponsesEnAttente } = reprise?.question && !repriseValidation
       ? await db.from("commandes_mission").select("donnees").eq("mission_id", m.id).eq("traite", false).eq("type", "consigne").order("created_at")
       : { data: [] as { donnees: unknown }[] };
     const rappels =
       (sansEnvoi ? "MODE « PRÉPARER SANS ENVOYER » : prépare tout jusqu'au dernier écran, mais n'envoie, ne valide, ne commande, ne facture " +
         "et ne télétransmets rien. Le robot refuse lui-même tout bouton d'envoi. Arrête-toi sur le dernier écran, prends une capture, " +
-        "puis appelle terminer_mission (succes = true) en décrivant ce qui est prêt, sans numéro ni statut de prise en charge.\n\n" : "") +
-      (dejaTentees.size ? `ENVOI DÉJÀ TENTÉ : lors d'une exécution précédente, un bouton d'envoi a déjà été cliqué pour ce dossier (${[...dejaTentees].map(libelleOperation).join(", ")}). ` +
+        "puis appelle terminer_mission (succes = true) en décrivant ce qui est prêt, sans numéro ni statut de prise en charge. " +
+        "N'appelle ni demander_prise_en_main ni attendre_validation_humaine pour dire que c'est prêt : Miya prévient l'opticien.\n\n" : "") +
+      (dejaTentees.size ? `ENVOI DÉJÀ FAIT OU INCERTAIN (${[...dejaTentees].map(libelleOperation).join(", ")}) : ` +
+        (demandeDejaEngagee ? "une demande de ce dossier est déjà notée envoyée, accordée ou « Envoi à vérifier ». " : "") +
+        (gestesEngages.some((g) => !verifieLe || g.t > verifieLe) ? "Lors d'une exécution précédente, un bouton d'envoi a déjà été cliqué pour ce dossier. " : "") +
         "Avant tout, consulte son état sur le site (liste ou suivi des demandes, historique des commandes). S'il apparaît comme reçu, ne le refais pas : " +
         "relève son numéro et son état. Le robot t'arrêtera avant tout nouvel envoi pour demander la validation de l'opticien.\n\n" : "") +
       (validees.size ? `VALIDATION DE L'OPTICIEN : il a validé « ${[...validees].map(libelleOperation).join(", ")} » pour cette mission. ` +
@@ -1540,7 +1549,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
     const messages: Anthropic.MessageParam[] = [{
       role: "user",
       content: `Mission : ${m.titre}\n\n${m.instructions}\n\n${rappels}${donnees.vente ? `Choix enregistrés lors de la vente : ${JSON.stringify(donnees.vente)}\n\n` : ""}Documents fournis pour dépôt : ${(docs ?? []).map((d) => d.nom).join(", ") || "aucun"}.\n` +
-        (reprise ? texteReprise(reprise) + (donnees.validation_geste ? "" : rappelQuestion(reprise.question, (reponsesEnAttente ?? [])
+        (reprise ? texteReprise(reprise) + (repriseValidation ? "" : rappelQuestion(reprise.question, (reponsesEnAttente ?? [])
           .map((c) => String((c.donnees as { texte?: string } | null)?.texte ?? "").trim()).filter(Boolean))) : "") +
         "Commence par une capture d'écran pour voir où tu en es.",
     }];
@@ -1851,6 +1860,12 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             break;
           }
           case "demander_prise_en_main":
+            // « Préparer sans envoyer » : une fois le bouton d'envoi refusé, prévenir l'opticien n'est pas une aide en direct
+            if (sansEnvoi && refus.length) {
+              texte = "Inutile : en mode « Préparer sans envoyer », Miya prévient elle-même l'opticien. Prends une capture du dernier écran " +
+                "puis appelle terminer_mission (succes = true) en décrivant ce qui est prêt.";
+              break;
+            }
             // Simple question à l'opticien d'un magasin : sans réponse, elle ne bloque pas la file. Une aide à l'écran
             // (connexion, code, manipulation) et la formation par la créatrice gardent l'attente habituelle.
             texte = await priseEnMain(String(a.input.raison ?? "Aide demandée"), !createur && a.input.question === true ? { question: true, etape: a.input.etape } : {});
@@ -1871,6 +1886,30 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
           case "attendre_validation_humaine": {
             // L'opticien est prévenu (tâche urgente), le robot garde la page ouverte et attend
             const raison = String(a.input.raison);
+            if (sansEnvoi) {
+              texte = "Pas d'attente : en mode « Préparer sans envoyer », rien ne part et Miya prévient elle-même l'opticien. " +
+                "Prends une capture du dernier écran puis appelle terminer_mission (succes = true) en décrivant ce qui est prêt.";
+              break;
+            }
+            // Demande de validation d'une opération « à valider » (consigne écrite dans la mission par le site) : le robot
+            // s'arrête sur ce dernier écran, garde la capture et libère la file, au lieu d'attendre sans que l'opticien
+            // puisse rien valider. L'attente sur téléphone (e-CPS, code) reste possible une fois l'opération validée.
+            const aDemander = intentionMission({ typeMission: m.type, parcours, titreMission: m.titre })
+              .map((operation) => ({ operation, verdict: deciderGeste({ operations: [operation], sur: true }, {
+                parametres: parametresMagasin, autonomie: autonomieMagasin, vente: autorisationsVente, validees: [...validees] }) }))
+              .find((x) => x.verdict.action === "valider");
+            if (aDemander && aDemander.verdict.action === "valider") {
+              const nom = libelleOperation(aDemander.operation);
+              aValider = {
+                verdict: { action: "valider", operation: aDemander.operation as Operation, motif: "autorisation" }, libelle: raison.slice(0, 80), site: site.nom, sur: true,
+                texte: `${nom} : tout est prêt. Miya s'est arrêtée sur le dernier écran (${site.nom}) sans rien envoyer et attend votre validation. ` +
+                  `${raison.trim().slice(0, 300)} Regardez la capture, puis validez la mission pour qu'elle continue.`,
+              };
+              journal.push({ t: new Date().toISOString(), texte: aValider.texte! });
+              await diffuser();
+              texte = "Validation demandée à l'opticien : la mission s'arrête sur cet écran. N'agis plus.";
+              break;
+            }
             const minutes = Math.min(Math.max(Number(a.input.delai_minutes) || 3, 1), 10);
             const { data: t } = await db.from("taches").insert({
               owner_id: m.owner_id, dossier_id: m.dossier_id, type: "validation", source: "agent",
@@ -1982,11 +2021,11 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
     }
 
     // Arrêt avant un geste à valider : la mission attend la validation de l'opticien, sur le dernier écran (capture gardée)
-    const attente = aValider as { verdict: Extract<Verdict, { action: "valider" }>; libelle: string; site: string; sur: boolean } | null;
+    const attente = aValider as ArretValidation | null;
     const question = questionLiberee as Question | null;
     if (attente || question) {
       const maintenant = new Date().toISOString();
-      const raison = attente ? messagePourOpticien(attente.verdict, attente.libelle, attente.site, attente.sur) : textesQuestion(question!, m.titre).raison;
+      const raison = attente ? attente.texte ?? messagePourOpticien(attente.verdict, attente.libelle, attente.site, attente.sur) : textesQuestion(question!, m.titre).raison;
       const etape = attente ? etapeDeLaQuestion({ site: attente.site, titrePage: await page.title().catch(() => "") }) : question!.etape;
       // Même mémoire que pour une question : à la reprise, seul un geste qui engage déjà fait impose une vérification
       const repriseAttente = memoriserReprise(raison, {
@@ -2003,7 +2042,8 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         statut: attente ? "a_valider" : "besoin_humain",
         donnees: { ...donnees, reprise: repriseAttente, ...(validation ? { validation_geste: validation } : {}) },
         resultat: attente
-          ? { raison, etape, validation: { operation: attente.verdict.operation, bouton: attente.libelle, site: attente.site }, etat_envoi: "attente_verification", mesures }
+          ? { raison, etape, validation: { operation: attente.verdict.operation, bouton: attente.libelle, site: attente.site },
+            ...(OPERATIONS_PEC.includes(attente.verdict.operation) ? { etat_envoi: "attente_verification" } : {}), mesures }
           : { raison, question: question!.texte, etape, mesures },
         journal, capture, updated_at: maintenant,
       }).eq("id", m.id);
@@ -2315,9 +2355,9 @@ async function appliquerResultatBrut(m: Mission, statut: string, fin: Fin | null
       "La demande est faite mais aucun document n'a pu être téléchargé. Récupérez l'accord / l'accusé sur la plateforme et ajoutez-le au dossier.");
   }
 
-  // Un accord ne vaut pas commande : le dossier ne passe « Commandé » qu'après une commande prouvée (numéro ou accusé du fournisseur)
-  const commande = m.type === "commander_verres" || suite.parcours === PARCOURS.commander
-    || gestes.some((g) => g.sur !== false && g.operations.some((o) => o === "auto.commande" || o === "auto.commande_lentilles"));
+  // Un accord ne vaut pas commande : le dossier ne passe « Commandé » qu'après une mission de commande prouvée
+  // (numéro ou accusé du fournisseur). Une mission de prise en charge, même accordée, ne change plus l'étape.
+  const commande = estMissionDeCommande(m.type, suite.parcours ?? null);
   if (m.dossier_id && commande && !rienParti) {
     const { data: d } = await db.from("dossiers").select("etape").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle();
     if (etapeApresMission({ etapeActuelle: d?.etape as string | undefined, commande, preuve: suite.preuve ?? null }) === "commande") {
