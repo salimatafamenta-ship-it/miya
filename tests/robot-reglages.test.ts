@@ -80,13 +80,15 @@ test("tout arrive en clair : autorisations, réglages, grilles, réponses de fic
 test("chaque réponse n'est dite qu'une fois", () => {
   const p = inscrire({}, REPONSES);
   const t = reglagesPourRobot(p);
-  for (const unique of ["Logiciel d'essai", "Réponse sous 48 h", "C-204", "→ 17\n", "→ 101\n", "Unifocal essai", "→ Par email"]) {
+  for (const unique of ["Logiciel d'essai", "Réponse sous 48 h", "C-204", "→ 17\n", "101 € – 137 €", "Unifocal essai", "→ Par email"]) {
     assert.equal(compter(t, unique), 1, `« ${unique} » : ${compter(t, unique)} fois`);
   }
   // Les opérations ne sont dites que dans les autorisations
   assert.equal(compter(t, "Envoyer une demande de prise en charge"), 1);
   assert.equal(compter(t, "Commander les verres"), 1);
   assert.doesNotMatch(t, /Jamais Miya|Miya prépare, je valide/);
+  // La fourchette de monture n'est dite qu'une fois (recopiée par l'inscription dans « Ce que Miya sait »)
+  assert.doesNotMatch(t, /Monture proposée : prix m(in|ax)imum|"monture_m(in|ax)"/);
   // Avant : la même réponse arrivait jusqu'à trois fois
   const avant = `Règles générales du magasin : ${JSON.stringify(sansConnaissances(p))}\n${connaissancesEnTexte(p)}`;
   assert.ok(compter(avant, "Logiciel d'essai") >= 2);

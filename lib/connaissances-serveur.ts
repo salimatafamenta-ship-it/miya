@@ -151,6 +151,11 @@ export function reglagesPourRobot(parametres: Record<string, unknown> | null | u
   // Fiches dont les réponses du jour sont dans « Ce que Miya sait » : leur copie d'inscription n'est pas répétée
   const fichesVivantes = new Set(Object.keys(c).filter(repondue).map((id) => ID_FICHE.exec(id)).filter((m) => !!m).map((m) => `${m![1]}-${m![2]}`));
 
+  // Fourchette de monture recopiée par l'inscription dans « Ce que Miya sait » (prix.monture_b_fourchette) : dite là-bas
+  const fourchette = enTexte((c["prix.monture_b_fourchette"] as Connaissance | undefined)?.valeur);
+  const recopiees = new Set<string>(fourchette && enTexte(p.monture_min) && fourchette === `${enTexte(p.monture_min)} € – ${enTexte(p.monture_max)} €`
+    ? ["monture_min", "monture_max"] : []);
+
   const pages: string[] = [];
   const ditsEnClair = new Set<string>();
   for (const [page, lignes] of Object.entries(reglages)) {
@@ -161,6 +166,7 @@ export function reglagesPourRobot(parametres: Record<string, unknown> | null | u
       const valeur = enTexte(v);
       if (!valeur || libellesOperations.has(label)) continue;
       const id = idDe.get(`${page}\n${label}`);
+      if (id && recopiees.has(id)) { ditsEnClair.add(id); continue; }
       // Réponse suivie dans « Ce que Miya sait » : c'est là qu'elle est à jour
       if (id?.includes(".") && repondue(id)) continue;
       gardees.push(`- ${label} → ${valeur}`);
