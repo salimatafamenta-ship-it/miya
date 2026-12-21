@@ -6,6 +6,7 @@ import { operationsDuSavoir } from "@/lib/garde-mission";
 import { decisionsDuMagasin, tachesPourMagasin } from "@/lib/tache-confier";
 import { libellePrevue, lireLancement, maintenantParis, repetitionEnClair } from "@/lib/tache-lancement";
 import { etatsDesParcours } from "@/lib/tache-serveur";
+import { tacheRegleePubliee } from "@/lib/formulaire-taches-serveur";
 import { FormulaireConfier, type DonneesConfier } from "../FormulaireConfier";
 import "../confier.css";
 
@@ -21,12 +22,14 @@ const propres = (v: unknown) => liste(v as string | string[] | undefined).filter
  */
 export default async function ConfierMagasin() {
   const { supabase, user } = await requireUser();
-  const [{ data: mag }, { data: acces }, { data: plans }, { data: prevues }, { etats, titres, autres }] = await Promise.all([
+  const [{ data: mag }, { data: acces }, { data: plans }, { data: prevues }, { etats, titres, autres }, formulaire] = await Promise.all([
     supabase.from("magasins").select("parametres, autonomie").eq("owner_id", user.id).maybeSingle(),
     supabase.from("acces").select("nom, type").eq("owner_id", user.id).order("nom"),
     supabase.from("planifications").select("frequence, heure, jour_semaine, jour_mois, savoir_faire(titre)").eq("owner_id", user.id).eq("actif", true),
     supabase.from("missions").select("titre, donnees").eq("owner_id", user.id).eq("statut", "a_valider").not("donnees->lancement", "is", null).limit(50),
     etatsDesParcours(user.id),
+    // Le formulaire tel que la créatrice l'a publié, sans ses consignes pour Miya
+    tacheRegleePubliee("tache_magasin", { pourOpticien: true }),
   ]);
   const parametres = (mag?.parametres as Record<string, unknown> | null) ?? null;
   const rep = reponsesDepuis(parametres).reponses;
@@ -55,6 +58,7 @@ export default async function ConfierMagasin() {
     programmees,
     aujourdhui: maintenantParis().date,
     logiciel: typeof parametres?.logiciel === "string" ? parametres.logiciel : "",
+    formulaire,
   };
   return (
     <div className="page page-formulaire conf-page">

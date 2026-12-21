@@ -1,11 +1,15 @@
 "use client";
 
-import { useActionState, useMemo, useState } from "react";
+import { useActionState, useMemo, useState, type ReactNode } from "react";
 import { confierTache, type EtatConfier } from "./actions";
+import { QuestionsAjouteesTache } from "./QuestionsAjoutees";
 import { PERIODES, RESULTATS, SOURCES, TYPES_PERIMETRE, recapitulatif, type Resultat } from "@/lib/tache-confier";
 import { questionsUtiles, type ContexteQuestions, type QuestionTache } from "@/lib/tache-questions";
 import { DEPART_MATIN, jourEnClair, premierJour, repetitionEnClair, type Frequence } from "@/lib/tache-lancement";
 import type { CleParcours } from "@/lib/tache-confier";
+import {
+  cleDuGenre, habillageTache, introEtape, ordonner, questionTacheVisible, questionsTacheSansReponse, titreEtape, type TacheReglee,
+} from "@/lib/formulaire-taches";
 import type { Decision } from "@/lib/autorisations";
 
 export type TacheVue = {
@@ -27,12 +31,16 @@ export type DonneesConfier = {
   programmees?: { titre: string; quand: string }[];
   aujourdhui: string;
   logiciel: string;
+  /** Réglages publiés par la créatrice (sans ses consignes pour Miya) ; absents ou null : le formulaire d'origine. */
+  formulaire?: TacheReglee | null;
 };
 
-const ETAPES = {
-  dossier: ["Quelle tâche ?", "Que manque-t-il ?", "Quand et jusqu’où ?"],
-  magasin: ["Mission", "Périmètre", "Planification", "Résultat attendu"],
-} as const;
+/** Nombre d'étapes de chaque formulaire ; leurs titres et textes viennent de lib/formulaire-taches.ts (réglables). */
+const NOMBRE_ETAPES = { dossier: 3, magasin: 4 } as const;
+/** Les filtres du périmètre (une grille) et ses précisions, dans l'ordre d'origine. */
+const FILTRES = ["perimetre.plateforme", "perimetre.mutuelle", "perimetre.fournisseur", "perimetre.type", "perimetre.etat", "perimetre.montant", "perimetre.anciennete", "perimetre.quantite"] as const;
+const PRECISIONS_PERIMETRE = ["perimetre.documents", "perimetre.consigne"] as const;
+const PRECISIONS_DOSSIER = ["lancement.priorite", "lancement.consigne"] as const;
 const JOURS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
 const CHIP: Record<TacheVue["etat"], string> = { prete: "", a_former: "À former", a_vous: "Vous vous en occupez" };
 
@@ -55,7 +63,19 @@ function Champ({ q, valeur, changer }: { q: QuestionTache; valeur: string; chang
 
 export function FormulaireConfier({ d }: { d: DonneesConfier }) {
   const [etat, action, pending] = useActionState<EtatConfier, FormData>(confierTache, null);
-  const etapes = ETAPES[d.genre];
+  // Réglages de la créatrice : titres, textes, libellés, ordre, champs masqués, questions ajoutées (sans réglage : l'origine)
+  const cle = cleDuGenre(d.genre);
+  const reglee = d.formulaire ?? null;
+  const etapes = Array.from({ length: NOMBRE_ETAPES[d.genre] }, (_, i) => titreEtape(reglee, cle, i + 1));
+  const intro = (n: number) => introEtape(reglee, cle, n);
+  const h = (id: string) => habillageTache(reglee, cle, id);
+  /** Un champ d'origine avec son libellé et son aide réglés ; masqué : rien. */
+  const champ = (id: string, controle: ReactNode) => {
+    const x = h(id);
+    return x.masque ? null : <label key={id} className="stack conf-champ"><span>{x.titre}</span>{controle}{x.aide && <small className="muted">{x.aide}</small>}</label>;
+  };
+  const legende = (id: string) => { const x = h(id); return <><legend>{x.titre}</legend>{x.aide && <small className="muted">{x.aide}</small>}</>; };
+  const [ajouts, setAjouts] = useState<Record<string, string[]>>({});
   const [etape, setEtape] = useState(0);
   const [tache, setTache] = useState("");
   const [saisies, setSaisies] = useState<Record<string, string>>({});
@@ -69,6 +89,8 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
   const [sources, setSources] = useState<string[]>([SOURCES[0]]);
   const [resultat, setResultat] = useState<Resultat>("analyser");
   const [alerte, setAlerte] = useState("");
+  const changerAjout = (id: string, v: string[]) => { setAjouts((a) => ({ ...a, [id]: v })); setAlerte(""); };
+  const ajoutsVisibles = (n: number) => (reglee?.questions ?? []).some((q) => q.etape === n && questionTacheVisible(q, reglee!.questions, ajouts));
 
   const taches = d.groupes.flatMap((g) => g.taches);
   const choisie = taches.find((t) => t.id === tache) ?? null;
@@ -89,13 +111,21 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
     : (() => { const f = quand as Frequence; const debut = premierJour(f, d.aujourdhui, { jourSemaine, jourMois });
       return `${repetitionEnClair({ frequence: f, jour_semaine: jourSemaine, jour_mois: jourMois, le: debut })}, à partir du ${jourEnClair(debut)}`; })();
 
+  /** Une question ajoutée requise, affichée et sans réponse, dans les étapes 1 à n. */
+  const manque = (n: number): string => {
+    for (let e = 1; e <= n; e++) {
+      const q = questionsTacheSansReponse(reglee, ajouts, e)[0];
+      if (q) return `Répondez à « ${q.label} » (étape « ${etapes[e - 1]} »).`;
+    }
+    return "";
+  };
   const verifier = (i: number): string => {
     if (i >= 1 && !tache) return "Choisissez d’abord la tâche.";
     if (i >= 1 && libre && !saisies.libre?.trim()) return "Écrivez ce que Miya doit faire.";
     if (d.genre === "magasin" && i >= 2 && !periode) return "Choisissez la période à regarder.";
     if (d.genre === "magasin" && i >= 2 && periode === "dates" && (!du || !au)) return "Indiquez les deux dates de la période.";
     if (d.genre === "magasin" && i >= 2 && periode === "dates" && du > au) return "La première date doit précéder la seconde.";
-    return "";
+    return manque(i);
   };
   const aller = (i: number) => {
     const e = verifier(i);
@@ -106,7 +136,7 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
 
   return (
     <form action={action} className="conf-form" aria-busy={pending || undefined}
-      onSubmit={(e) => { const m = verifier(etapes.length - 1) || (quand === "date" && !le ? "Choisissez la date de départ." : ""); if (m) { e.preventDefault(); setAlerte(m); } }}>
+      onSubmit={(e) => { const m = verifier(etapes.length - 1) || manque(etapes.length) || (quand === "date" && !le ? "Choisissez la date de départ." : ""); if (m) { e.preventDefault(); setAlerte(m); } }}>
       <input type="hidden" name="genre" value={d.genre} />
       {d.dossier && <input type="hidden" name="dossier_id" value={d.dossier.id} />}
       <nav className="conf-etapes" aria-label="Étapes" id="conf-haut">
@@ -117,10 +147,8 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
         <div className="carte stack conf-principal">
           {/* 1. Quelle tâche ? / Mission */}
           <section hidden={etape !== 0} className="stack" aria-labelledby="conf-t1">
-            <h2 id="conf-t1">{d.genre === "dossier" ? "Quelle tâche ?" : "Mission"}</h2>
-            <p className="muted">{d.genre === "dossier"
-              ? "Les tâches qui s’appliquent à ce dossier, par rubrique. Celles « à former » ne peuvent pas encore être confiées à Miya."
-              : "Une tâche pour tout le magasin, sans client : aucun dossier ni aucune vente n’est créé. Seules les tâches disponibles dans votre magasin peuvent être confiées."}</p>
+            <h2 id="conf-t1">{etapes[0]}</h2>
+            {intro(1) && <p className="muted">{intro(1)}</p>}
             {d.groupes.map((g) => (
               <fieldset key={g.rubrique} className="conf-groupe">
                 <legend>{g.titre}</legend>
@@ -148,19 +176,18 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
                 <input type="radio" name="tache" value="libre" checked={libre} onChange={() => { setTache("libre"); setAlerte(""); }} />
                 <span className="conf-tache-texte"><strong>Demande libre</strong><small>Écrivez ce que Miya doit faire{d.genre === "dossier" ? " sur ce dossier" : ""}.</small></span>
               </label>
-              {libre && <label className="stack conf-champ">
-                <span>Votre demande</span>
+              {libre && champ("tache.libre",
                 <textarea name="libre" rows={3} maxLength={2000} value={saisies.libre ?? ""} onChange={(e) => setSaisies({ ...saisies, libre: e.target.value })}
-                  placeholder={d.genre === "dossier" ? "Par exemple : vérifie que l’accord couvre bien les deux verres." : "Par exemple : vérifie tous mes impayés du mois de novembre."} />
-              </label>}
+                  placeholder={d.genre === "dossier" ? "Par exemple : vérifie que l’accord couvre bien les deux verres." : "Par exemple : vérifie tous mes impayés du mois de novembre."} />)}
             </fieldset>
+            <QuestionsAjouteesTache reglee={reglee} etape={1} valeurs={ajouts} changer={changerAjout} />
           </section>
 
           {/* 2. Que manque-t-il ? (dossier) */}
           {d.genre === "dossier" && <section hidden={etape !== 1} className="stack" aria-labelledby="conf-t2">
-            <h2 id="conf-t2">Que manque-t-il ?</h2>
-            <p className="muted">Miya récupère d’abord ce que le dossier, votre logiciel et la plateforme savent déjà. Seules les questions sans réponse sont posées ; laissez vide ce que vous ne savez pas.</p>
-            {libre || !choisie ? <p className="conf-vide">Rien à compléter : Miya part de votre demande et du dossier.</p> : <>
+            <h2 id="conf-t2">{etapes[1]}</h2>
+            {intro(2) && <p className="muted">{intro(2)}</p>}
+            {libre || !choisie ? (!ajoutsVisibles(2) && <p className="conf-vide">Rien à compléter : Miya part de votre demande et du dossier.</p>) : <>
               {questions.connues.length > 0 && <div className="stack">
                 <h3 className="conf-sous-titre">Déjà connu</h3>
                 <dl className="conf-connu">{questions.connues.map((c) => <div key={c.question.id}>
@@ -186,14 +213,15 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
               </div> : <p className="conf-vide">Tout ce dont Miya a besoin pour commencer est déjà connu.</p>}
               <p className="muted">Si une règle ne suffit pas pendant la mission, Miya vous pose la question à ce moment-là, sans bloquer le reste du dossier.</p>
             </>}
+            <QuestionsAjouteesTache reglee={reglee} etape={2} valeurs={ajouts} changer={changerAjout} />
           </section>}
 
           {/* 2. Périmètre (magasin) */}
           {d.genre === "magasin" && <section hidden={etape !== 1} className="stack" aria-labelledby="conf-t2m">
-            <h2 id="conf-t2m">Périmètre</h2>
-            <p className="muted">Ce que Miya regarde, pour votre magasin seulement. Une demande globale ne demande aucune sélection de clients : Miya cherche elle-même dans votre logiciel, toutes les pages comprises.</p>
+            <h2 id="conf-t2m">{etapes[1]}</h2>
+            {intro(2) && <p className="muted">{intro(2)}</p>}
             <fieldset className="conf-groupe">
-              <legend>Période</legend>
+              {legende("perimetre.periode")}
               <div className="conf-options">{PERIODES.map((p) => <label key={p.id} className="case"><input type="radio" name="p_periode" value={p.id} checked={periode === p.id} onChange={() => { setPeriode(p.id); setAlerte(""); }} /> {p.label}</label>)}</div>
               {periode === "dates" && <div className="conf-grille">
                 <label className="stack conf-champ"><span>Du</span><input type="date" name="p_du" value={du} onChange={(e) => setDu(e.target.value)} /></label>
@@ -201,29 +229,35 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
               </div>}
             </fieldset>
             <fieldset className="conf-groupe">
-              <legend>Sources</legend>
+              {legende("perimetre.sources")}
               <div className="conf-cases">{SOURCES.map((s) => <label key={s} className="case"><input type="checkbox" name="p_sources" value={s} checked={sources.includes(s)}
                 onChange={(e) => setSources(e.target.checked ? [...sources, s] : sources.filter((x) => x !== s))} /> {s}</label>)}</div>
             </fieldset>
-            <div className="conf-grille">
-              <label className="stack conf-champ"><span>Plateforme</span><select name="p_plateforme" defaultValue=""><option value="">Toutes</option>{d.listes?.plateformes.map((x) => <option key={x}>{x}</option>)}</select></label>
-              <label className="stack conf-champ"><span>Mutuelle</span><select name="p_mutuelle" defaultValue=""><option value="">Toutes</option>{d.listes?.mutuelles.map((x) => <option key={x}>{x}</option>)}</select></label>
-              <label className="stack conf-champ"><span>Fournisseur</span><select name="p_fournisseur" defaultValue=""><option value="">Tous</option>{d.listes?.fournisseurs.map((x) => <option key={x}>{x}</option>)}</select></label>
-              <label className="stack conf-champ"><span>Type de dossier</span><select name="p_type" defaultValue={TYPES_PERIMETRE[0]}>{TYPES_PERIMETRE.map((x) => <option key={x}>{x}</option>)}</select></label>
-              <label className="stack conf-champ"><span>État</span><input name="p_etat" maxLength={120} placeholder="Par exemple : en attente de réponse" /></label>
-              <label className="stack conf-champ"><span>Montant à partir de (€)</span><input name="p_montant" inputMode="decimal" maxLength={12} /></label>
-              <label className="stack conf-champ"><span>Plus anciens que (jours)</span><input name="p_anciennete" inputMode="numeric" maxLength={4} /></label>
-              <label className="stack conf-champ"><span>Quantité éventuelle</span><input name="p_quantite" inputMode="numeric" maxLength={6} /></label>
-            </div>
-            <label className="stack conf-champ"><span>Documents</span><input name="p_documents" maxLength={120} placeholder="Par exemple : décomptes de novembre" /></label>
-            <label className="stack conf-champ"><span>Consigne</span><textarea name="p_consigne" rows={3} maxLength={1500} placeholder="Ce que Miya doit savoir pour cette tâche." /></label>
+            {FILTRES.some((id) => !h(id).masque) && <div className="conf-grille">
+              {ordonner(reglee, FILTRES).map((id) => champ(id, {
+                "perimetre.plateforme": <select name="p_plateforme" defaultValue=""><option value="">Toutes</option>{d.listes?.plateformes.map((x) => <option key={x}>{x}</option>)}</select>,
+                "perimetre.mutuelle": <select name="p_mutuelle" defaultValue=""><option value="">Toutes</option>{d.listes?.mutuelles.map((x) => <option key={x}>{x}</option>)}</select>,
+                "perimetre.fournisseur": <select name="p_fournisseur" defaultValue=""><option value="">Tous</option>{d.listes?.fournisseurs.map((x) => <option key={x}>{x}</option>)}</select>,
+                "perimetre.type": <select name="p_type" defaultValue={TYPES_PERIMETRE[0]}>{TYPES_PERIMETRE.map((x) => <option key={x}>{x}</option>)}</select>,
+                "perimetre.etat": <input name="p_etat" maxLength={120} placeholder="Par exemple : en attente de réponse" />,
+                "perimetre.montant": <input name="p_montant" inputMode="decimal" maxLength={12} />,
+                "perimetre.anciennete": <input name="p_anciennete" inputMode="numeric" maxLength={4} />,
+                "perimetre.quantite": <input name="p_quantite" inputMode="numeric" maxLength={6} />,
+              }[id]))}
+            </div>}
+            {ordonner(reglee, PRECISIONS_PERIMETRE).map((id) => champ(id, {
+              "perimetre.documents": <input name="p_documents" maxLength={120} placeholder="Par exemple : décomptes de novembre" />,
+              "perimetre.consigne": <textarea name="p_consigne" rows={3} maxLength={1500} placeholder="Ce que Miya doit savoir pour cette tâche." />,
+            }[id]))}
+            <QuestionsAjouteesTache reglee={reglee} etape={2} valeurs={ajouts} changer={changerAjout} />
           </section>}
 
           {/* 3. Quand et jusqu'où ? / Planification */}
           <section hidden={etape !== 2} className="stack" aria-labelledby="conf-t3">
-            <h2 id="conf-t3">{d.genre === "dossier" ? "Quand et jusqu’où ?" : "Planification"}</h2>
+            <h2 id="conf-t3">{etapes[2]}</h2>
+            {intro(3) && <p className="muted">{intro(3)}</p>}
             <fieldset className="conf-groupe">
-              <legend>Quand</legend>
+              {legende("lancement.quand")}
               <div className="conf-options">
                 {[["maintenant", "Maintenant"], ["date", d.genre === "dossier" ? "À une date" : "Une seule fois, à une date"],
                   ...(d.genre === "magasin" ? [["quotidien", "Chaque jour"], ["hebdomadaire", "Chaque semaine"], ["mensuel", "Chaque mois"]] : [])].map(([v, l]) =>
@@ -242,26 +276,28 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
               <h3 className="conf-sous-titre">Déjà programmé pour votre magasin</h3>
               <ul className="conf-liste">{d.programmees.map((p, i) => <li key={i}><strong>{p.titre}</strong> <span className="muted">· {p.quand}</span></li>)}</ul>
             </div>}
-            {d.genre === "dossier" && <>
-              <fieldset className="conf-groupe">
-                <legend>Priorité</legend>
+            {d.genre === "dossier" && ordonner(reglee, PRECISIONS_DOSSIER).map((id) => id === "lancement.priorite"
+              ? !h(id).masque && <fieldset key={id} className="conf-groupe">
+                {legende(id)}
                 <div className="conf-options">
                   <label className="case"><input type="radio" name="priorite" value="normale" defaultChecked /> Normale</label>
                   <label className="case"><input type="radio" name="priorite" value="urgente" /> Urgente</label>
                 </div>
               </fieldset>
-              <label className="stack conf-champ"><span>Consignes complémentaires</span><textarea name="consigne" rows={3} maxLength={1500} placeholder="Ce que Miya doit savoir pour ce dossier." /></label>
-            </>}
+              : champ(id, <textarea name="consigne" rows={3} maxLength={1500} placeholder="Ce que Miya doit savoir pour ce dossier." />))}
+            <QuestionsAjouteesTache reglee={reglee} etape={3} valeurs={ajouts} changer={changerAjout} />
           </section>
 
           {/* 4. Résultat attendu (magasin) */}
           {d.genre === "magasin" && <section hidden={etape !== 3} className="stack" aria-labelledby="conf-t4">
-            <h2 id="conf-t4">Résultat attendu</h2>
+            <h2 id="conf-t4">{etapes[3]}</h2>
+            {intro(4) && <p className="muted">{intro(4)}</p>}
             <div className="conf-taches">{RESULTATS.map((r) => <label key={r.id} className={`conf-tache${resultat === r.id ? " choisie" : ""}`}>
               <input type="radio" name="resultat" value={r.id} checked={resultat === r.id} onChange={() => setResultat(r.id)} />
               <span className="conf-tache-texte"><strong>{r.label}</strong><small>{r.aide}</small></span>
             </label>)}</div>
             <p className="conf-note">Le résultat reste dans la mission, avec la période utilisée et ce qui reste à vérifier. Aucun rapport PDF, Excel ou par e-mail n’est envoyé.</p>
+            <QuestionsAjouteesTache reglee={reglee} etape={4} valeurs={ajouts} changer={changerAjout} />
           </section>}
 
           {alerte && <p className="error" role="alert">{alerte}</p>}

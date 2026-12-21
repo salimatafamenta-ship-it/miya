@@ -8,6 +8,8 @@ import { cleDuParcours, erreurPerimetre, estResultat, lirePerimetre } from "@/li
 import { reponsesRetenues, type PecResume } from "@/lib/tache-questions";
 import { FREQUENCES, jourValide, lireLancement, maintenantParis, premierJour, type Frequence, type Lancement } from "@/lib/tache-lancement";
 import { creerMissionTache, demarrerPrevue, type DemandeTache } from "@/lib/tache-serveur";
+import { cleDuGenre, lireReponsesTache } from "@/lib/formulaire-taches";
+import { tacheRegleePubliee } from "@/lib/formulaire-taches-serveur";
 
 export type EtatConfier = { erreur: string } | null;
 
@@ -85,11 +87,16 @@ export async function confierTache(_: EtatConfier, form: FormData): Promise<Etat
     if (!estResultat(r)) return { erreur: "Choisissez le résultat attendu." };
     resultat = r;
   }
+  // Questions ajoutées par la créatrice (version publiée, consignes comprises) : une question requise sans réponse bloque l'envoi
+  const cle = cleDuGenre(genre);
+  const ajouts = lireReponsesTache(form, cle, await tacheRegleePubliee(cle, { pourOpticien: false }));
+  if ("erreur" in ajouts) return { erreur: ajouts.erreur };
   const demande: DemandeTache = {
     genre, savoirFaireId: tache === "libre" ? null : tache, libre: tache === "libre" ? libre : undefined,
     dossierId: genre === "dossier" ? dossierId : null, reponses: reponsesRetenues(parcours, brutes, pecs),
     perimetre, resultat, mode, priorite: txt(form, "priorite") === "urgente" ? "urgente" : "normale",
     consigne: txt(form, "consigne").slice(0, 1500) || undefined,
+    ...(ajouts.reponses.length ? { questionsAjoutees: ajouts.reponses } : {}),
   };
   const issue = await creerMissionTache(supabase, user.id, demande, quand.lancement);
   if (issue.genre === "refus") return { erreur: issue.message };

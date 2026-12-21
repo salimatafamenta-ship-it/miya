@@ -9,6 +9,7 @@ import { decisionsDuMagasin, tachesPourDossier } from "@/lib/tache-confier";
 import { QUESTIONS_TACHES, type PecResume } from "@/lib/tache-questions";
 import { maintenantParis } from "@/lib/tache-lancement";
 import { etatsDesParcours } from "@/lib/tache-serveur";
+import { tacheRegleePubliee } from "@/lib/formulaire-taches-serveur";
 import { chercherDossiers, RESULTATS_RECHERCHE } from "../recherche";
 import { FormulaireConfier, type DonneesConfier } from "../FormulaireConfier";
 import "../confier.css";
@@ -58,11 +59,13 @@ export default async function ConfierDossier({ searchParams }: { searchParams: P
   const { data: dossier } = await supabase.from("dossiers").select("id, titre, type, etape, champs, parent_id")
     .eq("id", idDossier).eq("owner_id", user.id).maybeSingle();
   if (!dossier) notFound();
-  const [{ data: pecs }, { data: mag }, { etats, titres }] = await Promise.all([
+  const [{ data: pecs }, { data: mag }, { etats, titres }, formulaire] = await Promise.all([
     supabase.from("prises_en_charge").select("id, organisme, plateforme, numero_pec, statut, motif, created_at")
       .eq("owner_id", user.id).eq("dossier_id", dossier.id).order("created_at", { ascending: false }),
     supabase.from("magasins").select("parametres, autonomie").eq("owner_id", user.id).maybeSingle(),
     etatsDesParcours(user.id),
+    // Le formulaire tel que la créatrice l'a publié, sans ses consignes pour Miya
+    tacheRegleePubliee("dossier_existant", { pourOpticien: true }),
   ]);
   const parametres = (mag?.parametres as Record<string, unknown> | null) ?? null;
   const reglages = reponsesDepuis(parametres).reponses;
@@ -86,6 +89,7 @@ export default async function ConfierDossier({ searchParams }: { searchParams: P
     toutes: OPERATIONS.map((o) => o.id),
     aujourdhui: maintenantParis().date,
     logiciel: typeof parametres?.logiciel === "string" ? parametres.logiciel : "",
+    formulaire,
   };
   return (
     <div className="page page-formulaire conf-page">

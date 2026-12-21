@@ -77,3 +77,10 @@ main .conf-tache.indisponible strong { color: var(--muted); }
 /* « Prévue le … » (Missions de Miya, fiche dossier) */
 .notice.mission-prevue { display: flex; flex-wrap: wrap; align-items: center; }
 .notice.mission-prevue .notice-texte { flex: 1 1 16rem; }
+
+/* Questions ajoutées par la créatrice (Former Miya › Formulaires) : dans la grille de l'étape, « Toute la largeur » si réglé */
+.conf-ajouts { margin-top: 4px; }
+.conf-ajout-large { grid-column: 1 / -1; }
+.conf-ajouts fieldset.conf-groupe > small { clear: both; }
+.conf-infos { margin-bottom: 16px; }
+.conf-infos h2 { margin: 0; font-size: 17px; }
