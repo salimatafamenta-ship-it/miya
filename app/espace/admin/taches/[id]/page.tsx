@@ -46,7 +46,9 @@ export default async function TacheMiya({ params, searchParams }: {
   const questions = (demandes ?? []).filter((d) => !(d.lien as Record<string, unknown> | null)?.regle_traitee && String(d.detail ?? "").trim())
     .slice(0, 6).map((d) => ({ id: d.id as string, texte: String(d.detail).slice(0, 400), le: d.created_at as string }));
   // Un parcours aligne des actions, jamais la version d'une action : les versions sortent de la liste proposée
-  const { data: liens } = await supabase.from("methodes_competences").select("competence_id, methode_id, magasin_id, plateforme, fiche");
+  // « fiche » vient d'une mise à jour de la base : sans elle, même repli que la procédure du robot (lib/savoirs.ts)
+  let { data: liens } = await supabase.from("methodes_competences").select("competence_id, methode_id, magasin_id, plateforme, fiche");
+  if (!liens) ({ data: liens } = await supabase.from("methodes_competences").select("competence_id, methode_id, magasin_id, plateforme") as { data: typeof liens });
   const estVersion = new Set((liens ?? []).map((l) => l.methode_id as string));
   const actions = (minis ?? []).filter((m) => !estVersion.has(m.id as string));
   // Cette page est-elle la version d'une action (créée pour une fiche de la norme) ?
