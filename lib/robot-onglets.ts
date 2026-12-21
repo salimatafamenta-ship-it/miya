@@ -220,18 +220,47 @@ export function nomDuFichier(chemin: string): string {
 }
 
 /**
- * Ce que le robot donne au sélecteur de fichiers, et ce qu'il en dit à l'IA : toutes les pièces si le champ en
- * accepte plusieurs, sinon la plus récente (la dernière récupérée).
+ * Les pièces nommées par l'IA (outil choisir_pieces), retrouvées parmi les fichiers joignables : nom exact d'abord
+ * (sans tenir compte des majuscules), sinon un nom qui contient le texte donné, s'il n'y en a qu'un.
  */
-export function fichiersAJoindre(fichiers: readonly string[], multiple: boolean): { fichiers: string[]; message: string } {
+export function trouverPieces(fichiers: readonly string[], noms: readonly string[]): { trouves: string[]; inconnus: string[] } {
+  const uniques = [...new Set(fichiers)];
+  const net = (t: string) => t.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/^[«"' ]+|[»"' ]+$/g, "");
+  const trouves: string[] = [];
+  const inconnus: string[] = [];
+  for (const brut of noms) {
+    const n = net(String(brut ?? ""));
+    if (!n) continue;
+    const exact = uniques.filter((f) => net(nomDuFichier(f)) === n);
+    const proches = exact.length ? exact : uniques.filter((f) => net(nomDuFichier(f)).includes(n));
+    if (proches.length >= 1 && (exact.length || proches.length === 1)) {
+      const f = proches[proches.length - 1];
+      if (!trouves.includes(f)) trouves.push(f);
+    } else inconnus.push(String(brut));
+  }
+  return { trouves, inconnus };
+}
+
+/**
+ * Ce que le robot donne au sélecteur de fichiers, et ce qu'il en dit à l'IA. Si l'IA a choisi des pièces
+ * (choisir_pieces), ce sont elles (la première seulement si le champ n'en accepte qu'un) ; sinon toutes les pièces si
+ * le champ en accepte plusieurs, et la plus récente sinon.
+ */
+export function fichiersAJoindre(fichiers: readonly string[], multiple: boolean, choisis?: readonly string[] | null): { fichiers: string[]; message: string } {
   const uniques = [...new Set(fichiers)];
   if (!uniques.length) return { fichiers: [], message: "Le sélecteur de fichiers s'est ouvert, mais aucune pièce n'est disponible à joindre pour l'instant." };
+  const retenus = (choisis ?? []).filter((f) => uniques.includes(f));
+  if (retenus.length) {
+    const donnes = multiple ? retenus : [retenus[0]];
+    return { fichiers: donnes, message: `Pièce choisie jointe : ${donnes.map((f) => `« ${nomDuFichier(f)} »`).join(", ")}.` };
+  }
+  const autre = " Pour joindre une autre pièce, appelle choisir_pieces avec son nom, puis reclique sur le bouton de fichier.";
   if (multiple || uniques.length === 1) {
-    return { fichiers: uniques, message: `Fichiers joints : ${uniques.map((f) => `« ${nomDuFichier(f)} »`).join(", ")}.` };
+    return { fichiers: uniques, message: `Fichiers joints : ${uniques.map((f) => `« ${nomDuFichier(f)} »`).join(", ")}.${uniques.length > 1 ? " S'il ne fallait pas tout joindre, retire ceux en trop, ou appelle choisir_pieces avant de recliquer." : ""}` };
   }
   const dernier = uniques[uniques.length - 1];
   return {
     fichiers: [dernier],
-    message: `Ce champ n'accepte qu'un fichier : seul le plus récent, « ${nomDuFichier(dernier)} », a été joint.`,
+    message: `Ce champ n'accepte qu'un fichier : « ${nomDuFichier(dernier)} » (le plus récent) a été joint.${autre}`,
   };
 }

@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  agitSurLaPage, choisirOnglet, domaineAffiche, envoiFacturePossible, estMissionDeFacturation, fichiersAJoindre, listeOnglets, messageEnvoyeVisible,
+  agitSurLaPage, choisirOnglet, domaineAffiche, envoiFacturePossible, estMissionDeFacturation, fichiersAJoindre, trouverPieces, listeOnglets, messageEnvoyeVisible,
   messageriesAAjouter, nomDuFichier, ongletDuRaccourci, phraseBascule, phraseMessagerie, raccourciEnvoi, refusFermeture, siteDeLAdresse,
 } from "../lib/robot-onglets";
 import { autorisationsDuChoix, PARCOURS, type ChoixDepart } from "../lib/departs";
@@ -231,11 +231,25 @@ test("pièces : tout ce qui a été récupéré est joignable ; un seul fichier 
   const facture = "/tmp/mission-x/0b8f4c2e-1d3a-4c5b-9e7f-123456789abc-facture-5409.pdf";
   assert.equal(nomDuFichier(facture), "facture-5409.pdf");
   assert.equal(nomDuFichier("C:\\Temp\\mission-1\\accord.pdf"), "accord.pdf");
-  assert.deepEqual(fichiersAJoindre([ordonnance, accord, facture], true),
-    { fichiers: [ordonnance, accord, facture], message: "Fichiers joints : « ordonnance.pdf », « accord.pdf », « facture-5409.pdf »." });
+  const tous = fichiersAJoindre([ordonnance, accord, facture], true);
+  assert.deepEqual(tous.fichiers, [ordonnance, accord, facture]);
+  assert.match(tous.message, /^Fichiers joints : « ordonnance\.pdf », « accord\.pdf », « facture-5409\.pdf »\./);
   const seul = fichiersAJoindre([ordonnance, accord, facture], false);
   assert.deepEqual(seul.fichiers, [facture]);
-  assert.match(seul.message, /n'accepte qu'un fichier : seul le plus récent, « facture-5409\.pdf »/);
+  assert.match(seul.message, /n'accepte qu'un fichier : « facture-5409\.pdf » \(le plus récent\)/);
+  assert.match(seul.message, /choisir_pieces/);
+  // 21/12 (JOVINAC) : « Joindre la prescription » n'accepte qu'un fichier ; le robot choisit l'ordonnance, pas la facture
+  const choisie = fichiersAJoindre([ordonnance, accord, facture], false, trouverPieces([ordonnance, accord, facture], ["Ordonnance.pdf"]).trouves);
+  assert.deepEqual(choisie.fichiers, [ordonnance]);
+  assert.match(choisie.message, /Pièce choisie jointe : « ordonnance\.pdf »/);
+  assert.deepEqual(fichiersAJoindre([ordonnance, accord, facture], true, [accord, ordonnance]).fichiers, [accord, ordonnance]);
+  // Pièce choisie qui n'est plus joignable : comportement habituel
+  assert.deepEqual(fichiersAJoindre([accord, facture], false, ["/ailleurs/x.pdf"]).fichiers, [facture]);
+  // Retrouver par une partie du nom, sans accents ni majuscules ; ambigu ou absent → introuvable
+  assert.deepEqual(trouverPieces([ordonnance, accord, facture], ["« ORDONNANCE »"]).trouves, [ordonnance]);
+  assert.deepEqual(trouverPieces([ordonnance, accord, facture], ["5409"]).trouves, [facture]);
+  assert.deepEqual(trouverPieces([ordonnance, accord, facture], [".pdf"]).inconnus, [".pdf"]);
+  assert.deepEqual(trouverPieces([ordonnance, accord], ["carte vitale"]), { trouves: [], inconnus: ["carte vitale"] });
   assert.deepEqual(fichiersAJoindre([accord], false).fichiers, [accord]);
   assert.deepEqual(fichiersAJoindre([accord, accord], true).fichiers, [accord]);
   assert.deepEqual(fichiersAJoindre([], true).fichiers, []);

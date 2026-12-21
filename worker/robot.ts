@@ -43,7 +43,7 @@ import {
 } from "../lib/robot-resultat";
 import { choixDeLaVente } from "../lib/robot-message";
 import {
-  agitSurLaPage, choisirOnglet, domaineAffiche, envoiFacturePossible, estMissionDeFacturation, fichiersAJoindre, listeOnglets, messageEnvoyeVisible,
+  agitSurLaPage, choisirOnglet, domaineAffiche, envoiFacturePossible, estMissionDeFacturation, fichiersAJoindre, trouverPieces, listeOnglets, messageEnvoyeVisible,
   messageriesAAjouter, nomDuFichier, ongletDuRaccourci, phraseBascule, phraseMessagerie, raccourciEnvoi, refusFermeture, siteDeLAdresse,
 } from "../lib/robot-onglets";
 import { estFacture, factureDejaJointe, factureFournie, idsDuLogiciel, ouvreNouveauMessage, refusAbandonSansFacture, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
@@ -367,6 +367,11 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
     name: "lire_document",
     description: "Lit en entier le dernier document PDF ouvert ou téléchargé sur le site (ordonnance, accord de prise en charge, facture…). Ouvre d'abord le document à l'écran (ou télécharge-le), puis appelle cet outil : tu reçois le document complet, plus fiable qu'une capture d'écran.",
     input_schema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "choisir_pieces",
+    description: "Choisis la ou les pièces que le PROCHAIN sélecteur de fichiers recevra, par leur nom (tel qu'il apparaît dans les documents fournis ou dans « Fichiers joints »). Appelle-le AVANT de cliquer sur « Choisir un fichier », « Parcourir », « Ajouter » ou le trombone, dès que le champ attend une pièce précise (ex. « Joindre la prescription » : l'ordonnance) ou qu'il ne faut pas tout joindre. Sans cet appel, un champ à un seul fichier reçoit la pièce la plus récente. Si tu t'es trompé de pièce, retire-la, appelle choisir_pieces, puis reclique sur le bouton : ne demande pas à l'opticien de le faire.",
+    input_schema: { type: "object", properties: { noms: { type: "array", items: { type: "string" } } }, required: ["noms"], additionalProperties: false },
   },
   {
     name: "demander_prise_en_main",
@@ -891,12 +896,15 @@ async function executerMission(m: MissionAvecBail) {
   /** La liste exacte des pièces joignables pour l'IA (mission de facturation), avec l'état de la facture. */
   const piecesPourIA = () => textePieces(fichiers.map((f) => ({ nom: nomDuFichier(f), facture: facturesFichiers.has(f) })),
     { envoiParEmail: envoiFacture && sites.some((s) => s.type === "email"), dejaJointe: factureJointeAvant && factureJointe });
+  // Pièces choisies par l'IA (choisir_pieces) pour le prochain sélecteur de fichiers, puis oubliées
+  let piecesChoisies: string[] | null = null;
   // Branché sur chaque onglet (les plateformes ouvrent souvent les PDF dans un nouvel onglet)
   const brancher = (p: Page) => {
     // Sélecteur de fichier : le robot fournit les documents de la mission et ceux récupérés depuis (le plus récent
     // seulement si le champ n'en accepte qu'un) ; l'IA apprend lesquels dans le résultat de son action suivante
     const surFichier = (fc: FileChooser) => {
-      const choix = fichiersAJoindre(fichiers, fc.isMultiple());
+      const choix = fichiersAJoindre(fichiers, fc.isMultiple(), piecesChoisies);
+      piecesChoisies = null;
       const messagerie = site.type === "email";
       fc.setFiles(choix.fichiers).then(() => {
         if (messagerie && facturation && factureFournie(choix.fichiers, facturesFichiers)) noterFactureJointe(true);
@@ -2208,6 +2216,17 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             // (connexion, code, manipulation) et la formation par la créatrice gardent l'attente habituelle.
             texte = await priseEnMain(String(a.input.raison ?? "Aide demandée"), !createur && a.input.question === true ? { question: true, etape: a.input.etape } : {});
             relireApres = -1; derniereLecture = null;
+            break;
+          }
+          case "choisir_pieces": {
+            const noms = Array.isArray(a.input.noms) ? a.input.noms.map(String) : [];
+            const { trouves, inconnus } = trouverPieces(fichiers, noms);
+            const dispo = [...new Set(fichiers)].map((f) => `« ${nomDuFichier(f)} »`).join(", ") || "aucune";
+            if (!trouves.length) { texte = `Aucune de ces pièces n'est disponible. Pièces joignables : ${dispo}.`; erreur = true; break; }
+            piecesChoisies = trouves;
+            journal.push({ t: new Date().toISOString(), texte: `Pièce choisie : ${trouves.map(nomDuFichier).join(", ")}` });
+            texte = `Le prochain sélecteur de fichiers recevra : ${trouves.map((f) => `« ${nomDuFichier(f)} »`).join(", ")}. Clique maintenant sur le bouton de fichier.` +
+              (inconnus.length ? ` Introuvables : ${inconnus.map((n) => `« ${n} »`).join(", ")} (pièces joignables : ${dispo}).` : "");
             break;
           }
           case "lire_document": {
