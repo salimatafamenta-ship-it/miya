@@ -1,10 +1,19 @@
-// Après « Préparer sans envoyer » : le bouton « C'est bon, envoyer ». Mission reconnue ou non. Tests GRATUITS.
+// Après « Préparer sans envoyer » : le bouton « C'est bon, envoyer ». Mission reconnue ou non, instructions sans la
+// consigne « sans envoi » et avec la reprise, données de la mission qui repart. Tests GRATUITS.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evaluerEnvoi, type ContexteEnvoi, type MissionLue } from "../lib/envoi-apres-preparation";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  ENTETE_ENVOI_ACCORDE, EXCEPTION_SANS_ENVOI, LIGNE_VALIDATION_DONNEE, LIGNE_VALIDER_AVANT_ENVOI, NOTE_ACCORD, NOTE_ENVOI_ACCORDE, PHRASE_REPRISE,
+  accorderEnvoi, donneesPourEnvoi, evaluerEnvoi, instructionsPourEnvoi, type ContexteEnvoi, type MissionLue,
+} from "../lib/envoi-apres-preparation";
 import { PARCOURS, autorisationsSansEnvoi, blocAutorisationsVente } from "../lib/departs";
 import { consigneDecision } from "../lib/autorisations";
+import { estSansEnvoi, validationALaReprise } from "../lib/robot-garde";
+import { ENTETE_REPRISE } from "../lib/reprise-mission";
 import { CONSIGNE_SANS_ENVOI, MODE_SANS_ENVOI, ficheSansEnvoi, lignesFiche, lireFiche } from "../lib/vente";
+import { ligneMissionTache, type DemandeTache } from "../lib/tache-mission";
+import { CONSIGNE_RESULTAT } from "../lib/tache-confier";
 
 const MAGASIN = "magasin-1";
 /** Les réponses du magasin, opération par opération (« Mes habitudes et autorisations »). */
@@ -121,4 +130,80 @@ test("tâche confiée pour « analyser » : rien à envoyer", () => {
   const m = missionVente({ donnees: { savoir_faire_id: PARCOURS.suivi_paiements, sans_envoi: true, tache: { demande: { mode: "confier", resultat: "analyser" } } } });
   const e = evaluerEnvoi(m, contexte());
   assert.equal(e.cas, "bloque");
+});
+
+// ------------------------------------------------------------------ 3. Instructions et données de la mission qui repart
+
+test("instructions : plus aucune consigne « sans envoi », reprise prudente en tête, fiche et autorisations normales", () => {
+  const m = missionVente();
+  const e = evaluerEnvoi(m, contexte());
+  if (e.cas !== "pret") throw new Error(e.cas);
+  const t = instructionsPourEnvoi(m.instructions, m, e, { parametres: PEC_VALIDER, preparation: "préparation terminée le 20/12/2026 11:00" });
+  assert.ok(t.startsWith(ENTETE_REPRISE));
+  assert.ok(t.includes(ENTETE_ENVOI_ACCORDE));
+  assert.ok(t.includes(PHRASE_REPRISE));
+  assert.ok(!t.includes(CONSIGNE_SANS_ENVOI));
+  assert.doesNotMatch(t, /PRÉPARER SANS ENVOYER|rien ne part pour cette vente/);
+  // Les autorisations : la demande de PEC validée par le clic, la commande toujours interdite
+  assert.ok(t.includes(`- ${consigneDecision("auto.pec", "seule")} (${NOTE_ACCORD})`));
+  assert.ok(t.includes(consigneDecision("auto.commande", "jamais")));
+  assert.match(t, /Reste interdit, l'opticien s'en occupe lui-même : « .+ »/);
+  assert.doesNotMatch(t, /Pour demander la validation : arrête-toi/);
+  // « Qui fait la suite » reprend les choix de l'opticien
+  const normale = lignesFiche(fiche).find((l) => l.startsWith("Qui fait la suite"))!;
+  assert.match(normale, /Émission de la facture : Miya le fait seule/);
+  assert.ok(t.includes(normale));
+  // « Validation avant envoi » : le clic de l'opticien est cette validation
+  assert.ok(lignesFiche(fiche).includes(LIGNE_VALIDER_AVANT_ENVOI));
+  assert.ok(!t.includes(LIGNE_VALIDER_AVANT_ENVOI));
+  assert.ok(t.includes(LIGNE_VALIDATION_DONNEE));
+  // La procédure et le dossier ne changent pas
+  assert.ok(t.includes("1. Ouvrir Almerys"));
+  assert.ok(t.includes("Client : MARTIN Paul"));
+  // Écrite une seule fois, même si la reprise est relue
+  assert.equal(t.split(ENTETE_REPRISE).length, 2);
+});
+
+test("instructions d'une tâche « Dossier existant » : la tête « sans envoi » disparaît, le bloc d'autorisations est celui du jour", () => {
+  const demande: DemandeTache = { genre: "dossier", savoirFaireId: PARCOURS.vente_pec, dossierId: "d1", reponses: {}, mode: "preparer", resultat: "preparer" };
+  const { ligne } = ligneMissionTache({
+    ownerId: MAGASIN, demande, titre: "Vente avec PEC", signature: "s", accesId: "a1", autresAcces: [], documentIds: [],
+    savoirFaireId: PARCOURS.vente_pec, procedure: "1. Ouvrir Almerys", contexteDossier: "Client : MARTIN Paul",
+    autorisations: [`- ${consigneDecision("auto.pec", "valider")}`, `- ${consigneDecision("auto.commande", "jamais")}`],
+    statutGarde: "en_attente", lancement: null, maintenant: { date: "2026-12-20", heure: "10:00" }, instant: "2026-12-20T09:00:00Z",
+  });
+  assert.ok(ligne.instructions.startsWith(CONSIGNE_SANS_ENVOI));
+  const m: MissionLue = { id: "m1", statut: "terminee", type: ligne.type, titre: ligne.titre, dossier_id: "d1", instructions: ligne.instructions, donnees: ligne.donnees, resultat: { resume: "Préparé sans envoyer : rien n'est parti." } };
+  const e = evaluerEnvoi(m, contexte());
+  if (e.cas !== "pret") throw new Error(e.cas);
+  const t = instructionsPourEnvoi(m.instructions, m, e, { parametres: PEC_VALIDER });
+  assert.ok(!t.includes(CONSIGNE_SANS_ENVOI));
+  assert.ok(t.startsWith(ENTETE_REPRISE));
+  assert.ok(t.includes(`- ${consigneDecision("auto.pec", "seule")} (${NOTE_ACCORD})`));
+  assert.ok(!t.includes(consigneDecision("auto.pec", "valider")));
+  assert.ok(t.includes(consigneDecision("auto.commande", "jamais")));
+  // « Préparer pour validation » devient « exécuter ce qui est confié »
+  assert.ok(!t.includes(CONSIGNE_RESULTAT.preparer));
+  assert.ok(t.includes(CONSIGNE_RESULTAT.executer));
+  assert.equal(t.split("Autorisations du magasin pour cette mission").length, 2);
+  const d = donneesPourEnvoi(m.donnees, e, { le: "2026-12-21T09:00:00.000Z", par: "u1" });
+  assert.equal(estSansEnvoi(d), false);
+  assert.equal(d.mode, undefined);
+});
+
+test("données : drapeaux « sans envoi » retirés, trace du clic, le reste gardé", () => {
+  const m = missionVente();
+  const e = evaluerEnvoi(m, contexte());
+  if (e.cas !== "pret") throw new Error(e.cas);
+  const d = donneesPourEnvoi(m.donnees, e, { le: "2026-12-21T09:00:00.000Z", par: "u1", resultatAvant: m.resultat });
+  assert.equal(estSansEnvoi(d), false);
+  assert.equal((d.vente as { mode: string }).mode, "confier");
+  assert.deepEqual((d.vente as { fiche: unknown }).fiche, { apresAccord: { suites: { facture: "seule", paiements: "valider" } } });
+  assert.equal(d.savoir_faire_id, PARCOURS.vente_pec);
+  const trace = d.envoi_accorde as { le: string; par: string; preparation: { resume: string } };
+  assert.equal(trace.le, "2026-12-21T09:00:00.000Z");
+  assert.equal(trace.par, "u1");
+  assert.match(trace.preparation.resume, /^Préparé sans envoyer/);
+  // Repassée « terminée » plus tard, elle n'est plus jamais proposée
+  assert.equal(evaluerEnvoi({ ...m, donnees: d }, contexte()).cas, "deja_accorde");
 });

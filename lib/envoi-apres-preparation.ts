@@ -208,7 +208,133 @@ export function evaluerEnvoi(m: MissionLue, c: ContexteEnvoi): Evaluation {
   };
 }
 
-// ------------------------------------------------------------------ Lecture en base (magasin du compte)
+/** La consigne écrite en tête des instructions quand l'opticien accorde l'envoi. */
+export function consigneEnvoiAccorde(o: { accordees: readonly string[]; aVous: readonly string[]; preparation?: string | null }): string {
+  const noms = (ops: readonly string[]) => ops.map((op) => `« ${libelleOperation(op)} »`).join(", ");
+  return [
+    ENTETE_ENVOI_ACCORDE,
+    `Cette mission avait d'abord été faite en « Préparer sans envoyer »${o.preparation ? ` (${o.preparation})` : ""}. ` +
+      "L'opticien a vérifié la préparation et demande maintenant d'envoyer, pour cette mission seulement.",
+    PHRASE_REPRISE,
+    o.accordees.length ? `L'opticien a déjà donné sa validation pour ${noms(o.accordees)} : fais chaque geste une seule fois, sans redemander la validation.` : "",
+    o.aVous.length ? `Reste interdit, l'opticien s'en occupe lui-même : ${noms(o.aVous)}. Ne le fais jamais.` : "",
+    "Pour le reste, suis les autorisations écrites ci-dessous.",
+  ].filter(Boolean).join("\n");
+}
+
+/** « Qui fait la suite : … » tel que lignesFiche l'écrit, pour des choix donnés (null si aucun). */
+export function ligneQuiFait(suites: Objet): string | null {
+  const morceaux = SUITES_APRES_ACCORD.filter((s) => texte(suites[s.id]))
+    .map((s) => `${s.label} : ${QUI_FAIT.find((q) => q.id === suites[s.id])?.label ?? texte(suites[s.id])}`);
+  return morceaux.length ? `Qui fait la suite : ${morceaux.join(" ; ")}` : null;
+}
+
+/** Retire toutes les occurrences d'un bloc de texte, avec les retours à la ligne qui le suivent. */
+function retirer(t: string, bloc: string): string {
+  if (!bloc) return t;
+  return t.split(bloc).map((morceau, i) => (i === 0 ? morceau : morceau.replace(/^\n{1,2}/, ""))).join("");
+}
+
+/** Les consignes d'autorisation d'une tâche confiée par formulaire, une ligne par opération (comme gardeMission). */
+function consignesTache(lignes: readonly LigneEnvoi[], parametres: Objet | null): string[] {
+  return lignes
+    .filter((l) => l.decision !== "seule" || reponseOperation(parametres, l.operation) !== "")
+    .map((l) => l.decision === "valider" ? `- ${consigneDecision(l.operation, "seule")} (${NOTE_ACCORD})` : `- ${consigneDecision(l.operation, l.decision)}`);
+}
+
+/** Les lignes d'autorisation de la vente une fois l'envoi accordé (écrites dans donnees.vente.autorisations). */
+export function lignesVenteApres(donnees: unknown, lignes: readonly LigneEnvoi[]): { operation: string; decision: Decision; exception?: string }[] {
+  return lignesVente(donnees).map((l) => {
+    const decision = lignes.find((x) => x.operation === l.operation)?.decision ?? decisionAvantSansEnvoi(l);
+    const exception = decision === "valider" ? "envoi accordé par l'opticien après la préparation"
+      : l.exception === EXCEPTION_SANS_ENVOI ? undefined : l.exception;
+    return { operation: l.operation, decision, ...(exception ? { exception } : {}) };
+  });
+}
+
+/**
+ * Les instructions de la mission qui repart : reprise prudente en tête, consigne d'envoi accordé, puis le texte
+ * d'avant sans « Préparer sans envoyer » (en tête et dans les informations), avec la fiche et les autorisations
+ * dans leur forme normale. Le reste du texte (procédure, dossier, demande de l'opticien) ne change pas.
+ */
+export function instructionsPourEnvoi(instructions: string | null | undefined, m: MissionLue, e: Extract<Evaluation, { cas: "pret" }>, o: {
+  parametres: Objet | null; preparation?: string | null;
+}): string {
+  const d = objet(m.donnees);
+  let t = instructions ?? "";
+  // Une reprise déjà écrite en tête est remise une seule fois, au-dessus de tout
+  if (t.startsWith(ENTETE_REPRISE)) t = retirer(t, BLOC_REPRISE);
+  if (t.startsWith(ENTETE_ENVOI_ACCORDE)) t = t.slice(t.indexOf("\n\n") >= 0 ? t.indexOf("\n\n") + 2 : t.length);
+  t = retirer(t, CONSIGNE_SANS_ENVOI);
+  const demande = demandeTache(d);
+  if (demande) {
+    // Tâche confiée par formulaire : le bloc d'autorisations est réécrit avec les décisions du jour
+    t = remplacerAutorisations(t, consignesTache(e.lignes, o.parametres));
+    if (texte(demande.resultat) === "preparer") t = t.split(CONSIGNE_RESULTAT.preparer).join(CONSIGNE_RESULTAT.executer);
+  } else {
+    // Vente : le bloc « Autorisations pour cette vente » d'avant est remplacé par celui du jour
+    const avant = lignesVente(d);
+    if (avant.length) {
+      const blocAvant = blocAutorisationsVente(avant.map((l) => ({ ...l, consigne: consigneDecision(l.operation, l.decision) })) as LignesBloc);
+      const apres = lignesVenteApres(d, e.lignes).map((l) => l.decision === "valider"
+        ? { operation: l.operation, decision: "seule" as const, consigne: consigneDecision(l.operation, "seule"), exception: NOTE_ACCORD }
+        : { ...l, consigne: consigneDecision(l.operation, l.decision) });
+      t = t.split(blocAvant).join(blocAutorisationsVente(apres as LignesBloc));
+    }
+    // La fiche reprend « Qui fait la suite » tel que l'opticien l'a choisi
+    const suites = objet(objet(objet(objet(d.vente).fiche).apresAccord).suites);
+    const normale = ligneQuiFait(suites);
+    const sansEnvoi = ligneQuiFait(Object.fromEntries(Object.entries(suites).map(([k, v]) => [k, v === "seule" ? "valider" : v])));
+    if (normale && sansEnvoi && normale !== sansEnvoi) t = t.split(sansEnvoi).join(normale);
+    if (e.accordees.length) t = t.split(LIGNE_VALIDER_AVANT_ENVOI).join(LIGNE_VALIDATION_DONNEE);
+  }
+  // Toute exception « préparer sans envoyer » restée dans le texte (format plus ancien) ne dit plus « rien ne part »
+  if (EXCEPTION_SANS_ENVOI) t = t.split(` (${EXCEPTION_SANS_ENVOI})`).join(` (${NOTE_ACCORD})`);
+  return instructionsDeReprise(`${consigneEnvoiAccorde({ accordees: e.accordees, aVous: e.aVous, preparation: o.preparation })}\n\n${t}`);
+}
+
+/**
+ * Les données de la mission qui repart : drapeaux « sans envoi » retirés, lignes de la vente du jour, validation de
+ * l'opticien pour les opérations « je valide » (lue par le robot à jour), et la trace du clic (envoi_accorde).
+ */
+export function donneesPourEnvoi(donnees: unknown, e: Extract<Evaluation, { cas: "pret" }>, o: { le: string; par: string; resultatAvant?: unknown }): Objet {
+  const d: Objet = { ...objet(donnees) };
+  delete d.sans_envoi;
+  if (d.mode === MODE_SANS_ENVOI) delete d.mode;
+  const vente = objet(d.vente);
+  if (Object.keys(vente).length) {
+    const lignes = lignesVenteApres(d, e.lignes);
+    d.vente = { ...vente, ...(vente.mode === MODE_SANS_ENVOI ? { mode: "confier" } : {}), ...(lignes.length ? { autorisations: lignes } : {}) };
+  }
+  if (e.accordees.length) {
+    d.validation_geste = {
+      operation: e.accordees[0], operations: [...e.accordees], libelle: "C’est bon, envoyer", site: "", motif: "autorisation",
+      etat: "accordee", demandee_le: o.le, accordee_le: o.le, accordee_par: o.par,
+    };
+  }
+  const r = objet(o.resultatAvant);
+  d.envoi_accorde = {
+    le: o.le, par: o.par, operations: [...e.accordees, ...e.seules], a_vous: [...e.aVous],
+    preparation: { ...(texte(r.resume) ? { resume: texte(r.resume) } : {}) },
+  };
+  return d;
+}
+
+/** Les libellés affichés à l'opticien pour une liste d'opérations. */
+export const libelles = (ops: readonly string[]) => ops.map((op) => libelleOperation(op));
+
+/**
+ * Ce que le bouton affiche (props de components/EnvoyerApresPreparation.tsx), ou null quand il n'y a rien à montrer :
+ * mission qui n'est pas « préparée sans envoyer », ou déjà envoyée par ce bouton.
+ */
+export function propsBouton(m: Pick<MissionLue, "id" | "resultat">, e: Evaluation): { missionId: string; envoie: string[]; aVous: string[]; raison: string | null; resume: string | null } | null {
+  const resume = texte(objet(m.resultat).resume) || null;
+  if (e.cas === "pret") return { missionId: m.id, envoie: libelles([...e.accordees, ...e.seules]), aVous: libelles(e.aVous), raison: null, resume };
+  if (e.cas === "bloque") return { missionId: m.id, envoie: [], aVous: libelles(e.aVous), raison: e.raison, resume };
+  return null;
+}
+
+// ------------------------------------------------------------------ Lecture et écriture en base (magasin du compte)
 
 type Db = SupabaseClient;
 const COLONNES = "id, statut, type, titre, instructions, donnees, resultat, dossier_id, updated_at";
@@ -247,4 +373,38 @@ export async function evaluerMission(db: Db, ownerId: string, missionId: string)
     return { mission, evaluation: evaluerEnvoi(mission, { parametres: null, autonomie: null }) };
   }
   return { mission, evaluation: evaluerEnvoi(mission, await lireContexteEnvoi(db, ownerId, mission)) };
+}
+
+export type IssueEnvoi = { ok: true; message: string; dossierId: string | null } | { ok: false; message: string };
+
+/**
+ * Le clic « Je confirme l'envoi » : revérifie tout, puis fait repartir la même mission en une seule écriture,
+ * conditionnée au statut et à la date lus (deux clics ou deux onglets n'en font partir qu'une). Note dans le dossier.
+ */
+export async function accorderEnvoi(db: Db, ownerId: string, userId: string, missionId: string, maintenant = new Date()): Promise<IssueEnvoi> {
+  const lu = await evaluerMission(db, ownerId, missionId);
+  if (!lu) return { ok: false, message: "Cette mission est introuvable dans votre magasin." };
+  const { mission: m, evaluation: e } = lu;
+  if (e.cas === "deja_accorde") return { ok: false, message: "L’envoi de cette mission a déjà été accordé : Miya s’en occupe, rien ne part une deuxième fois." };
+  if (e.cas === "hors_sujet") return { ok: false, message: "Cette mission n’attend pas votre accord pour envoyer." };
+  if (e.cas === "bloque") return { ok: false, message: e.raison };
+  const le = maintenant.toISOString();
+  const resume = texte(objet(m.resultat).resume);
+  const contexte = await db.from("magasins").select("parametres").eq("owner_id", ownerId).maybeSingle();
+  const instructions = instructionsPourEnvoi(m.instructions, m, e, {
+    parametres: (contexte.data?.parametres as Objet | null) ?? null,
+    preparation: m.updated_at ? `préparation terminée le ${new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" }).format(new Date(m.updated_at))}` : null,
+  });
+  const donnees = donneesPourEnvoi(m.donnees, e, { le, par: userId, resultatAvant: m.resultat });
+  let q = db.from("missions").update({
+    statut: "en_attente", tentatives: 0, instructions, donnees, resultat: resume ? { preparation: resume } : {}, updated_at: le,
+  }).eq("id", m.id).eq("owner_id", ownerId).eq("statut", "terminee");
+  if (m.updated_at) q = q.eq("updated_at", m.updated_at);
+  const { data: partie } = await q.select("id").maybeSingle();
+  if (!partie) return { ok: false, message: "Cette mission a changé entre-temps (peut-être un autre clic) : rien n’est reparti en double. Rechargez la page." };
+  if (m.dossier_id) {
+    await db.from("observations").insert({ owner_id: ownerId, dossier_id: m.dossier_id, auteur: "opticien", texte: `${NOTE_ENVOI_ACCORDE} Miya reprend « ${texte(m.titre) || "la mission"} ».` });
+    await db.from("dossiers").update({ updated_at: le }).eq("id", m.dossier_id).eq("owner_id", ownerId);
+  }
+  return { ok: true, message: "C’est parti : Miya reprend la mission et envoie ce qui a été préparé.", dossierId: m.dossier_id ?? null };
 }
