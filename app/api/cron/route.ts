@@ -32,7 +32,8 @@ export async function GET(req: NextRequest) {
   const bilan = await executerTachesPlanifiees(admin);
   bilan.push(`savoir-faire planifies:${await executerPlanifications(admin)}`);
   bilan.push(await ordonnancesTemporaires(admin));
-  // Factures confirmées par le logiciel (mission de facturation terminée avec son numéro) : brouillon → émise
+  // Factures confirmées par le logiciel (mission de facturation terminée avec son numéro) : brouillon → émise.
+  // Passage quotidien (vercel.json) ; la fiche du dossier fait de même à chaque ouverture.
   bilan.push(`factures emises:${await confirmerFacturesEmises(admin, null)}`);
   bilan.push(await fermerTicketsInactifs(admin));
   bilan.push(await suivreDocumentsManquants(admin));
