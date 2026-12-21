@@ -206,3 +206,29 @@ test("enregistrement par l'opticien : numéro obligatoire, doublon refusé, mont
   assert.equal(ligne.date_emission, "2026-12-20");
   assert.match((ok.appels.find((a) => a.table === "observations")!.valeur as { texte: string }).texte, /^Facture n°5409 faite dans le logiciel, enregistrée dans Miya\.$/);
 });
+
+test("passage horaire : deux magasins dans le même passage, chacun ses écritures, le 5409 régularisé une fois", async () => {
+  const missions = [
+    mission5409(),
+    // Magasin o2 : même numéro rendu, dossier d2 ; une facture existe déjà chez lui
+    mission5409({ id: "m9", owner_id: "o2", dossier_id: "d2" }),
+    // Magasin o3 : mission de demande de prise en charge, numéro de PEC
+    mission5409({ id: "m8", owner_id: "o3", dossier_id: "d3", type: "envoyer_pec", titre: "Demande de prise en charge", savoir_faire_id: null, vente_choix: null, vente_point: null, resultat: { succes: true, numero: "PEC55", resume: "Prise en charge envoyée" } }),
+  ];
+  const { db, appels } = fauxClient((a) => {
+    if (a.table === "missions") return { data: missions };
+    if (a.table === "factures" && a.op === "select" && filtre(a, "owner_id") === undefined) {
+      // Lecture du passage horaire : tous les magasins, la facture de o2 est déjà là
+      return { data: [{ owner_id: "o2", dossier_id: "d2", numero: "5409", statut: "emise", details: {} }] };
+    }
+    if (a.table === "factures" && a.op === "select") return { data: [] };
+    if (a.table === "dossiers" && a.op === "select") return { data: { id: "d1", titre: "MARTIN Sophie", etape: "a_facturer" } };
+    if (a.table === "factures" && a.op === "insert") return { data: { id: "f1" } };
+    return { data: [] };
+  });
+  assert.equal(await confirmerFacturesEmises(db, null), 1);
+  const inserts = appels.filter((a) => a.op === "insert");
+  assert.deepEqual(inserts.map((a) => [a.table, (a.valeur as { owner_id: string }).owner_id]), [["factures", "o1"], ["observations", "o1"]]);
+  assert.ok(!appels.some((a) => a.op !== "select" && JSON.stringify(a).includes("o2")));
+  assert.ok(!appels.some((a) => a.op !== "select" && JSON.stringify(a).includes("o3")));
+});
