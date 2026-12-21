@@ -46,6 +46,8 @@ import {
   agitSurLaPage, choisirOnglet, domaineAffiche, envoiFacturePossible, estMissionDeFacturation, fichiersAJoindre, listeOnglets, messageEnvoyeVisible,
   messageriesAAjouter, nomDuFichier, ongletDuRaccourci, phraseBascule, phraseMessagerie, raccourciEnvoi, refusFermeture, siteDeLAdresse,
 } from "../lib/robot-onglets";
+import { estFacture, factureDejaJointe, factureFournie, idsDuLogiciel, ouvreNouveauMessage, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
+import { piecesALaReprise } from "../lib/pieces-reprise";
 import { etapeDeLaQuestion, rappelQuestion, suiteAttente, textesQuestion, type Question } from "../lib/robot-question";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
 import { chargerDefautsPlateformes } from "../lib/cartes-plateformes";
@@ -736,19 +738,43 @@ async function executerMission(m: MissionAvecBail) {
   // Documents à déposer : téléchargés dans un dossier temporaire du robot
   const dossierTmp = await mkdtemp(path.join(tmpdir(), "mission-"));
   const fichiers: string[] = [];
-  const { data: docs } = await db.from("documents").select("id, nom, chemin, temporaire")
+  // Mission de facturation : à chaque démarrage, les documents actuels du dossier rejoignent ses pièces (facture rangée
+  // lors d'un essai précédent, ou ajoutée par l'opticienne dans l'onglet Documents), quel que soit le chemin qui l'a
+  // relancée (bouton, conversation du dossier, Nouvelle vente, étape du processus). Rien n'est retiré.
+  if (facturation && !demo && !parcoursSurveille) {
+    const pieces = await piecesALaReprise(db, m.owner_id, m);
+    if (pieces) {
+      m.document_ids = pieces;
+      await db.from("missions").update({ document_ids: pieces }).eq("id", m.id).eq("owner_id", m.owner_id).then(() => {}, () => {});
+    }
+  }
+  // La facture déjà dans Miya : un PDF gardé depuis le logiciel pour cette mission lors d'une exécution précédente
+  // (reconnu par son identifiant), ou un PDF du dossier que la fiche range comme « Facture » d'après son nom (ajouté à
+  // la main, par exemple). Jamais ce qu'en dit un message. facturesFichiers : les fichiers joignables qui en sont une.
+  const idsFactures = new Set(idsDuLogiciel(donnees));
+  const facturesFichiers = new Set<string>();
+  const { data: docs } = await db.from("documents").select("id, nom, chemin, temporaire, type")
     .in("id", m.document_ids.length ? m.document_ids : ["00000000-0000-0000-0000-000000000000"]).eq("owner_id", m.owner_id);
   for (const d of docs ?? []) {
     const { data } = await db.storage.from("documents").download(d.chemin);
-    if (data) { const f = path.join(dossierTmp, d.nom); await writeFile(f, Buffer.from(await data.arrayBuffer())); fichiers.push(f); }
+    if (data) {
+      // Deux pièces du même nom : la seconde va dans un sous-dossier (même nom joint), sans écraser la première
+      let f = path.join(dossierTmp, d.nom);
+      if (fichiers.includes(f)) { await mkdir(path.join(dossierTmp, d.id), { recursive: true }); f = path.join(dossierTmp, d.id, d.nom); }
+      await writeFile(f, Buffer.from(await data.arrayBuffer())); fichiers.push(f);
+      if (estFacture(d, idsFactures)) facturesFichiers.add(f);
+    }
   }
   // Reprise : les pièces récupérées avant la pause (facture du logiciel, accord…) restent joignables dans la mission
   const recuperees = (reprise?.telecharges ?? []).filter((id) => !m.document_ids.includes(id));
   if (recuperees.length) {
-    const { data: deja } = await db.from("documents").select("id, nom, chemin").in("id", recuperees).eq("owner_id", m.owner_id);
+    const { data: deja } = await db.from("documents").select("id, nom, chemin, type").in("id", recuperees).eq("owner_id", m.owner_id);
     for (const d of deja ?? []) {
       const { data } = await db.storage.from("documents").download(d.chemin);
-      if (data) { const f = path.join(dossierTmp, `${randomUUID()}-${d.nom}`); await writeFile(f, Buffer.from(await data.arrayBuffer())); fichiers.push(f); }
+      if (data) {
+        const f = path.join(dossierTmp, `${randomUUID()}-${d.nom}`); await writeFile(f, Buffer.from(await data.arrayBuffer())); fichiers.push(f);
+        if (estFacture(d, idsFactures)) facturesFichiers.add(f);
+      }
     }
   }
 
@@ -819,20 +845,49 @@ async function executerMission(m: MissionAvecBail) {
   const dejaVus = new Set<string>();
   // Dernier PDF vu (ouvert dans un onglet ou téléchargé) : lisible en entier par Claude via lire_document
   let dernierPdf: { nom: string; contenu: Buffer } | null = null;
-  const garder = async (nom: string, contenu: Buffer, type: string, logiciel = false) => {
+  const garder = async (nom: string, contenu: Buffer, type: string, logiciel = false): Promise<string | null> => {
     if (type === "application/pdf") dernierPdf = { nom, contenu };
     const id = await rangerDocument(m.owner_id, m.dossier_id, nom, type, contenu);
     if (id) { telecharges.push(id); if (logiciel) duLogiciel.push(id); }
+    return id;
   };
   // Pièce récupérée pendant la mission : joignable aussitôt dans la même mission (sélecteur de fichiers)
   const joignable = (f: string) => { if (!fichiers.includes(f)) fichiers.push(f); };
+  /**
+   * PDF du logiciel rangé dans le dossier pendant une mission de facturation : c'est la facture. Le fichier
+   * est marqué comme tel, la mission le note durablement (donnees.factures_logiciel, relu à la reprise même après une
+   * fin « terminée ») et l'IA l'apprend dans le résultat de son action suivante.
+   */
+  const noterFacture = async (id: string | null, f: string, nom: string) => {
+    if (!id || !facturation) return;
+    facturesFichiers.add(f);
+    donnees.factures_logiciel = [...new Set([...idsDuLogiciel({ factures_logiciel: donnees.factures_logiciel }), id])].slice(-20);
+    await db.from("missions").update({ donnees }).eq("id", m.id).then(() => {}, () => {});
+    avis.push(`Facture récupérée dans le logiciel et rangée dans le dossier : « ${nom} ». Elle fait maintenant partie des pièces joignables.`);
+  };
+  // Une facture a été donnée au sélecteur de fichiers de la messagerie dans cette mission : sans elle, « Envoyer » est
+  // refusé dans une mission de facturation (refusEnvoiSansFacture). Noté dans la mission (donnees.facture_jointe) : après
+  // une validation ou une reprise, le message déjà rédigé garde sa facture, elle n'est pas jointe une seconde fois.
+  // Un « Nouveau message » remet l'exigence (le nouveau message n'a pas encore de pièce).
+  let factureJointe = facturation && factureDejaJointe(donnees);
+  const factureJointeAvant = factureJointe;
+  const noterFactureJointe = (jointe: boolean) => {
+    factureJointe = jointe;
+    if (jointe) donnees.facture_jointe = new Date().toISOString(); else delete donnees.facture_jointe;
+    db.from("missions").update({ donnees }).eq("id", m.id).then(() => {}, () => {});
+  };
+  /** La liste exacte des pièces joignables pour l'IA (mission de facturation), avec l'état de la facture. */
+  const piecesPourIA = () => textePieces(fichiers.map((f) => ({ nom: nomDuFichier(f), facture: facturesFichiers.has(f) })),
+    { envoiParEmail: envoiFacture && sites.some((s) => s.type === "email"), dejaJointe: factureJointeAvant && factureJointe });
   // Branché sur chaque onglet (les plateformes ouvrent souvent les PDF dans un nouvel onglet)
   const brancher = (p: Page) => {
     // Sélecteur de fichier : le robot fournit les documents de la mission et ceux récupérés depuis (le plus récent
     // seulement si le champ n'en accepte qu'un) ; l'IA apprend lesquels dans le résultat de son action suivante
     const surFichier = (fc: FileChooser) => {
       const choix = fichiersAJoindre(fichiers, fc.isMultiple());
+      const messagerie = site.type === "email";
       fc.setFiles(choix.fichiers).then(() => {
+        if (messagerie && facturation && factureFournie(choix.fichiers, facturesFichiers)) noterFactureJointe(true);
         avis.push(choix.message);
         if (choix.fichiers.length) journal.push({ t: new Date().toISOString(), texte: `Pièces jointes : ${choix.fichiers.map(nomDuFichier).join(", ")}` });
       }).catch(() => { avis.push("Le sélecteur de fichiers n'a pas pu être rempli : aucune pièce n'a été jointe."); });
@@ -849,7 +904,9 @@ async function executerMission(m: MissionAvecBail) {
       // Logiciel du magasin : lu seulement (ordonnances non hébergées), sauf dans une mission de facturation
       // (facture, accusé de télétransmission), où il est gardé comme document du logiciel
       if (site.type === "logiciel" && !facturation) { if (pdf) dernierPdf = { nom, contenu }; return; }
-      await garder(nom, contenu, pdf ? "application/pdf" : "application/octet-stream", site.type === "logiciel");
+      const logiciel = site.type === "logiciel";
+      const id = await garder(nom, contenu, pdf ? "application/pdf" : "application/octet-stream", logiciel);
+      if (logiciel && pdf) await noterFacture(id, f, nom);
     };
     // PDF affichés directement dans un onglet : toujours lisibles par Claude (lire_document),
     // mais conservés seulement s'ils viennent d'une plateforme (accord, refus…), ou du logiciel du magasin pendant
@@ -861,9 +918,13 @@ async function executerMission(m: MissionAvecBail) {
       if (!corps) return;
       const nom = `document-${new Date().toISOString().slice(0, 10)}-${dejaVus.size}.pdf`;
       if (site.type === "logiciel" && !facturation) { dernierPdf = { nom, contenu: corps }; return; }
-      await garder(nom, corps, "application/pdf", site.type === "logiciel");
+      const logiciel = site.type === "logiciel";
+      const id = await garder(nom, corps, "application/pdf", logiciel);
       const f = path.join(dossierTmp, `${randomUUID()}-${nom}`);
-      await writeFile(f, corps).then(() => joignable(f)).catch(() => {});
+      const ecrit = await writeFile(f, corps).then(() => true, () => false);
+      if (!ecrit) return;
+      joignable(f);
+      if (logiciel) await noterFacture(id, f, nom);
     };
     p.on("filechooser", surFichier);
     p.on("download", surTelechargement);
@@ -972,6 +1033,8 @@ async function executerMission(m: MissionAvecBail) {
    */
   const garde = async (cible: CibleEcran, clics = 1): Promise<string | null> => {
     if (!cible.libelle) return null;
+    // Nouveau message dans la messagerie : il n'a pas encore la facture, il faudra la joindre avant « Envoyer »
+    if (factureJointe && site.type === "email" && ouvreNouveauMessage(cible.libelle)) noterFactureJointe(false);
     const geste = gesteEngageant({
       libelle: cible.libelle, ecran: cible.ecran, connexion: cible.connexion, apresMotDePasse,
       typeSite: site.type, typeMission: m.type, parcours, titreMission: m.titre, modification, facturation,
@@ -981,6 +1044,19 @@ async function executerMission(m: MissionAvecBail) {
     const unique = !!geste?.sur && geste.operations.some((o) => OPERATIONS_UNIQUES.includes(o));
     const verdict = deciderGeste(geste, { ...regles, clics, dejaClique: unique && envoisCliques.has(cle) });
     const t = new Date().toISOString();
+    // Messagerie, mission de facturation : pas d'envoi tant que la facture n'est pas jointe (avant même une demande de
+    // validation : l'opticien ne valide pas un e-mail sans sa facture). Un refus des réglages l'emporte. Facture déjà
+    // dans Miya : il suffit de la joindre ; sinon, la chercher d'abord dans le logiciel.
+    if (verdict.action !== "refuser") {
+      const facturesDisponibles = fichiers.filter((f) => facturesFichiers.has(f)).map(nomDuFichier);
+      const sansFacture = refusEnvoiSansFacture({ typeSite: site.type, facturation, operations: geste?.operations, factureJointe, facturesDisponibles });
+      if (sansFacture) {
+        journal.push({ t, texte: `« ${cible.libelle} » refusé : la facture n'est pas jointe au message.` +
+          (facturesDisponibles.length ? " Elle est déjà dans Miya : Miya la joint d'abord." : " Miya doit d'abord la récupérer dans le logiciel.") });
+        await diffuser();
+        return sansFacture;
+      }
+    }
     if (verdict.action === "continuer") {
       apresMotDePasse = false;
       if (site.type === "portail_mutuelle" && /\bmodifi/i.test(cible.libelle)) modification = true;
@@ -1721,7 +1797,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         "Vérifie d'abord à l'écran que rien n'a changé et que rien n'est déjà parti, puis fais ce geste une seule fois.\n\n" : "");
     const messages: Anthropic.MessageParam[] = [{
       role: "user",
-      content: `Mission : ${m.titre}\n\n${m.instructions}\n\n${rappels}${choixDeLaVente(donnees.vente, m.instructions)}Documents fournis pour dépôt : ${(docs ?? []).map((d) => d.nom).join(", ") || "aucun"}.\n` +
+      content: `Mission : ${m.titre}\n\n${m.instructions}\n\n${rappels}${facturation ? `${piecesPourIA()}\n` : ""}${choixDeLaVente(donnees.vente, m.instructions)}Documents fournis pour dépôt : ${(docs ?? []).map((d) => d.nom).join(", ") || "aucun"}.\n` +
         // Facturation dont la facture peut partir : depuis la messagerie du magasin, dans un onglet à côté du logiciel
         (envoiFacture ? phraseMessagerie(sites.filter((s) => s.type === "email").map((s) => String(s.nom))) : "") +
         (reprise ? texteReprise(reprise) + (repriseValidation ? "" : rappelQuestion(reprise.question, (reponsesEnAttente ?? [])
@@ -1764,14 +1840,15 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
           if (consigne) {
             consignes.push(consigne);
             journal.push({ t: new Date().toISOString(), texte: `💬 Vous : ${consigne}` });
-            messages.push({ role: "user", content: `Consigne de l'opticien, à appliquer en priorité : ${consigne}` });
+            // Mission de facturation : la liste exacte des pièces suit chaque consigne (« déjà téléchargé » ne suffit pas)
+            messages.push({ role: "user", content: `Consigne de l'opticien, à appliquer en priorité : ${consigne}${facturation ? `\n\n${piecesPourIA()}` : ""}` });
           }
         }
       }
       if (arrete) break;
       if (reprise) {
         const recit = await priseEnMain("Vous avez repris la main de vous-même.");
-        messages.push({ role: "user", content: recit });
+        messages.push({ role: "user", content: facturation ? `${recit}\n\n${piecesPourIA()}` : recit });
         if (arrete) break;
       }
       // Élagage par lots (cache préservé) ; si l'option drop_block est refusée, ancien élagage à chaque tour

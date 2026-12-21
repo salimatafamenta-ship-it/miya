@@ -1835,7 +1835,7 @@ export async function etatMission(id: string): Promise<EtatMission | null> {
  */
 export async function relancerMission(id: string) {
   const { supabase, user } = await requireUser();
-  const { data: m } = await supabase.from("missions").select("id, owner_id, statut, instructions, journal, donnees, dossier_id, titre, type, acces_id, autres_acces_ids").eq("id", id).maybeSingle();
+  const { data: m } = await supabase.from("missions").select("id, owner_id, statut, instructions, journal, donnees, dossier_id, titre, type, acces_id, autres_acces_ids, document_ids").eq("id", id).maybeSingle();
   if (!m) return;
   if (m.statut === "pause_budget") {
     const { data: dispo, error } = await createAdminClient().rpc("ia_disponible", { p_owner: user.id, p_operation: m.id });
@@ -1870,12 +1870,17 @@ export async function relancerMission(id: string) {
   const autresAvant = ((m.autres_acces_ids ?? []) as string[]);
   const autres = await autresAvecMessagerie(supabase, m.owner_id as string, { type: m.type as string, titre: m.titre as string, donnees: m.donnees },
     { autres: autresAvant, principal: (m.acces_id as string | null) ?? null });
+  // Les documents actuels du dossier rejoignent les pièces de la mission (facture rangée lors d'un essai précédent,
+  // pièce ajoutée par l'opticien) : rien n'est retiré, seulement ce dossier et ce magasin
+  const { piecesALaReprise } = await import("@/lib/pieces-reprise");
+  const pieces = await piecesALaReprise(supabase, m.owner_id as string, m);
   // Mission déjà commencée : consulter d'abord l'état réel, ne jamais recommencer un dépôt au résultat incertain.
   // Le statut lu est revérifié : deux reprises simultanées n'en font qu'une.
   await supabase.from("missions").update({
     statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
     ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
     ...(autres.length !== autresAvant.length ? { autres_acces_ids: autres } : {}),
+    ...(pieces ? { document_ids: pieces } : {}),
     ...accord,
   }).eq("id", id).eq("statut", m.statut).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget", "annulee"]);
   revalidatePath("/espace/missions");
@@ -1888,15 +1893,19 @@ export async function relancerMission(id: string) {
  */
 export async function verifierEtReprendreMission(id: string) {
   const { supabase, user } = await requireUser();
-  const { data: m } = await supabase.from("missions").select("statut, donnees, instructions").eq("id", id).maybeSingle();
+  const { data: m } = await supabase.from("missions").select("owner_id, statut, donnees, instructions, type, dossier_id, document_ids").eq("id", id).maybeSingle();
   if (!m || m.statut !== "besoin_humain") return;
   const donnees = { ...((m.donnees ?? {}) as Record<string, unknown>) };
   const reprise = donnees.reprise as Record<string, unknown> | undefined;
   if (!reprise?.attente_verification) return;
   donnees.reprise = { ...reprise, attente_verification: false, verifiee: true, verifiee_par: user.id, verifiee_le: new Date().toISOString() };
+  // Les documents actuels du dossier rejoignent les pièces de la mission (comme relancerMission)
+  const { piecesALaReprise } = await import("@/lib/pieces-reprise");
+  const pieces = await piecesALaReprise(supabase, m.owner_id as string, m);
   // Reprise prudente : l'état réel d'abord, jamais un dépôt au résultat incertain recommencé
   await supabase.from("missions").update({
     statut: "en_attente", tentatives: 0, donnees, instructions: instructionsDeReprise(m.instructions as string | null), updated_at: new Date().toISOString(),
+    ...(pieces ? { document_ids: pieces } : {}),
   }).eq("id", id).eq("statut", "besoin_humain");
   revalidatePath("/espace/missions");
 }
