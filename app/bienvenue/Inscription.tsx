@@ -10,6 +10,9 @@ import {
 import { slug } from "@/lib/connaissances";
 import { enregistrerInscription } from "./actions";
 import { Bandeau } from "./Bandeau";
+import { ImportGrille } from "./ImportGrille";
+import { cleBrouillonGrille, type LectureGrille } from "./import-grille";
+import { garderBrouillonLocal, lireBrouillonLocal, type BrouillonImport } from "@/lib/grilles";
 
 type Depart = { position: string; plusTard: string[]; commence: boolean };
 type Props = {
@@ -265,7 +268,7 @@ export function Inscription({ catalogue, initial, grillesInitiales, depart, page
               if (b.type === "fiches")
                 return <ListeFiches key={i} catalogue={catalogue} rep={rep} pages={pages} ouvrir={(id) => aller(id)} />;
               if (page.onglet === 3)
-                return <EditeurGrille key={`${i}-${b.verrier}`} grille={grilles[b.verrier] ?? {}} maj={(g) => majGrille(b.verrier, g)} />;
+                return <EditeurGrille key={`${i}-${b.verrier}`} verrier={b.verrier} apercu={apercu} grille={grilles[b.verrier] ?? {}} maj={(g) => majGrille(b.verrier, g)} />;
               const n = tailleGrille(grilles[b.verrier]);
               const cible = pages.find((p) => p.id === `3A:${slug(b.verrier)}`);
               return (
@@ -506,11 +509,24 @@ function ChampQuestion({ q, valeur, maj, visee = false }: { q: Question; valeur:
 const LIGNES_PAR_PAGE = 5;
 const SUPPLEMENTS_CONNUS = ["Transition", "Dégradé", "Teinte unie", "Polarisant", "Miroité"];
 
-/** Grille de prix de vente d'un verrier : Panier A et B, unifocaux et progressifs, puis les suppléments. */
-function EditeurGrille({ grille, maj }: { grille: Grille; maj: (g: Grille) => void }) {
+/** Aperçu de la créatrice : aucune lecture par l'IA (rien n'est dépensé, rien n'est lu pour un magasin). */
+const lectureApercu = async (): Promise<LectureGrille> =>
+  ({ ok: false, erreur: "Aperçu : la lecture d’une photo ou d’un PDF n’est pas lancée. Le collage et les fichiers Excel ou CSV fonctionnent." });
+
+/**
+ * Grille de prix de vente d'un verrier : Panier A et B, unifocaux et progressifs, puis les suppléments.
+ * « Importer une grille » ouvre l'import (photo, PDF, Excel, CSV, collage) : la grille validée revient par maj,
+ * exactement comme une saisie manuelle, et s'enregistre avec la page. Le brouillon d'import reste dans le navigateur.
+ */
+function EditeurGrille({ verrier, grille, maj, apercu = false }: { verrier: string; grille: Grille; maj: (g: Grille) => void; apercu?: boolean }) {
   const [section, setSection] = useState<SectionGrille>(SECTIONS_GRILLE[0]);
   const [ouvert, setOuvert] = useState(false);
   const [pageLignes, setPageLignes] = useState(0);
+  const [importer, setImporter] = useState<{ compte: string; brouillon: BrouillonImport | null; photos?: File[] } | null>(null);
+  const [ouverture, setOuverture] = useState(false);
+  const [importee, setImportee] = useState(false);
+  const [photoPossible, setPhotoPossible] = useState(false);
+  useEffect(() => { setPhotoPossible(window.matchMedia("(pointer: coarse)").matches); }, []);
   const total = tailleGrille(grille);
   const supplements = section === "Suppléments";
   const lignes = grille[section] ?? [];
@@ -525,6 +541,41 @@ function EditeurGrille({ grille, maj }: { grille: Grille; maj: (g: Grille) => vo
     maj({ ...grille, [section]: suite });
   };
 
+  /** Ouvre l'import, avec le brouillon gardé pour ce compte et ce verrier (aucun dans l'aperçu de la créatrice). */
+  async function ouvrirImport(photos?: File[]) {
+    if (apercu) { setImporter({ compte: "", brouillon: null, photos }); return; }
+    setOuverture(true);
+    let compte = "";
+    try { compte = await cleBrouillonGrille(); } catch { /* sans clé : l'import marche, sans brouillon */ }
+    setOuverture(false);
+    setImporter({ compte, brouillon: compte ? lireBrouillonLocal(window.localStorage, compte, verrier) : null, photos });
+  }
+
+  if (importer)
+    return (
+      <ImportGrille verrier={verrier} grilleActuelle={grille} documentsInitiaux={importer.photos}
+        onValider={(g) => { maj(g); setImportee(true); }}
+        onFermer={() => setImporter(null)}
+        onSaisirManuellement={() => { setImporter(null); setOuvert(true); }}
+        brouillon={importer.brouillon} brouillonSurCetAppareil
+        onBrouillon={importer.compte ? (b) => garderBrouillonLocal(window.localStorage, importer.compte, verrier, b) : undefined}
+        lireDocument={apercu ? lectureApercu : undefined} />
+    );
+
+  const boutonImport = (
+    <>
+      <button type="button" className="secondary" disabled={ouverture} onClick={() => ouvrirImport()}>{ouverture ? "Ouverture…" : "Importer une grille"}</button>
+      {photoPossible && (
+        <label className="btn secondary igr-fichier">
+          Prendre une photo
+          <input type="file" accept="image/*" capture="environment" disabled={ouverture}
+            onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ""; if (f.length) ouvrirImport(f); }} />
+        </label>
+      )}
+    </>
+  );
+  const noteImport = importee && <small className="muted" role="status">Lignes importées : elles sont enregistrées dès que vous changez de page.</small>;
+
   if (!ouvert)
     return (
       <div className="insc-grille-resume">
@@ -532,8 +583,9 @@ function EditeurGrille({ grille, maj }: { grille: Grille; maj: (g: Grille) => vo
         {total > 0 && <ul>{SECTIONS_GRILLE.filter((s) => lignesRemplies(grille, s) > 0).map((s) => <li key={s}>{s} : {lignesRemplies(grille, s)}</li>)}</ul>}
         <div className="row">
           <button type="button" onClick={() => setOuvert(true)}>{total ? "Modifier la grille" : "Saisir manuellement"}</button>
+          {boutonImport}
         </div>
-        <small className="muted">L’import d’une photo, d’un PDF ou d’un fichier Excel n’est pas encore disponible : la grille se saisit ici.</small>
+        {noteImport || <small className="muted">Photo, PDF, fichier Excel ou CSV : « Importer une grille » la lit pour vous, et vous relisez chaque ligne avant qu’elle n’entre.</small>}
       </div>
     );
 
@@ -579,6 +631,7 @@ function EditeurGrille({ grille, maj }: { grille: Grille; maj: (g: Grille) => vo
             {supplements ? "Ajouter un supplément" : "Ajouter un verre"}
           </button>
           <button type="button" className="secondary petit" onClick={() => setOuvert(false)}>Replier la grille</button>
+          <button type="button" className="secondary petit" disabled={ouverture} onClick={() => ouvrirImport()}>{ouverture ? "Ouverture…" : "Importer une grille"}</button>
         </div>
         {nbPages > 1 && (
           <div className="row">

@@ -28,9 +28,13 @@ export type ProprietesImportGrille = {
   /** Brouillon d'import déjà gardé pour ce verrier. */
   brouillon?: BrouillonImport | null;
   /** Garde (ou retire, avec null) le brouillon. Sans cette fonction, « Enregistrer en brouillon » n'est pas proposé. */
-  onBrouillon?: (brouillon: BrouillonImport | null) => Promise<{ ok: boolean; erreur?: string }> | void;
+  onBrouillon?: (brouillon: BrouillonImport | null) => Promise<{ ok: boolean; erreur?: string }> | { ok: boolean; erreur?: string } | void;
   /** Lecture d'une photo ou d'un PDF ; par défaut l'action serveur de Miya. */
   lireDocument?: (form: FormData) => Promise<LectureGrille>;
+  /** Photos ou PDF déjà choisis par l'écran appelant (« Prendre une photo ») : ils attendent la lecture. */
+  documentsInitiaux?: File[];
+  /** Le brouillon est gardé dans ce navigateur : l'opticien le retrouve sur cet appareil seulement. */
+  brouillonSurCetAppareil?: boolean;
 };
 
 type Etape = 1 | 2 | 3 | 4;
@@ -66,6 +70,7 @@ async function decompresser(donnees: Uint8Array): Promise<Uint8Array> {
 
 export function ImportGrille({
   verrier, grilleActuelle, onValider, onFermer, onSaisirManuellement, brouillon, onBrouillon, lireDocument = lireGrilleDocument,
+  documentsInitiaux, brouillonSurCetAppareil = false,
 }: ProprietesImportGrille) {
   const [etape, setEtape] = useState<Etape>(1);
   const [message, setMessage] = useState<{ type: "info" | "erreur"; texte: string } | null>(null);
@@ -73,7 +78,7 @@ export function ImportGrille({
   const [photoPossible, setPhotoPossible] = useState(false);
   // Étape 1
   const [colle, setColle] = useState("");
-  const [documents, setDocuments] = useState<Document[]>([]);
+  const [documents, setDocuments] = useState<Document[]>(() => (documentsInitiaux ?? []).filter(estDocument).map((fichier, i) => ({ id: -1 - i, fichier })));
   const [lecture, setLecture] = useState<Lecture | null>(null);
   const [classeur, setClasseur] = useState<{ nom: string; feuilles: Feuille[] } | null>(null);
   // Étape 2
@@ -334,7 +339,7 @@ export function ImportGrille({
             {fait.dejaPresentes > 0 && <li>{fait.dejaPresentes} déjà présente{fait.dejaPresentes > 1 ? "s" : ""} : rien n’a changé</li>}
             {fait.enAttente + fait.prixNonModifies + fait.refuseesPleine > 0 && (
               <li>{fait.enAttente + fait.prixNonModifies + fait.refuseesPleine} ligne{fait.enAttente + fait.prixNonModifies + fait.refuseesPleine > 1 ? "s" : ""} en attente, hors de la grille
-                {onBrouillon ? " (gardées en brouillon)" : ""}</li>
+                {onBrouillon ? ` (gardées en brouillon${brouillonSurCetAppareil ? " sur cet appareil" : ""})` : ""}</li>
             )}
           </ul>
           {bandeau}
@@ -620,7 +625,7 @@ export function ImportGrille({
               <span className="row">
                 {onBrouillon && (
                   <button type="button" className="secondary" disabled={!!occupe || !lignes.length}
-                    onClick={() => garderBrouillon(nouveauBrouillon(lignes), "Brouillon enregistré : la grille n’a pas changé. Vous pourrez reprendre la relecture plus tard.")}>
+                    onClick={() => garderBrouillon(nouveauBrouillon(lignes), `Brouillon enregistré${brouillonSurCetAppareil ? " sur cet appareil" : ""} : la grille n’a pas changé. Vous pourrez reprendre la relecture plus tard.`)}>
                     Enregistrer en brouillon
                   </button>
                 )}
