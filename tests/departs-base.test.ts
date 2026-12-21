@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  BROUILLONS, CONSIGNE_VALIDATION, PARCOURS, autorisationsDuChoix, autorisationsSansEnvoi, blocAutorisationsVente, choixPourMagasin, consignesDuDepart,
+  BROUILLONS, CONSIGNE_VALIDATION, PARCOURS, autorisationsDuChoix, autorisationsSansEnvoi, blocAutorisationsVente, choixPourMagasin, choixPourOpticien, consignesDuDepart,
   etapeDuChoix, etapeDuDepart, lireChoix, nomDuChoix, operationsDuChoix, optionsMissionVente, reglagesDuChoix, refusAcces, type LignePoint,
 } from "../lib/departs";
 import { conditionsManquantes, departDansParcours, exigencesPoints, facultativesPoints, niveauxDemandes, sansActionsFaites } from "../lib/points-depart";
@@ -291,6 +291,11 @@ test("écran créateur : la créatrice lit pourquoi un choix n'est pas proposé 
   assert.deepEqual(l.commande.raisons, ["« Non » : « À passer » n’a pas de parcours"]);
   assert.equal(l.devis.raisons, undefined);
   assert.deepEqual(parId(choixPourMagasin([], MOI)).accord_recu.raisons, ["le brouillon relié est introuvable"]);
+  // L'opticien ne reçoit jamais ces raisons (elles peuvent nommer un réglage réservé à d'autres magasins)
+  const opticien = choixPourOpticien(Object.values(l));
+  assert.ok(opticien.every((c) => !("raisons" in c)));
+  assert.ok(!JSON.stringify(opticien).includes("réservé à d’autres magasins"));
+  assert.deepEqual(opticien.map((c) => [c.id, c.disponible, c.label]), Object.values(l).map((c) => [c.id, c.disponible, c.label]));
   // Accès déclaré non utilisé : la créatrice lit la même distinction que l'opticien, avec « Sites et accès »
   const base = { magasin: MOI, genre: "parcours" as const, site: "Almerys", reponses: {}, logiciel: "" };
   assert.match(obstacleLancement({ ...base, acces: [] })!, /Il manque l’accès « Almerys » .*« Sites et accès »/);

@@ -1,6 +1,6 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { BROUILLONS, brouillonPourMagasin, choixPourMagasin, type LignePoint } from "@/lib/departs";
+import { BROUILLONS, brouillonPourMagasin, choixPourMagasin, choixPourOpticien, type LignePoint } from "@/lib/departs";
 
 /**
  * Les lignes « points_depart » qui font la liste « Où en est le dossier ? » : les cinq brouillons reliés aux choix
@@ -36,7 +36,7 @@ export async function brouillonDuMagasin(ownerId: string, id: string): Promise<L
   return (await brouillonsDuMagasin(ownerId)).find((b) => b.id === id) ?? null;
 }
 
-/** « Où en est le dossier ? » tel que la page « Nouvelle vente » le propose à ce magasin. */
+/** « Où en est le dossier ? » tel que la page « Nouvelle vente » le propose à ce magasin (sans les raisons de la créatrice). */
 export async function departsDuMagasin(ownerId: string) {
-  return choixPourMagasin(await lignesDeparts(), ownerId);
+  return choixPourOpticien(choixPourMagasin(await lignesDeparts(), ownerId));
 }

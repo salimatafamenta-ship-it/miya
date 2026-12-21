@@ -347,6 +347,18 @@ export function choixPourMagasin(lignes: readonly LignePoint[], magasin: string)
   }))];
 }
 
+/**
+ * La liste envoyée au navigateur de l'opticien : sans les raisons d'indisponibilité, écrites pour la créatrice (elles
+ * peuvent nommer un réglage réservé à d'autres magasins).
+ */
+export function choixPourOpticien(choix: readonly ChoixPropose[]): ChoixPropose[] {
+  return choix.map((c) => {
+    const copie = { ...c };
+    delete copie.raisons;
+    return copie;
+  });
+}
+
 /** Les sept choix (et les départs publiés) tels que l'écran peut les proposer à ce magasin. Voir choixPourMagasin. */
 export const choixDisponibles = choixPourMagasin;
 
