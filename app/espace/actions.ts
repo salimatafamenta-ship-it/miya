@@ -1835,7 +1835,7 @@ export async function etatMission(id: string): Promise<EtatMission | null> {
  */
 export async function relancerMission(id: string) {
   const { supabase, user } = await requireUser();
-  const { data: m } = await supabase.from("missions").select("id, statut, instructions, journal, donnees, dossier_id, titre").eq("id", id).maybeSingle();
+  const { data: m } = await supabase.from("missions").select("id, owner_id, statut, instructions, journal, donnees, dossier_id, titre, type, acces_id, autres_acces_ids").eq("id", id).maybeSingle();
   if (!m) return;
   if (m.statut === "pause_budget") {
     const { data: dispo, error } = await createAdminClient().rpc("ia_disponible", { p_owner: user.id, p_operation: m.id });
@@ -1864,11 +1864,18 @@ export async function relancerMission(id: string) {
   const accord = m.statut === "a_valider" && geste?.etat === "demandee"
     ? { donnees: { ...donneesLues, validation_geste: { ...geste, etat: "accordee", accordee_le: new Date().toISOString(), accordee_par: user.id } } }
     : {};
+  // Mission de facturation créée sans la messagerie du magasin : elle la reçoit à la relance (sauf « Je m'en occupe »)
+  // Les accès lus sont ceux du magasin de la mission, jamais ceux d'un autre compte
+  const { autresAvecMessagerie } = await import("@/lib/messagerie-mission");
+  const autresAvant = ((m.autres_acces_ids ?? []) as string[]);
+  const autres = await autresAvecMessagerie(supabase, m.owner_id as string, { type: m.type as string, titre: m.titre as string, donnees: m.donnees },
+    { autres: autresAvant, principal: (m.acces_id as string | null) ?? null });
   // Mission déjà commencée : consulter d'abord l'état réel, ne jamais recommencer un dépôt au résultat incertain.
   // Le statut lu est revérifié : deux reprises simultanées n'en font qu'une.
   await supabase.from("missions").update({
     statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
     ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
+    ...(autres.length !== autresAvant.length ? { autres_acces_ids: autres } : {}),
     ...accord,
   }).eq("id", id).eq("statut", m.statut).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget", "annulee"]);
   revalidatePath("/espace/missions");
