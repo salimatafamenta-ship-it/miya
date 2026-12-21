@@ -9,6 +9,7 @@ import { Tache, type TacheRow } from "@/components/Tache";
 import { lancerTacheMiya, releverMaintenant, supprimerDoublons } from "../actions";
 import { ETAPE_LIBELLE } from "@/lib/dossiers";
 import { messageTacheSansAcces } from "@/lib/acces-tableau";
+import { chercherDossiers, RESULTATS_RECHERCHE } from "../confier/recherche";
 import "./tableau.css";
 
 const euros = (n: number) => n.toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
@@ -18,21 +19,14 @@ const euros = (n: number) => n.toLocaleString("fr-FR", { style: "currency", curr
  * faire sur ce dossier »), à l'écran dès l'arrivée. La carte « Demander à Miya » de la vue d'ensemble n'a pas d'ancre.
  */
 const RUBRIQUE_DEMANDER = "conversation";
-/** Nombre de dossiers montrés par la recherche « Dossier existant » ; un de plus est lu pour savoir s'il y en a d'autres. */
-const RESULTATS = 8;
-const nettoyer = (s: string) => s.replace(/[%_,()*"\\]/g, "").trim();
+const RESULTATS = RESULTATS_RECHERCHE;
 const jour = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(iso));
 
 export default async function TableauDeBord({ searchParams }: { searchParams: Promise<{ manque?: string; motif?: string; tache?: string; dossier?: string }> }) {
   const { manque, motif, tache, dossier } = await searchParams;
   const { supabase } = await requireUser();
   // « Dossier existant » : recherche parmi les dossiers du magasin (nom du client ou n° de PEC), les plus récents d'abord
-  const recherche = nettoyer(dossier ?? "");
-  const { data: trouves, error: erreurRecherche } = recherche.length >= 2
-    ? await supabase.from("dossiers").select("id, titre, type, etape, parent_id, updated_at")
-      .or(`titre.ilike.%${recherche}%,champs->>numero_pec.ilike.%${recherche}%`)
-      .order("updated_at", { ascending: false }).limit(RESULTATS + 1)
-    : { data: null, error: null };
+  const { recherche, trouves, erreur: erreurRecherche } = await chercherDossiers(supabase, dossier ?? "");
   // Les tâches de Miya publiées « à la demande » : ce que l'opticien peut lancer d'ici
   const { data: tachesMiya } = await supabase.from("savoir_faire").select("id, titre, site, description")
     .eq("publie", true).eq("declencheur", "manuel").order("titre");
@@ -89,7 +83,7 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
           <div className="carte-action" id="dossier-existant">
             <span className="tuile-icone"><FolderSearch {...I} /></span>
             <strong>Dossier existant</strong>
-            <span className="muted">Retrouvez un dossier du magasin, puis demandez la suite à Miya depuis sa fiche.</span>
+            <span className="muted">Retrouvez un dossier du magasin, puis confiez-lui une tâche : Miya reprend ce qu’il contient déjà.</span>
             <form action="/espace/tableau#dossier-existant" className="confier-recherche" role="search">
               <label className="champ-recherche">
                 <Search size={20} strokeWidth={1.75} aria-hidden />
@@ -98,11 +92,11 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
               <button className="secondary">Chercher</button>
             </form>
           </div>
-          <a href="#taches-magasin" className="carte-action">
+          <Link href="/espace/confier/magasin" className="carte-action">
             <span className="tuile-icone"><Store {...I} /></span>
             <strong>Tâche du magasin</strong>
             <span className="muted">Une tâche sans client, par exemple contrôler les prises en charge en attente. Aucune vente n&apos;est créée.</span>
-          </a>
+          </Link>
         </div>
         {dossier !== undefined && (
           <div className="carte confier-resultats" role="status">
@@ -122,7 +116,10 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
                           <strong>{d.titre}</strong>
                           <small>{d.type ?? "Lunettes"}{d.parent_id ? " (sous-dossier)" : ""} · {ETAPE_LIBELLE[d.etape] ?? d.etape} · mis à jour le {jour(d.updated_at)}</small>
                         </span>
-                        <Link href={`/espace/dossiers/${d.id}#${RUBRIQUE_DEMANDER}`} className="btn secondaire petit">Demander à Miya <ChevronRight size={16} strokeWidth={1.75} aria-hidden /></Link>
+                        <span className="confier-liens">
+                          <Link href={`/espace/confier/dossier?dossier=${d.id}`} className="btn primaire petit">Confier une tâche <ChevronRight size={16} strokeWidth={1.75} aria-hidden /></Link>
+                          <Link href={`/espace/dossiers/${d.id}#${RUBRIQUE_DEMANDER}`} className="btn secondaire petit">Demander à Miya <ChevronRight size={16} strokeWidth={1.75} aria-hidden /></Link>
+                        </span>
                       </li>
                     ))}
                   </ul>
@@ -177,8 +174,9 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
         <div className="section-tete">
           <div>
             <h2 id="titre-taches-miya">Demander une tâche à Miya</h2>
-            <p className="page-sous">Les tâches prêtes à lancer pour votre magasin.</p>
+            <p className="page-sous">Les tâches prêtes à lancer pour votre magasin. Pour choisir la période, le périmètre ou une date, ouvrez « Tâche du magasin ».</p>
           </div>
+          <Link href="/espace/confier/magasin" className="btn secondaire">Tâche du magasin <ChevronRight {...I} /></Link>
         </div>
         {manque && (messageManque
           ? <p className="notice attention" role="alert"><TriangleAlert {...I} /><span className="notice-texte">{messageManque} <Link href="/espace/acces">Ouvrir Sites et accès</Link></span></p>

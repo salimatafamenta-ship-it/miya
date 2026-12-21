@@ -1,0 +1,78 @@
+/* « Confier une tâche à Miya » : « Dossier existant » et « Tâche du magasin ». Une étape à la fois, en pastilles ;
+   deux colonnes sur grand écran (étape + récapitulatif), une seule à largeur réduite. Couleurs : variables du thème seulement. */
+
+.page.conf-page { max-width: 1240px; }
+.conf-form { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.conf-form [hidden] { display: none !important; }
+
+/* Étapes, en pastilles numérotées ; défilement horizontal si l'écran est étroit (jamais la page) */
+.conf-etapes { display: flex; gap: 4px; overflow-x: auto; padding: 4px 0; scrollbar-width: thin; min-width: 0; scroll-margin-top: 80px; }
+@media (min-width: 701px) { .conf-etapes { flex-wrap: wrap; overflow-x: visible; } }
+main button.conf-etape { flex: none; min-height: 40px; padding: 8px 14px; border-radius: 999px; border: 1px solid transparent; background: transparent; color: var(--muted); font-weight: 500; gap: 8px; }
+main button.conf-etape:hover { background: var(--hover); color: var(--text); }
+main button.conf-etape.actif { background: var(--card); border-color: var(--border); color: var(--text); font-weight: 600; }
+.conf-num { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--sidebar); color: var(--text); font-size: 12px; font-weight: 600; }
+.conf-etape.actif .conf-num { background: var(--primary); color: var(--primary-text); }
+
+/* Deux colonnes : l'étape, puis le récapitulatif */
+.conf-colonnes { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+.conf-resume { position: sticky; top: 80px; }
+@media (max-width: 1180px) { .conf-colonnes { grid-template-columns: minmax(0, 1fr); } .conf-resume { position: static; } }
+.conf-principal { gap: 20px; min-width: 0; }
+.conf-principal h2, .conf-resume h2 { margin: 0; }
+.conf-sous-titre { margin: 4px 0 0; font-size: 15px; }
+
+/* Rubriques et tâches */
+fieldset.conf-groupe { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+fieldset.conf-groupe > legend { float: left; width: 100%; padding: 0; margin: 0 0 2px; font-weight: 600; }
+fieldset.conf-groupe > legend + * { clear: both; }
+.conf-taches { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+@media (max-width: 700px) { .conf-taches { grid-template-columns: minmax(0, 1fr); } }
+main .conf-tache { display: flex; align-items: flex-start; gap: 12px; min-height: 56px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); color: var(--text); cursor: pointer; transition: background 180ms var(--ease), border-color 180ms var(--ease); min-width: 0; }
+main .conf-tache.choisie { border-color: var(--focus); background: var(--sidebar); }
+main .conf-tache.indisponible { cursor: not-allowed; background: var(--bg); }
+main .conf-tache.indisponible strong { color: var(--muted); }
+.conf-tache:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.conf-tache input { margin-top: 3px; flex: none; accent-color: var(--primary); }
+@media (hover: hover) { .conf-tache:not(.indisponible):hover { background: var(--hover); } }
+.conf-tache-texte { display: flex; flex-direction: column; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.conf-tache-texte small { font-size: 13px; color: var(--muted); font-weight: 400; line-height: 1.45; }
+.conf-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.conf-chips .chip { font-size: 11px; padding: 2px 8px; }
+.conf-vide { margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--sidebar); color: var(--text); font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* Champs */
+.conf-champ { gap: 6px; min-width: 0; }
+.conf-champ > span { font-size: 14px; font-weight: 500; color: var(--text); }
+.conf-champ :is(input:not([type=checkbox]):not([type=radio]), select, textarea) { width: 100%; min-width: 0; }
+.conf-grille { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+@media (max-width: 700px) { .conf-grille { grid-template-columns: minmax(0, 1fr); } }
+.conf-options, .conf-cases { display: flex; flex-wrap: wrap; gap: 8px; }
+.conf-options .case, .conf-cases .case { max-width: 100%; }
+.conf-note { margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--sidebar); color: var(--text); font-size: 14px; line-height: 1.5; }
+
+/* Déjà connu, récapitulatif */
+.conf-connu { margin: 0; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 12px; }
+.conf-connu > div { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-bottom: 1px solid var(--border); min-width: 0; }
+.conf-connu > div:last-child { border-bottom: 0; }
+.conf-connu dt { font-size: 13px; color: var(--muted); }
+.conf-connu dd { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.conf-modifier { margin-top: 6px; }
+.conf-modifier summary { cursor: pointer; font-size: 13px; color: var(--muted); min-height: 32px; display: inline-flex; align-items: center; }
+.conf-modifier[open] summary { margin-bottom: 6px; }
+.conf-recap ul, .conf-liste { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.conf-recap p { margin: 0; font-size: 14px; }
+.conf-recap { gap: 8px; }
+
+/* Bas d'étape : retour, suivant, les trois boutons */
+.conf-bas { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; }
+.conf-boutons { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+@media (max-width: 700px) { .conf-boutons, .conf-boutons button { width: 100%; } .conf-bas > button { flex: 1 1 auto; } }
+.conf-aide-boutons { margin: 0; font-size: 13px; }
+
+/* Recherche du dossier */
+.conf-recherche { display: flex; flex-wrap: wrap; gap: 8px; }
+.conf-recherche .champ-recherche { flex: 1 1 16rem; min-width: 0; }
+
+/* « Prévue le … » (Missions de Miya, fiche dossier) */
+.mission-prevue { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }

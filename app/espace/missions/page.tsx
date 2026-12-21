@@ -4,6 +4,9 @@ import Link from "next/link";
 import { CheckCheck, ChevronDown, FolderOpen, Hand, Info, MonitorPlay, Play, Workflow } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { annulerMission, relancerMission, verifierEtReprendreMission } from "../actions";
+import { lancerPrevueMaintenant } from "../confier/actions";
+import { estPrevue, libellePrevue, lireLancement, maintenantParis } from "@/lib/tache-lancement";
+import "../confier/confier.css";
 
 const STATUT: Record<string, string> = {
   a_valider: "À valider", en_attente: "En file", en_cours: "En cours", prise_en_main: "À vous la main",
@@ -29,16 +32,21 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
     data?.forEach((s, i) => s.signedUrl && captures.set(avec[i].id, s.signedUrl));
   }
 
+  // Une mission prévue à une date attend son jour (« à valider » pour que le robot ne la prenne pas) : elle n'attend pas l'opticien
+  const maintenant = maintenantParis();
+  const prevue = (m: { statut: string; donnees: unknown }) => m.statut === "a_valider" && estPrevue(m.donnees, maintenant);
+  const attend = (m: { statut: string; donnees: unknown }) => ATTENTION.includes(m.statut) && !prevue(m);
   const liste = missions ?? [];
-  const aVous = liste.filter((m) => ATTENTION.includes(m.statut)).length;
+  const aVous = liste.filter(attend).length;
   const estEssai = (m: (typeof liste)[number]) =>
     m.type === "apprentissage" || Boolean((m.donnees as Record<string, unknown> | null)?.entrainement_rejeu) || Boolean((m.donnees as Record<string, unknown> | null)?.essai);
   const vues = [
     { id: "toutes", label: "Toutes", test: (_: (typeof liste)[number]) => true },
-    { id: "intervention", label: "Besoin de vous", test: (m: (typeof liste)[number]) => ATTENTION.includes(m.statut) },
+    { id: "intervention", label: "Besoin de vous", test: (m: (typeof liste)[number]) => attend(m) },
     { id: "essais", label: "Essais de formation", test: (m: (typeof liste)[number]) => estEssai(m) },
     { id: "production", label: "Vraies tâches", test: (m: (typeof liste)[number]) => !estEssai(m) },
     { id: "actives", label: "En cours", test: (m: (typeof liste)[number]) => ["en_attente", "en_cours"].includes(m.statut) },
+    { id: "prevues", label: "Prévues", test: (m: (typeof liste)[number]) => prevue(m) },
     { id: "finies", label: "Terminées", test: (m: (typeof liste)[number]) => m.statut === "terminee" },
     { id: "echecs", label: "Échecs / arrêtées", test: (m: (typeof liste)[number]) => ["echec", "annulee"].includes(m.statut) },
   ];
@@ -73,18 +81,20 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
           {visibles.map((m) => {
             const r = (m.resultat ?? {}) as { resume?: string; numero?: string; raison?: string; erreur?: string };
             const aVerifier = m.statut === "besoin_humain" && !!(m.donnees as { reprise?: { attente_verification?: boolean } } | null)?.reprise?.attente_verification;
+            const lancement = prevue(m) ? lireLancement(m.donnees) : null;
             return (
               <li key={m.id}>
-                <details className="depliable" open={ATTENTION.includes(m.statut) || undefined}>
+                <details className="depliable" open={attend(m) || undefined}>
                   <summary>
                     <span className="mission-tete">
-                      <span className={`chip ${TON[m.statut] ?? ""}`}>{STATUT[m.statut] ?? m.statut}</span>
+                      <span className={`chip ${lancement ? "" : TON[m.statut] ?? ""}`}>{lancement ? "Prévue" : STATUT[m.statut] ?? m.statut}</span>
                       <span className="mission-titre">{sansEmoji(m.titre)}</span>
                       <small className="muted">{quand(m.updated_at)}</small>
                     </span>
                     <ChevronDown size={20} strokeWidth={1.75} aria-hidden />
                   </summary>
                   <div className="depliable-corps stack">
+                    {lancement && <p className="notice mission-prevue" role="status"><span className="notice-texte"><strong>{libellePrevue(lancement)}.</strong> Elle part au début du jour choisi, avant l’ouverture du magasin. D’ici là, Miya n’y touche pas.</span></p>}
                     {(r.resume || r.raison || r.erreur) && <p className="pre">{r.resume ?? r.raison ?? r.erreur}{r.numero && `\nN° : ${r.numero}`}</p>}
                     <div className="actions-ligne">
                       <Link href={`/espace/missions/${m.id}`} className="btn primaire">
@@ -95,9 +105,14 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
                           <button className="btn primaire"><CheckCheck size={18} strokeWidth={1.75} aria-hidden />J&apos;ai vérifié, reprendre</button>
                         </form>
                       )}
-                      {!aVerifier && ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget"].includes(m.statut) && (
+                      {lancement && (
+                        <form action={lancerPrevueMaintenant.bind(null, m.id)}>
+                          <button className="btn secondaire"><Play size={18} strokeWidth={1.75} aria-hidden />Lancer maintenant</button>
+                        </form>
+                      )}
+                      {!aVerifier && !lancement && ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget"].includes(m.statut) && (
                         <form action={relancerMission.bind(null, m.id)}>
-                          <button className="btn secondaire"><Play size={18} strokeWidth={1.75} aria-hidden />{m.statut === "a_valider" ? "Valider et lancer" : m.statut === "pause_budget" ? "Reprendre" : "Relancer"}</button>
+                          <button className="btn secondaire"><Play size={18} strokeWidth={1.75} aria-hidden />{m.statut === "a_valider" ? ((m.donnees as { tache?: { en_attente?: boolean } } | null)?.tache?.en_attente ? "Lancer" : "Valider et lancer") : m.statut === "pause_budget" ? "Reprendre" : "Relancer"}</button>
                         </form>
                       )}
                       <form action={annulerMission.bind(null, m.id)}>
