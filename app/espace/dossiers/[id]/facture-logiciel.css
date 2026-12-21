@@ -1,11 +1,11 @@
 /* « Facture déjà faite dans le logiciel » : petit formulaire de l'onglet Facturation et paiements */
 .fiche-dossier .facture-deja-faite { border-top: 1px solid var(--border); padding-top: 12px; }
 .fiche-dossier .facture-deja-faite > p { margin: 8px 0 0; }
-.fiche-dossier .facture-deja-faite-champs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
-.fiche-dossier .facture-deja-faite-champs label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.fiche-dossier .facture-deja-faite-champs input { width: 100%; min-width: 0; }
+.fiche-dossier .facture-deja-faite-grille { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
+.fiche-dossier .facture-deja-faite-grille label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fiche-dossier .facture-deja-faite-grille input { width: 100%; min-width: 0; }
 .fiche-dossier .facture-envoi-choix { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-width: 0; }
 .fiche-dossier .facture-envoi-choix legend { font-weight: 600; padding: 0; margin-bottom: 4px; width: 100%; }
 @media (max-width: 640px) {
-  .fiche-dossier .facture-deja-faite-champs { grid-template-columns: minmax(0, 1fr); }
+  .fiche-dossier .facture-deja-faite-grille { grid-template-columns: minmax(0, 1fr); }
 }

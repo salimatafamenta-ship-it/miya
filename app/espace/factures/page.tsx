@@ -71,7 +71,7 @@ export default async function FacturesPage() {
                   <td className="date">{date(f.date_emission)}</td>
                   <td className="date">{f.echeance ? date(f.echeance) : "—"}</td>
                   {montantACompleter(f.details) ? <>
-                    <td className="montant"><span className="vide">{MONTANT_A_COMPLETER}</span></td><td className="montant">—</td>
+                    <td className="montant">{MONTANT_A_COMPLETER}</td><td className="montant">—</td>
                     <td className="montant">{Number(f.part_mutuelle) > 0 ? euros(f.part_mutuelle) : "—"}</td><td className="montant">—</td>
                   </> : <>
                     <td className="montant">{euros(f.montant_ttc)}</td><td className="montant">{euros(f.part_secu)}</td><td className="montant">{euros(f.part_mutuelle)}</td>

@@ -638,7 +638,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
           return <div key={f.id ?? f.numero} className="facture-fiche">
             <div className="facture-tete">
               <strong>{f.numero}</strong>
-              <span className={`chip ${{ payee: "succes", en_retard: "attention", payee_partiel: "attention" }[f.statut as string] ?? ""}`}>{FACTURE_STATUT[f.statut] ?? f.statut}</span>
+              <span className={`chip ${{ payee: "succes", en_retard: "attention", payee_partiel: "attention" }[f.statut as string] ?? ""}`}>{f.statut === "emise" && factureNonEnvoyee([f]) ? "Pas encore envoyée" : FACTURE_STATUT[f.statut] ?? f.statut}</span>
               <small className="muted">{aCompleter ? MONTANT_A_COMPLETER : euro(f.montant_ttc)} · payé {euro(f.montant_paye)}</small>
             </div>
             {/* Sans montant connu (facture faite dans le logiciel), aucun « payé X sur 0,00 € » */}
@@ -674,7 +674,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
           <summary>Facture déjà faite dans le logiciel</summary>
           <p className="muted">La facture existe dans le logiciel du magasin : enregistrez-la ici pour que Miya la connaisse.</p>
           <FormulaireActionProtegee action={enregistrerFactureDejaFaite.bind(null, id)} libelle="Enregistrer la facture" attente="Enregistrement…">
-            <div className="facture-deja-faite-champs">
+            <div className="facture-deja-faite-grille">
               <label>Numéro de la facture
                 <input name="numero" required maxLength={80} autoComplete="off" defaultValue={numeroPropose} />
                 {numeroPropose && <small className="muted">Numéro rendu par la dernière mission de facturation : vérifiez-le dans le logiciel.</small>}
