@@ -6,7 +6,7 @@ import {
   agitSurLaPage, choisirOnglet, domaineAffiche, envoiFacturePossible, estMissionDeFacturation, fichiersAJoindre, listeOnglets, messageEnvoyeVisible,
   messageriesAAjouter, nomDuFichier, ongletDuRaccourci, phraseBascule, phraseMessagerie, raccourciEnvoi, refusFermeture, siteDeLAdresse,
 } from "../lib/robot-onglets";
-import { PARCOURS } from "../lib/departs";
+import { autorisationsDuChoix, PARCOURS, type ChoixDepart } from "../lib/departs";
 
 const SEULE = "Miya le fait seule", VALIDER = "Miya prépare, je valide", JAMAIS = "Jamais Miya";
 const rep = (valeur: string) => ({ valeur, source: "opticien", date: "2026-12-21" });
@@ -39,6 +39,23 @@ test("facturation : rien pour une mission qui ne facture pas", () => {
     { type: "executer_savoir_faire", donnees: { vente: "facturer" } },
     { type: "executer_savoir_faire", donnees: { vente: { point: "facturer" } } },
   ]) assert.equal(estMissionDeFacturation(m), false, JSON.stringify(m));
+});
+
+test("facturation : une demande de prise en charge ou un « accord reçu » rappelle la facture sans facturer", () => {
+  // Autorisations réellement écrites par Nouvelle vente (lancerVente) : ancien compte sans réponse, autonomie totale
+  const vente = (choix: ChoixDepart["id"]) => ({
+    choix, point: { id: choix },
+    autorisations: autorisationsDuChoix(choix, { equipement: "Lunettes" }, { logiciel: "MyEasy" }, "totale").lignes
+      .map(({ operation, decision }) => ({ operation, decision })),
+  });
+  for (const choix of ["pec", "accord_recu", "pec_envoyee", "devis", "commande", "facture"] as const) {
+    const v = vente(choix);
+    if (choix === "pec" || choix === "accord_recu") assert.ok(v.autorisations.some((l) => l.operation === "auto.facture" && l.decision === "seule"));
+    assert.equal(estMissionDeFacturation({ type: "executer_savoir_faire", donnees: { vente: v } }), false, choix);
+  }
+  // Le départ « À facturer » reste une facturation, même sans choix ni point (facture en tête des autorisations)
+  assert.ok(estMissionDeFacturation({ type: "executer_savoir_faire", donnees: { vente: vente("facturer") } }));
+  assert.ok(estMissionDeFacturation({ type: "executer_savoir_faire", donnees: { vente: { autorisations: vente("facturer").autorisations } } }));
 });
 
 test("messagerie : l'envoi de la facture suit la règle du magasin et celle de la vente", () => {

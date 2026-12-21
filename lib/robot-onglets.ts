@@ -13,8 +13,8 @@ const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "objec
 
 /**
  * La mission facture-t-elle dans le logiciel ? Mission « Facturer et télétransmettre » (facturer_logiciel), parcours
- * « Vente prête à facturer », ou vente lancée depuis « À facturer » (donnees.vente.choix / point.id), ou vente dont les
- * autorisations écrites par Nouvelle vente comprennent la facture (« auto.facture ») autrement que « Jamais Miya ».
+ * « Vente prête à facturer », ou vente lancée depuis « À facturer » (donnees.vente.choix / point.id), ou vente dont
+ * l'opération principale (première autorisation écrite par Nouvelle vente) est la facture, autrement que « Jamais Miya ».
  */
 export function estMissionDeFacturation(m: { type: string; donnees?: unknown }): boolean {
   if (m.type === "facturer_logiciel") return true;
@@ -22,6 +22,12 @@ export function estMissionDeFacturation(m: { type: string; donnees?: unknown }):
   if (donnees.savoir_faire_id === PARCOURS.facturer) return true;
   const vente = objet(donnees.vente);
   if (vente.choix === "facturer" || objet(vente.point).id === "facturer") return true;
+  // Autorisations de la vente : la facture ne compte que si elle est l'opération principale, écrite en tête par
+  // Nouvelle vente (operationsDuChoix). Une demande de prise en charge ou un « accord reçu » rappelle aussi la règle
+  // de la facture, en dernière ligne, sans facturer : ce rappel ne fait pas une facturation.
+  const lignes = Array.isArray(vente.autorisations) ? vente.autorisations : [];
+  const premiere = objet(lignes[0]);
+  if (premiere.operation !== "auto.facture") return false;
   const facture = autorisationsDeLaVente(donnees)["auto.facture"];
   return !!facture && facture !== "jamais";
 }
