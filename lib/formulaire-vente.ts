@@ -362,12 +362,21 @@ export function lignesQuestionsAjoutees(reponses: readonly ReponseVente[]): stri
 /**
  * Plusieurs dossiers : une question des rubriques Documents, Client, Mutuelle et Équipement dépend du client et se
  * pose sur chaque ligne ; une question d'« Après l'accord » ou du Récapitulatif se pose une fois pour tout le lot
- * (comme les réglages communs du lot). Seules les questions des pages proposées pour le départ du lot comptent.
+ * (comme les réglages communs du lot), sauf si elle n'apparaît que selon la réponse d'une ligne. Seules les questions
+ * des pages proposées pour le départ du lot comptent.
  */
 export function questionsDuLot(reglee: VenteReglee | null, choix: string): { parLigne: QuestionVente[]; communes: QuestionVente[] } {
   const pages = pagesDeLaVente(choix);
   const questions = (reglee?.questions ?? []).filter((q) => pages.includes(q.page));
-  return { parLigne: questions.filter((q) => q.groupe <= 4), communes: questions.filter((q) => q.groupe > 4) };
+  // Une question qui ne s'affiche que selon la réponse d'une ligne se pose elle aussi sur chaque ligne
+  const dependDuClient = (q: QuestionVente, vues = new Set<string>()): boolean => {
+    if (q.groupe <= 4) return true;
+    if (!q.condition || vues.has(q.id)) return false;
+    vues.add(q.id);
+    const parent = questions.find((x) => x.id === q.condition!.champ);
+    return !!parent && dependDuClient(parent, vues);
+  };
+  return { parLigne: questions.filter((q) => dependDuClient(q)), communes: questions.filter((q) => !dependDuClient(q)) };
 }
 
 /** Les questions requises, affichées et sans réponse : leurs libellés (pour dire ce qui manque avant l'envoi). */

@@ -8,8 +8,11 @@ import { bilanLot, controlerLot, EQUIPEMENTS_LOT, formulaireDeLigne, lignesAEnvo
 import { reglagesDuChoix } from "@/lib/departs";
 import { exigencesPoints, facultativesPoints } from "@/lib/points-depart";
 import { typePieceDevine } from "@/lib/vente-formulaire";
+import { pagesDeLaVente, questionsDuLot, questionsSansReponse, questionVisible } from "@/lib/formulaire-vente";
 import { lancerVente } from "../actions";
 import { ChampVente } from "./ChampVente";
+import { useVenteReglee } from "./contexte-vente";
+import { ChampAjoute } from "./QuestionsAjoutees";
 import type { DonneesVente } from "./FormulaireVente";
 
 const cle = (s: string) => s.trim().toLocaleLowerCase("fr").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -27,7 +30,7 @@ const MODES_LOT = [
  * second envoi ne recrée jamais une ligne déjà créée (le serveur retrouve son dossier par son identifiant).
  */
 export function PlusieursDossiers({ donnees }: { donnees: DonneesVente }) {
-  const { departs, habitudes: h, organismes: o } = donnees;
+  const { departs, habitudes: h, organismes: o, apercu = false } = donnees;
   const [lot] = useState(() => crypto.randomUUID());
   const [lignes, setLignes] = useState<LigneLot[]>(() => [nouvelleLigne(1)]);
   const [resultats, setResultats] = useState<Record<string, ResultatLigne>>({});
@@ -42,6 +45,22 @@ export function PlusieursDossiers({ donnees }: { donnees: DonneesVente }) {
   const [antireflet, setAntireflet] = useState("");
   const [transition, setTransition] = useState("");
   const [couleur, setCouleur] = useState("");
+  // Questions ajoutées par la créatrice : celles qui dépendent du client sur chaque ligne, les autres une fois pour le lot
+  const [ajoutsCommuns, setAjoutsCommuns] = useState<Record<string, string[]>>({});
+  const reglee = useVenteReglee();
+  const { parLigne, communes } = questionsDuLot(reglee, choix);
+  const toutes = reglee?.questions ?? [];
+  const pagesLot = pagesDeLaVente(choix);
+  const valeursLigne = (l: LigneLot): Record<string, string[]> => ({ ...ajoutsCommuns, ...l.ajouts });
+  const visibles = (qs: typeof parLigne, valeurs: Record<string, string[]>) => qs.filter((q) => questionVisible(q, toutes, valeurs, pagesLot));
+  const manqueAjouts = parLigne.length
+    ? (l: LigneLot) => questionsSansReponse(parLigne, toutes, valeursLigne(l), pagesLot).map((x) => `répondez à « ${x} »`)
+    : undefined;
+  // Ce qui part avec une ligne : seulement les réponses des questions affichées pour ce départ
+  const ajoutsEnvoyes = (l: LigneLot): Record<string, string[]> => {
+    const valeurs = valeursLigne(l);
+    return Object.fromEntries(visibles([...parLigne, ...communes], valeurs).filter((q) => valeurs[q.id]?.length).map((q) => [q.id, valeurs[q.id]]));
+  };
   const envoi = useRef(false);
   const disponibles = departs.filter((d) => d.disponible);
   const sansTiersPayant = couverture === COUVERTURES[2];
@@ -65,15 +84,16 @@ export function PlusieursDossiers({ donnees }: { donnees: DonneesVente }) {
     const vente = lireVente(formulaireDeLigne(communDuLot(""), l, "")).vente ?? undefined;
     return [...exigencesPoints([reglages], vente).informations, ...facultativesPoints([reglages], vente).informations];
   };
-  const etats = new Map(controlerLot(lignes, exigences, TYPES_PIECE_VENTE).map((e) => [e.numero, e]));
+  const etats = new Map(controlerLot(lignes, exigences, TYPES_PIECE_VENTE, manqueAjouts).map((e) => [e.numero, e]));
   const bilan = bilanLot(Object.values(resultats));
-  const prets = lignesAEnvoyer(lignes, resultats, exigences, TYPES_PIECE_VENTE).length;
+  const prets = lignesAEnvoyer(lignes, resultats, exigences, TYPES_PIECE_VENTE, manqueAjouts).length;
   const miyaCommande = responsable === RESPONSABLES_VERRES[0] && lignes.some((l) => l.equipement === "Lunettes");
   // Ce que le lot attend encore avant de partir (sinon chaque ligne reviendrait « À reprendre » sans champ pour répondre)
   const manqueCommun = [
     sansTiersPayant && !garanties && "dites si Miya doit rechercher les garanties",
     sansTiersPayant && garanties === "oui" && !apresGaranties && "dites ce que Miya fait une fois les garanties obtenues",
     miyaCommande && (!antireflet || !transition) && "choisissez l’antireflet et la transition des verres que Miya commande",
+    ...questionsSansReponse(communes, toutes, ajoutsCommuns, pagesLot).map((x) => `répondez à « ${x} »`),
   ].filter((x): x is string => !!x);
 
   const modifier = (id: string, m: Partial<LigneLot>) => setLignes((l) => l.map((x) => (x.id === id ? { ...x, ...m } : x)));
@@ -84,15 +104,15 @@ export function PlusieursDossiers({ donnees }: { donnees: DonneesVente }) {
   });
 
   async function envoyer(mode: string) {
-    if (envoi.current || manqueCommun.length) return; // double clic : un seul envoi à la fois
+    if (envoi.current || manqueCommun.length || apercu) return; // double clic : un seul envoi à la fois
     envoi.current = true;
     const commun = communDuLot(mode);
     try {
-      for (const ligne of lignesAEnvoyer(lignes, resultats, exigences, TYPES_PIECE_VENTE)) {
+      for (const ligne of lignesAEnvoyer(lignes, resultats, exigences, TYPES_PIECE_VENTE, manqueAjouts)) {
         setEnCours(ligne.id);
         let r: ResultatLigne;
         try {
-          const rep = await lancerVente(null, formulaireDeLigne(commun, ligne, lot));
+          const rep = await lancerVente(null, formulaireDeLigne(commun, { ...ligne, ajouts: ajoutsEnvoyes(ligne) }, lot));
           r = rep?.ligne ?? { numero: ligne.numero, venteId: ligne.id, etat: "erreur", message: rep?.erreur ?? "Réponse inattendue : renvoyez cette ligne." };
         } catch {
           r = { numero: ligne.numero, venteId: ligne.id, etat: "erreur", message: "Connexion interrompue : renvoyez cette ligne, elle ne sera pas créée deux fois." };
@@ -153,6 +173,8 @@ export function PlusieursDossiers({ donnees }: { donnees: DonneesVente }) {
               <select value={couleur} onChange={(e) => setCouleur(e.target.value)}><option value="">Non précisée</option>{COULEURS_TRANSITION.map((c) => <option key={c}>{c}</option>)}</select>
             </ChampVente>}
           </>}
+          {visibles(communes, ajoutsCommuns).map((q) => <ChampAjoute key={q.id} q={q} valeur={ajoutsCommuns[q.id]}
+            modifier={(v) => setAjoutsCommuns((a) => ({ ...a, [q.id]: v }))} />)}
         </fieldset>
       </section>
 
@@ -204,6 +226,8 @@ export function PlusieursDossiers({ donnees }: { donnees: DonneesVente }) {
                 {infos.includes("notes") && <ChampVente id="lot.notes">
                   <input value={l.notes ?? ""} autoComplete="off" onChange={(ev) => modifier(l.id, { notes: ev.target.value })} />
                 </ChampVente>}
+                {visibles(parLigne, valeursLigne(l)).map((q) => <ChampAjoute key={q.id} q={q} valeur={l.ajouts?.[q.id]}
+                  modifier={(v) => setLignes((x) => x.map((y) => (y.id === l.id ? { ...y, ajouts: { ...y.ajouts, [q.id]: v } } : y)))} />)}
                 <ChampVente id="lot.pieces" forme="groupe" className="vente-lot-pieces">
                   <ul className="vente-lot-fichiers">
                     {l.pieces.map((p, i) => <li key={i}>
@@ -251,7 +275,7 @@ export function PlusieursDossiers({ donnees }: { donnees: DonneesVente }) {
       <section className="carte vente-section">
         <ChampVente id="lot.mode" forme="groupe" aide="Seules les lignes prêtes partent, chacune avec son propre dossier. Les autres attendent leurs précisions sans retenir le lot. Renvoyer ne recrée jamais un dossier déjà créé.">
           <div className="vente-boutons vente-boutons-3">
-            {MODES_LOT.map((m) => <button key={m.id} type="button" className={`btn ${m.classe}`} disabled={!!enCours || prets === 0 || manqueCommun.length > 0} onClick={() => envoyer(m.id)}>{m.label}</button>)}
+            {MODES_LOT.map((m) => <button key={m.id} type="button" className={`btn ${m.classe}`} disabled={!!enCours || prets === 0 || manqueCommun.length > 0 || apercu} onClick={() => envoyer(m.id)}>{m.label}</button>)}
           </div>
           {manqueCommun.length > 0 && <p className="vente-aide" role="status">Avant d’envoyer, dans les réglages communs : {manqueCommun.join(" ; ")}.</p>}
         </ChampVente>

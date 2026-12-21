@@ -246,3 +246,15 @@ test("Plusieurs dossiers : une question par ligne si elle dépend du client, une
   assert.ok("reponses" in lue);
   assert.deepEqual(lue.reponses.map((x) => x.valeur), ["M. Martin", "Anne"]);
 });
+
+test("Plusieurs dossiers : une question du lot qui suit la réponse d'une ligne se pose sur chaque ligne", () => {
+  let parent = "", enfant = "";
+  const r = gestes(
+    (x) => { const g = ajouterChamp(BASE, x, idBloc("client.identite"), "Client parrainé ?", "oui_non", "p"); parent = g.id!; return g; },
+    (x) => { const g = ajouterChamp(BASE, x, idBloc("recapitulatif.lancement"), "Remise de parrainage", "texte", "e"); enfant = g.id!; return g; },
+    (x) => reglerChamp(BASE, x, enfant, { condition: { champ: parent, valeur: "Oui" } }),
+  );
+  const { parLigne, communes } = questionsDuLot(venteReglee(r)!, "pec");
+  assert.deepEqual(parLigne.map((q) => q.id), [parent, enfant]);
+  assert.deepEqual(communes, []);
+});
