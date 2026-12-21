@@ -1,6 +1,8 @@
 import { FenetreAction } from "@/components/FenetreAction";
 import { requireUser } from "@/lib/supabase/server";
-import { etapesDe, type Etape } from "@/lib/taches-miya";
+import { etapesDe } from "@/lib/taches-miya";
+import type { ActionCatalogue, LienVersion } from "@/lib/departs-createur";
+import { chaineParcours, phraseCompteCourte } from "@/lib/parcours-chaine";
 import { formationTache, type EssaiCatalogue } from "@/lib/catalogue-miya";
 import { restaurerVersionTache } from "../../actions";
 import { AccueilActions, type LigneAction, type LigneParcours } from "./AccueilActions";
@@ -27,7 +29,7 @@ export default async function TachesMiya({ searchParams }: { searchParams: Promi
     vues.add(v.savoir_faire_id); return true;
   }).slice(0, 10);
 
-  const { data: liens } = await supabase.from("methodes_competences").select("competence_id, methode_id");
+  const { data: liens } = await supabase.from("methodes_competences").select("competence_id, methode_id, magasin_id, plateforme");
   const sontVersions = new Set((liens ?? []).map((l) => l.methode_id as string));
   const lignes = (taches ?? []).map((t) => ({ ...t, etapes: etapesDe(t), formation: formationTache(t, (essais ?? []) as EssaiCatalogue[]) }));
   const parTitre = (x: { titre: string }, y: { titre: string }) => x.titre.localeCompare(y.titre, "fr");
@@ -40,17 +42,19 @@ export default async function TachesMiya({ searchParams }: { searchParams: Promi
     };
   });
   const idsActions = new Set(actions.map((x) => x.id));
-  const parId = new Map(lignes.map((t) => [t.id as string, t]));
-  // Les actions d'un parcours, dans l'ordre, y compris celles rangées dans une action qu'il réutilise.
-  const deplier = (etapes: Etape[], vues: string[]): string[] => etapes.flatMap((e) => {
-    if (!e.brique || vues.includes(e.brique)) return [];
-    const sous = parId.get(e.brique);
-    const dedans = sous ? deplier(sous.etapes, [...vues, e.brique]) : [];
-    return idsActions.has(e.brique) ? [e.brique, ...dedans] : dedans;
+  // Les actions d'un parcours, dans l'ordre où le robot les reçoit, y compris celles qu'une action appelle : le même
+  // calcul que le temps 2 du parcours et « Points de départ » (chaineParcours).
+  const catalogue = new Map<string, ActionCatalogue>(lignes.filter((t) => t.declencheur === "etape").map((t) => [t.id as string, {
+    id: t.id as string, titre: t.titre as string, site: (t.site as string | null) ?? null, etapes: t.etapes,
+    essayee: t.formation.statut === "test_reussi" || t.formation.statut === "maitrisee",
+  }]));
+  const parcours: LigneParcours[] = lignes.filter((t) => t.declencheur !== "etape").sort(parTitre).map((t) => {
+    const chaine = chaineParcours({ id: t.id, etapes: t.etapes }, catalogue, (liens ?? []) as LienVersion[]);
+    const ids = chaine.maillons.flatMap((m) => (m.id && !m.arret && idsActions.has(m.id) ? [m.id] : []));
+    // « 15 en tout, dont 6 reliées » : affiché sous le nom du parcours choisi
+    const compte = chaine.compte.enTout ? ` · ${phraseCompteCourte(chaine.compte)}` : "";
+    return { id: t.id, titre: t.titre, publie: Boolean(t.publie), libelle: `${t.formation.libelle}${compte}`, actions: [...new Set(ids)] };
   });
-  const parcours: LigneParcours[] = lignes.filter((t) => t.declencheur !== "etape").sort(parTitre).map((t) => ({
-    id: t.id, titre: t.titre, publie: Boolean(t.publie), libelle: t.formation.libelle, actions: [...new Set(deplier(t.etapes, [t.id]))],
-  }));
   const retour = "/espace/admin/taches";
   const ouvrirAssistant = action === "creer" || action === "montrer" || action === "ecrire";
   const modeInitial = action === "montrer" ? "montrer" : action === "ecrire" ? "texte" : "editeur";
