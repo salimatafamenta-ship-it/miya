@@ -279,3 +279,46 @@ export async function retrouverFacturesLogiciel(db: SupabaseClient, ownerId: str
   }
   return enregistrees;
 }
+
+// ---------------------------------------------------------------- « Facturé » ne veut pas dire « envoyé »
+
+/** Libellé de l'étape « facture » quand la facture n'est pas encore envoyée à la mutuelle. */
+export const FACTURE_PAS_ENVOYEE = "Facturé · pas encore envoyé";
+
+type FactureEnvoi = { statut: string; details?: unknown };
+
+/**
+ * Le dossier a une facture émise que rien ne dit envoyée (`details.envoi_mutuelle = "a_faire"`). Les factures
+ * d'avant ce réglage (sans `envoi_mutuelle`) ne sont jamais concernées : elles gardent leur affichage.
+ */
+export function factureNonEnvoyee(factures: readonly FactureEnvoi[]): boolean {
+  return factures.some((f) => !["brouillon", "annulee"].includes(f.statut) && objet(f.details).envoi_mutuelle === "a_faire");
+}
+
+/** Le libellé de l'étape d'un dossier : « Facturé · pas encore envoyé » au lieu de « Facturé · attente paiement » si besoin. */
+export function libelleEtapeDossier(etape: string, libelles: Record<string, string>, factures: readonly FactureEnvoi[]): string {
+  if (etape === "facture" && factureNonEnvoyee(factures)) return FACTURE_PAS_ENVOYEE;
+  return libelles[etape] ?? etape;
+}
+
+/** La ligne « Envoi » d'une facture enregistrée ici, ou null pour les autres (affichage d'avant). */
+export function envoiMutuelle(details: unknown): { valeur: string; detail?: string } | null {
+  const d = objet(details);
+  if (d.envoi_mutuelle === "a_faire") return { valeur: "Pas encore envoyée à la mutuelle", detail: "Le délai de paiement et les relances partiront de la date d’envoi" };
+  if (d.envoi_mutuelle === "envoyee") {
+    const le = texte(d.envoyee_le);
+    return { valeur: le ? `Envoyée à la mutuelle le ${le.split("-").reverse().join("/")}` : "Envoyée à la mutuelle" };
+  }
+  return null;
+}
+
+/**
+ * La mise à jour qui marque une facture envoyée à la mutuelle : `details` gardés et complétés, l'échéance comptée à
+ * partir de l'envoi. Refusée si la facture n'attend pas d'envoi (déjà envoyée, ou facture d'avant ce réglage).
+ */
+export function envoiEnregistre(f: { statut: string; details?: unknown }, envoyeeLe: string): { details: Record<string, unknown>; echeance: string } | { erreur: string } {
+  if (f.statut === "brouillon" || f.statut === "annulee") return { erreur: "Cette facture n’est pas émise : elle ne peut pas être marquée envoyée." };
+  const d = objet(f.details);
+  if (d.envoi_mutuelle !== "a_faire") return { erreur: "Cette facture n’attend pas d’envoi : rechargez la page pour voir son état." };
+  return { details: { ...d, envoi_mutuelle: "envoyee", envoyee_le: envoyeeLe }, echeance: echeanceApresEnvoi(envoyeeLe) };
+}

@@ -232,3 +232,25 @@ test("passage horaire : deux magasins dans le même passage, chacun ses écritur
   assert.ok(!appels.some((a) => a.op !== "select" && JSON.stringify(a).includes("o2")));
   assert.ok(!appels.some((a) => a.op !== "select" && JSON.stringify(a).includes("o3")));
 });
+
+test("« Facturé » ne veut pas dire « envoyé » : libellé, ligne Envoi, envoi enregistré", async () => {
+  const { ETAPE_LIBELLE } = await import("../lib/dossiers");
+  const { envoiEnregistre, envoiMutuelle, FACTURE_PAS_ENVOYEE, libelleEtapeDossier } = await import("../lib/facture-logiciel");
+  const pasEnvoyee = { statut: "emise", details: { envoi_mutuelle: "a_faire" } };
+  assert.equal(libelleEtapeDossier("facture", ETAPE_LIBELLE, [pasEnvoyee]), FACTURE_PAS_ENVOYEE);
+  assert.equal(FACTURE_PAS_ENVOYEE, "Facturé · pas encore envoyé");
+  // Factures d'avant ce réglage, envoyées, annulées : l'affichage d'avant
+  assert.equal(libelleEtapeDossier("facture", ETAPE_LIBELLE, [{ statut: "emise", details: {} }]), "Facturé · attente paiement");
+  assert.equal(libelleEtapeDossier("facture", ETAPE_LIBELLE, [{ statut: "emise", details: { envoi_mutuelle: "envoyee" } }]), "Facturé · attente paiement");
+  assert.equal(libelleEtapeDossier("facture", ETAPE_LIBELLE, [{ statut: "annulee", details: { envoi_mutuelle: "a_faire" } }]), "Facturé · attente paiement");
+  assert.equal(libelleEtapeDossier("paye", ETAPE_LIBELLE, [pasEnvoyee]), "Payé");
+  assert.equal(envoiMutuelle({})?.valeur, undefined);
+  assert.equal(envoiMutuelle(pasEnvoyee.details)?.valeur, "Pas encore envoyée à la mutuelle");
+  assert.equal(envoiMutuelle({ envoi_mutuelle: "envoyee", envoyee_le: "2026-12-22" })?.valeur, "Envoyée à la mutuelle le 22/12/2026");
+  // L'envoi : détails gardés, échéance comptée depuis l'envoi ; refusé deux fois, et pour une facture d'avant
+  const e = envoiEnregistre({ statut: "emise", details: { envoi_mutuelle: "a_faire", numero_logiciel: "5409" } }, "2026-12-22");
+  assert.deepEqual(e, { details: { envoi_mutuelle: "envoyee", numero_logiciel: "5409", envoyee_le: "2026-12-22" }, echeance: "2027-01-21" });
+  assert.ok("erreur" in envoiEnregistre({ statut: "emise", details: { envoi_mutuelle: "envoyee" } }, "2026-12-22"));
+  assert.ok("erreur" in envoiEnregistre({ statut: "emise", details: {} }, "2026-12-22"));
+  assert.ok("erreur" in envoiEnregistre({ statut: "brouillon", details: { envoi_mutuelle: "a_faire" } }, "2026-12-22"));
+});

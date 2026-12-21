@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ArrowLeft, Bell, ChartNoAxesColumn, Plus, Receipt } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { ajouterPaiement } from "../actions";
-import { MONTANT_A_COMPLETER, montantACompleter } from "@/lib/facture-logiciel";
+import { factureNonEnvoyee, MONTANT_A_COMPLETER, montantACompleter } from "@/lib/facture-logiciel";
 
 const euros = (n: number) => Number(n).toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
 const date = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(iso));
@@ -78,7 +78,7 @@ export default async function FacturesPage() {
                     <td className="montant">{euros(f.reste_a_charge)}</td>
                   </>}
                   <td className="montant">{euros(f.montant_paye)}</td>
-                  <td><span className={`chip ${TON[f.statut] ?? ""}`}>{STATUTS[f.statut] ?? f.statut}</span></td>
+                  <td><span className={`chip ${TON[f.statut] ?? ""}`}>{f.statut === "emise" && factureNonEnvoyee([f]) ? "Pas encore envoyée" : STATUTS[f.statut] ?? f.statut}</span></td>
                   <td>
                     {f.statut === "brouillon" ? <span className="vide">À confirmer dans le logiciel</span> : f.statut !== "payee" && f.statut !== "annulee" ? (
                       <details className="encaissement-detail"><summary>Encaisser</summary><form action={ajouterPaiement} className="encaisser">

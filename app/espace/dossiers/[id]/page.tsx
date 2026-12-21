@@ -41,8 +41,8 @@ const LIBELLE_AGENT = new Map<string, string>([
 export const maxDuration = 300;
 import { CHAMPS, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER } from "@/lib/dossiers";
 import { confirmerFacturesEmises, MISSIONS_ARRETEES } from "@/lib/facture-emission";
-import { confirmerFactureDansLogiciel, enregistrerFactureDejaFaite } from "./facture-actions";
-import { dernierNumeroFacturation, jourParis, MONTANT_A_COMPLETER, montantACompleter } from "@/lib/facture-logiciel";
+import { confirmerFactureDansLogiciel, enregistrerFactureDejaFaite, marquerFactureEnvoyee } from "./facture-actions";
+import { dernierNumeroFacturation, envoiMutuelle, FACTURE_PAS_ENVOYEE, factureNonEnvoyee, jourParis, libelleEtapeDossier, MONTANT_A_COMPLETER, montantACompleter } from "@/lib/facture-logiciel";
 import "./facture-logiciel.css";
 import { DirectDossier } from "@/components/DirectDossier";
 import { ajouterDocumentsDossier, ajouterTacheDossier, etatMission, missionActiveDuDossier, changerEtape, creerSousDossier, dupliquerDossier, lancerTacheMiya, majChamps, majPec, relancerMission, verifierEtReprendreMission } from "../../actions";
@@ -285,7 +285,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
         <div>
           <div className="tete-titre">
             <h1>{d.titre}</h1>
-            <span className={`chip ${TON_ETAPE[d.etape as string] ?? ""}`}>{ETAPE_LIBELLE[d.etape] ?? d.etape}</span>
+            <span className={`chip ${TON_ETAPE[d.etape as string] ?? ""}`}>{libelleEtapeDossier(d.etape, ETAPE_LIBELLE, factures ?? [])}</span>
           </div>
           <p className="tete-sous"><span>{type}</span>{champs.mutuelle && <span>{champs.mutuelle}</span>}</p>
         </div>
@@ -629,10 +629,12 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
       {/* ---------------- Facturation et paiements ---------------- */}
       <section className="carte" id="facturation" data-section-dossier="facturation">
         <h2>Facturation et paiements</h2>
-        <Lignes lignes={[classementDossier(d.etape)]} />
+        <Lignes lignes={[d.etape === "facture" && factureNonEnvoyee(factures ?? [])
+          ? { label: "Classement", valeur: `Dossier classé « ${FACTURE_PAS_ENVOYEE} »` } : classementDossier(d.etape)]} />
         {factures?.length ? factures.map((f) => {
           const missionFacture = missions.find((m) => m.type === "facturer_logiciel" && m.numero === f.numero) ?? null;
           const aCompleter = montantACompleter(f.details);
+          const envoi = envoiMutuelle(f.details);
           return <div key={f.id ?? f.numero} className="facture-fiche">
             <div className="facture-tete">
               <strong>{f.numero}</strong>
@@ -644,7 +646,17 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
               paiements: (paiements ?? []).filter((p) => p.facture_id === f.id),
               relances: (relances ?? []).filter((r) => r.facture_id === f.id),
               mission: missionFacture,
-            }).map((l) => (aCompleter && l.label === "Règlements" && l.detail ? { ...l, detail: `Total : ${MONTANT_A_COMPLETER.toLowerCase()}` } : l))} />
+            }).map((l) => (aCompleter && l.label === "Règlements" && l.detail ? { ...l, detail: `Total : ${MONTANT_A_COMPLETER.toLowerCase()}` }
+              : l.label === "Envoi" && envoi ? { ...l, ...envoi, absent: false } : l))} />
+            {/* Facture enregistrée depuis le logiciel, pas encore envoyée : l'opticien indique l'envoi */}
+            {f.id && f.statut !== "annulee" && (f.details as { envoi_mutuelle?: string } | null)?.envoi_mutuelle === "a_faire" && <details className="facture-confirmer facture-envoyee">
+              <summary>Envoyée à la mutuelle</summary>
+              <FormulaireActionProtegee action={marquerFactureEnvoyee.bind(null, id, f.id)} libelle="Enregistrer l’envoi" attente="Enregistrement…">
+                <label>Date d’envoi
+                  <input name="envoyee_le" type="date" required defaultValue={aujourdhui} max={aujourdhui} />
+                </label>
+              </FormulaireActionProtegee>
+            </details>}
             {/* Facture préparée que le robot n'a pas confirmée (mission arrêtée ou absente) : l'opticien donne le numéro */}
             {f.statut === "brouillon" && f.id && (!missionFacture || MISSIONS_ARRETEES.includes(missionFacture.statut)) && <details className="facture-confirmer">
               <summary>J&apos;ai vérifié, la facture existe dans le logiciel</summary>

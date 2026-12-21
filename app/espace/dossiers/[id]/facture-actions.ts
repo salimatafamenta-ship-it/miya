@@ -5,7 +5,7 @@ import { z } from "zod";
 import { requireUser } from "@/lib/supabase/server";
 import { appliquerEmission, emissionParOpticien, MISSIONS_ARRETEES, type FactureBrouillon } from "@/lib/facture-emission";
 import type { RetourActionProtegee } from "@/components/FormulaireActionProtegee";
-import { enregistrerFactureLogiciel, jourParis, montantSaisi } from "@/lib/facture-logiciel";
+import { enregistrerFactureLogiciel, envoiEnregistre, jourParis, montantSaisi } from "@/lib/facture-logiciel";
 
 /**
  * « J'ai vérifié, la facture existe dans le logiciel » : l'opticien donne le numéro du logiciel d'une facture préparée
@@ -61,4 +61,29 @@ export async function enregistrerFactureDejaFaite(dossierId: string, form: FormD
   revalidatePath(`/espace/dossiers/${dossierId}`);
   revalidatePath("/espace/factures");
   return { ok: true, message: "Facture enregistrée dans Miya." };
+}
+
+/**
+ * « Envoyée à la mutuelle » : l'opticien indique la date d'envoi d'une facture enregistrée depuis le logiciel. Le
+ * délai de paiement (échéance, retard, relances) part de cette date ; une note l'écrit dans la conversation.
+ */
+export async function marquerFactureEnvoyee(dossierId: string, factureId: string, form: FormData): Promise<RetourActionProtegee> {
+  const { supabase, user } = await requireUser();
+  if (!z.uuid().safeParse(dossierId).success || !z.uuid().safeParse(factureId).success) return { ok: false, message: "Facture invalide." };
+  const aujourdhui = jourParis(new Date());
+  const date = String(form.get("envoyee_le") ?? "").trim() || aujourdhui;
+  if (!DATE.test(date) || Number.isNaN(new Date(`${date}T00:00:00Z`).getTime()) || date > aujourdhui) return { ok: false, message: "Vérifiez la date d’envoi (aujourd’hui ou avant)." };
+  const { data: f } = await supabase.from("factures").select("id, numero, statut, details")
+    .eq("id", factureId).eq("owner_id", user.id).eq("dossier_id", dossierId).maybeSingle();
+  if (!f) return { ok: false, message: "Cette facture n’est pas accessible." };
+  const maj = envoiEnregistre(f as { statut: string; details?: unknown }, date);
+  if ("erreur" in maj) return { ok: false, message: maj.erreur };
+  const { data: faite } = await supabase.from("factures").update(maj).eq("id", factureId).eq("owner_id", user.id)
+    .eq("details->>envoi_mutuelle", "a_faire").select("id");
+  if (!faite?.length) return { ok: false, message: "La facture n’a pas pu être mise à jour : rechargez la page pour voir son état." };
+  await supabase.from("observations").insert({ owner_id: user.id, dossier_id: dossierId, auteur: "ia", agent_id: "robot",
+    texte: `Facture n°${f.numero} envoyée à la mutuelle le ${date.split("-").reverse().join("/")} (indiqué par l'opticien).` });
+  revalidatePath(`/espace/dossiers/${dossierId}`);
+  revalidatePath("/espace/factures");
+  return { ok: true, message: "Envoi enregistré." };
 }
