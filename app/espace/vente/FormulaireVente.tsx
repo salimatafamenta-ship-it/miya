@@ -12,9 +12,10 @@ import {
 } from "@/lib/vente";
 import { libelleClassement, type HabitudesVente, type OrganismesVente } from "@/lib/vente-habitudes";
 import {
-  existantDuChoix, pagesVisibles, RUBRIQUES_VENTE, rubriqueDePage, typePieceDevine, type IdPage,
+  CHAMPS_VENTE, existantDuChoix, pagesVisibles, RUBRIQUES_VENTE, rubriqueDePage, typePieceDevine, type IdChamp, type IdPage,
 } from "@/lib/vente-formulaire";
 import { titreRubrique, type VenteReglee } from "@/lib/formulaire-vente";
+import { aCompleter, CHAMPS_CONVERSATION, nomDEnvoi, organismeDuClient, type IdLu } from "@/lib/vente-conversation";
 import { PiecesJointes } from "@/components/PiecesJointes";
 import { lancerVente, type EtatVente } from "../actions";
 import { ChampVente, type MarqueHabitude } from "./ChampVente";
@@ -23,6 +24,7 @@ import { QuestionsAjoutees } from "./QuestionsAjoutees";
 import { Rangee, ranger } from "./Rangee";
 import { CommandeVerres } from "./CommandeVerres";
 import { Mesures } from "./Mesures";
+import { ContexteMiya, type MarqueMiya, type PreremplissageVente } from "./contexte-conversation";
 
 /** Un choix de « Où en est le dossier ? » tel que le magasin le voit (choixPourMagasin : code et lignes de la créatrice). */
 export type DepartVente = ChoixPropose;
@@ -58,30 +60,86 @@ function lire(form: HTMLFormElement) {
   return { v, pieces, typesPieces, ajouts };
 }
 
-/** Nouvelle vente, « Un dossier à la fois » : « Où en est le dossier ? », puis les six rubriques, une sous-page à la fois. */
-export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
+/**
+ * Nouvelle vente, « Un dossier à la fois » : « Où en est le dossier ? », puis les six rubriques, une sous-page à la fois.
+ * `prerempli` (mode « Conversation avec Miya ») : les valeurs comprises par Miya pour UN client, ses pièces, rien d'autre.
+ * Elles ne sont que des valeurs de départ : mêmes champs, mêmes contrôles, et rien ne part sans un bouton du récapitulatif.
+ */
+export function FormulaireVente({ donnees, prerempli = null }: { donnees: DonneesVente; prerempli?: PreremplissageVente | null }) {
   const { idVente, departs, habitudes: h, organismes: o, apercu = false } = donnees;
   const reglee = useVenteReglee();
   const [etat, action, pending] = useActionState<EtatVente, FormData>(lancerVente, null);
   const form = useRef<HTMLFormElement>(null);
+  // Valeurs de départ de la conversation (vides sans conversation : le formulaire d'origine)
+  const lu = prerempli?.client.valeurs ?? {};
+  const org = prerempli ? organismeDuClient(lu, o) : null;
+  const choixLu = prerempli?.client.choix && departs.some((d) => d.id === prerempli.client.choix && d.disponible) ? prerempli.client.choix : "";
   const [page, setPage] = useState<IdPage>(donnees.pageInitiale ?? "depart.choix");
-  const [choix, setChoix] = useState("");
+  const [choix, setChoix] = useState(choixLu);
   const [commandePartie, setCommandePartie] = useState("");
-  const [type, setType] = useState<string>("Lunettes");
-  const [optique, setOptique] = useState<string>(TYPES_OPTIQUES[0]);
+  const [type, setType] = useState<string>(lu.type ?? "Lunettes");
+  const [optique, setOptique] = useState<string>(lu.type_optique ?? TYPES_OPTIQUES[0]);
   const [avecLentilles, setAvecLentilles] = useState(false);
-  const [couverture, setCouverture] = useState<string>(h.couverture);
+  const [couverture, setCouverture] = useState<string>(lu.couverture ?? h.couverture);
   const [garanties, setGaranties] = useState("");
-  const [mutuelle, setMutuelle] = useState("");
-  const [plateforme, setPlateforme] = useState(o.inconnue);
-  const [plateformeTouchee, setPlateformeTouchee] = useState(false);
-  const [deuxieme, setDeuxieme] = useState(false);
-  const [responsable, setResponsable] = useState<string>(h.responsable);
-  const [transition, setTransition] = useState("Non");
+  const [mutuelle, setMutuelle] = useState(org?.mutuelle ?? "");
+  const [plateforme, setPlateforme] = useState(org?.plateforme ?? o.inconnue);
+  const [plateformeTouchee, setPlateformeTouchee] = useState(org?.touchee ?? false);
+  const [deuxieme, setDeuxieme] = useState(!!(lu.mutuelle2 || lu.adherent2));
+  const [responsable, setResponsable] = useState<string>(lu.responsable_verres ?? h.responsable);
+  const [transition, setTransition] = useState(lu.transition ?? "Non");
   const [instant, setInstant] = useState<ReturnType<typeof lire>>({ v: {}, pieces: 0, typesPieces: [], ajouts: {} });
   const relire = () => { if (form.current) setInstant(lire(form.current)); };
   useEffect(relire, [page, choix, type, couverture, responsable, plateforme, deuxieme]);
   const v = instant.v;
+
+  // Conversation : les champs non pilotés reçoivent leur valeur une fois, à l'ouverture ; les pièces du client rejoignent
+  // « Documents » comme si l'opticien les avait déposées. Une valeur sans champ affiché pour ce départ est montrée à part.
+  const [nonPlaces, setNonPlaces] = useState<string[]>([]);
+  const [initiales, setInitiales] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const f = form.current;
+    if (!prerempli || !f) return;
+    const valeurs: Record<string, string> = { ...prerempli.client.valeurs, ...(org ? { mutuelle: org.mutuelle, plateforme: org.plateforme } : {}),
+      ...(org?.plateformeAutre ? { plateforme_autre: org.plateformeAutre } : {}) };
+    setInitiales(valeurs);
+    const restes: string[] = [];
+    for (const [nom, valeur] of Object.entries(valeurs)) {
+      if (PILOTES.has(nom)) continue;
+      const el = f.elements.namedItem(nom);
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) el.value = valeur;
+      else restes.push(nom);
+    }
+    setNonPlaces(restes);
+    if (prerempli.pieces.length) {
+      const selection = f.querySelector<HTMLInputElement>('[data-champ="documents.pieces"] input[type=file]:not([name])');
+      if (selection) {
+        const dt = new DataTransfer();
+        prerempli.pieces.forEach((p) => dt.items.add(p.fichier));
+        selection.files = dt.files;
+        selection.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    }
+    relire();
+    // Une seule fois : le formulaire est remonté (nouvelle clé) à chaque nouveau préremplissage
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Le type de chaque pièce de la conversation : celui retenu par Miya ou choisi par l'opticien (sinon la proposition habituelle)
+  const typesConversation = new Map((prerempli?.pieces ?? []).map((p) => [sansExtension(p.fichier.name), p.type]));
+  const devinerPiece = (nom: string, deja: boolean) => typesConversation.get(sansExtension(nom)) || typePieceDevine(nom, deja);
+  // « Lu par Miya » tant que la valeur lue est encore là ; « À compléter » tant qu'un champ essentiel resté vide l'est toujours
+  const aFaire = prerempli ? aCompleter(prerempli.client) : [];
+  const marqueMiya = (id: IdChamp): MarqueMiya => {
+    if (!prerempli) return null;
+    const noms = CHAMPS_VENTE[id].noms as readonly string[];
+    if (prerempli.client.lus.includes(id)) return noms.some((n) => initiales[n] !== undefined && v[n] === initiales[n]) ? "lu" : null;
+    if (!aFaire.includes(id)) return null;
+    if (id === "depart.choix") return choix ? null : "a_completer";
+    if (id === "documents.pieces") return instant.pieces ? null : "a_completer";
+    if (id === "mutuelle.organisme" && couverture === COUVERTURES[3]) return null;
+    return noms.some((n) => v[n]?.trim()) ? null : "a_completer";
+  };
+  const manquants = aFaire.filter((id) => marqueMiya(id) === "a_completer");
 
   const pages = pagesVisibles({ choix });
   const index = Math.max(0, pages.indexOf(page));
@@ -200,6 +258,7 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
   const intro = reglee?.pages[page]?.intro;
 
   return (
+    <ContexteMiya.Provider value={prerempli ? marqueMiya : null}>
     <form ref={form} action={action} onChange={relire} onSubmit={apercu ? (e) => e.preventDefault() : undefined} className="vente-ecran-form" aria-busy={pending || undefined}>
       {/* Entrée dans un champ texte envoie le formulaire par son premier bouton : désactivé, il n'envoie rien */}
       <button type="submit" disabled aria-hidden="true" tabIndex={-1} style={{ display: "none" }} />
@@ -207,6 +266,11 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
       {/* Sous-page « Commande » non proposée (devis, facturé) : la valeur reprise part, aucune exception n'est inventée */}
       {/* (« Miya commande » demanderait des paires : rien n'est envoyé, le serveur ne compte alors aucune exception) */}
       {lunettes && !pages.includes("apres_accord.commande") && responsable !== RESPONSABLES_VERRES[0] && <input type="hidden" name="responsable_verres" value={responsable} />}
+      {prerempli && <div className="vente-garde vente-prerempli" role="status">
+        <p><strong>Rempli d’après votre conversation avec Miya.</strong> Relisez chaque rubrique : « Lu par Miya » vient de votre message ou de vos pièces, « À compléter » est resté vide. Rien n’est créé tant que vous n’avez pas choisi un bouton dans « {nomRubrique(reglee, 6, "Récapitulatif")} ».</p>
+        {manquants.length > 0 && <p>À compléter : {manquants.map((id) => CHAMPS_VENTE[id].libelle).join(", ")}.</p>}
+        {nonPlaces.length > 0 && <p>Compris par Miya, sans champ pour ce point de départ : {nonPlaces.map((n) => `${libelleDuNom(n)} : ${initiales[n] ?? ""}`).join(" ; ")}. Reportez-le dans « Notes pour Miya » si besoin.</p>}
+      </div>}
       <nav className="vente-rubriques" aria-label="Rubriques de la vente" id="vente-haut">
         {rubriques.map((r) => {
           const premiere = r.pages.find((p) => pages.includes(p.id))!.id;
@@ -282,7 +346,7 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
 
           {section("documents.pieces", <>
             <ChampVente id="documents.pieces" forme="groupe">
-              <PiecesJointes name="pieces" texte="Ordonnance, carte de mutuelle, devis, accord…" types={TYPES_PIECE_VENTE} deviner={typePieceDevine} />
+              <PiecesJointes name="pieces" texte="Ordonnance, carte de mutuelle, devis, accord…" types={TYPES_PIECE_VENTE} deviner={devinerPiece} />
             </ChampVente>
             {docsManquants.length > 0 && <p className="vente-garde" role="status">
               <strong>Demandé pour ce point de départ :</strong> {docsManquants.map((d) => `« ${d} »`).join(", ")}. Déposez la pièce et choisissez ce type dans la liste.
@@ -593,7 +657,17 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
         </aside>
       </div>
     </form>
+    </ContexteMiya.Provider>
   );
+}
+
+/** Champs dont l'écran garde lui-même la valeur (état React) : le préremplissage passe par leur valeur de départ. */
+const PILOTES = new Set(["choix", "commande_partie", "type", "type_optique", "avec_lentilles", "couverture", "rechercher_garanties", "mutuelle", "plateforme", "transition", "responsable_verres"]);
+const sansExtension = (nom: string) => nom.replace(/\.[^.]+$/, "");
+/** Libellé d'un nom d'envoi rempli par la conversation (« commande_reference » → « Référence de commande »). */
+function libelleDuNom(nom: string): string {
+  const id = (Object.keys(CHAMPS_CONVERSATION) as IdLu[]).find((x) => nomDEnvoi(x) === nom);
+  return id ? CHAMPS_VENTE[id].libelle : (CHAMPS_VENTE["correction.mesures"].noms as readonly string[]).includes(nom) ? `Correction (${nom.replace("_", " ")})` : nom;
 }
 
 /** Une pièce que l'on dépose avec les autres pièces de la vente (sinon le départ a son propre champ). */

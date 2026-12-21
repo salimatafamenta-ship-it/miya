@@ -159,3 +159,37 @@ fieldset.vente-bloc[hidden] { display: none !important; }
 .vente-ajouts > .vente-ajout-large, .vente-lot-communs .vente-ajout-large { grid-column: 1 / -1; }
 .vente-ajouts > .vente-ajout-court :is(input, select) { max-width: 16rem; }
 .vente-ajouts > fieldset.vente-groupe { border: 0; padding: 0; margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+
+/* « Conversation avec Miya » : le même fil et la même zone d'écriture que la conversation de la fiche dossier */
+main .vente-conv { gap: 16px; }
+.vente-conv .bulles { max-height: none; overflow: visible; gap: 16px; padding: 8px 0; }
+.vente-conv .bulle { padding: 12px 16px; font-size: 16px; line-height: 1.55; overflow-wrap: anywhere; color: var(--text); }
+.vente-conv .bulle.miya { align-self: stretch; max-width: 100%; background: transparent; border: 0; padding: 8px 0; line-height: 1.65; }
+.vente-conv .bulle.evenement { font-size: 13px; color: var(--muted); }
+.vente-conv .bulle .qui { font-size: 12px; color: var(--muted); }
+.vente-conv .bulle.vente-conv-echec > p { color: var(--err); }
+.vente-conv-attente { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.vente-conv .saisie { padding: 12px; border: 1px solid var(--border); background: var(--card); border-radius: 20px; }
+.vente-conv .saisie textarea { border: 0; background: transparent; box-shadow: none; width: 100%; padding: 4px; min-height: 72px; }
+.vente-conv .saisie textarea:focus { box-shadow: none; }
+.vente-conv .saisie:focus-within { border-color: var(--focus); }
+.vente-conv .saisie-aide { margin: 0; font-size: 13px; color: var(--muted); }
+.vente-conv-actions { flex-wrap: wrap; gap: 8px; }
+/* Ce que Miya a compris, dans sa réponse */
+.vente-conv-compris { display: flex; flex-direction: column; gap: 12px; margin-top: 4px; padding: 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); min-width: 0; }
+.vente-conv-compris p { margin: 0; }
+.vente-conv-compris .vente-sous-titre { margin: 0; }
+.vente-conv-clients { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.vente-conv-client { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); min-width: 0; }
+.vente-conv-boutons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.vente-conv-existants { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.vente-conv-existants .lignes > li { flex-wrap: wrap; padding: 10px 0; }
+.vente-conv-existants .ligne-texte { flex: 1 1 14rem; }
+.vente-conv-gestes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.vente-conv-reprise { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.vente-conv-reprise small { flex-basis: 100%; }
+.vente-conv-etapes { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 1.5; }
+/* Formulaire prérempli : le bandeau de relecture et la marque « Lu par Miya » */
+.vente-prerempli { display: flex; flex-direction: column; gap: 6px; }
+.vente-prerempli p { margin: 0; }
+.chip.vente-miya:not(.attention) { background: var(--accent-soft); }

@@ -28,14 +28,15 @@ const MODES_LOT = [
  * Mode « Plusieurs dossiers » : une ligne par dossier, chacune devient sa propre vente (son identifiant, ses pièces,
  * sa mutuelle). Les lignes partent une par une ; une ligne à compléter ou en erreur ne retient pas les autres, et un
  * second envoi ne recrée jamais une ligne déjà créée (le serveur retrouve son dossier par son identifiant).
+ * `initial` (mode « Conversation avec Miya ») : une ligne par client compris, avec ses seules valeurs et ses seules pièces.
  */
-export function PlusieursDossiers({ donnees }: { donnees: DonneesVente }) {
+export function PlusieursDossiers({ donnees, initial = null }: { donnees: DonneesVente; initial?: { lignes: LigneLot[]; choix: string } | null }) {
   const { departs, habitudes: h, organismes: o, apercu = false } = donnees;
   const [lot] = useState(() => crypto.randomUUID());
-  const [lignes, setLignes] = useState<LigneLot[]>(() => [nouvelleLigne(1)]);
+  const [lignes, setLignes] = useState<LigneLot[]>(() => (initial?.lignes.length ? initial.lignes : [nouvelleLigne(1)]));
   const [resultats, setResultats] = useState<Record<string, ResultatLigne>>({});
   const [enCours, setEnCours] = useState<string | null>(null);
-  const [choix, setChoix] = useState("pec");
+  const [choix, setChoix] = useState(() => (initial?.choix && departs.some((d) => d.id === initial.choix && d.disponible) ? initial.choix : "pec"));
   const [commandePartie, setCommandePartie] = useState("");
   const [couverture, setCouverture] = useState<string>(h.couverture);
   const [responsable, setResponsable] = useState<string>(h.responsable);
@@ -130,6 +131,7 @@ export function PlusieursDossiers({ donnees }: { donnees: DonneesVente }) {
       <section className="carte vente-section">
         <h2>Réglages communs au lot</h2>
         <p className="vente-aide">Une ligne par dossier : le bénéficiaire, les pièces, la mutuelle et la plateforme d’une ligne ne passent jamais à une autre. Les autres réglages suivent les habitudes du magasin.</p>
+        {initial && <p className="vente-garde" role="status"><strong>Rempli d’après votre conversation avec Miya :</strong> une ligne par client compris. Relisez chaque ligne et les réglages communs avant d’envoyer ; rien n’est créé avant.</p>}
         <fieldset className="champs-2 vente-lot-communs" disabled={!!enCours}>
           <legend className="sr-only">Réglages communs au lot</legend>
           <ChampVente id="lot.choix">
