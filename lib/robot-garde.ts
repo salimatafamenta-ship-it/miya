@@ -30,6 +30,8 @@ export type ContexteGeste = {
   apresMotDePasse?: boolean;
   /** Le robot a ouvert la modification d'une demande existante plus tôt dans la mission. */
   modification?: boolean;
+  /** La mission facture dans le logiciel (estMissionDeFacturation, lib/robot-onglets.ts). */
+  facturation?: boolean;
 };
 
 /** Un geste qui engage : les opérations possibles, et si le bouton nomme lui-même l'opération. */
@@ -156,6 +158,12 @@ export function gesteEngageant(c: ContexteGeste): Geste | null {
   if (verbe && objetNomme) {
     const ops = candidats(o, ctx);
     if (ops.length) return { operations: ops, sur: true };
+  }
+  // Messagerie du magasin pendant une mission de facturation : « Envoyer » fait partir la facture (avec les pièces
+  // jointes), quel que soit le sujet affiché ; une autre opération de la mission hors logiciel (demande…) reste possible
+  if (c.typeSite === "email" && c.facturation && ENVOI.test(l)) {
+    const autres = intention.filter((x) => !OPS_LOGICIEL.includes(x) && x !== "auto.envoi_facture");
+    return { operations: ["auto.envoi_facture", ...autres], sur: false };
   }
   const fort = ENVOI.test(l) || ACCORD.test(l) || DEMANDER_SEUL.test(l);
   const faible = FAIBLE.test(l);
