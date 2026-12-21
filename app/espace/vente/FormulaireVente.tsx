@@ -257,7 +257,7 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
                   <span>{libelleDemande(n)}</span>
                   <span className={`chip${n.requis ? " attention" : ""}`}>{niveauDemande(n)}</span>
                   {!n.requis && n.niveau === "requis_si" && n.si && <small className="vente-aide">Requis si : {CONDITIONS_VENTE[n.si]}</small>}
-                  {ouSaisir(n) && <small className="vente-aide">{ouSaisir(n)}</small>}
+                  {ouSaisir(n, reglee) && <small className="vente-aide">{ouSaisir(n, reglee)}</small>}
                 </li>)}
               </ul>
               {demandes.filter((n) => n.genre === "information" && !INFOS_DEPART.some((x) => x === n.nom)).map((n) =>
@@ -388,7 +388,7 @@ export function FormulaireVente({ donnees }: { donnees: DonneesVente }) {
                 <select name="facture_envoyee" defaultValue=""><option value="">Je ne sais pas</option><option value="oui">Oui</option><option value="non">Non</option></select>
               </ChampVente>
             </Rangee>}
-            {!existant.demande && !existant.accord && !existant.facture && <p className="vente-aide">La commande se précise dans « Après l’accord ».</p>}
+            {!existant.demande && !existant.accord && !existant.facture && <p className="vente-aide">La commande se précise dans « {nomRubrique(reglee, 5, "Après l’accord")} ».</p>}
             <p className="vente-aide">Tout est facultatif : Miya retrouve d’abord ce qui existe dans votre logiciel et sur la plateforme, et vérifie avant toute nouvelle soumission.</p>
           </>)}
 
@@ -601,10 +601,14 @@ const pieceDuVente = (nom: string) => ([...TYPES_PIECE_VENTE, ...DOCS_DEPART] as
 const NOMS_INFOS: Record<string, string> = { telephone: "Téléphone", mutuelle: "Mutuelle", plateforme: "Plateforme", notes: "Notes pour Miya" };
 const libelleDemande = (n: NiveauDemande) => (n.genre === "information" ? NOMS_INFOS[n.nom] ?? n.nom : n.nom);
 const niveauDemande = (n: NiveauDemande) => (n.requis ? "Requis" : n.niveau === "requis_si" ? "Pas requis pour cette vente" : "Facultatif");
+/** Le nom d'une rubrique dans un renvoi : celui donné par la créatrice, sinon le texte d'origine du renvoi. */
+const nomRubrique = (reglee: VenteReglee | null, numero: number, origine: string) => reglee?.rubriques[String(numero)] || origine;
 /** Où l'opticien remplit ce que le départ demande. */
-function ouSaisir(n: NiveauDemande): string {
-  if (n.genre === "document") return pieceDuVente(n.nom) ? `Dans « Documents », type « ${n.nom} ».` : "";
-  return { telephone: "Dans « Client et visite ».", mutuelle: "Dans « Mutuelle ».", plateforme: "Dans « Mutuelle ».", notes: "Dans « Récapitulatif »." }[n.nom] ?? "";
+function ouSaisir(n: NiveauDemande, reglee: VenteReglee | null): string {
+  if (n.genre === "document") return pieceDuVente(n.nom) ? `Dans « ${nomRubrique(reglee, 1, "Documents")} », type « ${n.nom} ».` : "";
+  const mutuelle = `Dans « ${nomRubrique(reglee, 3, "Mutuelle")} ».`;
+  return { telephone: `Dans « ${nomRubrique(reglee, 2, "Client et visite")} ».`, mutuelle, plateforme: mutuelle,
+    notes: `Dans « ${nomRubrique(reglee, 6, "Récapitulatif")} ».` }[n.nom] ?? "";
 }
 
 const CHAMPS_AIDE_VISITE = "Miya commence dans votre logiciel : elle cherche la fiche, la visite, les devis et les demandes existantes avant de créer quoi que ce soit.";
