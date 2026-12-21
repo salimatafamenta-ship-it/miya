@@ -10,10 +10,12 @@ test("corbeille : bloquée tant qu'une mission du robot concerne le dossier", ()
   assert.equal(verifierSuppression({ missions: [{ statut: "terminee" }, { statut: "echec" }, { statut: "annulee" }], pecs: [], factures: [] }).bloque, null);
 });
 
-test("corbeille : PEC envoyée ou facture émise → seconde confirmation, sinon rien", () => {
+test("corbeille : PEC envoyée, facture émise ou préparée → seconde confirmation, sinon rien", () => {
   const v = verifierSuppression({ missions: [], pecs: [{ statut: "accordee" }, { statut: "a_envoyer" }], factures: [{ statut: "emise" }, { statut: "brouillon" }] });
   assert.equal(v.bloque, null);
-  assert.deepEqual(v.avertissements, ["1 prise en charge déjà envoyée à un organisme", "1 facture émise"]);
+  assert.deepEqual(v.avertissements, ["1 prise en charge déjà envoyée à un organisme", "1 facture émise", "1 facture préparée par Miya, peut-être déjà créée dans le logiciel"]);
+  assert.deepEqual(verifierSuppression({ missions: [], pecs: [], factures: [{ statut: "brouillon" }, { statut: "brouillon" }] }).avertissements,
+    ["2 factures préparées par Miya, peut-être déjà créées dans le logiciel"]);
   assert.deepEqual(verifierSuppression({ missions: [], pecs: [{ statut: "a_envoyer" }], factures: [{ statut: "annulee" }] }).avertissements, []);
   assert.equal(verifierSuppression({ missions: [], pecs: [{ statut: "a_envoyer", numero_pec: "X" }], factures: [] }).avertissements.length, 1, "un numéro de PEC compte comme envoyée");
 });
