@@ -156,3 +156,10 @@ test("pièces : facture déjà jointe au message, l'IA vérifie et ne la joint p
   // Sans e-mail à écrire, rien n'est dit de la pièce jointe
   assert.ok(!textePieces([], { envoiParEmail: false, dejaJointe: true }).includes(FACTURE_DEJA_JOINTE));
 });
+
+test("pièces : une facture nommée avec des tirets bas (« Facture_5409.pdf ») est reconnue", () => {
+  const aucun = new Set<string>();
+  assert.equal(estFacture({ id: "a", nom: "Facture_5409.pdf", type: "application/pdf" }, aucun), true);
+  assert.equal(estFacture({ id: "b", nom: "facture_mutuelle_ZEMZEMI.pdf", type: "application/pdf" }, aucun), true);
+  assert.equal(estFacture({ id: "c", nom: "Accord_PEC.pdf", type: "application/pdf" }, aucun), false);
+});

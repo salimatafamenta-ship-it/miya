@@ -66,7 +66,8 @@ export function estPdf(doc: { nom?: string | null; type?: string | null }): bool
  */
 export function estFacture(doc: { id: string; nom: string; type?: string | null }, idsLogiciel: ReadonlySet<string>): boolean {
   if (!estPdf(doc)) return false;
-  return idsLogiciel.has(doc.id) || classerDocument({ nom: doc.nom }).genre === "Facture";
+  // « Facture_5409.pdf », « facture-mutuelle.pdf » : le tiret bas colle au mot, on le lit comme une espace
+  return idsLogiciel.has(doc.id) || classerDocument({ nom: String(doc.nom ?? "").replace(/_+/g, " ") }).genre === "Facture";
 }
 
 /**
