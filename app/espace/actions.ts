@@ -28,6 +28,8 @@ import { lignesDeparts } from "@/lib/departs-serveur";
 import { libelleOperation } from "@/lib/autorisations";
 import { ecartsHabitudes, habitudesVente } from "@/lib/vente-habitudes";
 import { lireLigneLot, type ResultatLigne } from "@/lib/vente-lot";
+import { lignesQuestionsAjoutees, lireReponsesAjoutees, pagesDeLaVente } from "@/lib/formulaire-vente";
+import { venteRegleePubliee } from "@/lib/formulaire-vente-serveur";
 import { cleExigence, combinerPlans, conditionsManquantes, departDansParcours, DOCS_DEPART, exigencesPoints, facultativesPoints, INFOS_DEPART, instantaneProcessus, pointSchema, type Methode, type PointDepart, type TacheProcessus } from "@/lib/points-depart";
 import { conditionInformation, lectureTolerante, reglagesSchema, repartirReglages } from "@/lib/departs-createur";
 import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
@@ -144,6 +146,11 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
   const lue = lireVente(form);
   if (!lue.vente) return { erreur: lue.erreur };
   const vente = lue.vente;
+  // Questions ajoutées par la créatrice (« Nouvelle vente » publiée) : réponses nettoyées, une question requise
+  // affichée pour cette vente bloque l'envoi. Sans version publiée : aucune, rien ne change.
+  const ajouts = lireReponsesAjoutees(form, await venteRegleePubliee({ pourOpticien: false }), pagesDeLaVente(txt(form, "choix")));
+  if ("erreur" in ajouts) return { erreur: ajouts.erreur };
+  const questionsAjoutees = ajouts.reponses;
   const type = vente.typeOptique === TYPES_OPTIQUES[2] ? "Renouvellement adapté (RA)"
     : vente.typeOptique === TYPES_OPTIQUES[1] ? "Dérogation" : vente.equipement;
   // « Où en est le dossier ? » : la même liste que l'écran (choixPourMagasin), lignes de la créatrice comprises.
@@ -263,6 +270,8 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     ...(fiche.correction.od ? { od: fiche.correction.od } : {}), ...(fiche.correction.og ? { og: fiche.correction.og } : {}),
     ...(lignesAut ? { autorisations: lignesAut.map(({ operation, decision, exception }) => ({ operation, decision, ...(exception ? { exception } : {}) })) } : {}),
     ...(lot ? { lot } : {}),
+    // Réponses aux questions ajoutées, à part des champs d'origine, avec leur libellé et la consigne de la créatrice
+    ...(questionsAjoutees.length ? { questionsAjoutees } : {}),
   };
   const verificationDocuments = processus !== null && exigences.documents.length > 0;
   const champs = {
@@ -361,6 +370,7 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     choix && consigneApresAccord(choix.id, habitudes.apresAccord),
     `Client : ${titre}`, `Type : ${type}`,
     ...lignesFiche(sansEnvoi ? ficheSansEnvoi(fiche) : fiche),
+    lignesQuestionsAjoutees(questionsAjoutees),
     ligneCorrection({ od: fiche.correction.od, og: fiche.correction.og, ra: cible?.depart === "ra", piecesJointes: docs.ids.length > 0 }),
     v.transition === "Oui" && `Transition ${v.couleur || ""}`.trim(),
     commandeVerres,
@@ -396,7 +406,7 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
   const consignes = [v.notes, commandeVerres, ...(lignesAut?.map((l) => l.consigne) ?? [])].filter(Boolean).join(" ");
   const res = await executerAgent(supabase, ownerId, depart.agent,
     entreeAgentVente(depart.id, { ...v, od: fiche.correction.od, og: fiche.correction.og,
-      notes: [lignesFiche(fiche).join(" "), consignes].filter(Boolean).join(" "), client: titre, equipement: type }),
+      notes: [lignesFiche(fiche).join(" "), lignesQuestionsAjoutees(questionsAjoutees), consignes].filter(Boolean).join(" "), client: titre, equipement: type }),
     fichiers, { dossierId: data.id, conserver: false });
   if (res.ok && res.missionId) {
     const retenue = debut ? await retenirJusquauDebut(supabase, ownerId, data.id, res.missionId) : false;
