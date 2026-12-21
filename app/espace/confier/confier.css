@@ -75,4 +75,5 @@ main .conf-tache.indisponible strong { color: var(--muted); }
 .conf-recherche .champ-recherche { flex: 1 1 16rem; min-width: 0; }
 
 /* « Prévue le … » (Missions de Miya, fiche dossier) */
-.mission-prevue { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.notice.mission-prevue { display: flex; flex-wrap: wrap; align-items: center; }
+.notice.mission-prevue .notice-texte { flex: 1 1 16rem; }

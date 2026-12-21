@@ -11,12 +11,12 @@ import "../confier.css";
 
 const JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
 const FREQUENCE: Record<string, string> = { quotidien: "chaque jour", hebdomadaire: "chaque semaine", mensuel: "chaque mois" };
-/** Listes du magasin pour le périmètre : ses réponses seulement, sans les marqueurs « À compléter » ou « Aucune ». */
+/** Listes du magasin pour le périmètre : ses réponses seulement, sans les marqueurs « À compléter » ou « Aucune ». */
 const propres = (v: unknown) => liste(v as string | string[] | undefined).filter((x) => !/^(à compléter|aucune?( en direct)?|je ne sais pas)$/i.test(x));
 
 /**
- * « Tâche du magasin » : une tâche sans client (aucun dossier, aucune vente fictive), en quatre écrans courts :
- * « Mission », « Périmètre », « Planification », « Résultat attendu », avec le récapitulatif de ce que Miya va
+ * « Tâche du magasin » : une tâche sans client (aucun dossier, aucune vente fictive), en quatre écrans courts :
+ * « Mission », « Périmètre », « Planification », « Résultat attendu », avec le récapitulatif de ce que Miya va
  * consulter, modifier et envoyer.
  */
 export default async function ConfierMagasin() {

@@ -36,7 +36,7 @@ const ETAPES = {
 const JOURS = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
 const CHIP: Record<TacheVue["etat"], string> = { prete: "", a_former: "À former", a_vous: "Vous vous en occupez" };
 
-/** Un champ de question (section 5 du cahier). Le nom « q:<identifiant> » est lu par le serveur. */
+/** Un champ de question (section 5 du cahier). Le nom « q:<identifiant> » est lu par le serveur. */
 function Champ({ q, valeur, changer }: { q: QuestionTache; valeur: string; changer: (v: string) => void }) {
   const nom = `q:${q.id}`;
   if (q.type === "choix") {
@@ -81,7 +81,7 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
     operations: libre ? d.toutes : choisie?.operations ?? [], decisions: d.decisions,
     resultat: d.genre === "magasin" ? resultat : "executer",
     consulter: d.genre === "dossier"
-      ? [`Le dossier « ${d.dossier?.titre ?? ""} » et ses pièces`, d.logiciel ? `Votre logiciel (${d.logiciel})` : "Votre logiciel", "Les visites antérieures utiles, sans les rouvrir"]
+      ? [`Le dossier « ${d.dossier?.titre ?? ""} » et ses pièces`, d.logiciel ? `Votre logiciel (${d.logiciel})` : "Votre logiciel", "Les visites antérieures utiles, sans les rouvrir"]
       : sources.length ? sources : ["Logiciel du magasin"],
   });
   const quandEnClair = quand === "maintenant" ? "Maintenant"
@@ -119,7 +119,7 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
           <section hidden={etape !== 0} className="stack" aria-labelledby="conf-t1">
             <h2 id="conf-t1">{d.genre === "dossier" ? "Quelle tâche ?" : "Mission"}</h2>
             <p className="muted">{d.genre === "dossier"
-              ? "Les tâches qui s’appliquent à ce dossier, par rubrique. Celles « à former » ne peuvent pas encore être confiées à Miya."
+              ? "Les tâches qui s’appliquent à ce dossier, par rubrique. Celles « à former » ne peuvent pas encore être confiées à Miya."
               : "Une tâche pour tout le magasin, sans client : aucun dossier ni aucune vente n’est créé. Seules les tâches disponibles dans votre magasin peuvent être confiées."}</p>
             {d.groupes.map((g) => (
               <fieldset key={g.rubrique} className="conf-groupe">
@@ -235,7 +235,7 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
                 <select name="jour_semaine" value={jourSemaine} onChange={(e) => setJourSemaine(Number(e.target.value))}>{JOURS.map((j, i) => <option key={j} value={i + 1}>{j}</option>)}</select></label>}
               {quand === "mensuel" && <label className="stack conf-champ"><span>Le jour du mois</span>
                 <select name="jour_mois" value={jourMois} onChange={(e) => setJourMois(Number(e.target.value))}>{Array.from({ length: 28 }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}</select></label>}
-              {quand !== "maintenant" && <p className="conf-note">{DEPART_MATIN} Jusque-là, elle est affichée « Prévue le … » dans « Missions de Miya »{d.genre === "dossier" ? " et sur la fiche du dossier" : ""}.</p>}
+              {quand !== "maintenant" && <p className="conf-note">{DEPART_MATIN} Jusque-là, elle est affichée « Prévue le … » dans « Missions de Miya »{d.genre === "dossier" ? " et sur la fiche du dossier" : ""}.</p>}
               {d.genre === "magasin" && quand !== "maintenant" && quand !== "date" && <p className="conf-note">Miya prépare chaque passage au moment où le précédent part. Une même tâche, avec le même périmètre et la même fréquence, n’est jamais programmée deux fois.</p>}
             </fieldset>
             {d.genre === "magasin" && !!d.programmees?.length && <div className="stack">
@@ -261,7 +261,7 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
               <input type="radio" name="resultat" value={r.id} checked={resultat === r.id} onChange={() => setResultat(r.id)} />
               <span className="conf-tache-texte"><strong>{r.label}</strong><small>{r.aide}</small></span>
             </label>)}</div>
-            <p className="conf-note">Le résultat reste dans la mission, avec la période utilisée et ce qui reste à vérifier. Les rapports PDF, Excel ou par e-mail viendront plus tard.</p>
+            <p className="conf-note">Le résultat reste dans la mission, avec la période utilisée et ce qui reste à vérifier. Aucun rapport PDF, Excel ou par e-mail n’est envoyé.</p>
           </section>}
 
           {alerte && <p className="error" role="alert">{alerte}</p>}
@@ -275,8 +275,8 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
               <button name="mode" value="confier" disabled={pending}>{pending ? "Envoi…" : "Confier à Miya"}</button>
             </div>}
           </div>
-          {derniere && <p className="muted conf-aide-boutons">« Enregistrer en attente » garde la demande sans la lancer : vous la lancez depuis « Missions de Miya ».
-            {d.genre === "dossier" ? " « Préparer sans envoyer » : Miya prépare tout et n’envoie rien." : ""}</p>}
+          {derniere && <p className="muted conf-aide-boutons">« Enregistrer en attente » garde la demande sans la lancer : vous la lancez depuis « Missions de Miya ».
+            {d.genre === "dossier" ? " « Préparer sans envoyer » : Miya prépare tout et n’envoie rien." : ""}</p>}
         </div>
 
         <aside className="carte stack conf-resume" aria-label="Récapitulatif">
@@ -295,7 +295,7 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
             <h3 className="conf-sous-titre">Elle peut envoyer</h3>
             {recap.envoyer.length ? <ul>{recap.envoyer.map((x) => <li key={x}>{x}</li>)}</ul> : <p className="muted">Rien.</p>}
             {recap.jamais.length > 0 && <><h3 className="conf-sous-titre">Jamais Miya</h3><ul>{recap.jamais.map((x) => <li key={x}>{x}</li>)}</ul></>}
-            <p className="muted">D’après vos autorisations{d.genre === "dossier" ? " ; avec « Préparer sans envoyer », rien n’est envoyé" : ""}.</p>
+            <p className="muted">D’après vos autorisations{d.genre === "dossier" ? " ; avec « Préparer sans envoyer », rien n’est envoyé" : ""}.</p>
           </div>
         </aside>
       </div>

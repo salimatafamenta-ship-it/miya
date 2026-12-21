@@ -17,8 +17,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const jour = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(iso));
 
 /**
- * « Dossier existant » : depuis la fiche, le dossier est déjà choisi ; depuis l'accueil, on le cherche. Puis trois
- * écrans courts : « Quelle tâche ? », « Que manque-t-il ? », « Quand et jusqu'où ? ».
+ * « Dossier existant » : depuis la fiche, le dossier est déjà choisi ; depuis l'accueil, on le cherche. Puis trois
+ * écrans courts : « Quelle tâche ? », « Que manque-t-il ? », « Quand et jusqu'où ? ».
  */
 export default async function ConfierDossier({ searchParams }: { searchParams: Promise<{ dossier?: string; q?: string }> }) {
   const { dossier: idDossier, q } = await searchParams;
@@ -44,7 +44,7 @@ export default async function ConfierDossier({ searchParams }: { searchParams: P
           </form>
           {q !== undefined && (erreur ? <p className="error" role="alert">La recherche n&apos;a pas abouti. Réessayez dans un instant.</p>
             : recherche.length < 2 ? <p className="muted">Écrivez au moins deux lettres du nom du client.</p>
-            : !trouves?.length ? <p className="muted">Aucun dossier ne correspond à « {recherche} ». Pour un nouveau client, passez par <Link href="/espace/vente">Nouvelle vente</Link>.</p>
+            : !trouves?.length ? <p className="muted">Aucun dossier ne correspond à « {recherche} ». Pour un nouveau client, passez par <Link href="/espace/vente">Nouvelle vente</Link>.</p>
             : <ul className="lignes">{trouves.slice(0, RESULTATS_RECHERCHE).map((d) => <li key={d.id}>
               <span className="ligne-texte"><strong>{d.titre}</strong>
                 <small>{d.type ?? "Lunettes"}{d.parent_id ? " (sous-dossier)" : ""} · {ETAPE_LIBELLE[d.etape] ?? d.etape} · mis à jour le {jour(d.updated_at)}</small></span>
