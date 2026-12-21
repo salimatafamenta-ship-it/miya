@@ -431,3 +431,24 @@ test("après le clic, la fiche du dossier ne dit plus « préparé sans envoi »
   assert.equal((await accorderEnvoi(b.db, MAGASIN, "u1", "m1")).ok, true);
   assert.deepEqual(autres.dossiers[0].champs, { nom: "DURAND", vente: { mode: "confier" } });
 });
+
+test("« C'est bon, envoyer » : les documents actuels du dossier rejoignent les pièces de la mission, rien n'est retiré", async () => {
+  const tables = tablesDeTest() as ReturnType<typeof tablesDeTest> & { documents: Ligne[] };
+  tables.missions[0].document_ids = ["ordonnance"];
+  tables.documents = [
+    { id: "ordonnance", owner_id: MAGASIN, dossier_id: "d1", created_at: "2026-12-19T10:00:00Z", expire_le: null },
+    // La facture rangée pendant la préparation
+    { id: "facture", owner_id: MAGASIN, dossier_id: "d1", created_at: "2026-12-20T09:59:00Z", expire_le: null },
+    { id: "autre-dossier", owner_id: MAGASIN, dossier_id: "d2", created_at: "2026-12-20T09:59:00Z", expire_le: null },
+    { id: "autre-magasin", owner_id: "magasin-2", dossier_id: "d1", created_at: "2026-12-20T09:59:00Z", expire_le: null },
+  ];
+  const { db } = base(tables);
+  assert.equal((await accorderEnvoi(db, MAGASIN, "u1", "m1")).ok, true);
+  assert.deepEqual(tables.missions[0].document_ids, ["ordonnance", "facture"]);
+  // Documents illisibles : l'envoi accordé repart quand même, avec ses pièces d'avant
+  const sans = tablesDeTest();
+  sans.missions[0].document_ids = ["ordonnance"];
+  const b = base(sans, ["documents"]);
+  assert.equal((await accorderEnvoi(b.db, MAGASIN, "u1", "m1")).ok, true);
+  assert.deepEqual(sans.missions[0].document_ids, ["ordonnance"]);
+});
