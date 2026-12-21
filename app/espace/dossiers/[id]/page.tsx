@@ -40,6 +40,7 @@ const LIBELLE_AGENT = new Map<string, string>([
 // Miya peut relancer un assistant depuis un commentaire : laisser le temps à Claude
 export const maxDuration = 300;
 import { CHAMPS, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER } from "@/lib/dossiers";
+import { confirmerFacturesEmises } from "@/lib/facture-emission";
 import { DirectDossier } from "@/components/DirectDossier";
 import { ajouterDocumentsDossier, ajouterTacheDossier, etatMission, missionActiveDuDossier, changerEtape, creerSousDossier, dupliquerDossier, lancerTacheMiya, majChamps, majPec, relancerMission, verifierEtReprendreMission } from "../../actions";
 
@@ -119,6 +120,8 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
 
   const { data: d } = await supabase.from("dossiers").select("*").eq("id", id).maybeSingle();
   if (!d) notFound();
+  // Facture brouillon dont le logiciel a donné le numéro (mission terminée) : elle devient émise avant l'affichage
+  await confirmerFacturesEmises(supabase, user.id, id);
 
   const [{ data: obs }, { data: docs }, { data: taches }, { data: factures }, { data: pecs }, { data: missionsLues }] = await Promise.all([
     supabase.from("observations").select("id, auteur, auteur_nom, agent_id, genre, texte, created_at").eq("dossier_id", id),

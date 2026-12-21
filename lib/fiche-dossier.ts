@@ -5,6 +5,8 @@ import { ETAPE_LIBELLE } from "./dossiers";
 import { commandeDeLaPaire, garantieConfirmee, type SuiviVente } from "./vente-suivi";
 
 export const NON_RENSEIGNE = "non renseigné";
+/** Facture en brouillon : préparée par Miya, pas encore créée dans le logiciel du magasin (lib/facture-emission.ts). */
+export const FACTURE_PREPAREE = "Facture préparée, à confirmer dans le logiciel";
 
 export type LigneInfo = { label: string; valeur: string; absent?: boolean; detail?: string };
 
@@ -361,8 +363,11 @@ export function etapesFacture(f: FactureFiche, o: {
   const total = Number(f.montant_ttc), paye = Number(f.montant_paye);
   const resultat = objet(o.mission?.resultat);
 
-  const emission = f.statut === "brouillon" ? ligne("Émission", "Brouillon : pas encore émise")
-    : f.date_emission ? ligne("Émission", `Émise le ${jour(f.date_emission)}`, f.echeance ? `Échéance le ${jour(f.echeance)}` : undefined)
+  const emission = f.statut === "brouillon" ? ligne("Émission", FACTURE_PREPAREE, o.mission?.statut === "terminee"
+      ? "Mission terminée sans numéro de facture du logiciel : vérifiez la facture dans le logiciel du magasin"
+      : "Elle sera émise quand le logiciel du magasin lui aura donné son numéro")
+    : f.date_emission ? ligne("Émission", `Émise le ${jour(f.date_emission)}${texte(details.numero_logiciel) ? ` · n° du logiciel ${texte(details.numero_logiciel)}` : ""}`,
+      f.echeance ? `Échéance le ${jour(f.echeance)}` : undefined)
     : ligne("Émission", "");
   const envoi = f.statut === "envoyee" ? ligne("Envoi", "Envoyée", "Date d’envoi non renseignée") : ligne("Envoi", "");
   // La mission « Facturer et télétransmettre » existe pour toute facture ; ses consignes ne demandent la télétransmission

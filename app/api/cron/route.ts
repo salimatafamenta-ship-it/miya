@@ -5,6 +5,7 @@ import { distillerLecons, executerTachesPlanifiees, ordonnancesTemporaires } fro
 import { fermerTicketsInactifs } from "@/lib/tickets-serveur";
 import { suivreDocumentsManquants } from "@/lib/attente";
 import { executerPlanifications } from "@/lib/savoirs";
+import { confirmerFacturesEmises } from "@/lib/facture-emission";
 
 export const maxDuration = 300;
 
@@ -31,6 +32,8 @@ export async function GET(req: NextRequest) {
   const bilan = await executerTachesPlanifiees(admin);
   bilan.push(`savoir-faire planifies:${await executerPlanifications(admin)}`);
   bilan.push(await ordonnancesTemporaires(admin));
+  // Factures confirmées par le logiciel (mission de facturation terminée avec son numéro) : brouillon → émise
+  bilan.push(`factures emises:${await confirmerFacturesEmises(admin, null)}`);
   bilan.push(await fermerTicketsInactifs(admin));
   bilan.push(await suivreDocumentsManquants(admin));
   // Amélioration continue : une fois par jour, à partir de 3 h (UTC)

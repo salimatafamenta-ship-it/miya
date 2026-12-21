@@ -136,7 +136,7 @@ test("facturation : émission, envoi, télétransmission, règlements, relances 
   assert.equal(valeur(nue, "Télétransmission"), NON_RENSEIGNE);
   assert.equal(valeur(nue, "Règlements"), "Aucun règlement enregistré");
   assert.equal(valeur(nue, "Relances"), "Aucune relance enregistrée");
-  assert.equal(valeur(etapesFacture({ numero: "FA-1", statut: "brouillon", date_emission: "2026-12-01" }), "Émission"), "Brouillon : pas encore émise");
+  assert.equal(valeur(etapesFacture({ numero: "FA-1", statut: "brouillon", date_emission: "2026-12-01" }), "Émission"), "Facture préparée, à confirmer dans le logiciel");
   const pleine = etapesFacture(
     { numero: "FA-2", statut: "envoyee", date_emission: "2026-12-01", echeance: "2026-12-31", montant_ttc: 420, montant_paye: 300, details: { teletransmission: true } },
     { paiements: [{ montant: 300, payeur: "mutuelle", mode: "virement", date_paiement: "2026-12-10" }],
