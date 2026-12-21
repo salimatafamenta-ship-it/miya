@@ -1,0 +1,97 @@
+"use server";
+// Nouvelle vente, « Conversation avec Miya » : lire le message (un seul appel à l'IA) puis chercher le même client
+// parmi les dossiers du magasin. Cette lecture n'écrit rien : la vente est créée ensuite par le formulaire et
+// lancerVente, quand l'opticien l'envoie lui-même. Seul « Reprendre la mission en attente » écrit, après sa garde.
+import { revalidatePath } from "next/cache";
+import { requireUser } from "@/lib/supabase/server";
+import { fichierDepuisFile, type Fichier } from "@/lib/agents/run";
+import { departsDuMagasin } from "@/lib/departs-serveur";
+import { estUneReprise, instructionsDeReprise } from "@/lib/reprise-mission";
+import { lireReponse, messageEchec, repriseAutorisee, type ClientCompris, type MissionCandidate } from "@/lib/vente-conversation";
+import { existantsDuClient, lireAvecMiya, signalerPanne, type ExistantVente } from "@/lib/vente-conversation-serveur";
+
+export type ClientConversation = ClientCompris & { existants: ExistantVente[] | null };
+export type ReponseConversation =
+  | { ok: false; message: string }
+  | { ok: true; reponse: string; clients: ClientConversation[]; piecesACLasser: number[]; ecartees: number };
+
+const LISIBLES = ["image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf"];
+const MAX_PIECES = 12;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Miya lit le message et les pièces, puis cherche chaque client compris parmi les dossiers du magasin connecté. */
+export async function comprendreVente(form: FormData): Promise<ReponseConversation> {
+  const { supabase, user } = await requireUser();
+  // La fin est gardée : c'est le dernier message (une correction comme « c'est Dupond, pas Dupont ») qui compte le plus
+  const message = String(form.get("message") ?? "").trim().slice(-8000).trim();
+  const types = form.getAll("pieces_type").map(String);
+  const pieces = form.getAll("pieces").flatMap((f, i) => (typeof f === "string" || f.size === 0 ? [] : [{ fichier: f as File, type: types[i] || "Autre" }]));
+  if (!message && !pieces.length) return { ok: false, message: "Écrivez à Miya ce qu’il faut faire, ou joignez une pièce." };
+  if (pieces.length > MAX_PIECES) return { ok: false, message: `Joignez au plus ${MAX_PIECES} pièces à la fois.` };
+
+  const { data: magasin } = await supabase.from("magasins").select("mode_demo").eq("owner_id", user.id).maybeSingle();
+  if (magasin?.mode_demo) {
+    return { ok: false, message: "Mode démo actif : je ne lis pas les messages. Remplissez le formulaire « Un dossier à la fois », ou désactivez le mode démo dans Réglages." };
+  }
+  // Les choix de « Où en est le dossier ? » proposés à ce magasin, comme dans le formulaire
+  const choix = (await departsDuMagasin(user.id)).filter((d) => d.disponible);
+  const lisibles = pieces.map((p) => LISIBLES.includes(p.fichier.type));
+  const fichiers = (await Promise.all(pieces.filter((_, i) => lisibles[i]).map((p) => fichierDepuisFile(p.fichier)))).filter((f): f is Fichier => !!f);
+
+  let brut: unknown;
+  try {
+    brut = await lireAvecMiya(user.id, {
+      message: message || "(aucun texte : voir les pièces jointes)",
+      pieces: pieces.map((p, i) => ({ nom: p.fichier.name, type: p.type, lisible: lisibles[i] })),
+      choix: choix.map((c) => ({ id: c.id, numero: c.numero, label: c.label, aide: c.aide })),
+      aujourdhui: new Date().toISOString().slice(0, 10),
+    }, fichiers);
+  } catch (e) {
+    await signalerPanne(e);
+    return { ok: false, message: messageEchec(e) };
+  }
+  const compris = lireReponse(brut, {
+    message, nbPieces: pieces.length, choixIds: choix.map((c) => c.id),
+    illisibles: lisibles.flatMap((ok, i) => (ok ? [] : [i + 1])),
+  });
+  // Avant d'ouvrir le formulaire : le même client parmi les dossiers du magasin connecté (owner_id), jamais ailleurs
+  const clients = await Promise.all(compris.clients.map(async (c) => ({ ...c, existants: await existantsDuClient(supabase, user.id, c).catch(() => null) })));
+  // Rappel pour la relecture : la lecture ne touche à aucun dossier ; la recherche filtre sur eq("owner_id", user.id)
+  return {
+    ok: true, clients, piecesACLasser: compris.piecesACLasser, ecartees: compris.ecartees,
+    reponse: compris.reponse || (clients.length ? "Voici ce que j’ai compris. Relisez le formulaire avant de l’envoyer." : "Je n’ai reconnu aucun client dans votre message. Précisez au moins son nom."),
+  };
+}
+
+export type ResultatReprise = { ok: true; missionId: string; dossierId: string | null } | { ok: false; message: string; dossierId?: string | null };
+
+/**
+ * « Reprendre la mission en attente » d'un dossier existant : la même garde que la conversation du dossier (mission
+ * arrêtée du magasin connecté, ni reprise à vérifier ni annulation à confirmer), statut relu et revérifié à l'écriture
+ * (deux clics ne font qu'une reprise), reprise prudente si la mission avait commencé. Aucun accord n'est donné ici.
+ */
+export async function reprendreMissionVente(missionId: string): Promise<ResultatReprise> {
+  const { supabase, user } = await requireUser();
+  if (!UUID.test(missionId)) return { ok: false, message: "Mission introuvable." };
+  const { data: m } = await supabase.from("missions").select("id, titre, type, statut, dossier_id, instructions, journal, donnees")
+    .eq("id", missionId).eq("owner_id", user.id).maybeSingle();
+  if (!m) return { ok: false, message: "Mission introuvable." };
+  const dossierId = (m.dossier_id as string | null) ?? null;
+  const garde = repriseAutorisee(m as MissionCandidate);
+  if (!garde.ok) return { ok: false, message: garde.raison, dossierId };
+  const { data: reprise, error } = await supabase.from("missions").update({
+    statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
+    ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
+  }).eq("id", m.id).eq("owner_id", user.id).eq("statut", m.statut).select("id").maybeSingle();
+  if (error || !reprise) return { ok: false, message: "La mission a changé entre-temps : ouvrez le dossier pour voir où elle en est.", dossierId };
+  if (dossierId) {
+    await supabase.from("observations").insert({
+      dossier_id: dossierId, auteur: "opticien", genre: "commentaire", auteur_nom: user.email?.split("@")[0] ?? null,
+      texte: "Reprise de la mission en attente demandée depuis Nouvelle vente (Conversation avec Miya).",
+    });
+    await supabase.from("dossiers").update({ updated_at: new Date().toISOString() }).eq("id", dossierId).eq("owner_id", user.id);
+    revalidatePath(`/espace/dossiers/${dossierId}`);
+  }
+  revalidatePath("/espace/missions");
+  return { ok: true, missionId: m.id as string, dossierId };
+}

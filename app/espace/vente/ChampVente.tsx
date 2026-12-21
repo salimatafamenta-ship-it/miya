@@ -2,6 +2,7 @@ import { Fragment, type ReactNode } from "react";
 import { CHAMPS_VENTE, type IdChamp } from "@/lib/vente-formulaire";
 import { habillageChamp } from "@/lib/formulaire-vente";
 import { useVenteReglee } from "./contexte-vente";
+import { useMarqueMiya } from "./contexte-conversation";
 
 /** Un champ repris d'une habitude du magasin : « reprise » tant que la valeur est la même, « exception » sinon. */
 export type MarqueHabitude = "reprise" | "exception" | null | undefined;
@@ -25,14 +26,19 @@ export function ChampVente({ id, forme = "champ", libelle, aide, habitude, class
 }) {
   const def: { libelle: string; aide?: string } = CHAMPS_VENTE[id];
   const { titre, aides, masque } = habillageChamp(useVenteReglee(), id, def, { libelle, aide });
+  // Formulaire prérempli par la conversation : ce que Miya a lu (à relire) et ce qu'elle n'a pas compris
+  const miya = useMarqueMiya(id);
   // Un champ masqué par la créatrice n'est pas affiché : rien n'est envoyé, comme un champ laissé vide
   if (masque) return null;
   const texteAide = aides.length === 0 ? null : aides.length === 1 ? aides[0] : aides.map((a, i) => <Fragment key={i}>{i > 0 && " "}{a}</Fragment>);
-  const marque = habitude && (
-    <span className={`chip vente-habitude${habitude === "exception" ? " attention" : ""}`}>
+  const marque = <>
+    {habitude && <span className={`chip vente-habitude${habitude === "exception" ? " attention" : ""}`}>
       {habitude === "exception" ? "Exception pour cette vente" : "Habitude du magasin"}
-    </span>
-  );
+    </span>}
+    {miya && <span className={`chip vente-habitude vente-miya${miya === "a_completer" ? " attention" : ""}`}>
+      {miya === "a_completer" ? "À compléter" : "Lu par Miya"}
+    </span>}
+  </>;
   const classes = (base: string) => [base, className].filter(Boolean).join(" ");
   if (forme === "groupe") {
     return (
