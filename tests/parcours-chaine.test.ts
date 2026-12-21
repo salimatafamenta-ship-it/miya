@@ -35,7 +35,7 @@ const lignes: Ligne[] = [
   action("composer", "Composer l’équipement", [
     appel("ordonnance"), appel("monture"),
     { texte: "", brique: "tiers", mode: "si", condition: "lunettes" },
-  ], { regles: { interdits: ["Ne jamais valider sans le devis signé"] }, commun_valide_le: "2026-12-01" }),
+  ], { regles: { jamais: ["Valider sans le devis signé"] }, commun_valide_le: "2026-12-01" }),
   action("ordonnance", "Saisir l’ordonnance", [{ texte: "Recopier la prescription" }]),
   action("monture", "Choisir la monture et les verres", [{ texte: "Ajouter la monture" }]),
   action("tiers", "Gérer le tiers payant", [{ texte: "Lire la carte mutuelle" }, appel("15"), appel("16")]),
@@ -53,7 +53,7 @@ const lignes: Ligne[] = [
 ];
 const parcoursPec: Ligne = {
   id: "pec", titre: "Vente · Lunettes ou lentilles avec PEC", declencheur: "pec", procedure: "", site: null,
-  regles: { interdits: ["Ne jamais envoyer sans accord de l’opticien"] }, commun_valide_le: "2026-12-02",
+  regles: { jamais: ["Envoyer sans accord de l’opticien"] }, commun_valide_le: "2026-12-02",
   etapes: [
     appel("visite", "Créer la visite"), { texte: "Complément métier validé : règles" }, appel("composer", "Composer l’équipement"),
     appel("devis", "Établir le devis"), appel("signer"), { texte: "" }, { texte: "Après accord", mode: "attente" },
@@ -125,6 +125,8 @@ test("même liste que le robot : l’écran liste exactement les actions de la p
   // Le texte montré (« Voir le texte que le robot reçoit ») est la procédure envoyée, mot pour mot, règles comprises
   const { lignesRegles } = await import("../lib/versions-action");
   assert.equal(texteRobotCommun({ id: "pec", etapes: parcoursPec.etapes, procedure: parcoursPec.procedure, regles: lignesRegles(parcoursPec.regles) }, catalogue, liens), envoyee.procedure);
+  assert.match(envoyee.procedure, /Règles de cette action :\n {3}- Jamais : Valider sans le devis signé/);
+  assert.match(envoyee.procedure, /\nRègles de cette action :\n- Jamais : Envoyer sans accord de l’opticien$/);
   // Regarder n'écrit rien
   assert.deepEqual(ecritures, []);
 });
