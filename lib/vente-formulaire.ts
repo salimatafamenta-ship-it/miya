@@ -166,6 +166,8 @@ export const CHAMPS_VENTE = {
   "lot.mutuelle": { page: "lot.lignes", noms: ["mutuelle"], libelle: "Mutuelle" },
   "lot.plateforme": { page: "lot.lignes", noms: ["plateforme"], libelle: "Plateforme" },
   "lot.plateforme_autre": { page: "lot.lignes", noms: ["plateforme_autre"], libelle: "Nom lu sur la carte" },
+  "lot.telephone": { page: "lot.lignes", noms: ["telephone"], libelle: "Téléphone", aide: "Demandé par ce point de départ." },
+  "lot.notes": { page: "lot.lignes", noms: ["notes"], libelle: "Notes pour Miya", aide: "Pour ce dossier seulement." },
   "lot.pieces": { page: "lot.lignes", noms: ["pieces", "pieces_type"], libelle: "Pièces de ce dossier" },
   "lot.mode": { page: "lot.lignes", noms: ["mode"], libelle: "Que doit faire Miya pour les dossiers prêts ?" },
 } as const satisfies Record<string, DefChamp>;

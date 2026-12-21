@@ -23,6 +23,9 @@ export type LigneLot = {
   plateformeAutre?: string;
   /** « Où en est le dossier ? » pour cette ligne ; sinon celui du lot. */
   choix?: string;
+  /** Téléphone et notes de ce dossier, quand le point de départ du lot les demande (envoyés sous `telephone` et `notes`). */
+  telephone?: string;
+  notes?: string;
   pieces: PieceLot[];
 };
 
@@ -58,6 +61,8 @@ export function formulaireDeLigne(commun: Readonly<Record<string, string>>, l: L
   if (l.mutuelle?.trim()) f.set("mutuelle", l.mutuelle.trim());
   if (l.plateforme?.trim()) f.set("plateforme", l.plateforme.trim());
   if (l.plateformeAutre?.trim()) f.set("plateforme_autre", l.plateformeAutre.trim());
+  if (l.telephone?.trim()) f.set("telephone", l.telephone.trim());
+  if (l.notes?.trim()) f.set("notes", l.notes.trim());
   if (l.choix) f.set("choix", l.choix);
   if (!f.get("choix")) f.set("choix", "pec");
   // Ni commande de verres ni sous-dossier lentilles dans un lot : la ligne lentilles est son propre dossier
@@ -80,15 +85,17 @@ export type ExigencesLigne = (l: LigneLot) => { informations: readonly string[];
 const typeRange = (t: string) => (/^ordonnance\b/i.test(t.trim()) ? "Ordonnance" : t.trim() || "Autre");
 
 /**
- * Ce qui manque à une ligne pour le point de départ choisi : la mutuelle, la plateforme, une pièce d'un type
- * demandé. Une information que la ligne ne porte pas (téléphone, notes, information propre au départ) ou une pièce
- * hors des types de la vente se saisit dans « Un dossier à la fois ».
+ * Ce qui manque à une ligne pour le point de départ choisi : la mutuelle, la plateforme, le téléphone, les notes, une
+ * pièce d'un type demandé. Une information propre au départ ou une pièce hors des types de la vente se saisit dans
+ * « Un dossier à la fois ».
  */
 function manqueExigences(l: LigneLot, e: ReturnType<ExigencesLigne>, typesVente: readonly string[]): string[] {
   const manque: string[] = [];
   for (const nom of e.informations) {
     if (nom === "mutuelle") { if (!l.mutuelle?.trim()) manque.push("la mutuelle (demandée par ce point de départ)"); }
     else if (nom === "plateforme") { if (!l.plateforme?.trim() || l.plateforme === "Je ne sais pas") manque.push("la plateforme (demandée par ce point de départ)"); }
+    else if (nom === "telephone") { if (!l.telephone?.trim()) manque.push("le téléphone (demandé par ce point de départ)"); }
+    else if (nom === "notes") { if (!l.notes?.trim()) manque.push("les notes pour Miya (demandées par ce point de départ)"); }
     else manque.push(`« ${nom} », demandé par ce point de départ : à saisir dans « Un dossier à la fois »`);
   }
   for (const nom of e.documents) {

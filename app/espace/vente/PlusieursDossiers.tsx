@@ -6,7 +6,7 @@ import { useRef, useState } from "react";
 import { ANTIREFLETS, COULEURS_TRANSITION, COUVERTURES, RESPONSABLES_VERRES, TYPES_PIECE_VENTE, lireVente } from "@/lib/vente";
 import { bilanLot, controlerLot, EQUIPEMENTS_LOT, formulaireDeLigne, lignesAEnvoyer, MAX_LIGNES_LOT, type ExigencesLigne, type LigneLot, type ResultatLigne } from "@/lib/vente-lot";
 import { reglagesDuChoix } from "@/lib/departs";
-import { exigencesPoints } from "@/lib/points-depart";
+import { exigencesPoints, facultativesPoints } from "@/lib/points-depart";
 import { typePieceDevine } from "@/lib/vente-formulaire";
 import { lancerVente } from "../actions";
 import { ChampVente } from "./ChampVente";
@@ -59,6 +59,12 @@ export function PlusieursDossiers({ donnees }: { donnees: DonneesVente }) {
   const exigences: ExigencesLigne | undefined = reglages
     ? (l) => exigencesPoints([reglages], lireVente(formulaireDeLigne(communDuLot(""), l, "")).vente ?? undefined)
     : undefined;
+  // Le téléphone et les notes n'apparaissent sur une ligne que si le point de départ les demande (requis ou facultatifs)
+  const infosDemandees = (l: LigneLot): string[] => {
+    if (!reglages) return [];
+    const vente = lireVente(formulaireDeLigne(communDuLot(""), l, "")).vente ?? undefined;
+    return [...exigencesPoints([reglages], vente).informations, ...facultativesPoints([reglages], vente).informations];
+  };
   const etats = new Map(controlerLot(lignes, exigences, TYPES_PIECE_VENTE).map((e) => [e.numero, e]));
   const bilan = bilanLot(Object.values(resultats));
   const prets = lignesAEnvoyer(lignes, resultats, exigences, TYPES_PIECE_VENTE).length;
@@ -160,6 +166,7 @@ export function PlusieursDossiers({ donnees }: { donnees: DonneesVente }) {
           {lignes.map((l) => {
             const r = resultats[l.id], e = etats.get(l.numero), cree = !!r?.dossierId;
             const avant = o.mutuelles.find((x) => cle(x.nom) === cle(l.mutuelle ?? ""))?.plateforme ?? null;
+            const infos = infosDemandees(l);
             return <li key={l.id} className="vente-lot-ligne" data-ligne={l.numero}>
               <div className="vente-lot-num" aria-label={`Dossier ${l.numero}`}>{l.numero}</div>
               <fieldset className="vente-lot-champs" disabled={cree || !!enCours}>
@@ -190,6 +197,12 @@ export function PlusieursDossiers({ donnees }: { donnees: DonneesVente }) {
                 </ChampVente>
                 {l.plateforme === o.autre && <ChampVente id="lot.plateforme_autre">
                   <input value={l.plateformeAutre ?? ""} autoComplete="off" onChange={(ev) => modifier(l.id, { plateformeAutre: ev.target.value })} />
+                </ChampVente>}
+                {infos.includes("telephone") && <ChampVente id="lot.telephone">
+                  <input type="tel" value={l.telephone ?? ""} autoComplete="off" onChange={(ev) => modifier(l.id, { telephone: ev.target.value })} />
+                </ChampVente>}
+                {infos.includes("notes") && <ChampVente id="lot.notes">
+                  <input value={l.notes ?? ""} autoComplete="off" onChange={(ev) => modifier(l.id, { notes: ev.target.value })} />
                 </ChampVente>}
                 <ChampVente id="lot.pieces" forme="groupe" className="vente-lot-pieces">
                   <ul className="vente-lot-fichiers">

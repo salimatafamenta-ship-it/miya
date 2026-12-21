@@ -258,6 +258,25 @@ test("plusieurs dossiers : une ligne attend ce que le point de départ du lot ex
   assert.equal(controlerLot([complete])[0].etat, "pret");
 });
 
+test("plusieurs dossiers : les notes et le téléphone demandés par le départ se saisissent sur la ligne et partent avec elle", async () => {
+  const { controlerLot, formulaireDeLigne } = await import("../lib/vente-lot");
+  // Les brouillons de production « PEC envoyée », « Commande à passer / déjà passée » et « Facture émise » demandent les notes
+  const reglages = { id: "x", nom: "Facture émise · suivre le paiement", requis: ["notes", "telephone"], documents: [], condition_information: null, etape_entree: null };
+  const exigences = () => exigencesPoints([reglages]);
+  const base = { id: "55555555-5555-4555-8555-555555555555", numero: 1, beneficiaire: "DUPONT Anne", equipement: "Lunettes" as const, mutuelle: "MGEN", pieces: [] };
+  const vide = controlerLot([base], exigences);
+  assert.equal(vide[0].etat, "a_completer");
+  assert.deepEqual([...vide[0].motifs].sort(), ["le téléphone (demandé par ce point de départ)", "les notes pour Miya (demandées par ce point de départ)"]);
+  const remplie = { ...base, telephone: " 06 12 34 56 78 ", notes: "Facture 2026-118, relancer la mutuelle" };
+  assert.equal(controlerLot([remplie], exigences)[0].etat, "pret");
+  // Envoyés sous les mêmes noms que « Un dossier à la fois » : le serveur les lit sans autre changement
+  const f = formulaireDeLigne({ mode: "confier", choix: "facture" }, remplie, "66666666-6666-4666-8666-666666666666");
+  assert.equal(f.get("telephone"), "06 12 34 56 78");
+  assert.equal(f.get("notes"), "Facture 2026-118, relancer la mutuelle");
+  // Les notes d'une ligne ne passent jamais à une autre
+  assert.equal(formulaireDeLigne({ mode: "confier", choix: "facture", notes: "autre" } as never, base, "66666666-6666-4666-8666-666666666666").get("notes"), null);
+});
+
 test("écran créateur : la créatrice lit pourquoi un choix n'est pas proposé à un magasin", async () => {
   const { obstacleLancement } = await import("../lib/departs-createur");
   const l = parId(choixPourMagasin(brouillons({

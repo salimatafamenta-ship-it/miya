@@ -343,6 +343,8 @@ Chaque rubrique, chaque sous-page et chaque champ de l'écran a un identifiant l
 | Une ligne par dossier (`lot.lignes`) | `lot.mutuelle` | Mutuelle | `mutuelle` |
 | Une ligne par dossier (`lot.lignes`) | `lot.plateforme` | Plateforme | `plateforme` |
 | Une ligne par dossier (`lot.lignes`) | `lot.plateforme_autre` | Nom lu sur la carte (plateforme « Autre ») | `plateforme_autre` |
+| Une ligne par dossier (`lot.lignes`) | `lot.telephone` | Téléphone (seulement si le point de départ du lot le demande) | `telephone` |
+| Une ligne par dossier (`lot.lignes`) | `lot.notes` | Notes pour Miya (seulement si le point de départ du lot les demande) | `notes` |
 | Une ligne par dossier (`lot.lignes`) | `lot.pieces` | Pièces de ce dossier | `pieces`, `pieces_type` |
 | Une ligne par dossier (`lot.lignes`) | `lot.mode` | Que doit faire Miya pour les dossiers prêts ? | `mode` |
 
@@ -350,7 +352,7 @@ Chaque rubrique, chaque sous-page et chaque champ de l'écran a un identifiant l
 
 - Le robot en service (version du 7 décembre) ne lit pas `donnees.vente.mode` : « Préparer sans envoyer » tient par le texte écrit en tête des instructions. Il est ajouté juste après la création de la mission, seulement si le robot ne l'a pas encore prise (sinon le dossier le dit) ; il figure aussi dans les informations de la mission dès sa création.
 - Le début souhaité retient la mission (« à valider ») au lieu de la programmer : c'est l'opticien qui la lance le moment venu. Entre sa création et cette mise en attente, il reste un court instant où le robot peut la prendre ; la consigne écrite le protège alors.
-- Choix 3, 4, 5 et 7 : la procédure entière du parcours arrive au robot, avec la consigne qui dit où commencer. Pour lui envoyer seulement les étapes qui suivent le point de départ, `missionDepuisSavoir` (lot Missions) devrait accepter une procédure ou un point de départ.
+- Choix 3, 4, 5 et 7 : la procédure envoyée commence à l'action de reprise seulement si le brouillon contient « Miya commence à : <action>. » ; sinon la procédure reste entière, sous la consigne de vérifier chaque action avant de la faire.
 - La dérogation reste une tâche de préparation ; le parcours 4 n'est pas lancé automatiquement avant la demande.
 - « Préparé », « Envoi à vérifier », « Envoyé » : l'état d'un envoi (`prises_en_charge.details.etat_envoi` et `details.preuve`) est écrit par le robot et la fiche dossier, pas par ce formulaire.
 
