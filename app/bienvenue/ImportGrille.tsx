@@ -146,9 +146,10 @@ export function ImportGrille({
 
   function ouvrirFeuille(nom: string, feuille: Feuille) {
     setClasseur(null);
+    // Le nom de la feuille (« Progressifs », « Panier B ») sert de titre de partie pour ses lignes
     ouvrir({
-      nom: `${nom} · ${feuille.nom}`, tableau: feuille.lignes, lectureAuto: false, prefixe: `x${feuille.nom}-`,
-      origines: feuille.lignes.map((_, i) => `Feuille « ${feuille.nom} », ligne ${feuille.rangs[i] ?? i + 1}`),
+      nom: `${nom} · ${feuille.nom}`, tableau: [[feuille.nom], ...feuille.lignes], lectureAuto: false, prefixe: `x${feuille.nom}-`,
+      origines: ["", ...feuille.lignes.map((_, i) => `Feuille « ${feuille.nom} », ligne ${feuille.rangs[i] ?? i + 1}`)],
     });
   }
 
@@ -353,7 +354,7 @@ export function ImportGrille({
           <>
             {brouillonActuel && brouillonActuel.lignes.length > 0 && !lecture && !classeur && (
               <div className="igr-encart">
-                <span>Un import est en cours depuis le {new Date(brouillonActuel.date || Date.now()).toLocaleDateString("fr-FR")} : {brouillonActuel.lignes.length} ligne{brouillonActuel.lignes.length > 1 ? "s" : ""} à relire.</span>
+                <span>Un import est en cours depuis le {new Date(brouillonActuel.date || Date.now()).toLocaleDateString("fr-FR")} : {brouillonActuel.lignes.length} ligne{brouillonActuel.lignes.length > 1 ? "s" : ""} à relire. Un nouvel import le remplacera.</span>
                 <div className="row">
                   <button type="button" className="petit" onClick={reprendreBrouillon}>Reprendre le brouillon</button>
                   {onBrouillon && <button type="button" className="secondary petit" disabled={!!occupe} onClick={() => garderBrouillon(null, "Brouillon supprimé. La grille n’a pas changé.")}>Supprimer le brouillon</button>}
@@ -436,7 +437,8 @@ export function ImportGrille({
                 )}
 
                 <div className="igr-coller">
-                  <label htmlFor="igr-colle"><strong>Coller depuis Excel</strong> <span className="muted">— sélectionnez le tableau dans Excel, copiez-le, puis collez-le ici.</span></label>
+                  <label htmlFor="igr-colle"><strong>Coller depuis Excel</strong></label>
+                  <small className="muted">Sélectionnez le tableau dans Excel, copiez-le, puis collez-le ici.</small>
                   <textarea id="igr-colle" rows={4} value={colle} onChange={(e) => setColle(e.target.value)} placeholder="Collez ici les lignes de votre grille, avec leurs titres de colonnes" />
                   <div><button type="button" className="secondary" disabled={!colle.trim() || !!occupe}
                     onClick={() => ouvrir({ nom: "collage", tableau: lireTableau(colle), lectureAuto: false, prefixe: "c" })}>Lire le tableau collé</button></div>
@@ -449,7 +451,7 @@ export function ImportGrille({
 
         {etape === 2 && source && reperage && id && (
           <>
-            <p className="muted">{source.lectureAuto ? "Lecture d’une photo ou d’un PDF" : source.nom === "collage" ? "Tableau collé" : source.nom} · {source.tableau.length - (reperage.ligneTitres >= 0 ? 1 : 0)} lignes</p>
+            <p className="muted">{source.lectureAuto ? "Lecture d’une photo ou d’un PDF" : source.nom === "collage" ? "Tableau collé" : source.nom} · {source.tableau.filter((l, i) => i !== reperage.ligneTitres && l.filter(Boolean).length > 1).length} lignes</p>
             <div className="igr-grille2">
               <fieldset className="igr-question">
                 <legend>Les colonnes</legend>
@@ -581,7 +583,7 @@ export function ImportGrille({
                       onCorriger={(champ, v) => modifier([c.ligne.id], (l) => corriger(l, champ, v))}
                       onGarder={(g) => modifier([c.ligne.id], (l) => ({ ...l, garder: g }))}
                       onConfirmer={() => modifier([c.ligne.id], confirmer)}
-                      onChoisir={() => { setRetenues((r) => new Set([...r, ...lignes.map((l) => l.id)])); setLignes((ls) => garderSeule(ls, c.ligne.id)); }} />
+                      onChoisir={() => { setRetenues((r) => new Set([...r, ...surLaPage.map((x) => x.ligne.id)])); setLignes((ls) => garderSeule(ls, c.ligne.id)); }} />
                   ))}
                 </ul>
                 {pages > 1 && (
@@ -605,9 +607,9 @@ export function ImportGrille({
           <>
             <ul className="igr-bilan">
               <li><strong>{apercu.ajouter.bilan.ajoutees}</strong> nouvelle{apercu.ajouter.bilan.ajoutees > 1 ? "s" : ""} ligne{apercu.ajouter.bilan.ajoutees > 1 ? "s" : ""} à ajouter</li>
-              <li><strong>{apercu.mettre_a_jour.bilan.modifiees}</strong> prix modifié{apercu.mettre_a_jour.bilan.modifiees > 1 ? "s" : ""} : remplacés seulement avec « Mettre à jour la grille »</li>
+              <li><strong>{apercu.mettre_a_jour.bilan.modifiees}</strong> prix modifié{apercu.mettre_a_jour.bilan.modifiees > 1 ? "s" : ""} : remplacé{apercu.mettre_a_jour.bilan.modifiees > 1 ? "s" : ""} seulement avec « Mettre à jour la grille »</li>
               <li><strong>{apercu.ajouter.bilan.dejaPresentes}</strong> déjà présente{apercu.ajouter.bilan.dejaPresentes > 1 ? "s" : ""} : rien ne change</li>
-              <li><strong>{apercu.ajouter.bilan.enAttente + apercu.ajouter.bilan.refuseesPleine}</strong> à vérifier : elles restent en attente, hors de la grille et de tout calcul</li>
+              <li><strong>{apercu.ajouter.bilan.enAttente + apercu.ajouter.bilan.refuseesPleine}</strong> à vérifier : en attente, hors de la grille et de tout calcul</li>
               {apercu.ajouter.bilan.ecartees > 0 && <li><strong>{apercu.ajouter.bilan.ecartees}</strong> laissée{apercu.ajouter.bilan.ecartees > 1 ? "s" : ""} de côté</li>}
             </ul>
             <p className="muted">Les autres lignes de la grille ne changent pas. Les devis et accords déjà faits gardent leurs prix.</p>
@@ -637,7 +639,8 @@ export function ImportGrille({
 function SelectColonne({ champ, reperage, source, valeur, onChange, attention }: {
   champ: Champ; reperage: Reperage; source: Source; valeur: number | undefined; onChange: (v: string) => void; attention?: boolean;
 }) {
-  const exemple = (i: number) => source.tableau.find((l, k) => k !== reperage.ligneTitres && l[i])?.[i] ?? "";
+  // Exemple pris sur une ligne de données (pas un titre de partie comme « Panier A – Unifocaux »)
+  const exemple = (i: number) => source.tableau.find((l, k) => k !== reperage.ligneTitres && l.filter(Boolean).length > 1 && l[i])?.[i] ?? "";
   return (
     <label className={`igr-champ${attention ? " attention" : ""}`}>
       {LIBELLE_CHAMP[champ]}
@@ -702,10 +705,10 @@ function LigneRelue({ c, onCorriger, onGarder, onConfirmer, onChoisir }: {
         </p>
       )}
       {c.raisons.length > 0 && <ul className="igr-raisons">{c.raisons.map((r) => <li key={r}>{r}</li>)}</ul>}
-      {c.statut === "a_verifier" && l.garder && (
+      {c.statut === "a_verifier" && l.garder && (c.conflit || confirmer(l) !== l) && (
         <div className="row">
           {c.conflit ? <button type="button" className="secondary petit" onClick={onChoisir}>Garder ce prix</button>
-            : <button type="button" className="secondary petit" onClick={onConfirmer}>C’est vérifié</button>}
+            : confirmer(l) !== l && <button type="button" className="secondary petit" onClick={onConfirmer}>C’est vérifié</button>}
         </div>
       )}
     </li>

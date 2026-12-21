@@ -23,6 +23,7 @@
 .igr-encart.attention { background: var(--warn-bg); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
 .igr-docs { margin: 0; padding-left: 1.3rem; display: flex; flex-direction: column; gap: 6px; }
 .igr-docs li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.igr-encart > .igr-fichier { align-self: flex-start; }
 .igr-doc-nom { overflow-wrap: anywhere; min-width: 0; }
 
 .igr-message { margin: 0; padding: 8px 12px; border-radius: var(--radius-champ); font-size: .92rem; }
