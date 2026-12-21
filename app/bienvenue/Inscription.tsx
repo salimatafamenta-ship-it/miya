@@ -13,6 +13,7 @@ import { Bandeau } from "./Bandeau";
 import { ImportGrille } from "./ImportGrille";
 import { cleBrouillonGrille, type LectureGrille } from "./import-grille";
 import { garderBrouillonLocal, lireBrouillonLocal, type BrouillonImport } from "@/lib/grilles";
+import { etatValidite, texteValidite, validitePropre } from "@/lib/grille-validite";
 
 type Depart = { position: string; plusTard: string[]; commence: boolean };
 type Props = {
@@ -514,6 +515,35 @@ const lectureApercu = async (): Promise<LectureGrille> =>
   ({ ok: false, erreur: "Aperçu : la lecture d’une photo ou d’un PDF n’est pas lancée. Le collage et les fichiers Excel ou CSV fonctionnent." });
 
 /**
+ * Période de validité d'une grille (« Valable du … au … »), enregistrée avec elle (lib/grille-validite.ts) : saisie à
+ * l'import ou ici. Hors de cette période, Miya ne se sert pas de la grille sans la confirmation de l'opticien.
+ */
+function PeriodeGrille({ grille, maj, modifiable }: { grille: Grille; maj: (g: Grille) => void; modifiable: boolean }) {
+  const v = grille.validite ?? {};
+  const texte = texteValidite(v);
+  const etat = etatValidite(v, new Date().toISOString().slice(0, 10));
+  const changer = (cle: "du" | "au", valeur: string) => {
+    const { validite: _ancienne, ...parties } = grille;
+    const p = validitePropre({ ...v, [cle]: valeur });
+    maj(p ? { ...parties, validite: p } : parties);
+  };
+  const alerte = etat === "expiree" ? "Cette grille n’est plus valable : Miya ne s’en sert pas sans votre confirmation."
+    : etat === "a_venir" ? "Cette grille n’est pas encore en vigueur : Miya ne s’en sert pas sans votre confirmation." : "";
+  return (
+    <div className="stack insc-grille-validite">
+      <p className={texte ? undefined : "muted"}>{texte ? `${texte}.` : "Période de validité non renseignée."}</p>
+      {alerte && <p className="igr-note" role="status">{alerte}</p>}
+      {modifiable && (
+        <div className="row">
+          <label className="igr-champ">Valable du <input type="date" value={v.du ?? ""} onChange={(e) => changer("du", e.target.value)} /></label>
+          <label className="igr-champ">au <input type="date" value={v.au ?? ""} onChange={(e) => changer("au", e.target.value)} /></label>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
  * Grille de prix de vente d'un verrier : Panier A et B, unifocaux et progressifs, puis les suppléments.
  * « Importer une grille » ouvre l'import (photo, PDF, Excel, CSV, collage) : la grille validée revient par maj,
  * exactement comme une saisie manuelle, et s'enregistre avec la page. Le brouillon d'import reste dans le navigateur.
@@ -581,6 +611,7 @@ function EditeurGrille({ verrier, grille, maj, apercu = false }: { verrier: stri
       <div className="insc-grille-resume">
         <p>{total ? `${total} ligne${total > 1 ? "s" : ""} dans cette grille.` : "Pas encore de grille pour ce verrier."}</p>
         {total > 0 && <ul>{SECTIONS_GRILLE.filter((s) => lignesRemplies(grille, s) > 0).map((s) => <li key={s}>{s} : {lignesRemplies(grille, s)}</li>)}</ul>}
+        {total > 0 && <PeriodeGrille grille={grille} maj={maj} modifiable={false} />}
         <div className="row">
           <button type="button" onClick={() => setOuvert(true)}>{total ? "Modifier la grille" : "Saisir manuellement"}</button>
           {boutonImport}
@@ -591,6 +622,7 @@ function EditeurGrille({ verrier, grille, maj, apercu = false }: { verrier: stri
 
   return (
     <div className="insc-grille">
+      <PeriodeGrille grille={grille} maj={maj} modifiable />
       <div className="insc-pastilles" role="tablist" aria-label="Partie de la grille">
         {SECTIONS_GRILLE.map((s) => (
           <button key={s} type="button" role="tab" aria-selected={s === section} className={`secondary insc-pastille${s === section ? " actif" : ""}`}

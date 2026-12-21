@@ -15,6 +15,7 @@ import {
 } from "@/lib/grilles";
 import { feuillesDuClasseur, type Feuille } from "@/lib/classeur";
 import { lireGrilleDocument, type LectureGrille } from "./import-grille";
+import { validitePropre } from "@/lib/grille-validite";
 
 export type ProprietesImportGrille = {
   verrier: string;
@@ -329,7 +330,11 @@ export function ImportGrille({
     ({ version: 1, verrier, date: new Date().toISOString(), lignes: ls, validiteDu: validite.du, validiteAu: validite.au });
 
   async function valider(mode: ModeFusion) {
-    const { grille, bilan, restantes } = apercu[mode];
+    const { grille: fusionnee, bilan, restantes } = apercu[mode];
+    // La période de validité demandée à l'identification est enregistrée avec la grille ; sans réponse, celle déjà
+    // enregistrée reste
+    const periode = validitePropre(validite);
+    const grille: Grille = periode ? { ...fusionnee, validite: periode } : fusionnee;
     setOccupe("Ajout des lignes à la grille…");
     setMessage(null);
     try {
@@ -594,7 +599,7 @@ export function ImportGrille({
 
                 <details className="igr-details">
                   <summary>Période de validité (facultatif)</summary>
-                  <p className="muted">Elle sert seulement à vous prévenir si la grille n’est plus valable : elle n’est pas enregistrée avec la grille.</p>
+                  <p className="muted">Elle est enregistrée avec la grille : en dehors de cette période, Miya ne s’en sert pas sans votre confirmation.</p>
                   <div className="row">
                     <label className="igr-champ">Du <input type="date" value={id.validiteDu} onChange={(e) => setId({ ...id, validiteDu: e.target.value })} /></label>
                     <label className="igr-champ">Au <input type="date" value={id.validiteAu} onChange={(e) => setId({ ...id, validiteAu: e.target.value })} /></label>
