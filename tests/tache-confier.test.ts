@@ -136,8 +136,8 @@ test("que manque-t-il : seulement les questions sans réponse dans le dossier", 
   // Réglage du magasin : montré, pas demandé
   const mag = questionsUtiles("vente_pec", { vente: { equipement: "Lunettes", typeOptique: "Dérogation", couverture: "x" }, magasin: { apres_accord: "Préparer et attendre" } });
   assert.equal(mag.aPoser.length, 0);
-  // Réponse déjà donnée pour ce dossier : pas redemandée
-  const deja = questionsUtiles("controle", { dossier: { "controle.echeance": { valeur: "2027-01-10" } } });
+  // Réponse déjà donnée pour ce dossier : reprise seulement si elle décrit le dossier (voir tache-reprise.test.ts)
+  const deja = questionsUtiles("ra", { dossier: { "ra.ordonnance": { valeur: "Visite antérieure" }, "ra.corrections": { valeur: "OD -1,25" } } });
   assert.equal(deja.aPoser.length, 0);
   // Question conditionnelle
   assert.ok(!questionsUtiles("ventes_a_facturer", {}).aPoser.some((q) => q.id === "classement.jours"));

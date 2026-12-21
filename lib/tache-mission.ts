@@ -1,6 +1,6 @@
 // La mission d'une tâche confiée par formulaire (« Dossier existant », « Tâche du magasin ») : ce qui est écrit en
 // base, en une seule fois. Fonctions pures : la lecture de la base et l'écriture se font dans lib/tache-serveur.ts.
-import { instructionsSavoir } from "./garde-mission";
+import { blocAutorisations, instructionsSavoir } from "./garde-mission";
 import { MODE_SANS_ENVOI } from "./vente";
 import { blocDemande, enTete, type Perimetre, type Resultat } from "./tache-confier";
 import { lignesReponses } from "./tache-questions";
@@ -58,6 +58,8 @@ export function ligneMissionTache(o: {
   savoirFaireId: string | null; procedure: string; contexteDossier?: string | null;
   autorisations: readonly string[]; methodes?: readonly string[]; vente?: Record<string, unknown> | null; versions?: readonly string[];
   statutGarde: "en_attente" | "a_valider"; lancement: Lancement | null; maintenant: { date: string; heure: string }; instant: string;
+  /** Les réponses telles qu'écrites pour le robot (concilierReponses) ; par défaut, celles de la demande. */
+  reponsesEcrites?: Record<string, string>;
 }) {
   const d = o.demande;
   const enAttente = d.mode === "attente";
@@ -72,7 +74,7 @@ export function ligneMissionTache(o: {
     titre: o.titre, procedure: o.procedure, contexte: o.contexteDossier ?? undefined, source: "dossier", autorisations: o.autorisations, methodes: o.methodes,
   }) + blocDemande({
     genre: d.genre, libre: o.savoirFaireId ? undefined : libre || undefined, perimetre: d.perimetre, resultat: d.resultat ?? null,
-    reponses: lignesReponses(d.reponses), consigne: d.consigne, priorite: d.priorite,
+    reponses: lignesReponses(o.reponsesEcrites ?? d.reponses), consigne: d.consigne, priorite: d.priorite,
     repetition: o.lancement?.frequence ? repetitionEnClair(o.lancement) : undefined,
     ajoutees: lignesQuestionsTache(d.questionsAjoutees),
   });
@@ -89,4 +91,30 @@ export function ligneMissionTache(o: {
     },
   };
   return { ligne, prevue, lancement };
+}
+
+/** Début du bloc d'autorisations écrit par blocAutorisations (lib/garde-mission.ts). */
+const TETE_AUTORISATIONS = blocAutorisations(["-"]).split("\n")[1];
+/** Point d'insertion d'un bloc absent : la dernière phrase d'instructionsSavoir. */
+const APRES_AUTORISATIONS = "Si une étape ne correspond pas à ce que tu vois à l'écran";
+
+/**
+ * Remplace le bloc d'autorisations des instructions par celui du jour du départ : un seul bloc, jamais deux. Un bloc
+ * absent est inséré à sa place habituelle (avant la dernière phrase de la procédure), sinon à la fin.
+ */
+export function remplacerAutorisations(instructions: string, consignes: readonly string[]): string {
+  const bloc = blocAutorisations(consignes);
+  const lignes = instructions.split("\n");
+  const debut = lignes.indexOf(TETE_AUTORISATIONS);
+  if (debut > 0 && lignes[debut - 1] === "") {
+    let fin = debut + 1;
+    while (fin < lignes.length && lignes[fin].startsWith("- ")) fin++;
+    // Le texte est « avant\n » + « \nTête :\n- …\n » + « après » : seul le bloc du milieu change
+    const avant = lignes.slice(0, debut - 1).join("\n");
+    const apres = lignes.slice(fin).join("\n");
+    return `${avant}\n${bloc}${apres}`;
+  }
+  if (!bloc) return instructions;
+  const i = instructions.lastIndexOf(APRES_AUTORISATIONS);
+  return i >= 0 ? `${instructions.slice(0, i)}${bloc}${instructions.slice(i)}` : `${instructions}\n${bloc}`;
 }

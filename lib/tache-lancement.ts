@@ -129,6 +129,19 @@ export function jourSuivant(l: Pick<Lancement, "le" | "frequence" | "jour_semain
   return premierJour("mensuel", ajouterJours(l.le, 1), { jourMois: l.jour_mois ?? Number(l.le.slice(8, 10)) });
 }
 
+/**
+ * Le jour de la suivante d'une répétition qui part maintenant : jamais un jour déjà venu. Après une panne du passage
+ * horaire (ou un départ en retard), on repart d'aujourd'hui au lieu de créer d'un coup toutes les missions manquées,
+ * en gardant le jour de semaine ou du mois choisi.
+ */
+export function prochainJour(l: Pick<Lancement, "le" | "heure" | "frequence" | "jour_semaine" | "jour_mois">, maintenant: { date: string; heure: string }): string | null {
+  const suivant = jourSuivant(l);
+  if (!suivant || !l.frequence || !momentAtteint({ le: suivant, heure: l.heure }, maintenant)) return suivant;
+  return premierJour(l.frequence, ajouterJours(maintenant.date, 1), {
+    jourSemaine: l.jour_semaine ?? jourDeSemaine(l.le), jourMois: l.jour_mois ?? Number(l.le.slice(8, 10)),
+  });
+}
+
 const JOURS = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
 /** « lundi 22 décembre 2026 » */
 export function jourEnClair(jour: string): string {

@@ -1,11 +1,14 @@
 // « Que manque-t-il ? » (cahier, sections 2 et 5) : les questions utiles d'un parcours pour un dossier existant.
 // Chaque réponse appartient à un seul champ (identifiant stable), réutilisé par tous les parcours concernés.
 // On ne pose que ce qui manque : une réponse déjà connue (dossier, choix de la vente, demande de prise en charge,
-// réglage du magasin, réponse donnée pour une tâche précédente) est montrée, jamais redemandée. Les questions
+// réglage du magasin) est montrée, jamais redemandée. Une réponse donnée pour une tâche précédente n'est reprise que
+// si elle décrit le dossier (stable, ou préférence du magasin pour ce dossier) : elle reste modifiable et elle est
+// écrite dans la nouvelle mission. Une réponse propre à une demande (quelle PEC, quel motif…) est reposée. Les questions
 // d'arbitrage ne sont pas posées d'avance : Miya les pose pendant la mission si la règle ne suffit pas.
 // Fonctions pures : aucune lecture de base ici.
 import type { CleParcours } from "./tache-confier";
 import { COUVERTURES, RESPONSABLES_VERRES } from "./vente";
+import { libelleOperation, type Decision } from "./autorisations";
 
 export type TypeQuestion = "choix" | "multi" | "texte" | "date" | "nombre" | "pec";
 export type QuestionTache = {
@@ -28,6 +31,8 @@ export type QuestionTache = {
    * donner à Miya plus que ce que le magasin a autorisé). Elle se change dans « Mes habitudes et autorisations ».
    */
   fixe?: boolean;
+  /** Réponse qui décrit le dossier et non une demande : reprise d'une tâche à l'autre (comme les préférences du magasin). */
+  stable?: boolean;
   aide?: string;
 };
 
@@ -83,13 +88,13 @@ export const QUESTIONS_TACHES: readonly QuestionTache[] = [
   q("lentilles.quantite", ["lentilles"], "Quelle quantité souhaitez-vous ?", "texte", { source: "magasin", reglage: "lentilles.quantite", aide: "« Miya calcule selon le réglage du magasin » ou un nombre de boîtes par œil." }),
   q("lentilles.stock", ["lentilles"], "Faut-il vérifier le stock avant commande ?", "choix", { source: "magasin", reglage: "lentilles_stock", options: ["Oui", "Non"] }),
   // 14. Lunettes ou lentilles avec PEC
-  q("vente.equipement", ["vente_pec"], "Quels équipements souhaitez-vous traiter ?", "choix", { options: ["Lunettes", "Lentilles", "Les deux"] }),
-  q("vente.type_lunettes", ["vente_pec"], "Quel type de dossier lunettes ?", "choix", { options: ["Nouvelle ordonnance", "Renouvellement adapté", "Dérogation"] }),
-  q("vente.couverture", ["vente_pec"], "Quelle couverture s’applique ?", "choix", { options: ["Mutuelle avec tiers payant", "Mutuelle sans tiers payant", "CMU / C2S"] }),
+  q("vente.equipement", ["vente_pec"], "Quels équipements souhaitez-vous traiter ?", "choix", { stable: true, options: ["Lunettes", "Lentilles", "Les deux"] }),
+  q("vente.type_lunettes", ["vente_pec"], "Quel type de dossier lunettes ?", "choix", { stable: true, options: ["Nouvelle ordonnance", "Renouvellement adapté", "Dérogation"] }),
+  q("vente.couverture", ["vente_pec"], "Quelle couverture s’applique ?", "choix", { stable: true, options: ["Mutuelle avec tiers payant", "Mutuelle sans tiers payant", "CMU / C2S"] }),
   q("apres_accord", ["vente_pec"], "Que confiez-vous à Miya après l’accord ?", "choix", { source: "magasin", reglage: "apres_accord", options: ["Finaliser la vente selon mandat", "Préparer et attendre"] }),
   // 15. Renouvellement adapté
-  q("ra.ordonnance", ["ra"], "Où se trouve l’ordonnance d’origine ?", "choix", { options: ["Visite antérieure", "Pièce existante", "Joindre l’original", "À retrouver"] }),
-  q("ra.corrections", ["ra"], "Quelles sont les nouvelles corrections validées ?", "texte", { aide: "Par œil. Les valeurs d’origine sont gardées à part." }),
+  q("ra.ordonnance", ["ra"], "Où se trouve l’ordonnance d’origine ?", "choix", { stable: true, options: ["Visite antérieure", "Pièce existante", "Joindre l’original", "À retrouver"] }),
+  q("ra.corrections", ["ra"], "Quelles sont les nouvelles corrections validées ?", "texte", { stable: true, aide: "Par œil. Les valeurs d’origine sont gardées à part." }),
 ];
 
 export type PecResume = { id: string; organisme?: string | null; plateforme?: string | null; numero_pec?: string | null; statut?: string | null; motif?: string | null; created_at?: string | null };
@@ -118,12 +123,18 @@ const reponseDossier = (d: ContexteQuestions["dossier"], id: string) => {
   return texte(v && typeof v === "object" && !Array.isArray(v) ? (v as { valeur?: unknown }).valeur : v);
 };
 
+export const ORIGINE_DEJA_DONNEE = "Réponse déjà donnée pour ce dossier";
+
+/** Une réponse donnée pour une tâche précédente peut-elle être reprise ? Seulement si elle décrit le dossier. */
+export const reprisable = (qn: QuestionTache) => !qn.fixe && qn.type !== "pec" && (qn.stable === true || qn.source === "magasin");
+
 /** Ce que le dossier sait déjà pour cette question, et d'où vient la réponse ; null si elle manque. */
 export function valeurConnue(qn: QuestionTache, c: ContexteQuestions): { valeur: string; origine: string } | null {
   const vente = c.vente ?? {};
   const pecs = c.pecs ?? [];
-  const deja = reponseDossier(c.dossier, qn.id);
-  if (deja) return { valeur: deja, origine: "Réponse déjà donnée pour ce dossier" };
+  // Une réponse propre à une demande précédente (quelle PEC, quel motif, quelle commande…) n'est jamais reprise
+  const deja = reprisable(qn) ? reponseDossier(c.dossier, qn.id) : "";
+  if (deja) return { valeur: deja, origine: ORIGINE_DEJA_DONNEE };
   const commande = vente.commande as { responsable?: string } | null | undefined;
   switch (qn.id) {
     case "pec.choisie":
@@ -236,4 +247,56 @@ export function lignesReponses(reponses: Readonly<Record<string, string>>): { qu
     const v = qn.type === "date" ? valeur.split("-").reverse().join("/") : valeur;
     return [{ question: qn.label, valeur: v }];
   });
+}
+
+/**
+ * Les réponses reprises d'une tâche précédente (ORIGINE_DEJA_DONNEE) qui s'appliquent à ce parcours : elles ne sont
+ * pas des champs postés, elles sont donc ajoutées à la demande pour être écrites dans la nouvelle mission.
+ */
+export function reponsesDejaDonnees(parcours: CleParcours | null, c: ContexteQuestions): Record<string, string> {
+  return Object.fromEntries(questionsUtiles(parcours, c).connues.filter((x) => x.origine === ORIGINE_DEJA_DONNEE).map((x) => [x.question.id, x.valeur]));
+}
+
+/**
+ * Une réponse posée (ou modifiée « pour ce dossier ») vide garde la réponse déjà donnée ; une réponse saisie la remplace.
+ */
+export function avecReponsesDejaDonnees(brutes: Readonly<Record<string, unknown>>, deja: Readonly<Record<string, string>>): Record<string, unknown> {
+  const res: Record<string, unknown> = { ...brutes };
+  for (const [id, v] of Object.entries(deja)) {
+    const b = brutes[id];
+    if (!(Array.isArray(b) ? b : [b]).some((x) => texte(x))) res[id] = v;
+  }
+  return res;
+}
+
+/** Les réponses qui demandent à Miya une opération, et les opérations qu'elles engagent. */
+const REPONSES_QUI_ENGAGENT: readonly { question: string; valeur: string; operations: readonly string[] }[] = [
+  { question: "commande.qui", valeur: "Miya", operations: ["auto.commande"] },
+  { question: "apres_accord", valeur: "Finaliser la vente selon mandat", operations: ["auto.commande", "auto.facture"] },
+];
+
+/**
+ * Une réponse du formulaire ne donne jamais à Miya plus que ce que le magasin a autorisé. Une réponse qui confie une
+ * opération réglée sur « Je m'en occupe » est refusée (message pour l'opticien) ; réglée sur « Miya prépare, je
+ * valide », elle est écrite pour le robot avec cette limite. Une décision absente compte comme « valider ».
+ */
+export function concilierReponses(
+  reponses: Readonly<Record<string, string>>, decisions: Readonly<Record<string, Decision>>,
+): { reponses: Record<string, string>; refus: string | null } {
+  const res: Record<string, string> = { ...reponses };
+  for (const r of REPONSES_QUI_ENGAGENT) {
+    if (reponses[r.question] !== r.valeur) continue;
+    const qn = QUESTIONS_TACHES.find((x) => x.id === r.question)!;
+    const jamais = r.operations.filter((op) => (decisions[op] ?? "valider") === "jamais");
+    if (jamais.length) {
+      return { reponses: res, refus: `Vous avez répondu « Je m’en occupe » pour « ${jamais.map(libelleOperation).join(" » et « ")} » : ` +
+        `Miya ne peut pas le faire. Changez la réponse à « ${qn.label} », ou cette autorisation dans « Mes habitudes et autorisations ».` };
+    }
+    const valider = r.operations.filter((op) => (decisions[op] ?? "valider") === "valider");
+    if (valider.length) {
+      res[r.question] = `${r.valeur}, en s’arrêtant avant de valider pour demander l’accord de l’opticien pour : ` +
+        `${valider.map(libelleOperation).join(", ")} (autorisations du magasin)`;
+    }
+  }
+  return { reponses: res, refus: null };
 }
