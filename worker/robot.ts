@@ -41,6 +41,7 @@ import {
   confirmationVisible, documentsAArchiver, estMissionDeCommande, etapeApresMission, etatEnvoiApres, majPecApresMission, operationsDejaEngagees,
   pecDuDossier, preuveDeDepot, type LignePec, type MajPec, type Preuve,
 } from "../lib/robot-resultat";
+import { choixDeLaVente } from "../lib/robot-message";
 import { etapeDeLaQuestion, rappelQuestion, suiteAttente, textesQuestion, type Question } from "../lib/robot-question";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
 import { chargerDefautsPlateformes } from "../lib/cartes-plateformes";
@@ -1548,7 +1549,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         "Vérifie d'abord à l'écran que rien n'a changé et que rien n'est déjà parti, puis fais ce geste une seule fois.\n\n" : "");
     const messages: Anthropic.MessageParam[] = [{
       role: "user",
-      content: `Mission : ${m.titre}\n\n${m.instructions}\n\n${rappels}${donnees.vente ? `Choix enregistrés lors de la vente : ${JSON.stringify(donnees.vente)}\n\n` : ""}Documents fournis pour dépôt : ${(docs ?? []).map((d) => d.nom).join(", ") || "aucun"}.\n` +
+      content: `Mission : ${m.titre}\n\n${m.instructions}\n\n${rappels}${choixDeLaVente(donnees.vente, m.instructions)}Documents fournis pour dépôt : ${(docs ?? []).map((d) => d.nom).join(", ") || "aucun"}.\n` +
         (reprise ? texteReprise(reprise) + (repriseValidation ? "" : rappelQuestion(reprise.question, (reponsesEnAttente ?? [])
           .map((c) => String((c.donnees as { texte?: string } | null)?.texte ?? "").trim()).filter(Boolean))) : "") +
         "Commence par une capture d'écran pour voir où tu en es.",
@@ -2271,8 +2272,12 @@ async function enregistrerEnvoiPec(m: Mission, e: {
     const { error } = await db.from("prises_en_charge").update({ ...maj.colonnes, details: maj.details, updated_at: maintenant }).eq("id", ligne.id).eq("owner_id", m.owner_id);
     if (error) console.error("Prise en charge non mise à jour :", error.message);
   } else if (e.creer && m.dossier_id && maj.etat !== "prepare") {
+    // Nom du client et mutuelle repris du dossier (jamais devinés)
+    const { data: dossier } = await db.from("dossiers").select("titre, champs").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle();
+    const mutuelle = (dossier?.champs as Record<string, unknown> | null)?.mutuelle;
     const { error } = await db.from("prises_en_charge").insert({
       owner_id: m.owner_id, dossier_id: m.dossier_id, plateforme: e.plateforme ?? "", ...maj.colonnes, details: { ...maj.details, creee_par_mission: m.id },
+      ...(typeof dossier?.titre === "string" ? { client_nom: dossier.titre } : {}), ...(typeof mutuelle === "string" ? { organisme: mutuelle } : {}),
     });
     if (error) console.error("Prise en charge non créée :", error.message);
   }
