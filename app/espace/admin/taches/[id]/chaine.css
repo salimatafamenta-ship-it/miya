@@ -1,0 +1,45 @@
+/* Temps 2 d'un parcours : la chaîne complète, comme le robot la reçoit. Les actions reliées gardent leurs cartes ;
+   les actions qu'elles appellent sont en retrait dessous, en lecture seule. */
+.pc-compte { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); }
+.pc-compte strong { font-size: 14.5px; }
+.pc-compte small { flex-basis: 100%; font-size: 12.5px; }
+/* Les liens de la chaîne restent des liens : ni hauteur de bouton, ni marge intérieure */
+.pa .pc-chaine-zone button.pc-lien, .pa .pc-detail button.pc-lien { padding: 0 !important; min-height: 0 !important; }
+
+/* Une seule colonne : chaque action reliée, puis ce qu'elle appelle */
+.pc-chaine.pc-arbre { grid-template-columns: minmax(0, 1fr); }
+.pc-appelees { list-style: none; margin: 6px 0 0 18px; padding: 0 0 0 12px; border-left: 2px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.pc-appelee { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; min-width: 0; }
+.pa button.pc-sous { flex: 1 1 240px; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--text) !important; text-align: left; font: inherit; box-shadow: none; cursor: pointer; }
+.pa button.pc-sous, .pa button.pc-sous:hover, .pa button.pc-sous:focus { background: var(--bg) !important; color: var(--text) !important; }
+.pa button.pc-sous:hover { border-color: var(--primary); }
+.pa button.pc-sous[aria-pressed="true"], .pa button.pc-sous[aria-pressed="true"]:hover, .pa button.pc-sous[aria-pressed="true"]:focus { background: var(--card) !important; border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
+.pc-sous .pc-rang { width: auto; min-width: 26px; padding: 0 7px; border-radius: 999px; background: var(--hover); color: var(--muted); font-size: 12px; }
+.pc-sous .pc-corps strong { font-size: 13.5px; font-weight: 600; }
+.pc-sous .pc-corps small { overflow-wrap: anywhere; }
+.pc-appelee.arret .pc-sous { border-style: dashed; }
+.pc-arret { color: var(--err) !important; font-weight: 600; }
+.pa .pc-appelee > button.pc-lien { font-size: 12.5px; white-space: nowrap; }
+
+/* Le détail reste à côté de la chaîne quand on la fait défiler (deux colonnes) */
+.pc-deux > .pc-detail { position: sticky; top: 0; }
+
+/* États d'une action : écrite ou à former, essayée ou non, versions */
+.pc-etats { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.pc-etats li { padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--card); font-size: 12.5px; color: var(--muted); }
+.pc-etats li.ok { color: var(--ok); font-weight: 600; }
+.pc-etats li.a-former { color: var(--warn); font-weight: 600; }
+.pc-detail .pc-note { margin: 0; font-size: 13px; }
+.pc-etat-reliee { display: flex; flex-direction: column; gap: 6px; }
+.pc-versions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 240px; overflow: auto; }
+.pc-versions li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 13px; }
+.pc-versions li small { color: var(--muted); }
+
+/* « Voir le texte que le robot reçoit », replié par défaut */
+.pc-texte-robot > summary { min-height: 44px; padding: 10px 16px; font-size: 14px; }
+.pc-texte-robot .depliable-corps { padding: 0 16px 14px; }
+.pc-texte-robot .pc-texte { margin: 0; max-height: 360px; overflow: auto; font-size: 12.5px; overflow-wrap: anywhere; }
+
+/* Écran étroit : la règle d'origine masque l'aide du pied de page, mais une règle plus loin dans globals.css la
+   réaffiche ; elle s'écrasait alors en colonne d'une lettre et cachait l'écran. On rétablit la règle d'origine. */
+@media (max-width: 980px), (max-height: 620px) { .pa .pa-aide { display: none; } }

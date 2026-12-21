@@ -24,7 +24,9 @@ import { ReglesAction } from "./ReglesAction";
 import { VersionsAction } from "./VersionsAction";
 import { relierAccesVersion, validerParcours, validerCommun } from "./versions-actions";
 import type { GroupeVersions } from "./versions-donnees";
-import { accesAUtiliser, accesDeLaFiche, lireRegles, nbRegles, proposerRegles, SUJETS, type AccesMagasin, type Lieu } from "@/lib/versions-action";
+import { accesAUtiliser, accesDeLaFiche, lignesRegles, lireRegles, nbRegles, proposerRegles, SUJETS, type AccesMagasin, type Lieu } from "@/lib/versions-action";
+import type { ActionCatalogue, LienVersion } from "@/lib/departs-createur";
+import { chaineParcours, phraseCompteOnglet } from "@/lib/parcours-chaine";
 import { CadreTemps, type Temps } from "./CadreTemps";
 import { estReglesParcours, etiquetteMode } from "@/lib/parcours";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
@@ -43,9 +45,11 @@ const ERREURS: Record<string, string> = {
 type Ligne = any;
 
 /** Page d'une action ou d'un parcours de Miya, en 4 temps : je la nomme, je la montre, ses règles, Miya la refait. */
-export function VueAction({ t, userId, acces, missions, minis, plans, toutes, versions, versionsAction, parent, questions = [], retourBibliotheque, erreur, detail, restauree, cree }: {
+export function VueAction({ t, userId, acces, missions, minis, plans, toutes, versions, versionsAction, parent, questions = [], retourBibliotheque, erreur, detail, restauree, cree, chaine = null }: {
   t: Ligne; userId: string; acces: Ligne[] | null; missions: Ligne[] | null; minis: Ligne[] | null; plans: Ligne[] | null;
   toutes: Ligne[] | null; versions: Ligne[] | null; questions?: QuestionPosee[];
+  /** Parcours : toutes les actions (versions comprises) et leurs liens de version, pour la chaîne que reçoit le robot. */
+  chaine?: { catalogue: ActionCatalogue[]; liens: LienVersion[] } | null;
   /** Action mère : ses versions par endroit. */
   versionsAction: { groupes: GroupeVersions[]; choisis: Lieu[] } | null;
   /** Cette page est la version d’une action, pour une fiche de la norme. */
@@ -102,6 +106,9 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
   const nSi = etapes.filter((e) => e.mode === "si" || e.mode === "sinon").length;
   const nAttentes = etapes.filter((e) => e.mode === "attente").length;
   const titreAction = new Map((minis ?? []).map((m) => [m.id as string, m.titre as string]));
+  // Parcours : la chaîne enregistrée, comptée comme le robot la reçoit (même calcul que la liste et « Points de départ »)
+  const compteChaine = chaine && !estAction
+    ? chaineParcours({ id, etapes }, new Map(chaine.catalogue.map((a) => [a.id, a])), chaine.liens).compte : null;
   const temps: Temps[] = estMere ? [
     { id: "vue", titre: "Vue d’ensemble", sous: "toutes les versions" },
     { id: "nom", numero: 1, titre: "Je la nomme", sous: communValide ? "validé · partout" : "à relire · partout", fait: communValide },
@@ -115,7 +122,7 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
     { id: "service", titre: "Mise en service", sous: t.publie ? "Active pour les opticiens" : "En préparation", fait: Boolean(t.publie) },
   ] : [
     { id: "nom", numero: 1, titre: "Je le nomme", sous: "Nom, quand, à quoi ça sert", fait: Boolean(t.titre && t.description) },
-    { id: "aligner", numero: 2, titre: "J’aligne ses actions", sous: `${nbBriques} action${nbBriques > 1 ? "s" : ""} dans l’ordre`, fait: nbBriques > 0 },
+    { id: "aligner", numero: 2, titre: "J’aligne ses actions", sous: (compteChaine && phraseCompteOnglet(compteChaine)) ?? `${nbBriques} action${nbBriques > 1 ? "s" : ""} dans l’ordre`, fait: nbBriques > 0 },
     { id: "regles", numero: 3, titre: "Miya me questionne", sous: communValide ? "validé" : `${nSi} « si… » · ${nAttentes} attente${nAttentes > 1 ? "s" : ""}`, fait: communValide },
     { id: "refaire", numero: 4, titre: "Miya le déroule", sous: etatFormation.libelle, fait: refaite },
     { id: "montrer", titre: "Démonstration", sous: montree ? "Montré à Miya" : "facultatif" },
@@ -197,6 +204,7 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
             ? <span className="pc-valide"><CircleCheck size={16} aria-hidden /> Relu et validé le {new Date(t.commun_valide_le).toLocaleDateString("fr-FR")}</span>
             : <><span className="muted">Rien à changer ?</span><form action={validerParcours.bind(null, t.id)}><button className="btn secondaire">Tout est bon</button></form></>}
           id={t.id}
+          chaine={chaine && !estAction ? { ...chaine, procedure: t.procedure ?? "", regles: t.commun_valide_le ? lignesRegles(t.regles) : [] } : undefined}
           acces={acces ?? []}
           minis={(minis ?? []).map((m) => { const e = etapesDe(m); return { id: m.id, titre: m.titre, etapes: e, etat: m.publie ? "active" as const : e.length ? "ecrite" as const : "vide" as const }; })}
           initial={{

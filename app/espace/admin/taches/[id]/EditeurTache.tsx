@@ -7,17 +7,19 @@ import { CONDITIONS_VENTE } from "@/lib/vente";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
 import { dedoublonnerSites, SelecteurSite, type AccesOption } from "@/components/SelecteurSite";
 import { creerBriqueProcessus, enregistrerTacheMiya, type TacheMiyaSaisie } from "../../../actions";
-import { AlignerParcours, QuestionsParcours, type ActionDispo } from "./EtapesParcours";
+import { AlignerParcours, QuestionsParcours, type ActionDispo, type DonneesChaine } from "./EtapesParcours";
 
 function Repli({ actif, titre, children }: { actif: boolean; titre: string; children: React.ReactNode }) {
   return actif ? <details className="depliable"><summary>{titre}</summary><div className="depliable-corps stack">{children}</div></details> : <>{children}</>;
 }
 
 /** Écrire une tâche détail par détail : une étape = une action à l'écran, avec ses points d'attention. */
-export function EditeurTache({ id, acces, minis, initial, tempsEtapes = "regles", replie = false, pied }: {
+export function EditeurTache({ id, acces, minis, initial, tempsEtapes = "regles", replie = false, pied, chaine }: {
   id: string; acces: AccesOption[]; minis: ActionDispo[]; initial: TacheMiyaSaisie; tempsEtapes?: string; replie?: boolean;
   /** Parcours : ce qui s’affiche à côté de « Enregistrer » au temps 3 (le « Tout est bon »). */
   pied?: React.ReactNode;
+  /** Parcours : de quoi montrer au temps 2 la chaîne complète que reçoit le robot (lecture seule). */
+  chaine?: DonneesChaine;
 }) {
   const parId = new Map(minis.map((m) => [m.id, m]));
   const [t, setT] = useState<TacheMiyaSaisie>(initial.etapes.length ? initial : { ...initial, etapes: [{ texte: "" }] });
@@ -97,8 +99,9 @@ export function EditeurTache({ id, acces, minis, initial, tempsEtapes = "regles"
         </div>
         {estParcours && (
           <div className="stack" data-temps="aligner">
-            <h2>J’aligne ses actions · {t.etapes.filter((e) => e.brique).length}</h2>
-            <AlignerParcours id={id} etapes={t.etapes} maj={(etapes) => maj({ etapes })} actions={minis} />
+            <h2>J’aligne ses actions{chaine ? "" : ` · ${t.etapes.filter((e) => e.brique).length}`}</h2>
+            <AlignerParcours id={id} etapes={t.etapes} maj={(etapes) => maj({ etapes })} actions={minis} chaine={chaine}
+              modifie={JSON.stringify(t.etapes) !== JSON.stringify(initial.etapes.length ? initial.etapes : [{ texte: "" }])} />
           </div>
         )}
         {estParcours && (
