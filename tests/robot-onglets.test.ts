@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  choisirOnglet, domaineAffiche, envoiFacturePossible, estMissionDeFacturation, fichiersAJoindre, listeOnglets, messageEnvoyeVisible,
+  agitSurLaPage, choisirOnglet, domaineAffiche, envoiFacturePossible, estMissionDeFacturation, fichiersAJoindre, listeOnglets, messageEnvoyeVisible,
   messageriesAAjouter, nomDuFichier, ongletDuRaccourci, phraseBascule, phraseMessagerie, raccourciEnvoi, refusFermeture, siteDeLAdresse,
 } from "../lib/robot-onglets";
 import { PARCOURS } from "../lib/departs";
@@ -142,6 +142,11 @@ test("onglets : après une action, le dernier onglet ouvert est montré ; s'il s
   assert.deepEqual(choisirOnglet({ actuel: "x", ouverts: [], nouveaux: [], historique: ["x"] }), { onglet: null, raison: "ferme" });
   // Fermé, mais une action a ouvert un nouvel onglet : le nouvel onglet
   assert.deepEqual(choisirOnglet({ actuel: "x", ouverts: ["y", "n"], nouveaux: ["n"], historique: ["y", "x"] }), { onglet: "n", raison: "nouveau" });
+});
+
+test("onglets : après une bascule, une action choisie sur l'onglet d'avant n'est pas faite ; regarder reste possible", () => {
+  for (const a of ["left_click", "double_click", "type", "key", "scroll", "cliquer", "remplir", "choisir", "ouvrir_url", "saisir_mot_de_passe"]) assert.ok(agitSurLaPage(a), a);
+  for (const a of ["screenshot", "zoom", "wait", "lire_page", "lire_document", "onglets", "ouvrir_site", "terminer_mission", "demander_prise_en_main"]) assert.ok(!agitSurLaPage(a), a);
 });
 
 test("onglets : les raccourcis que l'IA tente changent d'onglet", () => {

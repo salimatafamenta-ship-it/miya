@@ -130,6 +130,14 @@ export function choisirOnglet<T>(e: { actuel: T; ouverts: readonly T[]; nouveaux
   return precedent === undefined ? { onglet: null, raison: "ferme" } : { onglet: precedent, raison: "ferme" };
 }
 
+// Actions qui agissent sur la page (clic, saisie, touche, défilement, navigation) : choisies en regardant l'onglet
+// d'avant, elles ne sont pas faites sur l'onglet que le robot vient d'afficher ; l'IA regarde d'abord ce nouvel onglet.
+const AGIT_SUR_LA_PAGE = new Set([
+  "left_click", "right_click", "middle_click", "double_click", "triple_click", "left_click_drag", "left_mouse_down", "left_mouse_up",
+  "scroll", "type", "key", "hold_key", "cliquer", "remplir", "choisir", "ouvrir_url", "saisir_identifiant", "saisir_mot_de_passe",
+]);
+export const agitSurLaPage = (nomAction: string): boolean => AGIT_SUR_LA_PAGE.has(nomAction);
+
 /** La phrase dite à l'IA quand le robot a changé d'onglet tout seul. */
 export function phraseBascule(raison: "nouveau" | "ferme", titre: string, url: string): string {
   const quoi = `« ${titreCourt(titre)} » (${domaineAffiche(url)})`;
