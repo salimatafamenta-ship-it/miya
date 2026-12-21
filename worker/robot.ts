@@ -46,7 +46,7 @@ import {
   agitSurLaPage, choisirOnglet, domaineAffiche, envoiFacturePossible, estMissionDeFacturation, fichiersAJoindre, listeOnglets, messageEnvoyeVisible,
   messageriesAAjouter, nomDuFichier, ongletDuRaccourci, phraseBascule, phraseMessagerie, raccourciEnvoi, refusFermeture, siteDeLAdresse,
 } from "../lib/robot-onglets";
-import { estFacture, factureDejaJointe, factureFournie, idsDuLogiciel, ouvreNouveauMessage, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
+import { estFacture, factureDejaJointe, factureFournie, idsDuLogiciel, ouvreNouveauMessage, refusAbandonSansFacture, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
 import { piecesALaReprise } from "../lib/pieces-reprise";
 import { etapeDeLaQuestion, rappelQuestion, suiteAttente, textesQuestion, type Question } from "../lib/robot-question";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
@@ -870,6 +870,18 @@ async function executerMission(m: MissionAvecBail) {
   // une validation ou une reprise, le message déjà rédigé garde sa facture, elle n'est pas jointe une seconde fois.
   // Un « Nouveau message » remet l'exigence (le nouveau message n'a pas encore de pièce).
   let factureJointe = facturation && factureDejaJointe(donnees);
+  // Facture absente : la mission la cherche d'abord dans le logiciel avant de rendre la main (refusAbandonSansFacture)
+  let actionsLogiciel = 0;
+  let refusAbandon = 0;
+  const abandonRefuse = () => {
+    const r = refusAbandonSansFacture({
+      facturation, envoiParEmail: envoiFacture && sites.some((s) => s.type === "email"),
+      factureDisponible: fichiers.some((f) => facturesFichiers.has(f)), actionsLogiciel, refusDeja: refusAbandon,
+      logiciel: sites.find((s) => s.type === "logiciel")?.nom ?? null,
+    });
+    if (r) { refusAbandon++; journal.push({ t: new Date().toISOString(), texte: "Facture absente : Miya va d'abord la chercher dans le logiciel." }); }
+    return r;
+  };
   const factureJointeAvant = factureJointe;
   const noterFactureJointe = (jointe: boolean) => {
     factureJointe = jointe;
@@ -1979,6 +1991,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         if (signal) signaux.set(resultats.length, signal);
         let texte = "OK";
         let erreur = false;
+        if (site.type === "logiciel") actionsLogiciel++;
         switch (a.name) {
           case "lire_page": {
             // Version texte de la page, pensée pour l'IA (références [ref=…] utilisables par cliquer / remplir / choisir)
@@ -2182,7 +2195,9 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             texte = "Blocage signalé. La mission s'arrête ici.";
             break;
           }
-          case "demander_prise_en_main":
+          case "demander_prise_en_main": {
+            const pasEncore = abandonRefuse();
+            if (pasEncore) { texte = pasEncore; erreur = true; break; }
             // « Préparer sans envoyer » : une fois le bouton d'envoi refusé, prévenir l'opticien n'est pas une aide en direct
             if (sansEnvoi && refus.length) {
               texte = "Inutile : en mode « Préparer sans envoyer », Miya prévient elle-même l'opticien. Prends une capture du dernier écran " +
@@ -2194,6 +2209,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             texte = await priseEnMain(String(a.input.raison ?? "Aide demandée"), !createur && a.input.question === true ? { question: true, etape: a.input.etape } : {});
             relireApres = -1; derniereLecture = null;
             break;
+          }
           case "lire_document": {
             const doc = dernierPdf as { nom: string; contenu: Buffer } | null;
             if (!doc) {
@@ -2249,6 +2265,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             break;
           }
           case "besoin_humain":
+            if ((texte = abandonRefuse() ?? "OK") !== "OK") { erreur = true; break; }
             // Modèle moins cher : avant d'abandonner, la situation est réexaminée par le modèle suivant
             if (escalade(etat, "abandon")) {
               declencheur = "abandon";
@@ -2257,6 +2274,8 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             } else humain = String(a.input.raison);
             break;
           case "document_manquant": {
+            const pasEncoreDoc = abandonRefuse();
+            if (pasEncoreDoc) { texte = pasEncoreDoc; erreur = true; break; }
             const docs = (Array.isArray(a.input.documents) ? a.input.documents : []).map(String).filter(Boolean);
             manquant = { documents: docs.length ? docs : ["Document à préciser"], raison: String(a.input.raison ?? "") };
             journal.push({ t: new Date().toISOString(), texte: `📄 Document manquant : ${manquant.documents.join(", ")}` });

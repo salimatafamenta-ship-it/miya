@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   CONSIGNE_FACTURE_MANQUANTE, FACTURE_DEJA_JOINTE, REFUS_ENVOI_SANS_FACTURE, estFacture, estPdf, factureDejaJointe, factureFournie,
-  idsDuLogiciel, ouvreNouveauMessage, refusEnvoiSansFacture, refusFactureAJoindre, textePieces,
+  idsDuLogiciel, ouvreNouveauMessage, refusAbandonSansFacture, refusEnvoiSansFacture, refusFactureAJoindre, textePieces,
 } from "../lib/facture-pdf";
 import { gesteEngageant, type ContexteGeste } from "../lib/robot-garde";
 import { PARCOURS } from "../lib/departs";
@@ -162,4 +162,15 @@ test("pièces : une facture nommée avec des tirets bas (« Facture_5409.pdf »)
   assert.equal(estFacture({ id: "a", nom: "Facture_5409.pdf", type: "application/pdf" }, aucun), true);
   assert.equal(estFacture({ id: "b", nom: "facture_mutuelle_ZEMZEMI.pdf", type: "application/pdf" }, aucun), true);
   assert.equal(estFacture({ id: "c", nom: "Accord_PEC.pdf", type: "application/pdf" }, aucun), false);
+});
+
+test("abandon : sans facture, la mission la cherche d'abord dans le logiciel (deux refus au plus)", () => {
+  const base = { facturation: true, envoiParEmail: true, factureDisponible: false, actionsLogiciel: 0, refusDeja: 0, logiciel: "MyEasy" };
+  const r = refusAbandonSansFacture(base);
+  assert.ok(r && /ouvrir_site « MyEasy »/.test(r) && /ne la refais/.test(r));
+  assert.equal(refusAbandonSansFacture({ ...base, refusDeja: 2 }), null);
+  assert.equal(refusAbandonSansFacture({ ...base, actionsLogiciel: 4 }), null);
+  assert.equal(refusAbandonSansFacture({ ...base, factureDisponible: true }), null);
+  assert.equal(refusAbandonSansFacture({ ...base, facturation: false }), null);
+  assert.equal(refusAbandonSansFacture({ ...base, envoiParEmail: false }), null);
 });

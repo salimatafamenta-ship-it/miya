@@ -133,3 +133,28 @@ export function refusEnvoiSansFacture(c: {
   const dispo = [...new Set(c.facturesDisponibles ?? [])];
   return dispo.length ? refusFactureAJoindre(dispo) : REFUS_ENVOI_SANS_FACTURE;
 }
+
+/** Nombre d'actions faites dans le logiciel du magasin avant qu'un abandon « faute de facture » soit accepté. */
+export const ACTIONS_LOGICIEL_AVANT_ABANDON = 4;
+/** Refus d'abandon accordés au plus : au-delà, l'opticien reprend la main (jamais de boucle sans fin). */
+export const REFUS_ABANDON_MAX = 2;
+
+/**
+ * 21/12, ZEMZEMI : relancée, la mission de facturation a rendu la main à l'opticienne en une seule action
+ * (« le sélecteur de Gmail ne propose pas la facture »), sans jamais ouvrir le logiciel pour l'y chercher.
+ * Tant que la facture n'est ni dans les pièces ni cherchée dans le logiciel, « besoin de vous » et « prise en main »
+ * sont refusés (deux fois au plus) avec le chemin à suivre. Rend le message pour l'IA, ou null.
+ */
+export function refusAbandonSansFacture(c: {
+  facturation: boolean; envoiParEmail: boolean; factureDisponible: boolean; actionsLogiciel: number; refusDeja: number;
+  logiciel: string | null;
+}): string | null {
+  if (!c.facturation || !c.envoiParEmail || c.factureDisponible) return null;
+  if (c.actionsLogiciel >= ACTIONS_LOGICIEL_AVANT_ABANDON || c.refusDeja >= REFUS_ABANDON_MAX) return null;
+  const ouvrir = c.logiciel ? `ouvrir_site « ${c.logiciel} », ou l'onglet du logiciel` : "l'onglet du logiciel du magasin";
+  return "Pas encore : la facture n'est pas dans tes pièces, mais tu peux la récupérer toi-même, tu n'as pas besoin de " +
+    `l'opticien pour ça. Va dans le logiciel (${ouvrir}), retrouve la facture déjà faite de ce client (ne la refais ` +
+    "pas), ouvre son aperçu (loupe) ou son impression : le PDF est rangé tout seul dans le dossier et ajouté à tes " +
+    "pièces. Reviens ensuite dans la messagerie et joins-la avec le trombone. Une consigne plus ancienne qui dit que la " +
+    "facture est déjà téléchargée est dépassée : seule la liste des pièces compte.";
+}
