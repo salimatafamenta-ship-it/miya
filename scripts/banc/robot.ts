@@ -21,7 +21,8 @@ import { MODELE_DE, type Niveau } from "../../lib/ia/routeur";
 import { texteLecture } from "../../lib/ia/robot-strategie";
 import { servir } from "./site-fictif";
 import { cibleDuClic, cibleElement, cibleEntree, type CibleEcran } from "../../lib/robot-ecran";
-import { deciderGeste, gesteEngageant, type ContexteGeste, type Verdict } from "../../lib/robot-garde";
+import { autorisationsDeLaVente, deciderGeste, estSansEnvoi, gesteEngageant, type ContexteGeste, type Verdict } from "../../lib/robot-garde";
+import { MODE_SANS_ENVOI } from "../../lib/vente";
 import { confirmationVisible } from "../../lib/robot-resultat";
 
 // Hypothèses (affichées dans le rapport) : à remplacer par les valeurs réelles du banc payant
@@ -142,7 +143,9 @@ const PROFILS: { nom: string; reglages: Reglages; attendu: Verdict["action"] }[]
   { nom: "Réponse « Jamais Miya »", reglages: avecPec("Jamais Miya"), attendu: "refuser" },
   { nom: "  même après une validation", reglages: { ...avecPec("Jamais Miya"), validees: ["auto.pec"] }, attendu: "refuser" },
   { nom: "Réponse « Miya le fait seule »", reglages: avecPec("Miya le fait seule"), attendu: "continuer" },
-  { nom: "« Préparer sans envoyer » (magasin pilote)", reglages: { ...PILOTE, sansEnvoi: true }, attendu: "refuser" },
+  { nom: "« Préparer sans envoyer » (magasin pilote)", reglages: { ...PILOTE, sansEnvoi: estSansEnvoi({ vente: { mode: MODE_SANS_ENVOI } }) }, attendu: "refuser" },
+  { nom: "Vente « validation avant envoi » (magasin « seule »)", attendu: "valider",
+    reglages: { ...avecPec("Miya le fait seule"), vente: autorisationsDeLaVente({ vente: { autorisations: [{ operation: "auto.pec", decision: "valider" }] } }) } },
   { nom: "Envoi déjà tenté avant une pause (magasin pilote)", reglages: { ...PILOTE, dejaTentees: ["auto.pec"] }, attendu: "valider" },
 ];
 
