@@ -1,0 +1,64 @@
+/* Liste « Dossiers » : état de traitement, dernier résultat, prochain geste et file de Miya.
+   Complète les règles .table-dossiers et .carte-dossier d'app/globals.css, avec les mêmes variables. */
+
+/* Deuxième ligne d'une cellule : type, plateforme, raison de l'état, résumé */
+.dossiers-page .suivi-sous { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+.dossiers-page .suivi-resume { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.dossiers-page .suivi-echeance { display: block; margin-top: 4px; font-size: 12px; line-height: 1.4; color: var(--muted); }
+.dossiers-page .suivi-echeance.depassee { color: var(--warn); font-weight: 600; }
+
+/* Tableau (ordinateur) : six colonnes de largeur fixe, cellules sur plusieurs lignes, jamais de défilement horizontal */
+.dossiers-page .liste-suivi { table-layout: fixed; }
+.dossiers-page .liste-suivi th:nth-child(1) { width: 17%; }
+.dossiers-page .liste-suivi th:nth-child(2) { width: 13%; }
+.dossiers-page .liste-suivi th:nth-child(3) { width: 15%; }
+.dossiers-page .liste-suivi th:nth-child(4) { width: 18%; }
+.dossiers-page .liste-suivi th:nth-child(5) { width: 16%; }
+.dossiers-page .liste-suivi th:nth-child(6) { width: 21%; }
+.dossiers-page .liste-suivi.sans-suivi th:nth-child(1) { width: 22%; }
+.dossiers-page .liste-suivi.sans-suivi th:nth-child(2) { width: 16%; }
+.dossiers-page .liste-suivi.sans-suivi th:nth-child(3) { width: 20%; }
+.dossiers-page .liste-suivi.sans-suivi th:nth-child(4) { width: 28%; }
+.dossiers-page .liste-suivi.sans-suivi th:nth-child(5) { width: 14%; }
+.dossiers-page .liste-suivi td { vertical-align: top; padding: 12px 10px; font-size: 13px; overflow-wrap: break-word; }
+.dossiers-page .liste-suivi th { padding: 10px; }
+.dossiers-page .liste-suivi td:first-child, .dossiers-page .liste-suivi th:first-child { padding-left: 14px; }
+.dossiers-page .liste-suivi tr.sous-dossier td:first-child { padding-left: 24px; }
+.dossiers-page .liste-suivi tr.sous-sous-dossier td:first-child { padding-left: 38px; }
+.dossiers-page .liste-suivi .lien-ligne { white-space: normal; font-size: 14px; align-items: flex-start; }
+.dossiers-page .liste-suivi .lien-ligne svg { flex: none; margin-top: 2px; }
+.dossiers-page .liste-suivi .chip { white-space: normal; border-radius: 14px; }
+.dossiers-page .liste-suivi td.resume { min-width: 0; max-width: none; }
+.dossiers-page .liste-suivi td.suivi-etat .suivi-sous { margin-top: 6px; }
+.dossiers-page .liste-suivi td.suivi-geste > * { display: flex; }
+.dossiers-page .liste-suivi td.suivi-geste > * + * { margin-top: 6px; }
+.dossiers-page .liste-suivi td.suivi-geste > .suivi-echeance { display: block; }
+
+/* Ce que fait Miya sur le dossier */
+.dossiers-page .suivi-miya { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
+.dossiers-page .suivi-miya svg { flex: none; color: var(--muted); }
+.dossiers-page .suivi-miya.attend { flex-direction: column; align-items: flex-start; gap: 4px; }
+/* Lien vers la conversation : au-dessus du lien qui couvre toute la ligne */
+.dossiers-page .lien-conversation { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px; padding: 4px 0; font-size: 13px; font-weight: 600; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.dossiers-page .lien-conversation svg { flex: none; color: var(--muted); }
+.dossiers-page .lien-conversation:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+
+/* Carte (téléphone) : toute la carte ouvre le dossier, le lien vers la conversation reste cliquable */
+.dossiers-page .carte-suivi { position: relative; }
+.dossiers-page .carte-suivi .carte-lien { color: var(--text); text-decoration: none; }
+.dossiers-page .carte-suivi .carte-lien::after { content: ""; position: absolute; inset: 0; border-radius: 16px; }
+.dossiers-page .carte-suivi .carte-lien:focus-visible { outline: none; }
+.dossiers-page .carte-suivi .carte-lien:focus-visible::after { outline: 2px solid var(--focus); outline-offset: -3px; }
+.dossiers-page .carte-suivi .carte-titre small { display: flex; margin-top: 2px; }
+.dossiers-page .carte-suivi .carte-pastilles { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+.dossiers-page .carte-suivi .carte-raison { margin: 0; font-size: 14px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+.dossiers-page .carte-suivi dl > div.pleine { align-items: stretch; }
+.dossiers-page .carte-suivi dd { font-size: 15px; }
+.dossiers-page .carte-suivi dd .suivi-miya { margin-top: 6px; }
+.dossiers-page .carte-suivi .suivi-echeance { font-size: 13px; }
+.dossiers-page .carte-suivi .suivi-miya { font-size: 15px; }
+.dossiers-page .carte-suivi .lien-conversation { min-height: 44px; font-size: 15px; }
+
+/* Kanban : l'état de traitement et la file de Miya sur chaque carte */
+.dossiers-page .kanban .carte-suivi-kanban { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.dossiers-page .kanban .carte-suivi-kanban .chip { white-space: normal; }

@@ -83,7 +83,10 @@ test("Miya prend la version d’une action selon le dossier et le magasin", () =
   assert.equal(versionPourDossier(versions, "pec", "look", d(["Almerys"], ["MyEasy"]), pleine)?.methode_id, "alm");
   assert.equal(versionPourDossier(versions, "pec", "look", d(["Actil"], ["MyEasy"]), pleine), null);
   assert.equal(versionPourDossier(versions, "pec", "look", d([], ["MyEasy", "Cosium"]), pleine), null);
-  assert.equal(versionPourDossier(versions, "pec", "look", d([], ["cosium.fr"]), pleine)?.methode_id, "cos");
+  // Repli « par accès » : seulement pour le logiciel du magasin, jamais parce qu'un compte de plateforme existe
+  assert.equal(versionPourDossier(versions, "pec", "look", { ...d([], ["cosium.fr"]), logiciels: ["cosium.fr"] }, pleine)?.methode_id, "cos");
+  assert.equal(versionPourDossier(versions, "pec", "look", d([], ["cosium.fr"]), pleine), null);
+  assert.equal(versionPourDossier(versions, "pec", "look", d([], ["Almerys"], null), pleine), null);
   assert.equal(versionPourDossier(versions, "pec", "look", d([], ["Almerys", "Viamedis"], null), pleine), null);
   assert.equal(versionPourDossier([...versions, v("alm2", "Almerys", "look")], "pec", "look", d(["Almerys"], []), pleine)?.methode_id, "alm2");
   assert.equal(versionPourDossier(versions, "autre", "look", d(["Almerys"], []), pleine), null);

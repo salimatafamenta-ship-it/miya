@@ -2,11 +2,15 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { blocRegles, etapesDe, procedureDepuisEtapes, sitesComplementairesDe, type MiniTache } from "@/lib/taches-miya";
-import { lignesRegles, versionPourDossier, type VersionAction } from "@/lib/versions-action";
-import { demanderSiNouveau } from "@/lib/connaissances-serveur";
+import { choisirVersion, lignesRegles, reponsesDesFiches, type VersionAction } from "@/lib/versions-action";
+import { avecReglagesDeBase, demanderSiNouveau, type Connaissances } from "@/lib/connaissances-serveur";
+import { chargerDefautsPlateformes } from "@/lib/cartes-plateformes";
+import { contexteDossier, MAX_PIECES_MISSION, nomsDuDossier, venteDuDossier, type PecMission } from "@/lib/contexte-dossier";
+import { gardeMission, instructionsSavoir, messageDejaEnCours, messagePecDejaEnvoyee, operationsDuSavoir, pecDejaEnvoyee, type OperationsMission } from "@/lib/garde-mission";
 import { sujetsDe } from "@/lib/connaissances";
-import { etapesPourVente } from "@/lib/points-depart";
+import { etapesPourVente, sansActionsFaites } from "@/lib/points-depart";
 import { estChoixVente, type ChoixVente } from "@/lib/vente";
+import { missionEnCoursDuDossier, trouverAcces } from "@/lib/missions";
 
 type Savoir = { id: string; titre: string; procedure: string; acces_id: string | null };
 
@@ -15,11 +19,23 @@ type Savoir = { id: string; titre: string; procedure: string; acces_id: string |
  * (corriger une mini-tâche corrige toutes les tâches qui l'utilisent). Renvoie aussi les sites
  * des mini-tâches utilisées, pour les ajouter à la mission.
  */
-/** vente : les choix de la vente, pour ne garder que les étapes « seulement si / sinon » qui la concernent. */
-export type ChoixVersion = { magasin: string; plateformes: string[]; acces: string[]; vente?: ChoixVente | null };
+/**
+ * vente : les choix de la vente, pour ne garder que les étapes « seulement si / sinon » qui la concernent.
+ * plateformes, mutuelles : ce que la vente, le dossier ou la carte nomment. logiciels : les accès « logiciel » du
+ * magasin (seul repli sans nom). reponses : ses réponses « portail, logiciel, e-mail, je ne l'utilise pas ».
+ */
+export type ChoixVersion = {
+  magasin: string; plateformes: string[]; acces: string[]; vente?: ChoixVente | null;
+  mutuelles?: string[]; logiciels?: string[]; reponses?: Record<string, string>;
+  /** Point de départ d'une vente : les premières actions du parcours, déjà faites par le magasin, ne sont pas reprises. */
+  actionsFaites?: number;
+};
+
+// La mise en texte d'un dossier pour le robot : une seule fonction, utilisée par tous les lancements.
+export { contexteDossier };
 
 export async function procedureComplete(db: SupabaseClient, savoirId: string, choix?: ChoixVersion) {
-  const { data: sf } = await db.from("savoir_faire").select("etapes, procedure, regles, commun_valide_le").eq("id", savoirId).maybeSingle();
+  const { data: sf } = await db.from("savoir_faire").select("etapes, procedure, regles, commun_valide_le, declencheur").eq("id", savoirId).maybeSingle();
   if (!sf) return null;
   const { data: rows } = await db.from("savoir_faire").select("id, titre, etapes, procedure, site, regles, commun_valide_le").eq("declencheur", "etape");
   // Pour une vente, les blocs « seulement si / sinon » du parcours qui concernent un autre cas (RA, lentilles,
@@ -32,68 +48,169 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string, ch
     [r.id as string, { id: r.id, titre: r.titre, etapes: etapesDe(r), site: r.site, regles: r.commun_valide_le ? lignesRegles(r.regles) : [] }]));
   // Pour un dossier : chaque action est suivie dans la version du logiciel, de la plateforme ou de la mutuelle
   // concernés, quand cette version existe et a ses étapes. Le nom et les règles restent ceux de l'action.
-  const versions: string[] = [];
+  const versions: { action: string; texte: string }[] = [];
+  // Ce que le robot doit savoir du choix : une version nommée par le dossier mais non suivie, et pourquoi
+  const methodes: { action: string; texte: string }[] = [];
   if (choix) {
-    const { data: liens } = await db.from("methodes_competences").select("competence_id, methode_id, magasin_id, plateforme");
+    // « fiche » dit si la version est celle d'un logiciel, d'une plateforme ou d'une mutuelle ; avant la mise à jour
+    // de la base qui l'ajoute, la lecture se fait sans elle
+    let { data: liens } = await db.from("methodes_competences").select("competence_id, methode_id, magasin_id, plateforme, fiche");
+    if (!liens) ({ data: liens } = await db.from("methodes_competences").select("competence_id, methode_id, magasin_id, plateforme") as { data: typeof liens });
     for (const [id, action] of [...minis]) {
-      const v = versionPourDossier((liens ?? []) as VersionAction[], id, choix.magasin,
-        { plateformes: choix.plateformes, acces: choix.acces, siteAction: action.site }, (m) => (minis.get(m)?.etapes.length ?? 0) > 0);
+      const c = choisirVersion((liens ?? []) as VersionAction[], id, choix.magasin, {
+        plateformes: choix.plateformes, mutuelles: choix.mutuelles, acces: choix.acces, logiciels: choix.logiciels,
+        siteAction: action.site, reponses: choix.reponses,
+      }, (m) => (minis.get(m)?.etapes.length ?? 0) > 0);
+      for (const e of c.ecartees) methodes.push({ action: id, texte: `« ${action.titre} » : la version ${e.plateforme} n'est pas suivie, car ${e.motif}.` });
+      const v = c.version;
       const version = v ? minis.get(v.methode_id) : undefined;
       if (!v || !version) continue;
       minis.set(id, { ...action, titre: `${action.titre} (version ${v.plateforme})`, etapes: version.etapes, site: version.site });
-      versions.push(`${action.titre} → ${v.plateforme}`);
+      versions.push({ action: id, texte: `${action.titre} → ${v.plateforme}` });
     }
   }
-  const etapes = pourVente(etapesDe(sf));
+  const etapes = pourVente(sansActionsFaites(etapesDe(sf), choix?.actionsFaites ?? 0));
   // Sites des mini-tâches utilisées (y compris les mini-tâches imbriquées)
   const sites = new Set<string>();
   const accesIds = new Set<string>(sitesComplementairesDe(etapes));
+  // Actions réellement utilisées par cette mission : seules leurs versions écartées sont signalées au robot
+  const utilisees = new Set<string>([savoirId]);
   const parcourir = (l: typeof etapes, vues: string[]) => l.forEach((e) => {
     if (e.acces_id) accesIds.add(e.acces_id);
     for (const id of e.autres_acces_ids ?? []) accesIds.add(id);
     const m = e.brique ? minis.get(e.brique) : undefined;
     if (!m || vues.includes(m.id)) return;
+    utilisees.add(m.id);
     if (m.site) sites.add(m.site);
     parcourir(m.etapes, [...vues, m.id]);
   });
   parcourir(etapes, []);
-  const corps = etapes.some((e) => e.brique) ? procedureDepuisEtapes(etapes, minis) : (sf.procedure || procedureDepuisEtapes(etapes));
+  // Une procédure coupée au point de départ se réécrit depuis les étapes, même sans action reliée
+  const corps = etapes.some((e) => e.brique) || choix?.actionsFaites ? procedureDepuisEtapes(etapes, minis) : (sf.procedure || procedureDepuisEtapes(etapes));
   // Lancée seule, une action porte aussi ses propres règles
   const procedure = corps + blocRegles(sf.commun_valide_le ? lignesRegles(sf.regles) : [], corps).replace("\n   Règles", "\nRègles").replace(/\n   - /g, "\n- ");
-  return { procedure, sites: [...sites], accesIds: [...accesIds], versions };
+  return {
+    procedure, sites: [...sites], accesIds: [...accesIds],
+    versions: versions.filter((v) => utilisees.has(v.action)).map((v) => v.texte),
+    methodes: methodes.filter((m) => utilisees.has(m.action)).map((m) => m.texte), declencheur: (sf.declencheur as string | null) ?? null };
 }
 
-/** Crée la mission qui fait exécuter un savoir-faire appris par le robot (maintenant ou planifié). */
+/**
+ * Ce qu'une mission emporte d'un dossier : sa mise en texte, ses pièces encore présentes, les choix de la vente
+ * et les noms qu'il donne (mutuelle, plateforme). Toujours limité au magasin : un dossier d'un autre magasin rend null.
+ */
+export async function dossierPourMission(db: SupabaseClient, ownerId: string, dossierId: string) {
+  const { data: dossier } = await db.from("dossiers").select("titre, type, etape, champs").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
+  if (!dossier) return null;
+  const [{ data: pecs }, { data: docs }] = await Promise.all([
+    db.from("prises_en_charge").select("statut, numero_pec, organisme, plateforme, montant_demande, montant_accorde, date_validite, motif, updated_at, details")
+      .eq("dossier_id", dossierId).eq("owner_id", ownerId).order("created_at", { ascending: false }).limit(1),
+    db.from("documents").select("id, nom, expire_le").eq("dossier_id", dossierId).eq("owner_id", ownerId).order("created_at", { ascending: false }),
+  ]);
+  const pec = ((pecs ?? [])[0] as PecMission | undefined) ?? null;
+  // Seulement les pièces encore présentes : une ordonnance temporaire dont le délai est passé n'est plus jointe
+  const maintenant = new Date().toISOString();
+  const toutes = ((docs ?? []) as { id: string; nom: string; expire_le?: string | null }[])
+    .filter((d) => !d.expire_le || d.expire_le > maintenant).map(({ id, nom }) => ({ id, nom }));
+  const pieces = toutes.slice(0, MAX_PIECES_MISSION);
+  return {
+    contexte: contexteDossier({ dossier: dossier as { titre: string; type: string | null; etape: string | null; champs: unknown }, pec, pieces, piecesNonJointes: toutes.length - pieces.length }),
+    documentIds: pieces.map((p) => p.id), vente: venteDuDossier(dossier.champs), noms: nomsDuDossier(dossier.champs, pec),
+  };
+}
+
+/**
+ * Crée la mission qui fait exécuter un savoir-faire appris par le robot (maintenant ou planifié).
+ * Lancée depuis un dossier sans contexte fourni, elle emporte le dossier : informations, pièces et choix de la vente.
+ * Depuis un dossier ou planifiée, elle applique les autorisations du magasin : rend null, après avoir prévenu
+ * l'opticien, s'il s'occupe lui-même de l'opération principale.
+ */
 export async function missionDepuisSavoir(
   db: SupabaseClient, ownerId: string, sf: Savoir, origine: "manuel" | "planifie" | "vente", dossierId: string | null = null,
   contexte = "", documentIds: string[] = [], vente?: Record<string, unknown>,
+  options: {
+    /** Appliquer les autorisations même sans dossier (tâche lancée par l'opticien depuis le tableau de bord). */ autorisations?: boolean;
+    /** Identifiant imposé : celui de l'étape du parcours qui lance cette action, pour suivre l'étape. */ id?: string;
+    /** Ce que l'opticien précise au lancement (référence à rechercher…), ajouté aux informations du dossier. */ complement?: string;
+    /**
+     * Opérations du parcours d'où vient l'action (étape lancée seule) : les autorisations du magasin s'appliquent à
+     * celles-ci plutôt qu'à l'action, qui n'en nomme aucune.
+     */ operations?: OperationsMission | null;
+    /**
+     * Point de départ d'une vente « J'ai déjà commencé » : les premières actions du parcours, déjà faites par le
+     * magasin, ne sont pas envoyées au robot, et la consigne de départ est écrite en tête de la procédure.
+     */ pointDeDepart?: { actionsFaites: number; consigne: string };
+  } = {},
 ) {
-  const { data: mag } = await db.from("magasins").select("autonomie").eq("owner_id", ownerId).maybeSingle();
-  const { data: accesMagasin } = await db.from("acces").select("nom").eq("owner_id", ownerId);
-  const nommes = [vente?.plateforme, vente?.mutuelle].filter((x): x is string => typeof x === "string" && x.trim().length > 2 && x !== "Je ne sais pas");
-  const complete = await procedureComplete(db, sf.id,
-    { magasin: ownerId, plateformes: nommes, acces: (accesMagasin ?? []).map((a) => a.nom as string), vente: estChoixVente(vente) ? vente : null });
+  // Jamais deux fois la même opération sur un dossier : la mission déjà en cours est rendue, rien n'est créé
+  if (dossierId) {
+    const deja = await missionEnCoursDuDossier(db, ownerId, dossierId, { type: "executer_savoir_faire", savoirFaireId: sf.id });
+    if (deja) {
+      await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot", texte: messageDejaEnCours(sf.titre) });
+      return deja;
+    }
+  }
+  const { data: mag } = await db.from("magasins").select("autonomie, parametres").eq("owner_id", ownerId).maybeSingle();
+  const parametres = (mag?.parametres as Record<string, unknown> | null) ?? null;
+  const { data: accesMagasin } = await db.from("acces").select("nom, type").eq("owner_id", ownerId);
+  // Lancée depuis un dossier sans rien d'autre : la mission emporte ce que le dossier contient
+  const duDossier = dossierId && !contexte ? await dossierPourMission(db, ownerId, dossierId) : null;
+  const texte = [contexte || duDossier?.contexte || "", options.complement?.trim() ?? ""].filter(Boolean).join("\n");
+  const pieces = documentIds.length ? documentIds : duDossier?.documentIds ?? [];
+  const choixVente = vente ?? duDossier?.vente;
+  const noms = duDossier?.noms ?? nomsDuDossier({ vente: choixVente, mutuelle: choixVente?.mutuelle });
+  const reponses = reponsesDesFiches(avecReglagesDeBase((parametres?.connaissances ?? {}) as Connaissances, await chargerDefautsPlateformes(db)));
+  const complete = await procedureComplete(db, sf.id, {
+    magasin: ownerId, plateformes: noms.plateformes, mutuelles: noms.mutuelles, reponses,
+    acces: (accesMagasin ?? []).map((a) => a.nom as string),
+    logiciels: (accesMagasin ?? []).filter((a) => a.type === "logiciel").map((a) => a.nom as string),
+    vente: estChoixVente(choixVente) ? choixVente : null, actionsFaites: options.pointDeDepart?.actionsFaites ?? 0,
+  });
+  const operations = operationsDuSavoir({ id: sf.id, declencheur: complete?.declencheur });
+  // Une demande de prise en charge déjà envoyée ou accordée sur ce dossier : pas de nouvelle demande
+  if (dossierId && operations.principale === "auto.pec") {
+    const { data: pecs } = await db.from("prises_en_charge").select("statut, numero_pec, organisme")
+      .eq("owner_id", ownerId).eq("dossier_id", dossierId).order("created_at", { ascending: false });
+    const envoyee = pecDejaEnvoyee(pecs ?? []);
+    if (envoyee) {
+      await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot", texte: messagePecDejaEnvoyee(envoyee) });
+      return null;
+    }
+  }
+  // Autorisations du magasin, opération par opération : pour toute mission d'un dossier ou planifiée
+  const garde = dossierId || origine === "planifie" || options.autorisations
+    ? gardeMission(options.operations ?? operations, parametres, mag?.autonomie as string | null, origine, sf.titre)
+    : null;
+  if (garde && !garde.creer) {
+    await db.from("taches").insert({ owner_id: ownerId, type: "autre", source: "agent", dossier_id: dossierId, titre: `${sf.titre} : à faire par vous`, detail: garde.message ?? "" });
+    if (dossierId) await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot", texte: garde.message ?? "" });
+    return null;
+  }
   await demanderSiNouveau(db, ownerId, sujetsDe({ typeMission: "executer_savoir_faire" }));
   // Sites des mini-tâches : les accès du magasin qui portent ce nom
   const autresSet = new Set<string>((complete?.accesIds ?? []).filter((id) => id && id !== sf.acces_id));
   for (const site of complete?.sites ?? []) {
-    const { data: a } = await db.from("acces").select("id").eq("owner_id", ownerId)
-      .ilike("nom", `%${site.replace(/[%_]/g, "")}%`).limit(1).maybeSingle();
-    if (a && a.id !== sf.acces_id) autresSet.add(a.id as string);
+    const a = await trouverAcces(db, ownerId, null, site, parametres);
+    if (a && a.id !== sf.acces_id) autresSet.add(a.id);
   }
   const autres = [...autresSet];
-  const { data } = await db.from("missions").insert({
+  const { data, error } = await db.from("missions").insert({
+    ...(options.id ? { id: options.id } : {}),
     owner_id: ownerId, acces_id: sf.acces_id, autres_acces_ids: autres, type: "executer_savoir_faire", dossier_id: dossierId,
-    document_ids: documentIds,
+    document_ids: pieces,
     titre: sf.titre,
-    instructions: `Exécute la tâche « ${sf.titre} » en suivant exactement cette procédure apprise par le créateur de Miya :\n${complete?.procedure || sf.procedure}\n` +
-      (contexte ? `\nInformations données par l'opticien pour ce dossier :\n${contexte}\n` : "") +
-      `Si une étape ne correspond pas à ce que tu vois à l'écran : signaler_blocage_technique si tu as cet outil, sinon demander_prise_en_main.`,
-    donnees: { savoir_faire_id: sf.id, origine, ...(vente ? { vente } : {}), ...(complete?.versions.length ? { versions: complete.versions } : {}) },
-    statut: origine === "planifie" && mag?.autonomie === "validation" ? "a_valider" : "en_attente",
+    instructions: instructionsSavoir({
+      titre: sf.titre, procedure: [options.pointDeDepart?.consigne, complete?.procedure || sf.procedure].filter(Boolean).join("\n"), contexte: texte, source: contexte ? "opticien" : "dossier",
+      autorisations: garde?.consignes, methodes: complete?.methodes,
+    }),
+    donnees: { savoir_faire_id: sf.id, origine, ...(choixVente ? { vente: choixVente } : {}), ...(complete?.versions.length ? { versions: complete.versions } : {}) },
+    statut: garde ? garde.statut : "en_attente",
   }).select("id").single();
+  // Deux clics sur la même étape : la mission existe déjà sous cet identifiant, c'est elle qui est suivie
+  if (error?.code === "23505" && options.id) return options.id;
   return (data?.id as string) ?? null;
 }
+
 
 /** Heure, jour de semaine (1 = lundi) et jour du mois, à l'heure de Paris. */
 function maintenantParis() {
@@ -118,9 +235,9 @@ export async function executerPlanifications(admin: SupabaseClient) {
     const dejaFait = p.derniere_execution && Date.now() - new Date(p.derniere_execution).getTime() < 20 * 3600_000;
     const sf = p.savoir_faire as unknown as Savoir | null;
     if (!jourOk || dejaFait || !sf) continue;
-    await missionDepuisSavoir(admin, p.owner_id, sf, "planifie");
+    const missionId = await missionDepuisSavoir(admin, p.owner_id, sf, "planifie");
     await admin.from("planifications").update({ derniere_execution: new Date().toISOString() }).eq("id", p.id);
-    lances++;
+    if (missionId) lances++;
   }
   return lances;
 }

@@ -1,5 +1,5 @@
 import { IconeMetier } from "@/components/IconeMetier";
-import { AlarmClock, ChevronDown, ChevronRight, Clock, Euro, Glasses, Hand, ListChecks, ListTodo, Mail, Play, RefreshCw, TriangleAlert } from "lucide-react";
+import { AlarmClock, ChevronDown, ChevronRight, Clock, Euro, FolderSearch, Glasses, Hand, ListChecks, ListTodo, Mail, Play, Plus, RefreshCw, Search, Store, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { AGENTS } from "@/lib/agents/definitions";
@@ -7,12 +7,32 @@ import { Depot } from "@/components/Depot";
 import { ListePaginee } from "@/components/ListePaginee";
 import { Tache, type TacheRow } from "@/components/Tache";
 import { lancerTacheMiya, releverMaintenant, supprimerDoublons } from "../actions";
+import { ETAPE_LIBELLE } from "@/lib/dossiers";
+import { messageTacheSansAcces } from "@/lib/acces-tableau";
+import "./tableau.css";
 
 const euros = (n: number) => n.toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
 
-export default async function TableauDeBord({ searchParams }: { searchParams: Promise<{ manque?: string }> }) {
-  const { manque } = await searchParams;
+/**
+ * Rubrique de la fiche dossier où l'on demande la suite à Miya : la conversation du dossier (« Écrivez à Miya ce qu'il faut
+ * faire sur ce dossier »), à l'écran dès l'arrivée. La carte « Demander à Miya » de la vue d'ensemble n'a pas d'ancre.
+ */
+const RUBRIQUE_DEMANDER = "conversation";
+/** Nombre de dossiers montrés par la recherche « Dossier existant » ; un de plus est lu pour savoir s'il y en a d'autres. */
+const RESULTATS = 8;
+const nettoyer = (s: string) => s.replace(/[%_,()*"\\]/g, "").trim();
+const jour = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(iso));
+
+export default async function TableauDeBord({ searchParams }: { searchParams: Promise<{ manque?: string; motif?: string; tache?: string; dossier?: string }> }) {
+  const { manque, motif, tache, dossier } = await searchParams;
   const { supabase } = await requireUser();
+  // « Dossier existant » : recherche parmi les dossiers du magasin (nom du client ou n° de PEC), les plus récents d'abord
+  const recherche = nettoyer(dossier ?? "");
+  const { data: trouves, error: erreurRecherche } = recherche.length >= 2
+    ? await supabase.from("dossiers").select("id, titre, type, etape, parent_id, updated_at")
+      .or(`titre.ilike.%${recherche}%,champs->>numero_pec.ilike.%${recherche}%`)
+      .order("updated_at", { ascending: false }).limit(RESULTATS + 1)
+    : { data: null, error: null };
   // Les tâches de Miya publiées « à la demande » : ce que l'opticien peut lancer d'ici
   const { data: tachesMiya } = await supabase.from("savoir_faire").select("id, titre, site, description")
     .eq("publie", true).eq("declencheur", "manuel").order("titre");
@@ -26,6 +46,8 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
     supabase.from("missions").select("id, titre, statut").in("statut", ["prise_en_main", "en_cours", "en_attente"]).order("created_at").limit(5),
   ]);
 
+  // Accès absent ou non utilisé : le message exact, si l'adresse donne le motif et la tâche (sinon le message d'avant)
+  const messageManque = manque ? messageTacheSansAcces(motif, tachesMiya?.find((t) => t.id === tache)) : null;
   const du = (impayes ?? []).reduce((s, f) => s + Number(f.montant_ttc) - Number(f.montant_paye), 0);
   const retard = (impayes ?? []).filter((f) => f.statut === "en_retard");
   const pieces = (stock ?? []).reduce((s, m) => s + m.quantite, 0);
@@ -50,6 +72,66 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
           <ChevronRight {...I} />
         </Link>
       ))}
+
+      <section className="section tableau-confier" id="confier" aria-labelledby="titre-confier">
+        <div className="section-tete">
+          <div>
+            <h2 id="titre-confier">Confier une tâche à Miya</h2>
+            <p className="page-sous">Pour un nouveau client, un dossier déjà ouvert ou une tâche du magasin.</p>
+          </div>
+        </div>
+        <div className="confier-entrees">
+          <Link href="/espace/vente" className="carte-action">
+            <span className="tuile-icone"><Plus {...I} /></span>
+            <strong>Nouvelle vente</strong>
+            <span className="muted">Un nouveau client : ses pièces, sa mutuelle et où en est son dossier.</span>
+          </Link>
+          <div className="carte-action" id="dossier-existant">
+            <span className="tuile-icone"><FolderSearch {...I} /></span>
+            <strong>Dossier existant</strong>
+            <span className="muted">Retrouvez un dossier du magasin, puis demandez la suite à Miya depuis sa fiche.</span>
+            <form action="/espace/tableau#dossier-existant" className="confier-recherche" role="search">
+              <label className="champ-recherche">
+                <Search size={20} strokeWidth={1.75} aria-hidden />
+                <input name="dossier" defaultValue={dossier ?? ""} placeholder="Nom ou n° de PEC" aria-label="Chercher un dossier : nom du client ou n° de PEC" required minLength={2} />
+              </label>
+              <button className="secondary">Chercher</button>
+            </form>
+          </div>
+          <a href="#taches-magasin" className="carte-action">
+            <span className="tuile-icone"><Store {...I} /></span>
+            <strong>Tâche du magasin</strong>
+            <span className="muted">Une tâche sans client, par exemple contrôler les prises en charge en attente. Aucune vente n&apos;est créée.</span>
+          </a>
+        </div>
+        {dossier !== undefined && (
+          <div className="carte confier-resultats" role="status">
+            {erreurRecherche ? <p className="error" role="alert">La recherche n&apos;a pas abouti. Réessayez dans un instant.</p>
+              : recherche.length < 2 ? <p className="muted">Écrivez au moins deux lettres du nom du client.</p>
+              : !trouves?.length ? (
+                <p className="muted">Aucun dossier ne correspond à « {recherche} ». Pour un nouveau client, passez par <Link href="/espace/vente">Nouvelle vente</Link>.</p>
+              ) : (
+                <>
+                  <h3>{trouves.length > RESULTATS
+                    ? `Les ${RESULTATS} dossiers les plus récents pour « ${recherche} »`
+                    : `${trouves.length} dossier${trouves.length > 1 ? "s" : ""} pour « ${recherche} »`}</h3>
+                  <ul className="lignes">
+                    {trouves.slice(0, RESULTATS).map((d) => (
+                      <li key={d.id}>
+                        <span className="ligne-texte">
+                          <strong>{d.titre}</strong>
+                          <small>{d.type ?? "Lunettes"}{d.parent_id ? " (sous-dossier)" : ""} · {ETAPE_LIBELLE[d.etape] ?? d.etape} · mis à jour le {jour(d.updated_at)}</small>
+                        </span>
+                        <Link href={`/espace/dossiers/${d.id}#${RUBRIQUE_DEMANDER}`} className="btn secondaire petit">Demander à Miya <ChevronRight size={16} strokeWidth={1.75} aria-hidden /></Link>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="muted"><Link href={`/espace/dossiers?q=${encodeURIComponent(recherche)}&clos=1`}>{trouves.length > RESULTATS ? "Voir tous ces dossiers dans la liste" : "Voir ces dossiers dans la liste"}</Link></p>
+                </>
+              )}
+          </div>
+        )}
+      </section>
 
       <section className="stats" aria-label="Chiffres du jour">
         <Link href="/espace/a-traiter" className="stat"><span className="stat-libelle"><ListTodo size={16} strokeWidth={1.75} aria-hidden />Tâches à faire</span><span className="stat-valeur">{erreurTaches ? "—" : totalTaches ?? taches?.length ?? 0}</span></Link>
@@ -91,14 +173,16 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
         </section>
       </div>
 
-      <section className="section tableau-taches-miya" aria-labelledby="titre-taches-miya">
+      <section className="section tableau-taches-miya" id="taches-magasin" aria-labelledby="titre-taches-miya">
         <div className="section-tete">
           <div>
             <h2 id="titre-taches-miya">Demander une tâche à Miya</h2>
             <p className="page-sous">Les tâches prêtes à lancer pour votre magasin.</p>
           </div>
         </div>
-        {manque && <p className="notice attention" role="alert"><TriangleAlert {...I} /><span className="notice-texte">Ajoutez d&apos;abord votre accès « {manque} » dans <Link href="/espace/acces">Sites et accès</Link>, puis relancez la tâche.</span></p>}
+        {manque && (messageManque
+          ? <p className="notice attention" role="alert"><TriangleAlert {...I} /><span className="notice-texte">{messageManque} <Link href="/espace/acces">Ouvrir Sites et accès</Link></span></p>
+          : <p className="notice attention" role="alert"><TriangleAlert {...I} /><span className="notice-texte">Ajoutez d&apos;abord votre accès « {manque} » dans <Link href="/espace/acces">Sites et accès</Link>, puis relancez la tâche.</span></p>)}
         {tachesMiya?.length ? (
           <div className="cartes-action">
             {tachesMiya.map((t) => (
@@ -111,7 +195,7 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
               </form>
             ))}
           </div>
-        ) : <p className="muted">Aucune tâche disponible pour l&apos;instant. Pour un client, passez par <Link href="/espace/vente">Nouvelle vente</Link> ou sa fiche dossier.</p>}
+        ) : <p className="muted">Aucune tâche du magasin n&apos;est encore prête à lancer pour votre magasin. Les tâches sans client, comme le contrôle des prises en charge en attente, apparaîtront ici dès qu&apos;elles seront disponibles. Pour un client, passez par <Link href="/espace/vente">Nouvelle vente</Link> ou sa fiche dossier.</p>}
       </section>
 
       <details className="depliable">

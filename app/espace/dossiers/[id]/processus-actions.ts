@@ -3,11 +3,18 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
-import { etapesSuivies, prochaineEtape } from "@/lib/processus/suivi";
+import { etapesPerdues, etapesSuivies, parcoursInchange, prochaineEtape } from "@/lib/processus/suivi";
 import { entrainementAutorise, lireEntrainement, verifierOrigineAcces } from "@/lib/procedures/entrainement";
 import { etapesDe } from "@/lib/taches-miya";
 import { cleExigence, combinerPlans, conditionsManquantes, exigencesPoints, instantaneProcessus, pointsDisponibles, type ParcoursPoints, type PlanProcessus } from "@/lib/points-depart";
 import type { ChoixVente } from "@/lib/vente";
+import { bilanRecalcul, informationsDuMoment, MISSION_ACTIVE, modeLancementEtape, operationsDeLEtape, planRecalcule } from "@/lib/lancement-etape";
+import type { OperationsMission } from "@/lib/garde-mission";
+import { missionDepuisSavoir } from "@/lib/savoirs";
+import { chercherAcces } from "@/lib/missions";
+import { messageAccesManquant } from "@/lib/versions-action";
+import { instructionsDeReprise } from "@/lib/reprise-mission";
+import { refusDuMagasin } from "@/lib/formulaire-etape";
 import { z } from "zod";
 
 export async function avancerProcessus(dossier: string, idEtape: string, form: FormData) {
@@ -21,8 +28,10 @@ export async function avancerProcessus(dossier: string, idEtape: string, form: F
   const contenu = d.data?.champs as { parcours_points?: ParcoursPoints; vente?: { processus?: { plan?: PlanProcessus } } } | undefined;
   const plan = contenu?.parcours_points?.processus.plan ?? contenu?.vente?.processus?.plan;
   if (d.error || ms.error || observations.error || !plan) return { ok: false, message: "Le parcours enregistré n’est pas accessible." };
-  const etapes = etapesSuivies(dossier, plan);
-  const etape = prochaineEtape(etapes, new Map((ms.data ?? []).map((m) => [m.id, m.statut])), new Set((observations.data ?? []).map((o) => o.id)));
+  const confirmees = new Set((observations.data ?? []).map((o) => o.id as string));
+  // Même découpage que la fiche : le pilote garde celui d'avant, une sous-étape déjà confirmée garde son suivi
+  const etapes = etapesSuivies(dossier, plan, { pilote: entrainementAutorise(user.id), confirmees });
+  const etape = prochaineEtape(etapes, new Map((ms.data ?? []).map((m) => [m.id, m.statut])), confirmees);
   if (!etape || etape.id !== idEtape) return { ok: false, message: "L’étape en cours a changé. Rechargez le dossier." };
   const mission = ms.data?.find((m) => m.id === idEtape);
   if (mission && !["echec", "annulee", "besoin_humain"].includes(mission.statut)) redirect(`/espace/missions/${mission.id}`);
@@ -31,23 +40,34 @@ export async function avancerProcessus(dossier: string, idEtape: string, form: F
     return { ok: false, message: "Vérifiez d’abord les actions déjà réalisées dans la mission." };
   }
   const confirmation = form.get("confirmer") === "on";
-  if (confirmation && !etape.methode && !etape.blocage) {
+  // Hors pilote, une étape à action que le magasin fait lui-même (« Je m’en occupe ») se confirme aussi à la main
+  const parLeMagasin = confirmation && !!etape.methode && !etape.blocage && !entrainementAutorise(user.id)
+    && await refusLu(supabase, user.id, plan, etape);
+  if (confirmation && !etape.blocage && (!etape.methode || parLeMagasin)) {
     const { error } = await supabase.from("observations").insert({
       id: idEtape, dossier_id: dossier, auteur: "opticien", agent_id: "suivi_processus",
-      texte: form.get("ignorer") === "on" && etape.mode === "facultative"
+      texte: parLeMagasin ? `Étape faite par l’opticien (« Je m’en occupe ») et confirmée : ${etape.libelle}`
+        : form.get("ignorer") === "on" && etape.mode === "facultative"
         ? `Étape facultative passée : ${etape.libelle}` : `Étape confirmée par l’opticien : ${etape.libelle}`,
     });
     if (error && error.code !== "23505") return { ok: false, message: "La confirmation n’a pas été enregistrée." };
     revalidatePath(`/espace/dossiers/${dossier}`);
     return { ok: true, message: "Suite du processus mise à jour." };
   }
-  if (etape.blocage || !etape.methode?.formation || !entrainementAutorise(user.id)) {
+  // Le rejeu surveillé reste réservé au magasin pilote ; ailleurs, l'action de l'étape part en mission ordinaire
+  const mode = modeLancementEtape(etape, entrainementAutorise(user.id));
+  if (mode === "bloquee" || mode === "confirmation" || !etape.methode) {
     return { ok: false, message: etape.blocage ?? "Cette étape nécessite une méthode surveillée validée pour ce magasin." };
   }
-  if (ms.data?.some((m) => ["en_attente", "en_cours", "prise_en_main", "a_valider"].includes(m.statut))) {
+  if (ms.data?.some((m) => MISSION_ACTIVE.includes(m.statut))) {
     return { ok: false, message: "Une mission est déjà active ou en attente sur ce dossier." };
   }
   const reference = String(form.get("reference") ?? "").trim();
+  if (mode === "ordinaire") {
+    if (reference.length > 200) return { ok: false, message: "La référence est trop longue." };
+    return lancerEtapeOrdinaire(supabase, user.id, dossier, idEtape, etape.methode, reference, mission ?? null,
+      operationsDeLEtape(plan, etape.methode.id));
+  }
   if (!reference || reference.length > 200) return { ok: false, message: "Saisissez la référence à rechercher." };
   const methode = etape.methode;
   const [tache, demo] = await Promise.all([
@@ -87,6 +107,52 @@ export async function avancerProcessus(dossier: string, idEtape: string, form: F
     return { ok: false, message: "La mission n’a pas démarré. Aucune action n’a été effectuée." };
   }
   redirect(`/espace/missions/${idEtape}`);
+}
+
+type Db = Awaited<ReturnType<typeof requireUser>>["supabase"];
+
+/** Les autorisations du magasin connecté refusent-elles de lancer cette étape (« Je m’en occupe ») ? */
+async function refusLu(supabase: Db, ownerId: string, plan: PlanProcessus, etape: { methode?: { id: string; titre: string } }) {
+  const { data: mag } = await supabase.from("magasins").select("autonomie, parametres").eq("owner_id", ownerId).maybeSingle();
+  return !!mag && !!refusDuMagasin(plan, etape, mag.parametres as Record<string, unknown> | null, mag.autonomie as string | null);
+}
+
+/**
+ * Lancement ordinaire d'une étape (tout magasin autre que le pilote) : la mission de cette seule action, sur ce
+ * dossier, sous l'identifiant de l'étape pour le suivi. Elle emporte le dossier et les autorisations du magasin.
+ * Une mission de l'étape arrêtée (échec, annulée, attend l'opticien) repart, avec la consigne de reprise prudente.
+ */
+async function lancerEtapeOrdinaire(
+  supabase: Db, ownerId: string, dossier: string, idEtape: string, methode: { id: string; titre: string },
+  reference: string, mission: { id: string; statut: string; donnees: unknown; updated_at: string } | null,
+  operations: OperationsMission | null,
+) {
+  if (mission) {
+    if ((mission.donnees as { entrainement_rejeu?: unknown } | null)?.entrainement_rejeu) {
+      return { ok: false, message: "Cette étape a été préparée en rejeu surveillé : elle ne peut pas repartir en mission ordinaire." };
+    }
+    const { data: m } = await supabase.from("missions").select("instructions").eq("id", mission.id).eq("owner_id", ownerId).maybeSingle();
+    const { data: relancee } = await supabase.from("missions").update({
+      statut: "en_attente", tentatives: 0, instructions: instructionsDeReprise(m?.instructions as string | null), updated_at: new Date().toISOString(),
+    }).eq("id", mission.id).eq("owner_id", ownerId).eq("statut", mission.statut).eq("updated_at", mission.updated_at).select("id").maybeSingle();
+    if (!relancee) return { ok: false, message: "La mission de cette étape a changé. Rechargez le dossier." };
+    if (reference) await supabase.from("commandes_mission").insert({ mission_id: mission.id, type: "consigne", donnees: { texte: `Référence à rechercher : ${reference}` } });
+    redirect(`/espace/missions/${mission.id}`);
+  }
+  const { data: action } = await supabase.from("savoir_faire").select("id, titre, procedure, site")
+    .eq("id", methode.id).eq("statut", "valide").maybeSingle();
+  if (!action) return { ok: false, message: "L’action de cette étape n’est plus disponible. Écrivez à Miya dans la conversation du dossier." };
+  // Même recherche d'accès que partout : ce magasin seulement, jamais un accès au hasard
+  const choix = await chercherAcces(supabase, ownerId, { site: action.site as string | null });
+  if (!choix.acces) return { ok: false, message: messageAccesManquant(action.titre as string, action.site as string | null, choix.motif) };
+  const missionId = await missionDepuisSavoir(supabase, ownerId,
+    { id: action.id as string, titre: action.titre as string, procedure: (action.procedure as string | null) ?? "", acces_id: choix.acces.id },
+    "manuel", dossier, "", [], undefined,
+    // Les autorisations du magasin portent sur l'opération du parcours : « Je m'en occupe » → aucune mission
+    { id: idEtape, complement: reference ? `Référence à rechercher pour cette étape : ${reference}` : "", operations });
+  revalidatePath(`/espace/dossiers/${dossier}`);
+  if (!missionId) return { ok: false, message: "Miya n’a pas lancé cette étape : le motif est écrit dans la conversation du dossier." };
+  redirect(`/espace/missions/${missionId}`);
 }
 
 export async function demarrerPoints(dossier: string, form: FormData) {
@@ -139,4 +205,75 @@ export async function demarrerPoints(dossier: string, form: FormData) {
   if (enregistre.error || !enregistre.data) return { ok: false, message: "Le dossier a changé. Rechargez-le avant de réessayer." };
   revalidatePath(`/espace/dossiers/${dossier}`);
   return { ok: true, message: "Parcours prêt. Vous pouvez effectuer la première étape." };
+}
+
+/**
+ * Parcours bloqué : Miya reconstruit le plan du dossier avec les accès, les méthodes et les informations du moment.
+ * Les étapes déjà confirmées ou réalisées gardent leur suivi ; le reste du dossier n'est pas touché ; aucune mission
+ * n'est lancée.
+ */
+export async function recalculerParcours(dossier: string) {
+  const { supabase, user } = await requireUser();
+  if (!z.uuid().safeParse(dossier).success) return { ok: false, message: "Dossier introuvable." };
+  const [d, ms, observations] = await Promise.all([
+    supabase.from("dossiers").select("champs, updated_at").eq("id", dossier).eq("owner_id", user.id).maybeSingle(),
+    supabase.from("missions").select("id, statut").eq("owner_id", user.id).eq("dossier_id", dossier),
+    supabase.from("observations").select("id").eq("dossier_id", dossier).eq("agent_id", "suivi_processus"),
+  ]);
+  if (d.error || ms.error || observations.error || !d.data) return { ok: false, message: "Ce dossier n’est pas accessible." };
+  type Vente = ChoixVente & { processus?: ParcoursPoints["processus"] | null; informations?: Record<string, string>; points?: { id: string; dejaRealise?: string }[] };
+  const champs = (d.data.champs ?? {}) as { parcours_points?: ParcoursPoints; vente?: Vente } & Record<string, unknown>;
+  const depuisPoints = !!champs.parcours_points;
+  const ancien = champs.parcours_points?.processus ?? champs.vente?.processus;
+  const points = depuisPoints ? champs.parcours_points!.points : champs.vente?.points ?? [];
+  if (!ancien?.plan || !points.length) return { ok: false, message: "Aucun parcours à recalculer pour ce dossier." };
+
+  const [configures, catalogue, methodes, acces] = await Promise.all([
+    supabase.from("points_depart").select("id, processus_id, deja_realise").in("id", points.map((p) => p.id)),
+    supabase.from("savoir_faire").select("id, titre, site, declencheur, procedure, etapes, updated_at, owner_id, publie").eq("statut", "valide"),
+    supabase.from("methodes_competences").select("*"),
+    supabase.from("acces").select("nom").eq("owner_id", user.id),
+  ]);
+  if (configures.error || catalogue.error || methodes.error || acces.error) {
+    return { ok: false, message: "Impossible de vérifier le parcours et les accès du magasin." };
+  }
+  const vente = champs.vente?.equipement ? champs.vente : null;
+  const informations = informationsDuMoment(depuisPoints ? champs.parcours_points!.informations : champs.vente?.informations, champs);
+  const instantanes = [];
+  for (const point of points) {
+    const conf = configures.data?.find((c) => c.id === point.id);
+    const tache = conf && catalogue.data?.find((t) => t.id === conf.processus_id && (t.owner_id === user.id || t.publie));
+    if (!conf || !tache) return { ok: false, message: "Un processus de ce parcours n’est plus disponible. Écrivez à Miya dans la conversation du dossier." };
+    // Ce qui était déjà réalisé au départ de la vente reste celui de la vente ; sinon, celui du point de départ
+    const dejaRealise = (!depuisPoints && "dejaRealise" in point ? point.dejaRealise : undefined) ?? (conf.deja_realise as string | null) ?? "";
+    instantanes.push(instantaneProcessus(tache, catalogue.data ?? [], methodes.data ?? [],
+      (acces.data ?? []).map(({ nom }) => nom as string), user.id, vente, informations, dejaRealise));
+  }
+  const nouveau = combinerPlans(instantanes.map(({ plan }) => plan), ancien.plan.titre);
+  // Étapes déjà confirmées par l'opticien ou réalisées par une mission terminée
+  const faites = new Set([
+    ...(observations.data ?? []).map((o) => o.id as string),
+    ...(ms.data ?? []).filter((m) => m.statut === "terminee").map((m) => m.id as string),
+  ]);
+  const r = planRecalcule(ancien.plan, nouveau, dossier, faites);
+  // Contrôle aussi avec le découpage affiché sur la fiche (une action jamais montrée peut y être une seule étape)
+  const perdues = r.plan ? etapesPerdues(dossier, ancien.plan, r.plan, faites, { pilote: entrainementAutorise(user.id), confirmees: faites }) : r.perdues;
+  if (!r.plan || perdues.length) {
+    return { ok: false, message: `Le parcours a changé depuis les étapes déjà faites (${perdues.join(", ")}) : Miya ne le remplace pas, pour ne pas perdre leur suivi. Écrivez à Miya dans la conversation du dossier.` };
+  }
+  const processus = { plan: r.plan, indisponibles: [...new Set(instantanes.flatMap(({ indisponibles }) => indisponibles))] };
+  // Rien n'a changé : le bilan s'affiche sous le bouton seulement, sans réécrire le dossier ni la conversation
+  if (parcoursInchange(ancien, processus)) return { ok: true, message: bilanRecalcul(dossier, r.plan, faites) };
+  // Fusion : seul le parcours change, toutes les autres clés du dossier restent
+  const suite = depuisPoints
+    ? { ...champs, parcours_points: { ...champs.parcours_points!, processus } }
+    : { ...champs, vente: { ...champs.vente!, processus } };
+  const { data: maj, error } = await supabase.from("dossiers").update({ champs: suite, updated_at: new Date().toISOString() })
+    .eq("id", dossier).eq("owner_id", user.id).eq("updated_at", d.data.updated_at).select("id").maybeSingle();
+  if (error || !maj) return { ok: false, message: "Le dossier a changé. Rechargez-le avant de réessayer." };
+  const bilan = bilanRecalcul(dossier, r.plan, faites);
+  // Le bilan reste lisible dans la conversation, même quand le bandeau « Parcours bloqué » disparaît
+  await supabase.from("observations").insert({ owner_id: user.id, dossier_id: dossier, auteur: "ia", texte: bilan });
+  revalidatePath(`/espace/dossiers/${dossier}`);
+  return { ok: true, message: bilan };
 }

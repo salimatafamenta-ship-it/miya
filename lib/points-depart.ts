@@ -26,8 +26,12 @@ export async function pointsDisponibles(db: SupabaseClient, magasin: string, con
     && (!contexte || !point.contexte || point.contexte === "tous" || point.contexte === contexte));
 }
 
+/**
+ * Les départs dont la condition (« champ » = « valeur ») n'est pas remplie. Une colonne condition_information qui ne
+ * porte que les réglages fins (« Facultatif », « Requis si… ») n'est pas une condition : elle ne bloque rien.
+ */
 export function conditionsManquantes(points: readonly Pick<PointDepart, "nom" | "condition_information">[], informations: Readonly<Record<string, string>>) {
-  return points.filter((point) => point.condition_information
+  return points.filter((point) => point.condition_information?.champ
     && (!Object.hasOwn(informations, point.condition_information.champ)
       || informations[point.condition_information.champ] !== point.condition_information.valeur))
     .map((point) => point.nom);
@@ -44,7 +48,7 @@ export function choisirMethode(methodes: readonly Methode[], competence: string,
 }
 
 import { etapesDe, type Etape } from "./taches-miya";
-import { conditionVente, type ChoixVente } from "./vente";
+import { CONDITIONS_VENTE, conditionVente, type ChoixVente } from "./vente";
 
 export type TacheProcessus = {
   id: string; titre: string; site: string | null; declencheur: string;
@@ -67,6 +71,33 @@ export function actionsDepart(etapes: readonly Etape[], titres: ReadonlyMap<stri
 export function debutDepuis(texte: string, noms: readonly string[]) {
   const i = noms.findIndex((a) => texte.includes(`${MARQUE_DEPART}${a}.`));
   return i < 0 ? 0 : i;
+}
+
+/**
+ * Où Miya commence dans le parcours relié à un point de départ « J'ai déjà commencé » : l'action citée par
+ * « Miya commence à : … » dans le « déjà réalisé » et les actions qui la précèdent (faites par le magasin).
+ * null : aucun repère (ou repère sur la première action), tout le parcours reste à suivre.
+ */
+export function departDansParcours(etapes: readonly Etape[], titres: ReadonlyMap<string, string>, dejaRealise: string) {
+  const actions = actionsDepart(etapes, titres);
+  const i = debutDepuis(dejaRealise, actions.map((a) => a.nom));
+  return i > 0 ? { debut: actions[i].nom, faites: actions.slice(0, i).map((a) => a.nom) } : null;
+}
+
+/**
+ * La consigne « point de départ » écrite pour le robot, en tête de la procédure. Une vente lancée depuis « Nouvelle
+ * vente » ne lui envoie que les actions à partir de l'action de reprise (sansActionsFaites) : cette consigne lui dit,
+ * par leur nom, quelles actions le magasin a déjà faites. Sans repère, il vérifie chaque action avant de la faire.
+ */
+export function consigneDepartParcours(depart: { debut: string; faites: string[] } | null): string {
+  if (depart) {
+    return `Point de départ (plus fort que l'ordre de la procédure) : commence directement à l'action « ${depart.debut} ». ` +
+      `Les actions qui la précèdent (${depart.faites.map((n) => `« ${n} »`).join(", ")}) sont déjà faites par le magasin : ne les refais pas, ` +
+      "vérifie seulement dans le logiciel et sur la plateforme qu'elles existent.";
+  }
+  return "Point de départ : le magasin a déjà fait une partie de ce parcours. " +
+    "Avant chaque action de la procédure, vérifie dans le logiciel et sur la plateforme si elle est déjà faite : si oui, ne la refais pas et passe à la suivante. " +
+    "Aucune demande, commande ou facture déjà faite n'est rejouée.";
 }
 
 /**
@@ -129,11 +160,87 @@ export function instantaneProcessus(
   return { plan, indisponibles: [...indisponibles] };
 }
 
-export function exigencesPoints(points: readonly Pick<PointDepart, "requis" | "documents">[]) {
-  return {
-    informations: [...new Set(points.flatMap((point) => point.requis))],
-    documents: [...new Set(points.flatMap((point) => point.documents))],
+type CleCondition = keyof typeof CONDITIONS_VENTE;
+const objet = (x: unknown): Record<string, unknown> => (x && typeof x === "object" && !Array.isArray(x) ? x as Record<string, unknown> : {});
+
+/**
+ * Les réglages fins d'un départ, rangés par l'espace créateur dans condition_information.reglages : les champs
+ * « Facultatif » et les champs « Requis si… » avec leur condition (clés « info:<nom> » et « doc:<nom> »).
+ * Une valeur inconnue est ignorée.
+ */
+export function reglagesFins(conditionInformation: unknown): { facultatifs: string[]; requis_si: Record<string, CleCondition> } {
+  const r = objet(objet(conditionInformation).reglages);
+  const si = Object.entries(objet(r.requis_si))
+    .filter((e): e is [string, CleCondition] => typeof e[1] === "string" && Object.hasOwn(CONDITIONS_VENTE, e[1]));
+  return { facultatifs: Array.isArray(r.facultatifs) ? r.facultatifs.filter((x): x is string => typeof x === "string") : [], requis_si: Object.fromEntries(si) };
+}
+
+/** Un départ tel que ses exigences se lisent : colonnes « requis », « documents » et réglages fins. */
+export type PointExigences = { requis?: readonly string[] | null; documents?: readonly string[] | null; condition_information?: unknown };
+export type NiveauDemande = {
+  genre: "information" | "document"; nom: string;
+  /** Le niveau réglé par la créatrice (« Requis pour cette étape », « Requis si… », « Facultatif »). */
+  niveau: "requis" | "requis_si" | "facultatif"; si?: CleCondition;
+  /** Vrai si la vente ne peut pas être créée sans lui : requis, ou requis si… et la condition vaut pour cette vente. */
+  requis: boolean;
+};
+
+/**
+ * Ce que des départs demandent pour cette vente, champ par champ et pièce par pièce. « Requis si… » n'est requis que
+ * si sa condition vaut pour la vente (sans vente connue, il reste facultatif). Un champ demandé par deux départs
+ * garde le niveau le plus fort. Ce qui n'est nulle part est caché : rien n'est demandé en plus de « Nouvelle vente ».
+ */
+export function niveauxDemandes(points: readonly PointExigences[], vente?: ChoixVente | null): NiveauDemande[] {
+  const rang = (n: NiveauDemande) => (n.requis ? 2 : n.niveau === "requis_si" ? 1 : 0);
+  const liste = new Map<string, NiveauDemande>();
+  const ajouter = (n: NiveauDemande) => {
+    const cle = `${n.genre}:${n.nom}`;
+    const deja = liste.get(cle);
+    if (!deja || rang(n) > rang(deja)) liste.set(cle, n);
   };
+  const genreDe = (cle: string) => (cle.startsWith("info:") ? "information" as const : cle.startsWith("doc:") ? "document" as const : null);
+  for (const p of points) {
+    for (const nom of p.requis ?? []) ajouter({ genre: "information", nom, niveau: "requis", requis: true });
+    for (const nom of p.documents ?? []) ajouter({ genre: "document", nom, niveau: "requis", requis: true });
+    const fins = reglagesFins(p.condition_information);
+    for (const [cle, si] of Object.entries(fins.requis_si)) {
+      const genre = genreDe(cle);
+      if (genre) ajouter({ genre, nom: cle.slice(cle.indexOf(":") + 1), niveau: "requis_si", si, requis: !!vente && conditionVente(si, vente) });
+    }
+    for (const cle of fins.facultatifs) {
+      const genre = genreDe(cle);
+      if (genre) ajouter({ genre, nom: cle.slice(cle.indexOf(":") + 1), niveau: "facultatif", requis: false });
+    }
+  }
+  return [...liste.values()].filter((n) => n.nom.trim());
+}
+
+const nomsDemandes = (points: readonly PointExigences[], vente: ChoixVente | null | undefined, requis: boolean) => {
+  const niveaux = niveauxDemandes(points, vente).filter((n) => n.requis === requis);
+  return { informations: niveaux.filter((n) => n.genre === "information").map((n) => n.nom), documents: niveaux.filter((n) => n.genre === "document").map((n) => n.nom) };
+};
+
+/**
+ * Les informations et pièces sans lesquelles la vente n'est pas créée : requises, ou requises si… pour cette vente.
+ * Sans réglage fin, c'est exactement l'union des colonnes « requis » et « documents » des départs, comme avant.
+ */
+export function exigencesPoints(points: readonly PointExigences[], vente?: ChoixVente | null) {
+  return nomsDemandes(points, vente, true);
+}
+
+/** Les informations et pièces que les départs proposent sans les exiger (« Facultatif », « Requis si… » non rempli). */
+export function facultativesPoints(points: readonly PointExigences[], vente?: ChoixVente | null) {
+  return nomsDemandes(points, vente, false);
+}
+
+/**
+ * Les étapes d'un parcours sans les « faites » premières actions, celles que le magasin a déjà faites avant le point
+ * de départ (même découpage que actionsDepart et departDansParcours). Une étape de règles ou vide reste en place.
+ */
+export function sansActionsFaites<T extends Etape>(etapes: readonly T[], faites: number): T[] {
+  if (faites <= 0) return [...etapes];
+  const retirees = new Set<Etape>(actionsDepart(etapes, new Map()).slice(0, faites).map((a) => a.etape));
+  return etapes.filter((e) => !retirees.has(e));
 }
 
 export function cleExigence(type: "information" | "document", nom: string) {

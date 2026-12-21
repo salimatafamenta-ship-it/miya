@@ -28,7 +28,8 @@ export async function trouverSujet(db: SupabaseClient, id: string): Promise<Suje
 }
 
 /** Une réponse connue : sa valeur, d'où elle vient, quand. */
-export type Connaissance = { valeur: string | string[]; source: "opticien" | "deduit" | "appris" | "base"; date: string };
+// libelle et consigne : seulement pour une question ajoutée par la créatrice (« perso.… »), gardés à côté de la réponse
+export type Connaissance = { valeur: string | string[]; source: "opticien" | "deduit" | "appris" | "base"; date: string; libelle?: string; consigne?: string };
 export type Connaissances = Record<string, Connaissance>;
 
 const vide = (v: unknown) => v == null || v === "" || (Array.isArray(v) && !v.length);
@@ -78,15 +79,18 @@ export function connaissancesEnTexte(parametres: Record<string, unknown> | null 
     if (m && !labels.has(id)) { const q = sujetPlateforme(m[1]).questions.find((x) => x.id === id); if (q) labels.set(id, q.label); }
     // Réponses de fiche venues de l'inscription (suivi du paiement, verriers autorisés, passage d'une mutuelle…)
     if (!labels.has(id)) { const l = libelleReponseFiche(id); if (l) labels.set(id, l); }
+    // Question ajoutée par la créatrice : son libellé est gardé à côté de la réponse
+    if (!labels.has(id) && id.startsWith("perso.")) { const l = typeof c[id]?.libelle === "string" ? c[id].libelle!.trim() : ""; if (l) labels.set(id, l.slice(0, 200)); }
   }
   const lignes: string[] = [];
   for (const [id, k] of Object.entries(c)) {
     if (vide(k?.valeur) || !labels.has(id) || id.startsWith("mail.")) continue;
     const sujet = [...SUJET_PAR_ID.values()].find((s) => s.questions.some((q) => q.id === id));
     const titre = sujet?.titre ?? (id.startsWith("plateforme-") ? `Plateforme ${id.split(".")[0].slice("plateforme-".length)}`
-      : id.startsWith("verrier-") ? `Verrier ${id.split(".")[0].slice("verrier-".length)}` : "");
+      : id.startsWith("verrier-") ? `Verrier ${id.split(".")[0].slice("verrier-".length)}` : id.startsWith("perso.") ? "Question ajoutée" : "");
     const v = Array.isArray(k.valeur) ? k.valeur.join(", ") : k.valeur;
-    lignes.push(`- [${titre}] ${labels.get(id)} → ${v}${k.source === "deduit" ? " (déduit, à confirmer)" : k.source === "base" ? " (réglage de base de l'équipe Miya)" : ""}`);
+    const consigne = id.startsWith("perso.") && typeof k.consigne === "string" && k.consigne.trim() ? ` (ce que Miya doit en faire : ${k.consigne.trim().slice(0, 500)})` : "";
+    lignes.push(`- [${titre}] ${labels.get(id)} → ${v}${consigne}${k.source === "deduit" ? " (déduit, à confirmer)" : k.source === "base" ? " (réglage de base de l'équipe Miya)" : ""}`);
   }
   const savoir = lignes.length ? `Ce que Miya sait de ce magasin (réponses de l'opticien, à respecter) :\n${lignes.join("\n")}\n\n` : "";
   return savoir + mailsTypesEnTexte(c);
