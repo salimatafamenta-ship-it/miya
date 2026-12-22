@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { donneesAvecReglee, donneesSansReglee, fermerTachesMissionsReglees, marquerMissionReglee, noteReglee, reglerMissionsFacturation } from "../lib/missions-reglees";
+import { COLONNES_REGLEE, donneesAvecReglee, donneesSansReglee, fermerTachesMissionsReglees, marquerMissionReglee, noteReglee, reglerMissionsFacturation, sansMissionsReglees } from "../lib/missions-reglees";
 import { fermeturesMissionsReglees } from "../lib/taches-fermeture";
 import { missionReglee } from "../lib/fiche-dossier";
 import { PARCOURS } from "../lib/departs";
@@ -235,4 +235,34 @@ test("nettoyage de « À traiter » : même règle que la fiche, limité au maga
   assert.equal((tables.taches[0].lien as Ligne).ferme_auto, true);
   assert.equal(tables.missions[0].statut, "echec", "la mission garde son statut");
   assert.equal(await fermerTachesMissionsReglees(db, MOI, QUAND), 0);
+});
+
+test("listes (dossiers, « À traiter », pastille, anti-doublon) : sansMissionsReglees écarte les missions réglées, même règle que la fiche", async () => {
+  const tables: Record<string, Ligne[]> = {
+    dossiers: [{ id: "d1", owner_id: MOI, etape: "facture" }, { id: "d2", owner_id: MOI, etape: "devis" }, { id: "d9", owner_id: AUTRE, etape: "facture" }],
+    factures: [
+      { owner_id: MOI, dossier_id: "d1", numero: "7782", statut: "emise", created_at: "2026-12-22T10:00:00Z", details: { envoi_mutuelle: "envoyee" } },
+      { owner_id: AUTRE, dossier_id: "d9", numero: "9002", statut: "emise", created_at: "2026-12-22T10:00:00Z", details: { envoi_mutuelle: "envoyee" } },
+    ],
+  };
+  const db = fausseBase(tables);
+  const liste = [
+    // Facturation en échec, facture envoyée : réglée
+    { id: "m1", dossier_id: "d1", type: "executer_savoir_faire", titre: "Facturation · Vente prête à facturer", statut: "echec", savoir_faire_id: PARCOURS.facturer },
+    // « Besoin de vous » marquée « C'est réglé » (lecture à plat de donnees.reglee) : réglée
+    { id: "m2", dossier_id: "d2", type: "commander_verres", titre: "Commander les verres", statut: "besoin_humain", reglee: { par: "opticien", le: "2026-12-22T10:00:00Z" }, updated_at: "2026-12-22T09:00:00Z" },
+    // « Besoin de vous » sans réponse : gardée
+    { id: "m3", dossier_id: "d2", type: "commander_verres", titre: "Commander les verres", statut: "besoin_humain" },
+    // Une mission en cours n'est jamais écartée
+    { id: "m4", dossier_id: "d1", type: "executer_savoir_faire", titre: "Facturation", statut: "en_cours", savoir_faire_id: PARCOURS.facturer },
+    // Dossier d'un autre magasin : sa facture n'est pas lue, la mission reste
+    { id: "m9", dossier_id: "d9", type: "executer_savoir_faire", titre: "Facturation", statut: "echec", savoir_faire_id: PARCOURS.facturer },
+  ];
+  assert.deepEqual((await sansMissionsReglees(db, MOI, liste)).map((m) => m.id), ["m3", "m4", "m9"]);
+  // Lecture impossible : rien n'est caché
+  const panne = { from: () => { throw new Error("base injoignable"); } } as unknown as SupabaseClient;
+  assert.deepEqual((await sansMissionsReglees(panne, MOI, liste)).map((m) => m.id), ["m1", "m2", "m3", "m4", "m9"]);
+  // Aucune mission arrêtée : aucune lecture
+  assert.deepEqual((await sansMissionsReglees(panne, MOI, [liste[3]])).map((m) => m.id), ["m4"]);
+  assert.ok(COLONNES_REGLEE.includes("reglee:donnees->reglee") && COLONNES_REGLEE.includes("updated_at"));
 });

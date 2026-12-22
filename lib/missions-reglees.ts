@@ -163,6 +163,22 @@ export async function regleesDesMissions(db: SupabaseClient, ownerId: string, mi
 }
 
 /**
+ * Les colonnes de `missions` dont la règle « réglée » a besoin (lectures à plat de `donnees`). Une liste qui veut écarter
+ * les missions réglées (liste des dossiers, « À traiter », pastille du menu, anti-doublon) les met dans son select.
+ */
+export const COLONNES_REGLEE = "id, type, titre, statut, dossier_id, created_at, updated_at, numero:donnees->>numero, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, vente_point:donnees->vente->point->>id, reglee:donnees->reglee";
+
+/**
+ * `missions` sans les missions réglées (même règle que la fiche du dossier), dans le même ordre. Si une lecture échoue,
+ * la liste est rendue entière : rien n'est caché par erreur, l'écran reste comme avant.
+ */
+export async function sansMissionsReglees<T extends MissionDeListe>(db: SupabaseClient, ownerId: string, missions: readonly T[]): Promise<T[]> {
+  if (!missions.some((m) => (STATUTS_ARRETES as readonly string[]).includes(m.statut))) return [...missions];
+  const reglees = await regleesDesMissions(db, ownerId, missions).catch(() => null);
+  return reglees ? missions.filter((m) => !reglees.has(m.id)) : [...missions];
+}
+
+/**
  * Nettoyage de « À traiter » : les tâches d'état ouvertes des missions réglées sont fermées (statut « fait »,
  * lien.ferme_auto, lien.raison = la raison du réglage). Même règle que la fiche du dossier (missionReglee) : facture
  * entièrement faite, étape du dossier plus loin, dossier fini, ou « C'est réglé ». Jamais une tâche de l'opticien.
@@ -177,7 +193,7 @@ export async function fermerTachesMissionsReglees(db: SupabaseClient, ownerId: s
     const ids = [...new Set(taches.map(missionDeTache).filter((x): x is string => !!x))];
     if (!ids.length) return 0;
     const { data: missions, error: em } = await db.from("missions")
-      .select("id, type, titre, statut, dossier_id, created_at, updated_at, numero:donnees->>numero, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, vente_point:donnees->vente->point->>id, reglee:donnees->reglee")
+      .select(COLONNES_REGLEE)
       .eq("owner_id", ownerId).in("id", ids).in("statut", [...STATUTS_ARRETES]);
     if (em || !missions?.length) return 0;
     const trouvees = await regleesDesMissions(db, ownerId, missions as MissionDeListe[]);
