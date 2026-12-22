@@ -18,6 +18,9 @@ import { autresAvecMessagerie } from "@/lib/messagerie-mission";
 import { libelleEtapeDossier } from "@/lib/facture-logiciel";
 import { creerTache, fermerTachesDeMission } from "@/lib/taches-ecriture";
 import { tacheDeConversation } from "@/lib/taches-conversation";
+import { nomsDuDossier, type PecMission } from "@/lib/contexte-dossier";
+import { ligneSitesDuDossier } from "@/lib/sites-dossier";
+import { CONSIGNE_A_FORMER } from "@/lib/tache-confier";
 
 const SYSTEM = `Tâche : l'opticien vient d'écrire un commentaire dans le fil d'un dossier client.
 Tu es Miya, son assistante : lis le commentaire avec tout le contexte du dossier et AGIS.
@@ -31,7 +34,10 @@ Ce que tu peux faire (une seule action principale) :
 - "agent" : lancer un assistant (devis, facture, prise en charge, commande de verres…) → donne son
   id et ses entrées. Pour reprendre un assistant qui a échoué, reprends les entrées de la tâche de
   blocage en les complétant avec le commentaire.
-- "tache_miya" : lancer une tâche navigateur publiée → donne son id.
+- "tache_miya" : lancer une tâche navigateur sur ce dossier → donne son id. Choisis-la dès que l'opticien demande
+  quelque chose qu'une tâche de la liste sait faire (« va facturer sur le site »), même si les missions précédentes
+  sont terminées : une nouvelle mission part, avec le logiciel, la messagerie et les sites de ce dossier
+  (voir « Sites de ce dossier »). Une seule tâche par réponse.
 - "aucune" : simple note pour l'équipe, question à laquelle tu réponds, ou demande impossible.
 
 En plus, si le commentaire le dit clairement : mets à jour les champs du dossier (liste vide = rien à changer),
@@ -42,7 +48,10 @@ Champ « reponse » : ce que tu écris dans le fil, court, en t'adressant à l'o
 « C'est noté… »). Si le commentaire est une simple note entre collègues qui ne te demande rien,
 mets repondre = false. N'invente jamais une donnée.
 
-${CONSIGNE_MOYENS}`;
+${CONSIGNE_MOYENS}
+- Exception : quand le site demandé a un accès enregistré dans « Sites & accès » et qu'une tâche de la liste sait
+  faire la demande, ne réponds pas que la mission n'y a pas accès (« la mission n'a accès qu'à… ») : lance cette
+  tâche ("tache_miya"). Si aucune tâche ne sait le faire, dis-le simplement.`;
 
 const SCHEMA = z.object({
   repondre: z.boolean(),
@@ -95,14 +104,20 @@ export async function reagirAuCommentaire(
     return {};
   }
   const titreDossier = d.titre as string;
-  const [{ data: obs }, { data: missions }, { data: taches }, { data: docs }, { data: savoirs }] = await Promise.all([
+  // La créatrice (rôle posé par le serveur) peut aussi lancer ses tâches non publiées, sur un dossier de son magasin
+  const createur = await estCreatrice(db, ownerId);
+  const [{ data: obs }, { data: missions }, { data: taches }, { data: docs }, { data: savoirs }, { data: dernierePec }] = await Promise.all([
     db.from("observations").select("auteur, agent_id, texte, created_at").eq("dossier_id", dossierId)
       .order("created_at", { ascending: false }).limit(20),
     db.from("missions").select("id, titre, statut, type, created_at, updated_at, acces_id, autres_acces_ids, document_ids").eq("dossier_id", dossierId)
       .order("created_at", { ascending: false }).limit(10),
     db.from("taches").select("titre, detail, type").eq("dossier_id", dossierId).eq("statut", "a_faire"),
     db.from("documents").select("nom, type, chemin").eq("dossier_id", dossierId).order("created_at", { ascending: false }).limit(10),
-    db.from("savoir_faire").select("id, titre, site, description").eq("publie", true),
+    createur
+      ? db.from("savoir_faire").select("id, titre, site, description, publie, owner_id").or(`publie.eq.true,owner_id.eq.${ownerId}`)
+      : db.from("savoir_faire").select("id, titre, site, description, publie, owner_id").eq("publie", true),
+    db.from("prises_en_charge").select("organisme, plateforme").eq("dossier_id", dossierId).eq("owner_id", ownerId)
+      .order("created_at", { ascending: false }).limit(1),
   ]);
 
   // Ce que les missions peuvent ouvrir et joindre : des noms seulement (jamais identifiant ni mot de passe)
@@ -128,7 +143,8 @@ export async function reagirAuCommentaire(
     `Tâches à faire :\n${(taches ?? []).map((t) => `- [${t.type}] ${t.titre}${t.detail ? ` — ${String(t.detail).slice(0, 600)}` : ""}`).join("\n") || "aucune"}`,
     `Documents joints : ${(docs ?? []).map((x) => x.nom).join(", ") || "aucun"}`,
     `Assistants disponibles :\n${AGENTS.map((a) => `- ${a.id} : ${a.titre} — entrées : ${a.champs.map((c) => `${c.name}${c.options ? ` (${c.options.join(" | ")})` : ""}`).join(", ") || "aucune"}`).join("\n")}`,
-    `Tâches navigateur publiées :\n${(savoirs ?? []).map((s) => `- id ${s.id} : ${s.titre}${s.site ? ` (${s.site})` : ""}`).join("\n") || "aucune"}`,
+    `Tâches navigateur publiées :\n${(savoirs ?? []).map((s) => `- id ${s.id} : ${s.titre}${s.site ? ` (${s.site})` : ""}${s.publie ? "" : " — à former, créatrice seule : Miya demandera avant chaque envoi"}`).join("\n") || "aucune"}`,
+    ligneSitesDuDossier(nomsDuDossier(d.champs, ((dernierePec ?? [])[0] as PecMission | undefined) ?? null), accesNommes),
   ].join("\n\n");
 
   // « Je confirme » juste après une demande de confirmation de Miya : valable pour cette demande seulement
@@ -220,14 +236,19 @@ export async function reagirAuCommentaire(
         return { missionId: res.missionId ?? null };
       }
       case "tache_miya": {
-        const { data: sf } = await db.from("savoir_faire").select("id, titre, procedure, site")
-          .eq("id", r.tache_miya_id ?? "").eq("publie", true).maybeSingle();
+        const { data: lue } = await db.from("savoir_faire").select("id, titre, procedure, site, publie, owner_id")
+          .eq("id", r.tache_miya_id ?? "").maybeSingle();
+        // Publiée : pour tous. Non publiée : la créatrice seule, sa propre tâche, sur ce dossier de son magasin (« à former »)
+        const aFormer = !!lue && !lue.publie && createur && lue.owner_id === ownerId;
+        const sf = lue && (lue.publie || aFormer) ? { id: lue.id as string, titre: lue.titre as string, procedure: lue.procedure as string, site: lue.site as string | null } : null;
         if (!sf) break;
         // Même recherche d'accès que « Demander à Miya » : les accès de ce magasin seulement, jamais un autre au hasard
         const choix = await chercherAcces(db, ownerId, { site: sf.site });
         if (!choix.acces) { await dire(messageAccesManquant(sf.titre, sf.site, choix.motif)); retenue = true; break; }
         // La mission emporte le dossier (informations, pièces, choix de la vente) et les autorisations du magasin
-        const id = await missionDepuisSavoir(db, ownerId, { ...sf, acces_id: choix.acces.id }, "manuel", dossierId);
+        // (les sites du dossier s'ajoutent dans missionDepuisSavoir ; « à former » : la consigne d'apprentissage en tête)
+        const id = await missionDepuisSavoir(db, ownerId, { ...sf, acces_id: choix.acces.id }, "manuel", dossierId, "", [], undefined,
+          aFormer ? { pointDeDepart: { actionsFaites: 0, consigne: CONSIGNE_A_FORMER } } : {});
         // Pas de mission (le magasin s'en occupe, ou la demande est déjà envoyée) : le motif est déjà dans le fil
         if (!id) retenue = true;
         return { missionId: id };
@@ -255,6 +276,16 @@ export async function reagirAuCommentaire(
     }).eq("id", id).eq("owner_id", ownerId).eq("statut", m.statut).select("id");
     // Mission relancée : ses anciennes tâches (échec, aide, prise en main) sont fermées, pas supprimées
     if (repartie?.length) await fermerTachesDeMission(db, ownerId, id, "La mission a été relancée depuis la conversation du dossier.");
+  }
+}
+
+/** Le compte connecté est-il la créatrice, sur son propre magasin ? Lecture impossible (client serveur) : non. */
+async function estCreatrice(db: SupabaseClient, ownerId: string): Promise<boolean> {
+  try {
+    const { data } = await db.auth.getUser();
+    return data.user?.id === ownerId && data.user?.app_metadata?.role === "admin";
+  } catch {
+    return false;
   }
 }
 

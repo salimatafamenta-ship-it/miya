@@ -104,3 +104,11 @@ test("procedureComplete : « Envoyer la facture à la mutuelle » a une version 
   // Sans choix de dossier : rien ne change
   assert.equal((await procedureComplete(db, "parcours"))?.versionsParSite, false);
 });
+
+test("conversation : la plateforme et la mutuelle du dossier, avec ou sans accès enregistré", async () => {
+  const { ligneSitesDuDossier } = await import("../lib/sites-dossier");
+  const texte = ligneSitesDuDossier({ plateformes: ["SP Santé"], mutuelles: ["Sogarep"] }, acces);
+  assert.match(texte, /^Sites de ce dossier :\n- SP Santé \(plateforme\) : accès enregistré/);
+  assert.match(texte, /- Sogarep \(mutuelle\) : aucun accès enregistré/);
+  assert.equal(ligneSitesDuDossier({ plateformes: [], mutuelles: [] }, acces), "Sites de ce dossier : aucune plateforme ni mutuelle nommée.");
+});

@@ -67,3 +67,19 @@ export function accesDesSitesDuDossier(
 /** Ce que l'opticien lit, une seule fois par dossier, quand le magasin n'a pas l'accès au site du dossier. */
 export const messageAccesDossierManquant = (site: string) =>
   `Ajoutez l'accès ${site} dans « Sites & accès » : sans lui, Miya ne peut pas aller sur ${site} pour ce dossier.`;
+
+/**
+ * Pour la conversation du dossier : la plateforme et la mutuelle du dossier, et si le magasin a leur accès. Une tâche
+ * qui en a besoin (emporteSitesDuDossier) les emporte ; l'assistant ne dit donc plus « la mission n'a accès qu'à… »
+ * quand l'accès existe. Des noms seulement, jamais un identifiant ni un mot de passe.
+ */
+export function ligneSitesDuDossier(noms: { plateformes: readonly string[]; mutuelles: readonly string[] }, acces: readonly AccesConnu[]): string {
+  const sites = acces.filter((a) => a.type !== "logiciel" && a.type !== "email");
+  const lignes = [
+    ...noms.plateformes.filter(siteNomme).map((nom) => ({ nom, genre: "plateforme" })),
+    ...noms.mutuelles.filter(siteNomme).map((nom) => ({ nom, genre: "mutuelle" })),
+  ].map(({ nom, genre }) => `- ${nom} (${genre}) : ${accesDeLaFiche(sites, { nom }).length
+    ? "accès enregistré dans « Sites & accès » ; une tâche de prise en charge, de facturation, de paiement ou de contrôle lancée maintenant sur ce dossier l'emporte"
+    : "aucun accès enregistré dans « Sites & accès »"}`);
+  return lignes.length ? `Sites de ce dossier :\n${lignes.join("\n")}` : "Sites de ce dossier : aucune plateforme ni mutuelle nommée.";
+}
