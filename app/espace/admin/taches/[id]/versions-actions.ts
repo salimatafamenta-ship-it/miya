@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireUser } from "@/lib/supabase/server";
-import { etapesDe } from "@/lib/taches-miya";
+import { etapesDe, procedureDepuisEtapes } from "@/lib/taches-miya";
 import { accesAUtiliser, accesDeLaFiche, estLieu, lireRegles, proposerRegles, SUJETS } from "@/lib/versions-action";
 import { accesDuMagasin } from "@/lib/acces-magasin";
 import { apprentissagesDe, etapesAEcrire, resultatValide } from "@/lib/apprentissage-site";
@@ -157,7 +157,10 @@ export async function validerApprentissageSite(pageId: string, missionId: string
   if (!v) return retour("apprentissage");
   if (v.publie) return retour("apprentissage_publiee");
   if (etapesDe(v).length) return retour("apprentissage_etapes");
-  const { error } = await supabase.from("savoir_faire").update({ etapes: etapesAEcrire(a) }).eq("id", versionId).eq("owner_id", user.id).eq("publie", false);
+  // Les étapes et leur procédure lisible (comme « Enregistrer » : sans procédure, l'essai et le catalogue l'écarteraient)
+  const etapes = etapesAEcrire(a);
+  const { error } = await supabase.from("savoir_faire").update({ etapes, procedure: procedureDepuisEtapes(etapes) })
+    .eq("id", versionId).eq("owner_id", user.id).eq("publie", false);
   if (error) return retour("apprentissage");
   await supabase.from("missions").update({ resultat: resultatValide(m.resultat, plateforme, new Date().toISOString()) }).eq("id", missionId).eq("owner_id", user.id);
   page(versionId); page(action.id as string); if (pageId !== versionId) page(pageId);

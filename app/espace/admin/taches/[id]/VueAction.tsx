@@ -205,6 +205,8 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
       {/* Temps 1 et 3 : le même formulaire, dont chaque moitié s'affiche à son temps */}
       <div data-temps={`nom ${tempsEtapes}`}>
         <EditeurTache
+          // Après « Valider l'apprentissage », l'éditeur repart des étapes écrites (sinon « Enregistrer » les effacerait)
+          key={apprise ? "apprise" : "edition"}
           tempsEtapes={tempsEtapes}
           replie={estAction}
           pied={estAction ? undefined : communValide

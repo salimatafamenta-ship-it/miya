@@ -22,8 +22,9 @@ export function ApprentissageEnFaisant({ pageId, propositions }: { pageId: strin
         <div key={`${p.missionId}-${p.a.plateforme}`} className="stack apprise-en-faisant">
           <h3>Ce que Miya a retenu en faisant le dossier {p.client}</h3>
           <p className="muted">
-            Sur {p.a.plateforme}{p.a.action ? `, pour « ${p.a.action} »` : ""}{date(p.a.le)}. Vous avez validé l’envoi, Miya l’a fait.
-            Aucune donnée du client n’est gardée : les valeurs saisies, les numéros, les dates et les montants sont masqués.
+            Sur {p.a.plateforme}{p.a.action ? `, pour « ${p.a.action} »` : ""}{date(p.a.le)}.{" "}
+            {p.a.envoi_valide ? "L’envoi a été validé (« Je valide ? »), puis Miya l’a fait." : "Aucun envoi validé pendant cette mission : relisez ces étapes, elles s’arrêtent peut-être avant l’envoi."}
+            {" "}Les valeurs saisies, les choix dans les listes, les noms, les numéros, les dates et les montants sont masqués : relisez quand même chaque ligne avant de valider.
           </p>
           <ol>{p.a.etapes.map((e, i) => <li key={i}>{e}</li>)}</ol>
           <BoutonConfirmer action={validerApprentissageSite.bind(null, pageId, p.missionId, p.a.plateforme)} className="btn primaire"
