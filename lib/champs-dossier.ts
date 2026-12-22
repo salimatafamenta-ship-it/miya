@@ -147,3 +147,140 @@ export function champPourDossier(c: ChampDossier, typeDossier: string | null | u
   const genre = genreDuDossier(typeDossier);
   return c.types.includes("tous") || genre === null || c.types.includes(genre);
 }
+
+// ---------------------------------------------------------------- Valeurs : saisie, affichage, corrections
+
+/** Ce qui s'affiche quand une valeur manque. */
+export const A_COMPLETER = "à compléter";
+/** Les valeurs saisies ou corrigées par l'opticien, avec leur date : `dossiers.champs.saisies_opticien[cle]`. */
+export const CLE_SAISIES = "saisies_opticien";
+export type SaisieOpticien = { le: string; valeur: string };
+
+const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
+
+/** Un nombre écrit à la française (« 1 234,56 », « 300 € », « 1.250,50 ») ou à l'anglaise (« 300.50 »), ou null. */
+export function lireNombre(v: unknown): number | null {
+  let s = texte(v).replace(/[\s\u00a0\u202f€]/g, "");
+  if (!s) return null;
+  // Écriture française : la virgule est la décimale, les points séparent les milliers (« 1.250 » = mille deux cent cinquante)
+  if (s.includes(",") || /^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "").replace(",", ".");
+  if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+/** Une date « JJ/MM/AAAA » (ou « J/M/AAAA », tirets, points) ou « AAAA-MM-JJ » qui existe au calendrier, rendue « AAAA-MM-JJ », ou null. */
+export function lireDate(v: unknown): string | null {
+  const t = texte(v);
+  let a: string, m: string, j: string;
+  const fr = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(t);
+  const iso = /^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/.exec(t);
+  if (fr) [, j, m, a] = fr; else if (iso) [, a, m, j] = iso; else return null;
+  const r = `${a}-${m.padStart(2, "0")}-${j.padStart(2, "0")}`;
+  const d = new Date(`${r}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === r ? r : null;
+}
+const decimales = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(".", ","));
+const jjmmaaaa = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+
+export type ValeurLue = { ok: true; valeur: string } | { ok: false; message: string };
+/**
+ * Une valeur saisie pour un champ, vérifiée selon son type et écrite comme elle sera enregistrée : montant et nombre
+ * à la française (« 1234,5 » → « 1234,50 »), date « AAAA-MM-JJ », choix parmi la liste, « Oui » ou « Non ». Vide = rien.
+ * `actuelle` : un choix déjà enregistré qui n'est plus dans la liste reste accepté (il n'est pas perdu).
+ */
+export function lireSaisie(c: Pick<ChampDossier, "nom" | "type" | "options">, brut: unknown, actuelle = ""): ValeurLue {
+  const v = texte(brut).replace(/\s+/g, " ");
+  if (!v) return { ok: true, valeur: "" };
+  switch (c.type) {
+    case "montant": case "nombre": {
+      const n = lireNombre(v);
+      if (n === null) return { ok: false, message: `${c.nom} : écrivez un ${c.type === "montant" ? "montant" : "nombre"}, par exemple ${c.type === "montant" ? "1250,50" : "2"}.` };
+      if (n < 0) return { ok: false, message: `${c.nom} : le ${c.type === "montant" ? "montant" : "nombre"} ne peut pas être négatif.` };
+      return { ok: true, valeur: c.type === "montant" ? decimales(n) : String(n).replace(".", ",") };
+    }
+    case "date": {
+      const d = lireDate(v);
+      return d ? { ok: true, valeur: d } : { ok: false, message: `${c.nom} : écrivez la date sous la forme JJ/MM/AAAA, par exemple 05/01/2027.` };
+    }
+    case "oui_non": {
+      const r = /^o(ui)?$/i.test(v) ? "Oui" : /^n(on)?$/i.test(v) ? "Non" : null;
+      return r ? { ok: true, valeur: r } : { ok: false, message: `${c.nom} : choisissez Oui ou Non.` };
+    }
+    case "choix":
+      return c.options.includes(v) || v === actuelle ? { ok: true, valeur: v } : { ok: false, message: `${c.nom} : choisissez une valeur de la liste.` };
+    default:
+      return v.length > 500 ? { ok: false, message: `${c.nom} : 500 caractères au plus.` } : { ok: true, valeur: v };
+  }
+}
+
+/** La valeur telle que l'opticien la lit : montant en euros, date JJ/MM/AAAA, sinon le texte enregistré ; vide = « à compléter ». */
+export function valeurAffichee(c: Pick<ChampDossier, "type">, brut: unknown): string {
+  const v = texte(brut);
+  if (!v) return A_COMPLETER;
+  if (c.type === "montant") { const n = lireNombre(v); return n === null ? v : n.toLocaleString("fr-FR", { style: "currency", currency: "EUR" }); }
+  if (c.type === "date") { const d = lireDate(v); return d ? jjmmaaaa(d) : v; }
+  return v;
+}
+/** La valeur dans la case de saisie : la date en JJ/MM/AAAA, le reste tel qu'enregistré. */
+export function valeurDeSaisie(c: Pick<ChampDossier, "type">, brut: unknown): string {
+  const v = texte(brut);
+  if (c.type === "date") { const d = lireDate(v); return d ? jjmmaaaa(d) : v; }
+  return v;
+}
+
+/** La marque d'une saisie de l'opticien sur ce champ, ou null. */
+export function saisieOpticien(champs: unknown, cle: string): SaisieOpticien | null {
+  const s = objet(objet(objet(champs)[CLE_SAISIES])[cle]);
+  return typeof s.le === "string" && s.le ? { le: s.le, valeur: texte(s.valeur) } : null;
+}
+
+export type ChangementChamp = { cle: string; nom: string; avant: string; apres: string };
+export type IssueSaisies = { champs: Record<string, unknown>; changements: ChangementChamp[]; erreurs: string[] };
+
+/**
+ * Ce que l'opticien a saisi dans un formulaire de la fiche, appliqué aux champs du dossier : seules les clés de la
+ * liste PRÉSENTES dans le formulaire sont lues (un champ non présenté garde sa valeur), chaque valeur est vérifiée
+ * selon son type, et chaque valeur changée est marquée (date et valeur) dans `saisies_opticien` : Miya ne l'écrase
+ * plus. Une valeur restée identique n'est ni réécrite ni marquée. Avec une erreur, rien n'est appliqué.
+ * Toutes les autres clés du dossier (vente, parcours, réponses…) restent telles quelles.
+ */
+export function appliquerSaisies(avant: unknown, liste: readonly ChampDossier[], formulaire: ReadonlyMap<string, string>, quand: Date): IssueSaisies {
+  const champs = { ...objet(avant) };
+  const saisies = { ...objet(champs[CLE_SAISIES]) };
+  const changements: ChangementChamp[] = [], erreurs: string[] = [];
+  for (const c of liste) {
+    if (!formulaire.has(c.cle) || cleReservee(c.cle)) continue;
+    const ancien = texte(champs[c.cle]);
+    const brut = texte(formulaire.get(c.cle));
+    // Valeur affichée inchangée (date réécrite JJ/MM/AAAA, montant tel qu'enregistré) : rien à faire
+    if (brut === ancien || brut === valeurDeSaisie(c, ancien)) continue;
+    const lue = lireSaisie(c, brut, ancien);
+    if (!lue.ok) { erreurs.push(lue.message); continue; }
+    if (lue.valeur === ancien) continue;
+    if (lue.valeur) champs[c.cle] = lue.valeur; else delete champs[c.cle];
+    saisies[c.cle] = { le: quand.toISOString(), valeur: lue.valeur } satisfies SaisieOpticien;
+    changements.push({ cle: c.cle, nom: c.nom, avant: ancien, apres: lue.valeur });
+  }
+  if (erreurs.length) return { champs: objet(avant), changements: [], erreurs };
+  if (changements.length) champs[CLE_SAISIES] = saisies;
+  return { champs, changements, erreurs };
+}
+
+export type EcritureMiya = { ecrire: boolean; note: string | null };
+/**
+ * Miya a lu une valeur pour un champ (dans le logiciel, sur une plateforme…). Elle l'écrit, sauf si l'opticien a saisi
+ * ou corrigé ce champ lui-même : sa valeur est gardée et, si Miya a lu autre chose, elle le dit dans la conversation
+ * (« J'ai lu 14265 dans le logiciel, vous aviez mis 14256 : je garde la vôtre. »).
+ */
+export function ecritureMiya(champs: unknown, c: Pick<ChampDossier, "cle" | "type">, lue: string, ou = "dans le logiciel"): EcritureMiya {
+  const marque = saisieOpticien(champs, c.cle);
+  if (!marque) return { ecrire: true, note: null };
+  const actuelle = texte(objet(champs)[c.cle]);
+  if (texte(lue) === actuelle) return { ecrire: false, note: null };
+  const lueAffichee = valeurAffichee(c, lue);
+  return {
+    ecrire: false,
+    note: actuelle ? `J'ai lu ${lueAffichee} ${ou}, vous aviez mis ${valeurAffichee(c, actuelle)} : je garde la vôtre.`
+      : `J'ai lu ${lueAffichee} ${ou}, vous aviez effacé ce champ : je le laisse vide.`,
+  };
+}

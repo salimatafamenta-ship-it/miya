@@ -1,7 +1,7 @@
 "use client";
 // Éditeur de la fiche du dossier : une rubrique à la fois (pastilles), la liste de ses champs à gauche, « Régler ce
 // champ » ou « Ajouter un champ » à droite. Chaque enregistrement part aussitôt (actions.ts) ; la page se recharge.
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronDown, ChevronUp, Plus } from "lucide-react";
 import {
@@ -28,6 +28,12 @@ export function EditeurFicheDossier({ champs, modifiable }: { champs: ChampDossi
   const [brouillon, setBrouillon] = useState<Brouillon | null>(null);
   const [message, setMessage] = useState<{ texte: string; erreur: boolean } | null>(null);
   const [enCours, lancer] = useTransition();
+  const reglage = useRef<HTMLElement>(null);
+  const cleOuverte = brouillon ? brouillon.cle ?? "nouveau" : "";
+  // Sur téléphone, le réglage est sous la liste : il est ramené à l'écran quand on choisit un champ
+  useEffect(() => {
+    if (cleOuverte && window.matchMedia("(max-width: 900px)").matches) reglage.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [cleOuverte]);
 
   const liste = champs.filter((c) => c.section === section);
   const choisi = brouillon?.cle ? champs.find((c) => c.cle === brouillon.cle) ?? null : null;
@@ -85,7 +91,7 @@ export function EditeurFicheDossier({ champs, modifiable }: { champs: ChampDossi
           </ul> : <p className="muted">Aucun champ dans cette rubrique.</p>}
         </section>
 
-        <section className="carte fd-reglage" aria-live="polite">
+        <section ref={reglage} className="carte fd-reglage" aria-live="polite">
           {message && <p className={message.erreur ? "error" : "fd-ok"} role={message.erreur ? "alert" : "status"}>{message.texte}</p>}
           {!brouillon ? <p className="muted">Choisissez un champ pour le régler{modifiable ? ", ou ajoutez-en un" : ""}.</p> : (
             <form className="stack" onSubmit={(e) => { e.preventDefault(); enregistrer(); }}>

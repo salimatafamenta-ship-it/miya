@@ -16,6 +16,9 @@ import { MenuDossier } from "./MenuDossier";
 import { ApercuConversation, FilMiya, SaisieMiya, type MessageFil } from "./ConversationDossier";
 import { FiltresDocuments } from "./FiltresDocuments";
 import { InfosDossier } from "./InfosDossier";
+import { ChampsDossier, type ChampVu } from "./ChampsDossier";
+import { champPourDossier, saisieOpticien, valeurAffichee, valeurDeSaisie, type ChampDossier, type SectionChamp } from "@/lib/champs-dossier";
+import { lireChampsDossier } from "@/lib/champs-dossier-serveur";
 import { CestRegle } from "./CestRegle";
 import { ArrowLeft, CheckCheck, ChevronDown, Copy, CornerDownRight, CornerLeftUp, Download, FileText, FileWarning, Hand, MonitorPlay, Play, Plus, RefreshCw } from "lucide-react";
 import Link from "next/link";
@@ -47,7 +50,7 @@ const LIBELLE_AGENT = new Map<string, string>([
 
 // Miya peut relancer un assistant depuis un commentaire : laisser le temps à Claude
 export const maxDuration = 300;
-import { CHAMPS, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER } from "@/lib/dossiers";
+import { ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER } from "@/lib/dossiers";
 import { confirmerFacturesEmises, MISSIONS_ARRETEES } from "@/lib/facture-emission";
 import { confirmerFactureDansLogiciel, enregistrerFactureDejaFaite, enregistrerFactureSansPlateforme, marquerFactureEnvoyee, marquerFactureeSurPlateforme, passerFactureSurPlateforme } from "./facture-actions";
 import { FormulaireAFacturer } from "./FormulaireAFacturer";
@@ -57,7 +60,7 @@ import { chargerFacturationPortail } from "@/lib/cartes-plateformes";
 import { nomsDuDossier, type PecMission } from "@/lib/contexte-dossier";
 import "./facture-logiciel.css";
 import { DirectDossier } from "@/components/DirectDossier";
-import { ajouterDocumentsDossier, ajouterTacheDossier, etatMission, missionActiveDuDossier, changerEtape, creerSousDossier, dupliquerDossier, lancerTacheMiya, majChamps, majPec, relancerMission, verifierEtReprendreMission } from "../../actions";
+import { ajouterDocumentsDossier, ajouterTacheDossier, etatMission, missionActiveDuDossier, changerEtape, creerSousDossier, dupliquerDossier, lancerTacheMiya, majPec, relancerMission, verifierEtReprendreMission } from "../../actions";
 
 const PEC_STATUT: Record<string, string> = {
   a_envoyer: "À envoyer", envoyee: "Envoyée", accordee: "Accordée", refusee: "Refusée",
@@ -346,6 +349,18 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     const cle = `${p.organisme || NON_RENSEIGNE} · ${p.plateforme || "plateforme non renseignée"}`;
     parOrganisme.set(cle, [...(parOrganisme.get(cle) ?? []), p]);
   }
+  // Les champs de la fiche (liste réglée par la créatrice, ou les 12 d'origine) : ceux du type de ce dossier, plus tout
+  // champ actif qui a déjà une valeur (rien d'enregistré n'est caché). Rangés par rubrique dans les onglets.
+  const listeChamps = (await lireChampsDossier(supabase)).champs
+    .filter((c) => c.actif && (champPourDossier(c, d.type) || !!String(champs[c.cle] ?? "").trim()));
+  const champVu = (c: ChampDossier): ChampVu => {
+    const marque = saisieOpticien(d.champs, c.cle);
+    return {
+      cle: c.cle, nom: c.nom, type: c.type, options: c.options, saisie: valeurDeSaisie(c, champs[c.cle]), affichee: valeurAffichee(c, champs[c.cle]),
+      absent: !String(champs[c.cle] ?? "").trim(), saisiLe: marque ? jour(marque.le) : null,
+    };
+  };
+  const champsDe = (section: SectionChamp) => listeChamps.filter((c) => c.section === section).map(champVu);
   const resumeInfos: LigneInfo[] = [
     { label: "Offre", valeur: champs.offre || NON_RENSEIGNE, absent: !champs.offre },
     { label: "Total TTC", valeur: euro(champs.montant_total), absent: !champs.montant_total },
@@ -504,23 +519,14 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             {resumeInfos.map((l) => <li key={l.label}><span>{l.label}</span><span className={l.absent ? "valeur-absente" : undefined}>{l.valeur}</span></li>)}
             <li className="infos-fort"><span>Reste à charge</span><span className={champs.reste_a_charge ? undefined : "valeur-absente"}>{euro(champs.reste_a_charge)}</span></li>
           </ul>}>
-            <p className="muted">Remplis par Miya. Si vous corrigez une valeur, elle en tire une leçon pour les prochains dossiers.</p>
-            <form action={majChamps} className="champs-dossier">
-              <input type="hidden" name="dossier_id" value={d.id} />
-              {CHAMPS.map((c) => (
-                <label key={c.id}>{c.label}
-                  {c.type === "choix" ? (
-                    <select name={c.id} defaultValue={champs[c.id] ?? ""}>
-                      <option value="">—</option>
-                      {c.options!.map((o) => <option key={o} value={o}>{o}</option>)}
-                    </select>
-                  ) : (
-                    <input name={c.id} defaultValue={champs[c.id] ?? ""} inputMode={c.type === "number" ? "decimal" : undefined} />
-                  )}
-                </label>
-              ))}
-              <button className="btn primaire">Enregistrer</button>
-            </form>
+            <p className="muted">Remplis par Miya. Si vous corrigez une valeur, elle en tire une leçon pour les prochains dossiers et ne l’écrase plus.</p>
+            <ChampsDossier dossierId={d.id} champs={champsDe("autre")} toujoursOuvert />
+            <p className="muted">Les autres champs se lisent et se corrigent dans leur onglet :</p>
+            <div className="actions-ligne">
+              <VersOnglet onglet="equipements" className="btn secondaire petit">Équipements</VersOnglet>
+              <VersOnglet onglet="prise-en-charge" className="btn secondaire petit">Prise en charge</VersOnglet>
+              <VersOnglet onglet="facturation" className="btn secondaire petit">Facturation</VersOnglet>
+            </div>
           </InfosDossier>
 
           {informationsAjoutees.length > 0 && <section className="carte">
@@ -585,6 +591,10 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
         <div className="vues-courtes">
           {vues.map((v) => <div key={v.id} className="vue-courte"><h3>{v.titre}</h3><Lignes lignes={v.lignes} /></div>)}
           {ajoutees.equipements && <div className="vue-courte"><h3>Informations ajoutées</h3><Lignes lignes={ajoutees.equipements} /></div>}
+        </div>
+        <div className="vues-courtes">
+          <ChampsDossier dossierId={d.id} titre="Équipement vendu" champs={champsDe("equipement")} />
+          <ChampsDossier dossierId={d.id} titre="Suivi de la commande" champs={champsDe("commande")} />
         </div>
       </section>
 
@@ -706,12 +716,14 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
           {vuesPec.garanties && <div className="vue-courte"><h3>Garanties</h3><Lignes lignes={vuesPec.garanties} /></div>}
           <div className="vue-courte"><h3>Tiers payant</h3><Lignes lignes={vuesPec.tiersPayant} /></div>
           {ajoutees["prise-en-charge"] && <div className="vue-courte"><h3>Informations ajoutées</h3><Lignes lignes={ajoutees["prise-en-charge"]} /></div>}
+          <ChampsDossier dossierId={d.id} titre="Détail de la prise en charge" champs={champsDe("prise_en_charge")} />
         </div>
       </section>
 
       {/* ---------------- Facturation et paiements ---------------- */}
       <section className="carte" id="facturation" data-section-dossier="facturation">
         <h2>Facturation et paiements</h2>
+        <div className="vues-courtes"><ChampsDossier dossierId={d.id} titre="Vente et facture" champs={champsDe("facturation")} /></div>
         <Lignes lignes={[classementFacture
           ? { label: "Classement", valeur: `Dossier classé « ${classementFacture} »` } : classementDossier(d.etape)]} />
         {factures?.length ? factures.map((f) => {

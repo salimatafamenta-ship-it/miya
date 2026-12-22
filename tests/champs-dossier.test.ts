@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CHAMPS } from "../lib/dossiers";
 import {
-  CHAMPS_AJOUTES, CHAMPS_DEPART, CHAMPS_ORIGINE, CLE_CHAMP, champDepuisLigne, champPourDossier, cleDepuisNomChamp, cleReservee, genreDuDossier, trierChamps,
+  A_COMPLETER, CHAMPS_AJOUTES, CHAMPS_DEPART, CHAMPS_ORIGINE, CLE_CHAMP, appliquerSaisies, champDepuisLigne, champPourDossier, cleDepuisNomChamp, cleReservee,
+  ecritureMiya, genreDuDossier, lireDate, lireNombre, lireSaisie, saisieOpticien, trierChamps, valeurAffichee, valeurDeSaisie,
 } from "../lib/champs-dossier";
 
 test("champs d'origine : les 12 mêmes clés, dans le même ordre, mêmes choix", () => {
@@ -76,4 +77,73 @@ test("clé d'un nouveau champ : depuis son nom, jamais déjà prise ni réservé
   assert.equal(cleDepuisNomChamp("Questions ajoutées"), "champ_questions_ajoutees");
   assert.ok(!cleReservee(cleDepuisNomChamp("Questions ajoutées")));
   assert.ok(CLE_CHAMP.test(cleDepuisNomChamp("é".repeat(80))));
+});
+
+const champ = (cle: string) => CHAMPS_DEPART.find((c) => c.cle === cle)!;
+
+test("saisie : montants avec virgule, dates JJ/MM/AAAA, choix de la liste, Oui / Non", () => {
+  assert.deepEqual(lireSaisie(champ("montant_total"), "1 250,5 €"), { ok: true, valeur: "1250,50" });
+  assert.deepEqual(lireSaisie(champ("montant_total"), "300"), { ok: true, valeur: "300" });
+  assert.deepEqual(lireSaisie(champ("montant_total"), "300.50"), { ok: true, valeur: "300,50" });
+  assert.deepEqual(lireSaisie(champ("montant_total"), "1.250"), { ok: true, valeur: "1250" });
+  assert.equal(lireSaisie(champ("montant_total"), "trois cents").ok, false);
+  assert.equal(lireSaisie(champ("montant_total"), "-5").ok, false);
+  assert.deepEqual(lireSaisie(champ("quantite_boites"), "4"), { ok: true, valeur: "4" });
+  assert.deepEqual(lireSaisie(champ("date_facture"), "5/1/2027"), { ok: true, valeur: "2027-01-05" });
+  assert.deepEqual(lireSaisie(champ("date_facture"), "2027-01-05"), { ok: true, valeur: "2027-01-05" });
+  assert.equal(lireSaisie(champ("date_facture"), "31/02/2027").ok, false);
+  assert.equal(lireSaisie(champ("date_facture"), "demain").ok, false);
+  assert.deepEqual(lireSaisie(champ("offre"), "B (libre)"), { ok: true, valeur: "B (libre)" });
+  assert.equal(lireSaisie(champ("offre"), "C").ok, false);
+  // Un ancien choix qui n'est plus dans la liste reste accepté tel quel
+  assert.deepEqual(lireSaisie(champ("offre"), "Ancienne offre", "Ancienne offre"), { ok: true, valeur: "Ancienne offre" });
+  assert.deepEqual(lireSaisie(champ("transition"), "Oui"), { ok: true, valeur: "Oui" });
+  assert.deepEqual(lireSaisie(champ("numero_vente"), "  V-0001  "), { ok: true, valeur: "V-0001" });
+  assert.deepEqual(lireSaisie(champ("numero_vente"), ""), { ok: true, valeur: "" });
+  assert.equal(lireNombre("abc"), null);
+  assert.equal(lireDate("2027-13-01"), null);
+});
+
+test("affichage : euros, JJ/MM/AAAA, « à compléter » ; un ancien texte libre reste lisible tel quel", () => {
+  assert.equal(valeurAffichee(champ("montant_total"), "1250,5").replace(/\s/g, " "), "1 250,50 €");
+  assert.equal(valeurAffichee(champ("montant_total"), ""), A_COMPLETER);
+  assert.equal(valeurAffichee(champ("montant_total"), "environ 300"), "environ 300");
+  assert.equal(valeurAffichee(champ("date_facture"), "2027-01-05"), "05/01/2027");
+  assert.equal(valeurDeSaisie(champ("date_facture"), "2027-01-05"), "05/01/2027");
+  assert.equal(valeurAffichee(champ("mutuelle"), "Mutuelle Exemple"), "Mutuelle Exemple");
+});
+
+test("enregistrer : seulement les champs présentés, vérifiés, marqués ; le reste du dossier ne bouge pas", () => {
+  const quand = new Date("2026-12-22T10:00:00Z");
+  const avant = { mutuelle: "Mutuelle Exemple", montant_total: "300", vente: { choix: "x" }, numero_pec: "P-1" };
+  const r = appliquerSaisies(avant, CHAMPS_DEPART, new Map([["montant_total", "320,00"], ["numero_vente", "V-0002"], ["mutuelle", "Mutuelle Exemple"]]), quand);
+  assert.deepEqual(r.erreurs, []);
+  assert.deepEqual(r.changements.map((c) => [c.cle, c.avant, c.apres]), [["montant_total", "300", "320"], ["numero_vente", "", "V-0002"]]);
+  assert.equal(r.champs.mutuelle, "Mutuelle Exemple");
+  assert.equal(r.champs.numero_pec, "P-1");
+  assert.deepEqual(r.champs.vente, { choix: "x" });
+  assert.deepEqual(saisieOpticien(r.champs, "numero_vente"), { le: quand.toISOString(), valeur: "V-0002" });
+  assert.equal(saisieOpticien(r.champs, "mutuelle"), null);
+  // Une date affichée JJ/MM/AAAA renvoyée telle quelle n'est pas un changement
+  assert.deepEqual(appliquerSaisies({ date_facture: "2027-01-05" }, CHAMPS_DEPART, new Map([["date_facture", "05/01/2027"]]), quand).changements, []);
+  // Effacer = valeur retirée, et marquée
+  const efface = appliquerSaisies(avant, CHAMPS_DEPART, new Map([["numero_pec", ""]]), quand);
+  assert.equal("numero_pec" in efface.champs, false);
+  assert.deepEqual(saisieOpticien(efface.champs, "numero_pec"), { le: quand.toISOString(), valeur: "" });
+  // Une erreur : rien n'est appliqué
+  const faux = appliquerSaisies(avant, CHAMPS_DEPART, new Map([["numero_vente", "V-3"], ["date_facture", "32/01/2027"]]), quand);
+  assert.equal(faux.changements.length, 0);
+  assert.equal(faux.erreurs.length, 1);
+  assert.deepEqual(faux.champs, avant);
+  // Une clé hors de la liste n'est jamais écrite
+  assert.equal("vente" in appliquerSaisies({}, CHAMPS_DEPART, new Map([["vente", "piège"]]), quand).champs, false);
+});
+
+test("Miya ne réécrit pas une valeur de l'opticien, et le dit", () => {
+  const quand = new Date("2026-12-22T10:00:00Z");
+  const { champs } = appliquerSaisies({ numero_vente: "14265" }, CHAMPS_DEPART, new Map([["numero_vente", "14256"]]), quand);
+  assert.deepEqual(ecritureMiya(champs, champ("numero_vente"), "14265"),
+    { ecrire: false, note: "J'ai lu 14265 dans le logiciel, vous aviez mis 14256 : je garde la vôtre." });
+  assert.deepEqual(ecritureMiya(champs, champ("numero_vente"), "14256"), { ecrire: false, note: null });
+  assert.deepEqual(ecritureMiya({ numero_vente: "1" }, champ("numero_vente"), "2"), { ecrire: true, note: null });
 });
