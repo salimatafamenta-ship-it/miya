@@ -9,6 +9,16 @@ import { marquerNonUtilises, reponsesDesFiches, type AccesConnu } from "./versio
 
 /** Un accès du magasin tel que le robot le lit (colonnes sans secret seulement). */
 export type AccesDuMagasin = AccesConnu & { type?: string | null; owner_id?: string | null };
+
+/**
+ * Entre deux accès du même site (doublon d'import), le vrai compte d'abord : 0 = vrai compte (colonne calculée
+ * « compte », ou un identifiant ou un mot de passe enregistré : seule leur présence est regardée, jamais leur valeur),
+ * 1 = on ne sait pas (ex. robot du magasin, qui ne lit pas le mot de passe), 2 = simple favori (adresse seule).
+ */
+export function rangCompte(a: { compte?: boolean; identifiant?: string | null; mot_de_passe_chiffre?: string | null }): number {
+  if (a.compte === true || String(a.identifiant ?? "").trim() || String(a.mot_de_passe_chiffre ?? "").trim()) return 0;
+  return a.compte === false ? 2 : 1;
+}
 export type AutreSite = { id: string; nom: string; genre: string; dossier: boolean };
 
 /** Au plus ce nombre de noms dans la liste (les sites du dossier d'abord, puis plateformes et mutuelles). */
@@ -69,8 +79,8 @@ export function autresSitesDuMagasin<T extends AccesDuMagasin>(o: {
   const nomsDeLaMission = new Set(liste.filter((a) => dansMission.has(a.id)).map((a) => plat(nomPropre(a.nom ?? ""))));
   const vus = new Set<string>();
   const retenus: (AutreSite & { rang: number; ordre: number })[] = [];
-  // Le vrai compte passe avant le favori du même nom
-  const tries = [...liste.filter((a) => a.compte !== false), ...liste.filter((a) => a.compte === false)];
+  // Le vrai compte passe avant le favori du même nom (tri stable : l'ordre de la base est gardé à rang égal)
+  const tries = [...liste].sort((x, y) => rangCompte(x) - rangCompte(y));
   for (const a of tries) {
     const nom = nomPropre(a.nom ?? "");
     const cle = plat(nom);

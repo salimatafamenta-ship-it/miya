@@ -75,3 +75,13 @@ test("genre d'un accès : catégories de « Sites & accès »", () => {
   assert.equal(genreDuSite({ type: "email" }), "messagerie");
   assert.equal(genreDuSite({ type: null }), "autre");
 });
+
+test("autres sites du magasin : sans colonne « compte », le vrai compte (identifiant ou mot de passe enregistré) passe avant le favori", () => {
+  const sansCompte: AccesDuMagasin[] = [
+    { id: "sp-favori", owner_id: MAGASIN, nom: "SP Santé", type: "portail_mutuelle", url: "https://www.spsante.fr" },
+    { id: "sp", owner_id: MAGASIN, nom: "SP Santé", type: "portail_mutuelle", url: "https://www.spsante.fr/opticiens", identifiant: "opt-1" } as AccesDuMagasin,
+  ];
+  const r = autresSitesDuMagasin({ tous: sansCompte, mission, ownerId: MAGASIN });
+  assert.deepEqual(r.sites.map((s) => s.id), ["sp"]);
+  assert.doesNotMatch(texteAutresSites(r), /opt-1/);
+});

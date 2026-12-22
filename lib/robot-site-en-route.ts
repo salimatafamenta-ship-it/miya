@@ -10,20 +10,27 @@ import { decisionSiteAApprendre, siteAApprendreSous, type Confirmation, type Sit
 import { estBoutonFacturationPortail, surSiteDeLaPlateforme, type ReglePortail } from "./facturation-portail";
 import { memeSite, type VersionAction } from "./versions-action";
 import { versionDeSite } from "./sites-dossier";
+import { rangCompte } from "./robot-sites-magasin";
 
-type SiteMin = { id: string; nom: string; type?: string | null; url?: string | null; owner_id?: string | null; indisponible?: boolean };
+type SiteMin = {
+  id: string; nom: string; type?: string | null; url?: string | null; owner_id?: string | null; indisponible?: boolean;
+  /** Seule leur présence compte (vrai compte ou favori), jamais leur valeur. */
+  compte?: boolean; identifiant?: string | null; mot_de_passe_chiffre?: string | null;
+};
 
 // ---------------------------------------------------------------------------
 // Quel site, et peut-il être ouvert ?
 // ---------------------------------------------------------------------------
 /**
  * Le site demandé par son nom : d'abord le nom exact, puis un nom qui contient l'autre ; un site de la mission avant un
- * autre site du magasin, et un accès utilisable avant un accès « Je ne l'utilise pas » du même nom.
+ * autre site du magasin, un accès utilisable avant un accès « Je ne l'utilise pas » du même nom, et le vrai compte
+ * avant le favori importé (adresse seule, sans identifiant ni mot de passe).
  */
 export function trouverSite<T extends SiteMin>(nom: string, mission: readonly T[], magasin: readonly T[]): T | null {
   const n = nom.trim().toLowerCase();
   if (!n) return null;
-  const candidats = [...mission, ...magasin.filter((x) => !mission.some((s) => s.id === x.id))];
+  const autres = magasin.filter((x) => !mission.some((s) => s.id === x.id)).sort((x, y) => rangCompte(x) - rangCompte(y));
+  const candidats = [...mission, ...autres];
   const meilleur = (l: T[]) => l.find((s) => !s.indisponible) ?? l[0] ?? null;
   return meilleur(candidats.filter((s) => s.nom.toLowerCase() === n))
     ?? meilleur(candidats.filter((s) => s.nom.toLowerCase().includes(n) || n.includes(s.nom.toLowerCase())));

@@ -118,3 +118,14 @@ test("messagerie du magasin : ouverte hors facturation (code, ordonnance, accord
   assert.equal(messagerieOuvrable({ facturation: true, envoiFacture: true }), true);
   assert.equal(messagerieOuvrable({ facturation: true, envoiFacture: false }), false);
 });
+
+test("doublon d'un site : ouvrir_site prend le vrai compte (identifiant ou mot de passe enregistré), pas le favori importé avant lui", () => {
+  // Comme la base les donne au robot : sans la colonne calculée « compte », le favori d'abord
+  const favori = { id: "sp-favori", owner_id: MAGASIN, nom: "SP Santé", type: "portail_mutuelle", url: "https://www.spsante.fr", identifiant: null, mot_de_passe_chiffre: null };
+  const vrai = { id: "sp-vrai", owner_id: MAGASIN, nom: "SP Santé", type: "portail_mutuelle", url: "https://www.spsante.fr/opticiens", identifiant: null, mot_de_passe_chiffre: "chiffre" };
+  assert.equal(trouverSite("SP Santé", mission, [myeasy, favori, vrai])?.id, "sp-vrai");
+  assert.equal(trouverSite("sp", mission, [myeasy, favori, { ...vrai, mot_de_passe_chiffre: null, identifiant: "opt-1" }])?.id, "sp-vrai");
+  // Sans rien pour les distinguer (robot du magasin), l'ordre de la base est gardé ; un site de la mission passe d'abord
+  assert.equal(trouverSite("SP Santé", mission, [myeasy, favori, { ...vrai, mot_de_passe_chiffre: null }])?.id, "sp-favori");
+  assert.equal(trouverSite("SP Santé", [myeasy, favori], [vrai])?.id, "sp-favori");
+});
