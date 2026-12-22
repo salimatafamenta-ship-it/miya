@@ -8,13 +8,14 @@ import { nettoyerTachesDuMagasin } from "./actions";
 import "./a-traiter.css";
 import { prevueLe } from "@/lib/mission-prevue";
 import { maintenantParis } from "@/lib/tache-lancement";
+import { COLONNES_REGLEE, sansMissionsReglees, type MissionDeListe } from "@/lib/missions-reglees";
 const I={size:20,strokeWidth:1.75,"aria-hidden":true} as const;
 export default async function ATraiter() {
   const { supabase, user } = await requireUser();
   // Avant de lire : les tâches qui n'ont plus lieu d'être sont fermées (jamais supprimées, jamais celles de l'opticien)
   const fermees = await nettoyerTachesDuMagasin();
   const [missions, dossiers, taches] = await Promise.all([
-    supabase.from("missions").select("id,titre,statut,dossier_id,updated_at,lancement:donnees->lancement").in("statut",["a_valider","attente_document","besoin_humain","prise_en_main","pause_budget"]).order("updated_at",{ascending:false}).limit(100),
+    supabase.from("missions").select(`${COLONNES_REGLEE}, lancement:donnees->lancement`).eq("owner_id",user.id).in("statut",["a_valider","attente_document","besoin_humain","prise_en_main","pause_budget"]).order("updated_at",{ascending:false}).limit(100),
     supabase.from("dossiers").select("id,titre,attente,updated_at").eq("etape","attente_document").order("updated_at",{ascending:false}).limit(100),
     supabase.from("taches").select("id,titre,detail,type,source,lien,created_at,dossier_id").eq("owner_id",user.id).eq("statut","a_faire").order("created_at",{ascending:false}).limit(100),
   ]);
@@ -32,11 +33,13 @@ export default async function ATraiter() {
   const dossiersNoms=Object.fromEntries((nomsDossiers.data??[]).map(d=>[d.id as string,String(d.titre??"Dossier")]));
   // Une mission prévue à une date reste « à valider » jusqu'à son jour : elle n'attend pas l'opticien, elle est montrée à part
   const maintenant=maintenantParis();
+  // Une mission arrêtée réglée (même règle que la fiche du dossier) n'attend plus l'opticien : elle n'est pas listée
+  const vues=await sansMissionsReglees(supabase,user.id,(missions.data??[]) as (MissionDeListe&{titre:string;lancement?:unknown})[]);
   const prevues=(missions.data??[]).flatMap(m=>{const libelle=prevueLe({statut:m.statut,donnees:{lancement:m.lancement}},maintenant);return libelle?[{...m,libelle}]:[];});
   const validations=(missions.data??[]).filter(m=>m.statut==="a_valider"&&!prevues.some(p=>p.id===m.id));
-  const interventions=(missions.data??[]).filter(m=>["besoin_humain","prise_en_main","pause_budget"].includes(m.statut));
+  const interventions=vues.filter(m=>["besoin_humain","prise_en_main","pause_budget"].includes(m.statut));
   const dossierIds=new Set((dossiers.data??[]).map(d=>d.id));
-  const documents=(missions.data??[]).filter(m=>m.statut==="attente_document"&&!dossierIds.has(m.dossier_id));
+  const documents=vues.filter(m=>m.statut==="attente_document"&&!dossierIds.has(m.dossier_id));
   const lienMission=(m:{id:string;titre:string;statut:string})=><li key={m.id}><Link href={`/espace/missions/${m.id}`} className="ligne-lien"><Hand {...I}/><span className="ligne-texte"><strong>{m.titre}</strong><small>{m.statut==="a_valider"?"À valider":m.statut==="attente_document"?"Document manquant":m.statut==="prise_en_main"?"À vous la main":m.statut==="pause_budget"?"Pause budgétaire":"Intervention nécessaire"}</small></span><ChevronRight {...I}/></Link></li>;
   return <div className="page a-traiter-page">
     <header className="page-tete"><div><h1>À traiter</h1><p className="page-sous">Les situations qui demandent votre intervention. Les missions du robot restent dans Missions web.</p></div><Link href="/espace/missions" className="btn secondaire">Missions web</Link></header>

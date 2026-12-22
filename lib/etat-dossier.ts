@@ -40,6 +40,11 @@ export type MissionDossier = {
    * calculé par l'appelant). Elle n'attend pas l'opticien : elle attend son jour.
    */
   prevue?: string | null;
+  /**
+   * Mission arrêtée réglée (même règle que la fiche du dossier : lib/fiche-dossier.ts, missionReglee), calculé par
+   * l'appelant. Elle n'attend plus l'opticien : l'état du dossier se lit alors par son étape.
+   */
+  reglee?: boolean;
 };
 export type EntreeEtat = {
   etape: string;
@@ -203,6 +208,8 @@ export function etatDuDossier(e: EntreeEtat): EtatDossier {
   const vente = objet(champs.vente);
   const missions = [...(e.missions ?? [])].sort(parDateDecroissante);
   const ref = missionDeReference(missions);
+  // Une mission arrêtée réglée n'attend plus rien : ni « Miya a besoin de vous », ni « La mission a échoué »
+  const arretee = ref?.reglee ? null : ref;
   const res = objet(ref?.resultat);
   const compteRendu = court(res.resume ?? res.raison ?? res.erreur) || null;
   const preparee = !!e.pec;
@@ -230,7 +237,7 @@ export function etatDuDossier(e: EntreeEtat): EtatDossier {
 
   // 3. Document manquant : le dossier ou la mission l'attend
   const attente = objet(e.attente);
-  if (e.etape === "attente_document" || ref?.statut === "attente_document") {
+  if (e.etape === "attente_document" || arretee?.statut === "attente_document") {
     const documents = [attente.documents, res.documents].flatMap((d) => (Array.isArray(d) ? d.map(texte).filter(Boolean) : []));
     const liste = [...new Set(documents)].join(", ");
     const depuis = new Date(texte(attente.depuis));
@@ -239,14 +246,14 @@ export function etatDuDossier(e: EntreeEtat): EtatDossier {
     return fiche("a_completer", liste ? `Document manquant : ${liste}.` : "Un document manque pour continuer.",
       "Ajouter le document dans la fiche : Miya reprend toute seule.", compteRendu, limite);
   }
-  if (ref && ["prise_en_main", "besoin_humain"].includes(ref.statut)) {
-    const motif = ref.statut === "besoin_humain" ? court(res.raison) || `${MOTIFS_ATTENTE.besoin_humain}.` : `${MOTIFS_ATTENTE.prise_en_main}.`;
+  if (arretee && ["prise_en_main", "besoin_humain"].includes(arretee.statut)) {
+    const motif = arretee.statut === "besoin_humain" ? court(res.raison) || `${MOTIFS_ATTENTE.besoin_humain}.` : `${MOTIFS_ATTENTE.prise_en_main}.`;
     return fiche("a_reprendre", motif, "Répondre à Miya dans la conversation du dossier.", "Miya s'est arrêtée et attend votre réponse");
   }
-  if (ref?.statut === "pause_budget") {
+  if (arretee?.statut === "pause_budget") {
     return fiche("a_reprendre", `${MOTIFS_ATTENTE.pause_budget}.`, "Reprendre la mission depuis la page des missions.", compteRendu);
   }
-  if (ref?.statut === "echec") {
+  if (arretee?.statut === "echec") {
     return fiche("a_reprendre", compteRendu ? `La mission a échoué : ${compteRendu}` : "La mission a échoué.",
       "Vérifier ce qui a été fait sur la plateforme, puis relancer la mission.", compteRendu);
   }
@@ -349,7 +356,7 @@ export function fileDuDossier(
   o: { attente?: unknown; motifs?: Map<string, string> } = {},
 ): FileDossier {
   const liste = [...(missions ?? [])].sort(parDateDecroissante);
-  const bloquee = liste.find((m) => MISSION_ATTEND_OPTICIEN.includes(m.statut) && !estPrevueDossier(m));
+  const bloquee = liste.find((m) => MISSION_ATTEND_OPTICIEN.includes(m.statut) && !estPrevueDossier(m) && !m.reglee);
   if (bloquee) {
     const res = objet(bloquee.resultat);
     const documents = [res.documents, objet(o.attente).documents].flatMap((d) => (Array.isArray(d) ? d.map(texte).filter(Boolean) : []));

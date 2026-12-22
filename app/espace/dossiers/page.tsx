@@ -74,10 +74,10 @@ export default async function DossiersPage({ searchParams }: {
   // reste affichée telle quelle, sans état ni file.
   const filtres = { nom, q, etape, clos };
   // Les missions prévues à une date (« à valider » jusqu'à leur jour) : seule leur date de départ est lue
-  const [avecSuivi, enAttente, { data: lancements }] = await Promise.all([lireDossiers(supabase, filtres, true), lireFile(supabase),
+  const [avecSuivi, enAttente, { data: lancements }] = await Promise.all([lireDossiers(supabase, user.id, filtres, true), lireFile(supabase),
     supabase.from("missions").select("id, lancement:donnees->lancement").eq("statut", "a_valider").not("donnees->lancement", "is", null).limit(LIMITE)]);
   const suiviCharge = !avecSuivi.error;
-  const { data, error } = suiviCharge ? avecSuivi : await lireDossiers(supabase, filtres, false);
+  const { data, error } = suiviCharge ? avecSuivi : await lireDossiers(supabase, user.id, filtres, false);
   const positions = positionsDansLaFile(enAttente);
   const maintenant = maintenantParis();
   const prevues = new Map(((lancements ?? []) as { id: string; lancement: unknown }[]).flatMap((m) => {

@@ -10,6 +10,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { BoutonAide } from "@/components/BoutonAide";
 import { sansPrevues } from "@/lib/mission-prevue";
 import { maintenantParis } from "@/lib/tache-lancement";
+import { COLONNES_REGLEE, sansMissionsReglees, type MissionDeListe } from "@/lib/missions-reglees";
 
 export default async function EspaceLayout({ children }: { children: React.ReactNode }) {
   const { supabase, user } = await requireUser();
@@ -25,10 +26,12 @@ export default async function EspaceLayout({ children }: { children: React.React
       ? createAdminClient().from("tickets").select("id", { count: "exact", head: true }).eq("non_lu_admin", true)
       : supabase.from("tickets").select("id", { count: "exact", head: true }).eq("non_lu_opticien", true),
     // Seule la date de départ est lue dans `donnees` : une mission prévue à une date n'attend pas l'opticien
-    supabase.from("missions").select("id, statut, lancement:donnees->lancement")
+    supabase.from("missions").select(`${COLONNES_REGLEE}, lancement:donnees->lancement`).eq("owner_id", user.id)
       .in("statut", ["a_valider", "besoin_humain", "prise_en_main", "pause_budget"]),
   ]);
-  const nbInterventions = sansPrevues(((aTraiter ?? []) as { statut: string; lancement?: unknown }[])
+  // Une mission arrêtée réglée (même règle que la fiche du dossier) n'est pas comptée
+  const nonReglees = await sansMissionsReglees(supabase, user.id, (aTraiter ?? []) as (MissionDeListe & { lancement?: unknown })[]);
+  const nbInterventions = sansPrevues(nonReglees
     .map((m) => ({ statut: m.statut, donnees: { lancement: m.lancement } })), maintenantParis()).length;
   // Le questionnaire d'accueil est obligatoire avant d'utiliser l'espace (sauf pour le compte créateur)
   if (!magasin?.onboarding_termine && !admin) redirect("/bienvenue");

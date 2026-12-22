@@ -245,3 +245,19 @@ test("file de Miya : le statut de la mission bloquée est rendu (lien vers la va
   const f = fileDuDossier([mission("a_valider", { id: "v" })], new Map());
   assert.equal(f?.genre === "opticien" ? f.statut : null, "a_valider");
 });
+
+test("mission réglée : la liste lit l'étape du dossier, plus « a échoué » ni « Miya a besoin de vous »", () => {
+  for (const statut of ["echec", "besoin_humain", "pause_budget", "attente_document"]) {
+    const bloquee = etatDuDossier({ etape: "commande", missions: [mission(statut, { resultat: { raison: "Code SMS", resume: "Site indisponible" } })] });
+    assert.equal(bloquee.etat, statut === "attente_document" ? "a_completer" : "a_reprendre", statut);
+    const reglee = etatDuDossier({ etape: "commande", missions: [mission(statut, { reglee: true, resultat: { raison: "Code SMS", resume: "Site indisponible" } })] });
+    assert.equal(reglee.etat, null, statut);
+    assert.equal(reglee.prochainGeste, "Suivre le dossier par son étape.", statut);
+  }
+  // Le dossier lui-même en attente d'un document reste « À compléter », réglée ou non
+  assert.equal(etatDuDossier({ etape: "attente_document", missions: [mission("echec", { reglee: true })] }).etat, "a_completer");
+  // La file : une mission réglée n'attend plus l'opticien, la suivante compte
+  assert.equal(fileDuDossier([mission("besoin_humain", { id: "r", reglee: true })], new Map()), null);
+  const f = fileDuDossier([mission("besoin_humain", { id: "r", reglee: true, created_at: "2026-12-19T09:00:00Z" }), mission("en_cours", { id: "c" })], new Map());
+  assert.deepEqual(f, { genre: "en_cours", missionId: "c" });
+});
