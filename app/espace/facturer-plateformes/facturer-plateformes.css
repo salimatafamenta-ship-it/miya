@@ -1,0 +1,54 @@
+/* « À facturer sur les plateformes » : un tableau par plateforme ; cartes empilées à largeur réduite ; impression A4. */
+.facturer-plateformes .facturer-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.facturer-plateformes .imprime-seulement { display: none; }
+.facturer-plateformes .valeur-absente { color: var(--muted); font-style: italic; }
+.facturer-plateformes .facturer-groupe h2 { margin: 0; font-size: 18px; }
+.facturer-plateformes .facturer-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.facturer-plateformes .facturer-table th,
+.facturer-plateformes .facturer-table td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.facturer-plateformes .facturer-table thead th { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: none; white-space: nowrap; }
+.facturer-plateformes .facturer-table tbody th { font-weight: 600; }
+.facturer-plateformes .facturer-table tbody th a { color: var(--text); }
+.facturer-plateformes .facturer-table .montant { text-align: right; white-space: nowrap; }
+.facturer-plateformes .facturer-table .fait { text-align: center; width: 48px; }
+.facturer-plateformes .case-papier { display: inline-block; width: 18px; height: 18px; border: 1.5px solid var(--text); border-radius: 3px; vertical-align: middle; }
+.facturer-plateformes .facturer-ligne-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.facturer-plateformes .facturer-etape2 { display: flex; flex-direction: column; gap: 4px; margin: 0; }
+.facturer-plateformes .facturer-etape2 .action-protegee-champs { border: 0; padding: 0; margin: 0; min-width: 0; }
+.facturer-plateformes .facturer-etape2 .action-protegee-info,
+.facturer-plateformes .facturer-etape2 .error { margin: 0; font-size: 13px; max-width: 260px; }
+
+/* Téléphone et petites fenêtres : une carte par facture, libellé devant chaque valeur */
+@media (max-width: 900px) {
+  .facturer-plateformes .facturer-table thead { display: none; }
+  .facturer-plateformes .facturer-table,
+  .facturer-plateformes .facturer-table tbody,
+  .facturer-plateformes .facturer-table tr { display: block; width: 100%; }
+  .facturer-plateformes .facturer-table tr { border: 1px solid var(--border); border-radius: 12px; padding: 8px 12px; margin-bottom: 12px; }
+  .facturer-plateformes .facturer-table th,
+  .facturer-plateformes .facturer-table td { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 0; text-align: right; min-width: 0; overflow-wrap: anywhere; }
+  .facturer-plateformes .facturer-table th[data-label]::before,
+  .facturer-plateformes .facturer-table td[data-label]::before { content: attr(data-label); color: var(--muted); font-weight: 400; text-align: left; flex-shrink: 0; }
+  .facturer-plateformes .facturer-table .fait { width: auto; }
+  .facturer-plateformes .facturer-ligne-actions { justify-content: flex-start; padding-top: 10px; border-top: 1px solid var(--border); }
+}
+
+@media print {
+  .facturer-plateformes { gap: 12px; }
+  .facturer-plateformes .pas-imprime { display: none !important; }
+  .facturer-plateformes .imprime-seulement { display: block; margin: 4px 0 0; color: #000; }
+  .facturer-plateformes .page-sous { color: #000; }
+  .facturer-plateformes .carte { box-shadow: none; border: 1px solid #999; padding: 12px; break-inside: auto; }
+  .facturer-plateformes .facturer-table thead { display: table-header-group; }
+  .facturer-plateformes .facturer-table tbody { display: table-row-group; }
+  .facturer-plateformes .facturer-table { display: table; font-size: 11pt; }
+  .facturer-plateformes .facturer-table tr { display: table-row; border: 0; padding: 0; margin: 0; break-inside: avoid; }
+  .facturer-plateformes .facturer-table th,
+  .facturer-plateformes .facturer-table td { display: table-cell; padding: 6px 4px; border-bottom: 1px solid #999; text-align: left; color: #000; }
+  .facturer-plateformes .facturer-table th[data-label]::before,
+  .facturer-plateformes .facturer-table td[data-label]::before { content: none; }
+  .facturer-plateformes .facturer-table .montant { text-align: right; }
+  .facturer-plateformes .facturer-table .fait { text-align: center; }
+  .facturer-plateformes .case-papier { border-color: #000; }
+  .facturer-plateformes a { color: #000; text-decoration: none; }
+}

@@ -10,6 +10,7 @@ import { usePathname } from "next/navigation";
 import { supprimerConversation } from "@/app/espace/admin/assistant/actions-conversations";
 import { SupprimerConversation } from "@/app/espace/admin/assistant/SupprimerConversation";
 import { RenommerConversation } from "@/app/espace/admin/assistant/RenommerConversation";
+import { nombreAFacturerPlateformes } from "@/app/espace/facturer-plateformes/actions";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   BarChart3, BookOpen, Bot, Building2, ChevronDown, CreditCard, FlaskConical, FolderOpen, Gauge, GraduationCap, History, KeyRound,
@@ -27,7 +28,8 @@ const ICONES: Record<string, LucideIcon> = {
   recherche: Search, mutuelles: ShieldCheck,
 };
 
-export type LienNav = { href: string; label: string; icone: string; badge?: number; exact?: boolean; racine?: string };
+export type LienNav = { href: string; label: string; icone: string; badge?: number; exact?: boolean; racine?: string;
+  /** Ce que la pastille veut dire, lu à voix haute (par défaut « non lu(s) »). */ badgeLibelle?: string };
 export type GroupeNav = { titre?: string; href?: string; liens: LienNav[]; replieParDefaut?: boolean };
 export type CompteNav = { nom: string; detail?: string; initiale: string; parametresHref?: string };
 
@@ -38,6 +40,22 @@ function avecFormulaires(groupes: GroupeNav[]): GroupeNav[] {
     const i = g.liens.findIndex((l) => l.href === "/espace/admin/former");
     if (g.titre !== "Former Miya" || i < 0 || g.liens.some((l) => l.href === FORMULAIRES.href)) return g;
     return { ...g, liens: [...g.liens.slice(0, i + 1), FORMULAIRES, ...g.liens.slice(i + 1)] };
+  });
+}
+
+/**
+ * « À facturer sur les plateformes » (factures faites dans le logiciel, à facturer par l'opticien sur le site de la
+ * plateforme) : dans « Mon quotidien » du magasin, juste après « Dossiers », seulement s'il y a des dossiers en attente.
+ */
+const A_FACTURER_PLATEFORMES = "/espace/facturer-plateformes";
+function avecAFacturer(groupes: GroupeNav[], nombre: number, surLaPage: boolean): GroupeNav[] {
+  if (!nombre && !surLaPage) return groupes;
+  const entree: LienNav = { href: A_FACTURER_PLATEFORMES, label: "À facturer sur les plateformes", icone: "factures",
+    ...(nombre ? { badge: nombre, badgeLibelle: `${nombre} dossier${nombre > 1 ? "s" : ""} à facturer` } : {}) };
+  return groupes.map((g) => {
+    const i = g.liens.findIndex((l) => l.href === "/espace/dossiers");
+    if (g.titre !== "Mon quotidien" || i < 0 || g.liens.some((l) => l.href === A_FACTURER_PLATEFORMES)) return g;
+    return { ...g, liens: [...g.liens.slice(0, i + 1), entree, ...g.liens.slice(i + 1)] };
   });
 }
 
@@ -94,6 +112,15 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
   const [historiqueOuvert,setHistoriqueOuvert] = useState(true);
   const preference = `miya-navigation:${sousTitre}`;
   const tiroirRef = useRef<HTMLElement>(null);
+  // Nombre de dossiers « À facturer sur les plateformes » (magasin seulement), relu à chaque changement de page
+  const [aFacturer, setAFacturer] = useState(0);
+  const magasin = groupes.some((g) => g.titre === "Mon quotidien");
+  useEffect(() => {
+    if (!magasin) return;
+    let actif = true;
+    nombreAFacturerPlateformes().then((n) => { if (actif) setAFacturer(n); }).catch(() => { /* entrée absente, rien d'autre ne change */ });
+    return () => { actif = false; };
+  }, [magasin, chemin]);
   const declencheurRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -178,7 +205,7 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
       <Link key={l.href + l.label} href={l.href} onClick={fermerSurLien} className={`nav-lien${actif ? " actif" : ""}`} aria-current={actif ? "page" : undefined} title={reduite ? l.label : undefined}>
         <Icone nom={l.icone} />
         <span className="nav-libelle">{l.label}</span>
-        {!!l.badge && <span className="nav-badge" aria-label={`${l.badge} non lu(s)`}>{l.badge}</span>}
+        {!!l.badge && <span className="nav-badge" aria-label={l.badgeLibelle ?? `${l.badge} non lu(s)`}>{l.badge}</span>}
       </Link>
     );
   };
@@ -226,7 +253,7 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
               <Icone nom={bouton.icone} /><span className="nav-libelle">{bouton.label}</span>
             </Link>
           )}
-          {avecFormulaires(groupes).map((g, i) => {
+          {avecAFacturer(avecFormulaires(groupes), aFacturer, chemin.startsWith(A_FACTURER_PLATEFORMES)).map((g, i) => {
             const cle = g.titre ?? `g${i}`;
             const replie = !!replies[cle];
             return (
