@@ -38,7 +38,7 @@ test("contrat : chaque identifiant et chaque nom envoyé figurent dans docs/nouv
 test("écran : chaque champ nommé passe par le registre, et chaque identifiant du registre est affiché", () => {
   const noms = new Set(IDS_CHAMPS.flatMap((id) => CHAMPS_VENTE[id].noms as readonly string[]));
   for (const m of ecran.matchAll(/\bname="([^"]+)"/g)) {
-    if (["vente_id"].includes(m[1])) continue; // champ technique, sans libellé
+    if (["vente_id", "dossier_id"].includes(m[1])) continue; // champs techniques, sans libellé (dossier_id : « Changer de tâche »)
     assert.ok(noms.has(m[1]), `champ hors registre : ${m[1]}`);
   }
   for (const id of IDS_CHAMPS) {

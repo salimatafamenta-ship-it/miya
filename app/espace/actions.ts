@@ -46,6 +46,9 @@ import { messageGardeFou, parentsDe, verifierEtapes, type Noeud } from "@/lib/ta
 import { accesAUtiliser, accesDeLaFiche } from "@/lib/versions-action";
 import { accesDuMagasin } from "@/lib/acces-magasin";
 import { creerTache, fermerTachesDeMission } from "@/lib/taches-ecriture";
+import { completerFormulaire, MESSAGE_MIYA_AU_TRAVAIL, MISSIONS_NON_COMMENCEES, noteChangement, pieceDejaLa, raisonRemplacement, repartirMissions, titreApresChangement } from "@/lib/changer-tache";
+import { lireDossierAChanger, type DossierLu } from "@/lib/changer-tache-serveur";
+import { pagesVisibles } from "@/lib/vente-formulaire";
 
 export type EtatAgent = Resultat | null;
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -121,12 +124,23 @@ export type EtatVente = { erreur?: string; ligne?: ResultatLigne } | null;
  * des six rubriques et, selon le bouton choisi, confie la suite à Miya. Le contrat des champs et des boutons est
  * écrit dans docs/nouvelle-vente-processus.md. L'ordonnance n'est jamais conservée : l'agent la lit puis l'oublie.
  * Mode « Plusieurs dossiers » (champs lot et lot_ligne) : aucune redirection, la réponse dit ce qui est arrivé à la ligne.
+ * « Changer de tâche » (champ dossier_id) : les mêmes contrôles et la même suite, sur ce dossier du magasin au lieu
+ * d'un nouveau dossier (voir changerTacheDuDossier).
  */
 export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVente> {
   const { supabase, user } = await requireUser();
   const lot = lireLigneLot(form);
   if (lot && "erreur" in lot) return { erreur: lot.erreur };
-  const fin = await creerVente(supabase, user.id, form, lot);
+  let changement: DossierLu | null = null;
+  if (txt(form, "dossier_id")) {
+    if (lot) return { erreur: "Un changement de tâche se fait dossier par dossier." };
+    changement = await lireDossierAChanger(supabase, user.id, txt(form, "dossier_id"));
+    if (!changement) return { erreur: "Ce dossier n’existe plus, n’est pas à votre magasin ou est à la corbeille." };
+    if (changement.auTravail.length) return { erreur: MESSAGE_MIYA_AU_TRAVAIL };
+    // Ce que le dossier sait et que l'écran n'a pas présenté pour ce départ est gardé (rien ne se perd)
+    completerFormulaire(form, changement.valeurs, pagesVisibles({ choix: txt(form, "choix") }));
+  }
+  const fin = await creerVente(supabase, user.id, form, lot, changement);
   if (lot) {
     const venteId = txt(form, "vente_id");
     return { ligne: "erreur" in fin ? { numero: lot.ligne, venteId, etat: "erreur", message: fin.erreur }
@@ -138,13 +152,15 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
 
 type FinVente = { erreur: string } | { dossierId: string; missionId?: string; message: string; aller: string; deja?: boolean; incomplet?: boolean };
 
-async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { lot: string; ligne: number } | null): Promise<FinVente> {
+async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { lot: string; ligne: number } | null, changement: DossierLu | null = null): Promise<FinVente> {
   const mode = modeDeVente(form);
   if (!mode) return { erreur: "Choisissez comment enregistrer la vente." };
   const lueFiche = lireFiche(form);
   if (!lueFiche.fiche) return { erreur: lueFiche.erreur };
   const fiche = lueFiche.fiche;
-  const titre = titreDeVente(txt(form, "titre"), fiche);
+  // Changement de tâche : le dossier garde son nom, sauf si l'opticien a corrigé le nom ou le prénom du client
+  const titre = changement ? titreApresChangement(changement.dossier.titre, changement.valeurs, fiche.client, titreDeVente(txt(form, "titre"), fiche))
+    : titreDeVente(txt(form, "titre"), fiche);
   if (!titre) return { erreur: "Indiquez le nom du client." };
   const lue = lireVente(form);
   if (!lue.vente) return { erreur: lue.erreur };
@@ -214,7 +230,8 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     ...facultatives.informations.flatMap((nom) => (valeurInfo(nom) ? [[nom, valeurInfo(nom)]] : [])),
   ]);
   const manqueInfos = exigences.informations.filter((nom) => !informations[nom] || (nom === "plateforme" && informations[nom] === "Je ne sais pas"));
-  const manqueDocs = exigences.documents.filter((nom) => !pieces.some((piece) => piece.type === nom));
+  // Changement de tâche : une pièce déjà rangée dans le dossier compte (rien n'est à redéposer)
+  const manqueDocs = exigences.documents.filter((nom) => !pieces.some((piece) => piece.type === nom) && !(changement && pieceDejaLa(nom, changement.typesPieces)));
   if (manqueInfos.length || manqueDocs.length) return { erreur: `Éléments nécessaires : ${[...manqueInfos, ...manqueDocs].join(", ")}.` };
   const incompatible = conditionsManquantes(departsExigences as Pick<PointDepart, "nom" | "condition_information">[], informations);
   if (incompatible.length) return { erreur: `Conditions de départ non remplies : ${incompatible.join(", ")}.` };
@@ -278,6 +295,8 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     ...(lot ? { lot } : {}),
     // Réponses aux questions ajoutées, à part des champs d'origine, avec leur libellé et la consigne de la créatrice
     ...(questionsAjoutees.length ? { questionsAjoutees } : {}),
+    // Changement de tâche : son identifiant (un second envoi ne refait rien) et la tâche remplacée
+    ...(changement ? { changement: { id, le: new Date().toISOString(), depuis: changement.tacheActuelle } } : {}),
   };
   const verificationDocuments = processus !== null && exigences.documents.length > 0;
   const champs = {
@@ -285,7 +304,21 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     ...champsDepuisFiche(fiche),
     vente: verificationDocuments ? { ...instantane, processus: null } : instantane,
   };
-  const { data, error: erreurDossier } = await supabase.from("dossiers").insert({ id, titre, type, etape: etapeEntree, champs }).select("id, updated_at").single();
+  let data: { id: string; updated_at: string } | null = null;
+  let erreurDossier: { code?: string } | null = null;
+  // Le contenu écrit dans le dossier (un changement de tâche garde les autres champs du dossier)
+  let champsEcrits: Record<string, unknown> = champs;
+  let remplacement: { annulees: string[]; parties: string[] } | null = null;
+  if (changement) {
+    const r = await changerTacheDuDossier(supabase, ownerId, changement.dossier.id, { id, titre, type, etape: etapeEntree, champs, nom: nomDepart });
+    if ("erreur" in r) return { erreur: r.erreur };
+    if ("deja" in r) return { dossierId: changement.dossier.id, deja: true, aller: `/espace/dossiers/${changement.dossier.id}`, message: "Ce changement de tâche était déjà enregistré : rien n’a été refait." };
+    data = r.dossier;
+    champsEcrits = r.champs;
+    remplacement = r;
+  } else {
+    ({ data, error: erreurDossier } = await supabase.from("dossiers").insert({ id, titre, type, etape: etapeEntree, champs }).select("id, updated_at").single());
+  }
   if (erreurDossier?.code === "23505") {
     // Double clic, retour arrière ou coupure juste après l'envoi : le dossier existe déjà, rien n'est recréé ni relancé
     const { data: deja } = await supabase.from("dossiers").select("id").eq("id", id).eq("owner_id", ownerId).maybeSingle();
@@ -307,11 +340,16 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     : missionId ? `/espace/missions/${missionId}` : `/espace/dossiers/${data.id}`;
   await supabase.from("observations").insert({
     dossier_id: data.id, auteur: "opticien",
-    texte: `Nouvelle vente : ${type}, départ « ${instantane.point.nom} ».${v.telephone ? ` Tél. ${v.telephone}.` : ""}${v.notes ? ` ${v.notes}` : ""}`,
+    texte: remplacement
+      ? `${noteChangement(changement?.tacheActuelle ?? "", instantane.point.nom)}${remplacement.annulees.length
+        ? ` Annulée(s) avant d’avoir commencé, rien n’avait été fait : ${remplacement.annulees.map((t) => `« ${t} »`).join(", ")}.` : ""}`
+      : `Nouvelle vente : ${type}, départ « ${instantane.point.nom} ».${v.telephone ? ` Tél. ${v.telephone}.` : ""}${v.notes ? ` ${v.notes}` : ""}`,
   });
   const docs = await rangerPieces(supabase, ownerId, data.id, pieces);
+  // Changement de tâche : les pièces déjà rangées dans le dossier partent aussi avec la mission
+  const piecesMission = changement ? { ids: [...changement.documents.map((x) => x.id), ...docs.ids], noms: [...changement.documents.map((x) => x.nom), ...docs.noms] } : docs;
   if (verificationDocuments && !docs.echecs) {
-    const { data: lie } = await supabase.from("dossiers").update({ champs: { ...champs, vente: instantane } })
+    const { data: lie } = await supabase.from("dossiers").update({ champs: { ...champsEcrits, vente: instantane } })
       .eq("id", data.id).eq("owner_id", ownerId).eq("updated_at", data.updated_at).select("id").maybeSingle();
     if (!lie) await noter(supabase, data.id, "Le dossier a changé pendant l’ajout des pièces. Ouvrez Démarrer un processus pour valider les éléments requis.");
   }
@@ -323,7 +361,7 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     await noter(supabase, data.id, `Documents joints : ${docs.noms.join(", ") || "aucun"}.` +
       (docs.echecs ? ` ${docs.echecs} document(s) n'ont pas pu être enregistrés : ajoutez-les depuis le dossier.` : ""));
   }
-  if (vente.avecLentilles) {
+  if (vente.avecLentilles && !changement?.sousLentilles) {
     // La correction, la monture et les verres des lunettes ne sont pas recopiés dans le sous-dossier lentilles
     const ficheLentilles = sansVides({ ...fiche, correction: null, monture: null, verres: null, transition: "", couleur: "" }) ?? {};
     const { data: enfant } = await supabase.from("dossiers").insert({
@@ -337,6 +375,12 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     }
   }
 
+  // Changement de tâche : une mission a démarré pendant le changement, Miya y travaille avec l'ancienne tâche.
+  // Rien n'est lancé en plus (jamais deux missions à la fois sur ce dossier) ; le dossier le dit.
+  if (remplacement?.parties.length) {
+    await noter(supabase, data.id, `La mission ${remplacement.parties.map((t) => `« ${t} »`).join(", ")} a démarré pendant le changement de tâche : rien d’autre n’a été lancé. Arrêtez-la depuis la vue en direct si elle ne doit pas continuer, puis confiez la nouvelle tâche.`);
+    return { dossierId: data.id, incomplet: true, message: MESSAGE_MIYA_AU_TRAVAIL, aller: `/espace/dossiers/${data.id}` };
+  }
   // Le responsable de la commande des verres ne retient plus la demande : elle part vers le robot avec ce choix
   const suite = suiteDeVente(vente, { lancer, parcours, echecsDocuments: docs.echecs });
   if (suite.suite === "aucune") {
@@ -377,16 +421,16 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     `Client : ${titre}`, `Type : ${type}`,
     ...lignesFiche(sansEnvoi ? ficheSansEnvoi(fiche) : fiche),
     lignesQuestionsAjoutees(questionsAjoutees),
-    ligneCorrection({ od: fiche.correction.od, og: fiche.correction.og, ra: cible?.depart === "ra", piecesJointes: docs.ids.length > 0 }),
+    ligneCorrection({ od: fiche.correction.od, og: fiche.correction.og, ra: cible?.depart === "ra", piecesJointes: piecesMission.ids.length > 0 }),
     v.transition === "Oui" && `Transition ${v.couleur || ""}`.trim(),
     commandeVerres,
     exceptions.length && `Exceptions pour cette vente (les réglages du magasin ne changent pas) : ${exceptions.map((e) => `${e.label} : ${e.vente}`).join(" ; ")}.`,
-    docs.noms.length && `Documents joints à la mission (ouvrables depuis ton dossier de téléchargement) : ${docs.noms.join(" ; ")}`,
+    piecesMission.noms.length && `Documents joints à la mission (ouvrables depuis ton dossier de téléchargement) : ${piecesMission.noms.join(" ; ")}`,
   ].filter(Boolean).join("\n");
 
   if (regle?.accesId) {
     const missionId = await missionDepuisSavoir(supabase, ownerId,
-      { id: regle.id, titre: regle.titre, procedure: regle.procedure, acces_id: regle.accesId }, "vente", data.id, contexte, docs.ids, { ...instantane, mutuelle: v.mutuelle },
+      { id: regle.id, titre: regle.titre, procedure: regle.procedure, acces_id: regle.accesId }, "vente", data.id, contexte, piecesMission.ids, { ...instantane, mutuelle: v.mutuelle },
       // Une seule source d'autorisations (celles de la vente) et, pour un brouillon, la procédure à partir de l'action de reprise
       optionsMissionVente({ autorisations: !!lignesAut, brouillon: !!cible?.point, depart: departBrouillon }));
     if (!missionId) {
@@ -426,6 +470,56 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     return { dossierId: data.id, message: `Le dossier est créé, mais Miya n’a pas pu lancer la suite : ${res.error}`, aller: `/espace/dossiers/${data.id}` };
   }
   return { dossierId: data.id, message: "Le dossier est créé.", aller: vers() };
+}
+
+/**
+ * « Changer de tâche » : écrit la nouvelle vente dans le dossier existant au lieu d'en créer un. Dans l'ordre :
+ * 1. un second envoi du même changement (double clic, retour arrière) ne refait rien ;
+ * 2. si Miya travaille sur le dossier, rien ne change (elle doit être arrêtée d'abord) ;
+ * 3. le dossier est mis à jour seulement s'il n'a pas changé depuis sa lecture : champs fusionnés (un champ que la
+ *    nouvelle vente ne remplit pas garde sa valeur), `champs.vente` remplacé, l'ancienne vente gardée dans
+ *    `champs.ventes_precedentes`, étape d'entrée du nouveau départ ;
+ * 4. les missions pas encore commencées sont annulées (« Remplacée par … ») et leurs tâches fermées. Une mission que
+ *    le robot a prise entre-temps n'est jamais annulée à sa place : elle est rendue dans `parties`.
+ * Les missions arrêtées ou terminées restent telles quelles.
+ */
+async function changerTacheDuDossier(supabase: Db, ownerId: string, dossierId: string,
+  nouvelle: { id: string; titre: string; type: string; etape?: string; champs: Record<string, unknown>; nom: string },
+): Promise<{ erreur: string } | { deja: true } | { dossier: { id: string; updated_at: string }; champs: Record<string, unknown>; annulees: string[]; parties: string[] }> {
+  const lire = () => supabase.from("dossiers").select("id, champs, updated_at, supprime_le").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
+  const dejaFait = (champs: unknown) => ((champs as { vente?: { changement?: { id?: unknown } } } | null)?.vente?.changement?.id === nouvelle.id);
+  const { data: d } = await lire();
+  if (!d || d.supprime_le) return { erreur: "Ce dossier n’existe plus, n’est pas à votre magasin ou est à la corbeille." };
+  if (dejaFait(d.champs)) return { deja: true };
+  const { data: lues } = await supabase.from("missions").select("id, titre, statut").eq("dossier_id", dossierId).eq("owner_id", ownerId);
+  const missions = repartirMissions((lues ?? []) as { id: string; titre: string; statut: string }[]);
+  if (missions.auTravail.length) return { erreur: MESSAGE_MIYA_AU_TRAVAIL };
+  const maintenant = new Date().toISOString();
+  const avant = (d.champs ?? {}) as Record<string, unknown>;
+  const precedentes = Array.isArray(avant.ventes_precedentes) ? (avant.ventes_precedentes as unknown[]).slice(-4) : [];
+  const champs: Record<string, unknown> = {
+    ...avant, ...nouvelle.champs,
+    ...(avant.vente ? { ventes_precedentes: [...precedentes, { ...(avant.vente as Record<string, unknown>), remplacee_le: maintenant }] } : {}),
+  };
+  const { data: ecrit } = await supabase.from("dossiers")
+    .update({ titre: nouvelle.titre, type: nouvelle.type, ...(nouvelle.etape ? { etape: nouvelle.etape } : {}), champs, updated_at: maintenant })
+    .eq("id", dossierId).eq("owner_id", ownerId).eq("updated_at", d.updated_at).is("supprime_le", null).select("id, updated_at").maybeSingle();
+  if (!ecrit) {
+    const { data: relu } = await lire();
+    return relu && dejaFait(relu.champs) ? { deja: true }
+      : { erreur: "Le dossier vient d’être modifié pendant l’envoi : rien n’a changé. Rechargez la page, puis recommencez." };
+  }
+  const annulees: string[] = [], parties: string[] = [];
+  for (const m of missions.aAnnuler) {
+    const { data: annulee } = await supabase.from("missions")
+      .update({ statut: "annulee", resultat: { raison: raisonRemplacement(nouvelle.nom) }, updated_at: maintenant })
+      .eq("id", m.id).eq("owner_id", ownerId).in("statut", [...MISSIONS_NON_COMMENCEES]).select("id").maybeSingle();
+    if (annulee) {
+      annulees.push(m.titre);
+      await fermerTachesDeMission(supabase, ownerId, m.id, `${raisonRemplacement(nouvelle.nom)} : rien n’avait été fait.`);
+    } else parties.push(m.titre);
+  }
+  return { dossier: ecrit as { id: string; updated_at: string }, champs, annulees, parties };
 }
 
 /**

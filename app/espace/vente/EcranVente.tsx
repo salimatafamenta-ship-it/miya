@@ -28,6 +28,10 @@ export function EcranVente({ donnees }: { donnees: DonneesVente }) {
     : "Remplacer les lignes de « Plusieurs dossiers » par celles que Miya a comprises ? Votre saisie sera effacée.") =>
     !touche.current[m] || window.confirm(question);
   const haut = () => requestAnimationFrame(() => document.querySelector(".vente-modes")?.scrollIntoView({ block: "nearest" }));
+  // « Changer de tâche » : un seul dossier, déjà connu ; ni « Plusieurs dossiers » ni conversation
+  if (donnees.dossier) return <ContexteVente.Provider value={donnees.formulaire ?? null}>
+    <div className="stack vente-ecran"><FormulaireVente donnees={donnees} /></div>
+  </ContexteVente.Provider>;
   return (
     <ContexteVente.Provider value={donnees.formulaire ?? null}>
     <div className="stack vente-ecran">

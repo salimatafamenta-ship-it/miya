@@ -31,6 +31,7 @@ Tous les champs sont facultatifs sauf mention. Un texte trop long est coupé ; u
 | `mode` | `brouillon`, `preparer`, `confier`, `confier_suivant` | le bouton choisi (§ 4). Absent : `lancer=on` vaut `confier`, sinon `brouillon`. Toute autre valeur est refusée. |
 | `lancer` | `on` | ancien champ, seulement si `mode` est absent |
 | `lot`, `lot_ligne` | UUID du lot, numéro 1 à 60 | mode « Plusieurs dossiers » (§ 5) ; enregistrés dans `champs.vente.lot` |
+| `dossier_id` | UUID d'un dossier du magasin connecté | « Changer de tâche » (§ 8) : les boutons agissent sur ce dossier au lieu d'en créer un. Refusé avec `lot`. |
 
 ### « Où en est le dossier ? » (un seul des trois)
 
@@ -347,6 +348,17 @@ Chaque rubrique, chaque sous-page et chaque champ de l'écran a un identifiant l
 | Une ligne par dossier (`lot.lignes`) | `lot.notes` | Notes pour Miya (seulement si le point de départ du lot les demande) | `notes` |
 | Une ligne par dossier (`lot.lignes`) | `lot.pieces` | Pièces de ce dossier | `pieces`, `pieces_type` |
 | Une ligne par dossier (`lot.lignes`) | `lot.mode` | Que doit faire Miya pour les dossiers prêts ? | `mode` |
+
+## 8. « Changer de tâche » sur un dossier
+
+Sur la fiche du dossier, « Changer de tâche » (bandeau « Instructions de la vente », ou à côté de « Changer d'étape » si le dossier n'a pas de vente, et menu « Plus ») ouvre `/espace/vente?dossier=<id>` : « Nouvelle vente » sur ce dossier, titre « Changer la tâche de <client> », sans les modes « Plusieurs dossiers » ni « Conversation ». `choix=<id>` présélectionne un point de départ proposé au magasin (sinon la tâche actuelle, marquée « Tâche actuelle ») ; `page=recapitulatif.lancement` ouvre le récapitulatif.
+
+- Lecture (`lireDossierAChanger`, `lib/changer-tache-serveur.ts`) : seulement un dossier du magasin connecté (`owner_id`), jamais un dossier à la corbeille ; ses pièces, ses missions et son sous-dossier lentilles.
+- Préremplissage (`valeursDuDossier`, `lib/changer-tache.ts`) : la fiche de la vente (`champs.vente.fiche`), ses choix (équipement, financement, garanties, commande) et, pour un ancien dossier, ses champs d'origine (mutuelle, monture, verres, n° de PEC ; le titre sert de nom). Ni le point de départ, ni le début souhaité, ni le bouton. Chaque valeur est posée une fois dans son champ, dès qu'il s'affiche ; l'opticien la corrige. Les pièces déjà rangées restent dans le dossier (liste dans « Documents ») et comptent pour les pièces exigées par le départ (`typesDesDocuments`, `pieceDejaLa`). Ce que les missions arrêtées ou terminées ont déjà fait (`compteRenduMissions`) rejoint les notes pour Miya (`notesAvecDejaRealise`), pour qu'elle ne le refasse pas.
+- Envoi : `lancerVente` relit le dossier, refuse si Miya y travaille (`en_cours`, `prise_en_main`) avec « Miya travaille sur ce dossier. Arrêtez-la d’abord (« Arrêter » dans la vue en direct), puis changez de tâche. », puis complète le formulaire (`completerFormulaire`) : un champ d'une sous-page que le nouveau départ ne montre pas, ou de « Ce qui est déjà fait », garde la valeur du dossier ; un champ présenté garde la valeur envoyée. Mêmes contrôles et même suite que pour un nouveau dossier (§ 3, § 4).
+- Écriture (`changerTacheDuDossier`) : un second envoi du même `vente_id` ne refait rien (`champs.vente.changement.id`) ; le dossier n'est mis à jour que s'il n'a pas changé depuis sa lecture (`updated_at`). Champs fusionnés (un champ vide de la nouvelle vente n'efface rien), `champs.vente` remplacé par le nouvel instantané (avec `changement : { id, le, depuis }`), l'ancien gardé dans `champs.ventes_precedentes` (cinq au plus), étape = étape d'entrée du nouveau départ, titre inchangé sauf si le nom ou le prénom est corrigé. Aucun nouveau dossier ; un sous-dossier lentilles n'est créé que s'il n'existe pas.
+- Missions du dossier : pas encore commencées (`a_valider`, `en_attente`, prévues comprises) → `annulee` avec `resultat.raison = "Remplacée par « Y »"`, leurs tâches fermées, rien n'est dit au robot ; arrêtées ou terminées → gardées telles quelles. Une mission que le robot prend pendant le changement n'est jamais annulée à sa place : rien d'autre n'est lancé et le dossier le dit.
+- Conversation : « Tâche changée : « X » → « Y ». » (« Tâche modifiée : « Y ». » si le départ est le même), avec les missions annulées. Les pièces de la mission sont celles du dossier et les nouvelles.
 
 ## Limites connues
 

@@ -25,6 +25,7 @@ import { Rangee, ranger } from "./Rangee";
 import { CommandeVerres } from "./CommandeVerres";
 import { Mesures } from "./Mesures";
 import { ContexteMiya, type MarqueMiya, type PreremplissageVente } from "./contexte-conversation";
+import { pieceDejaLa, type ValeursDossier } from "@/lib/changer-tache";
 
 /** Un choix de « Où en est le dossier ? » tel que le magasin le voit (choixPourMagasin : code et lignes de la créatrice). */
 export type DepartVente = ChoixPropose;
@@ -34,8 +35,21 @@ export type DonneesVente = {
   formulaire?: VenteReglee | null;
   /** « Voir comme l'opticien » (créatrice) : le vrai formulaire, sans aucun envoi possible. */
   apercu?: boolean;
-  /** Sous-page ouverte d'abord (aperçu de la créatrice). */
+  /** Sous-page ouverte d'abord (aperçu de la créatrice, « Modifier » d'un dossier). */
   pageInitiale?: IdPage;
+  /** « Changer de tâche » : le dossier sur lequel les boutons agissent, et ce qu'il sait déjà. */
+  dossier?: DossierAChanger;
+  /** Point de départ choisi à l'ouverture (« Changer de tâche » : la tâche actuelle ou celle proposée). */
+  choixInitial?: string;
+};
+
+/** Le dossier rouvert par « Changer de tâche » (lib/changer-tache-serveur.ts). */
+export type DossierAChanger = {
+  id: string; titre: string; tacheActuelle: string; choixActuel: string;
+  /** Valeurs du dossier par nom d'envoi (préremplissage). */
+  valeurs: ValeursDossier;
+  /** Noms et types des pièces déjà rangées dans le dossier (elles restent, rien n'est à redéposer). */
+  pieces: string[]; typesPieces: string[];
 };
 
 const I = { size: 20, strokeWidth: 1.75, "aria-hidden": true } as const;
@@ -66,22 +80,24 @@ function lire(form: HTMLFormElement) {
  * Elles ne sont que des valeurs de départ : mêmes champs, mêmes contrôles, et rien ne part sans un bouton du récapitulatif.
  */
 export function FormulaireVente({ donnees, prerempli = null }: { donnees: DonneesVente; prerempli?: PreremplissageVente | null }) {
-  const { idVente, departs, habitudes: h, organismes: o, apercu = false } = donnees;
+  const { idVente, departs, habitudes: h, organismes: o, apercu = false, dossier = null } = donnees;
   const reglee = useVenteReglee();
   const [etat, action, pending] = useActionState<EtatVente, FormData>(lancerVente, null);
   const form = useRef<HTMLFormElement>(null);
   // Valeurs de départ de la conversation (vides sans conversation : le formulaire d'origine)
-  const lu = prerempli?.client.valeurs ?? {};
-  const org = prerempli ? organismeDuClient(lu, o) : null;
+  // « Changer de tâche » : ce que le dossier sait déjà sert de valeurs de départ, comme une conversation (sans « Lu par Miya »)
+  const depuisDossier = dossier ? Object.fromEntries(Object.entries(dossier.valeurs).flatMap(([k, x]) => (typeof x === "string" ? [[k, x]] : []))) : null;
+  const lu: Record<string, string> = prerempli?.client.valeurs ?? depuisDossier ?? {};
+  const org = prerempli ? organismeDuClient(lu, o) : dossier ? organismeDuDossier(lu, o) : null;
   const choixLu = prerempli?.client.choix && departs.some((d) => d.id === prerempli.client.choix && d.disponible) ? prerempli.client.choix : "";
   const [page, setPage] = useState<IdPage>(donnees.pageInitiale ?? "depart.choix");
-  const [choix, setChoix] = useState(choixLu);
+  const [choix, setChoix] = useState(choixLu || (donnees.choixInitial ?? ""));
   const [commandePartie, setCommandePartie] = useState("");
   const [type, setType] = useState<string>(lu.type ?? "Lunettes");
   const [optique, setOptique] = useState<string>(lu.type_optique ?? TYPES_OPTIQUES[0]);
   const [avecLentilles, setAvecLentilles] = useState(false);
   const [couverture, setCouverture] = useState<string>(lu.couverture ?? h.couverture);
-  const [garanties, setGaranties] = useState("");
+  const [garanties, setGaranties] = useState(dossier ? lu.rechercher_garanties ?? "" : "");
   const [mutuelle, setMutuelle] = useState(org?.mutuelle ?? "");
   const [plateforme, setPlateforme] = useState(org?.plateforme ?? o.inconnue);
   const [plateformeTouchee, setPlateformeTouchee] = useState(org?.touchee ?? false);
@@ -127,6 +143,21 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
     // Une seule fois : le formulaire est remonté (nouvelle clé) à chaque nouveau préremplissage
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // « Changer de tâche » : chaque valeur du dossier est posée une fois, dès que son champ est affiché (un champ qui
+  // n'apparaît qu'après un choix, comme la référence de visite, la reçoit à ce moment) ; ensuite l'opticien la corrige
+  const posees = useRef(new Set<string>());
+  useEffect(() => {
+    const f = form.current;
+    if (!dossier || !f) return;
+    let change = false;
+    // Une plateforme enregistrée hors de la liste devient « Autre » avec son nom
+    const valeurs = { ...(org?.plateformeAutre ? { plateforme_autre: org.plateformeAutre } : {}), ...dossier.valeurs };
+    for (const [nom, valeur] of Object.entries(valeurs)) {
+      if (PILOTES.has(nom) || posees.current.has(nom)) continue;
+      if (poserValeur(f, nom, valeur)) { posees.current.add(nom); change = true; }
+    }
+    if (change) relire();
+  });
   // Le type de chaque pièce de la conversation : celui retenu par Miya ou choisi par l'opticien (sinon la proposition habituelle)
   const typesConversation = new Map((prerempli?.pieces ?? []).map((p) => [sansExtension(p.fichier.name), p.type]));
   const devinerPiece = (nom: string, deja: boolean) => typesConversation.get(sansExtension(nom)) || typePieceDevine(nom, deja);
@@ -176,7 +207,8 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
   const demandes = reglages ? niveauxDemandes([reglages], venteSaisie) : [];
   const requise = (nom: string) => demandes.some((n) => n.genre === "information" && n.nom === nom && n.requis);
   const plateformeRequise = requise("plateforme") && !sansMutuelle;
-  const docsManquants = demandes.filter((n) => n.genre === "document" && n.requis && pieceDuVente(n.nom) && !instant.typesPieces.includes(n.nom)).map((n) => n.nom);
+  const dejaLa = (nom: string, types: readonly string[]) => types.includes(nom) || (!!dossier && pieceDejaLa(nom, dossier.typesPieces));
+  const docsManquants = demandes.filter((n) => n.genre === "document" && n.requis && pieceDuVente(n.nom) && !dejaLa(n.nom, instant.typesPieces)).map((n) => n.nom);
   const selectPlateforme = useRef<HTMLSelectElement>(null);
   useEffect(() => {
     // « Je ne sais pas » ne suffit pas quand le départ exige la plateforme : le navigateur ramène à ce champ
@@ -224,7 +256,7 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
     if (!invalide) {
       // Une pièce exigée par le point de départ manque : la page des documents la montre, rien n'est envoyé
       const etat = lire(f);
-      if (demandes.some((n) => n.genre === "document" && n.requis && pieceDuVente(n.nom) && !etat.typesPieces.includes(n.nom))) {
+      if (demandes.some((n) => n.genre === "document" && n.requis && pieceDuVente(n.nom) && !dejaLa(n.nom, etat.typesPieces))) {
         e.preventDefault();
         setInstant(etat);
         aller("documents.pieces");
@@ -266,6 +298,7 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
       {/* Entrée dans un champ texte envoie le formulaire par son premier bouton : désactivé, il n'envoie rien */}
       <button type="submit" disabled aria-hidden="true" tabIndex={-1} style={{ display: "none" }} />
       <input type="hidden" name="vente_id" value={idVente} />
+      {dossier && <input type="hidden" name="dossier_id" value={dossier.id} />}
       {/* Sous-page « Commande » non proposée (devis, facturé) : la valeur reprise part, aucune exception n'est inventée */}
       {/* (« Miya commande » demanderait des paires : rien n'est envoyé, le serveur ne compte alors aucune exception) */}
       {lunettes && !pages.includes("apres_accord.commande") && responsable !== RESPONSABLES_VERRES[0] && <input type="hidden" name="responsable_verres" value={responsable} />}
@@ -273,6 +306,10 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
         <p><strong>Rempli d’après votre conversation avec Miya.</strong> Relisez chaque rubrique : « Lu par Miya » vient de votre message ou de vos pièces, « À compléter » est resté vide. Rien n’est créé tant que vous n’avez pas choisi un bouton dans « {nomRubrique(reglee, 6, "Récapitulatif")} ».</p>
         {manquants.length > 0 && <p>À compléter : {manquants.map((id) => CHAMPS_VENTE[id].libelle).join(", ")}.</p>}
         {nonPlaces.length > 0 && <p>Compris par Miya, sans champ pour ce point de départ : {nonPlaces.map((n) => `${libelleDuNom(n)} : ${initiales[n] ?? ""}`).join(" ; ")}. Reportez-le dans « Notes pour Miya » si besoin.</p>}
+      </div>}
+      {dossier && <div className="vente-garde vente-prerempli" role="status">
+        <p><strong>Tâche actuelle : {dossier.tacheActuelle ? `« ${dossier.tacheActuelle} »` : "aucune"}.</strong> Choisissez la nouvelle tâche. Ce que le dossier sait déjà est repris dans chaque rubrique, et ses pièces restent dans le dossier.</p>
+        <p>Rien ne change tant que vous n’avez pas choisi un bouton dans « {nomRubrique(reglee, 6, "Récapitulatif")} ». Les missions de Miya pas encore commencées seront alors annulées ; celles déjà arrêtées ou terminées sont gardées, et ce qu’elles ont fait est rappelé dans les notes pour Miya.</p>
       </div>}
       <nav className="vente-rubriques" aria-label="Rubriques de la vente" id="vente-haut">
         {rubriques.map((r) => {
@@ -298,12 +335,12 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
           {section("depart.choix", <>
             <ChampVente id="depart.choix" forme="groupe" libelle="Choisissez le point de départ">
               <div className="vente-departs vente-departs-principaux">
-                {principaux.map((d) => <CarteDepart key={d.id} d={d} choix={choix} choisir={choisir} />)}
+                {principaux.map((d) => <CarteDepart key={d.id} d={d} choix={choix} choisir={choisir} actuel={dossier?.choixActuel} />)}
               </div>
               {commences.length > 0 && <>
                 <h3 className="vente-sous-titre">J’ai déjà commencé dans mon logiciel</h3>
                 <div className="vente-departs">
-                  {commences.map((d) => <CarteDepart key={d.id} d={d} choix={choix} choisir={choisir} />)}
+                  {commences.map((d) => <CarteDepart key={d.id} d={d} choix={choix} choisir={choisir} actuel={dossier?.choixActuel} />)}
                 </div>
               </>}
             </ChampVente>
@@ -351,6 +388,9 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
             <ChampVente id="documents.pieces" forme="groupe">
               <PiecesJointes name="pieces" texte="Ordonnance, carte de mutuelle, devis, accord…" types={TYPES_PIECE_VENTE} deviner={devinerPiece} />
             </ChampVente>
+            {dossier && <p className="vente-aide vente-pieces-dossier">{dossier.pieces.length
+              ? <>Déjà dans le dossier ({dossier.pieces.length}) : {dossier.pieces.join(" ; ")}. Elles restent : déposez seulement les nouvelles pièces.</>
+              : "Aucune pièce dans le dossier pour l’instant."}</p>}
             {docsManquants.length > 0 && <p className="vente-garde" role="status">
               <strong>Demandé pour ce point de départ :</strong> {docsManquants.map((d) => `« ${d} »`).join(", ")}. Déposez la pièce et choisissez ce type dans la liste.
             </p>}
@@ -589,7 +629,7 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
               <Ligne titre="Mutuelle" valeur={sansMutuelle ? "Sans mutuelle" : [couverture, mutuelle].filter(Boolean).join(" · ")} modifier={() => aller("mutuelle.organisme")} />
               {!sansMutuelle && <Ligne titre="Plateforme" valeur={plateforme === o.inconnue ? "À identifier" : plateforme === o.autre ? `Autre${v.plateforme_autre ? ` : ${v.plateforme_autre}` : ""} (site à confirmer)` : plateforme} modifier={() => aller("mutuelle.organisme")} />}
               <Ligne titre="Équipement" valeur={[type, lunettes && optique !== TYPES_OPTIQUES[0] && optique, avecLentilles && "avec sous-dossier lentilles"].filter(Boolean).join(" · ")} modifier={() => aller("equipement.type")} />
-              <Ligne titre="Pièces" valeur={instant.pieces ? `${instant.pieces} document(s)` : ""} manque="Aucune" modifier={() => aller("documents.pieces")} />
+              <Ligne titre="Pièces" valeur={[instant.pieces && `${instant.pieces} document(s)${dossier ? " ajouté(s)" : ""}`, dossier?.pieces.length && `${dossier.pieces.length} déjà dans le dossier`].filter(Boolean).join(" · ")} manque="Aucune" modifier={() => aller("documents.pieces")} />
               <Ligne titre="Plafond" valeur={v.exception_rac ? `${v.exception_rac} % (exception pour cette vente)` : h.racPlafond ? `${h.racPlafond} % (magasin)` : ""} manque="Non réglé" modifier={() => aller("mutuelle.exceptions")} />
               {pages.includes("apres_accord.commande") && lunettes && <Ligne titre="Commande" valeur={responsable} modifier={() => aller("apres_accord.commande")} />}
               {pages.includes("apres_accord.suite") && <Ligne titre="Classement" valeur={v.classement ? libelleClassement({ quand: v.classement, valeur: v.classement_valeur ?? "" }) : ""} manque="Selon la règle du magasin" modifier={() => aller("apres_accord.suite")} />}
@@ -618,7 +658,7 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
               <div className="vente-boutons">
                 <div className="vente-bouton">
                   <button type="submit" name="mode" value="brouillon" className="btn secondaire" disabled={pending || apercu} onClick={verifier}>Enregistrer en brouillon</button>
-                  <small>Le dossier est créé, rien n’est lancé.</small>
+                  <small>{dossier ? "Le dossier est mis à jour, rien n’est lancé." : "Le dossier est créé, rien n’est lancé."}</small>
                 </div>
                 <div className="vente-bouton">
                   <button type="submit" name="mode" value="preparer" className="btn secondaire" disabled={pending || apercu} onClick={verifier}>Préparer sans envoyer</button>
@@ -633,7 +673,7 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
                   <small>Puis un formulaire vierge : seules les habitudes du magasin sont reprises.</small>
                 </div>
               </div>
-              {pending && <p className="vente-aide" role="status"><LoaderCircle {...I} className="vente-spinner" /> Création du dossier en cours…</p>}
+              {pending && <p className="vente-aide" role="status"><LoaderCircle {...I} className="vente-spinner" /> {dossier ? "Mise à jour du dossier en cours…" : "Création du dossier en cours…"}</p>}
             </ChampVente>
           </>, false)}
 
@@ -650,13 +690,13 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
             <Ligne titre="Client" valeur={[v.nom?.toLocaleUpperCase("fr"), v.prenom].filter(Boolean).join(" ")} manque="À saisir" />
             <Ligne titre="Organisme" valeur={sansMutuelle ? "Sans mutuelle" : [mutuelle, plateforme === o.inconnue ? "plateforme à identifier" : plateforme].filter(Boolean).join(" · ")} />
             <Ligne titre="Équipement" valeur={type} />
-            <Ligne titre="Pièces" valeur={instant.pieces ? String(instant.pieces) : ""} manque="Aucune" />
+            <Ligne titre="Pièces" valeur={instant.pieces || dossier?.pieces.length ? String(instant.pieces + (dossier?.pieces.length ?? 0)) : ""} manque="Aucune" />
           </dl>
           <h3 className="vente-sous-titre">Repris de vos réglages</h3>
           {h.reprises.length ? <ul className="vente-reprises">
             {h.reprises.map((r) => <li key={r}>{libelleReprise(r, h)}</li>)}
           </ul> : <p className="vente-aide">Aucune habitude enregistrée pour votre magasin : Miya garde ses valeurs de départ.</p>}
-          <p className="vente-aide">Rien n’est repris de la vente précédente.</p>
+          <p className="vente-aide">{dossier ? "Les valeurs de ce dossier sont reprises : elles priment sur les habitudes." : "Rien n’est repris de la vente précédente."}</p>
         </aside>
       </div>
     </form>
@@ -664,9 +704,43 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
   );
 }
 
+/**
+ * Mutuelle et plateforme d'un dossier rouvert : la plateforme enregistrée telle quelle (« Je ne sais pas », « Autre » ou
+ * une plateforme de la liste) ; un nom hors liste devient « Autre » avec ce nom ; sans plateforme, celle de la mutuelle.
+ */
+function organismeDuDossier(valeurs: Record<string, string>, o: OrganismesVente) {
+  const lue = valeurs.plateforme ?? "";
+  if (!lue) return organismeDuClient(valeurs, o);
+  const mutuelle = valeurs.mutuelle ?? "";
+  if (lue === o.inconnue || lue === o.autre || o.plateformes.some((p) => p.nom === lue)) return { mutuelle, plateforme: lue, plateformeAutre: "", touchee: true };
+  return { mutuelle, plateforme: o.autre, plateformeAutre: lue, touchee: true };
+}
+
 /** Champs dont l'écran garde lui-même la valeur (état React) : le préremplissage passe par leur valeur de départ. */
 const PILOTES = new Set(["choix", "commande_partie", "type", "type_optique", "avec_lentilles", "couverture", "rechercher_garanties", "mutuelle", "plateforme", "transition", "responsable_verres"]);
 const sansExtension = (nom: string) => nom.replace(/\.[^.]+$/, "");
+
+/**
+ * Pose une valeur du dossier dans le champ du même nom, s'il est affiché. Rend vrai si le champ existait.
+ * Cases : cochées pour « on » (ou pour chaque valeur d'une liste, comme les précisions d'équipement).
+ */
+function poserValeur(f: HTMLFormElement, nom: string, valeur: string | string[]): boolean {
+  const el = f.elements.namedItem(nom);
+  if (!el) return false;
+  const valeurs = Array.isArray(valeur) ? valeur : [valeur];
+  const cases = el instanceof RadioNodeList ? Array.from(el) : [el];
+  let pose = false;
+  for (const c of cases) {
+    if (c instanceof HTMLInputElement && (c.type === "checkbox" || c.type === "radio")) {
+      c.checked = c.type === "checkbox" && c.value === "on" ? valeurs.includes("on") : valeurs.includes(c.value);
+      pose = true;
+    } else if ((c instanceof HTMLInputElement && c.type !== "file" && c.type !== "hidden") || c instanceof HTMLTextAreaElement || c instanceof HTMLSelectElement) {
+      c.value = valeurs[0] ?? "";
+      pose = true;
+    }
+  }
+  return pose;
+}
 /** Libellé d'un nom d'envoi rempli par la conversation (« commande_reference » → « Référence de commande »). */
 function libelleDuNom(nom: string): string {
   const id = (Object.keys(CHAMPS_CONVERSATION) as IdLu[]).find((x) => nomDEnvoi(x) === nom);
@@ -710,10 +784,10 @@ function Ligne({ titre, valeur, manque = "—", modifier }: { titre: string; val
   </div>;
 }
 
-function CarteDepart({ d, choix, choisir }: { d: DepartVente; choix: string; choisir: (id: string) => void }) {
+function CarteDepart({ d, choix, choisir, actuel }: { d: DepartVente; choix: string; choisir: (id: string) => void; actuel?: string }) {
   return <label className={`vente-depart${choix === d.id ? " selectionnee" : ""}`}>
     <input type="radio" name="choix" value={d.id} checked={choix === d.id} required onChange={() => choisir(d.id)} />
     <span className="vente-depart-num" aria-hidden>{d.numero}</span>
-    <span className="vente-depart-texte"><strong>{d.label}</strong><small>{d.aide}</small></span>
+    <span className="vente-depart-texte"><strong>{d.label}</strong><small>{d.aide}</small>{actuel === d.id && <span className="chip vente-depart-actuel">Tâche actuelle</span>}</span>
   </label>;
 }

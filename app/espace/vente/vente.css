@@ -196,3 +196,8 @@ main .vente-conv { gap: 16px; }
 
 /* Plusieurs dossiers rempli d'après la conversation : ce que Miya a compris pour chaque client */
 .vente-lot-lus { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+
+/* « Changer de tâche » : la tâche actuelle du dossier, les pièces déjà rangées, Miya au travail */
+.vente-depart-actuel { align-self: flex-start; }
+.vente-pieces-dossier { overflow-wrap: anywhere; }
+.vente-changer-travail { flex-wrap: wrap; }

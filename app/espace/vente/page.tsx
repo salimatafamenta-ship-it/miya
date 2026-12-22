@@ -5,6 +5,9 @@ import { departsDuMagasin } from "@/lib/departs-serveur";
 import { chargerCatalogue } from "@/lib/mutuelles-serveur";
 import { habitudesVente, organismesVente } from "@/lib/vente-habitudes";
 import { venteRegleePubliee } from "@/lib/formulaire-vente-serveur";
+import { lireDossierAChanger } from "@/lib/changer-tache-serveur";
+import { MESSAGE_MIYA_AU_TRAVAIL, notesAvecDejaRealise } from "@/lib/changer-tache";
+import type { IdPage } from "@/lib/vente-formulaire";
 import { EcranVente } from "./EcranVente";
 import { RetourEnHaut } from "./RetourEnHaut";
 import "./vente.css";
@@ -14,14 +17,20 @@ export const maxDuration = 300;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Sous-pages par lesquelles « Changer de tâche » peut ouvrir la vente (« Modifier » ouvre le récapitulatif). */
+const PAGES_OUVERTURE: readonly IdPage[] = ["depart.choix", "recapitulatif.lancement"];
+
 /**
  * Nouvelle vente : « Où en est le dossier ? », puis six rubriques courtes ; ou plusieurs dossiers d'un coup.
  * Valeurs de départ : les habitudes du magasin connecté seulement (jamais la vente précédente, jamais un autre magasin).
+ * `?dossier=<id>` : « Changer de tâche » sur ce dossier du magasin. Le formulaire est prérempli avec ce que le dossier
+ * sait déjà ; les boutons du récapitulatif agissent sur ce dossier (aucun nouveau dossier). `choix` présélectionne un
+ * point de départ proposé au magasin, `page` ouvre le récapitulatif.
  */
-export default async function NouvelleVente({ searchParams }: { searchParams: Promise<{ suivant?: string }> }) {
+export default async function NouvelleVente({ searchParams }: { searchParams: Promise<{ suivant?: string; dossier?: string; choix?: string; page?: string }> }) {
   const { supabase, user } = await requireUser();
-  const { suivant } = await searchParams;
-  const [departs, { data: magasin }, catalogue, precedent, formulaire] = await Promise.all([
+  const { suivant, dossier: dossierDemande, choix: choixDemande, page: pageDemandee } = await searchParams;
+  const [departs, { data: magasin }, catalogue, precedent, formulaire, aChanger] = await Promise.all([
     departsDuMagasin(user.id),
     supabase.from("magasins").select("parametres").eq("owner_id", user.id).maybeSingle(),
     chargerCatalogue(supabase, user.id).catch(() => null),
@@ -30,6 +39,7 @@ export default async function NouvelleVente({ searchParams }: { searchParams: Pr
       : Promise.resolve(null),
     // La version publiée par la créatrice, sans ses consignes pour Miya (relues par le serveur à l'envoi)
     venteRegleePubliee({ pourOpticien: true }),
+    dossierDemande ? lireDossierAChanger(supabase, user.id, dossierDemande) : Promise.resolve(null),
   ]);
   const parametres = (magasin?.parametres ?? {}) as Record<string, unknown>;
   const donnees = {
@@ -39,7 +49,39 @@ export default async function NouvelleVente({ searchParams }: { searchParams: Pr
     habitudes: habitudesVente(parametres),
     organismes: organismesVente(catalogue?.disponible ? catalogue : null, parametres),
     formulaire,
+    ...(aChanger ? {
+      dossier: {
+        id: aChanger.dossier.id, titre: aChanger.dossier.titre, tacheActuelle: aChanger.tacheActuelle, choixActuel: aChanger.choixActuel,
+        // Ce qui a déjà été fait par les missions arrêtées ou terminées rejoint les notes pour Miya : elle ne le refait pas
+        valeurs: { ...aChanger.valeurs, notes: notesAvecDejaRealise(String(aChanger.valeurs.notes ?? ""), aChanger.dejaRealise) },
+        pieces: aChanger.documents.map((x) => x.nom), typesPieces: aChanger.typesPieces,
+      },
+      // Le point de départ proposé (ex. étape changée), sinon la tâche actuelle ; seulement un départ proposé au magasin
+      choixInitial: [choixDemande, aChanger.choixActuel].find((c) => c && departs.some((x) => x.id === c && x.disponible)) ?? "",
+      pageInitiale: PAGES_OUVERTURE.find((p) => p === pageDemandee) ?? "depart.choix",
+    } : {}),
   };
+  if (dossierDemande) {
+    const travail = aChanger?.auTravail[0];
+    return (
+      <div className="page page-formulaire vente vente-large">
+        <Link href={aChanger ? `/espace/dossiers/${aChanger.dossier.id}` : "/espace/dossiers"} className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />{aChanger ? "Retour au dossier" : "Dossiers"}</Link>
+        <header className="page-tete">
+          <div>
+            <h1>{aChanger ? `Changer la tâche de ${aChanger.dossier.titre}` : "Changer de tâche"}</h1>
+            <p className="page-sous">{aChanger
+              ? "Choisissez la tâche que Miya doit faire sur ce dossier. Ce que le dossier sait déjà est repris : complétez seulement ce que la nouvelle tâche demande en plus."
+              : "Ce dossier n’existe pas, n’est pas à votre magasin ou est à la corbeille."}</p>
+          </div>
+        </header>
+        {travail && <p className="notice attention vente-changer-travail" role="alert">
+          <span className="notice-texte">{MESSAGE_MIYA_AU_TRAVAIL}</span>
+          <Link href={`/espace/missions/${travail.id}`} className="btn secondaire">Voir Miya en direct</Link>
+        </p>}
+        {aChanger && <EcranVente key={donnees.idVente} donnees={donnees} />}
+      </div>
+    );
+  }
   return (
     <div className="page page-formulaire vente vente-large">
       <Link href="/espace/dossiers" className="retour"><ArrowLeft size={20} strokeWidth={1.75} aria-hidden />Dossiers</Link>

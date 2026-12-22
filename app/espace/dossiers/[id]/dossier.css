@@ -155,3 +155,7 @@
 .fiche-dossier .facture-confirmer .action-protegee-champs { display: flex; flex-direction: column; gap: 10px; border: 0; padding: 0; margin: 10px 0 0; min-width: 0; }
 .fiche-dossier .facture-confirmer label:not(.case) { display: flex; flex-direction: column; gap: 4px; }
 .fiche-dossier .facture-confirmer .action-protegee-champs > .btn { align-self: flex-start; }
+
+/* « Changer de tâche » : lien-bouton du menu « Plus » et du bandeau « Instructions de la vente » */
+.fiche-dossier .menu-dossier-panneau > .changer-tache { width: 100%; justify-content: flex-start; }
+.fiche-dossier .bandeau-parcours .changer-tache { align-self: flex-start; }

@@ -13,6 +13,7 @@ import { SupprimerDossier } from "./SupprimerDossier";
 import { SupprimerDocument } from "./SupprimerDocument";
 import { CadreDossier, VersOnglet } from "./CadreDossier";
 import { MenuDossier } from "./MenuDossier";
+import { ChangerTache } from "./ChangerTache";
 import { ApercuConversation, FilMiya, SaisieMiya, type MessageFil } from "./ConversationDossier";
 import { FiltresDocuments } from "./FiltresDocuments";
 import { InfosDossier } from "./InfosDossier";
@@ -334,6 +335,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
               <button className="btn primaire">Changer d'étape</button>
             </form>
           </MenuDossier>
+          {!vente?.point && <ChangerTache dossierId={d.id} />}
           <form action={dupliquerDossier.bind(null, d.id)} className="seulement-large">
             <button className="btn secondaire"><Copy size={18} strokeWidth={1.75} aria-hidden />Dupliquer</button>
           </form>
@@ -343,6 +345,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
               <button className="btn secondaire"><Copy size={18} strokeWidth={1.75} aria-hidden />Dupliquer</button>
             </form>
             <span className="seulement-etroit"><BoutonAide dossierId={d.id} /></span>
+            <ChangerTache dossierId={d.id} />
             <SupprimerDossier id={d.id} titre={d.titre} />
           </MenuDossier>
         </div>
@@ -357,6 +360,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
           <ChevronDown size={20} strokeWidth={1.75} aria-hidden />
         </summary>
         <div className="depliable-corps stack">
+          {vente?.point && <ChangerTache dossierId={d.id} />}
           {etapeBloquee?.blocage && resolution && <div className="notice attention parcours-bloque" role="status">
             <FileWarning size={20} strokeWidth={1.75} aria-hidden />
             <span className="notice-texte">Parcours bloqué à « {etapeBloquee.libelle} » : {etapeBloquee.blocage}</span>
