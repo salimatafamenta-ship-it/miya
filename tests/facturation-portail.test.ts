@@ -62,6 +62,8 @@ test("règle d'un dossier : la plateforme nommée par le dossier (ou sa mutuelle
   assert.equal(regleFacturationPortail({ plateformes: ["Almerys"], mutuelles: ["MGEN"] }, cartes), null);
   assert.equal(regleFacturationPortail({ plateformes: [] }, cartes), null);
   assert.equal(regleFacturationPortail({ plateformes: [], mutuelles: ["Mercer"] }, cartes)?.plateforme, "Mercer Pro Santé");
+  // Une plateforme nommée l'emporte sur la mutuelle : demande faite sur Almerys pour la mutuelle « Mercer »
+  assert.equal(regleFacturationPortail({ plateformes: ["Almerys"], mutuelles: ["Mercer"] }, cartes), null);
 });
 
 test("lecture des cartes : seulement celles qui ont le réglage, avec le nom ; erreur de lecture = null (rien ne change)", async () => {
@@ -142,8 +144,11 @@ test("garde-fou : seulement sur le site de la plateforme, jamais dans le logicie
   assert.equal(surSiteDeLaPlateforme({ nom: "Recherche", type: "portail_mutuelle", url: "https://www.google.com/search?q=x" }, "https://prosante.mercernet.fr/x", REGLE), true);
   assert.equal(surSiteDeLaPlateforme({ nom: "Mercer Pro Santé", type: "portail_mutuelle", url: "" }, "", REGLE), true);
   // Le logiciel et la messagerie : la facture s'y fait et s'y envoie comme avant
-  assert.equal(surSiteDeLaPlateforme({ nom: "MyEasy", type: "logiciel", url: "https://myeasy.fr" }, "https://prosante.mercernet.fr", REGLE), false);
+  assert.equal(surSiteDeLaPlateforme({ nom: "MyEasy", type: "logiciel", url: "https://myeasy.fr" }, "https://myeasy.fr/factures", REGLE), false);
   assert.equal(surSiteDeLaPlateforme({ nom: "Gmail", type: "email", url: "https://mail.google.com" }, "https://mail.google.com", REGLE), false);
+  // Mercer atteint par un lien ou un onglet ouvert depuis le logiciel (le « site » reste le logiciel) : garde-fou actif
+  assert.equal(surSiteDeLaPlateforme({ nom: "MyEasy", type: "logiciel", url: "https://myeasy.fr" }, "https://prosante.mercernet.fr", REGLE), true);
+  assert.equal(surSiteDeLaPlateforme({ nom: "Gmail", type: "email", url: "https://mail.google.com" }, "https://prosante.mercernet.fr/pec", REGLE), true);
   // Une autre plateforme de la mission
   assert.equal(surSiteDeLaPlateforme({ nom: "Almerys", type: "portail_mutuelle", url: "https://www.almerys.com" }, "https://www.almerys.com/pec", REGLE), false);
   assert.equal(surSiteDeLaPlateforme(mercer, "https://prosante.mercernet.fr", null), false);
@@ -151,7 +156,8 @@ test("garde-fou : seulement sur le site de la plateforme, jamais dans le logicie
 
 test("boutons de facturation reconnus (Mercer : « Facturer PEC » puis la confirmation) ; consulter reste permis", () => {
   for (const b of ["Facturer", "Facturer PEC", "FACTURER LA PEC", "Valider la facture", "Transmettre la facture", "Envoyer la facture",
-    "Déposer la facture", "Enregistrer la facturation", "Facturez", "Oui, facturer"]) assert.equal(estBoutonFacturationPortail(b), true, b);
+    "Déposer la facture", "Enregistrer la facturation", "Facturez", "Oui, facturer", "Valider et imprimer la facture",
+    "Transmettre et voir la facture"]) assert.equal(estBoutonFacturationPortail(b), true, b);
   // « Voulez-vous réellement facturer cette PEC ? » : la confirmation est refusée aussi
   for (const b of ["Oui", "OK", "Confirmer", "Valider"]) {
     assert.equal(estBoutonFacturationPortail(b, "Voulez-vous réellement facturer cette PEC ?"), true, b);
@@ -185,6 +191,16 @@ test("valeurs relevées : n° d'accord, date de délivrance, montant ; jamais in
     { plateforme: "Mercer Pro Santé", accord: "", date_delivrance: "", montant: null });
   assert.deepEqual(valeursPortail(null, REGLE), { plateforme: "Mercer Pro Santé", accord: "", date_delivrance: "", montant: null });
   assert.equal(valeursPortail({ resume: "Montant pris en charge 1 200,00 €." }, REGLE).montant, 1200);
+  // Autres façons d'écrire le n° d'accord
+  assert.equal(valeursPortail({ resume: "Numéro d'accord : 2026-889." }, REGLE).accord, "2026-889");
+  assert.equal(valeursPortail({ resume: "N° d’accord de prise en charge : 778899" }, REGLE).accord, "778899");
+  assert.equal(valeursPortail({ resume: "Accord de PEC n°AB-12." }, REGLE).accord, "AB-12");
+  assert.equal(valeursPortail({ resume: "Accord de prise en charge n° 2026 123456. Date de délivrance 22/12/2026." }, REGLE).accord, "2026 123456");
+  assert.equal(valeursPortail({ resume: "Accord n° 778899 22/12/2026" }, REGLE).accord, "778899");
+  // Jamais le n° de facture ni une date prise pour un accord ou un montant
+  assert.equal(valeursPortail({ resume: "PEC accordée : facture n°5438 émise le 22/12/2026" }, REGLE).accord, "");
+  assert.equal(valeursPortail({ resume: "Montant pris en charge non lu, date 22/12/2026" }, REGLE).montant, null);
+  assert.equal(valeursPortail({ resume: "Montant pris en charge : 300,00 €" }, REGLE).montant, 300);
 });
 
 test("fin de mission : la facture est retrouvée et enregistrée « à facturer par l'opticien », avec les valeurs du portail", () => {

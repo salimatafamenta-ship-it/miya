@@ -69,13 +69,15 @@ function carteDe(plateforme: string | { id?: string | null; nom?: string | null 
 }
 
 /**
- * La règle d'une mission d'après les noms que le dossier donne (nomsDuDossier : plateformes, puis mutuelles) : la
- * première plateforme réglée « opticien », ou null.
+ * La règle d'une mission d'après les noms que le dossier donne (nomsDuDossier) : la première plateforme nommée réglée
+ * « opticien », ou null. Les mutuelles ne comptent que si le dossier ne nomme aucune plateforme : une demande faite
+ * sur Almerys pour la mutuelle « Mercer » se facture sur Almerys.
  */
 export function regleFacturationPortail(
   noms: { plateformes: readonly string[]; mutuelles?: readonly string[] }, cartes: readonly CarteFacturationPortail[],
 ): ReglePortail | null {
-  for (const nom of [...noms.plateformes, ...(noms.mutuelles ?? [])]) {
+  const plateformes = noms.plateformes.filter((n) => n.trim());
+  for (const nom of plateformes.length ? plateformes : (noms.mutuelles ?? [])) {
     const carte = carteDe({ nom }, cartes);
     if (!carte) continue;
     const plateforme = texte(carte.nom) || nom.trim();
@@ -175,14 +177,18 @@ function motsCles(nom: string): string[] {
 }
 
 /**
- * Le robot est-il sur le site de cette plateforme ? Le nom de l'accès, son adresse ou l'adresse de la page nomment la
- * plateforme. Jamais le logiciel du magasin ni la messagerie : la facture se fait et s'envoie là comme avant.
+ * Le robot est-il sur le site de cette plateforme ? L'adresse de la page la nomme (même si le robot y est arrivé par un
+ * lien ou un onglet ouvert depuis le logiciel), ou bien le nom de l'accès ou son adresse la nomment. Le nom et
+ * l'adresse de l'accès du logiciel du magasin ou de la messagerie ne comptent pas : la facture se fait et s'envoie là.
  */
 export function surSiteDeLaPlateforme(site: { nom?: string | null; url?: string | null; type?: string | null }, pageUrl: string | null | undefined, r: ReglePortail | null): boolean {
-  if (!r || site.type === "logiciel" || site.type === "email") return false;
-  const hote = (u: string | null | undefined) => { try { return new URL(u ?? "").hostname.toLowerCase(); } catch { return ""; } };
-  const lieux = [slugP(site.nom ?? "").replace(/-/g, ""), hote(site.url).replace(/[^a-z0-9]/g, ""), hote(pageUrl).replace(/[^a-z0-9]/g, "")].filter(Boolean);
+  if (!r) return false;
+  const hote = (u: string | null | undefined) => { try { return new URL(u ?? "").hostname.toLowerCase().replace(/[^a-z0-9]/g, ""); } catch { return ""; } };
   const cles = [...new Set(r.noms.flatMap(motsCles))];
+  const page = hote(pageUrl);
+  if (page && cles.some((c) => page.includes(c))) return true;
+  if (site.type === "logiciel" || site.type === "email") return false;
+  const lieux = [slugP(site.nom ?? "").replace(/-/g, ""), hote(site.url)].filter(Boolean);
   return r.noms.some((n) => memePlateforme(n, site.nom)) || cles.some((c) => lieux.some((l) => l.includes(c)));
 }
 
@@ -201,7 +207,8 @@ const CONFIRMATION = /^(oui|ok|d accord|confirmer|je confirme|valider|continuer|
 export function estBoutonFacturationPortail(libelle: string | null | undefined, ecran?: string | null): boolean {
   const l = sansAccent(texte(libelle)).replace(/[’'`]/g, " ").replace(/\s+/g, " ").trim();
   if (!l) return false;
-  if (CONSULTER.test(l) && !/^factur/.test(l)) return false;
+  // Consulter reste permis, sauf avec un verbe d'action (« Valider et imprimer la facture »)
+  if (CONSULTER.test(l) && !ACTION.test(l) && !/^factur/.test(l)) return false;
   if (VERBE_FACTURER.test(l)) return true;
   if (NOM_FACTURE.test(l) && ACTION.test(l)) return true;
   const e = sansAccent(texte(ecran));
@@ -239,6 +246,14 @@ function montantLu(v: string): number | null {
   return n > 0 ? n : null;
 }
 
+// N° d'accord : « Accord (de prise en charge | de PEC) n° X », « N° / Numéro d'accord (de prise en charge) : X ».
+// Le « n° » suit directement « accord » : « PEC accordée : facture n°5438 » ne donne pas d'accord. Les groupes de
+// chiffres séparés par une espace (« 2026 123456 ») restent ensemble, sans avaler une date qui suit.
+const SUITE_ACCORD = String.raw`(?:\s+de\s+(?:prise\s+en\s+charge|pec))?`;
+const NUMERO = String.raw`(?:n\s*°|n\s*o\b|num[ée]ro)`;
+const ACCORD = new RegExp(
+  String.raw`(?:\baccord${SUITE_ACCORD}\s*:?\s*${NUMERO}|\b${NUMERO}\s+d['’]\s*accord${SUITE_ACCORD})\s*:?\s*([A-Za-z0-9][A-Za-z0-9/_-]*(?:[ \u00a0]\d[\d_-]*(?![\d/]))*)`, "i");
+
 /**
  * Les valeurs rendues par la mission (resultat de terminer_mission) : n° d'accord, date de délivrance (celle dite,
  * sinon la date de la facture dite par le compte rendu, règle de l'opticienne), montant pris en charge
@@ -247,11 +262,11 @@ function montantLu(v: string): number | null {
 export function valeursPortail(resultat: unknown, r: ReglePortail): ValeursPortail {
   const res = objet(resultat);
   const cr = [texte(res.resume), texte(res.motif)].join(" ");
-  const accord = /accord[^.;\n]{0,40}?(?:n\s*[°o]|num[ée]ro)\s*:?\s*([A-Za-z0-9][A-Za-z0-9/_-]*)/i.exec(cr)?.[1] ?? "";
+  const accord = ACCORD.exec(cr)?.[1]?.replace(/\s+/g, " ").trim() ?? "";
   const delivrance = isoDe(/d[ée]livrance[^0-9\n.;]{0,20}(\d{2})\/(\d{2})\/(\d{4})/i.exec(cr))
     || isoDe(/[ée]mise?s? le (\d{2})\/(\d{2})\/(\d{4})/i.exec(cr));
   const dit = typeof res.montant_accorde === "number" && Number.isFinite(res.montant_accorde) && res.montant_accorde > 0 ? res.montant_accorde : null;
-  const lu = /montant pris en charge[^0-9\n.;]{0,20}(\d[\d\s\u00a0.,]*)/i.exec(cr)?.[1];
+  const lu = /montant pris en charge\s*(?::|de\b)?\s*(\d[\d\s\u00a0.,]*)/i.exec(cr)?.[1];
   return {
     plateforme: r.plateforme,
     accord: /\d/.test(accord) ? accord : "",
