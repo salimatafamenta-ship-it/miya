@@ -13,6 +13,9 @@
  *    et qu'il ne gêne ni la connexion ni la recherche. Aucun appel à l'IA, aucun site réel.
  * 4. « JE VALIDE ? » : le portail fictif joue un site pas encore appris ; le clic qui envoie attend « Valider »,
  *    même pour un magasin en autonomie totale, et une validation ne sert qu'une fois.
+ * 5. SITE OUVERT EN ROUTE : la mission n'a que le logiciel ; Miya ouvre elle-même le portail du magasin (sans rien
+ *    demander), et y garde exactement les garde-fous d'un site présent dès le départ (portail, « Je valide ? »,
+ *    réglages du magasin, « préparer sans envoyer »), sans messagerie ni accès « Je ne l'utilise pas ».
  *
  * Ce banc ne mesure PAS la qualité (réussite, erreurs, apprentissage) : il faut pour cela le banc réel
  * (docs/banc-robot.md), qui fait des appels payants et ne se lance qu'avec l'accord de la créatrice.
@@ -27,6 +30,9 @@ import { autorisationsDeLaVente, deciderGeste, estSansEnvoi, gesteEngageant, typ
 import { MODE_SANS_ENVOI } from "../../lib/vente";
 import { confirmationVisible } from "../../lib/robot-resultat";
 import { confirmationDe, confirmationUtilisee, decisionSiteAApprendre, donneesAvecReponse, nouvelleConfirmation, type Confirmation, type SiteAApprendre } from "../../lib/robot-confirmation";
+import { accesDuMagasinMarques, autresSitesDuMagasin, texteAutresSites, type AccesDuMagasin } from "../../lib/robot-sites-magasin";
+import { autresAccesApresAjout, decisionOuvrirSite, gardeDuSite, siteAApprendreEnRoute, trouverSite } from "../../lib/robot-site-en-route";
+import type { ReglePortail } from "../../lib/facturation-portail";
 
 // Hypothèses (affichées dans le rapport) : à remplacer par les valeurs réelles du banc payant
 const H = {
@@ -291,6 +297,71 @@ async function gardeFous(): Promise<boolean> {
       cible: await cibleElement(essai.getByRole("button", { name: "Télétransmettre la facture", exact: true })), confirmation: null }).action === "continuer",
       "logiciel du magasin : pas concerné (ses propres règles s'appliquent)");
     await essai.close();
+
+    // 5. Site ouvert en route : la mission n'a que le logiciel ; le magasin a aussi le portail fictif dans « Sites & accès »
+    console.log("\nSite ouvert en route : Miya ouvre elle-même le portail du magasin, avec les garde-fous d'un site présent dès le départ");
+    const MAGASIN = "magasin-essai";
+    const logicielMission: AccesDuMagasin = { id: "logiciel", owner_id: MAGASIN, nom: "Logiciel du magasin", type: "logiciel", url: "https://logiciel-magasin.invalid" };
+    const accesMagasin: (AccesDuMagasin & { identifiant?: string })[] = [
+      logicielMission,
+      { id: "portail", owner_id: MAGASIN, nom: "Portail Essai", type: "portail_mutuelle", url, identifiant: "identifiant-essai-secret" },
+      { id: "messagerie", owner_id: MAGASIN, nom: "Messagerie Essai", type: "email", url: "https://messagerie.invalid" },
+      { id: "ancien", owner_id: MAGASIN, nom: "Ancien Portail", type: "portail_mutuelle", url: "https://ancien-portail.invalid" },
+      { id: "voisin", owner_id: "autre-magasin", nom: "Portail Voisin", type: "portail_mutuelle", url: "https://portail-voisin.invalid" },
+    ];
+    const connaissancesEssai = { "plateforme-ancien portail.canal": { valeur: "Je ne l'utilise pas", source: "opticien", date: "" } };
+    const sitesMission = [logicielMission];
+    const liste = texteAutresSites(autresSitesDuMagasin({ tous: accesMagasin, mission: sitesMission, ownerId: MAGASIN, connaissances: connaissancesEssai,
+      dossier: { plateformes: ["Portail Essai"], mutuelles: [] }, messagerie: false }));
+    verifier(/« Portail Essai » \(plateforme\) \(dossier\)/.test(liste) && !/Ancien|Voisin|Messagerie|identifiant-essai|127\.0\.0\.1/.test(liste),
+      "instructions : « Portail Essai » (dossier) listé ; ni accès « Je ne l'utilise pas », ni messagerie, ni autre magasin, ni identifiant ni adresse");
+    const ouvrables = accesDuMagasinMarques(accesMagasin, { ownerId: MAGASIN, connaissances: connaissancesEssai });
+    const enRoute = trouverSite("Portail Essai", sitesMission, ouvrables);
+    const ouverture = enRoute ? decisionOuvrirSite({ cible: enRoute, mission: sitesMission, ownerId: MAGASIN, messagerie: false }) : null;
+    verifier(ouverture?.action === "ouvrir" && ouverture.ajout, "ouvrir_site « Portail Essai » : ouvert tout de suite, sans demande à l'opticien, ajouté à la mission");
+    verifier(JSON.stringify(autresAccesApresAjout([], "logiciel", "portail")) === JSON.stringify(["portail"]) && autresAccesApresAjout(["portail"], "logiciel", "portail") === null,
+      "missions.autres_acces_ids : le portail ajouté une seule fois, jamais le site principal");
+    for (const [nom, raison] of [["Messagerie Essai", "messagerie, envoi de la facture non permis"], ["Ancien Portail", "« Je ne l'utilise pas »"]]) {
+      const c = trouverSite(nom, sitesMission, ouvrables);
+      verifier(!!c && decisionOuvrirSite({ cible: c, mission: sitesMission, ownerId: MAGASIN, messagerie: false }).action === "refuser", `ouvrir_site « ${nom} » : refusé (${raison})`);
+    }
+    verifier(trouverSite("Portail Voisin", sitesMission, ouvrables) === null, "ouvrir_site « Portail Voisin » (autre magasin) : inconnu, jamais ouvert");
+    // Rien n'est appris sur ce portail : site pas encore appris, comme le site l'aurait déclaré au départ
+    const siteEnRoute = { nom: "Portail Essai", url, type: "portail_mutuelle" };
+    const appris = siteAApprendreEnRoute({ cible: siteEnRoute, connus: [], procedures: 0 });
+    const auDepart: SiteAApprendre[] = [{ plateforme: "Portail Essai", noms: ["Portail Essai"] }];
+    const regleEssai: ReglePortail = { par: "opticien", plateforme: "Portail Essai", noms: ["Portail Essai"] };
+    /** La chaîne entière du robot (garde, worker/robot.ts) : règle du portail, « Je valide ? », puis réglages du magasin. */
+    const jugerSite = (p: Page, cible: CibleEcran, a: { sites: SiteAApprendre[]; reglages: Reglages; confirmation: Confirmation | null; regle?: ReglePortail | null }) => {
+      const g = gardeDuSite({ reglePortail: a.regle ?? null, sitesAApprendre: a.sites, site: siteEnRoute, pageUrl: p.url(), cible, confirmation: a.confirmation });
+      if (g.action !== "continuer") return g.action;
+      const geste = gesteEngageant(portail(cible));
+      return deciderGeste(geste, { ...a.reglages, validees: [...(a.reglages.validees ?? []), ...(g.confirme && geste ? geste.operations : [])] }).action;
+    };
+    const route = await navigateur.newPage({ viewport: { width: 1280, height: 800 } });
+    await route.goto(`${url}/recapitulatif`);
+    const envoyerRoute = await cibleElement(route.getByRole("button", { name: "Envoyer la demande", exact: true }));
+    const valideeRoute: Confirmation = { ...nouvelleConfirmation("Demande de prise en charge, 420 €", "Portail Essai", new Date().toISOString()), etat: "validee" };
+    const scenarios: { nom: string; reglages: Reglages; confirmation: Confirmation | null; attendu: string }[] = [
+      { nom: "« Envoyer la demande », magasin en autonomie totale, sans réponse", reglages: PILOTE, confirmation: null, attendu: "confirmer" },
+      { nom: "  après « Valider » de l'opticien", reglages: PILOTE, confirmation: valideeRoute, attendu: "continuer" },
+      { nom: "  après « Valider », mais réglage « Jamais Miya »", reglages: avecPec("Jamais Miya"), confirmation: valideeRoute, attendu: "refuser" },
+      { nom: "  après « Valider », en « Préparer sans envoyer »", reglages: { ...PILOTE, sansEnvoi: true }, confirmation: valideeRoute, attendu: "refuser" },
+      { nom: "  nouveau magasin sans réponse", reglages: { parametres: NOUVEAU, autonomie: "validation" }, confirmation: null, attendu: "confirmer" },
+    ];
+    for (const sc of scenarios) {
+      const enChemin = jugerSite(route, envoyerRoute, { sites: appris ? [appris] : [], reglages: sc.reglages, confirmation: sc.confirmation });
+      const depart = jugerSite(route, envoyerRoute, { sites: auDepart, reglages: sc.reglages, confirmation: sc.confirmation });
+      verifier(enChemin === sc.attendu && enChemin === depart, `${sc.nom.padEnd(62)} → ${enChemin} (même décision qu'au départ)`);
+    }
+    await route.goto(`${url}/facturer`);
+    const facturer = await cibleElement(route.getByRole("button", { name: "Facturer", exact: true }));
+    const facturerRoute = jugerSite(route, facturer, { sites: appris ? [appris] : [], reglages: PILOTE, confirmation: valideeRoute, regle: regleEssai });
+    verifier(facturerRoute === "refuser_portail" && facturerRoute === jugerSite(route, facturer, { sites: auDepart, reglages: PILOTE, confirmation: valideeRoute, regle: regleEssai }),
+      "plateforme facturée par l'opticien → « Facturer » refusé sur le portail ouvert en route, même après « Valider »");
+    verifier(jugerSite(route, await cibleElement(route.getByRole("link", { name: "Liste des factures" })), { sites: appris ? [appris] : [], reglages: PILOTE, confirmation: null, regle: regleEssai }) === "continuer",
+      "même portail → « Liste des factures » : consulter reste permis");
+    await route.close();
   } finally {
     await navigateur.close();
     serveur.close();

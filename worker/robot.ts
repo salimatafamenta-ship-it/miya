@@ -49,16 +49,20 @@ import {
 } from "../lib/robot-onglets";
 import { estFacture, factureDejaJointe, factureFournie, idsDuLogiciel, ouvreNouveauMessage, refusAbandonSansFacture, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
 import { piecesALaReprise } from "../lib/pieces-reprise";
-import { estBoutonFacturationPortail, journalRefusFacturationPortail, messageRefusFacturationPortail, regleDeMission, surSiteDeLaPlateforme } from "../lib/facturation-portail";
+import { journalRefusFacturationPortail, messageRefusFacturationPortail, regleDeMission } from "../lib/facturation-portail";
 import {
-  confirmationDe, confirmationUtilisee, decisionSiteAApprendre, journalConfirmerDabord, journalDemande, messageConfirmerDabord,
+  confirmationDe, confirmationUtilisee, journalConfirmerDabord, journalDemande, messageConfirmerDabord,
   messageReponsePourIA, noteDemande, nouvelleConfirmation, raisonAttenteConfirmation, raisonNonValidee, siteAApprendreSous, sitesAApprendreDe,
   type Confirmation,
 } from "../lib/robot-confirmation";
 import { ajouterEtape, apprentissagesDeMission, motsDuClient, type EtapeApprise } from "../lib/apprentissage-site";
 import { etapeDeLaQuestion, rappelQuestion, suiteAttente, textesQuestion, type Question } from "../lib/robot-question";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
-import { autresSitesDuMagasin, texteAutresSites } from "../lib/robot-sites-magasin";
+import { accesDuMagasinMarques, autresSitesDuMagasin, texteAutresSites } from "../lib/robot-sites-magasin";
+import {
+  autresAccesApresAjout, consigneSiteAApprendreEnRoute, decisionOuvrirSite, gardeDuSite, journalSiteAjoute, savoirsNouveaux, siteAApprendreEnRoute,
+  sitesOuvrables, trouverSite, type DejaRecu,
+} from "../lib/robot-site-en-route";
 import { nomsDuDossier } from "../lib/contexte-dossier";
 import { chargerDefautsPlateformes } from "../lib/cartes-plateformes";
 import { BUDGET_SORTIE_MINIMALE, BudgetAtteint, categorieMission, estBudgetAtteint, suivreAppel, type Suivi } from "../lib/ia/budget";
@@ -329,7 +333,9 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
   },
   {
     name: "ouvrir_site",
-    description: "Ouvre un autre site de la mission (ex. passer du logiciel du magasin à la plateforme de tiers payant). Donne le nom du site tel qu'il est listé dans tes instructions.",
+    description: "Ouvre un site de la mission ou un autre site du magasin (liste « Autres sites du magasin ») : ex. passer du logiciel du magasin " +
+      "à la plateforme de tiers payant. Donne le nom du site tel qu'il est listé dans tes instructions. Un site du magasin pas encore dans " +
+      "la mission y est ajouté tout de suite, sans rien demander à l'opticien, et tu reçois ce que Miya sait de lui.",
     input_schema: { type: "object", properties: { nom: { type: "string" } }, required: ["nom"], additionalProperties: false },
   },
   {
@@ -1122,13 +1128,14 @@ async function executerMission(m: MissionAvecBail) {
     // Plateforme facturée par l'opticien : « Facturer », « Facturer PEC », la confirmation de facturation… ne se cliquent
     // jamais sur son portail, quels que soient les réglages. Le refus ne rend pas la mission « préparée » : elle se
     // termine avec les valeurs relevées.
-    if (reglePortail && surSiteDeLaPlateforme(site, page.url(), reglePortail) && estBoutonFacturationPortail(cible.libelle, cible.ecran)) {
-      journal.push({ t: new Date().toISOString(), texte: journalRefusFacturationPortail(reglePortail, cible.libelle) });
+    // Site pas encore appris : le clic qui envoie, valide, signe ou facture attend « Valider » (demander_confirmation).
+    // Même décision pour un site présent dès le départ et pour un site ouvert en route (lib/robot-site-en-route.ts).
+    const apprendre = gardeDuSite({ reglePortail, sitesAApprendre, site, pageUrl: page.url(), cible, apresMotDePasse, confirmation });
+    if (apprendre.action === "refuser_portail") {
+      journal.push({ t: new Date().toISOString(), texte: journalRefusFacturationPortail(apprendre.regle, cible.libelle) });
       await diffuser();
-      return messageRefusFacturationPortail(reglePortail, cible.libelle);
+      return messageRefusFacturationPortail(apprendre.regle, cible.libelle);
     }
-    // Site pas encore appris : le clic qui envoie, valide, signe ou facture attend « Valider » (demander_confirmation)
-    const apprendre = decisionSiteAApprendre({ sites: sitesAApprendre, site, pageUrl: page.url(), cible, apresMotDePasse, confirmation });
     if (apprendre.action === "confirmer") {
       journal.push({ t: new Date().toISOString(), texte: journalConfirmerDabord(apprendre.site, cible.libelle) });
       await diffuser();
@@ -1858,6 +1865,51 @@ async function executerMission(m: MissionAvecBail) {
     const leconsSite = [...new Set([...(leconsNom ?? []).map((l) => l.texte as string), ...catalogue.lecons])].map((texte) => ({ texte }));
     // Plateforme encore inconnue (aucune procédure, consigne ni leçon) : plafond « découverte »
     budget.categorie = categorieMission(m.type, !savoirs.length && !acces.consignes && !leconsSite?.length);
+    // Ce que Miya a reçu au départ : un site ouvert en route n'apporte que ce qui manque encore (lib/robot-site-en-route.ts)
+    let dejaRecu: DejaRecu = {
+      procedures: savoirs.map((x) => x.id), lecons: leconsSite.map((l) => l.texte), documents: catalogue.documents.map((d) => d.id),
+      consignes: [...catalogue.consignes, acces.consignes ?? ""].filter((c) => c.trim()),
+    };
+    /**
+     * Un site du magasin ouvert en route, sans rien demander à l'opticien : il rejoint la mission (autres_acces_ids, ajout
+     * seulement), ce que Miya sait de lui est chargé exactement comme au départ (procédures du magasin et partagées pour ce
+     * site, fiche de sa plateforme ou mutuelle, leçons validées) et sa documentation rejoint lire_documentation. Sans
+     * aucune procédure, une plateforme ou une mutuelle est un site pas encore appris : « Je valide ? » avant le clic qui
+     * envoie, comme si le site avait été là dès le départ. Rend le texte pour l'IA.
+     */
+    const ajouterSiteEnRoute = async (cible: typeof acces): Promise<string> => {
+      // Lecture impossible : le site s'ouvre quand même, sans savoir chargé (les garde-fous restent en place)
+      const lus = await Promise.all([
+        db.from("savoir_faire").select("id, titre, procedure").eq("statut", "valide").eq("owner_id", m.owner_id).eq("acces_id", cible.id),
+        db.from("savoir_faire").select("id, titre, procedure").eq("statut", "valide").eq("partage", true).eq("site", cible.nom),
+        savoirsCatalogue(db, m.owner_id, [cible.id]),
+        db.from("lecons").select("texte").eq("agent_id", `robot:${cible.nom}`).eq("statut", "validee"),
+      ]).catch(() => null);
+      const propresSite = lus?.[0].data, partagesSite = lus?.[1].data, leconsNomSite = lus?.[3].data;
+      const catalogueSite = lus?.[2] ?? { procedures: [], lecons: [], documents: [], consignes: [] };
+      const proceduresSite = [...new Map([...(propresSite ?? []), ...(partagesSite ?? []), ...catalogueSite.procedures]
+        .filter((x) => x.procedure).map((x) => [x.id, x as { id: string; titre: string; procedure: string }])).values()];
+      const recu = savoirsNouveaux(cible.nom, {
+        procedures: proceduresSite, lecons: [...(leconsNomSite ?? []).map((l) => l.texte as string), ...catalogueSite.lecons],
+        consignes: catalogueSite.consignes, documents: catalogueSite.documents,
+      }, dejaRecu);
+      dejaRecu = recu.deja;
+      catalogue.documents.push(...recu.documents);
+      const aApprendre = siteAApprendreEnRoute({ cible, connus: sitesAApprendre, procedures: proceduresSite.length });
+      if (aApprendre) { sitesAApprendre.push(aApprendre); donnees.sites_a_apprendre = [...sitesAApprendre]; }
+      // La mission garde le site (conversation du dossier, reprise) : liste relue juste avant, ajout seulement
+      try {
+        const { data: lue } = await db.from("missions").select("autres_acces_ids").eq("id", m.id).eq("owner_id", m.owner_id).maybeSingle();
+        const ids = autresAccesApresAjout((lue?.autres_acces_ids as string[] | null | undefined) ?? m.autres_acces_ids, acces.id, cible.id);
+        if (ids) m.autres_acces_ids = ids;
+        if (ids || aApprendre) {
+          await db.from("missions").update({ ...(ids ? { autres_acces_ids: ids } : {}), ...(aApprendre ? { donnees } : {}) })
+            .eq("id", m.id).eq("owner_id", m.owner_id);
+        }
+      } catch (e) { console.error("Site ajouté à la mission non enregistré :", e); }
+      journal.push({ t: new Date().toISOString(), texte: journalSiteAjoute(cible.nom) });
+      return [recu.texte, aApprendre ? consigneSiteAApprendreEnRoute(cible.nom) : ""].filter(Boolean).join("\n\n");
+    };
 
     // Règles mutuelles / tiers payant (communes publiées + version du magasin) : vide si rien ne s'applique
     const reglesMutuelles = await texteReglesMutuelles(db, m.owner_id, sites.map((s) => s.id));
@@ -2200,11 +2252,16 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             break;
           }
           case "ouvrir_site": {
-            const rechercheNom = String(a.input.nom ?? "").trim().toLowerCase();
-            const tousCandidats = [...sites, ...(tous ?? []).filter((x) => !sites.some((s) => s.id === x.id))];
-            const cible = tousCandidats.find((s) => s.nom.toLowerCase() === rechercheNom)
-              ?? tousCandidats.find((s) => s.nom.toLowerCase().includes(rechercheNom) || rechercheNom.includes(s.nom.toLowerCase()));
-            if (!cible) { texte = `Site inconnu. Sites disponibles dans le magasin : ${tousCandidats.map((s) => s.nom).join(", ")}.`; erreur = true; break; }
+            // Un site de la mission, ou un autre site du magasin : ouvert tout de suite, sans rien demander à l'opticien
+            // (jamais un accès « Je ne l'utilise pas », ni la messagerie quand l'envoi de la facture n'est pas permis)
+            const tousCandidats = accesDuMagasinMarques(tous ?? [], { ownerId: m.owner_id, connaissances: parametresMagasin?.connaissances });
+            const ouvrable = { ownerId: m.owner_id, messagerie: envoiFacture };
+            const cible = trouverSite(String(a.input.nom ?? ""), sites, tousCandidats);
+            if (!cible) { texte = `Site inconnu. Sites disponibles dans le magasin : ${sitesOuvrables(sites, tousCandidats, ouvrable).join(", ")}.`; erreur = true; break; }
+            const ouverture = decisionOuvrirSite({ cible, mission: sites, ...ouvrable });
+            if (ouverture.action === "refuser") { texte = ouverture.message; erreur = true; break; }
+            // Site ajouté en route : il rejoint la mission avec tout ce que Miya sait de lui
+            const savoirsEnRoute = ouverture.ajout ? await ajouterSiteEnRoute(cible) : "";
             if (!sites.some((s) => s.id === cible.id)) sites.push(cible);
             if (!comptes.some((c) => c.id === cible.id)) {
               comptes.push(cible);
@@ -2240,7 +2297,8 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             journal.push({ t: new Date().toISOString(), texte: `🌐 Ouvre ${cible.nom}` });
             noterEtapeApprise(`Ouvrir le site ${cible.nom}`);
             await diffuser();
-            texte = `Site « ${cible.nom} » ouvert (les autres onglets restent ouverts). Consignes pour ce site : ${cible.consignes || "aucune"}. Prends une capture d'écran.`;
+            texte = `Site « ${cible.nom} » ouvert (les autres onglets restent ouverts). Consignes pour ce site : ${cible.consignes || "aucune"}.` +
+              `${savoirsEnRoute ? `\n${savoirsEnRoute}\n` : " "}Prends une capture d'écran.`;
             break;
           }
           case "onglets": {
