@@ -192,6 +192,22 @@ test("relecture : un champ mot de passe ne suffit pas à rendre un clic « de co
   assert.equal(decisionSiteAApprendre({ ...base, cible: { libelle: "Valider", ecran: "Identifiant Mot de passe oublié ?", connexion: true } }).action, "continuer");
 });
 
+test("second contrôle : une fenêtre d'identification pour signer ou envoyer n'est pas une connexion", () => {
+  const portail = { nom: "SP Santé", url: "https://www.spsante.fr/opticiens", type: "portail_mutuelle" };
+  const base = { sites: [SP], site: portail, pageUrl: "https://www.spsante.fr/facturation", confirmation: null };
+  // « Valider » sous « Veuillez vous identifier pour signer la facture », champ « Mot de passe de signature » visible
+  assert.equal(decisionSiteAApprendre({ ...base, cible: { libelle: "Valider", ecran: "Veuillez vous identifier pour signer la facture Mot de passe de signature", connexion: true } }).action, "confirmer");
+  assert.equal(decisionSiteAApprendre({ ...base, apresMotDePasse: true, cible: { libelle: "Valider", ecran: "Veuillez vous identifier pour signer la facture" } }).action, "confirmer");
+  for (const [libelle, ecran] of [["Valider", "Authentification forte requise pour signer"], ["OK", "Identification : confirmez la transmission"], ["Confirmer", "Authentification avant envoi de la demande"], ["Valider", "Identifiez-vous pour valider le paiement"]]) {
+    assert.equal(decisionSiteAApprendre({ ...base, cible: { libelle, ecran, connexion: true } }).action, "confirmer", `${libelle} / ${ecran}`);
+  }
+  // Le bouton lui-même nomme la connexion ET l'envoi
+  assert.equal(decisionSiteAApprendre({ ...base, cible: { libelle: "S'identifier et signer", ecran: "", connexion: true } }).action, "confirmer");
+  // Une vraie connexion reste permise
+  assert.equal(decisionSiteAApprendre({ ...base, cible: { libelle: "Valider", ecran: "Authentification Espace opticien", connexion: true } }).action, "continuer");
+  assert.equal(decisionSiteAApprendre({ ...base, cible: { libelle: "Se connecter", ecran: "Portail de facturation", connexion: true } }).action, "continuer");
+});
+
 test("relecture : « engage » (garde-fou du magasin sûr d'un envoi) et tâche « à former » (tous les sites)", () => {
   const portail = { nom: "SP Santé", url: "https://www.spsante.fr/opticiens", type: "portail_mutuelle" };
   const logiciel = { nom: "MyEasy", url: "https://login.myeasyoptic.com", type: "logiciel" };

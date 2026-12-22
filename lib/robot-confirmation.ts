@@ -163,7 +163,8 @@ const CONNEXION = /\b(connexion|connecter|connectez|identification|identifiez|id
 export function estClicDEnvoi(libelle: string | null | undefined, ecran?: string | null): boolean {
   const l = sansAccent(texte(libelle)).replace(/[’'`]/g, " ").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
   if (!l) return false;
-  if (SANS_ENVOI.test(l)) return false;
+  // « S'identifier et signer » : la connexion n'excuse pas l'envoi nommé dans le même bouton
+  if (SANS_ENVOI.test(l) && !(CONNEXION.test(l) && OBJET_ENVOI.test(l))) return false;
   if (CONFIRMATION.test(l)) {
     if (l === "confirmer" || l === "valider") return true;
     return ECRAN_ENVOI.test(sansAccent(texte(ecran)));
@@ -174,18 +175,22 @@ export function estClicDEnvoi(libelle: string | null | undefined, ecran?: string
 
 // Ce que le bouton envoie, quand il le nomme (« Valider et envoyer la facture »)
 const OBJET_ENVOI = /\b(envo\w*|transm\w*|teletransm\w*|factur\w*|sign\w*|soum\w*|depos\w*|demande|paiement|commande)\b/;
+// Un écran qui parle d'envoyer, de signer, de facturer ou de payer (« … vous identifier pour signer la facture »)
+const ECRAN_OBJET_ENVOI = /\b(sign|factur|transm|teletransm|envo|soum|depos|valid|paiement|payer)/;
 
 /**
  * Un clic de connexion : un champ mot de passe est visible (ou vient d'être rempli) ET le bouton ou l'écran parle de se
  * connecter. Un bouton qui nomme un envoi (« Valider et envoyer la facture » sous « Mot de passe de signature ») n'en
- * est jamais un, même si l'écran parle de connexion.
+ * est jamais un. Un bouton général (« Valider », « OK ») non plus quand l'écran parle aussi d'envoyer, de signer ou de
+ * facturer (« Veuillez vous identifier pour signer la facture ») : dans le doute, « Je valide ? » d'abord.
  */
 export function estClicDeConnexion(libelle: string | null | undefined, ecran?: string | null): boolean {
   const t = (s: string | null | undefined) => sansAccent(texte(s)).replace(/[’'`]/g, " ").replace(/\s+/g, " ");
   const l = t(libelle);
-  if (CONNEXION.test(l)) return true;
+  // « Se connecter » : connexion ; « S'identifier et signer » nomme aussi un envoi : pas une simple connexion
+  if (CONNEXION.test(l)) return !OBJET_ENVOI.test(l);
   const e = t(ecran);
-  return (CONNEXION.test(e) || /\b(identifiant|mot de passe oublie)\b/.test(e)) && !OBJET_ENVOI.test(l);
+  return (CONNEXION.test(e) || /\b(identifiant|mot de passe oublie)\b/.test(e)) && !OBJET_ENVOI.test(l) && !ECRAN_OBJET_ENVOI.test(e);
 }
 
 // ---------------------------------------------------------------------------
