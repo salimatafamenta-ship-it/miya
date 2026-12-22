@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { CHAMPS } from "../lib/dossiers";
 import {
   A_COMPLETER, CHAMPS_AJOUTES, CHAMPS_DEPART, CHAMPS_ORIGINE, CLE_CHAMP, appliquerSaisies, champDepuisLigne, champPourDossier, cleDepuisNomChamp, cleReservee,
-  ecritureMiya, genreDuDossier, lireDate, lireNombre, lireSaisie, saisieOpticien, trierChamps, valeurAffichee, valeurDeSaisie,
+  ecritureMiya, genreDuDossier, lireDate, lireNombre, lireSaisie, saisieEnPlace, saisieOpticien, trierChamps, valeurAffichee, valeurDeSaisie,
 } from "../lib/champs-dossier";
 
 test("champs d'origine : les 12 mêmes clés, dans le même ordre, mêmes choix", () => {
@@ -146,4 +146,29 @@ test("Miya ne réécrit pas une valeur de l'opticien, et le dit", () => {
     { ecrire: false, note: "J'ai lu 14265 dans le logiciel, vous aviez mis 14256 : je garde la vôtre." });
   assert.deepEqual(ecritureMiya(champs, champ("numero_vente"), "14256"), { ecrire: false, note: null });
   assert.deepEqual(ecritureMiya({ numero_vente: "1" }, champ("numero_vente"), "2"), { ecrire: true, note: null });
+});
+
+test("une valeur reprise de la demande, vidée par l'opticien : son choix est retenu, rien d'autre ne bouge", () => {
+  const quand = new Date("2026-12-22T10:00:00Z");
+  // Le champ est vide en base (la fiche montrait la valeur de la demande) : sans « efface », rien à faire
+  assert.deepEqual(appliquerSaisies({ mutuelle: "Mutuelle Exemple" }, CHAMPS_DEPART, new Map([["numero_pec", ""]]), quand).changements, []);
+  const r = appliquerSaisies({ mutuelle: "Mutuelle Exemple" }, CHAMPS_DEPART, new Map([["numero_pec", ""]]), quand, new Set(["numero_pec"]));
+  assert.deepEqual(r.changements, [{ cle: "numero_pec", nom: "N° PEC", avant: "", apres: "" }]);
+  assert.deepEqual(saisieOpticien(r.champs, "numero_pec"), { le: quand.toISOString(), valeur: "" });
+  assert.equal("numero_pec" in r.champs, false);
+  assert.equal(r.champs.mutuelle, "Mutuelle Exemple");
+  // Déjà retenu : pas de nouveau changement
+  assert.deepEqual(appliquerSaisies(r.champs, CHAMPS_DEPART, new Map([["numero_pec", ""]]), quand, new Set(["numero_pec"])).changements, []);
+  // Miya ne le remplit pas
+  assert.equal(ecritureMiya(r.champs, champ("numero_pec"), "F-5409").ecrire, false);
+});
+
+test("« Saisi par vous » et la protection ne valent que pour la valeur encore en place", () => {
+  const quand = new Date("2026-12-22T10:00:00Z");
+  const { champs } = appliquerSaisies({ part_mutuelle: "400" }, CHAMPS_DEPART, new Map([["part_mutuelle", "450"]]), quand);
+  assert.deepEqual(saisieEnPlace(champs, "part_mutuelle"), { le: quand.toISOString(), valeur: "450" });
+  // Un assistant du site a réécrit la valeur depuis : ce n'est plus celle de l'opticien
+  const reecrit = { ...champs, part_mutuelle: "400" };
+  assert.equal(saisieEnPlace(reecrit, "part_mutuelle"), null);
+  assert.deepEqual(ecritureMiya(reecrit, champ("part_mutuelle"), "420"), { ecrire: true, note: null });
 });

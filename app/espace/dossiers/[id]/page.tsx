@@ -17,7 +17,7 @@ import { ApercuConversation, FilMiya, SaisieMiya, type MessageFil } from "./Conv
 import { FiltresDocuments } from "./FiltresDocuments";
 import { InfosDossier } from "./InfosDossier";
 import { ChampsDossier, type ChampVu } from "./ChampsDossier";
-import { champPourDossier, saisieOpticien, valeurAffichee, valeurDeSaisie, type ChampDossier, type SectionChamp } from "@/lib/champs-dossier";
+import { champPourDossier, saisieEnPlace, saisieOpticien, valeurAffichee, valeurDeSaisie, type ChampDossier, type SectionChamp } from "@/lib/champs-dossier";
 import { lireChampsDossier } from "@/lib/champs-dossier-serveur";
 import { actionDesChamps, complementsChamps, envoiDeLaFacture, lignesDemande } from "@/lib/detail-dossier";
 import { CestRegle } from "./CestRegle";
@@ -361,11 +361,15 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const complements = complementsChamps({ champs: d.champs, pecs: pecs ?? [], factures: factures ?? [] });
   const champVu = (c: ChampDossier): ChampVu => {
     const marque = saisieOpticien(d.champs, c.cle);
-    const complement = complements[c.cle];
-    const valeur = complement && !String(champs[c.cle] ?? "").trim() ? complement.valeur : champs[c.cle];
+    const enregistree = String(champs[c.cle] ?? "").trim();
+    // Un champ vidé par l'opticien ne reprend pas la valeur de la demande ou de la facture
+    const complement = marque ? undefined : complements[c.cle];
+    const valeur = complement && !enregistree ? complement.valeur : champs[c.cle];
     return {
       cle: c.cle, nom: c.nom, type: c.type, options: c.options, saisie: valeurDeSaisie(c, valeur), affichee: valeurAffichee(c, valeur),
-      absent: !String(valeur ?? "").trim(), saisiLe: marque ? jour(marque.le) : null, source: complement && valeur === complement.valeur ? complement.source : null,
+      // « Saisi par vous » seulement si la valeur est encore celle que l'opticien a saisie (un assistant a pu l'écrire depuis)
+      absent: !String(valeur ?? "").trim(), saisiLe: saisieEnPlace(d.champs, c.cle) ? jour(marque!.le) : null,
+      source: complement && valeur === complement.valeur ? complement.source : null,
     };
   };
   const champsDe = (section: SectionChamp) => listeChamps.filter((c) => c.section === section).map(champVu);

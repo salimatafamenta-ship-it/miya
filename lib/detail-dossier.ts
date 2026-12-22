@@ -4,7 +4,7 @@
 //
 // Les valeurs viennent de ce qui est enregistré : les champs du dossier d'abord (ce que Miya ou l'opticien y ont noté),
 // puis la demande de prise en charge, la facture et le suivi de la vente quand le champ est vide.
-import { A_COMPLETER, genreDuDossier, valeurAffichee } from "./champs-dossier";
+import { A_COMPLETER, genreDuDossier, saisieOpticien, valeurAffichee } from "./champs-dossier";
 import { preuveDeCommande } from "./accord-pec";
 import { envoiMutuelle } from "./facture-logiciel";
 import type { LigneInfo } from "./fiche-dossier";
@@ -51,14 +51,15 @@ export type Complement = { valeur: string; source: string };
 /**
  * Pour chaque champ VIDE du dossier dont la valeur est déjà enregistrée ailleurs : cette valeur (au format du champ :
  * montant « 450 », date « AAAA-MM-JJ ») et sa source. Un champ rempli n'est jamais remplacé (la valeur de Miya ou de
- * l'opticien prime). Rien n'est écrit : la fiche l'affiche seulement, avec sa source.
+ * l'opticien prime), ni un champ que l'opticien a vidé. Rien n'est écrit : la fiche l'affiche seulement, avec sa source.
  */
 export function complementsChamps(o: { champs: unknown; pecs?: readonly DemandeDetail[] | null; factures?: readonly FactureDetail[] | null }): Record<string, Complement> {
   const champs = objet(o.champs);
   const r: Record<string, Complement> = {};
   const mettre = (cle: string, valeur: unknown, source: string) => {
     const v = texte(valeur);
-    if (v && !texte(champs[cle]) && !r[cle]) r[cle] = { valeur: v, source };
+    // Un champ que l'opticien a vidé lui-même (marque « saisi par l'opticien ») reste vide
+    if (v && !texte(champs[cle]) && !r[cle] && !saisieOpticien(champs, cle)) r[cle] = { valeur: v, source };
   };
   const p = demandePrincipale(o.pecs);
   if (p) {

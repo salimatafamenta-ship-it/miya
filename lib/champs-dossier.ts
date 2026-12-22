@@ -235,6 +235,16 @@ export function saisieOpticien(champs: unknown, cle: string): SaisieOpticien | n
   return typeof s.le === "string" && s.le ? { le: s.le, valeur: texte(s.valeur) } : null;
 }
 
+/**
+ * La marque de l'opticien, seulement si le champ porte encore la valeur qu'il a saisie (ou est resté vide s'il l'a
+ * vidé). Une valeur réécrite depuis par un autre moyen (assistant du site…) n'est plus la sienne : elle n'est ni
+ * signée « Saisi par vous » ni protégée comme telle.
+ */
+export function saisieEnPlace(champs: unknown, cle: string): SaisieOpticien | null {
+  const marque = saisieOpticien(champs, cle);
+  return marque && marque.valeur === texte(objet(champs)[cle]) ? marque : null;
+}
+
 export type ChangementChamp = { cle: string; nom: string; avant: string; apres: string };
 export type IssueSaisies = { champs: Record<string, unknown>; changements: ChangementChamp[]; erreurs: string[] };
 
@@ -243,9 +253,11 @@ export type IssueSaisies = { champs: Record<string, unknown>; changements: Chang
  * liste PRÉSENTES dans le formulaire sont lues (un champ non présenté garde sa valeur), chaque valeur est vérifiée
  * selon son type, et chaque valeur changée est marquée (date et valeur) dans `saisies_opticien` : Miya ne l'écrase
  * plus. Une valeur restée identique n'est ni réécrite ni marquée. Avec une erreur, rien n'est appliqué.
+ * `effaces` : les cases que l'opticien a vidées (voir plus bas, valeur reprise d'ailleurs sur un champ vide).
  * Toutes les autres clés du dossier (vente, parcours, réponses…) restent telles quelles.
  */
-export function appliquerSaisies(avant: unknown, liste: readonly ChampDossier[], formulaire: ReadonlyMap<string, string>, quand: Date): IssueSaisies {
+export function appliquerSaisies(avant: unknown, liste: readonly ChampDossier[], formulaire: ReadonlyMap<string, string>, quand: Date,
+  effaces: ReadonlySet<string> = new Set()): IssueSaisies {
   const champs = { ...objet(avant) };
   const saisies = { ...objet(champs[CLE_SAISIES]) };
   const changements: ChangementChamp[] = [], erreurs: string[] = [];
@@ -253,6 +265,14 @@ export function appliquerSaisies(avant: unknown, liste: readonly ChampDossier[],
     if (!formulaire.has(c.cle) || cleReservee(c.cle)) continue;
     const ancien = texte(champs[c.cle]);
     const brut = texte(formulaire.get(c.cle));
+    // Champ vide qui montrait une valeur reprise ailleurs (demande, facture), vidé par l'opticien : on retient son choix
+    // (marque à valeur vide), pour que la valeur reprise ne se réaffiche plus et que Miya ne le remplisse pas
+    if (!brut && !ancien && effaces.has(c.cle)) {
+      if (saisieOpticien(avant, c.cle)?.valeur === "") continue;
+      saisies[c.cle] = { le: quand.toISOString(), valeur: "" } satisfies SaisieOpticien;
+      changements.push({ cle: c.cle, nom: c.nom, avant: "", apres: "" });
+      continue;
+    }
     // Valeur affichée inchangée (date réécrite JJ/MM/AAAA, montant tel qu'enregistré) : rien à faire
     if (brut === ancien || brut === valeurDeSaisie(c, ancien)) continue;
     const lue = lireSaisie(c, brut, ancien);
@@ -274,7 +294,7 @@ export type EcritureMiya = { ecrire: boolean; note: string | null };
  * (« J'ai lu 14265 dans le logiciel, vous aviez mis 14256 : je garde la vôtre. »).
  */
 export function ecritureMiya(champs: unknown, c: Pick<ChampDossier, "cle" | "type">, lue: string, ou = "dans le logiciel"): EcritureMiya {
-  const marque = saisieOpticien(champs, c.cle);
+  const marque = saisieEnPlace(champs, c.cle);
   if (!marque) return { ecrire: true, note: null };
   const actuelle = texte(objet(champs)[c.cle]);
   if (texte(lue) === actuelle) return { ecrire: false, note: null };

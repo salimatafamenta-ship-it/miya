@@ -631,7 +631,7 @@ export async function enregistrerChampsDossier(form: FormData): Promise<IssueCha
   for (let essai = 0; essai < 3; essai++) {
     const { data: d } = await supabase.from("dossiers").select("champs, updated_at").eq("id", id).eq("owner_id", user.id).maybeSingle();
     if (!d) return { ok: false, message: "Ce dossier n’est pas accessible." };
-    const r = appliquerSaisies(d.champs, liste, saisie, new Date());
+    const r = appliquerSaisies(d.champs, liste, saisie, new Date(), new Set(form.getAll("efface").map(String)));
     if (r.erreurs.length) return { ok: false, message: "Rien n’a été enregistré : corrigez la valeur indiquée.", erreurs: r.erreurs };
     if (!r.changements.length) return { ok: true, message: "Aucun changement à enregistrer." };
     const { data: maj, error } = await supabase.from("dossiers").update({ champs: r.champs, updated_at: new Date().toISOString() })
@@ -642,7 +642,9 @@ export async function enregistrerChampsDossier(form: FormData): Promise<IssueCha
     for (const c of r.changements) {
       const champ = liste.find((x) => x.cle === c.cle)!;
       // Une valeur déjà remplie (par Miya) puis changée = correction ; un ajout simple n'en est pas une
-      if (c.avant) await corrigerMiya(supabase, user.id, id, c.nom, valeurAffichee(champ, c.avant), c.apres ? valeurAffichee(champ, c.apres) : "vide");
+      // Une valeur reprise de la demande ou de la facture, effacée : notée dans la conversation, sans leçon pour Miya
+      if (!c.avant && !c.apres) await supabase.from("observations").insert({ dossier_id: id, auteur: "opticien", texte: `${c.nom} : effacé (la valeur reprise d’ailleurs ne s’affiche plus).` });
+      else if (c.avant) await corrigerMiya(supabase, user.id, id, c.nom, valeurAffichee(champ, c.avant), c.apres ? valeurAffichee(champ, c.apres) : "vide");
       else await supabase.from("observations").insert({ dossier_id: id, auteur: "opticien", texte: `${c.nom} : ${valeurAffichee(champ, c.apres)}.` });
     }
     revalidatePath(`/espace/dossiers/${id}`);

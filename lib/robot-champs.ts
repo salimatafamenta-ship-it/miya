@@ -11,7 +11,7 @@
 // Les fonctions pures sont testées dans tests/robot-champs.test.ts, les écritures avec un faux client.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  champPourDossier, cleReservee, ecritureMiya, lireSaisie, saisieOpticien, valeurAffichee, TYPES_CHAMP_DOSSIER, type ChampDossier,
+  champPourDossier, cleReservee, ecritureMiya, lireSaisie, saisieEnPlace, valeurAffichee, TYPES_CHAMP_DOSSIER, type ChampDossier,
 } from "./champs-dossier";
 import { lireChampsDossier } from "./champs-dossier-lecture";
 import { CLE_ETAPE_SUIVIE, etapeSelonFaits, type DemandeFait, type EtapeSuivie, type FactureFait } from "./etape-suivie";
@@ -145,7 +145,7 @@ export function texteChampsPourRobot(liste: readonly ChampDossier[], typeDossier
   const valeurs = objet(champsDossier);
   const lignes = champs.map((c) => {
     const v = texte(valeurs[c.cle]);
-    const etat = v ? `actuellement : ${valeurAffichee(c, v)}${saisieOpticien(valeurs, c.cle) ? " (saisi par l'opticien, il garde sa valeur)" : ""}` : "vide";
+    const etat = v ? `actuellement : ${valeurAffichee(c, v)}${saisieEnPlace(valeurs, c.cle) ? " (saisi par l'opticien, il garde sa valeur)" : ""}` : "vide";
     return `- ${c.cle} · ${c.nom} · ${DESCRIPTION_TYPE[c.type](c)} · ${etat}${c.consigne ? `\n  ${c.consigne}` : ""}`;
   });
   return "FICHE DU DOSSIER : dès que tu lis une de ces informations (logiciel, plateforme, document), note-la avec noter_dossier " +

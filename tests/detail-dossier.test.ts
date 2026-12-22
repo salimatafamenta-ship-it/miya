@@ -145,3 +145,11 @@ test("Équipement : paires et commande de la vente gardées hors des vues (ligne
   assert.deepEqual(vues.find((v) => v.id === "monture_verres")?.lignes.slice(-1).map((l) => l.valeur), lignesPaires(champs).map((l) => l.valeur));
   assert.deepEqual(vues.find((v) => v.id === "commande")?.lignes.slice(1), lignesCommande(champs));
 });
+
+test("détail : un champ vidé par l'opticien ne reprend pas la valeur de la demande", () => {
+  const pecs = [{ statut: "accordee", organisme: "Mutuelle Exemple", numero_pec: "F-0001", created_at: "2026-12-20T10:00:00Z" }];
+  assert.equal(complementsChamps({ champs: {}, pecs }).numero_pec?.valeur, "F-0001");
+  const champs = { saisies_opticien: { numero_pec: { le: "2026-12-22T10:00:00Z", valeur: "" } } };
+  assert.equal(complementsChamps({ champs, pecs }).numero_pec, undefined);
+  assert.equal(complementsChamps({ champs, pecs }).mutuelle?.valeur, "Mutuelle Exemple");
+});
