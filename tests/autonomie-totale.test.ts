@@ -74,3 +74,11 @@ test("un clic d'envoi sur un site pas encore appris passe selon les seuls régla
   // Consulter reste permis
   assert.equal(juger({ parametres: {}, autonomie: "totale" }, { libelle: "Liste des factures", ecran: "" }, regle), "continuer");
 });
+
+test("relecture : arrêt « à valider » ou question sur un site pas encore appris, les gestes d'avant la pause sont gardés", () => {
+  const robot = readFileSync(path.join(process.cwd(), "worker/robot.ts"), "utf8");
+  const pause = robot.slice(robot.indexOf("const repriseAttente = memoriserReprise("), robot.indexOf("if (error) throw new Error(`État d'attente non enregistré"));
+  assert.ok(pause.length > 0);
+  assert.match(pause, /statut: attente \? "a_valider" : "besoin_humain"/);
+  assert.match(pause, /\.\.\.\(etapesApprises\.length \? \{ etapes_apprises: etapesApprises \} : \{\}\)/);
+});

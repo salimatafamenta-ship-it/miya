@@ -2567,7 +2567,9 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       } : null;
       const { error } = await db.from("missions").update({
         statut: attente ? "a_valider" : "besoin_humain",
-        donnees: { ...donnees, reprise: repriseAttente, ...(validation ? { validation_geste: validation } : {}) },
+        // Apprendre en faisant : les gestes d'avant la pause sont gardés le temps de l'attente, repris au redémarrage
+        donnees: { ...donnees, reprise: repriseAttente, ...(validation ? { validation_geste: validation } : {}),
+          ...(etapesApprises.length ? { etapes_apprises: etapesApprises } : {}) },
         resultat: attente
           ? { raison, etape, validation: { operation: attente.verdict.operation, bouton: attente.libelle, site: attente.site },
             ...(OPERATIONS_PEC.includes(attente.verdict.operation) ? { etat_envoi: "attente_verification" } : {}), mesures }
