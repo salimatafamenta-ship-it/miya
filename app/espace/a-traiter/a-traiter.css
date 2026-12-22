@@ -4,9 +4,12 @@
 .att-groupes { display:flex; flex-direction:column; gap:12px; min-width:0; }
 .att-groupe { border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--card); padding:12px 16px; min-width:0; }
 .att-groupe.att-urgent { border-color:var(--err); }
+.att-tete { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px; min-width:0; }
 .att-entete { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; min-width:0; }
-.att-entete h3 { display:flex; align-items:center; gap:8px; margin:0; font-size:16px; }
-.att-entete p { margin:0; font-size:13px; }
+.att-titre { display:flex; align-items:center; gap:8px; margin:0; font-size:16px; font-weight:600; }
+.att-entete p, .att-entete .muted { margin:0; font-size:13px; }
+.att-tout { flex:none; }
+.att-info > .att-tout { margin-top:8px; }
 .att-info > summary { list-style:none; cursor:pointer; min-height:44px; display:flex; align-items:center; border-radius:8px; }
 .att-info > summary::-webkit-details-marker { display:none; }
 .att-info > summary::after { content:"Afficher"; margin-left:auto; padding-left:12px; font-size:13px; color:var(--muted); flex:none; }
@@ -17,7 +20,27 @@
 .att-dossier { min-width:0; }
 .att-dossier h4 { margin:0 0 4px; font-size:13px; font-weight:600; color:var(--muted); overflow-wrap:anywhere; }
 .att-dossier h4 a { color:var(--text); }
-.att-liste > .tache { border-radius:0; border:0; border-bottom:1px solid var(--border); padding:4px 0; background:transparent; }
-.att-liste > .tache:last-child { border-bottom:0; }
+.att-liste, .att-une { list-style:none; margin:0; padding:0; min-width:0; }
+.att-ligne { display:flex; align-items:flex-start; gap:4px; border-bottom:1px solid var(--border); padding:4px 0; min-width:0; }
+.att-ligne:last-child { border-bottom:0; }
+.att-ligne.choisie { background:var(--hover); border-radius:8px; }
+.att-case { display:grid; place-items:center; flex:none; width:44px; height:44px; cursor:pointer; border-radius:8px; }
+.att-case input { width:18px; height:18px; accent-color:var(--primary); margin:0; }
+.att-case:has(input:focus-visible) { outline:2px solid var(--focus); outline-offset:-2px; }
+.att-corps { flex:1; min-width:0; }
+.att-une > .tache { border:0; border-radius:0; padding:0; background:transparent; }
+.att-raison { display:block; padding:0 6px 4px; font-size:12px; }
 .att-liste .tache > .stack { padding:12px; background:var(--bg); border-radius:12px; margin:4px 0 8px; min-width:0; overflow-wrap:anywhere; }
 .att-plus { align-self:flex-start; }
+.att-message:empty { display:none; }
+.att-message { margin:0; padding:10px 14px; border-radius:12px; background:var(--ok-bg); color:var(--ok); font-size:14px; }
+.att-barre { position:sticky; bottom:12px; z-index:5; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 12px; padding:12px 16px; border:1px solid var(--border); border-radius:var(--radius); background:var(--card); box-shadow:var(--shadow-lg); }
+.att-compte { font-size:14px; }
+.att-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.att-actions .btn { display:inline-flex; align-items:center; gap:6px; }
+@media (max-width:560px){
+  .att-groupe { padding:12px; }
+  .att-barre { bottom:8px; padding:12px; }
+  .att-actions { width:100%; }
+  .att-actions .btn { flex:1 1 140px; justify-content:center; }
+}
