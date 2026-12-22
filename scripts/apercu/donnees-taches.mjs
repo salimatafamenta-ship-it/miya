@@ -12,7 +12,7 @@ export function scenarioTaches({ owner, dossiers, id }) {
     document_ids: [], statut, resultat: null, journal: [], capture: null, tentatives: 0, created_at: h(heures), updated_at: h(heures - 1), autres_acces_ids: [],
   });
   const missions = [
-    // Facturation d'un même dossier : deux essais ratés puis un essai terminé (cas « ZEMZEMI »)
+    // Facturation d'un même dossier : deux essais ratés puis un essai terminé (cas réel du 21/12)
     mission(1, "echec", d1, "Facturation (exemple)", 96), mission(2, "besoin_humain", d1, "Facturation (exemple)", 72), mission(3, "terminee", d1, "Facturation (exemple)", 26),
     mission(4, "prise_en_main", d3, "Demande de prise en charge (exemple)", 2), mission(5, "en_cours", d3, "Demande de prise en charge (exemple)", 30),
     mission(6, "echec", d5, "Commander des verres (exemple)", 20), mission(7, "a_valider", d7, "Envoyer la facture (exemple)", 10),
@@ -47,7 +47,7 @@ export function scenarioTaches({ owner, dossiers, id }) {
     t({ titre: "Appeler Mme Leroy pour l'essayage", source: "opticien", dossier_id: d10, created_at: h(6) }),
     t({ titre: "Appeler Mme Leroy pour l'essayage", source: "opticien", dossier_id: d10, created_at: h(6) }),
     // Rafale de la conversation du dossier (anciennes suggestions) et une tâche avec rappel demandé
-    ...["Vérifier la mutuelle de M. Sacko", "Demander la carte Vitale", "Relire le devis avec le client", "Vérifier l'ordonnance (date)", "Prévoir l'essayage"]
+    ...["Vérifier la mutuelle de M. Exemple", "Demander la carte Vitale", "Relire le devis avec le client", "Vérifier l'ordonnance (date)", "Prévoir l'essayage"]
       .map((titre, i) => t({ titre, dossier_id: d9, created_at: h(2 - i * 0.01) })),
     t({ titre: "Rappeler le laboratoire pour le délai", dossier_id: d9, lien: { origine: "conversation", rappel: true }, created_at: h(1) }),
     // Service : vieille alerte (le service a refonctionné depuis) et blocage actuel
