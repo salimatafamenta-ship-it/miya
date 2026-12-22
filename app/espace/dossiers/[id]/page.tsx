@@ -36,7 +36,7 @@ import { AGENTS } from "@/lib/agents/definitions";
 import { etatEnvoi, LIBELLE_PREUVE } from "@/lib/statut-demande";
 import {
   NON_RENSEIGNE, blocageMission, classementDossier, classerDocument, documentsManquants, echeanceDossier, etapesFacture,
-  etatDuDossier, etatParcours, euro, jour, libelleReglee, missionReglee, prochaineAction, resolutionBlocage, vuesEquipement, vuesPriseEnCharge, STATUT_PREVUE, STATUT_REGLEE, STATUTS_ARRETES,
+  etatDuDossier, etatParcours, euro, jour, libelleReglee, missionReglee, phraseCourte, prochaineAction, resolutionBlocage, vuesEquipement, vuesPriseEnCharge, STATUT_PREVUE, STATUT_REGLEE, STATUTS_ARRETES,
   type Blocage, type LigneInfo, type MissionReglee,
 } from "@/lib/fiche-dossier";
 
@@ -114,10 +114,19 @@ function Lignes({ lignes }: { lignes: LigneInfo[] }) {
 
 /** Mission qui attend l'opticien : le motif, l'étape exacte et les commandes qui existent déjà. */
 function MissionBloquee({ b, dossierId }: { b: Blocage; dossierId: string }) {
+  // Une carte courte : le motif en une phrase (deux lignes au plus), le compte rendu complet de Miya sur demande
+  const motif = phraseCourte(b.motif, 180);
+  const etape = b.etape ? phraseCourte(b.etape, 140) : null;
+  const compteRendu = sansEmoji(b.compteRendu).trim();
+  const aDeplier = !!compteRendu && !motif.includes(compteRendu.replace(/\s+/g, " "));
   return <section className="notice attention bloc blocage-mission" aria-label="Mission en attente de votre part">
     <strong><Hand size={18} strokeWidth={1.75} aria-hidden /> {sansEmoji(b.titre)} · {MISSION_STATUT[b.statut] ?? b.statut}</strong>
-    <span>{sansEmoji(b.motif)}</span>
-    {b.etape && <span className="blocage-etape">Dernière étape notée par Miya : {sansEmoji(b.etape)}</span>}
+    <span className="blocage-motif" title={motif}>{motif}</span>
+    {etape && <span className="blocage-etape">Dernière étape notée par Miya : {etape}</span>}
+    {aDeplier && <details className="blocage-compte-rendu">
+      <summary>Lire le compte rendu de Miya</summary>
+      <p className="pre">{compteRendu}</p>
+    </details>}
     <div className="actions-ligne">
       {b.commandes.includes("repondre") && <VersOnglet onglet="conversation" saisie className="btn primaire">Répondre à Miya</VersOnglet>}
       {b.commandes.includes("prendre_la_main") && <Link href={`/espace/missions/${b.id}`} className="btn primaire"><Hand size={18} strokeWidth={1.75} aria-hidden />Prendre la main</Link>}

@@ -74,6 +74,11 @@
 .fiche-dossier .blocage-mission .btn, .fiche-dossier .blocage-mission button { min-height: 36px; padding: 6px 12px; font-size: 13px; }
 .fiche-dossier .blocage-mission .blocage-etape { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .fiche-dossier .blocage-mission .actions-ligne form { margin: 0; }
+/* Le motif en deux lignes au plus (déjà raccourci côté serveur) ; le compte rendu complet se déplie */
+.fiche-dossier .blocage-mission .blocage-motif { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.fiche-dossier .blocage-mission .blocage-compte-rendu { font-size: 13px; }
+.fiche-dossier .blocage-mission .blocage-compte-rendu > summary { cursor: pointer; font-weight: 600; min-height: 32px; display: flex; align-items: center; }
+.fiche-dossier .blocage-mission .blocage-compte-rendu .pre { margin: 4px 0 0; max-height: 280px; overflow: auto; overflow-wrap: anywhere; color: var(--text); }
 
 /* ---------- Onglets ---------- */
 .fiche-dossier .onglets-dossier { align-items: center; }
