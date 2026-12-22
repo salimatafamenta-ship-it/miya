@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import Module from "node:module";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   confirmationAuDemarrage, confirmationDe, confirmationEnFin, confirmationUtilisee, donneesAvecReponse, estClicDEnvoi, instructionsAvecSitesAApprendre,
-  lignesDeLaFiche, methodesSansSitesAApprendre, nouvelleConfirmation, reponsePossible, sitesAApprendreDe, valideeAncienne, type SiteAApprendre,
+  lignesDeLaFiche, methodesSansSitesAApprendre, nouvelleConfirmation, raisonNonValidee, reponsePossible, sitesAApprendreDe, valideeAncienne, type SiteAApprendre,
 } from "../lib/robot-confirmation";
 import { sitesNonAppris } from "../lib/sites-dossier";
 import { BLOC_REPRISE, ENTETE_REPRISE } from "../lib/reprise-mission";
@@ -276,4 +277,15 @@ test("« Valider » / « Ne pas valider » : seule une demande en attente reçoi
   assert.deepEqual(donneesAvecReponse(non.donnees, true, "", "2026-12-22T10:02:00.000Z"), { erreur: "Vous avez déjà répondu à cette demande." });
   assert.deepEqual(donneesAvecReponse({}, true, "", "2026-12-22T10:02:00.000Z"), { erreur: "Miya ne vous demande rien à valider sur cette mission." });
   assert.equal(confirmationDe({ confirmation: { etat: "inconnu", demandee_le: "x" } }), null);
+});
+
+test("relecture : « Ne pas valider » sur une mission en cours n'affirme pas que rien n'est parti", () => {
+  const c = nouvelleConfirmation("Envoyer la demande sur SP Santé", "SP Santé", "2026-12-22T10:00:00.000Z");
+  assert.match(raisonNonValidee(c), /rien n'est parti, Miya s'est arrêtée/);
+  const enCours = raisonNonValidee({ ...c, commentaire: "date fausse" }, { enCours: true });
+  assert.doesNotMatch(enCours, /rien n'est parti/);
+  assert.match(enCours, /Miya s'arrête\. Vérifiez sur le site qu'aucun envoi n'est déjà parti\. Votre commentaire : « date fausse »/);
+  // L'action de la page arrête toujours la mission, même active (le robot s'arrête sur le statut « annulee »)
+  const action = readFileSync(path.join(process.cwd(), "app/espace/missions/confirmation-actions.ts"), "utf8");
+  assert.match(action, /const arret = !valide;/);
 });

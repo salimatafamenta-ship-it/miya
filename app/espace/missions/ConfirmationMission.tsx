@@ -51,8 +51,8 @@ export function ConfirmationMission({ id, maj, statut, onAttente }: {
           <h2 id={`je-valide-${id}`}><ShieldQuestion size={20} strokeWidth={1.75} aria-hidden />Je valide ?</h2>
           <p className="confirmation-envoi">{c.envoi}</p>
           <p className="muted">
-            Miya apprend encore {c.site ? `sur ${c.site}` : "cette tâche"} : elle attend votre réponse avant le dernier clic.
-            Sans réponse, rien ne part.
+            Miya a posé cette question {c.site ? `sur ${c.site}` : "pour cette tâche"} avant sa mise à jour. Elle ne l’attend plus :
+            elle envoie selon les réglages du magasin. « Ne pas valider » arrête la mission.
           </p>
           <label className="stack confirmation-commentaire">
             <span>Commentaire (facultatif)</span>

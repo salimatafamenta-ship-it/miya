@@ -291,6 +291,13 @@ export function valideeAncienne(o: {
   return estClicDEnvoi(o.cible.libelle, o.cible.ecran) || !!o.engage;
 }
 
-/** Pourquoi une ancienne mission s'est arrêtée après « Ne pas valider » (réponse donnée depuis la page de la mission). */
-export const raisonNonValidee = (c: Confirmation) =>
-  `Vous n'avez pas validé l'envoi : rien n'est parti, Miya s'est arrêtée.${c.commentaire ? ` Votre commentaire : « ${c.commentaire} ».` : ""}`;
+/**
+ * Pourquoi une ancienne mission s'est arrêtée après « Ne pas valider » (réponse donnée depuis la page de la mission).
+ * Mission en cours : le robot ne relit plus la réponse et s'arrête à l'étape suivante ; un envoi a pu partir entre-temps,
+ * donc rien n'est affirmé.
+ */
+export const raisonNonValidee = (c: Confirmation, o: { enCours?: boolean } = {}) =>
+  (o.enCours
+    ? "Vous n'avez pas validé l'envoi : Miya s'arrête. Vérifiez sur le site qu'aucun envoi n'est déjà parti."
+    : "Vous n'avez pas validé l'envoi : rien n'est parti, Miya s'est arrêtée.") +
+  (c.commentaire ? ` Votre commentaire : « ${c.commentaire} ».` : "");

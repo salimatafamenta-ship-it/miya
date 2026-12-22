@@ -24,9 +24,9 @@ export async function lireConfirmation(id: string): Promise<Pick<Confirmation, "
 }
 
 /**
- * « Valider » ou « Ne pas valider ». Pendant que Miya attend, le robot lit la réponse lui-même. Si elle a déjà libéré
- * la file (mission « Miya a besoin de vous »), « Valider » relance la mission, qui fait le dernier clic une seule fois ;
- * « Ne pas valider » l'arrête : rien n'est parti.
+ * « Valider » ou « Ne pas valider ». Si Miya a déjà libéré la file (mission « Miya a besoin de vous »), « Valider »
+ * relance la mission, qui fait le dernier clic une seule fois. « Ne pas valider » arrête toujours la mission, même en
+ * cours : le robot ne relit plus cette réponse pendant qu'il travaille, il s'arrête sur le statut « annulee ».
  */
 export async function repondreConfirmation(id: string, valide: boolean, commentaire: string, demandeeLe?: string): Promise<{ ok: boolean; message: string }> {
   if (!z.uuid().safeParse(id).success) return { ok: false, message: "Mission inconnue." };
@@ -43,11 +43,11 @@ export async function repondreConfirmation(id: string, valide: boolean, commenta
   const r = donneesAvecReponse(m.donnees, valide, typeof commentaire === "string" ? commentaire : "", maintenant);
   if ("erreur" in r) return { ok: false, message: r.erreur };
   const actif = ACTIF.includes(String(m.statut));
-  const arret = !valide && !actif;
+  const arret = !valide;
   // Écrite seulement si la question est toujours en attente : deux réponses en même temps, la seconde est refusée
   const { data: ecrite, error } = await supabase.from("missions").update({
     donnees: r.donnees, updated_at: maintenant,
-    ...(arret ? { statut: "annulee", resultat: { raison: raisonNonValidee(r.confirmation) } } : {}),
+    ...(arret ? { statut: "annulee", resultat: { raison: raisonNonValidee(r.confirmation, { enCours: actif }) } } : {}),
   }).eq("id", id).eq("owner_id", user.id).eq("statut", m.statut)
     .eq("donnees->confirmation->>etat", "attente").eq("donnees->confirmation->>demandee_le", r.confirmation.demandee_le)
     .select("id").maybeSingle();
@@ -57,7 +57,7 @@ export async function repondreConfirmation(id: string, valide: boolean, commenta
       texte: valide ? `Je valide : ${r.confirmation.envoi}${r.confirmation.commentaire ? ` (${r.confirmation.commentaire})` : ""}`
         : `Je ne valide pas : ${r.confirmation.envoi}${r.confirmation.commentaire ? ` (${r.confirmation.commentaire})` : ""}` });
   }
-  if (arret) await fermerTachesDeMission(supabase, user.id, id, "Envoi non validé : rien n’est parti.");
+  if (arret) await fermerTachesDeMission(supabase, user.id, id, actif ? "Envoi non validé : Miya s’arrête." : "Envoi non validé : rien n’est parti.");
   // Miya avait libéré la file en attendant : « Valider » la relance, elle reprend sur ce dernier écran
   else if (valide && !actif) await relancerMission(id);
   revalidatePath(`/espace/missions/${id}`);
@@ -69,5 +69,6 @@ export async function repondreConfirmation(id: string, valide: boolean, commenta
     ? (actif ? "Validé : Miya fait le dernier clic, une seule fois."
       : verifier ? "Validé. Miya avait déjà agi sur le site avant votre réponse : elle vous demandera d’abord de vérifier ce qui est fait (« J’ai vérifié, reprendre »), puis fera le dernier clic, une seule fois."
         : "Validé : Miya reprend la mission et fera le dernier clic, une seule fois.")
-    : "Non validé : rien n’est parti, Miya s’arrête." };
+    : actif ? "Non validé : Miya s’arrête à l’étape suivante. Vérifiez sur le site qu’aucun envoi n’est déjà parti."
+      : "Non validé : rien n’est parti, Miya s’arrête." };
 }
