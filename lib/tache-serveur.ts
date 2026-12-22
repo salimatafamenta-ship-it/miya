@@ -6,7 +6,8 @@ import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { accesDuMagasin } from "@/lib/acces-magasin";
-import { chargerDefautsPlateformes } from "@/lib/cartes-plateformes";
+import { chargerDefautsPlateformes, chargerFacturationPortail } from "@/lib/cartes-plateformes";
+import { donneesAvecReglePortail, instructionsAvecFacturationPortail, regleFacturationPortail } from "@/lib/facturation-portail";
 import { avecReglagesDeBase, demanderSiNouveau, type Connaissances } from "@/lib/connaissances-serveur";
 import { sujetsDe } from "@/lib/connaissances";
 import { bilanParcours, type ActionCatalogue, type LienVersion } from "@/lib/departs-createur";
@@ -16,7 +17,7 @@ import {
 } from "@/lib/garde-mission";
 import { OPERATIONS } from "@/lib/inscription";
 import { chercherAcces, missionEnCoursDuDossier, trouverAcces } from "@/lib/missions";
-import { dossierPourMission, procedureComplete } from "@/lib/savoirs";
+import { dossierPourMission, missionQuiFacture, procedureComplete, repriseAvecFacturationPortail } from "@/lib/savoirs";
 import { etapesDe } from "@/lib/taches-miya";
 import { lignesRegles, messageAccesManquant, reponsesDesFiches } from "@/lib/versions-action";
 import { estChoixVente } from "@/lib/vente";
@@ -191,8 +192,19 @@ export async function creerMissionTache(
     vente: estChoixVente(duDossier?.vente) ? duDossier!.vente! : null, versions: complete?.versions,
     statutGarde: garde.statut, lancement, maintenant: maintenantParis(o.maintenant), instant, reponsesEcrites: conciliees.reponses,
   });
+  // Facturation d'un dossier sur une plateforme où l'opticien facture lui-même (« Qui facture sur le portail », La norme) :
+  // la consigne en tête des instructions et la règle dans les données, comme pour une vente (lecture impossible : rien ne change)
+  let ligneEcrite: typeof ligne | (Omit<typeof ligne, "donnees"> & { donnees: Record<string, unknown> }) = ligne;
+  if (dossierId && missionQuiFacture(ligne)) {
+    const cartes = await chargerFacturationPortail(db);
+    const regle = cartes ? regleFacturationPortail({ plateformes, mutuelles }, cartes) : null;
+    if (regle) {
+      ligneEcrite = { ...ligne, instructions: instructionsAvecFacturationPortail(ligne.instructions, regle),
+        donnees: donneesAvecReglePortail(ligne.donnees, regle) ?? ligne.donnees };
+    }
+  }
   const enAttente = demande.mode === "attente";
-  const { data, error } = await db.from("missions").insert(ligne).select("id").single();
+  const { data, error } = await db.from("missions").insert(ligneEcrite).select("id").single();
   if (error || !data) return { genre: "refus", message: "La mission n’a pas pu être enregistrée. Réessayez dans un instant." };
   // Tâche répétée qui part dès aujourd'hui : la suivante est préparée tout de suite
   const suivant = lancementEcrit?.parti_le ? prochainJour(lancementEcrit, maintenantParis(o.maintenant)) : null;
@@ -232,7 +244,7 @@ async function retenirReponses(db: Db, ownerId: string, dossierId: string, deman
 
 // ------------------------------------------------------------------ Le départ des missions prévues
 
-type MissionPrevue = { id: string; owner_id: string; donnees: unknown; instructions?: unknown; dossier_id?: unknown; titre?: unknown };
+type MissionPrevue = { id: string; owner_id: string; donnees: unknown; instructions?: unknown; dossier_id?: unknown; titre?: unknown; type?: unknown };
 
 /**
  * Ce qui est revérifié au départ d'une mission prévue par formulaire (donnees.tache), comme à sa création : les
@@ -296,8 +308,18 @@ export async function demarrerPrevue(db: Db, m: MissionPrevue, quand = new Date(
   }
   const valider = !o.feuVert && (l.apres === "a_valider" || revue?.statut === "a_valider");
   const lancement = { ...l, ...(o.feuVert ? { apres: "en_attente" as const } : {}), parti_le: quand.toISOString() };
-  const donnees: Record<string, unknown> = { ...base, lancement };
-  const instructions = revue && typeof m.instructions === "string" ? remplacerAutorisations(m.instructions, revue.consignes) : null;
+  // Facturation d'un dossier sur une plateforme où l'opticien facture lui-même : le réglage du jour est relu au départ
+  // (sans effet s'il l'a déjà été, ou si la lecture échoue)
+  const lues = typeof m.instructions === "string" ? m.instructions : null;
+  const portail = typeof m.dossier_id === "string" && typeof m.type === "string"
+    ? await repriseAvecFacturationPortail(db, m.owner_id, {
+      type: m.type, titre: typeof m.titre === "string" ? m.titre : null, donnees: m.donnees, instructions: lues, dossier_id: m.dossier_id,
+    }, lues)
+    : null;
+  const donnees: Record<string, unknown> = { ...(portail?.donnees ?? base), lancement };
+  const instructionsDuJour = portail ? portail.instructions : lues;
+  const instructions = revue && typeof instructionsDuJour === "string" ? remplacerAutorisations(instructionsDuJour, revue.consignes)
+    : instructionsDuJour !== lues ? instructionsDuJour : null;
   const { data: partie } = await db.from("missions").update({
     statut: valider ? "a_valider" : "en_attente", donnees, ...(instructions !== null ? { instructions } : {}), updated_at: quand.toISOString(),
   }).eq("id", m.id).eq("owner_id", m.owner_id).eq("statut", "a_valider").select("id").maybeSingle();
@@ -314,12 +336,12 @@ export async function demarrerPrevue(db: Db, m: MissionPrevue, quand = new Date(
 /** Passage horaire : les missions prévues dont le jour est venu partent. Rend le nombre de missions parties. */
 export async function lancerMissionsPrevues(admin: Db, quand = new Date()): Promise<number> {
   const maintenant = maintenantParis(quand);
-  const { data } = await admin.from("missions").select("id, owner_id, statut, donnees, journal, instructions, dossier_id, titre")
+  const { data } = await admin.from("missions").select("id, owner_id, statut, type, donnees, journal, instructions, dossier_id, titre")
     .eq("statut", "a_valider").not("donnees->lancement", "is", null).order("created_at").limit(500);
   let parties = 0;
   for (const m of data ?? []) {
     if (!aLancer(m, maintenant)) continue;
-    if (await demarrerPrevue(admin, { id: m.id as string, owner_id: m.owner_id as string, donnees: m.donnees, instructions: m.instructions, dossier_id: m.dossier_id, titre: m.titre }, quand)) parties++;
+    if (await demarrerPrevue(admin, { id: m.id as string, owner_id: m.owner_id as string, donnees: m.donnees, instructions: m.instructions, dossier_id: m.dossier_id, titre: m.titre, type: m.type }, quand)) parties++;
   }
   return parties;
 }

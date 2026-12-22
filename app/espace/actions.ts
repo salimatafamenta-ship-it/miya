@@ -931,29 +931,34 @@ export async function majQuantite(id: string, delta: number) {
 
 // ---------------------------------------------------------------- Tâches
 export async function terminerTache(id: string) {
-  const { supabase } = await requireUser();
-  await supabase.from("taches").update({ statut: "fait" }).eq("id", id);
+  const { supabase, user } = await requireUser();
+  await supabase.from("taches").update({ statut: "fait" }).eq("id", id).eq("owner_id", user.id);
   revalidatePath("/espace");
 }
 
 export async function supprimerTache(id: string) {
-  const { supabase } = await requireUser();
-  await supabase.from("taches").delete().eq("id", id);
+  const { supabase, user } = await requireUser();
+  await supabase.from("taches").delete().eq("id", id).eq("owner_id", user.id);
   revalidatePath("/espace", "layout");
 }
 
-/** Supprime les tâches « À faire » en double (même titre) : garde la plus récente. */
+/**
+ * Supprime les tâches « À faire » en double : garde la plus récente. Deux tâches au même titre qui portent sur des
+ * choses différentes (autre dossier, autre mission, autre e-mail, autre document…) ne sont pas des doublons (cleDoublon).
+ */
 export async function supprimerDoublons() {
-  const { supabase } = await requireUser();
-  const { data } = await supabase.from("taches").select("id, titre")
-    .eq("statut", "a_faire").order("created_at", { ascending: false });
+  const { supabase, user } = await requireUser();
+  const { cleDoublon } = await import("@/lib/taches-fermeture");
+  const { data } = await supabase.from("taches").select("id, titre, type, dossier_id, lien, facture_id")
+    .eq("owner_id", user.id).eq("statut", "a_faire").order("created_at", { ascending: false });
   const vus = new Set<string>();
   const doublons: string[] = [];
   for (const t of data ?? []) {
-    const cle = t.titre.trim().toLowerCase();
+    const cle = cleDoublon({ titre: String(t.titre ?? ""), type: String(t.type ?? ""), dossier_id: (t.dossier_id as string | null) ?? null,
+      lien: t.lien, facture_id: (t.facture_id as string | null) ?? null });
     if (vus.has(cle)) doublons.push(t.id); else vus.add(cle);
   }
-  if (doublons.length) await supabase.from("taches").delete().in("id", doublons);
+  if (doublons.length) await supabase.from("taches").delete().in("id", doublons).eq("owner_id", user.id);
   revalidatePath("/espace", "layout");
 }
 

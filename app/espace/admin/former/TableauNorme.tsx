@@ -61,7 +61,7 @@ const PRECISION: Record<string, string> = {
 const SEULS = ["Aucune", "Rien de particulier"];
 const HORS_LISTE = ["Je ne l'utilise pas", "Je ne l’utilise pas", "Je ne commande pas chez eux"];
 /** Champs dont le vrai Miya se sert déjà : on peut les renommer ou changer qui répond, pas les supprimer. */
-const UTILISES = ["canal", "simulation", "pieces", "consignes", "verriers_imposes", "reglement", "facturation", "habitudes", "via"];
+const UTILISES = ["canal", "simulation", "pieces", "consignes", "verriers_imposes", "reglement", "facturation", "facturation_portail", "habitudes", "via"];
 const IDEES: Record<GenreFiche, string[]> = {
   logiciel: ["Téléphone du support", "Version du logiciel"],
   plateforme: ["Règle commune à tous les opticiens", "Téléphone du service optique", "Délai de réponse habituel", "Contact en cas de blocage"],
