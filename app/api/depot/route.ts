@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { executerAgent, type Fichier } from "@/lib/agents/run";
+import { creerTache } from "@/lib/taches-ecriture";
 import { estRefus, robotDepuisRequete } from "@/lib/robot-miya";
 
 /**
@@ -70,8 +71,8 @@ export async function POST(req: NextRequest) {
 
     // Mode démo : aucun crédit Claude, on signale simplement le nouveau dossier
     if (mag.mode_demo) {
-      await admin.from("taches").insert({
-        owner_id: ownerId, type: "depot", source: "agent",
+      await creerTache(admin, ownerId, {
+        type: "depot", source: "agent",
         titre: `Nouveau scan dans « ${dossier} » (mode démo)`,
         detail: `${chemins.length} fichier(s) déposé(s). En mode réel, Miya aurait créé le dossier et lancé la suite.`,
       });

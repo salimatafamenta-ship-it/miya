@@ -45,7 +45,7 @@ import { configurationEntrainement, creerPlanRecherche, entrainementAutorise, li
 import { messageGardeFou, parentsDe, verifierEtapes, type Noeud } from "@/lib/taches-graphe";
 import { accesAUtiliser, accesDeLaFiche } from "@/lib/versions-action";
 import { accesDuMagasin } from "@/lib/acces-magasin";
-import { fermerTachesDeMission } from "@/lib/taches-ecriture";
+import { creerTache, fermerTachesDeMission } from "@/lib/taches-ecriture";
 
 export type EtatAgent = Resultat | null;
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -354,7 +354,7 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
       vente.commande?.responsable === RESPONSABLES_VERRES[0] && `${vente.commande.paires.length} paire(s) à traiter selon les corrections enregistrées.`,
       "Instructions enregistrées dans la vente. Vérifiez le dossier avant de lancer une action métier.",
     ].filter(Boolean).join(" ");
-    await supabase.from("taches").insert({ dossier_id: data.id, titre: "Préparer la suite de la vente", detail: synthese, type: "autre", source: "opticien" });
+    await creerTache(supabase, ownerId, { dossier_id: data.id, titre: "Préparer la suite de la vente", detail: synthese, type: "autre", source: "opticien" });
     await noter(supabase, data.id, synthese);
     return { dossierId: data.id, message: synthese, aller: vers() };
   };
@@ -673,11 +673,11 @@ export async function missionActiveDuDossier(dossierId: string): Promise<string 
 }
 
 export async function ajouterTacheDossier(form: FormData) {
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
   const id = txt(form, "dossier_id");
   const titre = txt(form, "titre");
   if (!titre) return;
-  await supabase.from("taches").insert({ dossier_id: id, titre, detail: txt(form, "detail"), type: "autre", source: "opticien" });
+  await creerTache(supabase, user.id, { dossier_id: id, titre, detail: txt(form, "detail"), type: "autre", source: "opticien" });
   revalidatePath(`/espace/dossiers/${id}`);
 }
 
@@ -754,7 +754,7 @@ type PecExtraite = {
 };
 
 export async function enregistrerPec(runId: string) {
-  const { supabase, output, dossierId } = await lireRun(runId);
+  const { supabase, user, output, dossierId } = await lireRun(runId);
   const o = output as unknown as PecExtraite;
   const client = o.client_dossier ?? [o.beneficiaire.nom, o.beneficiaire.prenom].filter(Boolean).join(" ");
   const etapes = o.etapes_portail.map((e, i) => `${i + 1}. ${e}`).join("\n");
@@ -764,7 +764,7 @@ export async function enregistrerPec(runId: string) {
       dossier_id: dossierId, run_id: runId, client_nom: client, organisme: o.organisme,
       plateforme: o.plateforme, montant_demande: o.montant_demande_mutuelle, details: o,
     });
-    await supabase.from("taches").insert({
+    await creerTache(supabase, user.id, {
       type: "pec", source: "agent", dossier_id: dossierId,
       titre: `Envoyer la demande de prise en charge — ${client} (${o.plateforme})`,
       detail: `Montant demandé : ${o.montant_demande_mutuelle} €\n\nÀ faire sur ${o.plateforme} :\n${etapes}`,
@@ -780,7 +780,7 @@ export async function enregistrerPec(runId: string) {
         statut: "annulation_demandee", motif: o.motif_annulation ?? "", updated_at: new Date().toISOString(),
       }).eq("id", pec.id);
     }
-    await supabase.from("taches").insert({
+    await creerTache(supabase, user.id, {
       type: "pec", source: "agent", dossier_id: dossierId,
       titre: `Annuler la prise en charge n° ${o.numero_pec ?? "?"} — ${client} (${o.plateforme})`,
       detail: `Motif : ${o.motif_annulation ?? "—"}\n\nÀ faire sur ${o.plateforme} :\n${etapes}` +
@@ -839,7 +839,7 @@ export async function majPec(form: FormData) {
       run_id: pec.run_id, agent_id: "prise_en_charge", correct: false,
       commentaire: `Refus de prise en charge ${pec.organisme} : ${motif || "motif non précisé"}`,
     });
-    await supabase.from("taches").insert({
+    await creerTache(supabase, user.id, {
       type: "pec", source: "agent", dossier_id: pec.dossier_id,
       titre: `PEC refusée — ${pec.client_nom}`,
       detail: `Motif : ${motif || "non précisé"}\nCorriger et renvoyer la demande, ou préparer une dérogation.`,

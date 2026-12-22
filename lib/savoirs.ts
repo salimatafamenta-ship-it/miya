@@ -1,5 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { creerTache } from "@/lib/taches-ecriture";
 
 import { blocRegles, etapesDe, procedureDepuisEtapes, sitesComplementairesDe, type MiniTache } from "@/lib/taches-miya";
 import { choisirVersion, lignesRegles, reponsesDesFiches, type VersionAction } from "@/lib/versions-action";
@@ -185,7 +186,7 @@ export async function missionDepuisSavoir(
     ? gardeMission(options.operations ?? operations, parametres, mag?.autonomie as string | null, origine, sf.titre)
     : null;
   if (garde && !garde.creer) {
-    await db.from("taches").insert({ owner_id: ownerId, type: "autre", source: "agent", dossier_id: dossierId, titre: `${sf.titre} : à faire par vous`, detail: garde.message ?? "" });
+    await creerTache(db, ownerId, { type: "autre", source: "agent", dossier_id: dossierId, titre: `${sf.titre} : à faire par vous`, detail: garde.message ?? "" });
     if (dossierId) await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot", texte: garde.message ?? "" });
     return null;
   }

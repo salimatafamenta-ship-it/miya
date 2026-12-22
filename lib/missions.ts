@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { demanderSiNouveau } from "@/lib/connaissances-serveur";
 import { sujetsDe } from "@/lib/connaissances";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { creerTache } from "@/lib/taches-ecriture";
 import { genererPdf } from "@/lib/pdf";
 import type { Fichier } from "@/lib/agents/run";
 import { choisirAcces, marquerNonUtilises, reponsesDesFiches, siteNomme, type AccesChoisi, type AccesConnu } from "@/lib/versions-action";
@@ -102,8 +103,8 @@ export async function creerMission(db: SupabaseClient, ownerId: string, m: {
   const operation = m.donnees?.demo === true ? null : operationDuType(m.type);
   const garde = operation ? gardeMission({ principale: operation, autres: [] }, parametres, m.autonomie, "manuel", m.titre) : null;
   if (garde && !garde.creer) {
-    await db.from("taches").insert({
-      owner_id: ownerId, type: "autre", source: "agent", dossier_id: m.dossierId,
+    await creerTache(db, ownerId, {
+      type: "autre", source: "agent", dossier_id: m.dossierId,
       titre: `${m.titre} : à faire par vous`, detail: garde.message ?? "",
     });
     if (m.dossierId) {
@@ -139,12 +140,12 @@ export async function creerMission(db: SupabaseClient, ownerId: string, m: {
     const quoi = { logiciel: "votre logiciel", portail_mutuelle: plateforme, verrier: `le site du verrier ${s.indice ?? ""}` }[s.acces];
     if (choix[manquant].motif === "indisponible") {
       const texte = `Je n'ai pas pu partir sur « ${m.titre} » : vous avez indiqué ne pas utiliser ${quoi}, ou cet accès est suspendu. Vérifiez-le dans « Sites et accès » (ou votre réponse dans « Mes outils »), puis relancez la mission.`;
-      await db.from("taches").insert({ owner_id: ownerId, type: "acces", source: "agent", dossier_id: m.dossierId, titre: `${m.titre} : vérifiez l'accès à ${quoi}`, detail: texte });
+      await creerTache(db, ownerId, { type: "acces", source: "agent", dossier_id: m.dossierId, titre: `${m.titre} : vérifiez l'accès à ${quoi}`, detail: texte });
       if (m.dossierId) await db.from("observations").insert({ owner_id: ownerId, dossier_id: m.dossierId, auteur: "ia", agent_id: "robot", texte });
       return null;
     }
-    await db.from("taches").insert({
-      owner_id: ownerId, type: "acces", source: "agent", dossier_id: m.dossierId,
+    await creerTache(db, ownerId, {
+      type: "acces", source: "agent", dossier_id: m.dossierId,
       titre: `${m.titre} : ajoutez l'accès à ${quoi}`,
       detail: `Je ne peux pas le faire seul : aucun site enregistré pour ${quoi}. Ajoutez-le dans Réglages > Accès, puis relancez la mission.\n\n${m.instructions}`,
     });
@@ -198,8 +199,8 @@ async function tachePecHorsPlateforme(db: SupabaseClient, ownerId: string, t: {
   ].filter(Boolean).join("\n");
   const pieces = envoi.pieces || "ordonnance, devis, carte mutuelle";
   if (envoi.mode === "email") {
-    await db.from("taches").insert({
-      owner_id: ownerId, dossier_id: t.dossierId, type: "pec", source: "agent",
+    await creerTache(db, ownerId, {
+      dossier_id: t.dossierId, type: "pec", source: "agent",
       titre: `Prise en charge ${envoi.nom} à envoyer par e-mail — ${t.client}`,
       detail: `Chez vous, ${envoi.nom} se fait par e-mail. Miya prépare le devis dans le logiciel ; vérifiez puis envoyez.\n` +
         `Pièces à joindre : ${pieces}. Les documents du dossier sont joints si vous laissez la case cochée.${envoi.note ? `\n${envoi.note}` : ""}`,
@@ -209,8 +210,8 @@ async function tachePecHorsPlateforme(db: SupabaseClient, ownerId: string, t: {
       } },
     });
   } else {
-    await db.from("taches").insert({
-      owner_id: ownerId, dossier_id: t.dossierId, type: "pec", source: "agent",
+    await creerTache(db, ownerId, {
+      dossier_id: t.dossierId, type: "pec", source: "agent",
       titre: `Prise en charge ${envoi.nom} à faire à la main — ${t.client}`,
       detail: `Chez vous, ${envoi.nom} se fait à la main. Miya prépare la fiche client et le devis dans le logiciel.\n${resume}\nPièces : ${pieces}.${envoi.note ? `\n${envoi.note}` : ""}`,
       lien: { pec_id: t.pecId },

@@ -32,6 +32,7 @@ import { reglagesPourRobot } from "../lib/connaissances-serveur";
 import { texteReglesMutuelles } from "../lib/mutuelles-serveur";
 import { ouvrirTicketBlocage } from "../lib/tickets-robot";
 import { libelleOperation } from "../lib/autorisations";
+import { creerTache } from "../lib/taches-ecriture";
 import {
   autorisationsDeLaVente, deciderGeste, estSansEnvoi, gesteEngageant, gestesFaits, intentionMission, messagePourIA, messagePourOpticien,
   validationALaReprise, operationsAValider, OPERATIONS_UNIQUES, type GesteFait, type Operation, type ValidationGeste, type Verdict,
@@ -576,10 +577,14 @@ async function noter(m: Mission, texte: string) {
   await db.from("dossiers").update({ updated_at: new Date().toISOString() }).eq("id", m.dossier_id);
 }
 
+/**
+ * Tâche « À faire » d'une mission (lib/taches-ecriture.ts) : pas de doublon d'une tâche ouverte identique, et un
+ * nouvel état de la mission (échec, aide, à valider…) ferme le précédent (une seule tâche d'état par mission).
+ */
 async function tache(m: Mission, titre: string, detail: string) {
-  await db.from("taches").insert({
-    owner_id: m.owner_id, dossier_id: m.dossier_id, type: "mission", source: "agent", titre, detail, lien: { mission_id: m.id },
-  });
+  await creerTache(db, m.owner_id, {
+    dossier_id: m.dossier_id, type: "mission", source: "agent", titre, detail, lien: { mission_id: m.id },
+  }, { remplacerEtat: true });
 }
 
 /**
@@ -1165,10 +1170,12 @@ async function executerMission(m: MissionAvecBail) {
   };
   const priseEnMain = async (raison: string, opts: { maxMin?: number; apprendreApres?: boolean; question?: boolean; etape?: unknown } = {}): Promise<string> => {
     await db.from("missions").update({ statut: "prise_en_main" }).eq("id", m.id);
-    const { data: t } = await db.from("taches").insert({
-      owner_id: m.owner_id, dossier_id: m.dossier_id, type: "prise_en_main", source: "agent",
+    // Une seule demande de prise en main ouverte par mission : les précédentes sont fermées (lib/taches-ecriture.ts)
+    const creee = await creerTache(db, m.owner_id, {
+      dossier_id: m.dossier_id, type: "prise_en_main", source: "agent",
       titre: `🙋 URGENT : Miya a besoin de vous — ${m.titre}`, detail: raison, lien: { mission_id: m.id },
-    }).select("id").single();
+    }, { remplacerEtat: true });
+    const t = creee.id ? { id: creee.id } : null;
     journal.push({ t: new Date().toISOString(), texte: `🙋 Miya vous passe la main : ${raison}` });
     await diffuser();
 

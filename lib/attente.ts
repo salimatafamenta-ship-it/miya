@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { instructionsDeReprise } from "./reprise-mission";
 import { missionARelancer } from "./reprise-document";
-import { fermerTachesDeMission } from "./taches-ecriture";
+import { creerTache, fermerTachesDeMission } from "./taches-ecriture";
 
 type Attente = { documents: string[]; raison?: string; depuis: string; etape_avant?: string; mission_id?: string; relances?: number };
 const JOUR = 86400_000;
@@ -75,8 +75,8 @@ export async function suivreDocumentsManquants(admin: SupabaseClient) {
     const { data: mag } = await admin.from("magasins").select("parametres").eq("owner_id", d.owner_id).maybeSingle();
     const choix = String(((mag?.parametres as { connaissances?: Record<string, { valeur?: unknown }> } | null)?.connaissances?.["docs.relance"]?.valeur) ?? "");
     const client = /client/i.test(choix) && !/seulement/i.test(choix);
-    await admin.from("taches").insert({
-      owner_id: d.owner_id, dossier_id: d.id, type: "autre", source: "agent",
+    await creerTache(admin, d.owner_id as string, {
+      dossier_id: d.id as string, type: "autre", source: "agent",
       titre: `Relance J+${due} : document manquant pour ${d.titre}`,
       detail: `Toujours en attente : ${liste}. Sans document, le dossier sera classé « Sans suite » dans ${due === 2 ? 13 : 10} jours.` +
         (client ? " Le message au client partira automatiquement quand l'envoi de messages sera branché ; en attendant, contactez-le." : " Pensez à contacter le client."),
