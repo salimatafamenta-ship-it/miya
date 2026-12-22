@@ -3,7 +3,11 @@
 // Utilisé par worker/robot.ts et par le banc (scripts/banc/robot.ts), sur un vrai navigateur.
 import type { ElementHandle, Frame, Locator, Page } from "playwright";
 
-export type CibleEcran = { libelle: string; ecran: string; connexion: boolean };
+export type CibleEcran = {
+  libelle: string; ecran: string; connexion: boolean;
+  /** Le clic vise une ligne de liste ou de tableau (un résultat de recherche, un bénéficiaire…), pas un bouton ni un menu. */
+  ligne?: boolean;
+};
 const VIDE: CibleEcran = { libelle: "", ecran: "", connexion: false };
 
 /**
@@ -50,7 +54,11 @@ export const decrireCible = (n: Element | null, entree?: boolean): CibleEcran =>
   }
   const zone: ParentNode = el.closest("form") ?? document;
   const connexion = Array.from(zone.querySelectorAll("input[type=password]")).some((i) => (i as HTMLElement).offsetParent !== null);
-  return { libelle: libelle.slice(0, 80), ecran: ecran.replace(/\s+/g, " ").trim().slice(0, 400), connexion };
+  // Ligne d'un tableau ou d'une liste de résultats (hors menus, onglets et barres de navigation) : son texte est une donnée
+  const enMenu = !!el.closest("nav, [role=menu], [role=menubar], [role=tablist], [role=navigation], header");
+  const vraiBouton = el.matches("button, input, select, [role=button], [role=tab], [role=menuitem], summary");
+  const ligne = !enMenu && !vraiBouton && !!el.closest("tr, td, [role=row], [role=gridcell], [role=option], [role=listitem], li");
+  return { libelle: libelle.slice(0, 80), ecran: ecran.replace(/\s+/g, " ").trim().slice(0, 400), connexion, ligne };
 };
 
 /** Descend dans les cadres (iframes) jusqu'à l'élément réellement visé. */

@@ -1,0 +1,63 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { BROUILLONS, PARCOURS } from "../lib/departs";
+import {
+  CONSIGNE_A_FORMER, RUBRIQUES_DOSSIER, RUBRIQUE_A_FORMER, RUBRIQUE_AUTRES, autresTachesDossier, tacheCorrespond, tachesPourDossier,
+  type EtatTache, type TacheCatalogue,
+} from "../lib/tache-confier";
+
+const prete: EtatTache = { etat: "prete", raison: "" };
+const tous = () => new Map<string, EtatTache | null>(Object.values(PARCOURS).map((id) => [id, prete]));
+const CREATRICE = "11111111-1111-4111-8111-111111111111";
+const AUTRE = "22222222-2222-4222-8222-222222222222";
+
+const catalogue: TacheCatalogue[] = [
+  { id: "a28", titre: "28 · Envoyer la facture à la mutuelle", publie: true, owner_id: CREATRICE, statut: "valide" },
+  { id: "a12", titre: "Archiver un document", publie: true, owner_id: CREATRICE, statut: "valide" },
+  { id: "v-sp", titre: "Envoyer la facture · SP Santé", publie: true, owner_id: CREATRICE, statut: "valide" },
+  { id: PARCOURS.facturer, titre: "Facturation · Vente prête à facturer", publie: true, owner_id: CREATRICE, statut: "valide" },
+  { id: BROUILLONS.accord_recu, titre: "Accord déjà reçu", publie: false, owner_id: CREATRICE, statut: "valide" },
+  { id: "brouillon", titre: "Déposer la facture sur Almerys", publie: false, owner_id: CREATRICE, statut: "valide" },
+  { id: "propose", titre: "Geste proposé par un opticien", publie: false, owner_id: CREATRICE, statut: "propose" },
+  { id: "autre", titre: "Brouillon d'un autre compte", publie: false, owner_id: AUTRE, statut: "valide" },
+];
+const versions = new Set(["v-sp"]);
+
+test("autres tâches : toutes les tâches publiées hors rubriques, triées par nom, sans version ni brouillon", () => {
+  const r = autresTachesDossier(catalogue, { ownerId: AUTRE, createur: false, versions });
+  assert.deepEqual(r.publiees.map((t) => t.id), ["a28", "a12"]);
+  assert.ok(r.publiees.every((t) => t.etat === "prete" && t.cle === null && !t.aFormer));
+  // Un opticien ne voit jamais les tâches non publiées, même les siennes
+  assert.deepEqual(r.aFormer, []);
+  assert.deepEqual(autresTachesDossier(catalogue, { ownerId: AUTRE, createur: false, versions }).aFormer, []);
+});
+
+test("à former : la créatrice seule, ses propres tâches non publiées, jamais celles d'un autre compte", () => {
+  const r = autresTachesDossier(catalogue, { ownerId: CREATRICE, createur: true, versions });
+  assert.deepEqual(r.aFormer.map((t) => t.id), ["brouillon"]);
+  assert.equal(r.aFormer[0].aFormer, true);
+  // Un compte « créatrice » sur un autre magasin ne reçoit pas les brouillons de la créatrice
+  assert.deepEqual(autresTachesDossier(catalogue, { ownerId: AUTRE, createur: true, versions }).aFormer.map((t) => t.id), ["autre"]);
+});
+
+test("dossier existant : les rubriques d'origine d'abord, puis « Autres tâches » et « À former · vous seule » s'ils ne sont pas vides", () => {
+  const avec = tachesPourDossier(tous(), new Map(), { etape: "a_facturer" }, autresTachesDossier(catalogue, { ownerId: CREATRICE, createur: true, versions }));
+  assert.deepEqual(avec.map((g) => g.titre), [...RUBRIQUES_DOSSIER.map((r) => r.titre), RUBRIQUE_AUTRES.titre, RUBRIQUE_A_FORMER.titre]);
+  const opticien = tachesPourDossier(tous(), new Map(), {}, autresTachesDossier(catalogue, { ownerId: AUTRE, createur: false, versions }));
+  assert.deepEqual(opticien.map((g) => g.titre).slice(-1), [RUBRIQUE_AUTRES.titre]);
+  // Sans autres tâches : exactement les rubriques d'origine
+  assert.deepEqual(tachesPourDossier(tous(), new Map(), {}, { publiees: [], aFormer: [] }).map((g) => g.titre), RUBRIQUES_DOSSIER.map((r) => r.titre));
+});
+
+test("chercher une tâche : sans accents ni majuscules, chaque mot compte", () => {
+  assert.ok(tacheCorrespond("28 · Envoyer la facture à la mutuelle", "facture MUTUELLE"));
+  assert.ok(tacheCorrespond("Résoudre un refus de PEC", "resoudre"));
+  assert.ok(!tacheCorrespond("Commander les verres", "facture"));
+  assert.ok(tacheCorrespond("Commander les verres", "  "));
+});
+
+test("à former : la consigne d'apprentissage demande avant chaque envoi, sans jamais envoyer seule", () => {
+  assert.match(CONSIGNE_A_FORMER, /demander_prise_en_main/);
+  assert.match(CONSIGNE_A_FORMER, /n'envoies jamais seule/);
+  assert.match(CONSIGNE_A_FORMER, /Je m'en occupe/);
+});

@@ -5,9 +5,11 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireUser } from "@/lib/supabase/server";
-import { etapesDe } from "@/lib/taches-miya";
+import { etapesDe, procedureDepuisEtapes } from "@/lib/taches-miya";
 import { accesAUtiliser, accesDeLaFiche, estLieu, lireRegles, proposerRegles, SUJETS } from "@/lib/versions-action";
 import { accesDuMagasin } from "@/lib/acces-magasin";
+import { apprentissagesDe, etapesAEcrire, resultatValide } from "@/lib/apprentissage-site";
+import { memePlateforme } from "@/lib/facturation-portail";
 
 async function createur() {
   const r = await requireUser();
@@ -69,12 +71,26 @@ export async function ouvrirVersion(competence: string, fiche: string, depuis: s
   const { data: deja } = await supabase.from("methodes_competences").select("methode_id").eq("competence_id", competence).eq("fiche", fiche).is("magasin_id", null).maybeSingle();
   if (deja) redirect(`/espace/admin/taches/${deja.methode_id}#montrer`);
 
+  const creee = await creerVersion(supabase, user.id, action, fiche, depuis);
+  if (!creee) redirect(`/espace/admin/taches/${competence}?erreur=version`);
+  page(competence);
+  redirect(`/espace/admin/taches/${creee}#montrer`);
+}
+
+/**
+ * Crée la version d'une action pour une fiche de la norme (vide, ou avec les consignes d'une autre version), non publiée,
+ * reliée à l'accès du magasin qui correspond à la fiche. Rend son identifiant, ou null si elle n'a pas pu être créée.
+ */
+async function creerVersion(supabase: Awaited<ReturnType<typeof createur>>["supabase"], userId: string,
+  action: { id: string; titre: string; description: string | null }, fiche: string, depuis: string | null): Promise<string | null> {
+  const competence = action.id;
   const db = createAdminClient();
   const [genre, idFiche] = [fiche[0], fiche.slice(2)];
   const { data: f } = genre === "p" ? await db.from("plateformes_tp").select("nom").eq("id", idFiche).maybeSingle()
     : genre === "m" ? await db.from("mutuelles").select("nom").eq("id", idFiche).maybeSingle()
     : await db.from("fiches_norme").select("nom").eq("id", idFiche).maybeSingle();
-  if (!f?.nom) redirect(`/espace/admin/taches/${competence}?erreur=version`);
+  if (!f?.nom) return null;
+  const user = { id: userId };
 
   let etapes: unknown = [];
   if (depuis && z.uuid().safeParse(depuis).success) {
@@ -91,14 +107,64 @@ export async function ouvrirVersion(competence: string, fiche: string, depuis: s
     ...(choisi ? { acces_id: choisi.id } : {}),
     ...(genre === "p" ? { plateforme_id: idFiche } : genre === "m" ? { mutuelle_id: idFiche } : {}),
   }).select("id").single();
-  if (error || !cree) redirect(`/espace/admin/taches/${competence}?erreur=version`);
+  if (error || !cree) return null;
   const lien = await supabase.from("methodes_competences").insert({ competence_id: competence, methode_id: cree.id, plateforme: f.nom, fiche, magasin_id: null });
   if (lien.error) {
     await supabase.from("savoir_faire").delete().eq("id", cree.id).eq("owner_id", user.id);
-    redirect(`/espace/admin/taches/${competence}?erreur=version`);
+    return null;
   }
-  page(competence);
-  redirect(`/espace/admin/taches/${cree.id}#montrer`);
+  return cree.id as string;
+}
+
+/**
+ * Apprendre en faisant : « Valider l'apprentissage » d'une proposition retenue par Miya en faisant un vrai dossier sur un
+ * site pas encore appris (missions.resultat.apprentissage_site, lib/apprentissage-site.ts). Ses étapes deviennent celles
+ * de la version de ce site, créée non publiée si elle n'existe pas (comme « Montrer »). Jamais de publication ; jamais
+ * d'écriture dans une version publiée ni par-dessus des étapes déjà écrites. Missions et versions de la créatrice seulement.
+ */
+export async function validerApprentissageSite(pageId: string, missionId: string, plateforme: string) {
+  const retour = (code: string) => redirect(`/espace/admin/taches/${pageId}?erreur=${code}#montrer`);
+  if (!z.uuid().safeParse(pageId).success || !z.uuid().safeParse(missionId).success) redirect("/espace/admin/taches");
+  const { supabase, user } = await createur();
+  const { data: m } = await supabase.from("missions").select("id, resultat").eq("id", missionId).eq("owner_id", user.id).eq("statut", "terminee").maybeSingle();
+  const a = apprentissagesDe(m?.resultat).find((x) => x.plateforme === plateforme && !x.valide_le);
+  if (!m || !a?.action_id || !z.uuid().safeParse(a.action_id).success) return retour("apprentissage");
+  const { data: action } = await supabase.from("savoir_faire").select("id, titre, description").eq("id", a.action_id).eq("owner_id", user.id).eq("declencheur", "etape").maybeSingle();
+  if (!action) return retour("apprentissage");
+  // La version : celle de la proposition, sinon celle de la fiche du site, sinon créée (non publiée)
+  let versionId: string | null = null;
+  if (a.version_id) {
+    const { data: lien } = await supabase.from("methodes_competences").select("methode_id").eq("methode_id", a.version_id).eq("competence_id", action.id).limit(1);
+    versionId = lien?.length ? a.version_id : null;
+  } else {
+    let fiche = a.fiche && /^[pm]:[0-9a-f-]{36}$/.test(a.fiche) ? a.fiche : null;
+    if (!fiche) {
+      const db = createAdminClient();
+      const [{ data: pl }, { data: mu }] = await Promise.all([
+        db.from("plateformes_tp").select("id, nom").is("owner_id", null),
+        db.from("mutuelles").select("id, nom").is("owner_id", null),
+      ]);
+      const p = (pl ?? []).find((x) => memePlateforme(x.nom as string, plateforme));
+      const mm = p ? null : (mu ?? []).find((x) => memePlateforme(x.nom as string, plateforme));
+      fiche = p ? `p:${p.id}` : mm ? `m:${mm.id}` : null;
+    }
+    if (!fiche) return retour("apprentissage_fiche");
+    const { data: deja } = await supabase.from("methodes_competences").select("methode_id").eq("competence_id", action.id).eq("fiche", fiche).is("magasin_id", null).maybeSingle();
+    versionId = (deja?.methode_id as string | undefined) ?? await creerVersion(supabase, user.id, action as { id: string; titre: string; description: string | null }, fiche, null);
+  }
+  if (!versionId) return retour("apprentissage");
+  const { data: v } = await supabase.from("savoir_faire").select("id, publie, etapes, procedure").eq("id", versionId).eq("owner_id", user.id).maybeSingle();
+  if (!v) return retour("apprentissage");
+  if (v.publie) return retour("apprentissage_publiee");
+  if (etapesDe(v).length) return retour("apprentissage_etapes");
+  // Les étapes et leur procédure lisible (comme « Enregistrer » : sans procédure, l'essai et le catalogue l'écarteraient)
+  const etapes = etapesAEcrire(a);
+  const { error } = await supabase.from("savoir_faire").update({ etapes, procedure: procedureDepuisEtapes(etapes) })
+    .eq("id", versionId).eq("owner_id", user.id).eq("publie", false);
+  if (error) return retour("apprentissage");
+  await supabase.from("missions").update({ resultat: resultatValide(m.resultat, plateforme, new Date().toISOString()) }).eq("id", missionId).eq("owner_id", user.id);
+  page(versionId); page(action.id as string); if (pageId !== versionId) page(pageId);
+  redirect(`/espace/admin/taches/${versionId}?apprise=1#montrer`);
 }
 
 /** « Son logiciel ou site d'origine » d'une version : l'accès du magasin qui sert à la montrer et à l'essayer. */

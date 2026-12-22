@@ -8,7 +8,7 @@ import { operationsDuSavoir } from "@/lib/garde-mission";
 import { decisionsDuMagasin, tachesPourDossier } from "@/lib/tache-confier";
 import { QUESTIONS_TACHES, type PecResume } from "@/lib/tache-questions";
 import { maintenantParis } from "@/lib/tache-lancement";
-import { etatsDesParcours } from "@/lib/tache-serveur";
+import { autresTachesDuCatalogue, etatsDesParcours } from "@/lib/tache-serveur";
 import { tacheRegleePubliee } from "@/lib/formulaire-taches-serveur";
 import { chercherDossiers, RESULTATS_RECHERCHE } from "../recherche";
 import { FormulaireConfier, type DonneesConfier } from "../FormulaireConfier";
@@ -59,20 +59,23 @@ export default async function ConfierDossier({ searchParams }: { searchParams: P
   const { data: dossier } = await supabase.from("dossiers").select("id, titre, type, etape, champs, parent_id")
     .eq("id", idDossier).eq("owner_id", user.id).maybeSingle();
   if (!dossier) notFound();
-  const [{ data: pecs }, { data: mag }, { etats, titres }, formulaire] = await Promise.all([
+  // La créatrice (rôle posé par le serveur, jamais par l'utilisateur) voit aussi ses tâches non publiées, sur son magasin
+  const createur = user.app_metadata?.role === "admin";
+  const [{ data: pecs }, { data: mag }, { etats, titres }, formulaire, autres] = await Promise.all([
     supabase.from("prises_en_charge").select("id, organisme, plateforme, numero_pec, statut, motif, created_at")
       .eq("owner_id", user.id).eq("dossier_id", dossier.id).order("created_at", { ascending: false }),
     supabase.from("magasins").select("parametres, autonomie").eq("owner_id", user.id).maybeSingle(),
     etatsDesParcours(user.id),
     // Le formulaire tel que la créatrice l'a publié, sans ses consignes pour Miya
     tacheRegleePubliee("dossier_existant", { pourOpticien: true }),
+    autresTachesDuCatalogue(user.id, createur),
   ]);
   const parametres = (mag?.parametres as Record<string, unknown> | null) ?? null;
   const reglages = reponsesDepuis(parametres).reponses;
   // Seulement les réglages qui répondent à une question du répertoire (rien d'autre du magasin n'est envoyé à l'écran)
   const utiles = Object.fromEntries(QUESTIONS_TACHES.flatMap((qn) => (qn.reglage && reglages[qn.reglage] !== undefined ? [[qn.reglage, reglages[qn.reglage]]] : [])));
   const champs = (dossier.champs ?? {}) as Record<string, unknown>;
-  const groupes = tachesPourDossier(etats, titres, { etape: dossier.etape, pec: (pecs?.[0]?.statut as string | undefined) ?? null });
+  const groupes = tachesPourDossier(etats, titres, { etape: dossier.etape, pec: (pecs?.[0]?.statut as string | undefined) ?? null }, autres);
   const donnees: DonneesConfier = {
     genre: "dossier",
     dossier: { id: dossier.id, titre: dossier.titre, detail: `${dossier.type ?? "Lunettes"}${dossier.parent_id ? " (sous-dossier)" : ""} · ${ETAPE_LIBELLE[dossier.etape] ?? dossier.etape}` },
@@ -90,6 +93,7 @@ export default async function ConfierDossier({ searchParams }: { searchParams: P
     aujourdhui: maintenantParis().date,
     logiciel: typeof parametres?.logiciel === "string" ? parametres.logiciel : "",
     formulaire,
+    recherche: true,
   };
   return (
     <div className="page page-formulaire conf-page">

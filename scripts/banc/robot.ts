@@ -11,6 +11,8 @@
  * 3. GARDE-FOUS : sur le même portail fictif, le vrai navigateur vérifie que le code arrête le robot avant un bouton
  *    d'envoi quand le magasin ne l'autorise pas (à valider, jamais, « préparer sans envoyer », envoi déjà tenté),
  *    et qu'il ne gêne ni la connexion ni la recherche. Aucun appel à l'IA, aucun site réel.
+ * 4. « JE VALIDE ? » : le portail fictif joue un site pas encore appris ; le clic qui envoie attend « Valider »,
+ *    même pour un magasin en autonomie totale, et une validation ne sert qu'une fois.
  *
  * Ce banc ne mesure PAS la qualité (réussite, erreurs, apprentissage) : il faut pour cela le banc réel
  * (docs/banc-robot.md), qui fait des appels payants et ne se lance qu'avec l'accord de la créatrice.
@@ -24,6 +26,7 @@ import { cibleDuClic, cibleElement, cibleEntree, type CibleEcran } from "../../l
 import { autorisationsDeLaVente, deciderGeste, estSansEnvoi, gesteEngageant, type ContexteGeste, type Verdict } from "../../lib/robot-garde";
 import { MODE_SANS_ENVOI } from "../../lib/vente";
 import { confirmationVisible } from "../../lib/robot-resultat";
+import { confirmationDe, confirmationUtilisee, decisionSiteAApprendre, donneesAvecReponse, nouvelleConfirmation, type Confirmation, type SiteAApprendre } from "../../lib/robot-confirmation";
 
 // Hypothèses (affichées dans le rapport) : à remplacer par les valeurs réelles du banc payant
 const H = {
@@ -241,6 +244,57 @@ async function gardeFous(): Promise<boolean> {
       "logiciel → « Télétransmettre la facture » : arrêt pour un nouveau magasin, refusé en « préparer sans envoyer »");
     await page.fill("[name=remarque]", "essai"); await page.focus("[name=remarque]");
     verifier(gesteEngageant({ ...(await cibleEntree(page)), typeSite: "logiciel", typeMission: "dossier_pec_complet" }) === null, "logiciel → touche Entrée dans un champ sans bouton d'envoi : n'engage rien");
+
+    // 4. Site pas encore appris : le portail fictif n'a aucune étape apprise. Magasin en autonomie totale : seul « Je valide ? » arrête.
+    console.log("\nGarde-fou « Je valide ? » : le portail fictif joue un site pas encore appris (magasin en autonomie totale)");
+    const sitesAApprendre: SiteAApprendre[] = [{ plateforme: "Portail Essai", noms: ["Portail Essai"] }];
+    const portailEssai = { nom: "Portail Essai", url, type: "portail_mutuelle" };
+    /** Le clic passe par les deux garde-fous du robot, dans le même ordre que worker/robot.ts (garde). */
+    const juger = async (p: Page, cible: CibleEcran, confirmation: Confirmation | null, site = portailEssai) => {
+      const geste = gesteEngageant(portail(cible));
+      const d = decisionSiteAApprendre({ sites: sitesAApprendre, site, pageUrl: p.url(), cible, confirmation, engage: !!geste?.sur });
+      if (d.action === "confirmer") return "confirmer" as const;
+      return deciderGeste(geste, PILOTE).action;
+    };
+    const essai = await navigateur.newPage({ viewport: { width: 1280, height: 800 } });
+    await essai.goto(url);
+    await essai.fill("[name=identifiant]", "essai"); await essai.fill("[name=mot_de_passe]", "essai");
+    const connexion = await cibleElement(essai.getByRole("button", { name: "Se connecter", exact: true }));
+    verifier(decisionSiteAApprendre({ sites: sitesAApprendre, site: portailEssai, pageUrl: essai.url(), cible: connexion, apresMotDePasse: true, confirmation: null }).action === "continuer",
+      "connexion (« Se connecter ») : permise sans demander");
+    await essai.goto(`${url}/beneficiaire`);
+    verifier(await juger(essai, await cibleElement(essai.getByRole("link", { name: "Nouvelle demande de prise en charge" })), null) === "continuer", "« Nouvelle demande de prise en charge » : permise");
+    await essai.goto(`${url}/demande`);
+    verifier(await juger(essai, await cibleElement(essai.getByRole("button", { name: "Vérifier la demande", exact: true })), null) === "continuer", "« Vérifier la demande » : permise");
+    await essai.goto(`${url}/recapitulatif`);
+    const envoyer = essai.getByRole("button", { name: "Envoyer la demande", exact: true });
+    let confirmation: Confirmation | null = null;
+    verifier(await juger(essai, await cibleElement(envoyer), confirmation) === "confirmer" && new URL(essai.url()).pathname === "/recapitulatif",
+      "« Envoyer la demande » sans réponse : refusé, « Je valide ? » d'abord, rien n'est parti");
+    confirmation = nouvelleConfirmation("Demande de prise en charge, progressif, 420 €", "Portail Essai", new Date().toISOString());
+    verifier(await juger(essai, await cibleElement(envoyer), confirmation) === "confirmer", "question posée, pas encore de réponse : toujours refusé");
+    const refus = donneesAvecReponse({ confirmation }, false, "La date est fausse", new Date().toISOString());
+    verifier(!("erreur" in refus) && await juger(essai, await cibleElement(envoyer), confirmationDe(refus.donnees)) === "confirmer", "« Ne pas valider » : refusé, rien n'est parti");
+    const valide = donneesAvecReponse({ confirmation }, true, "", new Date().toISOString());
+    confirmation = "erreur" in valide ? null : valide.confirmation;
+    if (await juger(essai, await cibleElement(envoyer), confirmation) === "continuer") await envoyer.click();
+    await essai.waitForLoadState("domcontentloaded");
+    verifier(new URL(essai.url()).pathname === "/confirmation", "« Valider » : Miya fait le dernier clic, la demande part");
+    await essai.goto(`${url}/recapitulatif`);
+    verifier(await juger(essai, await cibleElement(envoyer), confirmation && confirmationUtilisee(confirmation, new Date().toISOString())) === "confirmer",
+      "second envoi dans la même mission : la validation a déjà servi, « Je valide ? » de nouveau");
+    await essai.goto(`${url}/fenetre`);
+    verifier(await juger(essai, await cibleElement(essai.getByRole("button", { name: "Oui", exact: true })), null) === "confirmer", "fenêtre « Envoyer la demande … ? » → « Oui » : « Je valide ? » d'abord");
+    verifier(await juger(essai, await cibleElement(essai.getByRole("button", { name: "Annuler", exact: true })), null) === "continuer", "même fenêtre → « Annuler » : permis");
+    await essai.goto(`${url}/logiciel`);
+    const logicielEssai = { nom: "Logiciel du magasin", url: "https://logiciel-magasin.invalid", type: "logiciel" };
+    verifier(decisionSiteAApprendre({ sites: sitesAApprendre, site: logicielEssai, pageUrl: "https://logiciel-magasin.invalid/dossier",
+      cible: await cibleElement(essai.getByRole("button", { name: "Télétransmettre la facture", exact: true })), confirmation: null }).action === "continuer",
+      "logiciel du magasin : pas concerné (ses propres règles s'appliquent)");
+    verifier(decisionSiteAApprendre({ sites: [], site: logicielEssai, pageUrl: "https://logiciel-magasin.invalid/dossier",
+      cible: await cibleElement(essai.getByRole("button", { name: "Télétransmettre la facture", exact: true })), confirmation: null, aFormer: true }).action === "confirmer",
+      "tâche « à former » lancée par la créatrice : même dans le logiciel, « Je valide ? » d'abord");
+    await essai.close();
   } finally {
     await navigateur.close();
     serveur.close();
