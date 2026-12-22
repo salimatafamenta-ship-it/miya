@@ -123,7 +123,7 @@ test("robot : l'étape avance dans le magasin du dossier, seulement s'il n'a pas
   assert.equal(filtre(maj, "etape"), "pec_a_faire");
   assert.equal(filtre(maj, "updated_at"), "t1");
   for (const a of appels.filter((x) => x.op === "select")) assert.equal(filtre(a, "owner_id"), "o1", a.table);
-  const note = appels.find((a) => a.table === "observations")!.valeur as Record<string, unknown>;
+  const note = appels.find((a) => a.table === "observations" && a.op === "insert")!.valeur as Record<string, unknown>;
   assert.equal(note.texte, "Étape : PEC à faire → Commandé (commande n° CMD-778 passée).");
   assert.equal(note.dossier_id, "d1");
 });
@@ -136,7 +136,7 @@ test("robot : rien n'est écrit sans fait nouveau, ni si le dossier change sans 
     : a.table === "dossiers" ? { data: { etape: "devis", champs: { numero_commande: "C-1" }, updated_at: "t" } } : { data: [] }));
   assert.equal(await suivreEtapeDossier(bouge.db, "o1", "d1"), null);
   assert.equal(bouge.appels.filter((a) => a.op === "update").length, 3);
-  assert.equal(bouge.appels.filter((a) => a.table === "observations").length, 0);
+  assert.equal(bouge.appels.filter((a) => a.table === "observations" && a.op === "insert").length, 0);
 });
 
 test("robot : après noter_dossier, l'étape suit le fait noté (« Miya a noté », puis « Étape : … → … »)", async () => {
@@ -159,7 +159,7 @@ test("robot : après noter_dossier, l'étape suit le fait noté (« Miya a noté
   assert.equal(etape, "commande");
   assert.equal(r.etape?.etape, "commande");
   assert.ok(r.texte.includes("Étape : Devis → Commandé (commande n° CMD-778 passée le 06/01/2027)."));
-  const notes = appels.filter((a) => a.table === "observations").map((a) => (a.valeur as { texte: string }).texte);
+  const notes = appels.filter((a) => a.table === "observations" && a.op === "insert").map((a) => (a.valeur as { texte: string }).texte);
   assert.deepEqual(notes, [
     "Miya a noté : N° de commande CMD-778, Date de commande 06/01/2027 (lu sur le site du fournisseur).",
     "Étape : Devis → Commandé (commande n° CMD-778 passée le 06/01/2027).",
@@ -180,4 +180,48 @@ test("robot : sans la table des champs (migration pas encore appliquée), seuls 
   assert.deepEqual(r.ecrits.map((e) => e.cle), ["monture"]);
   assert.ok(r.texte.includes("« numero_commande » : ce champ n'existe pas"));
   assert.equal(appels.filter((a) => a.table === "dossiers" && a.op === "update").length, 1);
+});
+
+test("étape : un fait déjà là quand l'opticien a changé l'étape à la main ne revient pas sur son choix", () => {
+  // Ancien dossier : demande accordée le 10/12, l'opticien le remet à « PEC à faire » le 15/12, aucun passage de Miya avant
+  const accord = { id: "p1", statut: "accordee", numero_pec: "A1", updated_at: "2026-12-10T09:00:00+00:00" };
+  const r = etapeSelonFaits(dossier({ pecs: [accord], changementManuel: "2026-12-15T09:00:00+00:00" }));
+  assert.deepEqual(r, { etape: null, note: null, vus: ["pec:p1:accordee"] });
+  // Le fait est compté : au passage suivant, rien ne bouge non plus
+  assert.equal(etapeSelonFaits(dossier({ pecs: [accord], champs: { [CLE_ETAPE_SUIVIE]: { vus: r!.vus } } })), null);
+  // Une demande accordée APRÈS le changement fait avancer
+  assert.equal(etapeSelonFaits(dossier({ pecs: [{ ...accord, updated_at: "2026-12-16T09:00:00Z" }], changementManuel: "2026-12-15T09:00:00Z" }))?.etape, "devis");
+  // Un n° de commande noté par Miya après le changement fait avancer ; noté avant, non
+  const notee = (le: string) => ({ numero_commande: "CMD-1", historique_champs: [{ cle: "numero_commande", avant: "", apres: "CMD-1", par: "miya", source: "x", le }] });
+  assert.equal(etapeSelonFaits(dossier({ etape: "devis", champs: notee("2026-12-16T09:00:00Z"), changementManuel: "2026-12-15T09:00:00Z" }))?.etape, "commande");
+  assert.equal(etapeSelonFaits(dossier({ etape: "devis", champs: notee("2026-12-14T09:00:00Z"), changementManuel: "2026-12-15T09:00:00Z" }))?.etape, null);
+  // Sans date connue (suivi de la vente) : ancien si le changement est plus récent que le dernier passage de Miya
+  const suivi = { vente_suivi: { commandes: { v1: { reference: "REF-1" } } } };
+  assert.equal(etapeSelonFaits(dossier({ etape: "devis", champs: suivi, changementManuel: "2026-12-15T09:00:00Z" }))?.etape, null);
+  assert.equal(etapeSelonFaits(dossier({ etape: "devis", champs: { ...suivi, [CLE_ETAPE_SUIVIE]: { vus: [], le: "2026-12-16T09:00:00Z" } },
+    changementManuel: "2026-12-15T09:00:00Z" }))?.etape, "commande");
+  // Sans changement à la main : comme avant
+  assert.equal(etapeSelonFaits(dossier({ pecs: [accord] }))?.etape, "devis");
+});
+
+test("robot : le dernier changement d'étape à la main est lu dans les corrections du dossier, du même magasin", async () => {
+  const { db, appels } = fauxClient((a) => {
+    if (a.table === "dossiers" && a.op === "select") return { data: { etape: "pec_a_faire", champs: {}, updated_at: "t1" } };
+    if (a.table === "prises_en_charge") return { data: [{ id: "p1", statut: "accordee", numero_pec: "A1", updated_at: "2026-12-10T09:00:00Z" }] };
+    if (a.table === "observations" && a.op === "select") return { data: [
+      { texte: "Correction — Mutuelle : « A » → « B ».", created_at: "2026-12-20T09:00:00Z" },
+      { texte: "Correction — Étape : « Devis » → « PEC à faire ».", created_at: "2026-12-15T09:00:00Z" },
+    ] };
+    if (a.table === "dossiers" && a.op === "update") return { data: [{ id: "d1" }] };
+    return { data: [] };
+  });
+  const r = await suivreEtapeDossier(db, "o1", "d1");
+  assert.equal(r?.etape, null);
+  const maj = appels.find((a) => a.table === "dossiers" && a.op === "update")!;
+  assert.equal("etape" in (maj.valeur as object), false);
+  assert.deepEqual(((maj.valeur as { champs: Record<string, { vus: string[] }> }).champs[CLE_ETAPE_SUIVIE]).vus, ["pec:p1:accordee"]);
+  assert.equal(appels.filter((a) => a.table === "observations" && a.op === "insert").length, 0);
+  const lecture = appels.find((a) => a.table === "observations" && a.op === "select")!;
+  assert.equal(filtre(lecture, "owner_id"), "o1");
+  assert.equal(filtre(lecture, "dossier_id"), "d1");
 });

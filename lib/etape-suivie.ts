@@ -10,7 +10,9 @@
 // - elle ne lit que des faits enregistrés (demandes, champs du dossier, factures), jamais le statut d'une mission :
 //   une mission en échec ou « réglée » ne prouve rien. Comme l'étape ne recule jamais, une mission que l'étape du
 //   dossier a réglée (lib/fiche-dossier.ts, missionReglee) le reste ;
-// - un accord ne vaut ni commande ni facture : il fait seulement passer de « PEC à faire » à « Devis ».
+// - un accord ne vaut ni commande ni facture : il fait seulement passer de « PEC à faire » à « Devis » ;
+// - un fait déjà là quand l'opticien a changé l'étape à la main ne la fait pas bouger (il est compté sans faire
+//   avancer) : son choix est respecté, même sur un dossier d'avant cette règle. Seul un fait plus récent le peut.
 import { ETAPE_LIBELLE } from "./dossiers";
 import { preuveDeCommande } from "./accord-pec";
 
@@ -22,15 +24,20 @@ const MODIFIABLES = ["processus", "pec_a_faire", "devis", "commande", "a_facture
 const VUS_MAX = 100;
 
 export type DemandeFait = { id: string; statut: string; numero_pec?: string | null; details?: unknown; updated_at?: string | null };
-export type FactureFait = { id?: string | null; numero?: string | null; statut: string; details?: unknown; payee_le?: string | null };
+export type FactureFait = { id?: string | null; numero?: string | null; statut: string; details?: unknown; payee_le?: string | null; updated_at?: string | null };
 export type FaitsDossier = {
   etape: string | null | undefined;
   champs: unknown;
   pecs?: readonly DemandeFait[];
   factures?: readonly FactureFait[];
+  /** Date (ISO) du dernier changement d'étape fait à la main par l'opticien, s'il y en a un. */
+  changementManuel?: string | null;
 };
-/** Un fait du dossier : sa clé (pour ne le compter qu'une fois), l'étape qu'il permet, et ce qu'en lit l'opticien. */
-export type Fait = { cle: string; etape: string; texte: string };
+/**
+ * Un fait du dossier : sa clé (pour ne le compter qu'une fois), l'étape qu'il permet, ce qu'en lit l'opticien, et
+ * quand il a été enregistré, si on le sait (demande, facture, champ noté par Miya ou saisi par l'opticien).
+ */
+export type Fait = { cle: string; etape: string; texte: string; date?: string };
 export type EtapeSuivie = {
   /** La nouvelle étape, ou null si le dossier ne bouge pas. */
   etape: string | null;
@@ -54,18 +61,30 @@ const le = (d: string, mot = "le") => (d ? ` ${mot} ${d}` : "");
 /** Statuts d'une facture qui ne viennent que d'un envoi fait (même liste que lib/fiche-dossier.ts). */
 const FACTURE_PARTIE = ["envoyee", "payee", "payee_partiel", "en_retard"];
 
+const instant = (v: unknown) => { const t = Date.parse(texte(v)); return Number.isNaN(t) ? null : t; };
+/** Quand un champ a été rempli pour la dernière fois : noté par Miya (historique) ou saisi par l'opticien ; vide si on ne sait pas. */
+function dateDuChamp(champs: Record<string, unknown>, cle: string): string {
+  const dates = [
+    ...(Array.isArray(champs.historique_champs) ? champs.historique_champs : []).map(objet).filter((h) => h.cle === cle && !h.gardee).map((h) => texte(h.le)),
+    texte(objet(objet(champs.saisies_opticien)[cle]).le),
+  ].filter((d) => instant(d) !== null);
+  return dates.sort((a, b) => instant(a)! - instant(b)!).pop() ?? "";
+}
+const avecDate = (x: Fait, d: unknown): Fait => (instant(d) !== null ? { ...x, date: texte(d) } : x);
+
 /** Les faits du dossier, dans l'ordre où ils se produisent d'habitude. */
 export function faitsDuDossier(f: FaitsDossier): Fait[] {
   const champs = objet(f.champs);
   const faits: Fait[] = [];
+  const pousser = (x: Fait, d?: unknown) => { faits.push(avecDate(x, d)); };
   // Demandes de prise en charge : envoyée (sans doute sur l'envoi) ou accordée → « Devis » (comme « PEC envoyée » et
   // « Accord déjà reçu » à la création, lib/departs.ts). Un refus ne fait rien avancer.
   for (const p of f.pecs ?? []) {
     const d = objet(p.details);
     const n = texte(p.numero_pec);
-    if (p.statut === "accordee") faits.push({ cle: `pec:${p.id}:accordee`, etape: "devis", texte: `prise en charge accordée${numero(n)}` });
+    if (p.statut === "accordee") pousser({ cle: `pec:${p.id}:accordee`, etape: "devis", texte: `prise en charge accordée${numero(n)}` }, p.updated_at);
     else if (p.statut === "envoyee" && d.etat_envoi !== "envoi_a_verifier") {
-      faits.push({ cle: `pec:${p.id}:envoyee`, etape: "devis", texte: `prise en charge envoyée${numero(n)}${le(jour(d.etat_envoi_le ?? p.updated_at))}` });
+      pousser({ cle: `pec:${p.id}:envoyee`, etape: "devis", texte: `prise en charge envoyée${numero(n)}${le(jour(d.etat_envoi_le ?? p.updated_at))}` }, p.updated_at);
     }
   }
   // Commande : numéro, statut, ou référence confirmée dans le suivi de la vente
@@ -76,15 +95,15 @@ export function faitsDuDossier(f: FaitsDossier): Fait[] {
   const chez = fournisseur ? ` chez ${fournisseur}` : "";
   const annulee = ["annulee", "a commander"].includes(statutCommande);
   if (statutCommande === "recue") {
-    faits.push({ cle: "commande:recue", etape: "a_facturer", texte: `commande${numero(nCommande)} reçue${le(jour(champs.date_livraison))}` });
+    pousser({ cle: "commande:recue", etape: "a_facturer", texte: `commande${numero(nCommande)} reçue${le(jour(champs.date_livraison))}` }, dateDuChamp(champs, "statut_commande"));
   }
-  if (nCommande && !annulee) faits.push({ cle: `commande:n:${nCommande}`, etape: "commande", texte: `commande${numero(nCommande)}${chez} passée${le(dCommande)}` });
-  else if (statutCommande === "commandee") faits.push({ cle: "commande:commandee", etape: "commande", texte: `commande${chez} passée${le(dCommande)}` });
+  if (nCommande && !annulee) pousser({ cle: `commande:n:${nCommande}`, etape: "commande", texte: `commande${numero(nCommande)}${chez} passée${le(dCommande)}` }, dateDuChamp(champs, "numero_commande"));
+  else if (statutCommande === "commandee") pousser({ cle: "commande:commandee", etape: "commande", texte: `commande${chez} passée${le(dCommande)}` }, dateDuChamp(champs, "statut_commande"));
   const reference = annulee ? null : preuveDeCommande(champs);
   if (reference) faits.push({ cle: `commande:suivi:${reference}`, etape: "commande", texte: `commande n° ${reference} confirmée dans le suivi de la vente` });
   // Facture : numéro lu dans le logiciel, ou facture du dossier réellement faite (envoyée, payée, numéro du logiciel)
   const nFacture = texte(champs.numero_facture);
-  if (nFacture) faits.push({ cle: `facture:n:${nFacture}`, etape: "facture", texte: `facture${numero(nFacture)} faite${le(jour(champs.date_facture), "le")}` });
+  if (nFacture) pousser({ cle: `facture:n:${nFacture}`, etape: "facture", texte: `facture${numero(nFacture)} faite${le(jour(champs.date_facture), "le")}` }, dateDuChamp(champs, "numero_facture"));
   for (const x of f.factures ?? []) {
     if (["brouillon", "annulee"].includes(x.statut)) continue;
     const d = objet(x.details);
@@ -92,9 +111,9 @@ export function faitsDuDossier(f: FaitsDossier): Fait[] {
     const id = texte(x.id) || n;
     if (!id) continue;
     if (FACTURE_PARTIE.includes(x.statut) || d.envoi_mutuelle === "envoyee" || texte(d.numero_logiciel)) {
-      faits.push({ cle: `facture:${id}`, etape: "facture", texte: `facture${numero(n)} ${FACTURE_PARTIE.includes(x.statut) || d.envoi_mutuelle === "envoyee" ? "envoyée" : "faite"}` });
+      pousser({ cle: `facture:${id}`, etape: "facture", texte: `facture${numero(n)} ${FACTURE_PARTIE.includes(x.statut) || d.envoi_mutuelle === "envoyee" ? "envoyée" : "faite"}` }, x.updated_at);
     }
-    if (x.statut === "payee") faits.push({ cle: `paiement:${id}`, etape: "paye", texte: `facture${numero(n)} payée${le(jour(x.payee_le))}` });
+    if (x.statut === "payee") pousser({ cle: `paiement:${id}`, etape: "paye", texte: `facture${numero(n)} payée${le(jour(x.payee_le))}` }, x.updated_at ?? x.payee_le);
   }
   return faits;
 }
@@ -117,10 +136,18 @@ export function etapeSelonFaits(f: FaitsDossier): EtapeSuivie | null {
   const deja = new Set(vus);
   const nouveaux = faitsDuDossier(f).filter((x) => !deja.has(x.cle));
   if (!nouveaux.length) return null;
-  // Le fait le plus avancé décide (le premier trouvé à rang égal)
-  const meilleur = nouveaux.reduce((a, b) => (RANG[b.etape] > RANG[a.etape] ? b : a));
-  const avance = RANG[meilleur.etape] > RANG[actuelle];
   const tous = [...vus, ...nouveaux.map((x) => x.cle)];
+  // L'opticien a changé l'étape à la main : un fait déjà là à ce moment ne revient pas sur son choix. Sans date
+  // connue, un fait est pris pour ancien si ce changement est plus récent que le dernier passage de Miya.
+  const manuel = instant(f.changementManuel);
+  const dernierPassage = instant(objet(objet(f.champs)[CLE_ETAPE_SUIVIE]).le);
+  const ancien = (x: Fait) => manuel !== null &&
+    (x.date ? instant(x.date)! <= manuel : dernierPassage === null || manuel > dernierPassage);
+  const comptes = nouveaux.filter((x) => !ancien(x));
+  if (!comptes.length) return { etape: null, note: null, vus: tous.slice(-VUS_MAX) };
+  // Le fait le plus avancé décide (le premier trouvé à rang égal)
+  const meilleur = comptes.reduce((a, b) => (RANG[b.etape] > RANG[a.etape] ? b : a));
+  const avance = RANG[meilleur.etape] > RANG[actuelle];
   return {
     etape: avance ? meilleur.etape : null,
     note: avance ? `Étape : ${ETAPE_LIBELLE[actuelle] ?? actuelle} → ${ETAPE_LIBELLE[meilleur.etape]} (${meilleur.texte}).` : null,

@@ -219,15 +219,28 @@ export async function noterDossier(db: SupabaseClient, m: MissionDuDossier, note
  * factures (même magasin), écrit la nouvelle étape et les faits comptés, puis la note « Étape : … → … (…) ».
  * L'écriture ne passe que si le dossier n'a pas bougé depuis la lecture (même étape, même mise à jour).
  */
+/**
+ * Le dernier changement d'étape fait à la main par l'opticien (menu de la fiche ou glisser-déposer : la correction
+ * « Correction — Étape : … » écrite par changerEtape, app/espace/actions.ts), ou null.
+ */
+async function dernierChangementManuel(db: SupabaseClient, ownerId: string, dossierId: string): Promise<string | null> {
+  const { data } = await db.from("observations").select("texte, created_at").eq("dossier_id", dossierId).eq("owner_id", ownerId)
+    .eq("auteur", "opticien").eq("genre", "correction").order("created_at", { ascending: false }).limit(50);
+  const l = (Array.isArray(data) ? data : []) as { texte?: unknown; created_at?: unknown }[];
+  const c = l.find((o) => typeof o.texte === "string" && o.texte.startsWith("Correction — Étape :"));
+  return typeof c?.created_at === "string" ? c.created_at : null;
+}
+
 export async function suivreEtapeDossier(db: SupabaseClient, ownerId: string, dossierId: string): Promise<EtapeSuivie | null> {
   for (let essai = 0; essai < 3; essai++) {
     const [{ data: d }, { data: pecs }, { data: factures }] = await Promise.all([
       db.from("dossiers").select("etape, champs, updated_at").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle(),
       db.from("prises_en_charge").select("id, statut, numero_pec, details, updated_at").eq("dossier_id", dossierId).eq("owner_id", ownerId),
-      db.from("factures").select("id, numero, statut, details, payee_le").eq("dossier_id", dossierId).eq("owner_id", ownerId),
+      db.from("factures").select("id, numero, statut, details, payee_le, updated_at").eq("dossier_id", dossierId).eq("owner_id", ownerId),
     ]);
     if (!d) return null;
-    const r = etapeSelonFaits({ etape: d.etape as string, champs: d.champs, pecs: (pecs ?? []) as DemandeFait[], factures: (factures ?? []) as FactureFait[] });
+    const changementManuel = await dernierChangementManuel(db, ownerId, dossierId);
+    const r = etapeSelonFaits({ etape: d.etape as string, champs: d.champs, pecs: (pecs ?? []) as DemandeFait[], factures: (factures ?? []) as FactureFait[], changementManuel });
     if (!r) return null;
     const champs = { ...objet(d.champs), [CLE_ETAPE_SUIVIE]: { vus: r.vus, le: new Date().toISOString() } };
     const { data: maj, error } = await db.from("dossiers").update({ champs, ...(r.etape ? { etape: r.etape } : {}), updated_at: new Date().toISOString() })
