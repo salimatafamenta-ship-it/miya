@@ -13,10 +13,6 @@
 .facturer-plateformes .facturer-table .fait { text-align: center; width: 48px; }
 .facturer-plateformes .case-papier { display: inline-block; width: 18px; height: 18px; border: 1.5px solid var(--text); border-radius: 3px; vertical-align: middle; }
 .facturer-plateformes .facturer-ligne-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
-.facturer-plateformes .facturer-etape2 { display: flex; flex-direction: column; gap: 4px; margin: 0; }
-.facturer-plateformes .facturer-etape2 .action-protegee-champs { border: 0; padding: 0; margin: 0; min-width: 0; }
-.facturer-plateformes .facturer-etape2 .action-protegee-info,
-.facturer-plateformes .facturer-etape2 .error { margin: 0; font-size: 13px; max-width: 260px; }
 
 /* Téléphone et petites fenêtres : une carte par facture, libellé devant chaque valeur */
 @media (max-width: 900px) {
@@ -34,7 +30,9 @@
 }
 
 @media print {
-  .facturer-plateformes { gap: 12px; }
+  /* Thème sombre : le texte clair de l'écran serait gris pâle sur le papier blanc */
+  .facturer-plateformes { gap: 12px; --text: #000; --muted: #333; color: #000; }
+  .facturer-plateformes h1, .facturer-plateformes h2 { color: #000; }
   .facturer-plateformes .pas-imprime { display: none !important; }
   .facturer-plateformes .imprime-seulement { display: block; margin: 4px 0 0; color: #000; }
   .facturer-plateformes .page-sous { color: #000; }

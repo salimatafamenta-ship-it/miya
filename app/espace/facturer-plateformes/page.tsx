@@ -2,13 +2,14 @@ import "./facturer-plateformes.css";
 import Link from "next/link";
 import { ChevronRight, Download, ExternalLink } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
-import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
 import { jourParis } from "@/lib/facture-logiciel";
+import { confirmerFacturesEmises } from "@/lib/facture-emission";
 import { accesDuMagasin } from "@/lib/acces-magasin";
 import { lireAFacturer } from "@/lib/liste-facturer-plateformes-serveur";
 import { adressePlateforme, dateFr, montantFr } from "@/lib/liste-facturer-plateformes";
 import { marquerFactureeSurPlateforme } from "../dossiers/[id]/facture-actions";
 import { BoutonImprimer } from "./BoutonImprimer";
+import { BoutonFactureSurPlateforme } from "./BoutonFactureSurPlateforme";
 
 /**
  * « À facturer sur les plateformes » : les factures faites dans le logiciel du magasin que l'opticien doit encore
@@ -17,6 +18,9 @@ import { BoutonImprimer } from "./BoutonImprimer";
  */
 export default async function FacturerPlateformes() {
   const { supabase, user } = await requireUser();
+  // Factures que le robot vient de faire dans le logiciel : enregistrées d'abord (comme à l'ouverture d'un dossier),
+  // pour que la liste n'attende pas le passage horaire. Une erreur ici n'empêche pas de lire la liste.
+  await confirmerFacturesEmises(supabase, user.id).catch(() => 0);
   const [groupes, { data: magasin }, acces] = await Promise.all([
     lireAFacturer(supabase, user.id),
     supabase.from("magasins").select("nom").eq("owner_id", user.id).maybeSingle(),
@@ -71,10 +75,8 @@ export default async function FacturerPlateformes() {
                   <td data-label="Montant" className={`montant${l.montant == null ? " valeur-absente" : ""}`}>{l.montant == null ? "non relevé" : montantFr(l.montant)}</td>
                   <td data-label="Fait" className="fait"><span className="case-papier" aria-label="À cocher sur papier" /></td>
                   <td data-label="" className="pas-imprime facturer-ligne-actions">
-                    <FormulaireActionProtegee action={marquerFactureeSurPlateforme.bind(null, l.dossierId, l.factureId)} libelle={`Facturé sur ${g.plateforme}`}
-                      attente="Enregistrement…" bouton="btn secondaire petit" className="facturer-etape2">
-                      <input type="hidden" name="envoyee_le" value={aujourdhui} />
-                    </FormulaireActionProtegee>
+                    <BoutonFactureSurPlateforme action={marquerFactureeSurPlateforme.bind(null, l.dossierId, l.factureId)} plateforme={g.plateforme}
+                      client={l.client} numero={l.numero} date={aujourdhui} dateAffichee={dateFr(aujourdhui)} />
                     <Link href={`/espace/dossiers/${l.dossierId}#facturation`} className="btn fantome petit">Dossier<ChevronRight size={16} strokeWidth={1.75} aria-hidden /></Link>
                   </td>
                 </tr>)}

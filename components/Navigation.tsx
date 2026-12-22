@@ -11,6 +11,7 @@ import { supprimerConversation } from "@/app/espace/admin/assistant/actions-conv
 import { SupprimerConversation } from "@/app/espace/admin/assistant/SupprimerConversation";
 import { RenommerConversation } from "@/app/espace/admin/assistant/RenommerConversation";
 import { nombreAFacturerPlateformes } from "@/app/espace/facturer-plateformes/actions";
+import { SIGNAL_A_FACTURER } from "@/lib/signal-a-facturer";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   BarChart3, BookOpen, Bot, Building2, ChevronDown, CreditCard, FlaskConical, FolderOpen, Gauge, GraduationCap, History, KeyRound,
@@ -112,14 +113,17 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
   const [historiqueOuvert,setHistoriqueOuvert] = useState(true);
   const preference = `miya-navigation:${sousTitre}`;
   const tiroirRef = useRef<HTMLElement>(null);
-  // Nombre de dossiers « À facturer sur les plateformes » (magasin seulement), relu à chaque changement de page
+  // Nombre de dossiers « À facturer sur les plateformes » (magasin seulement), relu à chaque changement de page et
+  // après une action qui change la liste (signal lib/signal-a-facturer.ts)
   const [aFacturer, setAFacturer] = useState(0);
   const magasin = groupes.some((g) => g.titre === "Mon quotidien");
   useEffect(() => {
     if (!magasin) return;
     let actif = true;
-    nombreAFacturerPlateformes().then((n) => { if (actif) setAFacturer(n); }).catch(() => { /* entrée absente, rien d'autre ne change */ });
-    return () => { actif = false; };
+    const lire = () => { nombreAFacturerPlateformes().then((n) => { if (actif) setAFacturer(n); }).catch(() => { /* entrée absente, rien d'autre ne change */ }); };
+    lire();
+    window.addEventListener(SIGNAL_A_FACTURER, lire);
+    return () => { actif = false; window.removeEventListener(SIGNAL_A_FACTURER, lire); };
   }, [magasin, chemin]);
   const declencheurRef = useRef<HTMLButtonElement | null>(null);
 

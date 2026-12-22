@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { jourParis } from "@/lib/facture-logiciel";
+import { confirmerFacturesEmises } from "@/lib/facture-emission";
 import { lireAFacturer } from "@/lib/liste-facturer-plateformes-serveur";
 import { pdfAFacturer } from "@/lib/liste-facturer-plateformes";
 
@@ -12,6 +13,8 @@ export async function GET() {
   const { data: auth } = await supabase.auth.getUser();
   if (!auth.user) return new Response(null, { status: 401 });
   const ownerId = auth.user.id;
+  // Factures que le robot vient de faire dans le logiciel : enregistrées d'abord, pour un PDF complet
+  await confirmerFacturesEmises(supabase, ownerId).catch(() => 0);
   const [groupes, { data: magasin }] = await Promise.all([
     lireAFacturer(supabase, ownerId),
     supabase.from("magasins").select("nom").eq("owner_id", ownerId).maybeSingle(),
