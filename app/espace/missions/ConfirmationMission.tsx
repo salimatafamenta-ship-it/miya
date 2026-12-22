@@ -8,7 +8,11 @@ import "./confirmation.css";
 
 type Lue = Awaited<ReturnType<typeof lireConfirmation>>;
 
-export function ConfirmationMission({ id, maj, statut }: { id: string; maj: string; statut: string }) {
+export function ConfirmationMission({ id, maj, statut, onAttente }: {
+  id: string; maj: string; statut: string;
+  /** Prévient l'écran en direct qu'une question attend : « Reprendre » s'efface, la réponse se donne ici. */
+  onAttente?: (attente: boolean) => void;
+}) {
   const [c, setC] = useState<Lue>(null);
   const [commentaire, setCommentaire] = useState("");
   const [envoi, setEnvoi] = useState(false);
@@ -20,13 +24,15 @@ export function ConfirmationMission({ id, maj, statut }: { id: string; maj: stri
     lireConfirmation(id).then((l) => { if (active) setC(l); }).catch(() => { /* rien à afficher */ });
     return () => { active = false; };
   }, [id, maj, statut]);
+  const attente = c?.etat === "attente";
+  useEffect(() => { onAttente?.(attente); }, [attente, onAttente]);
 
-  if (!c || (c.etat !== "attente" && !message)) return null;
+  if (!attente && !message) return null;
   const repondre = async (valide: boolean) => {
     if (envoi) return;
     setEnvoi(true);
     try {
-      const r = await repondreConfirmation(id, valide, commentaire);
+      const r = await repondreConfirmation(id, valide, commentaire, c?.demandee_le);
       setMessage({ ok: r.ok, texte: r.message });
       if (r.ok) setC(await lireConfirmation(id));
     } catch {
@@ -38,12 +44,12 @@ export function ConfirmationMission({ id, maj, statut }: { id: string; maj: stri
 
   return (
     <section className="carte stack confirmation-miya" aria-labelledby={`je-valide-${id}`}>
-      {c.etat === "attente" ? (
+      {c && attente ? (
         <>
           <h2 id={`je-valide-${id}`}><ShieldQuestion size={20} strokeWidth={1.75} aria-hidden />Je valide ?</h2>
           <p className="confirmation-envoi">{c.envoi}</p>
           <p className="muted">
-            {c.site ? `Sur ${c.site}, Miya n’a pas encore d’étapes apprises. ` : ""}Elle attend votre réponse avant le dernier clic.
+            Miya apprend encore {c.site ? `sur ${c.site}` : "cette tâche"} : elle attend votre réponse avant le dernier clic.
             Sans réponse, rien ne part.
           </p>
           <label className="stack confirmation-commentaire">

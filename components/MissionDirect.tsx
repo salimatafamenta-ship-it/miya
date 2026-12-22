@@ -33,6 +33,8 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
   const [journalOuvert, setJournalOuvert] = useState(true);
   const [agrandi, setAgrandi] = useState(false);
   const [doubleClic, setDoubleClic] = useState(false);
+  // « Je valide ? » en attente : la réponse se donne par « Valider » / « Ne pas valider », pas par « Reprendre »
+  const [attenteConfirmation, setAttenteConfirmation] = useState(false);
   const verrouCommande = useRef(false);
   const clicDiffere = useRef<ReturnType<typeof setTimeout> | null>(null);
   const zone = useRef<HTMLDivElement>(null);
@@ -197,7 +199,7 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
           {ACTIF.includes(etat.statut) && (
             <button className="btn secondaire" disabled={envoi} onClick={arreter}><Square size={16} strokeWidth={1.75} aria-hidden />Arrêter</button>
           )}
-          {reprenable && (
+          {reprenable && !attenteConfirmation && (
             <button className="btn primaire" disabled={envoi} onClick={reprendre}>
               <Play size={16} strokeWidth={1.75} aria-hidden />Reprendre d’où on s’est arrêté
             </button>
@@ -261,7 +263,7 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
       )}
 
       {/* « Je valide ? » : sur un site pas encore appris, Miya attend votre réponse avant le dernier clic */}
-      <ConfirmationMission id={id} maj={etat.maj} statut={etat.statut} />
+      <ConfirmationMission id={id} maj={etat.maj} statut={etat.statut} onAttente={setAttenteConfirmation} />
 
       <div className={`direct-grille${journalOuvert ? "" : " direct-grille-compacte"}`}>
         <div className={`ecran ${aLaMain ? "pilotable" : ""}`}>
