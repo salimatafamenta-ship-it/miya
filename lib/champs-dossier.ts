@@ -82,6 +82,12 @@ export const CHAMPS_ORIGINE: ChampDossier[] = CHAMPS.map((c, i) => ({
   consigne: ORIGINE[c.id]?.consigne ?? "", actif: true,
 }));
 
+/**
+ * La liste utilisée tant que la table `champs_dossier` n'existe pas : les 12 champs d'origine, avec « Verres » pour tous
+ * les dossiers, comme avant (un dossier lentilles y notait son produit ; « Lentilles (produit) » n'existe qu'avec la table).
+ */
+export const CHAMPS_SANS_TABLE: ChampDossier[] = CHAMPS_ORIGINE.map((c) => (c.cle === "verres" ? { ...c, types: ["tous"] } : c));
+
 const nouveau = (cle: string, nom: string, type: TypeChampDossier, section: SectionChamp, types: TypeDossierChamp[], ordre: number, consigne: string, options: string[] = []): ChampDossier =>
   ({ cle, nom, type, options, section, types, ordre, consigne, actif: true });
 

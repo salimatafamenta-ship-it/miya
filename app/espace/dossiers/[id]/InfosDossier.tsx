@@ -1,6 +1,6 @@
 "use client";
-// « Informations du dossier » : un résumé court, et « Modifier » qui ouvre les champs de la rubrique « Autre »
-// et le chemin vers les onglets où se corrigent les autres champs. Le formulaire reste dans la page quand il est replié :
+// « Informations du dossier » : un résumé court, et « Modifier » qui ouvre les champs du résumé et ceux de la rubrique
+// « Autre », et le chemin vers les onglets où se corrigent les autres champs. Le formulaire reste dans la page quand il est replié :
 // une saisie commencée n'est pas perdue.
 import { useState, type ReactNode } from "react";
 import { Pencil, X } from "lucide-react";

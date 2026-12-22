@@ -380,13 +380,20 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     .filter(([, v]) => String(v ?? "").trim()).map(([label, v]) => ({ label, valeur: euro(v) }));
   const responsable = String((d.champs as { vente?: { commande?: { responsable?: unknown } } } | null)?.vente?.commande?.responsable ?? "").trim();
   // Les vues « Monture et verres » et « Commande » sont dans les blocs de champs ci-dessous (plus de doublon) ;
-  // « Lentilles » reste pour un dossier lunettes qui en a (sous-dossier ou demande à la vente)
-  const vuesSansChamps = vues.filter((v) => v.id === "ordonnance" || (v.id === "lentilles" && d.type !== "Lentilles"));
+  // « Lentilles » reste pour un dossier lunettes qui en a (sous-dossier ou demande à la vente), et pour un dossier
+  // lentilles tant que la fiche n'a pas son champ « Lentilles (produit) » (table champs_dossier pas encore en place)
+  const vuesSansChamps = vues.filter((v) => v.id === "ordonnance"
+    || (v.id === "lentilles" && (d.type !== "Lentilles" || !listeChamps.some((c) => c.cle === "lentilles"))));
+  // « Informations du dossier » : les valeurs du résumé (offre, total, parts, reste à charge) se corrigent aussi ici,
+  // avec les champs de la rubrique « Autre » ; ceux-ci, une fois remplis, s'ajoutent au résumé
+  const CLES_RESUME = ["offre", "montant_total", "part_secu", "part_mutuelle", "reste_a_charge"];
+  const champsInfos = listeChamps.filter((c) => CLES_RESUME.includes(c.cle) || c.section === "autre").map(champVu);
   const resumeInfos: LigneInfo[] = [
     { label: "Offre", valeur: champs.offre || NON_RENSEIGNE, absent: !champs.offre },
     { label: "Total TTC", valeur: euro(champs.montant_total), absent: !champs.montant_total },
     { label: "Part Sécu", valeur: euro(champs.part_secu), absent: !champs.part_secu },
     { label: "Part mutuelle", valeur: euro(champs.part_mutuelle), absent: !champs.part_mutuelle },
+    ...champsDe("autre").filter((c) => !c.absent).map((c) => ({ label: c.nom, valeur: c.affichee })),
   ];
 
   return (
@@ -541,7 +548,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             <li className="infos-fort"><span>Reste à charge</span><span className={champs.reste_a_charge ? undefined : "valeur-absente"}>{euro(champs.reste_a_charge)}</span></li>
           </ul>}>
             <p className="muted">Remplis par Miya. Si vous corrigez une valeur, elle en tire une leçon pour les prochains dossiers et ne l’écrase plus.</p>
-            <ChampsDossier dossierId={d.id} champs={champsDe("autre")} toujoursOuvert />
+            <ChampsDossier dossierId={d.id} champs={champsInfos} toujoursOuvert />
             <p className="muted">Les autres champs se lisent et se corrigent dans leur onglet :</p>
             <div className="actions-ligne">
               <VersOnglet onglet="equipements" className="btn secondaire petit">Équipements</VersOnglet>

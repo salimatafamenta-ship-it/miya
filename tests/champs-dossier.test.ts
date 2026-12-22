@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CHAMPS } from "../lib/dossiers";
 import {
-  A_COMPLETER, CHAMPS_AJOUTES, CHAMPS_DEPART, CHAMPS_ORIGINE, CLE_CHAMP, appliquerSaisies, champDepuisLigne, champPourDossier, cleDepuisNomChamp, cleReservee,
+  A_COMPLETER, CHAMPS_AJOUTES, CHAMPS_DEPART, CHAMPS_ORIGINE, CHAMPS_SANS_TABLE, CLE_CHAMP, appliquerSaisies, champDepuisLigne, champPourDossier, cleDepuisNomChamp, cleReservee,
   ecritureMiya, genreDuDossier, lireDate, lireNombre, lireSaisie, saisieEnPlace, saisieOpticien, trierChamps, valeurAffichee, valeurDeSaisie,
 } from "../lib/champs-dossier";
 
@@ -171,4 +171,12 @@ test("« Saisi par vous » et la protection ne valent que pour la valeur encore 
   const reecrit = { ...champs, part_mutuelle: "400" };
   assert.equal(saisieEnPlace(reecrit, "part_mutuelle"), null);
   assert.deepEqual(ecritureMiya(reecrit, champ("part_mutuelle"), "420"), { ecrire: true, note: null });
+});
+
+test("sans la table : un dossier lentilles garde le champ « Verres » pour noter son produit, comme avant", () => {
+  assert.deepEqual(CHAMPS_SANS_TABLE.map((c) => c.cle), CHAMPS_ORIGINE.map((c) => c.cle));
+  const verres = CHAMPS_SANS_TABLE.find((c) => c.cle === "verres")!;
+  assert.equal(champPourDossier(verres, "Lentilles"), true);
+  // Avec la table, « Verres » reste pour les lunettes (« Lentilles (produit) » existe)
+  assert.equal(champPourDossier(CHAMPS_DEPART.find((c) => c.cle === "verres")!, "Lentilles"), false);
 });
