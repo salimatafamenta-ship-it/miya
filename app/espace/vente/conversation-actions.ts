@@ -73,15 +73,21 @@ export type ResultatReprise = { ok: true; missionId: string; dossierId: string |
 export async function reprendreMissionVente(missionId: string): Promise<ResultatReprise> {
   const { supabase, user } = await requireUser();
   if (!UUID.test(missionId)) return { ok: false, message: "Mission introuvable." };
-  const { data: m } = await supabase.from("missions").select("id, titre, type, statut, dossier_id, instructions, journal, donnees")
+  const { data: m } = await supabase.from("missions").select("id, titre, type, statut, dossier_id, instructions, journal, donnees, acces_id, autres_acces_ids")
     .eq("id", missionId).eq("owner_id", user.id).maybeSingle();
   if (!m) return { ok: false, message: "Mission introuvable." };
   const dossierId = (m.dossier_id as string | null) ?? null;
   const garde = repriseAutorisee(m as MissionCandidate);
   if (!garde.ok) return { ok: false, message: garde.raison, dossierId };
+  // Les sites que sa tâche donne aujourd'hui au magasin la rejoignent (site complémentaire ajouté depuis) ; rien n'est retiré
+  const { autresALaReprise } = await import("@/lib/savoirs");
+  const autresAvant = ((m.autres_acces_ids ?? []) as string[]);
+  const autres = await autresALaReprise(supabase, user.id, { type: m.type as string, titre: m.titre as string, donnees: m.donnees,
+    dossier_id: dossierId, acces_id: (m.acces_id as string | null) ?? null, autres_acces_ids: autresAvant });
   const { data: reprise, error } = await supabase.from("missions").update({
     statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
     ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
+    ...(autres.join() !== autresAvant.join() ? { autres_acces_ids: autres } : {}),
   }).eq("id", m.id).eq("owner_id", user.id).eq("statut", m.statut).select("id").maybeSingle();
   if (error || !reprise) return { ok: false, message: "La mission a changé entre-temps : ouvrez le dossier pour voir où elle en est.", dossierId };
   if (dossierId) {

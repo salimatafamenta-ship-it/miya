@@ -82,7 +82,7 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string, ch
   // vente saute cette étape : ils sont lus sur toutes les étapes enregistrées, avec leurs noms
   const enregistrees = etapesDe(sf);
   for (const id of enregistrees[0]?.autres_acces_ids ?? []) if (id) accesIds.add(id);
-  for (const n of nomsDesSites(enregistrees.slice(0, 1))) sites.add(n);
+  for (const n of nomsDesSites(enregistrees.slice(0, 1), false)) sites.add(n);
   // Actions réellement utilisées par cette mission : seules leurs versions écartées sont signalées au robot
   const utilisees = new Set<string>([savoirId]);
   const parcourir = (l: typeof etapes, vues: string[]) => l.forEach((e) => {
@@ -354,9 +354,19 @@ export async function accesDeLaTacheDuMoment(db: SupabaseClient, ownerId: string
 export async function autresALaReprise(db: SupabaseClient, ownerId: string, m: {
   type: string; titre: string; donnees?: unknown; dossier_id?: string | null; acces_id?: string | null; autres_acces_ids?: readonly string[] | null;
 }): Promise<string[]> {
-  const avant = [...(m.autres_acces_ids ?? [])];
   const principal = m.acces_id ?? null;
-  const deLaTache = await accesDeLaTacheDuMoment(db, ownerId, m);
-  const union = [...new Set([...avant, ...deLaTache])].filter((id) => id && id !== principal);
-  return autresAvecMessagerie(db, ownerId, { type: m.type, titre: m.titre, donnees: m.donnees }, { autres: union, principal });
+  const avant = [...(m.autres_acces_ids ?? [])];
+  try {
+    // Les sites qu'elle avait, de ce magasin seulement (une mission créée avant le 22/12 a pu garder ceux de la
+    // créatrice) ; lecture impossible : ils restent tels quels
+    const [lus, deLaTache] = await Promise.all([
+      avant.length ? db.from("acces").select("id").eq("owner_id", ownerId).in("id", avant) : Promise.resolve({ data: [], error: null }),
+      accesDeLaTacheDuMoment(db, ownerId, m),
+    ]);
+    const siens = lus.error ? avant : avant.filter((id) => (lus.data ?? []).some((a: { id: string }) => a.id === id));
+    const union = [...new Set([...siens, ...deLaTache])].filter((id) => id && id !== principal);
+    return await autresAvecMessagerie(db, ownerId, { type: m.type, titre: m.titre, donnees: m.donnees }, { autres: union, principal });
+  } catch {
+    return avant;
+  }
 }

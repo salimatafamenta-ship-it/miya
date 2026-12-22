@@ -1,6 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { trouverAcces } from "@/lib/missions";
+import { siteNomme } from "@/lib/versions-action";
 
 // Les sites qu'une mission emporte en plus de son site principal (sites complémentaires du parcours, accès d'une étape,
 // sites des actions reliées). 22/12 : un parcours publié par la créatrice porte les identifiants de SES accès ; pour un
@@ -18,7 +19,8 @@ export async function accesPropresDuMagasin(db: SupabaseClient, ownerId: string,
     const { data } = await db.from("acces").select("id").eq("owner_id", ownerId).in("id", ids);
     for (const a of data ?? []) garde.add(a.id as string);
   }
-  for (const nom of new Set(o.noms.map((n) => (typeof n === "string" ? n.trim() : "")).filter(Boolean))) {
+  // Un nom générique (« Autre », « Tiers payant ») ne désigne aucun site : il ne doit pas donner le logiciel du magasin
+  for (const nom of new Set(o.noms.map((n) => (typeof n === "string" ? n.trim() : "")).filter((n) => n && siteNomme(n)))) {
     const a = await trouverAcces(db, ownerId, null, nom, o.parametres ?? undefined);
     if (a && a.id !== o.principal) garde.add(a.id);
   }

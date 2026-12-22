@@ -30,12 +30,18 @@ export async function reprendreSiDocument(db: SupabaseClient, dossierId: string,
   // cours), avec la consigne de reprise prudente en tête : elle a déjà commencé
   let relancee = !a.mission_id;
   if (a.mission_id) {
-    const { data: m } = await db.from("missions").select("document_ids, statut, resultat, instructions")
+    const { data: m } = await db.from("missions").select("document_ids, statut, resultat, instructions, type, titre, donnees, acces_id, autres_acces_ids")
       .eq("id", a.mission_id).eq("owner_id", d.owner_id).maybeSingle();
     if (m && missionARelancer(m, d.etape as string)) {
+      // Les sites que sa tâche donne aujourd'hui au magasin la rejoignent aussi ; rien n'est retiré
+      const { autresALaReprise } = await import("./savoirs");
+      const autresAvant = ((m.autres_acces_ids ?? []) as string[]);
+      const autres = await autresALaReprise(db, d.owner_id as string, { type: String(m.type ?? ""), titre: String(m.titre ?? ""), donnees: m.donnees,
+        dossier_id: dossierId, acces_id: (m.acces_id as string | null) ?? null, autres_acces_ids: autresAvant }).catch(() => autresAvant);
       const { data: ok } = await db.from("missions").update({
         statut: "en_attente", tentatives: 0, document_ids: [...new Set([...(m.document_ids ?? []), ...docs])],
         instructions: instructionsDeReprise(m.instructions as string | null), updated_at: new Date().toISOString(),
+        ...(autres.join() !== autresAvant.join() ? { autres_acces_ids: autres } : {}),
       }).eq("id", a.mission_id).eq("owner_id", d.owner_id).eq("statut", m.statut).select("id").maybeSingle();
       relancee = !!ok;
       // La mission repart : ses anciennes tâches (échec, aide, document manquant) sont fermées, pas supprimées

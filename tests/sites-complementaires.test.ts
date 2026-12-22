@@ -30,12 +30,41 @@ test("un accès inconnu ou le site principal ne sont pas gardés en site complé
   assert.deepEqual(e[0].sites, ["Portail Exemple"]);
 });
 
-test("l'accès propre à une étape est gardé avec son nom", () => {
+test("l'accès propre à une étape est gardé avec son nom, à part des sites complémentaires", () => {
   const e = etapesAEnregistrer([{ texte: "Envoyer sur le portail", acces_id: PORTAIL }, { texte: "Inconnu", acces_id: INCONNU }], options);
   assert.equal(e[0].acces_id, PORTAIL);
-  assert.deepEqual(e[0].sites, ["Portail Exemple"]);
+  assert.equal(e[0].nom_acces, "Portail Exemple");
+  assert.equal(e[0].sites, undefined);
   assert.equal(e[1].acces_id, undefined);
-  assert.equal(e[1].sites, undefined);
+  assert.deepEqual(nomsDesSites(e), ["Portail Exemple"]);
+  assert.deepEqual(nomsDesSites(e, false), []);
+});
+
+test("un site complémentaire resté sur une étape déplacée revient sur la première étape (et peut être retiré)", () => {
+  const e = etapesAEnregistrer([{ texte: "Facturer" }, { texte: "Se connecter", autres_acces_ids: [PORTAIL] }], options);
+  assert.deepEqual(e[0].autres_acces_ids, [PORTAIL]);
+  assert.equal(e[1].autres_acces_ids, undefined);
+});
+
+test("une dépendance vers une étape supprimée ou placée après est retirée", () => {
+  const e = etapesAEnregistrer([
+    { texte: "B", cle: "2", dependances: ["1", "3"] },
+    { texte: "C", cle: "3", dependances: ["2"] },
+  ], options);
+  assert.equal(e[0].dependances, undefined);
+  assert.deepEqual(e[1].dependances, ["2"]);
+});
+
+test("le plan appris vient de la base, jamais de l'éditeur", () => {
+  const brute = { texte: "Étape", proposition_surveillee: "ancien-plan" } as Etape;
+  assert.equal(etapesAEnregistrer([brute], options)[0].proposition_surveillee, undefined);
+  assert.equal(etapesAEnregistrer([brute], { ...options, proposition: "plan-du-jour" })[0].proposition_surveillee, "plan-du-jour");
+});
+
+test("une valeur de condition longue n'est pas coupée à 200 caractères", () => {
+  const valeur = "v".repeat(800);
+  const [e] = etapesAEnregistrer([{ texte: "X", condition_information: { champ: "c", valeur } } as Etape], options);
+  assert.equal(e.condition_information?.valeur.length, 800);
 });
 
 test("les sites d'une première étape vide passent à la première étape gardée", () => {
@@ -50,16 +79,15 @@ test("les autres champs d'une étape ne disparaissent plus à l'enregistrement",
   const brute = {
     texte: "Vérifier l'accord", attention: "Montant exact", cle: "accord", dependances: ["pec"],
     condition_information: { champ: "plateforme", valeur: "Portail Exemple" }, exception: "Sans accord : s'arrêter",
-    information: "N° d'accord", reussite: "Accord trouvé", proposition_surveillee: "plan-1",
+    information: "N° d'accord", reussite: "Accord trouvé",
   } as Etape;
-  const [e] = etapesAEnregistrer([brute], options);
+  const [e] = etapesAEnregistrer([{ texte: "Avant", cle: "pec" }, brute], options).slice(1);
   assert.equal(e.cle, "accord");
   assert.deepEqual(e.dependances, ["pec"]);
   assert.deepEqual(e.condition_information, { champ: "plateforme", valeur: "Portail Exemple" });
   assert.equal(e.exception, "Sans accord : s'arrêter");
   assert.equal(e.information, "N° d'accord");
   assert.equal(e.reussite, "Accord trouvé");
-  assert.equal(e.proposition_surveillee, "plan-1");
   assert.equal(e.attention, "Montant exact");
 });
 

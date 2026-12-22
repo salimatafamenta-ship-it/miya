@@ -25,10 +25,11 @@ export type Etape = {
   acces_id?: string;
   autres_acces_ids?: string[];
   /**
-   * Les noms des sites de cette étape (son accès et ses sites complémentaires), écrits à l'enregistrement : un autre
-   * magasin retrouve ainsi SON accès du même nom, l'identifiant enregistré n'étant valable que pour le magasin créateur.
+   * Noms écrits à l'enregistrement : `sites` pour les sites complémentaires, `nom_acces` pour l'accès propre de l'étape.
+   * Un autre magasin retrouve ainsi SON accès du même nom, l'identifiant enregistré ne valant que pour le magasin créateur.
    */
   sites?: string[];
+  nom_acces?: string;
   texte: string; attention?: string; brique?: string; proposition_surveillee?: string; condition?: keyof typeof CONDITIONS_VENTE; mode?: "obligatoire" | "facultative" | "si" | "sinon" | "attente" };
 /** regles : les règles validées de l’action, une par ligne, déjà nommées (« Ne jamais faire : … »). */
 export type MiniTache = { id: string; titre: string; etapes: Etape[]; regles?: string[] };
@@ -49,11 +50,18 @@ const texteBorne = (v: unknown, max: number) => (typeof v === "string" && v.trim
  * étape, la clé, les dépendances et le plan appris disparaissaient à chaque « Enregistrer ». Ici tout ce que l'étape
  * porte est gardé, vérifié :
  * - un accès n'est gardé que s'il fait partie de `nomsAcces` (les accès que la créatrice peut lire), avec son nom
- *   dans `sites` ; le site principal n'est jamais répété en site complémentaire ;
- * - les sites complémentaires d'une étape vide, retirée, passent à la première étape gardée.
+ *   (`nom_acces`, `sites`) ; le site principal n'est jamais répété en site complémentaire ;
+ * - les sites complémentaires sont tous rangés sur la première étape gardée, la seule que l'éditeur lit et écrit
+ *   (sinon un site resté sur une étape déplacée ne pourrait plus être retiré) ;
+ * - une dépendance ne vise qu'une étape gardée placée avant (règle du formulaire des points de départ) ;
+ * - le plan appris (`proposition_surveillee`) n'est jamais pris de l'éditeur : c'est `proposition`, lu en base, qui
+ *   reste sur la première étape.
  */
 export function etapesAEnregistrer(
-  brutes: readonly Etape[], o: { id: string; principal: string | null; nomsAcces: ReadonlyMap<string, string>; conditionValide: (c: string) => boolean },
+  brutes: readonly Etape[], o: {
+    id: string; principal: string | null; nomsAcces: ReadonlyMap<string, string>; conditionValide: (c: string) => boolean;
+    proposition?: string | null;
+  },
 ): Etape[] {
   let reportes: string[] = [];
   const gardees: Etape[] = [];
@@ -63,7 +71,8 @@ export function etapesAEnregistrer(
       .filter((x): x is string => typeof x === "string" && o.nomsAcces.has(x) && x !== o.principal))];
     const texte = String(e.texte ?? "").slice(0, 2000);
     const brique = e.brique && e.brique !== o.id ? String(e.brique) : undefined;
-    if (!texte.trim() && !brique) { reportes = [...reportes, ...autres]; continue; }
+    reportes = [...reportes, ...autres];
+    if (!texte.trim() && !brique) continue;
     const ci = e.condition_information;
     const dependances = Array.isArray(e.dependances)
       ? e.dependances.filter((d): d is string => typeof d === "string" && !!d.trim()).slice(0, 50).map((d) => d.slice(0, 100)) : [];
@@ -73,31 +82,44 @@ export function etapesAEnregistrer(
       ...(["si", "sinon"].includes(e.mode ?? "") && e.condition && o.conditionValide(e.condition)
         ? { mode: e.mode, condition: e.condition }
         : (e.mode === "attente" || e.mode === "facultative") ? { mode: e.mode } : {}),
-      ...(acces ? { acces_id: acces } : {}),
-      ...(autres.length ? { autres_acces_ids: autres } : {}),
+      ...(acces ? { acces_id: acces, ...(o.nomsAcces.get(acces) ? { nom_acces: o.nomsAcces.get(acces) } : {}) } : {}),
       ...(texteBorne(e.cle, 100) ? { cle: texteBorne(e.cle, 100) } : {}),
       ...(dependances.length ? { dependances } : {}),
       ...(ci && typeof ci === "object" && texteBorne(ci.champ, 200) && typeof ci.valeur === "string"
-        ? { condition_information: { champ: ci.champ.slice(0, 200), valeur: ci.valeur.slice(0, 200) } } : {}),
+        ? { condition_information: { champ: ci.champ.slice(0, 200), valeur: ci.valeur.slice(0, 1000) } } : {}),
       ...(texteBorne(e.exception, 2000) ? { exception: texteBorne(e.exception, 2000) } : {}),
       ...(texteBorne(e.information, 2000) ? { information: texteBorne(e.information, 2000) } : {}),
       ...(texteBorne(e.reussite, 2000) ? { reussite: texteBorne(e.reussite, 2000) } : {}),
-      ...(typeof e.proposition_surveillee === "string" && e.proposition_surveillee ? { proposition_surveillee: e.proposition_surveillee } : {}),
     });
   }
-  if (reportes.length && gardees.length) {
-    gardees[0] = { ...gardees[0], autres_acces_ids: [...new Set([...(gardees[0].autres_acces_ids ?? []), ...reportes])] };
-  }
-  // Les noms des sites, pour qu'un autre magasin retrouve les siens
-  return gardees.map((e) => {
-    const sites = [...new Set([e.acces_id, ...(e.autres_acces_ids ?? [])].filter((x): x is string => !!x).map((x) => o.nomsAcces.get(x)!).filter(Boolean))];
-    return sites.length ? { ...e, sites } : e;
+  // Une dépendance ne vise qu'une étape gardée placée avant : une étape supprimée ne bloque plus celles qui suivent
+  const vues = new Set<string>();
+  const propres = gardees.map((e) => {
+    const d = (e.dependances ?? []).filter((x) => vues.has(x));
+    if (e.cle) vues.add(e.cle);
+    const { dependances: _retirees, ...reste } = e;
+    return d.length ? { ...reste, dependances: d } : reste;
   });
+  if (!propres.length) return propres;
+  // Les sites complémentaires sur la première étape, avec leurs noms ; le plan appris, lu en base, aussi
+  const autres = [...new Set(reportes)];
+  const noms = [...new Set(autres.map((x) => o.nomsAcces.get(x) ?? "").filter(Boolean))];
+  propres[0] = {
+    ...propres[0],
+    ...(autres.length ? { autres_acces_ids: autres } : {}),
+    ...(noms.length ? { sites: noms } : {}),
+    ...(o.proposition ? { proposition_surveillee: o.proposition } : {}),
+  };
+  return propres;
 }
 
-/** Les noms des sites enregistrés avec les étapes (champ `sites`), sans doublon. */
-export function nomsDesSites(etapes: readonly Etape[]): string[] {
-  return [...new Set(etapes.flatMap((e) => (Array.isArray(e.sites) ? e.sites : [])).filter((n): n is string => typeof n === "string" && !!n.trim()))];
+/**
+ * Les noms des sites enregistrés avec les étapes, sans doublon : les sites complémentaires (`sites`) et, avec
+ * `avecAccesEtape`, l'accès propre de chaque étape (`nom_acces`).
+ */
+export function nomsDesSites(etapes: readonly Etape[], avecAccesEtape = true): string[] {
+  return [...new Set(etapes.flatMap((e) => [...(Array.isArray(e.sites) ? e.sites : []), ...(avecAccesEtape ? [e.nom_acces] : [])])
+    .filter((n): n is string => typeof n === "string" && !!n.trim()))];
 }
 
 /** Collecte tous les identifiants de sites complémentaires déclarés sur le parcours ou sur ses étapes. */

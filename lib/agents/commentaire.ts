@@ -130,12 +130,12 @@ export async function reagirAuCommentaire(
   // Pour une mission arrêtée (qui peut être relancée) : les sites que sa tâche lui donnera en repartant (site
   // complémentaire ajouté depuis sa création), des accès de ce magasin seulement. Trois missions au plus.
   const enPlus = new Map<string, string[]>();
-  for (const m of (missions ?? []).filter((x) => ARRETEES.includes(x.statut as string) && x.savoir_faire_id).slice(0, 3)) {
+  await Promise.all((missions ?? []).filter((x) => ARRETEES.includes(x.statut as string) && x.savoir_faire_id).slice(0, 3).map(async (m) => {
     const actuels = new Set([m.acces_id, ...((m.autres_acces_ids ?? []) as string[])].filter(Boolean));
     const ids = (await accesDeLaTacheDuMoment(db, ownerId, { donnees: { savoir_faire_id: m.savoir_faire_id }, dossier_id: dossierId, acces_id: m.acces_id as string | null }))
       .filter((id) => !actuels.has(id));
     if (ids.length) enPlus.set(m.id as string, ids);
-  }
+  }));
   const moyens = (missions ?? []).map((m) => ({ ...m, a_la_relance: enPlus.get(m.id as string) ?? null })) as MissionMoyens[];
   const accesNommes = (accesMagasin ?? []) as AccesNomme[];
 
@@ -293,7 +293,7 @@ export async function reagirAuCommentaire(
     const { data: repartie } = await db.from("missions").update({
       statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
       ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
-      ...(autres.length !== autresAvant.length ? { autres_acces_ids: autres } : {}),
+      ...(autres.join() !== autresAvant.join() ? { autres_acces_ids: autres } : {}),
       ...(sansReglee ? { donnees: sansReglee } : {}),
     }).eq("id", id).eq("owner_id", ownerId).eq("statut", m.statut).select("id");
     // Mission relancée : ses anciennes tâches (échec, aide, prise en main) sont fermées, pas supprimées

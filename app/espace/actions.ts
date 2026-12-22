@@ -1456,8 +1456,11 @@ export async function enregistrerTacheMiya(id: string, t: TacheMiyaSaisie): Prom
     .filter((x): x is string => typeof x === "string" && UUID.test(x)))];
   const { data: accesLus } = idsAcces.length ? await supabase.from("acces").select("id, nom").in("id", idsAcces) : { data: [] };
   const nomsAcces = new Map((accesLus ?? []).map((a) => [a.id as string, String(a.nom ?? "")]));
+  // Le plan appris par démonstration reste celui de la base (l'éditeur peut porter une valeur dépassée)
+  const { data: actuel } = await supabase.from("savoir_faire").select("etapes").eq("id", id).maybeSingle();
   const etapes = etapesAEnregistrer(t.etapes ?? [], {
     id, principal: t.acces_id || null, nomsAcces, conditionValide: (c) => Object.hasOwn(CONDITIONS_VENTE, c),
+    proposition: actuel ? etapesDe(actuel)[0]?.proposition_surveillee ?? null : null,
   });
   if (!t.titre.trim()) return { ok: false, message: "Donnez un titre à la tâche." };
   if (t.etapes.some((e) => ["si", "sinon"].includes(e.mode ?? "") && (!e.condition || !Object.hasOwn(CONDITIONS_VENTE, e.condition)))) {
@@ -1467,6 +1470,7 @@ export async function enregistrerTacheMiya(id: string, t: TacheMiyaSaisie): Prom
   const problemes = verifierEtapes(await noeudsTaches(supabase), id, etapes);
   if (problemes.length) return { ok: false, message: problemes.join(" ") };
   const { data: a } = t.acces_id ? await supabase.from("acces").select("nom").eq("id", t.acces_id).maybeSingle() : { data: null };
+  if (t.acces_id && !a) return { ok: false, message: "Ce site n'est pas dans vos Sites & accès : choisissez-en un autre." };
   const { error } = await supabase.from("savoir_faire").update({
     titre: t.titre.trim(), description: t.description.trim(), acces_id: t.acces_id || null, site: a?.nom ?? null,
     declencheur: DECLENCHEURS.some((d) => d.id === t.declencheur) ? t.declencheur : "manuel",
@@ -1914,7 +1918,7 @@ export async function relancerMission(id: string) {
   const { data: relancee } = await supabase.from("missions").update({
     statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
     ...(estUneReprise(m) || instructions !== m.instructions ? { instructions } : {}),
-    ...(autres.length !== autresAvant.length ? { autres_acces_ids: autres } : {}),
+    ...(autres.join() !== autresAvant.join() ? { autres_acces_ids: autres } : {}),
     ...(pieces ? { document_ids: pieces } : {}),
     ...(donnees ? { donnees } : {}),
   }).eq("id", id).eq("statut", m.statut).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget", "annulee"]).select("id");
@@ -1958,7 +1962,7 @@ export async function verifierEtReprendreMission(id: string) {
     donnees: donneesSansReglee(donneesReprise) ?? donneesReprise,
     instructions: portail ? instructionsAvecFacturationPortail(instructions, portail.regle) : instructions,
     ...(pieces ? { document_ids: pieces } : {}),
-    ...(autres.length !== autresAvant.length ? { autres_acces_ids: autres } : {}),
+    ...(autres.join() !== autresAvant.join() ? { autres_acces_ids: autres } : {}),
   }).eq("id", id).eq("statut", "besoin_humain").select("id");
   // L'opticien a vérifié : l'« envoi à vérifier » est réglé avec les autres tâches de la mission
   if (repartie?.length) await fermerTachesDeMission(supabase, user.id, id, "Vous avez vérifié l’envoi : la mission a été relancée.", "verifie");
