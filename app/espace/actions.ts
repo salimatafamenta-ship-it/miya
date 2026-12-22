@@ -45,6 +45,7 @@ import { configurationEntrainement, creerPlanRecherche, entrainementAutorise, li
 import { messageGardeFou, parentsDe, verifierEtapes, type Noeud } from "@/lib/taches-graphe";
 import { accesAUtiliser, accesDeLaFiche } from "@/lib/versions-action";
 import { accesDuMagasin } from "@/lib/acces-magasin";
+import { fermerTachesDeMission } from "@/lib/taches-ecriture";
 
 export type EtatAgent = Resultat | null;
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -1740,7 +1741,7 @@ const COMMANDES = ["prendre", "rendre", "pause", "terminer", "clic", "double_cli
 
 /** Mission en double ou plus utile : supprimée si elle n'a pas démarré, arrêtée proprement sinon. */
 export async function annulerMission(id: string) {
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
   const { data: m } = await supabase.from("missions").select("statut").eq("id", id).maybeSingle();
   if (!m) return;
   if (m.statut === "en_cours" || m.statut === "prise_en_main") {
@@ -1750,8 +1751,11 @@ export async function annulerMission(id: string) {
       resultat: { raison: "Arrêtée par l’opticien." },
       updated_at: new Date().toISOString(),
     }).eq("id", id).in("statut", ["en_attente", "en_cours", "prise_en_main"]);
+    // Les tâches de la mission (échec, aide, prise en main) n'ont plus lieu d'être : fermées, pas supprimées
+    await fermerTachesDeMission(supabase, user.id, id, "La mission a été arrêtée.");
   } else {
-    await supabase.from("missions").delete().eq("id", id);
+    const { data: supprimee } = await supabase.from("missions").delete().eq("id", id).select("id");
+    if (supprimee?.length) await fermerTachesDeMission(supabase, user.id, id, "La mission a été supprimée.");
   }
   revalidatePath("/espace/missions");
   revalidatePath(`/espace/missions/${id}`);
@@ -1777,6 +1781,7 @@ export async function envoyerCommande(missionId: string, type: (typeof COMMANDES
       resultat: { raison: "Arrêtée par l’opticien." },
       updated_at: new Date().toISOString(),
     }).eq("id", missionId).eq("owner_id", user.id).in("statut", ["en_attente", "en_cours", "prise_en_main"]);
+    await fermerTachesDeMission(supabase, user.id, missionId, "La mission a été arrêtée.");
     revalidatePath("/espace/missions");
     revalidatePath(`/espace/missions/${missionId}`);
   }
@@ -1876,13 +1881,15 @@ export async function relancerMission(id: string) {
   const pieces = await piecesALaReprise(supabase, m.owner_id as string, m);
   // Mission déjà commencée : consulter d'abord l'état réel, ne jamais recommencer un dépôt au résultat incertain.
   // Le statut lu est revérifié : deux reprises simultanées n'en font qu'une.
-  await supabase.from("missions").update({
+  const { data: relancee } = await supabase.from("missions").update({
     statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
     ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
     ...(autres.length !== autresAvant.length ? { autres_acces_ids: autres } : {}),
     ...(pieces ? { document_ids: pieces } : {}),
     ...accord,
-  }).eq("id", id).eq("statut", m.statut).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget", "annulee"]);
+  }).eq("id", id).eq("statut", m.statut).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget", "annulee"]).select("id");
+  // Mission relancée : ses anciennes tâches (échec, aide, prise en main) sont fermées, la nouvelle course dira où elle en est
+  if (relancee?.length) await fermerTachesDeMission(supabase, user.id, id, "La mission a été relancée.");
   revalidatePath("/espace/missions");
   revalidatePath(`/espace/missions/${id}`);
 }
@@ -1903,10 +1910,11 @@ export async function verifierEtReprendreMission(id: string) {
   const { piecesALaReprise } = await import("@/lib/pieces-reprise");
   const pieces = await piecesALaReprise(supabase, m.owner_id as string, m);
   // Reprise prudente : l'état réel d'abord, jamais un dépôt au résultat incertain recommencé
-  await supabase.from("missions").update({
+  const { data: repartie } = await supabase.from("missions").update({
     statut: "en_attente", tentatives: 0, donnees, instructions: instructionsDeReprise(m.instructions as string | null), updated_at: new Date().toISOString(),
     ...(pieces ? { document_ids: pieces } : {}),
-  }).eq("id", id).eq("statut", "besoin_humain");
+  }).eq("id", id).eq("statut", "besoin_humain").select("id");
+  if (repartie?.length) await fermerTachesDeMission(supabase, user.id, id, "La mission a été relancée.");
   revalidatePath("/espace/missions");
 }
 

@@ -16,6 +16,7 @@ import { messagePecDejaEnvoyee, pecDejaEnvoyee } from "@/lib/garde-mission";
 import { alerteOutilsAbsents, blocMoyensMissions, CONSIGNE_MOYENS, outilsAbsents, reponseSansPromesse, texteCommentaire, type AccesNomme, type MissionMoyens, type PieceNommee } from "@/lib/conversation-moyens";
 import { autresAvecMessagerie } from "@/lib/messagerie-mission";
 import { libelleEtapeDossier } from "@/lib/facture-logiciel";
+import { fermerTachesDeMission } from "@/lib/taches-ecriture";
 
 const SYSTEM = `Tâche : l'opticien vient d'écrire un commentaire dans le fil d'un dossier client.
 Tu es Miya, son assistante : lis le commentaire avec tout le contexte du dossier et AGIS.
@@ -244,11 +245,13 @@ export async function reagirAuCommentaire(
     const autresAvant = (m.autres_acces_ids ?? []) as string[];
     const autres = await autresAvecMessagerie(db, ownerId, { type: m.type as string, titre: m.titre as string, donnees: m.donnees },
       { autres: autresAvant, principal: (m.acces_id as string | null) ?? null });
-    await db.from("missions").update({
+    const { data: repartie } = await db.from("missions").update({
       statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
       ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
       ...(autres.length !== autresAvant.length ? { autres_acces_ids: autres } : {}),
-    }).eq("id", id).eq("owner_id", ownerId).eq("statut", m.statut);
+    }).eq("id", id).eq("owner_id", ownerId).eq("statut", m.statut).select("id");
+    // Mission relancée : ses anciennes tâches (échec, aide, prise en main) sont fermées, pas supprimées
+    if (repartie?.length) await fermerTachesDeMission(db, ownerId, id, "La mission a été relancée depuis la conversation du dossier.");
   }
 }
 

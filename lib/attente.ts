@@ -2,6 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { instructionsDeReprise } from "./reprise-mission";
 import { missionARelancer } from "./reprise-document";
+import { fermerTachesDeMission } from "./taches-ecriture";
 
 type Attente = { documents: string[]; raison?: string; depuis: string; etape_avant?: string; mission_id?: string; relances?: number };
 const JOUR = 86400_000;
@@ -37,6 +38,8 @@ export async function reprendreSiDocument(db: SupabaseClient, dossierId: string,
         instructions: instructionsDeReprise(m.instructions as string | null), updated_at: new Date().toISOString(),
       }).eq("id", a.mission_id).eq("owner_id", d.owner_id).eq("statut", m.statut).select("id").maybeSingle();
       relancee = !!ok;
+      // La mission repart : ses anciennes tâches (échec, aide, document manquant) sont fermées, pas supprimées
+      if (ok) await fermerTachesDeMission(db, d.owner_id as string, a.mission_id, "Document reçu : la mission a été relancée.");
     }
   }
   const liste = (a.documents ?? []).join(", ");

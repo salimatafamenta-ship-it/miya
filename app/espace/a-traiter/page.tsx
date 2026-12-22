@@ -4,12 +4,15 @@ import { requireUser } from "@/lib/supabase/server";
 import { ListePaginee } from "@/components/ListePaginee";
 import { grouperTaches, missionDeTache, type MissionTri } from "@/lib/taches-priorite";
 import { TachesParPriorite, type TacheAffichee } from "./TachesParPriorite";
+import { nettoyerTachesDuMagasin } from "./actions";
 import "./a-traiter.css";
 import { prevueLe } from "@/lib/mission-prevue";
 import { maintenantParis } from "@/lib/tache-lancement";
 const I={size:20,strokeWidth:1.75,"aria-hidden":true} as const;
 export default async function ATraiter() {
   const { supabase, user } = await requireUser();
+  // Avant de lire : les tâches qui n'ont plus lieu d'être sont fermées (jamais supprimées, jamais celles de l'opticien)
+  const fermees = await nettoyerTachesDuMagasin();
   const [missions, dossiers, taches] = await Promise.all([
     supabase.from("missions").select("id,titre,statut,dossier_id,updated_at,lancement:donnees->lancement").in("statut",["a_valider","attente_document","besoin_humain","prise_en_main","pause_budget"]).order("updated_at",{ascending:false}).limit(100),
     supabase.from("dossiers").select("id,titre,attente,updated_at").eq("etape","attente_document").order("updated_at",{ascending:false}).limit(100),
@@ -38,7 +41,7 @@ export default async function ATraiter() {
   return <div className="page a-traiter-page">
     <header className="page-tete"><div><h1>À traiter</h1><p className="page-sous">Les situations qui demandent votre intervention. Les missions du robot restent dans Missions web.</p></div><Link href="/espace/missions" className="btn secondaire">Missions web</Link></header>
     <div className="a-traiter-sections">
-      <section className="carte att-taches"><h2 className="titre-icone"><ListTodo {...I}/> Tâches</h2><p className="muted">Classées par priorité, puis par dossier : la plus récente d’abord.</p>{taches.error?<p role="alert" className="error">Chargement impossible.</p>:<TachesParPriorite groupes={groupes} dossiers={dossiersNoms}/>}<Link className="btn secondaire" href="/espace/tableau#a-faire">Voir sur le tableau de bord</Link></section>
+      <section className="carte att-taches"><h2 className="titre-icone"><ListTodo {...I}/> Tâches</h2><p className="muted">Classées par priorité, puis par dossier : la plus récente d’abord.</p>{fermees>0&&<p className="att-nettoyage">{fermees>1?`Miya vient de fermer ${fermees} tâches qui n’avaient plus lieu d’être`:"Miya vient de fermer 1 tâche qui n’avait plus lieu d’être"} (mission relancée, terminée ou arrêtée, essai dépassé, doublon). Rien n’est supprimé.</p>}{taches.error?<p role="alert" className="error">Chargement impossible.</p>:<TachesParPriorite groupes={groupes} dossiers={dossiersNoms}/>}<Link className="btn secondaire" href="/espace/tableau#a-faire">Voir sur le tableau de bord</Link></section>
       <section className="carte"><h2 className="titre-icone"><CircleCheck {...I}/> Validations nécessaires</h2>{missions.error?<p role="alert" className="error">Chargement impossible.</p>:validations.length?<ListePaginee taille={5} libelle="Validations nécessaires">{validations.map(lienMission)}</ListePaginee>:<p className="muted">Aucune validation nécessaire.</p>}
         {prevues.length>0&&<details className="a-traiter-prevues"><summary>{prevues.length>1?`${prevues.length} missions prévues à une date`:"1 mission prévue à une date"} : rien à faire d’ici là</summary>
           <ul className="lignes">{prevues.map(m=><li key={m.id}><Link href={`/espace/missions/${m.id}`} className="ligne-lien"><Clock {...I}/><span className="ligne-texte"><strong>{m.titre}</strong><small>{m.libelle}</small></span><ChevronRight {...I}/></Link></li>)}</ul>
