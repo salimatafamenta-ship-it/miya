@@ -45,8 +45,9 @@ const LIBELLE_AGENT = new Map<string, string>([
 export const maxDuration = 300;
 import { CHAMPS, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER } from "@/lib/dossiers";
 import { confirmerFacturesEmises, MISSIONS_ARRETEES } from "@/lib/facture-emission";
-import { confirmerFactureDansLogiciel, enregistrerFactureDejaFaite, enregistrerFactureSansPlateforme, marquerFactureEnvoyee, marquerFactureeSurPlateforme } from "./facture-actions";
-import { dernierNumeroFacturation, envoiMutuelle, factureNonEnvoyee, factureParPortailOpticien, jourParis, libelleEtapeDossier, libelleFactureNonEnvoyee, MONTANT_A_COMPLETER, montantACompleter, plateformeAFacturer } from "@/lib/facture-logiciel";
+import { confirmerFactureDansLogiciel, enregistrerFactureDejaFaite, enregistrerFactureSansPlateforme, marquerFactureEnvoyee, marquerFactureeSurPlateforme, passerFactureSurPlateforme } from "./facture-actions";
+import { FormulaireAFacturer } from "./FormulaireAFacturer";
+import { dernierNumeroFacturation, envoiMutuelle, factureNonEnvoyee, factureParPortailOpticien, jourParis, libelleEtapeDossier, libelleFactureNonEnvoyee, MONTANT_A_COMPLETER, montantACompleter, peutPasserSurPlateforme, plateformeAFacturer } from "@/lib/facture-logiciel";
 import { accordPropose, plateformeProposee } from "@/lib/facturation-portail";
 import { chargerFacturationPortail } from "@/lib/cartes-plateformes";
 import { nomsDuDossier, type PecMission } from "@/lib/contexte-dossier";
@@ -144,7 +145,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     supabase.from("observations").select("id, auteur, auteur_nom, agent_id, genre, texte, created_at").eq("dossier_id", id),
     supabase.from("documents").select("id, nom, type, chemin, source, envoye_logiciel, temporaire, expire_le, created_at").eq("dossier_id", id).order("created_at", { ascending: false }),
     supabase.from("taches").select("id, titre, detail, type, lien, created_at, dossier_id").eq("dossier_id", id).eq("statut", "a_faire"),
-    supabase.from("factures").select("id, numero, montant_ttc, montant_paye, statut, date_emission, echeance, details").eq("dossier_id", id),
+    supabase.from("factures").select("id, numero, montant_ttc, montant_paye, part_mutuelle, statut, date_emission, echeance, details").eq("dossier_id", id),
     supabase.from("prises_en_charge")
       .select("id, organisme, plateforme, numero_pec, montant_demande, montant_accorde, statut, motif, date_validite, details, created_at")
       .eq("dossier_id", id).order("created_at", { ascending: false }),
@@ -281,9 +282,11 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   // « Facturé sur le logiciel, pas sur la plateforme » : la plateforme que le dossier connaît (réglée « L'opticien
   // facture lui-même » d'abord) et le n° d'accord de sa demande de prise en charge, pré-remplis
   const sansFactureActive = !(factures ?? []).some((f) => f.statut !== "annulee");
-  const plateformePortail = sansFactureActive
+  // Aussi pour une facture déjà enregistrée « pas encore envoyée » qui doit en fait être facturée sur la plateforme
+  const proposerPortail = sansFactureActive || (factures ?? []).some((f) => peutPasserSurPlateforme(f));
+  const plateformePortail = proposerPortail
     ? plateformeProposee(nomsDuDossier(d.champs, ((pecs ?? [])[0] as PecMission | undefined) ?? null), (await chargerFacturationPortail(supabase)) ?? []) : "";
-  const accordPortail = sansFactureActive ? accordPropose(pecs ?? [], plateformePortail) : "";
+  const accordPortail = proposerPortail ? accordPropose(pecs ?? [], plateformePortail) : "";
   const classementFacture = d.etape === "facture" ? libelleFactureNonEnvoyee(factures ?? []) : null;
   const echeance = echeanceDossier({ etape: d.etape, attente: d.attente, pecs: pecs ?? [], factures: factures ?? [] });
 
@@ -692,11 +695,11 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             {f.id && aFacturerSur && <details className="facture-confirmer facture-envoyee facture-portail">
               <summary>Facturé sur {aFacturerSur}</summary>
               <p className="muted">À cocher une fois la facture faite par vous sur le site de {aFacturerSur}. Elle sort alors de la liste <Link href="/espace/facturer-plateformes">« À facturer sur les plateformes »</Link>.</p>
-              <FormulaireActionProtegee action={marquerFactureeSurPlateforme.bind(null, id, f.id)} libelle="Enregistrer la facturation" attente="Enregistrement…">
+              <FormulaireAFacturer action={marquerFactureeSurPlateforme.bind(null, id, f.id)} libelle="Enregistrer la facturation" attente="Enregistrement…">
                 <label>Date de facturation sur la plateforme
                   <input name="envoyee_le" type="date" required defaultValue={aujourdhui} max={aujourdhui} />
                 </label>
-              </FormulaireActionProtegee>
+              </FormulaireAFacturer>
             </details>}
             {/* Facture enregistrée depuis le logiciel, pas encore envoyée : l'opticien indique l'envoi */}
             {f.id && !aFacturerSur && !portail && f.statut !== "annulee" && (f.details as { envoi_mutuelle?: string } | null)?.envoi_mutuelle === "a_faire" && <details className="facture-confirmer facture-envoyee">
@@ -706,6 +709,25 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
                   <input name="envoyee_le" type="date" required defaultValue={aujourdhui} max={aujourdhui} />
                 </label>
               </FormulaireActionProtegee>
+            </details>}
+            {/* La même facture, à facturer en fait par l'opticien sur une plateforme (facture retrouvée avant le réglage) */}
+            {f.id && peutPasserSurPlateforme(f) && <details className="facture-confirmer facture-envoyee facture-sans-plateforme">
+              <summary>Facturé sur le logiciel, pas sur la plateforme</summary>
+              <p className="muted">Cette facture est faite dans le logiciel, et c’est vous qui la facturerez sur le site de la plateforme (par exemple Mercer Pro Santé). Elle s’ajoute à la liste <Link href="/espace/facturer-plateformes">« À facturer sur les plateformes »</Link>, sans nouvelle facture. Date de délivrance : celle de la facture.</p>
+              <FormulaireAFacturer action={passerFactureSurPlateforme.bind(null, id, f.id)} libelle="À facturer sur la plateforme" attente="Enregistrement…">
+                <div className="facture-deja-faite-grille">
+                  <label>Plateforme où vous facturerez
+                    <input name="plateforme" required maxLength={120} autoComplete="off" defaultValue={plateformePortail} placeholder="Ex. Mercer Pro Santé" />
+                  </label>
+                  <label>N° d’accord de prise en charge (facultatif)
+                    <input name="accord" maxLength={80} autoComplete="off" defaultValue={accordPortail} />
+                  </label>
+                  <label>Montant pris en charge (facultatif)
+                    <input name="part_mutuelle" inputMode="decimal" autoComplete="off" placeholder="Ex. 300,00"
+                      defaultValue={Number(f.part_mutuelle) > 0 ? String(f.part_mutuelle).replace(".", ",") : ""} />
+                  </label>
+                </div>
+              </FormulaireAFacturer>
             </details>}
             {/* Facture préparée que le robot n'a pas confirmée (mission arrêtée ou absente) : l'opticien donne le numéro */}
             {f.statut === "brouillon" && f.id && (!missionFacture || MISSIONS_ARRETEES.includes(missionFacture.statut)) && <details className="facture-confirmer">
@@ -723,7 +745,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
         {sansFactureActive && <details className="facture-confirmer facture-deja-faite facture-sans-plateforme">
           <summary>Facturé sur le logiciel, pas sur la plateforme</summary>
           <p className="muted">La facture est faite dans le logiciel du magasin, et c’est vous qui la facturerez sur le site de la plateforme (par exemple Mercer Pro Santé). Elle s’ajoute à la liste <Link href="/espace/facturer-plateformes">« À facturer sur les plateformes »</Link>.</p>
-          <FormulaireActionProtegee action={enregistrerFactureSansPlateforme.bind(null, id)} libelle="Enregistrer la facture" attente="Enregistrement…">
+          <FormulaireAFacturer action={enregistrerFactureSansPlateforme.bind(null, id)} libelle="Enregistrer la facture" attente="Enregistrement…">
             <div className="facture-deja-faite-grille">
               <label>Numéro de la facture
                 <input name="numero" required maxLength={80} autoComplete="off" defaultValue={numeroPropose} />
@@ -745,7 +767,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
                 <input name="montant_ttc" inputMode="decimal" autoComplete="off" placeholder="Ex. 420,00" />
               </label>
             </div>
-          </FormulaireActionProtegee>
+          </FormulaireAFacturer>
         </details>}
         {sansFactureActive && <details className="facture-confirmer facture-deja-faite">
           <summary>Facture déjà faite dans le logiciel</summary>

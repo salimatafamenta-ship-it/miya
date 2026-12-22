@@ -5,7 +5,7 @@ import { z } from "zod";
 import { requireUser } from "@/lib/supabase/server";
 import { appliquerEmission, emissionParOpticien, MISSIONS_ARRETEES, type FactureBrouillon } from "@/lib/facture-emission";
 import type { RetourActionProtegee } from "@/components/FormulaireActionProtegee";
-import { enregistrerFactureLogiciel, envoiEnregistre, factureParPortailOpticien, jourParis, montantSaisi, noteEnvoi } from "@/lib/facture-logiciel";
+import { enregistrerFactureLogiciel, envoiEnregistre, factureParPortailOpticien, jourParis, montantSaisi, noteEnvoi, passageSurPlateforme } from "@/lib/facture-logiciel";
 import { portailSaisi } from "@/lib/facturation-portail";
 
 /**
@@ -93,6 +93,37 @@ export async function enregistrerFactureSansPlateforme(dossierId: string, form: 
   revalidatePath("/espace/factures");
   revalidatePath("/espace/facturer-plateformes");
   return { ok: true, message: `Facture enregistrée : à facturer par vous sur ${portail.plateforme}.` };
+}
+
+/**
+ * « Facturé sur le logiciel, pas sur la plateforme » pour une facture déjà enregistrée « pas encore envoyée » (facture
+ * retrouvée avant le réglage de la plateforme, comme la n°5438, ou mauvais bouton choisi) : elle passe « à facturer sur
+ * <Plateforme> » et entre dans la liste, sans seconde facture. Date de délivrance = date de la facture.
+ */
+export async function passerFactureSurPlateforme(dossierId: string, factureId: string, form: FormData): Promise<RetourActionProtegee> {
+  const { supabase, user } = await requireUser();
+  if (!z.uuid().safeParse(dossierId).success || !z.uuid().safeParse(factureId).success) return { ok: false, message: "Facture invalide." };
+  const { data: f } = await supabase.from("factures").select("id, numero, statut, date_emission, part_mutuelle, details")
+    .eq("id", factureId).eq("owner_id", user.id).eq("dossier_id", dossierId).maybeSingle();
+  if (!f) return { ok: false, message: "Cette facture n’est pas accessible." };
+  const saisi = montantSaisi(form.get("part_mutuelle"));
+  if (Number.isNaN(saisi)) return { ok: false, message: "Écrivez le montant en euros, par exemple 300 ou 300,50 (ou laissez-le vide)." };
+  const prevu = Number(f.part_mutuelle);
+  const date = typeof f.date_emission === "string" && DATE.test(f.date_emission.slice(0, 10)) ? f.date_emission.slice(0, 10) : "";
+  const portail = portailSaisi({ plateforme: form.get("plateforme"), accord: form.get("accord"), date,
+    montant: saisi ?? (Number.isFinite(prevu) && prevu > 0 ? prevu : null) });
+  if ("erreur" in portail) return { ok: false, message: portail.erreur };
+  const maj = passageSurPlateforme(f as { statut: string; details?: unknown }, portail);
+  if ("erreur" in maj) return { ok: false, message: maj.erreur };
+  const { data: faite } = await supabase.from("factures").update(maj).eq("id", factureId).eq("owner_id", user.id)
+    .eq("details->>envoi_mutuelle", "a_faire").select("id");
+  if (!faite?.length) return { ok: false, message: "La facture n’a pas pu être mise à jour : rechargez la page pour voir son état." };
+  await supabase.from("observations").insert({ owner_id: user.id, dossier_id: dossierId, auteur: "ia", agent_id: "robot",
+    texte: `Facture n°${f.numero} faite dans le logiciel : à facturer par vous sur ${portail.plateforme} (indiqué par l'opticien). Elle est dans la liste « À facturer sur les plateformes ».` });
+  revalidatePath(`/espace/dossiers/${dossierId}`);
+  revalidatePath("/espace/factures");
+  revalidatePath("/espace/facturer-plateformes");
+  return { ok: true, message: `Facture à facturer par vous sur ${portail.plateforme} : elle est dans la liste.` };
 }
 
 /**
