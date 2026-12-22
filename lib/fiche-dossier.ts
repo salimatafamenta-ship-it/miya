@@ -511,11 +511,10 @@ export function etatDuDossier(o: {
   // Ce que les champs disent (facture notée, commande, accord) passe avant la demande, qui dit moins sur la suite :
   // « lentilles à commander, demande … accordée »
   const deChamps = facture ? "" : faitDesChamps(o.champs, o.type);
-  // Commande passée ou reçue : la demande accordée se résume à « accord reçu » (son détail est dans l'échéance et
-  // l'onglet Prise en charge), pour que la ligne tienne en entier
+  // Commande passée ou reçue : la demande accordée n'est pas répétée (son détail est dans l'échéance et l'onglet
+  // Prise en charge, et un accord est acquis avant toute commande), pour que la ligne tienne en entier
   const commandePassee = ["commandee", "recue"].includes(faitCommande(o.champs, o.type)?.etat ?? "") && deChamps.startsWith("commande");
-  const demande = !pec || (deChamps.startsWith("accord") && pec.statut === "accordee") ? ""
-    : commandePassee && pec.statut === "accordee" ? "accord reçu" : faitPec(pec);
+  const demande = !pec || pec.statut === "accordee" && (deChamps.startsWith("accord") || commandePassee) ? "" : faitPec(pec);
   const fait = facture ? faitFacture(facture, etiquette)
     : [deChamps, demande].filter(Boolean).join(", ")
       || phraseCourte(o.resume, 100).replace(/[.!?…]+$/, "");

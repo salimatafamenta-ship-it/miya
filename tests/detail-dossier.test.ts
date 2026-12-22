@@ -154,11 +154,13 @@ test("détail : un champ vidé par l'opticien ne reprend pas la valeur de la dem
   assert.equal(complementsChamps({ champs, pecs }).mutuelle?.valeur, "Mutuelle Exemple");
 });
 
-test("« État » : commande passée et demande accordée, la demande se résume à « accord reçu »", () => {
+test("« État » : commande passée et demande accordée, la demande n'est pas répétée", () => {
   const pecs = [{ statut: "accordee", organisme: "Mutuelle Exemple", numero_pec: "PEC-0001", created_at: "2026-12-17T10:00:00Z" }];
   const champs = { numero_commande: "CMD-0001", fournisseur: "Verrier Exemple", date_commande: "2026-12-19" };
   assert.equal(etatDuDossier({ etape: "commande", type: "Lunettes", champs, pecs }),
-    "Commandé · commande n° CMD-0001 chez Verrier Exemple passée le 19/12/2026, accord reçu.");
+    "Commandé · commande n° CMD-0001 chez Verrier Exemple passée le 19/12/2026.");
+  // Une demande encore envoyée (pas d'accord) reste citée
+  assert.match(etatDuDossier({ etape: "commande", type: "Lunettes", champs, pecs: [{ ...pecs[0], statut: "envoyee" }] }), /passée le 19\/12\/2026, demande/);
   // Lentilles à commander : la demande reste citée en entier (c'est ce qui permet de commander)
   assert.match(etatDuDossier({ etape: "a_facturer", type: "Lentilles", champs: { statut_commande: "À commander" }, pecs }), /lentilles à commander, demande Mutuelle Exemple accordée/);
 });
