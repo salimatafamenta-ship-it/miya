@@ -1,8 +1,10 @@
 // Fiche dossier : ce qui s'affiche dans les six onglets, calculé à partir de ce qui est déjà enregistré.
 // Fonctions pures (aucune lecture en base, aucune écriture). Règle commune : rien d'inventé, une information
 // absente s'affiche « non renseigné ».
-import { ETAPE_LIBELLE } from "./dossiers";
+import { ETAPES, ETAPE_LIBELLE } from "./dossiers";
 import { commandeDeLaPaire, garantieConfirmee, type SuiviVente } from "./vente-suivi";
+import { estMissionFacturation, factureNonEnvoyee, plateformeAFacturer, type MissionAFacturer } from "./facture-logiciel";
+import { operationDuType, operationsDuSavoir } from "./garde-mission";
 
 export const NON_RENSEIGNE = "non renseigné";
 /** Facture en brouillon : préparée par Miya, pas encore créée dans le logiciel du magasin (lib/facture-emission.ts). */
@@ -94,20 +96,136 @@ export type EtatParcours = {
  * (prevueLe, lib/mission-prevue.ts). L'appelant la passe ainsi pour qu'elle ne soit pas dite « à valider ».
  */
 export const STATUT_PREVUE = "prevue";
+/**
+ * « reglee » n'est pas non plus un statut de la base : c'est une mission arrêtée (échec, besoin de vous…) que le dossier
+ * a dépassée sans elle (missionReglee). Son vrai statut reste en base ; la fiche la voit comme finie.
+ */
+export const STATUT_REGLEE = "reglee";
 const MISSION_ACTIVE = ["a_valider", "en_attente", "en_cours", "prise_en_main", STATUT_PREVUE];
 const MISSION_BLOQUEE = ["besoin_humain", "attente_document", "pause_budget", "echec", "annulee"];
 export const MISSION_LIBELLE: Record<string, string> = {
   a_valider: "à valider", en_attente: "en attente", en_cours: "en cours", prise_en_main: "prise en main",
   terminee: "terminée", echec: "échec", besoin_humain: "besoin de vous", attente_document: "en attente de document",
-  annulee: "annulée", pause_budget: "en pause (budget)", [STATUT_PREVUE]: "prévue à une date",
+  annulee: "annulée", pause_budget: "en pause (budget)", [STATUT_PREVUE]: "prévue à une date", [STATUT_REGLEE]: "réglée par vous",
 };
 /** Le même état, dit dans une phrase : « Une mission a besoin de vous. » plutôt que « est besoin de vous ». */
 const MISSION_PHRASE: Record<string, string> = {
   a_valider: "attend votre validation", en_attente: "attend son tour", en_cours: "est en cours", prise_en_main: "est entre vos mains",
   terminee: "est terminée", echec: "a échoué", besoin_humain: "a besoin de vous", attente_document: "attend un document",
   annulee: "a été annulée", pause_budget: "est en pause (budget atteint)", [STATUT_PREVUE]: "attend son jour de départ",
+  [STATUT_REGLEE]: "a été réglée par vous",
 };
 const phraseMission = (statut: string) => MISSION_PHRASE[statut] ?? `est ${MISSION_LIBELLE[statut] ?? statut}`;
+
+// ---------------------------------------------------------------- Mission réglée sans elle
+
+/**
+ * Statuts d'une mission arrêtée : elle attend l'opticien ou a échoué. Seule une mission arrêtée peut être « réglée » ;
+ * jamais une mission qui tourne, attend son tour, attend une validation ou est prévue à une date.
+ */
+export const STATUTS_ARRETES = ["echec", "besoin_humain", "attente_document", "pause_budget"] as const;
+
+/**
+ * Pourquoi une mission arrêtée ne compte plus : « opticien » (il l'a dit : « C'est réglé », ou dans la conversation),
+ * « facture » (la facture du dossier est entièrement faite), « dossier » (le dossier est allé plus loin).
+ */
+export type MissionReglee = { raison: string; par: "opticien" | "facture" | "dossier" };
+
+/**
+ * L'étape du dossier à partir de laquelle une mission est dépassée, d'après son opération principale (lib/garde-mission.ts).
+ * « En attente de document » n'est jamais « plus loin ». Une opération absente de cette table (devis, annulation,
+ * parcours de suivi, tâche du magasin…) n'est réglée que par l'opticien ou un dossier fini.
+ */
+export const ETAPE_QUI_REGLE: Readonly<Record<string, string>> = {
+  // Demande de prise en charge : réglée quand le dossier est au devis ou plus loin
+  "auto.pec": "devis", "auto.modifier_pec": "devis", "auto.derogation": "devis",
+  // Commande : réglée quand le dossier est à facturer ou plus loin
+  "auto.commande": "a_facturer", "auto.commande_lentilles": "a_facturer",
+  // Relance et lettrage des paiements : réglés quand le dossier est payé ou clos
+  "auto.relance": "paye", "auto.lettrage": "paye",
+};
+/** Un dossier fini : plus aucune mission arrêtée n'y attend rien. */
+const DOSSIER_FINI = ["paye", "clos", "sans_suite"];
+
+/** Une mission telle que la fiche la lit (colonnes et lectures à plat de `donnees`). */
+export type MissionAReglee = Omit<MissionAFacturer, "type"> & {
+  type?: string | null; statut: string; created_at?: string | null;
+  /** Référence Miya de la facture d'une mission « Facturer et télétransmettre » (`donnees.numero`). */
+  numero?: string | null;
+  /** `donnees.reglee`, lu à plat (sinon lu dans `donnees`). */
+  reglee?: unknown;
+};
+export type FactureReelle = { numero: string; statut: string; details?: unknown; created_at?: string | null };
+export type DossierReel = { etape: string; factures?: readonly FactureReelle[] };
+
+/** Ce que l'opticien (ou un bouton de facture) a écrit dans `donnees.reglee`, ou null. */
+export function regleeEnregistree(v: unknown): MissionReglee | null {
+  if (!v) return null;
+  const r = objet(v);
+  const facture = texte(r.facture);
+  if (r.par === "facture" && facture) return { raison: `Facture n° ${facture} enregistrée`, par: "facture" };
+  return { raison: "Réglé par vous", par: "opticien" };
+}
+
+/** L'opération principale d'une mission : parcours publié (`donnees.savoir_faire_id`) ou ancienne mission d'assistant. */
+export function operationPrincipale(m: { type?: string | null; savoir_faire_id?: string | null; donnees?: unknown }): string | null {
+  if (m.type === "executer_savoir_faire") {
+    const savoir = texte(m.savoir_faire_id ?? objet(m.donnees).savoir_faire_id);
+    return savoir ? operationsDuSavoir({ id: savoir }).principale : null;
+  }
+  return m.type ? operationDuType(m.type) : null;
+}
+
+const rang = (etape: string) => (ETAPES as readonly string[]).indexOf(etape);
+/** Le dossier est-il à cette étape ou plus loin ? « En attente de document » ne l'est jamais. */
+const etapeAtteinte = (etape: string, seuil: string) => etape !== "attente_document" && rang(etape) >= 0 && rang(seuil) >= 0 && rang(etape) >= rang(seuil);
+
+/**
+ * La facture du dossier qui fait le travail d'une mission de facturation : active (ni brouillon ni annulée) et
+ * entièrement faite (ni « pas encore envoyée », ni « à facturer sur une plateforme »), et liée à cette mission (même
+ * numéro, `details.mission_id`) ou enregistrée après son lancement. La plus récente d'abord.
+ */
+function factureFaitePour(m: MissionAReglee & { id?: string }, factures: readonly FactureReelle[]): FactureReelle | null {
+  const numeros = [texte(m.numero), texte(objet(m.donnees).numero)].filter(Boolean);
+  const liee = (f: FactureReelle) => {
+    const d = objet(f.details);
+    if (m.id && texte(d.mission_id) === m.id) return true;
+    if (numeros.some((n) => n === f.numero || n === texte(d.numero_logiciel))) return true;
+    return !f.created_at || !m.created_at || f.created_at >= m.created_at;
+  };
+  return [...factures].sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))
+    .find((f) => !["brouillon", "annulee"].includes(f.statut) && !factureNonEnvoyee([f]) && !plateformeAFacturer(f) && liee(f)) ?? null;
+}
+
+/**
+ * Une mission arrêtée est-elle réglée, le dossier ayant avancé sans elle ? Rend la raison, sinon null. Dans cet ordre :
+ * a) l'opticien l'a dit (`donnees.reglee`) ;
+ * b) le dossier est payé, clos ou sans suite ;
+ * c) mission de facturation : une facture entièrement faite (voir factureFaitePour). Tant que l'envoi reste à faire, la
+ *    mission n'est PAS réglée : sa carte et « Reprendre » restent, c'est ainsi que Miya finit l'envoi ;
+ * d) autre mission : le dossier a atteint l'étape de ETAPE_QUI_REGLE pour son opération principale.
+ * Le statut de la mission n'est jamais changé : un échec reste un échec, la fiche le voit seulement comme réglé.
+ */
+export function missionReglee(m: MissionAReglee & { id?: string }, dossier: DossierReel): MissionReglee | null {
+  if (!(STATUTS_ARRETES as readonly string[]).includes(m.statut)) return null;
+  const dite = regleeEnregistree(m.reglee ?? objet(m.donnees).reglee);
+  if (dite) return dite;
+  if (DOSSIER_FINI.includes(dossier.etape)) return { raison: `Dossier classé « ${ETAPE_LIBELLE[dossier.etape]} »`, par: "dossier" };
+  if (estMissionFacturation({ ...m, type: m.type ?? "" })) {
+    const f = factureFaitePour(m, dossier.factures ?? []);
+    return f ? { raison: `Facture n° ${f.numero} enregistrée`, par: "facture" } : null;
+  }
+  const operation = operationPrincipale(m);
+  const seuil = operation ? ETAPE_QUI_REGLE[operation] : undefined;
+  return seuil && etapeAtteinte(dossier.etape, seuil)
+    ? { raison: `Dossier passé à « ${ETAPE_LIBELLE[dossier.etape]} »`, par: "dossier" } : null;
+}
+
+const minusculeDevant = (s: string) => s.charAt(0).toLocaleLowerCase("fr") + s.slice(1);
+/** « réglée par vous », ou « réglée : facture n° 5438 enregistrée ». */
+export const libelleReglee = (r: MissionReglee) => (r.par === "opticien" ? MISSION_LIBELLE[STATUT_REGLEE] : `réglée : ${minusculeDevant(r.raison)}`);
+/** « a été réglée par vous », ou « a été réglée : dossier passé à « Commandé » ». */
+export const phraseReglee = (r: MissionReglee) => (r.par === "opticien" ? MISSION_PHRASE[STATUT_REGLEE] : `a été réglée : ${minusculeDevant(r.raison)}`);
 
 /**
  * Où en est le parcours : « Parcours prêt » (rien de lancé) se distingue d'une « Mission lancée ».
@@ -121,6 +239,8 @@ export function etatParcours(o: {
   missionsDossier?: readonly string[];
   /** Missions prévues à une date : identifiant → « Prévue le … », de la plus récente à la plus ancienne. */
   prevues?: ReadonlyMap<string, string>;
+  /** Raison de la plus récente mission du dossier quand elle est réglée (vente sans parcours détaillé). */
+  regleeDerniere?: string | null;
 }): EtatParcours {
   // Une mission prévue : « Prévue le … », jamais « à valider » (elle attend son jour, pas l'opticien)
   const prevue = (detail: string): EtatParcours => ({ cle: "lancee", libelle: "Mission prévue", ton: "", detail });
@@ -133,6 +253,10 @@ export function etatParcours(o: {
     if (attend) {
       return { cle: "bloque", libelle: "Parcours bloqué", ton: "attention", detail: `Une mission ${phraseMission(attend)}.` };
     }
+    // La dernière mission s'est arrêtée mais le dossier a avancé sans elle : c'est réglé, et aucune autre mission n'attend
+    if (derniere === STATUT_REGLEE) {
+      return { cle: "termine", libelle: "Réglé", ton: "succes", detail: `${(o.regleeDerniere ?? "").trim() || "Réglé par vous"}.` };
+    }
     if (derniere === STATUT_PREVUE) return prevue(`${[...(o.prevues?.values() ?? [])][0] ?? "Mission prévue à une date"}.`);
     if (MISSION_ACTIVE.includes(derniere)) {
       return { cle: "lancee", libelle: "Mission lancée", ton: derniere === "a_valider" || derniere === "prise_en_main" ? "attention" : "",
@@ -143,7 +267,8 @@ export function etatParcours(o: {
     }
     return { cle: "termine", libelle: "Mission terminée", ton: "succes", detail: "La dernière mission est terminée." };
   }
-  const suivante = o.etapes.find((e) => !o.confirmees.has(e.id) && o.statuts.get(e.id) !== "terminee");
+  // Une étape dont la mission est réglée (le dossier a avancé sans elle) compte comme faite
+  const suivante = o.etapes.find((e) => !o.confirmees.has(e.id) && o.statuts.get(e.id) !== "terminee" && o.statuts.get(e.id) !== STATUT_REGLEE);
   if (!suivante) return { cle: "termine", libelle: "Parcours terminé", ton: "succes", detail: "Toutes les étapes sont réalisées." };
   if (suivante.blocage) {
     return { cle: "bloque", libelle: "Parcours bloqué", ton: "attention", detail: `« ${suivante.libelle} » : ${suivante.blocage}` };
@@ -179,6 +304,8 @@ export type Blocage = {
   motif: string;
   /** Dernière étape notée par le robot avant de s'arrêter. */
   etape: string | null;
+  /** Le compte rendu complet de Miya (`resultat.resume`, sinon sa raison), à lire en entier sur demande. */
+  compteRendu?: string | null;
   /** Commandes qui existent déjà pour cet état (aucune n'est inventée ici). */
   commandes: ("repondre" | "prendre_la_main" | "rendre_la_main" | "reprendre" | "verifier_reprendre" | "valider" | "ajouter_document")[];
 };
@@ -186,8 +313,12 @@ export type Blocage = {
 const QUESTION = /^🙋 (?:Claude|Miya) vous passe la main : /;
 const STATUTS_BLOCAGE = ["a_valider", "prise_en_main", "besoin_humain", "attente_document", "pause_budget"];
 
-/** Une mission attend-elle l'opticien ? Rend le motif, l'étape exacte et les commandes disponibles ; sinon null. */
-export function blocageMission(m: MissionFiche, o: { manquants?: string[]; derniere?: boolean } = {}): Blocage | null {
+/**
+ * Une mission attend-elle l'opticien ? Rend le motif, l'étape exacte et les commandes disponibles ; sinon null.
+ * « reglee » : la mission est réglée (missionReglee), elle n'attend plus rien.
+ */
+export function blocageMission(m: MissionFiche, o: { manquants?: string[]; derniere?: boolean; reglee?: boolean } = {}): Blocage | null {
+  if (o.reglee) return null;
   // Un échec ne compte que pour la mission la plus récente du dossier (les anciennes ont été remplacées)
   if (!STATUTS_BLOCAGE.includes(m.statut) && !(m.statut === "echec" && o.derniere)) return null;
   if (m.statut === "a_valider" && m.prevue) return null;
@@ -196,7 +327,7 @@ export function blocageMission(m: MissionFiche, o: { manquants?: string[]; derni
   const etape = [...journal].reverse().find((t) => !QUESTION.test(t)) ?? null;
   const r = objet(m.resultat);
   const raison = texte(r.raison) || texte(r.erreur) || texte(r.resume);
-  const base = { id: m.id, titre: m.titre, statut: m.statut, etape };
+  const base = { id: m.id, titre: m.titre, statut: m.statut, etape, compteRendu: texte(r.resume) || raison || null };
   switch (m.statut) {
     case "a_valider":
       return { ...base, motif: "Cette mission attend votre validation avant de partir.", commandes: ["valider"] };
