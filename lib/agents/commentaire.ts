@@ -19,6 +19,8 @@ import { creerTache, fermerTachesDeMission } from "@/lib/taches-ecriture";
 import { tacheDeConversation } from "@/lib/taches-conversation";
 import { STATUTS_ARRETES } from "@/lib/fiche-dossier";
 import { donneesSansReglee, marquerMissionReglee } from "@/lib/missions-reglees";
+import { champsAvecEtapeChangee, phraseProposition, propositionTache } from "@/lib/changer-tache";
+import { departsDuMagasin } from "@/lib/departs-serveur";
 
 const SYSTEM = `Tâche : l'opticien vient d'écrire un commentaire dans le fil d'un dossier client.
 Tu es Miya, son assistante : lis le commentaire avec tout le contexte du dossier et AGIS.
@@ -189,9 +191,27 @@ export async function reagirAuCommentaire(
   // Champs, étape, tâches : ce que le commentaire dit clairement
   const appris = Object.fromEntries(r.champs_a_modifier.filter((c) => c.valeur.trim()).map((c) => [c.champ, c.valeur.trim()]));
   const maj: Record<string, unknown> = { updated_at: new Date().toISOString() };
-  if (Object.keys(appris).length) maj.champs = { ...((d.champs as Record<string, string>) ?? {}), ...appris };
   if (r.nouvelle_etape && r.nouvelle_etape !== d.etape) maj.etape = r.nouvelle_etape;
-  await db.from("dossiers").update(maj).eq("id", dossierId);
+  // Les champs sont relus juste avant d'écrire : la réponse de l'IA prend plusieurs secondes, pendant lesquelles
+  // l'opticien a pu enregistrer des informations, le suivi de la vente ou changer de tâche
+  let champsFrais: unknown = d.champs;
+  if (Object.keys(appris).length || typeof maj.etape === "string") {
+    const { data: relu } = await db.from("dossiers").select("champs").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
+    if (relu) champsFrais = relu.champs;
+  }
+  if (Object.keys(appris).length) maj.champs = { ...((champsFrais as Record<string, string>) ?? {}), ...appris };
+  // Étape changée sur un dossier qui a une vente : noté (la fiche propose la tâche qui entre à cette étape), et la
+  // réponse le propose en une phrase. Miya ne lance rien elle-même : l'opticien choisit « Changer de tâche ».
+  let proposition = "";
+  if (typeof maj.etape === "string") {
+    const champsNotes = champsAvecEtapeChangee(maj.champs ?? champsFrais, d.etape as string | null, maj.etape, "conversation", new Date());
+    if (champsNotes) {
+      maj.champs = champsNotes;
+      const p = propositionTache(champsNotes, maj.etape, await departsDuMagasin(ownerId));
+      if (p) proposition = phraseProposition(p, ETAPE_LIBELLE[maj.etape] ?? maj.etape);
+    }
+  }
+  await db.from("dossiers").update(maj).eq("id", dossierId).eq("owner_id", ownerId);
   // Au plus UNE tâche par réponse, rattachée à ce dossier, sans reprendre une tâche déjà ouverte du dossier ;
   // « Pour information » sauf si l'opticien a demandé un rappel (lib/taches-conversation.ts)
   // « C'est réglé » dit dans la conversation : pas de nouvelle tâche pour ça
@@ -204,7 +224,9 @@ export async function reagirAuCommentaire(
   const res = await agir(r);
   // La réponse va dans la conversation, avec le lien pour suivre la mission en direct
   const lien = res.missionId ? `\n/espace/missions/${res.missionId}` : "";
-  if (!retenue && ((r.repondre && r.reponse.trim()) || lien)) await dire(`${reponseSansPromesse(r.reponse.trim(), transmise) || "C'est parti."}${lien}`);
+  const base = (r.repondre && r.reponse.trim()) || lien ? reponseSansPromesse(r.reponse.trim(), transmise) || "C'est parti." : "";
+  if (!retenue && (base || proposition)) await dire(`${[base, proposition].filter(Boolean).join(" ")}${lien}`);
+  else if (retenue && proposition) await dire(proposition);
   return res;
 
   async function agir(r: z.infer<typeof SCHEMA>): Promise<Reaction> {

@@ -196,3 +196,21 @@ main .vente-conv { gap: 16px; }
 
 /* Plusieurs dossiers rempli d'après la conversation : ce que Miya a compris pour chaque client */
 .vente-lot-lus { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+
+/* « Changer de tâche » : la tâche actuelle du dossier, les pièces déjà rangées, Miya au travail */
+.vente-depart-actuel { align-self: flex-start; }
+.vente-pieces-dossier { overflow-wrap: anywhere; }
+.vente-changer-travail { flex-wrap: wrap; }
+
+/* Récapitulatif : la tâche en premier, en plus grand, avec « Changer » ; choisie par Miya → à confirmer */
+.vente-recap-tache { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.vente-recap-tache.par-miya { background: var(--warn-bg); border-color: transparent; }
+.vente-recap-tache-texte { display: flex; flex-direction: column; gap: 4px; flex: 1 1 240px; min-width: 0; }
+.vente-recap-tache-titre { color: var(--muted); font-size: 13px; }
+.vente-recap-tache-texte > strong { font-size: 19px; line-height: 1.35; overflow-wrap: anywhere; }
+.vente-recap-tache-texte > .chip { align-self: flex-start; white-space: normal; }
+.vente-recap-tache-case { flex-basis: 100%; align-self: flex-start; font-weight: 600; }
+@media (max-width: 600px) {
+  .vente-recap-tache > .btn { flex: 1 1 100%; justify-content: center; }
+  .vente-recap-tache-case { width: 100%; }
+}

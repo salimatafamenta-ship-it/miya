@@ -1,0 +1,11 @@
+/* « Miya commence dans … » : bandeau du délai avant que Miya commence (fiche du dossier, après « Confier à Miya ») */
+.depart-differe { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.depart-differe-texte { display: flex; flex-direction: column; gap: 4px; flex: 1 1 260px; min-width: 0; }
+.depart-differe-texte strong { font-size: 17px; font-variant-numeric: tabular-nums; }
+.depart-differe-boutons { display: flex; flex-wrap: wrap; gap: 8px; }
+.depart-differe-boutons > * { flex: 0 1 auto; }
+@media (max-width: 600px) {
+  .depart-differe-boutons { width: 100%; }
+  .depart-differe-boutons > * { flex: 1 1 calc(50% - 4px); justify-content: center; }
+}
+.depart-differe .depart-differe-boutons svg { color: currentColor; }
