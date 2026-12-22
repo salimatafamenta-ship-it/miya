@@ -8,7 +8,8 @@ import {
   regleFacturationPortail, surSiteDeLaPlateforme, valeurFactureParOpticien, valeursPortail, type CarteFacturationPortail, type ReglePortail,
 } from "../lib/facturation-portail";
 import { chargerFacturationPortail } from "../lib/cartes-plateformes";
-import { facturesRetrouvees, ligneFactureLogiciel, numeroFactureDeMission, dateEmissionDeMission, type MissionLueFacture } from "../lib/facture-logiciel";
+import { estMissionFacturation, facturesRetrouvees, ligneFactureLogiciel, numeroFactureDeMission, dateEmissionDeMission, portailALaReprise, type MissionLueFacture } from "../lib/facture-logiciel";
+import { estMissionDeFacturation } from "../lib/robot-onglets";
 import { BLOC_REPRISE, instructionsDeReprise } from "../lib/reprise-mission";
 import { instructionsSavoir } from "../lib/garde-mission";
 import { PARCOURS } from "../lib/departs";
@@ -228,4 +229,24 @@ test("fin de mission : la facture est retrouvée et enregistrée « à facturer 
   // La règle lue dans donnees complètes (lecture sans colonne à plat)
   const [complet] = facturesRetrouvees([{ ...m, facturation_portail: undefined, donnees: { facturation_portail: REGLE } }], []);
   assert.equal(complet.portail?.plateforme, "Mercer Pro Santé");
+});
+
+test("consigne seulement pour une mission qui facture : un suivi, une annulation ou une commande d'une vente « À facturer » ne la reçoit pas", () => {
+  const vente = { choix: "facturer" };
+  for (const [nom, parcours] of [["suivi des paiements", PARCOURS.suivi_paiements], ["annulation", PARCOURS.annuler_pec], ["commande", PARCOURS.commander]] as const) {
+    const m = { type: "executer_savoir_faire", titre: nom, donnees: { savoir_faire_id: parcours, vente } };
+    // La lecture du robot compte ces missions comme des facturations (choix de la vente gardé) ; celle du site, non
+    assert.equal(estMissionDeFacturation(m), true, nom);
+    assert.equal(estMissionFacturation(m), false, nom);
+    // À la reprise : rien à relire, et une règle déjà écrite est retirée
+    assert.equal(portailALaReprise({ ...m, dossier_id: "d1" }), null, nom);
+    assert.equal(portailALaReprise({ ...m, dossier_id: "d1", donnees: { ...m.donnees, facturation_portail: REGLE } }), "retirer", nom);
+    assert.equal(portailALaReprise({ ...m, dossier_id: "d1", instructions: instructionsAvecFacturationPortail("Procédure", REGLE) }), "retirer", nom);
+  }
+  const facturation = { type: "executer_savoir_faire", titre: "Facturation · Vente prête à facturer", donnees: { savoir_faire_id: PARCOURS.facturer } };
+  assert.equal(portailALaReprise({ ...facturation, dossier_id: "d1" }), "relire");
+  assert.equal(portailALaReprise({ type: "facturer_logiciel", dossier_id: "d1" }), "relire");
+  assert.equal(portailALaReprise({ ...facturation, dossier_id: null }), null);
+  // Retirer la consigne rend le texte d'avant
+  assert.equal(instructionsAvecFacturationPortail(instructionsAvecFacturationPortail("Procédure", REGLE), null), "Procédure");
 });

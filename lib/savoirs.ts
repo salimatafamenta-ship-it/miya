@@ -5,9 +5,8 @@ import { blocRegles, etapesDe, procedureDepuisEtapes, sitesComplementairesDe, ty
 import { choisirVersion, lignesRegles, reponsesDesFiches, type VersionAction } from "@/lib/versions-action";
 import { avecReglagesDeBase, demanderSiNouveau, type Connaissances } from "@/lib/connaissances-serveur";
 import { chargerDefautsPlateformes, chargerFacturationPortail } from "@/lib/cartes-plateformes";
-import { instructionsAvecFacturationPortail, regleDeMission, regleFacturationPortail, type ReglePortail } from "@/lib/facturation-portail";
-import { estMissionFacturation } from "@/lib/facture-logiciel";
-import { estMissionDeFacturation } from "@/lib/robot-onglets";
+import { donneesAvecReglePortail, instructionsAvecFacturationPortail, regleFacturationPortail, type ReglePortail } from "@/lib/facturation-portail";
+import { estMissionFacturation, portailALaReprise } from "@/lib/facture-logiciel";
 import { contexteDossier, MAX_PIECES_MISSION, nomsDuDossier, venteDuDossier, type PecMission } from "@/lib/contexte-dossier";
 import { gardeMission, instructionsSavoir, messageDejaEnCours, messagePecDejaEnvoyee, operationsDuSavoir, pecDejaEnvoyee, type OperationsMission } from "@/lib/garde-mission";
 import { sujetsDe } from "@/lib/connaissances";
@@ -227,21 +226,28 @@ export async function missionDepuisSavoir(
   return (data?.id as string) ?? null;
 }
 
-/** La mission facture-t-elle dans le logiciel ? Lecture du robot (estMissionDeFacturation) ou du site (estMissionFacturation). */
+/**
+ * La mission facture-t-elle dans le logiciel ? Lecture du site (estMissionFacturation) : une vente « À facturer » garde
+ * son choix dans les missions lancées ensuite depuis le dossier, mais un suivi des paiements, une annulation ou une
+ * commande ne facture pas (la lecture du robot, estMissionDeFacturation, les compte : la consigne leur ferait refaire
+ * une facture).
+ */
 export function missionQuiFacture(m: { type: string; titre?: string | null; donnees?: unknown }): boolean {
-  return estMissionDeFacturation(m) || estMissionFacturation(m);
+  return estMissionFacturation(m);
 }
 
 /**
  * À la relance d'une mission de facturation d'un dossier : « Qui facture sur le portail » relu aujourd'hui pour la
- * plateforme du dossier (le réglage a pu changer, ou la mission a été créée avant lui). Rend null quand rien n'est à
- * revoir : mission sans dossier, qui ne facture pas et n'a pas la règle, ou lecture impossible (rien n'est alors changé).
- * Lecture limitée au magasin `ownerId`.
+ * plateforme du dossier (le réglage a pu changer, ou la mission a été créée avant lui). Une mission qui ne facture pas
+ * et porte encore la règle la perd ({ regle: null }). Rend null quand rien n'est à revoir : mission sans dossier, qui
+ * ne facture pas et n'a pas la règle, ou lecture impossible (rien n'est alors changé). Lecture limitée au magasin `ownerId`.
  */
 export async function facturationPortailALaRelance(db: SupabaseClient, ownerId: string, m: {
   type: string; titre?: string | null; donnees?: unknown; instructions?: string | null; dossier_id?: string | null;
 }): Promise<{ regle: ReglePortail | null } | null> {
-  if (!m.dossier_id || (!missionQuiFacture(m) && !regleDeMission(m.donnees, m.instructions))) return null;
+  const revoir = portailALaReprise(m);
+  if (!revoir) return null;
+  if (revoir === "retirer") return { regle: null };
   const [{ data: dossier, error }, { data: pecs }] = await Promise.all([
     db.from("dossiers").select("champs").eq("id", m.dossier_id).eq("owner_id", ownerId).maybeSingle(),
     db.from("prises_en_charge").select("organisme, plateforme").eq("dossier_id", m.dossier_id).eq("owner_id", ownerId)
@@ -251,6 +257,22 @@ export async function facturationPortailALaRelance(db: SupabaseClient, ownerId: 
   const cartes = await chargerFacturationPortail(db);
   if (!cartes) return null;
   return { regle: regleFacturationPortail(nomsDuDossier(dossier.champs, ((pecs ?? [])[0] as PecMission | undefined) ?? null), cartes) };
+}
+
+/**
+ * Ce qu'une reprise de mission écrit pour « Qui facture sur le portail » : les instructions (déjà préparées pour la
+ * reprise) avec la consigne relue, ou sans elle, et `donnees` avec la règle du jour (null : `donnees` ne change pas).
+ * Lecture impossible : les instructions données et aucun changement de `donnees`. À appeler par tout chemin de reprise.
+ */
+export async function repriseAvecFacturationPortail(db: SupabaseClient, ownerId: string, m: {
+  type: string; titre?: string | null; donnees?: unknown; instructions?: string | null; dossier_id?: string | null;
+}, instructions: string | null): Promise<{ instructions: string | null; donnees: Record<string, unknown> | null }> {
+  const portail = await facturationPortailALaRelance(db, ownerId, m);
+  if (!portail) return { instructions, donnees: null };
+  return {
+    instructions: instructions == null && !portail.regle ? instructions : instructionsAvecFacturationPortail(instructions, portail.regle),
+    donnees: donneesAvecReglePortail(m.donnees, portail.regle),
+  };
 }
 
 /** Heure, jour de semaine (1 = lundi) et jour du mois, à l'heure de Paris. */

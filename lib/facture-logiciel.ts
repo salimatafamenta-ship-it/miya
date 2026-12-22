@@ -63,6 +63,18 @@ export function estMissionFacturation(m: MissionAFacturer): boolean {
   return texte(m.vente_choix ?? vente.choix) === "facturer" || texte(m.vente_point ?? objet(vente.point).id) === "facturer";
 }
 
+/**
+ * À la reprise d'une mission d'un dossier, « Qui facture sur le portail » : « relire » le réglage pour une mission de
+ * facturation (estMissionFacturation) ; « retirer » la règle d'une autre mission qui la porte encore (sa consigne
+ * demande de faire la facture : un suivi des paiements ou une annulation ne doit jamais refaire une facture) ; null
+ * quand rien n'est à revoir.
+ */
+export function portailALaReprise(m: MissionAFacturer & { instructions?: string | null; dossier_id?: string | null }): "relire" | "retirer" | null {
+  if (!m.dossier_id) return null;
+  if (estMissionFacturation(m)) return "relire";
+  return regleDeMission(m.donnees, m.instructions) ? "retirer" : null;
+}
+
 /** Un mot qui dit que le numéro voisin n'est pas celui d'une facture. */
 const AUTRE_NUMERO = /prise en charge|\bpec\b|commande|dossier|devis|adh[ée]rent|accord|ordonnance|\bfse\b|\blot\b/i;
 
