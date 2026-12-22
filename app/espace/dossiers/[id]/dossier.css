@@ -171,3 +171,13 @@
 /* « Changer de tâche » : lien-bouton du menu « Plus » et du bandeau « Instructions de la vente » */
 .fiche-dossier .menu-dossier-panneau > .changer-tache { width: 100%; justify-content: flex-start; }
 .fiche-dossier .bandeau-parcours .changer-tache { align-self: flex-start; }
+/* Champs du dossier rangés par rubrique (ChampsDossier.tsx) : lecture, « à compléter », puis « Modifier » */
+.fiche-dossier .champs-bloc-tete { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }
+.fiche-dossier .champs-bloc-ligne { display: contents; }
+.fiche-dossier .champs-bloc .champs-dossier { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.fiche-dossier .champs-bloc .champs-dossier label { min-width: 0; font-size: 14px; }
+.fiche-dossier .champs-bloc .champs-dossier input, .fiche-dossier .champs-bloc .champs-dossier select { width: 100%; min-width: 0; }
+.fiche-dossier .champs-bloc-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+.fiche-dossier .champs-bloc-ok { margin: 0; color: var(--ok); font-size: 14px; font-weight: 600; }
+.fiche-dossier .champs-bloc .error { margin: 0; font-size: 14px; font-weight: 600; }
+.fiche-dossier .champs-bloc-erreurs { display: flex; flex-direction: column; gap: 2px; font-weight: 400; }

@@ -143,5 +143,9 @@
   "champs:og": {
     "par": "verres",
     "raison": "La correction se saisit œil par œil (sphère, cylindre, axe, addition) dans la rubrique Équipement, à côté des verres : champs og_sphere… au nom calculé par le composant Mesures, que l'inventaire ne lit pas."
+  },
+  "actions:majChamps": {
+    "par": "enregistrerChampsDossier",
+    "raison": "Fiche complète : les champs du dossier se corrigent par rubrique ; seuls les champs changés partent, avec vérification des types."
   }
 }

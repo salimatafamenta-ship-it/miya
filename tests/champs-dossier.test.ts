@@ -1,0 +1,182 @@
+// La liste des champs de la fiche du dossier (lib/champs-dossier.ts) et sa migration : mêmes clés que les 12 champs
+// d'origine, liste de départ identique dans le code et dans la base. Données 100 % fictives.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { CHAMPS } from "../lib/dossiers";
+import {
+  A_COMPLETER, CHAMPS_AJOUTES, CHAMPS_DEPART, CHAMPS_ORIGINE, CHAMPS_SANS_TABLE, CLE_CHAMP, appliquerSaisies, champDepuisLigne, champPourDossier, cleDepuisNomChamp, cleReservee,
+  ecritureMiya, genreDuDossier, lireDate, lireNombre, lireSaisie, saisieEnPlace, saisieOpticien, trierChamps, valeurAffichee, valeurDeSaisie,
+} from "../lib/champs-dossier";
+
+test("champs d'origine : les 12 mêmes clés, dans le même ordre, mêmes choix", () => {
+  assert.deepEqual(CHAMPS_ORIGINE.map((c) => c.cle), CHAMPS.map((c) => c.id));
+  for (const c of CHAMPS) {
+    const o = CHAMPS_ORIGINE.find((x) => x.cle === c.id)!;
+    assert.deepEqual(o.options, c.options ?? [], c.id);
+    assert.ok(o.nom && c.label.startsWith(o.nom), c.id);
+  }
+  // Les anciens montants deviennent des montants ; « Transition » garde sa liste « Oui / Non »
+  assert.equal(CHAMPS_ORIGINE.find((c) => c.cle === "montant_total")?.type, "montant");
+  assert.deepEqual(CHAMPS_ORIGINE.find((c) => c.cle === "transition")?.options, ["Oui", "Non"]);
+});
+
+test("liste de départ : clés valables, uniques, jamais réservées, chaque champ a sa consigne", () => {
+  const cles = CHAMPS_DEPART.map((c) => c.cle);
+  assert.equal(new Set(cles).size, cles.length);
+  for (const c of CHAMPS_DEPART) {
+    assert.ok(CLE_CHAMP.test(c.cle), c.cle);
+    assert.ok(!cleReservee(c.cle), c.cle);
+    assert.ok(c.consigne.length > 10, c.cle);
+    if (c.type === "choix") assert.ok(c.options.length >= 2, c.cle);
+  }
+  for (const cle of ["numero_vente", "numero_facture", "date_facture", "numero_commande", "fournisseur", "date_commande", "date_livraison", "statut_commande",
+    "date_accord", "montant_accorde", "date_validite", "plateforme", "lentilles", "quantite_boites", "prix_unitaire", "verre_droit", "verre_gauche", "prix_verres"]) {
+    assert.ok(CHAMPS_AJOUTES.some((c) => c.cle === cle), cle);
+  }
+});
+
+test("migration : la table est préremplie avec exactement la liste de départ du code", () => {
+  const sql = readFileSync(new URL("../supabase/migrations/20270118_champs_dossier.sql", import.meta.url), "utf8");
+  const lignes = [...sql.matchAll(/^\s*\('([a-z0-9_]+)', '((?:[^']|'')*)', '([a-z_]+)', (?:'\{\}'::text\[\]|array\[[^\]]*\]), '([a-z_]+)', array\[([^\]]*)\], (\d+), /gm)];
+  assert.equal(lignes.length, CHAMPS_DEPART.length);
+  for (const [, cle, nom, type, section, types, ordre] of lignes) {
+    const c = CHAMPS_DEPART.find((x) => x.cle === cle);
+    assert.ok(c, cle);
+    assert.deepEqual([nom.replace(/''/g, "'"), type, section, types.replace(/'/g, "").split(", "), Number(ordre)], [c!.nom, c!.type, c!.section, c!.types, c!.ordre], cle);
+  }
+  assert.match(sql, /on conflict \(cle\) do nothing/);
+  assert.doesNotMatch(sql, /\b(update|delete)\b/i);
+});
+
+test("une ligne de la table relue prudemment", () => {
+  assert.equal(champDepuisLigne({ cle: "Mauvaise-Cle", nom: "X" }), null);
+  assert.equal(champDepuisLigne({ cle: "x", nom: "  " }), null);
+  const c = champDepuisLigne({ id: "u1", cle: "numero_vente", nom: "N° de vente", type: "inconnu", section: "ailleurs", types_dossier: ["lentilles", "bidon"], ordre: "40", actif: false });
+  assert.deepEqual(c, { id: "u1", cle: "numero_vente", nom: "N° de vente", type: "texte", options: [], section: "autre", types: ["lentilles"], ordre: 40, consigne: "", actif: false });
+  assert.deepEqual(champDepuisLigne({ cle: "a", nom: "A", types_dossier: [] })?.types, ["tous"]);
+  assert.deepEqual(trierChamps([{ ...c!, ordre: 20 }, { ...c!, cle: "b", ordre: 10 }]).map((x) => x.cle), ["b", "numero_vente"]);
+});
+
+test("dossiers concernés : lentilles, lunettes, et « Autre » voit tout", () => {
+  assert.equal(genreDuDossier("Lentilles"), "lentilles");
+  for (const t of ["Lunettes", "Deuxième paire", "Solaire", "Renouvellement adapté (RA)", null]) assert.equal(genreDuDossier(t), "lunettes", String(t));
+  assert.equal(genreDuDossier("Autre"), null);
+  const lentilles = CHAMPS_DEPART.find((c) => c.cle === "lentilles")!;
+  const monture = CHAMPS_DEPART.find((c) => c.cle === "monture")!;
+  const mutuelle = CHAMPS_DEPART.find((c) => c.cle === "mutuelle")!;
+  assert.ok(champPourDossier(lentilles, "Lentilles") && !champPourDossier(lentilles, "Lunettes"));
+  assert.ok(champPourDossier(monture, "Lunettes") && !champPourDossier(monture, "Lentilles"));
+  assert.ok(champPourDossier(mutuelle, "Lentilles") && champPourDossier(monture, "Autre"));
+});
+
+test("clé d'un nouveau champ : depuis son nom, jamais déjà prise ni réservée", () => {
+  assert.equal(cleDepuisNomChamp("N° de bon de livraison"), "n_de_bon_de_livraison");
+  assert.equal(cleDepuisNomChamp("Fournisseur", ["fournisseur"]), "fournisseur_2");
+  assert.equal(cleDepuisNomChamp("Vente"), "champ_vente");
+  assert.equal(cleDepuisNomChamp("Questions ajoutées"), "champ_questions_ajoutees");
+  assert.ok(!cleReservee(cleDepuisNomChamp("Questions ajoutées")));
+  assert.ok(CLE_CHAMP.test(cleDepuisNomChamp("é".repeat(80))));
+});
+
+const champ = (cle: string) => CHAMPS_DEPART.find((c) => c.cle === cle)!;
+
+test("saisie : montants avec virgule, dates JJ/MM/AAAA, choix de la liste, Oui / Non", () => {
+  assert.deepEqual(lireSaisie(champ("montant_total"), "1 250,5 €"), { ok: true, valeur: "1250,50" });
+  assert.deepEqual(lireSaisie(champ("montant_total"), "300"), { ok: true, valeur: "300" });
+  assert.deepEqual(lireSaisie(champ("montant_total"), "300.50"), { ok: true, valeur: "300,50" });
+  assert.deepEqual(lireSaisie(champ("montant_total"), "1.250"), { ok: true, valeur: "1250" });
+  assert.equal(lireSaisie(champ("montant_total"), "trois cents").ok, false);
+  assert.equal(lireSaisie(champ("montant_total"), "-5").ok, false);
+  assert.deepEqual(lireSaisie(champ("quantite_boites"), "4"), { ok: true, valeur: "4" });
+  assert.deepEqual(lireSaisie(champ("date_facture"), "5/1/2027"), { ok: true, valeur: "2027-01-05" });
+  assert.deepEqual(lireSaisie(champ("date_facture"), "2027-01-05"), { ok: true, valeur: "2027-01-05" });
+  assert.equal(lireSaisie(champ("date_facture"), "31/02/2027").ok, false);
+  assert.equal(lireSaisie(champ("date_facture"), "demain").ok, false);
+  assert.deepEqual(lireSaisie(champ("offre"), "B (libre)"), { ok: true, valeur: "B (libre)" });
+  assert.equal(lireSaisie(champ("offre"), "C").ok, false);
+  // Un ancien choix qui n'est plus dans la liste reste accepté tel quel
+  assert.deepEqual(lireSaisie(champ("offre"), "Ancienne offre", "Ancienne offre"), { ok: true, valeur: "Ancienne offre" });
+  assert.deepEqual(lireSaisie(champ("transition"), "Oui"), { ok: true, valeur: "Oui" });
+  assert.deepEqual(lireSaisie(champ("numero_vente"), "  V-0001  "), { ok: true, valeur: "V-0001" });
+  assert.deepEqual(lireSaisie(champ("numero_vente"), ""), { ok: true, valeur: "" });
+  assert.equal(lireNombre("abc"), null);
+  assert.equal(lireDate("2027-13-01"), null);
+});
+
+test("affichage : euros, JJ/MM/AAAA, « à compléter » ; un ancien texte libre reste lisible tel quel", () => {
+  assert.equal(valeurAffichee(champ("montant_total"), "1250,5").replace(/\s/g, " "), "1 250,50 €");
+  assert.equal(valeurAffichee(champ("montant_total"), ""), A_COMPLETER);
+  assert.equal(valeurAffichee(champ("montant_total"), "environ 300"), "environ 300");
+  assert.equal(valeurAffichee(champ("date_facture"), "2027-01-05"), "05/01/2027");
+  assert.equal(valeurDeSaisie(champ("date_facture"), "2027-01-05"), "05/01/2027");
+  assert.equal(valeurAffichee(champ("mutuelle"), "Mutuelle Exemple"), "Mutuelle Exemple");
+});
+
+test("enregistrer : seulement les champs présentés, vérifiés, marqués ; le reste du dossier ne bouge pas", () => {
+  const quand = new Date("2026-12-22T10:00:00Z");
+  const avant = { mutuelle: "Mutuelle Exemple", montant_total: "300", vente: { choix: "x" }, numero_pec: "P-1" };
+  const r = appliquerSaisies(avant, CHAMPS_DEPART, new Map([["montant_total", "320,00"], ["numero_vente", "V-0002"], ["mutuelle", "Mutuelle Exemple"]]), quand);
+  assert.deepEqual(r.erreurs, []);
+  assert.deepEqual(r.changements.map((c) => [c.cle, c.avant, c.apres]), [["montant_total", "300", "320"], ["numero_vente", "", "V-0002"]]);
+  assert.equal(r.champs.mutuelle, "Mutuelle Exemple");
+  assert.equal(r.champs.numero_pec, "P-1");
+  assert.deepEqual(r.champs.vente, { choix: "x" });
+  assert.deepEqual(saisieOpticien(r.champs, "numero_vente"), { le: quand.toISOString(), valeur: "V-0002" });
+  assert.equal(saisieOpticien(r.champs, "mutuelle"), null);
+  // Une date affichée JJ/MM/AAAA renvoyée telle quelle n'est pas un changement
+  assert.deepEqual(appliquerSaisies({ date_facture: "2027-01-05" }, CHAMPS_DEPART, new Map([["date_facture", "05/01/2027"]]), quand).changements, []);
+  // Effacer = valeur retirée, et marquée
+  const efface = appliquerSaisies(avant, CHAMPS_DEPART, new Map([["numero_pec", ""]]), quand);
+  assert.equal("numero_pec" in efface.champs, false);
+  assert.deepEqual(saisieOpticien(efface.champs, "numero_pec"), { le: quand.toISOString(), valeur: "" });
+  // Une erreur : rien n'est appliqué
+  const faux = appliquerSaisies(avant, CHAMPS_DEPART, new Map([["numero_vente", "V-3"], ["date_facture", "32/01/2027"]]), quand);
+  assert.equal(faux.changements.length, 0);
+  assert.equal(faux.erreurs.length, 1);
+  assert.deepEqual(faux.champs, avant);
+  // Une clé hors de la liste n'est jamais écrite
+  assert.equal("vente" in appliquerSaisies({}, CHAMPS_DEPART, new Map([["vente", "piège"]]), quand).champs, false);
+});
+
+test("Miya ne réécrit pas une valeur de l'opticien, et le dit", () => {
+  const quand = new Date("2026-12-22T10:00:00Z");
+  const { champs } = appliquerSaisies({ numero_vente: "14265" }, CHAMPS_DEPART, new Map([["numero_vente", "14256"]]), quand);
+  assert.deepEqual(ecritureMiya(champs, champ("numero_vente"), "14265"),
+    { ecrire: false, note: "J'ai lu 14265 dans le logiciel, vous aviez mis 14256 : je garde la vôtre." });
+  assert.deepEqual(ecritureMiya(champs, champ("numero_vente"), "14256"), { ecrire: false, note: null });
+  assert.deepEqual(ecritureMiya({ numero_vente: "1" }, champ("numero_vente"), "2"), { ecrire: true, note: null });
+});
+
+test("une valeur reprise de la demande, vidée par l'opticien : son choix est retenu, rien d'autre ne bouge", () => {
+  const quand = new Date("2026-12-22T10:00:00Z");
+  // Le champ est vide en base (la fiche montrait la valeur de la demande) : sans « efface », rien à faire
+  assert.deepEqual(appliquerSaisies({ mutuelle: "Mutuelle Exemple" }, CHAMPS_DEPART, new Map([["numero_pec", ""]]), quand).changements, []);
+  const r = appliquerSaisies({ mutuelle: "Mutuelle Exemple" }, CHAMPS_DEPART, new Map([["numero_pec", ""]]), quand, new Set(["numero_pec"]));
+  assert.deepEqual(r.changements, [{ cle: "numero_pec", nom: "N° PEC", avant: "", apres: "" }]);
+  assert.deepEqual(saisieOpticien(r.champs, "numero_pec"), { le: quand.toISOString(), valeur: "" });
+  assert.equal("numero_pec" in r.champs, false);
+  assert.equal(r.champs.mutuelle, "Mutuelle Exemple");
+  // Déjà retenu : pas de nouveau changement
+  assert.deepEqual(appliquerSaisies(r.champs, CHAMPS_DEPART, new Map([["numero_pec", ""]]), quand, new Set(["numero_pec"])).changements, []);
+  // Miya ne le remplit pas
+  assert.equal(ecritureMiya(r.champs, champ("numero_pec"), "F-5409").ecrire, false);
+});
+
+test("« Saisi par vous » et la protection ne valent que pour la valeur encore en place", () => {
+  const quand = new Date("2026-12-22T10:00:00Z");
+  const { champs } = appliquerSaisies({ part_mutuelle: "400" }, CHAMPS_DEPART, new Map([["part_mutuelle", "450"]]), quand);
+  assert.deepEqual(saisieEnPlace(champs, "part_mutuelle"), { le: quand.toISOString(), valeur: "450" });
+  // Un assistant du site a réécrit la valeur depuis : ce n'est plus celle de l'opticien
+  const reecrit = { ...champs, part_mutuelle: "400" };
+  assert.equal(saisieEnPlace(reecrit, "part_mutuelle"), null);
+  assert.deepEqual(ecritureMiya(reecrit, champ("part_mutuelle"), "420"), { ecrire: true, note: null });
+});
+
+test("sans la table : un dossier lentilles garde le champ « Verres » pour noter son produit, comme avant", () => {
+  assert.deepEqual(CHAMPS_SANS_TABLE.map((c) => c.cle), CHAMPS_ORIGINE.map((c) => c.cle));
+  const verres = CHAMPS_SANS_TABLE.find((c) => c.cle === "verres")!;
+  assert.equal(champPourDossier(verres, "Lentilles"), true);
+  // Avec la table, « Verres » reste pour les lunettes (« Lentilles (produit) » existe)
+  assert.equal(champPourDossier(CHAMPS_DEPART.find((c) => c.cle === "verres")!, "Lentilles"), false);
+});

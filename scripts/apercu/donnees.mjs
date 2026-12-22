@@ -2,6 +2,7 @@
 // aucun vrai patient. Les noms sont inventés.
 import { scenarioTaches } from "./donnees-taches.mjs";
 import { scenarioFiche } from "./donnees-fiche.mjs";
+import { scenarioChamps } from "./donnees-champs.mjs";
 const ADMIN = "a0000000-0000-4000-8000-000000000001";
 const OPT = "b0000000-0000-4000-8000-000000000002";
 const OPT2 = "b0000000-0000-4000-8000-000000000003";
@@ -144,4 +145,11 @@ export const DONNEES = {
 // APERCU_FICHE=1 : dossiers dont la mission s'est arrêtée mais qui ont avancé sans elle (scripts/apercu/donnees-fiche.mjs)
 if (process.env.APERCU_FICHE === "1") {
   for (const [cle, lignes] of Object.entries(scenarioFiche({ owner: OPT, id, il }))) DONNEES[cle] = [...(DONNEES[cle] ?? []), ...lignes];
+}
+
+// APERCU_CHAMPS=1 : la liste des champs réglable et deux dossiers remplis par Miya (scripts/apercu/donnees-champs.mjs).
+// Les missions sont aussi rangées dans leur dossier, pour la liste « Dossiers » (le faux Supabase ne fait pas les jointures).
+if (process.env.APERCU_CHAMPS === "1") {
+  for (const [cle, lignes] of Object.entries(scenarioChamps({ owner: OPT, id, il }))) DONNEES[cle] = [...(DONNEES[cle] ?? []), ...lignes];
+  for (const d of DONNEES.dossiers) d.missions = DONNEES.missions.filter((m) => m.dossier_id === d.id);
 }

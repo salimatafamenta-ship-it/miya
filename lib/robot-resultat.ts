@@ -12,6 +12,8 @@ export type Preuve = { type: "numero" | "capture" | "document"; valeur: string; 
 export type FinMission = {
   succes: boolean; resume: string; numero: string | null; statut_pec: string | null;
   montant_accorde: number | null; date_validite: string | null; motif: string | null;
+  /** Numéros précis (robot à jour). Absents dans les comptes rendus des anciennes versions du robot, qui n'ont que `numero`. */
+  numero_pec?: string | null; numero_facture?: string | null; numero_commande?: string | null; numero_vente?: string | null;
 };
 
 const RANG: Record<EtatEnvoi, number> = { prepare: 0, attente_verification: 1, envoi_a_verifier: 2, envoye: 3 };
@@ -115,6 +117,92 @@ export function pecDuDossier(lignes: readonly LignePec[], numero: string | null,
 }
 
 const STATUTS_ANNONCES = ["envoyee", "accordee", "refusee", "annulee"];
+
+export type NumerosFin = { pec: string | null; facture: string | null; commande: string | null; vente: string | null };
+const PRECIS = ["numero_pec", "numero_facture", "numero_commande", "numero_vente"] as const;
+/** Le compte rendu porte-t-il au moins un numéro précis (n° de PEC, de facture, de commande ou de vente) ? */
+const avecNumerosPrecis = (fin: FinMission) => PRECIS.some((k) => !!numeroValable(fin[k]));
+
+/**
+ * Chaque numéro du compte rendu à sa place. `numero` (ancien champ, seul numéro des anciennes versions du robot) ne vaut
+ * n° de PEC que pour une mission de prise en charge qui annonce un statut de demande, et n° de commande que pour une
+ * mission de commande ; dès qu'un numéro précis est rendu, `numero` n'est plus lu. Un n° de facture, de vente ou de
+ * commande n'est donc jamais enregistré comme n° de PEC.
+ */
+export function numerosDeFin(fin: FinMission | null, o: { missionPec: boolean; missionCommande: boolean }): NumerosFin {
+  const r: NumerosFin = { pec: null, facture: null, commande: null, vente: null };
+  if (!fin) return r;
+  r.pec = numeroValable(fin.numero_pec);
+  r.facture = numeroValable(fin.numero_facture);
+  r.commande = numeroValable(fin.numero_commande);
+  r.vente = numeroValable(fin.numero_vente);
+  if (!avecNumerosPrecis(fin)) {
+    const ancien = numeroValable(fin.numero);
+    if (o.missionPec && STATUTS_ANNONCES.includes(String(fin.statut_pec ?? ""))) r.pec = ancien;
+    else if (o.missionCommande) r.commande = ancien;
+  }
+  return r;
+}
+
+/**
+ * Le compte rendu tel qu'il est enregistré dans la mission : le site lit encore `numero` (facture créée ou confirmée,
+ * lib/facture-logiciel.ts et lib/facture-emission.ts ; n° de PEC, lib/envoi-apres-preparation.ts). Quand le robot rend
+ * des numéros précis, `numero` devient celui du genre de la mission (n° de facture pour une facturation, de PEC pour une
+ * demande, de commande pour une commande), ou null s'il n'y en a pas : jamais un n° de vente pris pour un n° de facture.
+ * Ancien compte rendu (seulement `numero`) ou autre mission : inchangé. Rien n'est parti : `numero` est vidé.
+ */
+export function avecNumeroPourLeSite<T extends FinMission>(fin: T | null,
+  o: { facturation: boolean; missionPec: boolean; missionCommande: boolean; rienParti?: boolean }): T | null {
+  if (!fin || !avecNumerosPrecis(fin)) return fin;
+  const precis = o.facturation ? fin.numero_facture ?? null : o.missionPec ? fin.numero_pec ?? null : o.missionCommande ? fin.numero_commande ?? null : undefined;
+  // Rien n'est parti (préparé sans envoyer, envoi refusé) : aucun numéro ne doit créer une facture ni une demande
+  return precis === undefined ? fin : { ...fin, numero: o.rienParti ? null : numeroValable(precis) };
+}
+
+/**
+ * Le numéro qui peut prouver un dépôt : n° de PEC, sinon de commande, sinon de facture (un n° de vente ne prouve aucun
+ * envoi). Ancien compte rendu sans numéro précis : `numero`, comme avant.
+ */
+export function numeroDePreuve(fin: FinMission | null, n: NumerosFin): string | null {
+  if (!fin) return null;
+  if (!avecNumerosPrecis(fin)) return numeroValable(fin.numero);
+  return n.pec ?? n.commande ?? n.facture;
+}
+
+/** Un numéro qui n'est pas celui de la demande ne prouve pas son dépôt : la preuve sans numéro est gardée à la place. */
+export function preuvePourLaPec(preuve: Preuve | null, preuveSansNumero: Preuve | null, numeroPec: string | null): Preuve | null {
+  return preuve?.type === "numero" && preuve.valeur !== numeroPec ? preuveSansNumero : preuve;
+}
+
+/** « n° de PEC 123456, n° de facture 5409 » pour la conversation ; ancien compte rendu : « n° 123456 ». */
+export function numerosEnTexte(fin: FinMission | null, n: NumerosFin): string {
+  if (!fin) return "";
+  if (!avecNumerosPrecis(fin)) { const a = numeroValable(fin.numero) ?? String(fin.numero ?? "").trim(); return a ? `n° ${a}` : ""; }
+  return [n.pec && `n° de PEC ${n.pec}`, n.commande && `n° de commande ${n.commande}`, n.facture && `n° de facture ${n.facture}`,
+    n.vente && `n° de vente ${n.vente}`].filter(Boolean).join(", ");
+}
+
+/**
+ * Ce que le compte rendu d'une mission terminée remplit dans la fiche du dossier (mêmes clés que la liste des champs,
+ * lib/champs-dossier.ts) : les numéros à leur place, et, pour un accord, le montant accordé et la date de validité.
+ * Les clés absentes de la liste active du magasin sont simplement écartées à l'écriture (lib/robot-champs.ts).
+ * `rienParti` (« préparer sans envoyer », ou envoi refusé par les réglages du magasin) : seul le n° de vente est noté ;
+ * un n° de PEC, de commande ou de facture ne prouverait rien et ferait avancer l'étape à tort.
+ */
+export function champsDeFin(fin: FinMission | null, n: NumerosFin, o: { rienParti?: boolean } = {}): { cle: string; valeur: unknown }[] {
+  if (!fin?.succes) return [];
+  const r: { cle: string; valeur: unknown }[] = [];
+  if (n.pec && !o.rienParti) r.push({ cle: "numero_pec", valeur: n.pec });
+  if (n.facture && !o.rienParti) r.push({ cle: "numero_facture", valeur: n.facture });
+  if (n.commande && !o.rienParti) r.push({ cle: "numero_commande", valeur: n.commande });
+  if (n.vente) r.push({ cle: "numero_vente", valeur: n.vente });
+  if (o.rienParti) return r;
+  if (fin.statut_pec === "accordee") {
+    if (typeof fin.montant_accorde === "number" && fin.montant_accorde > 0) r.push({ cle: "montant_accorde", valeur: fin.montant_accorde });
+    if (fin.date_validite && /^\d{4}-\d{2}-\d{2}$/.test(fin.date_validite)) r.push({ cle: "date_validite", valeur: fin.date_validite });
+  }
+  return r;
+}
 const DEFINITIFS = ["accordee", "refusee", "annulee"];
 
 export type MajPec = {
@@ -141,6 +229,8 @@ export function majPecApresMission(e: {
   prepare: boolean;
   actuel: Pick<LignePec, "statut" | "numero_pec" | "details"> | null;
   missionId: string; maintenant: string;
+  /** Le n° de la demande lu dans le compte rendu (numerosDeFin). Absent : `fin.numero`, comme avant. */
+  numeroPec?: string | null;
 }): MajPec | null {
   const annonce = e.fin && STATUTS_ANNONCES.includes(String(e.fin.statut_pec ?? "")) ? String(e.fin.statut_pec) : null;
   const succes = !!e.fin?.succes;
@@ -166,7 +256,7 @@ export function majPecApresMission(e: {
     const statut = typeAnnonce ?? "envoyee";
     // Un statut définitif n'est jamais remplacé par un simple « envoyée »
     if (!(DEFINITIFS.includes(statutActuel) && statut === "envoyee")) colonnes.statut = statut;
-    const numero = numeroValable(e.fin.numero);
+    const numero = e.numeroPec !== undefined ? numeroValable(e.numeroPec) : numeroValable(e.fin.numero);
     if (numero) colonnes.numero_pec = numero;
     if (e.fin.montant_accorde != null) colonnes.montant_accorde = e.fin.montant_accorde;
     if (e.fin.date_validite) colonnes.date_validite = e.fin.date_validite;

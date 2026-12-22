@@ -6,6 +6,8 @@ import { etapesDe } from "@/lib/taches-miya";
 import { lignesRegles } from "@/lib/versions-action";
 import type { ActionCatalogue, LienVersion } from "@/lib/departs-createur";
 import { chargerVersions } from "./versions-donnees";
+import { champsActifs } from "@/lib/champs-dossier-serveur";
+import { champsProposes } from "@/lib/regles-champs";
 import { VueAction } from "./VueAction";
 import "./chaine.css";
 
@@ -76,8 +78,11 @@ export default async function TacheMiya({ params, searchParams }: {
       liens: (liens ?? []) as LienVersion[],
     };
   }
+  // Règles d'une action : les champs de la fiche du dossier proposés (« Noter dans le champ… »). Sans la table
+  // champs_dossier (migration pas encore faite), les 12 champs d'origine.
+  const champsDossier = t.declencheur === "etape" ? champsProposes(await champsActifs(supabase)) : [];
   return (
-    <VueAction chaine={chaine}
+    <VueAction chaine={chaine} champsDossier={champsDossier}
       t={t} userId={user.id} acces={acces} missions={missions} minis={actions} plans={plans} toutes={toutes} versions={versions}
       versionsAction={versionsAction} parent={parent} questions={questions}
       retourBibliotheque={retourBibliotheque} erreur={erreur} detail={detail} restauree={restauree} cree={cree}

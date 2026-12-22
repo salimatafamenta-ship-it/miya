@@ -34,7 +34,7 @@ import { departVenteEnClair, lancementDeDebut, libellePrevue, maintenantParis } 
 import { venteRegleePubliee } from "@/lib/formulaire-vente-serveur";
 import { cleExigence, combinerPlans, conditionsManquantes, departDansParcours, DOCS_DEPART, exigencesPoints, facultativesPoints, INFOS_DEPART, instantaneProcessus, pointSchema, type Methode, type PointDepart, type TacheProcessus } from "@/lib/points-depart";
 import { conditionInformation, lectureTolerante, reglagesSchema, repartirReglages } from "@/lib/departs-createur";
-import { CHAMPS, DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
+import { DEPART_VENTE, ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER, entreeAgentVente } from "@/lib/dossiers";
 import { questionDuRobot } from "@/lib/question-robot";
 import { estTypeAcces, type TypeAcces } from "@/lib/categories-acces";
 import { depuisQuestionnaire, trouverSujet, type Connaissances } from "@/lib/connaissances-serveur";
@@ -52,6 +52,8 @@ import { regleeDite } from "@/lib/fiche-dossier";
 import { champsAvecEtapeChangee, completerFormulaire, lireDelaiDepart, MESSAGE_MIYA_AU_TRAVAIL, messageMissionsEnAttente, pasAvantDe, MISSIONS_NON_COMMENCEES, noteChangement, pieceDejaLa, raisonRemplacement, repartirMissions, tacheAConfirmer, MESSAGE_TACHE_A_CONFIRMER, titreApresChangement } from "@/lib/changer-tache";
 import { lireDossierAChanger, refusOperationSurDossier, type DossierLu } from "@/lib/changer-tache-serveur";
 import { pagesVisibles } from "@/lib/vente-formulaire";
+import { appliquerSaisies, valeurAffichee } from "@/lib/champs-dossier";
+import { lireChampsDossier } from "@/lib/champs-dossier-serveur";
 
 export type EtatAgent = Resultat | null;
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -762,23 +764,47 @@ export async function deplacerDossier(id: string, etape: string) {
 }
 
 export async function majChamps(form: FormData) {
+  await enregistrerChampsDossier(form);
+}
+
+export type IssueChampsDossier = { ok: boolean; message: string; erreurs?: string[] };
+
+/**
+ * « Enregistrer » sur un bloc de champs de la fiche : seules les clés de la liste des champs actifs (lib/champs-dossier.ts)
+ * présentes dans le formulaire sont lues, chaque valeur est vérifiée selon son type (montant avec virgule, date
+ * JJ/MM/AAAA…). Une valeur changée est marquée « saisie par l'opticien » (Miya ne l'écrase plus) ; une valeur déjà
+ * remplie puis changée est une correction, dont Miya tire une leçon. Toutes les autres clés du dossier restent.
+ * Le dossier est relu au moment d'écrire : ce que Miya a noté entre-temps sur un autre champ n'est pas perdu.
+ */
+export async function enregistrerChampsDossier(form: FormData): Promise<IssueChampsDossier> {
   const { supabase, user } = await requireUser();
   const id = txt(form, "dossier_id");
-  const { data: d } = await supabase.from("dossiers").select("champs").eq("id", id).maybeSingle();
-  if (!d) return;
-  const avant = (d.champs ?? {}) as Record<string, string>;
-  const apres: Record<string, string> = { ...avant };
-  for (const c of CHAMPS) {
-    const v = txt(form, c.id);
-    const ancien = avant[c.id] ?? "";
-    if (v === ancien) continue;
-    if (v) apres[c.id] = v; else delete apres[c.id];
-    // Une valeur déjà remplie (par Miya) puis changée = correction ; un ajout simple n'en est pas une
-    if (ancien) await corrigerMiya(supabase, user.id, id, c.label, ancien, v || "vide");
-    else await supabase.from("observations").insert({ dossier_id: id, auteur: "opticien", texte: `${c.label} : ${v}.` });
+  if (!zod.uuid().safeParse(id).success) return { ok: false, message: "Ce dossier n’est pas accessible." };
+  const liste = (await lireChampsDossier(supabase)).champs.filter((c) => c.actif);
+  const saisie = new Map(liste.filter((c) => form.has(c.cle)).map((c) => [c.cle, String(form.get(c.cle) ?? "")]));
+  for (let essai = 0; essai < 3; essai++) {
+    const { data: d } = await supabase.from("dossiers").select("champs, updated_at").eq("id", id).eq("owner_id", user.id).maybeSingle();
+    if (!d) return { ok: false, message: "Ce dossier n’est pas accessible." };
+    const r = appliquerSaisies(d.champs, liste, saisie, new Date(), new Set(form.getAll("efface").map(String)));
+    if (r.erreurs.length) return { ok: false, message: "Rien n’a été enregistré : corrigez la valeur indiquée.", erreurs: r.erreurs };
+    if (!r.changements.length) return { ok: true, message: "Aucun changement à enregistrer." };
+    const { data: maj, error } = await supabase.from("dossiers").update({ champs: r.champs, updated_at: new Date().toISOString() })
+      .eq("id", id).eq("owner_id", user.id).eq("updated_at", d.updated_at).select("id");
+    if (error) return { ok: false, message: "L’enregistrement n’a pas marché. Réessayez dans un instant." };
+    // Le dossier a changé entre la lecture et l'écriture : on relit et on recommence
+    if (!maj?.length) continue;
+    for (const c of r.changements) {
+      const champ = liste.find((x) => x.cle === c.cle)!;
+      // Une valeur déjà remplie (par Miya) puis changée = correction ; un ajout simple n'en est pas une
+      // Une valeur reprise de la demande ou de la facture, effacée : notée dans la conversation, sans leçon pour Miya
+      if (!c.avant && !c.apres) await supabase.from("observations").insert({ dossier_id: id, auteur: "opticien", texte: `${c.nom} : effacé (la valeur reprise d’ailleurs ne s’affiche plus).` });
+      else if (c.avant) await corrigerMiya(supabase, user.id, id, c.nom, valeurAffichee(champ, c.avant), c.apres ? valeurAffichee(champ, c.apres) : "vide");
+      else await supabase.from("observations").insert({ dossier_id: id, auteur: "opticien", texte: `${c.nom} : ${valeurAffichee(champ, c.apres)}.` });
+    }
+    revalidatePath(`/espace/dossiers/${id}`);
+    return { ok: true, message: r.changements.length > 1 ? `${r.changements.length} champs enregistrés.` : `« ${r.changements[0].nom} » enregistré.` };
   }
-  await supabase.from("dossiers").update({ champs: apres, updated_at: new Date().toISOString() }).eq("id", id);
-  revalidatePath(`/espace/dossiers/${id}`);
+  return { ok: false, message: "Le dossier vient de changer. Rechargez la page, puis enregistrez de nouveau." };
 }
 
 export async function ajouterCommentaire(form: FormData) {
