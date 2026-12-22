@@ -10,6 +10,7 @@ import { formulaireEtape, refusDuMagasin } from "@/lib/formulaire-etape";
 import { sansEmoji } from "@/lib/affichage-texte";
 import { OngletsDossier } from "./OngletsDossier";
 import { SupprimerDossier } from "./SupprimerDossier";
+import { SupprimerDocument } from "./SupprimerDocument";
 import { CadreDossier, VersOnglet } from "./CadreDossier";
 import { MenuDossier } from "./MenuDossier";
 import { ApercuConversation, FilMiya, SaisieMiya, type MessageFil } from "./ConversationDossier";
@@ -590,12 +591,13 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
                       ? ` · supprimé le ${new Date(doc.expire_le).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}`
                       : " · temporaire") : ""}
                   </span>
-                  {lien && (
-                    <span className="row">
+                  <span className="row">
+                    {lien && <>
                       <a className="btn secondaire petit" href={lien} target="_blank" rel="noreferrer">Voir</a>
                       <a className="btn secondaire petit" href={lien} download={doc.nom}><Download size={16} strokeWidth={1.75} aria-hidden />Télécharger</a>
-                    </span>
-                  )}
+                    </>}
+                    <SupprimerDocument dossierId={d.id} documentId={doc.id} nom={doc.nom} />
+                  </span>
                 </div>
               </>,
             };
