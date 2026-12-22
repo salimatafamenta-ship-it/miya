@@ -33,8 +33,12 @@ export function TachesParPriorite({ groupes, dossiers }: { groupes: GroupeTaches
   });
   // Réussite : la sélection est vidée ; échec : elle est gardée pour réessayer, et le message est une erreur
   const apres = (r: { ok: boolean; message: string }) => { if (r.ok) setChoisies(new Set()); setMessage({ texte: r.message, ok: r.ok }); };
-  const marquer = () => start(async () => apres(await terminerTaches(selection)));
-  const supprimer = async () => apres(await supprimerTaches(selection));
+  // Connexion perdue ou serveur en erreur : même message d'échec, rien n'est perdu de la sélection
+  const essayer = async (action: typeof terminerTaches, quoi: string) => {
+    try { apres(await action(selection)); } catch { apres({ ok: false, message: `Les tâches n’ont pas pu être ${quoi}. Vérifiez la connexion et réessayez.` }); }
+  };
+  const marquer = () => start(() => essayer(terminerTaches, "modifiées"));
+  const supprimer = () => essayer(supprimerTaches, "supprimées");
 
   return <div className="att-groupes">
     {groupes.map((g) => {
