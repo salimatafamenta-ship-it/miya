@@ -1,5 +1,6 @@
 // Données 100 % FICTIVES pour l'aperçu local (captures, tests de navigation). Aucun vrai magasin,
 // aucun vrai patient. Les noms sont inventés.
+import { scenarioTaches } from "./donnees-taches.mjs";
 const ADMIN = "a0000000-0000-4000-8000-000000000001";
 const OPT = "b0000000-0000-4000-8000-000000000002";
 const OPT2 = "b0000000-0000-4000-8000-000000000003";
@@ -74,7 +75,8 @@ const prospects = [
 const emails = [0, 1, 2].map((i) => ({ id: id("3", i + 1), owner_id: OPT, message_id: `m${i}`, expediteur: ["mutuelle@exemple.test", "fournisseur@exemple.test", "client@exemple.test"][i], sujet: ["Accord de prise en charge (exemple)", "Commande expédiée (exemple)", "Question sur mes lunettes (exemple)"][i], recu_le: il(i), categorie: ["mutuelle", "fournisseur", "client"][i], resume: "Résumé d'exemple.", action: "", urgence: i ? "normale" : "haute", contenu: "Contenu d'exemple.", reponse_objet: "", reponse: "", statut: "a_traiter", run_id: null, created_at: il(i) }));
 
 export const DONNEES = {
-  magasins, abonnements, clients, dossiers, acces, missions, savoir_faire, tickets, factures_abonnement, factures, prospects, emails,
+  magasins, abonnements, clients, dossiers, acces, savoir_faire,
+  missions: process.env.APERCU_TACHES === "tri" ? [...missions, ...scenarioTaches({ owner: OPT, dossiers, id }).missions] : missions, tickets, factures_abonnement, factures, prospects, emails,
   documentation_plateforme: [
     { id: id("6", 100), owner_id: ADMIN, titre: "Guide de vérification des prises en charge (exemple)", source: "Éditeur fictif",
       url: "https://documentation.exemple/guide", fichier: null, nature: "guide", edition: "2.1",
@@ -86,7 +88,9 @@ export const DONNEES = {
   ],
   plateforme_parametres: [{ id: 1, prix_mensuel_ht: 990, duree_essai_jours: 14, annonce: "Nouveau : exemple d'annonce Miya.", annonce_active: true, emetteur: { raison_sociale: "Sola Santé (exemple)" }, updated_at: il(5) }],
   lecons: [{ id: id("2", 1), agent_id: "prise_en_charge", texte: "Leçon d'exemple : vérifier la date de validité.", occurrences: 3, origine: "retours", statut: "proposee", created_at: il(2) }],
-  taches: Array.from({length:24},(_,i)=>({ id: id("1", i+1), owner_id: OPT, titre: `Rappeler le client ${i+1} (exemple)`, detail: "Information fictive pour tester la liste et les actions.", type: "relance", statut: "a_faire", facture_id: null, lien: null, source: "agent", created_at: il(i+1), dossier_id: dossiers[0].id })),
+  // APERCU_TACHES=tri : trop-plein de tâches variées (scripts/apercu/donnees-taches.mjs) pour regarder « À traiter »
+  taches: process.env.APERCU_TACHES === "tri" ? scenarioTaches({ owner: OPT, dossiers, id }).taches
+    : Array.from({length:24},(_,i)=>({ id: id("1", i+1), owner_id: OPT, titre: `Rappeler le client ${i+1} (exemple)`, detail: "Information fictive pour tester la liste et les actions.", type: "relance", statut: "a_faire", facture_id: null, lien: null, source: "agent", created_at: il(i+1), dossier_id: dossiers[0].id })),
   planifications: [{ id: id("8", 1), owner_id: ADMIN, savoir_faire_id: id("9", 11), frequence: "hebdomadaire", heure: 9, jour_semaine: 1, jour_mois: null, actif: false, derniere_execution: null, created_at: il(10) }],
   admin_conversations: [
     { id: id("0", 1), owner_id: ADMIN, titre: "Essais de cette semaine (exemple)", messages: [], affichage: [], created_at: il(1), updated_at: il(1) },

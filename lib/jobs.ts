@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { appelerClaude, executerAgent } from "@/lib/agents/run";
 import { releverEmails } from "@/lib/mail";
+import { creerTache } from "@/lib/taches-ecriture";
 
 const JOUR = 24 * 3600 * 1000;
 const aujourdhui = () => new Date().toISOString().slice(0, 10);
@@ -28,8 +29,8 @@ export async function jobRelances(db: SupabaseClient, ownerId: string) {
     });
     if (!res.ok) continue;
     const o = res.output as { sms: string; email_objet: string; email_corps: string };
-    await db.from("taches").insert({
-      owner_id: ownerId, type: "relance", source: "planifie", facture_id: f.id,
+    await creerTache(db, ownerId, {
+      type: "relance", source: "planifie", facture_id: f.id,
       titre: `Relancer ${f.client_nom || "le client"} — facture ${f.numero} (${(f.montant_ttc - f.montant_paye).toFixed(2)} €)`,
       detail: `SMS proposé : ${o.sms}`,
       lien: { brouillon: { to: "", subject: o.email_objet, text: o.email_corps }, sms: o.sms, run_id: res.runId },
@@ -42,8 +43,8 @@ export async function jobSynthese(db: SupabaseClient, ownerId: string) {
   const res = await executerAgent(db, ownerId, "paiements", { question: "synthèse de la semaine" });
   if (!res.ok) return;
   const o = res.output as { synthese: string; total_du: number };
-  await db.from("taches").insert({
-    owner_id: ownerId, type: "synthese", source: "planifie",
+  await creerTache(db, ownerId, {
+    type: "synthese", source: "planifie",
     titre: `Synthèse de la semaine : ${o.total_du.toFixed(2)} € en attente`,
     detail: o.synthese, lien: { run_id: res.runId },
   });
@@ -155,9 +156,12 @@ export async function ordonnancesTemporaires(admin: SupabaseClient) {
     const expire = new Date(Date.now() + 5 * JOUR);
     const jjmm = expire.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", timeZone: "Europe/Paris" });
     await admin.from("documents").update({ expire_le: expire.toISOString() }).eq("id", d.id);
-    await admin.from("taches").insert({
-      owner_id: d.owner_id, dossier_id: d.dossier_id, type: "autre", source: "agent",
-      titre: `Ordonnance à scanner dans le logiciel avant le ${jjmm}`,
+    // Une tâche par document (lien.document_id, nommé dans le titre) : deux documents du même dossier sont
+    // signalés tous les deux, et un second passage du cron ne recrée pas la tâche d'un document
+    const nom = String(d.nom ?? "");
+    await creerTache(admin, d.owner_id as string, {
+      dossier_id: d.dossier_id as string | null, type: "autre", source: "agent",
+      titre: `Ordonnance à scanner dans le logiciel avant le ${jjmm}${nom ? ` : ${nom.length > 60 ? `${nom.slice(0, 59)}…` : nom}` : ""}`,
       detail: `Miya n'a pas réussi à mettre « ${d.nom} » dans les scans de la fiche client. ` +
         `Elle la garde jusqu'au ${jjmm}, puis la supprime : scannez-la dans le logiciel avant cette date.`,
       lien: { document_id: d.id },

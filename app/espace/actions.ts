@@ -45,6 +45,7 @@ import { configurationEntrainement, creerPlanRecherche, entrainementAutorise, li
 import { messageGardeFou, parentsDe, verifierEtapes, type Noeud } from "@/lib/taches-graphe";
 import { accesAUtiliser, accesDeLaFiche } from "@/lib/versions-action";
 import { accesDuMagasin } from "@/lib/acces-magasin";
+import { creerTache, fermerTachesDeMission } from "@/lib/taches-ecriture";
 
 export type EtatAgent = Resultat | null;
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -353,7 +354,7 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
       vente.commande?.responsable === RESPONSABLES_VERRES[0] && `${vente.commande.paires.length} paire(s) à traiter selon les corrections enregistrées.`,
       "Instructions enregistrées dans la vente. Vérifiez le dossier avant de lancer une action métier.",
     ].filter(Boolean).join(" ");
-    await supabase.from("taches").insert({ dossier_id: data.id, titre: "Préparer la suite de la vente", detail: synthese, type: "autre", source: "opticien" });
+    await creerTache(supabase, ownerId, { dossier_id: data.id, titre: "Préparer la suite de la vente", detail: synthese, type: "autre", source: "opticien" });
     await noter(supabase, data.id, synthese);
     return { dossierId: data.id, message: synthese, aller: vers() };
   };
@@ -672,11 +673,11 @@ export async function missionActiveDuDossier(dossierId: string): Promise<string 
 }
 
 export async function ajouterTacheDossier(form: FormData) {
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
   const id = txt(form, "dossier_id");
   const titre = txt(form, "titre");
   if (!titre) return;
-  await supabase.from("taches").insert({ dossier_id: id, titre, detail: txt(form, "detail"), type: "autre", source: "opticien" });
+  await creerTache(supabase, user.id, { dossier_id: id, titre, detail: txt(form, "detail"), type: "autre", source: "opticien" });
   revalidatePath(`/espace/dossiers/${id}`);
 }
 
@@ -753,7 +754,7 @@ type PecExtraite = {
 };
 
 export async function enregistrerPec(runId: string) {
-  const { supabase, output, dossierId } = await lireRun(runId);
+  const { supabase, user, output, dossierId } = await lireRun(runId);
   const o = output as unknown as PecExtraite;
   const client = o.client_dossier ?? [o.beneficiaire.nom, o.beneficiaire.prenom].filter(Boolean).join(" ");
   const etapes = o.etapes_portail.map((e, i) => `${i + 1}. ${e}`).join("\n");
@@ -763,7 +764,7 @@ export async function enregistrerPec(runId: string) {
       dossier_id: dossierId, run_id: runId, client_nom: client, organisme: o.organisme,
       plateforme: o.plateforme, montant_demande: o.montant_demande_mutuelle, details: o,
     });
-    await supabase.from("taches").insert({
+    await creerTache(supabase, user.id, {
       type: "pec", source: "agent", dossier_id: dossierId,
       titre: `Envoyer la demande de prise en charge — ${client} (${o.plateforme})`,
       detail: `Montant demandé : ${o.montant_demande_mutuelle} €\n\nÀ faire sur ${o.plateforme} :\n${etapes}`,
@@ -779,7 +780,7 @@ export async function enregistrerPec(runId: string) {
         statut: "annulation_demandee", motif: o.motif_annulation ?? "", updated_at: new Date().toISOString(),
       }).eq("id", pec.id);
     }
-    await supabase.from("taches").insert({
+    await creerTache(supabase, user.id, {
       type: "pec", source: "agent", dossier_id: dossierId,
       titre: `Annuler la prise en charge n° ${o.numero_pec ?? "?"} — ${client} (${o.plateforme})`,
       detail: `Motif : ${o.motif_annulation ?? "—"}\n\nÀ faire sur ${o.plateforme} :\n${etapes}` +
@@ -838,7 +839,7 @@ export async function majPec(form: FormData) {
       run_id: pec.run_id, agent_id: "prise_en_charge", correct: false,
       commentaire: `Refus de prise en charge ${pec.organisme} : ${motif || "motif non précisé"}`,
     });
-    await supabase.from("taches").insert({
+    await creerTache(supabase, user.id, {
       type: "pec", source: "agent", dossier_id: pec.dossier_id,
       titre: `PEC refusée — ${pec.client_nom}`,
       detail: `Motif : ${motif || "non précisé"}\nCorriger et renvoyer la demande, ou préparer une dérogation.`,
@@ -1740,7 +1741,7 @@ const COMMANDES = ["prendre", "rendre", "pause", "terminer", "clic", "double_cli
 
 /** Mission en double ou plus utile : supprimée si elle n'a pas démarré, arrêtée proprement sinon. */
 export async function annulerMission(id: string) {
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
   const { data: m } = await supabase.from("missions").select("statut").eq("id", id).maybeSingle();
   if (!m) return;
   if (m.statut === "en_cours" || m.statut === "prise_en_main") {
@@ -1750,8 +1751,11 @@ export async function annulerMission(id: string) {
       resultat: { raison: "Arrêtée par l’opticien." },
       updated_at: new Date().toISOString(),
     }).eq("id", id).in("statut", ["en_attente", "en_cours", "prise_en_main"]);
+    // Les tâches de la mission (échec, aide, prise en main) n'ont plus lieu d'être : fermées, pas supprimées
+    await fermerTachesDeMission(supabase, user.id, id, "La mission a été arrêtée.");
   } else {
-    await supabase.from("missions").delete().eq("id", id);
+    const { data: supprimee } = await supabase.from("missions").delete().eq("id", id).select("id");
+    if (supprimee?.length) await fermerTachesDeMission(supabase, user.id, id, "La mission a été supprimée.");
   }
   revalidatePath("/espace/missions");
   revalidatePath(`/espace/missions/${id}`);
@@ -1777,6 +1781,7 @@ export async function envoyerCommande(missionId: string, type: (typeof COMMANDES
       resultat: { raison: "Arrêtée par l’opticien." },
       updated_at: new Date().toISOString(),
     }).eq("id", missionId).eq("owner_id", user.id).in("statut", ["en_attente", "en_cours", "prise_en_main"]);
+    await fermerTachesDeMission(supabase, user.id, missionId, "La mission a été arrêtée.");
     revalidatePath("/espace/missions");
     revalidatePath(`/espace/missions/${missionId}`);
   }
@@ -1876,13 +1881,15 @@ export async function relancerMission(id: string) {
   const pieces = await piecesALaReprise(supabase, m.owner_id as string, m);
   // Mission déjà commencée : consulter d'abord l'état réel, ne jamais recommencer un dépôt au résultat incertain.
   // Le statut lu est revérifié : deux reprises simultanées n'en font qu'une.
-  await supabase.from("missions").update({
+  const { data: relancee } = await supabase.from("missions").update({
     statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
     ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
     ...(autres.length !== autresAvant.length ? { autres_acces_ids: autres } : {}),
     ...(pieces ? { document_ids: pieces } : {}),
     ...accord,
-  }).eq("id", id).eq("statut", m.statut).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget", "annulee"]);
+  }).eq("id", id).eq("statut", m.statut).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget", "annulee"]).select("id");
+  // Mission relancée : ses anciennes tâches (échec, aide, prise en main) sont fermées, la nouvelle course dira où elle en est
+  if (relancee?.length) await fermerTachesDeMission(supabase, user.id, id, "La mission a été relancée.");
   revalidatePath("/espace/missions");
   revalidatePath(`/espace/missions/${id}`);
 }
@@ -1903,10 +1910,12 @@ export async function verifierEtReprendreMission(id: string) {
   const { piecesALaReprise } = await import("@/lib/pieces-reprise");
   const pieces = await piecesALaReprise(supabase, m.owner_id as string, m);
   // Reprise prudente : l'état réel d'abord, jamais un dépôt au résultat incertain recommencé
-  await supabase.from("missions").update({
+  const { data: repartie } = await supabase.from("missions").update({
     statut: "en_attente", tentatives: 0, donnees, instructions: instructionsDeReprise(m.instructions as string | null), updated_at: new Date().toISOString(),
     ...(pieces ? { document_ids: pieces } : {}),
-  }).eq("id", id).eq("statut", "besoin_humain");
+  }).eq("id", id).eq("statut", "besoin_humain").select("id");
+  // L'opticien a vérifié : l'« envoi à vérifier » est réglé avec les autres tâches de la mission
+  if (repartie?.length) await fermerTachesDeMission(supabase, user.id, id, "Vous avez vérifié l’envoi : la mission a été relancée.", "verifie");
   revalidatePath("/espace/missions");
 }
 

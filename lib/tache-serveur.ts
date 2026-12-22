@@ -25,8 +25,13 @@ import { PROCEDURE_LIBRE, dossierDeDemande, ligneMissionTache, missionIdentique,
 import { concilierReponses } from "@/lib/tache-questions";
 import { CLE_DOSSIER_QUESTIONS, fusionnerReponsesDossier } from "@/lib/formulaire-taches";
 import { libellePrevue, lireLancement, maintenantParis, aLancer, prochainJour, type Lancement } from "@/lib/tache-lancement";
+import { creerTache } from "@/lib/taches-ecriture";
 
 type Db = SupabaseClient;
+
+// La création des tâches « À faire » passe par une seule fonction (anti-doublon, remplacement de l'état d'une
+// mission) : elle vit dans lib/taches-ecriture.ts (sans dépendance au serveur Next, le robot l'utilise aussi).
+export { creerTache, fermerTachesDeMission, type NouvelleTache } from "@/lib/taches-ecriture";
 
 // ------------------------------------------------------------------ Prête ou à former, pour ce magasin
 
@@ -167,7 +172,7 @@ export async function creerMissionTache(
   // Les autorisations du magasin, un seul bloc (gardeMission) : « Je m'en occupe » sur l'opération principale = pas de mission
   const garde = gardeMission(operations, parametres, autonomie, lancement?.frequence ? "planifie" : "manuel", titre);
   if (!garde.creer) {
-    await db.from("taches").insert({ owner_id: ownerId, type: "autre", source: "agent", dossier_id: dossierId, titre: `${titre} : à faire par vous`, detail: garde.message ?? "" });
+    await creerTache(db, ownerId, { type: "autre", source: "agent", dossier_id: dossierId, titre: `${titre} : à faire par vous`, detail: garde.message ?? "" });
     if (dossierId) await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot", texte: garde.message ?? "" });
     return { genre: "refus", message: garde.message ?? "" };
   }
@@ -284,7 +289,7 @@ export async function demarrerPrevue(db: Db, m: MissionPrevue, quand = new Date(
     if (arretee) {
       const dossierId = typeof m.dossier_id === "string" ? m.dossier_id : null;
       const titre = typeof m.titre === "string" && m.titre ? m.titre : "Tâche prévue";
-      await db.from("taches").insert({ owner_id: m.owner_id, type: "autre", source: "agent", dossier_id: dossierId, titre: `${titre} : à faire par vous`, detail: revue.arret });
+      await creerTache(db, m.owner_id, { type: "autre", source: "agent", dossier_id: dossierId, titre: `${titre} : à faire par vous`, detail: revue.arret });
       if (dossierId) await db.from("observations").insert({ owner_id: m.owner_id, dossier_id: dossierId, auteur: "ia", agent_id: "robot", texte: revue.arret });
     }
     return false;

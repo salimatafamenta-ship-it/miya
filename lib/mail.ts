@@ -5,6 +5,7 @@ import nodemailer from "nodemailer";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { dechiffrer } from "@/lib/crypto";
 import { conserverFichiers, executerAgent, type Fichier } from "@/lib/agents/run";
+import { creerTache } from "@/lib/taches-ecriture";
 
 const MAX_PAR_RELEVE = 20;
 const TYPES_PJ = ["application/pdf", "image/jpeg", "image/png", "image/webp", "image/gif"];
@@ -95,8 +96,8 @@ export async function releverEmails(ownerId: string): Promise<number> {
     }, { onConflict: "owner_id,message_id" }).select("id").single();
 
     if (o.action_requise && email) {
-      await admin.from("taches").insert({
-        owner_id: ownerId, type: "email", source: "email",
+      await creerTache(admin, ownerId, {
+        type: "email", source: "email",
         titre: `${o.urgence === "haute" ? "" : ""}Email ${o.categorie} : ${mail.subject ?? ""}`.slice(0, 200),
         detail: `${o.resume}\n→ ${o.action}`, lien: { email_id: email.id }, dossier_id: res.dossierId,
       });
@@ -107,8 +108,8 @@ export async function releverEmails(ownerId: string): Promise<number> {
       const stock = await executerAgent(admin, ownerId, "stock", {}, fichiers, { conserver: false });
       if (stock.ok) {
         const nb = (stock.output.montures as unknown[]).length;
-        await admin.from("taches").insert({
-          owner_id: ownerId, type: "stock", source: "email",
+        await creerTache(admin, ownerId, {
+          type: "stock", source: "email",
           titre: `${nb} monture(s) reçue(s) à ajouter au stock`,
           detail: `Bon de livraison reçu de ${expediteur}`, lien: { run_id: stock.runId, stock: stock.output },
         });

@@ -1,5 +1,6 @@
 import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { creerTache } from "@/lib/taches-ecriture";
 
 /** Message montré aux opticiens quand l'IA ne répond plus (le détail va au créateur). */
 export const SERVICE_INDISPONIBLE = "Service Miya momentanément indisponible : l'équipe Miya a été prévenue. Réessayez un peu plus tard.";
@@ -13,8 +14,8 @@ export async function alerterCreateur(titre: string, detail: string) {
     const db = createAdminClient();
     const { data } = await db.auth.admin.listUsers({ perPage: 200 });
     for (const u of (data?.users ?? []).filter((x) => x.app_metadata?.role === "admin")) {
-      const { data: deja } = await db.from("taches").select("id").eq("owner_id", u.id).eq("titre", titre).eq("statut", "a_faire").limit(1);
-      if (!deja?.length) await db.from("taches").insert({ owner_id: u.id, type: "blocage", source: "agent", titre, detail });
+      // Une seule fois tant qu'elle n'est pas traitée (même titre) : la tâche ouverte est gardée telle quelle
+      await creerTache(db, u.id, { type: "blocage", source: "agent", titre, detail }, { garder: true });
     }
   } catch (e) { console.error("Alerte créateur impossible :", e); }
 }

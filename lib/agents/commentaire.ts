@@ -16,6 +16,8 @@ import { messagePecDejaEnvoyee, pecDejaEnvoyee } from "@/lib/garde-mission";
 import { alerteOutilsAbsents, blocMoyensMissions, CONSIGNE_MOYENS, outilsAbsents, reponseSansPromesse, texteCommentaire, type AccesNomme, type MissionMoyens, type PieceNommee } from "@/lib/conversation-moyens";
 import { autresAvecMessagerie } from "@/lib/messagerie-mission";
 import { libelleEtapeDossier } from "@/lib/facture-logiciel";
+import { creerTache, fermerTachesDeMission } from "@/lib/taches-ecriture";
+import { tacheDeConversation } from "@/lib/taches-conversation";
 
 const SYSTEM = `Tâche : l'opticien vient d'écrire un commentaire dans le fil d'un dossier client.
 Tu es Miya, son assistante : lis le commentaire avec tout le contexte du dossier et AGIS.
@@ -33,7 +35,8 @@ Ce que tu peux faire (une seule action principale) :
 - "aucune" : simple note pour l'équipe, question à laquelle tu réponds, ou demande impossible.
 
 En plus, si le commentaire le dit clairement : mets à jour les champs du dossier (liste vide = rien à changer),
-change l'étape, ajoute des tâches « À faire » pour l'opticien.
+change l'étape, ajoute une tâche « À faire » pour l'opticien (au plus une : plusieurs étapes vont dans la même
+liste ; seulement pour CE dossier et CE client, jamais pour un autre client ; rien qui soit déjà dans « Tâches à faire »).
 
 Champ « reponse » : ce que tu écris dans le fil, court, en t'adressant à l'opticien (« Je relance… »,
 « C'est noté… »). Si le commentaire est une simple note entre collègues qui ne te demande rien,
@@ -167,9 +170,10 @@ export async function reagirAuCommentaire(
   if (Object.keys(appris).length) maj.champs = { ...((d.champs as Record<string, string>) ?? {}), ...appris };
   if (r.nouvelle_etape && r.nouvelle_etape !== d.etape) maj.etape = r.nouvelle_etape;
   await db.from("dossiers").update(maj).eq("id", dossierId);
-  for (const titre of r.taches_a_creer.filter((t) => t.trim())) {
-    await db.from("taches").insert({ owner_id: ownerId, dossier_id: dossierId, titre, type: "autre", source: "agent" });
-  }
+  // Au plus UNE tâche par réponse, rattachée à ce dossier, sans reprendre une tâche déjà ouverte du dossier ;
+  // « Pour information » sauf si l'opticien a demandé un rappel (lib/taches-conversation.ts)
+  const aCreer = tacheDeConversation(r.taches_a_creer, commentaire, (taches ?? []).map((t) => String(t.titre ?? "")));
+  if (aCreer) await creerTache(db, ownerId, { ...aCreer, type: "autre", source: "agent", dossier_id: dossierId });
   // Action retenue par un garde-fou : Miya a déjà dit pourquoi, sa réponse prévue (« Je lance… ») n'est pas écrite
   let retenue = false;
   // Une consigne réellement partie au robot (commandes_mission) : seule condition pour écrire « je transmets »
@@ -244,11 +248,13 @@ export async function reagirAuCommentaire(
     const autresAvant = (m.autres_acces_ids ?? []) as string[];
     const autres = await autresAvecMessagerie(db, ownerId, { type: m.type as string, titre: m.titre as string, donnees: m.donnees },
       { autres: autresAvant, principal: (m.acces_id as string | null) ?? null });
-    await db.from("missions").update({
+    const { data: repartie } = await db.from("missions").update({
       statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
       ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
       ...(autres.length !== autresAvant.length ? { autres_acces_ids: autres } : {}),
-    }).eq("id", id).eq("owner_id", ownerId).eq("statut", m.statut);
+    }).eq("id", id).eq("owner_id", ownerId).eq("statut", m.statut).select("id");
+    // Mission relancée : ses anciennes tâches (échec, aide, prise en main) sont fermées, pas supprimées
+    if (repartie?.length) await fermerTachesDeMission(db, ownerId, id, "La mission a été relancée depuis la conversation du dossier.");
   }
 }
 

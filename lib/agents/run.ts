@@ -8,6 +8,7 @@ import { z } from "zod";
 import { getAgent, ROUTEUR_SCHEMA, ROUTEUR_SYSTEM, SYSTEM_COMMUN } from "./definitions";
 import type { Contexte } from "./types";
 import { missionDemo, missionsApresAgent } from "@/lib/missions";
+import { creerTache } from "@/lib/taches-ecriture";
 import { verifierOperationVente } from "@/lib/vente-garde";
 import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { SERVICE_INDISPONIBLE, alerterCreateur } from "@/lib/alerte-createur";
@@ -350,8 +351,8 @@ export async function executerAgent(
     return { ok: true, agentId, output, runId: run?.id ?? null, dossierId, missionId };
   } catch (e) {
     await db.from("agent_runs").insert({ owner_id: ownerId, agent_id: agentId, input, statut: "erreur" });
-    await db.from("taches").insert({
-      owner_id: ownerId, type: "blocage", source: "agent", dossier_id: opts.dossierId ?? null,
+    await creerTache(db, ownerId, {
+      type: "blocage", source: "agent", dossier_id: opts.dossierId ?? null,
       titre: `${agent.titre} : je n'ai pas pu terminer`,
       detail: `${e instanceof Error ? e.message : "Erreur inconnue"}\nDemande : ${JSON.stringify(input).slice(0, 500)}`,
     });
@@ -388,8 +389,8 @@ async function tacheSiBesoin(
   ];
   const incertain = o.niveau_confiance === "faible" || o.recevable === "a_verifier";
   if (!points.length && !incertain) return;
-  await db.from("taches").insert({
-    owner_id: ownerId, type: "verification", source: "agent", dossier_id: dossierId, facture_id: factureId || null,
+  await creerTache(db, ownerId, {
+    type: "verification", source: "agent", dossier_id: dossierId, facture_id: factureId || null,
     titre: `${titreAgent}${o.client_dossier ? ` (${o.client_dossier})` : ""} : ${points.length || 1} point(s) à vérifier`,
     detail: (incertain ? ["Résultat incertain : merci de relire avant d'utiliser."] : []).concat(points).join("\n"),
     lien: { run_id: runId },
