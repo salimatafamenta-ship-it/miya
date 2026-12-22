@@ -37,7 +37,7 @@ test("autres sites du magasin : jamais d'adresse, d'identifiant, de mot de passe
   assert.doesNotMatch(texte, /jean\.dupont|XXSECRETXX|1234|https?:|spsante\.fr/);
 });
 
-test("autres sites du magasin : la messagerie seulement quand l'envoi de la facture est permis", () => {
+test("autres sites du magasin : la messagerie seulement quand elle est ouvrable (fermée pour une facturation sans envoi permis)", () => {
   const sans = autresSitesDuMagasin({ tous: acces, mission, ownerId: MAGASIN });
   assert.ok(!sans.sites.some((s) => s.id === "gmail"));
   const avec = autresSitesDuMagasin({ tous: acces, mission, ownerId: MAGASIN, messagerie: true });

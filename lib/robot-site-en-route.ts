@@ -3,7 +3,7 @@
 // moment le site rejoint la mission (missions.autres_acces_ids) et ce que Miya sait de lui arrive avec, comme au départ.
 // Les garde-fous restent ceux d'un site présent dès le départ : règle du portail (lib/facturation-portail.ts),
 // « Je valide ? » sur un site pas encore appris (lib/robot-confirmation.ts), réglages du magasin (lib/robot-garde.ts),
-// messagerie seulement si l'envoi de la facture est permis.
+// messagerie fermée seulement pour une facturation dont l'envoi de la facture n'est pas permis.
 // Fonctions pures : aucune lecture de base ici (utilisées par worker/robot.ts et le banc du robot).
 import type { DocumentationMission } from "./catalogue-mission";
 import { decisionSiteAApprendre, siteAApprendreSous, type Confirmation, type SiteAApprendre } from "./robot-confirmation";
@@ -27,12 +27,20 @@ export function trouverSite<T extends SiteMin>(nom: string, mission: readonly T[
     ?? meilleur(candidats.filter((s) => s.nom.toLowerCase().includes(n) || n.includes(s.nom.toLowerCase())));
 }
 
+/**
+ * La messagerie du magasin peut-elle être ouverte (et listée) dans cette mission ? Oui, comme avant ce lot, sauf pour
+ * une mission de facturation dont l'envoi de la facture n'est pas permis : là seulement, elle reste fermée. Hors
+ * facturation, Miya y lit un code de connexion, une ordonnance ou un accord reçus par e-mail ; tout envoi reste jugé
+ * par les réglages du magasin (deciderGeste, lib/robot-garde.ts).
+ */
+export const messagerieOuvrable = (o: { facturation: boolean; envoiFacture: boolean }) => !o.facturation || o.envoiFacture;
+
 export type DecisionOuverture = { action: "ouvrir"; ajout: boolean } | { action: "refuser"; message: string };
 
 /**
  * Ouvrir ce site ? Un site de la mission : oui. Un autre site du magasin : oui, tout de suite, sans demander (« ajout » :
  * il rejoint la mission). Jamais l'accès d'un autre magasin, ni un accès « Je ne l'utilise pas », ni la messagerie du
- * magasin quand l'envoi de la facture n'est pas permis pour cette mission.
+ * magasin quand « messagerie » est faux (messagerieOuvrable : facturation dont l'envoi de la facture n'est pas permis).
  */
 export function decisionOuvrirSite(o: { cible: SiteMin; mission: readonly { id: string }[]; ownerId: string; messagerie: boolean }): DecisionOuverture {
   if (o.mission.some((s) => s.id === o.cible.id)) return { action: "ouvrir", ajout: false };

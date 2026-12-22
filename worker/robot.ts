@@ -61,8 +61,8 @@ import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission
 import { CONSIGNE_CONSULTER_FICHE, consulterFiche } from "../lib/robot-consulter-fiche";
 import { accesDuMagasinMarques, autresSitesDuMagasin, texteAutresSites } from "../lib/robot-sites-magasin";
 import {
-  autresAccesApresAjout, consigneSiteAApprendreEnRoute, decisionOuvrirSite, gardeDuSite, journalSiteAjoute, savoirsNouveaux, siteAApprendreEnRoute,
-  sitesOuvrables, trouverSite, type DejaRecu,
+  autresAccesApresAjout, consigneSiteAApprendreEnRoute, decisionOuvrirSite, gardeDuSite, journalSiteAjoute, messagerieOuvrable, savoirsNouveaux,
+  siteAApprendreEnRoute, sitesOuvrables, trouverSite, type DejaRecu,
 } from "../lib/robot-site-en-route";
 import { nomsDuDossier } from "../lib/contexte-dossier";
 import { chargerDefautsPlateformes } from "../lib/cartes-plateformes";
@@ -1941,7 +1941,7 @@ connexion appelle enregistrer_adresse_site. Chrome remplit ensuite l'identifiant
 Comptes enregistrés (pour saisir_identifiant / saisir_mot_de_passe, donne le nom du compte quand un site en a plusieurs) : ${comptes.map((c) => `« ${c.nom} »${c.identifiant && !messageriesAjoutees.some((x) => x.id === c.id) ? ` (${c.identifiant})` : ""}${c.interface ? ` [interface ${c.interface} : ${c.interface === 1 ? "écran magasin" : "écran utilisateur"}]` : ""} sur ${hoteDe(c.url)}`).join(" ; ")}.
 Logiciel à deux écrans de connexion : sur le 1er écran (magasin) utilise compte="interface 1", sur le 2e écran (utilisateur) compte="interface 2".
 Sites de cette mission (passe de l'un à l'autre avec ouvrir_site) : ${sites.map((s) => `« ${s.nom} » (${s.type === "logiciel" ? "logiciel du magasin" : s.type === "portail_mutuelle" ? "plateforme de tiers payant" : s.type === "email" ? "messagerie du magasin" : s.type}) : ${s.url}`).join(" ; ")}.
-${texteAutresSites(autresSitesDuMagasin({ tous: tous ?? [], mission: sites, ownerId: m.owner_id, dossier: nomsDossier, connaissances: parametresMagasin?.connaissances, messagerie: envoiFacture }))}
+${texteAutresSites(autresSitesDuMagasin({ tous: tous ?? [], mission: sites, ownerId: m.owner_id, dossier: nomsDossier, connaissances: parametresMagasin?.connaissances, messagerie: messagerieOuvrable({ facturation, envoiFacture }) }))}
 L'opticien regarde ton écran en direct : va droit au but, sans commentaire inutile.
 Pour voir la page : utilise D'ABORD lire_page (texte, rapide, peu coûteux) puis agis avec cliquer / remplir / choisir.
 Ne prends une capture d'écran que si le texte ne suffit pas : image ou document scanné à lire, élément introuvable dans le
@@ -2265,9 +2265,9 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
           }
           case "ouvrir_site": {
             // Un site de la mission, ou un autre site du magasin : ouvert tout de suite, sans rien demander à l'opticien
-            // (jamais un accès « Je ne l'utilise pas », ni la messagerie quand l'envoi de la facture n'est pas permis)
+            // (jamais un accès « Je ne l'utilise pas », ni la messagerie dans une facturation dont l'envoi de la facture n'est pas permis)
             const tousCandidats = accesDuMagasinMarques(tous ?? [], { ownerId: m.owner_id, connaissances: parametresMagasin?.connaissances });
-            const ouvrable = { ownerId: m.owner_id, messagerie: envoiFacture };
+            const ouvrable = { ownerId: m.owner_id, messagerie: messagerieOuvrable({ facturation, envoiFacture }) };
             const cible = trouverSite(String(a.input.nom ?? ""), sites, tousCandidats);
             if (!cible) { texte = `Site inconnu. Sites disponibles dans le magasin : ${sitesOuvrables(sites, tousCandidats, ouvrable).join(", ")}.`; erreur = true; break; }
             const ouverture = decisionOuvrirSite({ cible, mission: sites, ...ouvrable });

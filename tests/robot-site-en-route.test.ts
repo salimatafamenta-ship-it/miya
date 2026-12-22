@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  autresAccesApresAjout, consigneSiteAApprendreEnRoute, decisionOuvrirSite, gardeDuSite, journalSiteAjoute, savoirsNouveaux, siteAApprendreEnRoute,
-  sitesOuvrables, trouverSite, type DejaRecu,
+  autresAccesApresAjout, consigneSiteAApprendreEnRoute, decisionOuvrirSite, gardeDuSite, journalSiteAjoute, messagerieOuvrable, savoirsNouveaux,
+  siteAApprendreEnRoute, sitesOuvrables, trouverSite, type DejaRecu,
 } from "../lib/robot-site-en-route";
 import { accesDuMagasinMarques } from "../lib/robot-sites-magasin";
 import { nouvelleConfirmation } from "../lib/robot-confirmation";
@@ -105,4 +105,16 @@ test("garde-fous du site : règle du portail puis « Je valide ? », pour un sit
   // Le logiciel du magasin n'est pas concerné
   assert.deepEqual(gardeDuSite({ reglePortail: regle, sitesAApprendre: [appris], site: { nom: "MyEasy", url: "https://login.myeasyoptic.com", type: "logiciel" },
     pageUrl: "https://login.myeasyoptic.com/facture", cible: { libelle: "Facturer" }, confirmation: null }), { action: "continuer", confirme: false });
+});
+
+test("messagerie du magasin : ouverte hors facturation (code, ordonnance, accord reçus par e-mail), fermée seulement pour une facturation sans envoi permis", () => {
+  // Mission de prise en charge : Miya ouvre Gmail elle-même, comme avant ce lot
+  const pec = messagerieOuvrable({ facturation: false, envoiFacture: false });
+  assert.equal(pec, true);
+  const gmail = trouverSite("Gmail", mission, magasin)!;
+  assert.deepEqual(decisionOuvrirSite({ cible: gmail, mission, ownerId: MAGASIN, messagerie: pec }), { action: "ouvrir", ajout: true });
+  assert.ok(sitesOuvrables(mission, magasin, { ownerId: MAGASIN, messagerie: pec }).includes("Gmail"));
+  // Facturation : seulement si l'envoi de la facture est permis
+  assert.equal(messagerieOuvrable({ facturation: true, envoiFacture: true }), true);
+  assert.equal(messagerieOuvrable({ facturation: true, envoiFacture: false }), false);
 });
