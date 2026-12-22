@@ -90,3 +90,8 @@ main .conf-tache.indisponible strong { color: var(--muted); }
 .conf-chercher input { width: 100%; min-width: 0; }
 .conf-liste-taches { gap: 20px; min-width: 0; }
 fieldset.conf-groupe > .conf-phrase { clear: both; font-size: 13px; line-height: 1.45; }
+
+/* Le bas d'étape (« Retour », « Suivant », « Confier à Miya ») reste visible pendant qu'on parcourt une longue liste
+   de tâches ; sur mobile, juste au-dessus de la barre de raccourcis */
+.conf-bas { position: sticky; bottom: 0; z-index: 5; background: var(--card); padding: 8px 0; }
+@media (max-width: 900px) { .conf-bas { bottom: calc(62px + env(safe-area-inset-bottom)); } }

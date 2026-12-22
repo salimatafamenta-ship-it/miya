@@ -73,6 +73,9 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
   const reglee = d.formulaire ?? null;
   const etapes = Array.from({ length: NOMBRE_ETAPES[d.genre] }, (_, i) => titreEtape(reglee, cle, i + 1));
   const intro = (n: number) => introEtape(reglee, cle, n);
+  // Créatrice : la phrase « Celles « à former » ne peuvent pas encore être confiées » ne vaut pas pour son groupe à elle
+  const intro1 = intro(1) && d.groupes.some((g) => g.rubrique === RUBRIQUE_A_FORMER.id) && /ne peuvent pas encore être confiées/.test(intro(1) ?? "")
+    ? `${intro(1)} Sauf, pour vous, celles du groupe « ${RUBRIQUE_A_FORMER.titre} », plus bas.` : intro(1);
   const h = (id: string) => habillageTache(reglee, cle, id);
   /** Un champ d'origine avec son libellé et son aide réglés ; masqué : rien. */
   const champ = (id: string, controle: ReactNode) => {
@@ -162,7 +165,7 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
           {/* 1. Quelle tâche ? / Mission */}
           <section hidden={etape !== 0} className="stack" aria-labelledby="conf-t1">
             <h2 id="conf-t1">{etapes[0]}</h2>
-            {intro(1) && <p className="muted">{intro(1)}</p>}
+            {intro1 && <p className="muted">{intro1}</p>}
             {d.recherche && <label className="champ-recherche conf-chercher">
               <Search size={20} strokeWidth={1.75} aria-hidden />
               <input type="search" value={filtre} onChange={(e) => setFiltre(e.target.value)} placeholder="Chercher une tâche"
