@@ -10,7 +10,8 @@ import "../confier/confier.css";
 import { EnvoyerApresPreparation } from "@/components/EnvoyerApresPreparation";
 import { evaluerEnvoi, lireContexteEnvoi, propsBouton, type MissionLue } from "@/lib/envoi-apres-preparation";
 import { estSansEnvoi } from "@/lib/robot-garde";
-import { libelleReglee, regleeDite } from "@/lib/fiche-dossier";
+import { libelleReglee } from "@/lib/fiche-dossier";
+import { regleesDesMissions, type MissionDeListe } from "@/lib/missions-reglees";
 
 const STATUT: Record<string, string> = {
   a_valider: "À valider", en_attente: "En file", en_cours: "En cours", prise_en_main: "À vous la main",
@@ -39,9 +40,11 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
   // Une mission prévue à une date attend son jour (« à valider » pour que le robot ne la prenne pas) : elle n'attend pas l'opticien
   const maintenant = maintenantParis();
   const prevue = (m: { statut: string; donnees: unknown }) => m.statut === "a_valider" && estPrevue(m.donnees, maintenant);
-  // Une mission que l'opticien a réglée lui-même (« C'est réglé ») n'attend plus rien de lui ; son statut reste affiché
-  const attend = (m: { statut: string; donnees: unknown }) => ATTENTION.includes(m.statut) && !prevue(m) && !regleeDite(m);
   const liste = missions ?? [];
+  // Une mission réglée (« C'est réglé », facture faite, dossier allé plus loin : même règle que la fiche du dossier)
+  // n'attend plus rien de l'opticien ; son statut reste affiché, avec la mention
+  const reglees = (await regleesDesMissions(supabase, user.id, liste as MissionDeListe[])) ?? new Map();
+  const attend = (m: { id: string; statut: string; donnees: unknown }) => ATTENTION.includes(m.statut) && !prevue(m) && !reglees.has(m.id);
   // Préparées sans envoyer, terminées : « C'est bon, envoyer » (le dossier est relu pour chacune, au plus 20)
   const candidates = liste.filter((m) => m.statut === "terminee" && estSansEnvoi(m.donnees as Record<string, unknown> | null)
     && !(m.donnees as { envoi_accorde?: unknown } | null)?.envoi_accorde).slice(0, 20);
@@ -97,7 +100,7 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
             const aVerifier = m.statut === "besoin_humain" && !!(m.donnees as { reprise?: { attente_verification?: boolean } } | null)?.reprise?.attente_verification;
             const lancement = prevue(m) ? lireLancement(m.donnees) : null;
             const envoi = envois.get(m.id);
-            const reglee = regleeDite(m);
+            const reglee = reglees.get(m.id);
             return (
               <li key={m.id}>
                 <details className="depliable" open={attend(m) || aEnvoyer(m) || undefined}>
@@ -130,7 +133,7 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
                       )}
                       {!aVerifier && !lancement && ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget"].includes(m.statut) && (
                         <form action={relancerMission.bind(null, m.id)}>
-                          <button className="btn secondaire"><Play size={18} strokeWidth={1.75} aria-hidden />{m.statut === "a_valider" ? ((m.donnees as { tache?: { en_attente?: boolean } } | null)?.tache?.en_attente ? "Lancer" : "Valider et lancer") : m.statut === "pause_budget" ? "Reprendre" : "Relancer"}</button>
+                          <button className={`btn ${reglee ? "fantome" : "secondaire"}`}><Play size={18} strokeWidth={1.75} aria-hidden />{m.statut === "a_valider" ? ((m.donnees as { tache?: { en_attente?: boolean } } | null)?.tache?.en_attente ? "Lancer" : "Valider et lancer") : m.statut === "pause_budget" ? "Reprendre" : "Relancer"}</button>
                         </form>
                       )}
                       <form action={annulerMission.bind(null, m.id)}>

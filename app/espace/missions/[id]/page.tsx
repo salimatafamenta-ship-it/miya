@@ -11,7 +11,8 @@ import { lancerPrevueMaintenant } from "../../confier/actions";
 import "../../confier/confier.css";
 import { EnvoyerApresPreparation } from "@/components/EnvoyerApresPreparation";
 import { evaluerMission, propsBouton } from "@/lib/envoi-apres-preparation";
-import { libelleReglee, regleeDite } from "@/lib/fiche-dossier";
+import { libelleReglee } from "@/lib/fiche-dossier";
+import { regleesDesMissions, type MissionDeListe } from "@/lib/missions-reglees";
 
 const dateCourte = (iso: string) => {
   const d = new Date(iso);
@@ -24,7 +25,7 @@ export default async function MissionPage({ params, searchParams }: { params: Pr
   const etat = await etatMission(id);
   if (!etat) notFound();
   const { supabase, user } = await requireUser();
-  const { data: m } = await supabase.from("missions").select("dossier_id, statut, donnees").eq("id", id).maybeSingle();
+  const { data: m } = await supabase.from("missions").select("id, type, titre, dossier_id, statut, donnees, created_at, updated_at").eq("id", id).maybeSingle();
   // Mission prévue à une date : « à valider » tant que son jour n'est pas venu (le robot ne la prend pas)
   const lancement = m?.statut === "a_valider" && estPrevue(m.donnees, maintenantParis()) ? lireLancement(m.donnees) : null;
   // Réponses aux questions ajoutées par la créatrice (Dossier existant, Tâche du magasin) ; la consigne pour Miya n'est pas affichée
@@ -33,8 +34,9 @@ export default async function MissionPage({ params, searchParams }: { params: Pr
   const envoi = await evaluerMission(supabase, user.id, id);
   const bouton = envoi ? propsBouton(envoi.mission, envoi.evaluation) : null;
   const accorde = envoi?.evaluation.cas === "deja_accorde" ? envoi.evaluation.le : null;
-  // L'opticien a réglé lui-même ce que la mission devait faire : son statut reste, la mention le dit
-  const reglee = m ? regleeDite({ statut: m.statut as string, donnees: m.donnees }) : null;
+  // Mission réglée (« C'est réglé », facture faite, dossier allé plus loin : même règle que la fiche du dossier) : son
+  // statut reste, la mention le dit
+  const reglee = m ? (await regleesDesMissions(supabase, user.id, [m as MissionDeListe]))?.get(m.id as string) ?? null : null;
   return (
     <div className="page">
       <div className="section-tete">

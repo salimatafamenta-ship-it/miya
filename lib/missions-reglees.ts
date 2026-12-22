@@ -4,7 +4,7 @@
 // La règle « mission réglée » elle-même est dans lib/fiche-dossier.ts (missionReglee).
 // Toute lecture et toute écriture sont limitées au magasin (owner_id) et au dossier donné.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { STATUTS_ARRETES, factureFaitePour, missionReglee, regleeEnregistree, type FactureReelle, type MissionAReglee } from "./fiche-dossier";
+import { STATUTS_ARRETES, factureFaitePour, missionReglee, regleeEnregistree, type FactureReelle, type MissionAReglee, type MissionReglee } from "./fiche-dossier";
 import { ETAPES_AVANT_FACTURE, estMissionFacturation } from "./facture-logiciel";
 import { etapesSuivies } from "./processus/suivi";
 import { entrainementAutorise } from "./procedures/entrainement";
@@ -134,6 +134,34 @@ export async function reglerMissionsFacturation(db: SupabaseClient, ownerId: str
   }
 }
 
+/** Une mission lue dans une liste : colonnes, et `donnees` complètes ou lues à plat. */
+export type MissionDeListe = MissionAReglee & { id: string; dossier_id: string | null };
+
+/**
+ * Les missions arrêtées réglées parmi `missions`, avec la règle de la fiche du dossier (missionReglee) : l'étape et les
+ * factures de leurs dossiers sont lues, dans ce magasin seulement. Sans dossier, seul « C'est réglé » compte. Rend
+ * null si une lecture échoue (rien n'est alors dit réglé par erreur).
+ */
+export async function regleesDesMissions(db: SupabaseClient, ownerId: string, missions: readonly MissionDeListe[]): Promise<Map<string, MissionReglee> | null> {
+  const arretees = missions.filter((m) => (STATUTS_ARRETES as readonly string[]).includes(m.statut));
+  const dossiers = [...new Set(arretees.map((m) => m.dossier_id).filter((x): x is string => !!x))];
+  const [{ data: etapes, error: ed }, { data: factures, error: ef }] = dossiers.length ? await Promise.all([
+    db.from("dossiers").select("id, etape").eq("owner_id", ownerId).in("id", dossiers),
+    db.from("factures").select("dossier_id, numero, statut, details, created_at").eq("owner_id", ownerId).in("dossier_id", dossiers),
+  ]) : [{ data: [], error: null }, { data: [], error: null }];
+  if (ed || ef) return null;
+  const etapeDe = new Map(((etapes ?? []) as { id: string; etape: string }[]).map((d) => [d.id, d.etape]));
+  const reglees = new Map<string, MissionReglee>();
+  for (const m of arretees) {
+    const r = missionReglee(m, {
+      etape: (m.dossier_id && etapeDe.get(m.dossier_id)) || "",
+      factures: ((factures ?? []) as (FactureReelle & { dossier_id: string | null })[]).filter((f) => !!m.dossier_id && f.dossier_id === m.dossier_id),
+    });
+    if (r) reglees.set(m.id, r);
+  }
+  return reglees;
+}
+
 /**
  * Nettoyage de « À traiter » : les tâches d'état ouvertes des missions réglées sont fermées (statut « fait »,
  * lien.ferme_auto, lien.raison = la raison du réglage). Même règle que la fiche du dossier (missionReglee) : facture
@@ -152,23 +180,9 @@ export async function fermerTachesMissionsReglees(db: SupabaseClient, ownerId: s
       .select("id, type, titre, statut, dossier_id, created_at, updated_at, numero:donnees->>numero, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, vente_point:donnees->vente->point->>id, reglee:donnees->reglee")
       .eq("owner_id", ownerId).in("id", ids).in("statut", [...STATUTS_ARRETES]);
     if (em || !missions?.length) return 0;
-    const arretees = missions as (MissionAReglee & { id: string; dossier_id: string | null })[];
-    const dossiers = [...new Set(arretees.map((m) => m.dossier_id).filter((x): x is string => !!x))];
-    const [{ data: etapes, error: ed }, { data: factures, error: ef }] = dossiers.length ? await Promise.all([
-      db.from("dossiers").select("id, etape").eq("owner_id", ownerId).in("id", dossiers),
-      db.from("factures").select("dossier_id, numero, statut, details, created_at").eq("owner_id", ownerId).in("dossier_id", dossiers),
-    ]) : [{ data: [], error: null }, { data: [], error: null }];
-    if (ed || ef) return 0;
-    const etapeDe = new Map(((etapes ?? []) as { id: string; etape: string }[]).map((d) => [d.id, d.etape]));
-    const reglees = new Map<string, string>();
-    for (const m of arretees) {
-      // Sans dossier, seul « C'est réglé » compte (aucune étape ni facture à lire)
-      const r = missionReglee(m, {
-        etape: (m.dossier_id && etapeDe.get(m.dossier_id)) || "",
-        factures: ((factures ?? []) as (FactureReelle & { dossier_id: string | null })[]).filter((f) => f.dossier_id === m.dossier_id),
-      });
-      if (r) reglees.set(m.id, r.raison);
-    }
+    const trouvees = await regleesDesMissions(db, ownerId, missions as MissionDeListe[]);
+    if (!trouvees) return 0;
+    const reglees = new Map([...trouvees].map(([idMission, r]) => [idMission, r.raison]));
     const fermetures = fermeturesMissionsReglees(taches, reglees);
     return fermetures.length ? await appliquerFermetures(db, ownerId, taches, fermetures, quand) : 0;
   } catch {
