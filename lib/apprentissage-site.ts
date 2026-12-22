@@ -114,6 +114,15 @@ export function apprentissagesDeMission(sites: readonly SiteAApprendre[], etapes
   return r;
 }
 
+/**
+ * Les sites où Miya a fait un envoi pendant la mission (option envoisSur de apprentissagesDeMission). Un bouton qui
+ * nomme l'opération (« Envoyer la demande ») suffit ; un bouton général (« Valider », « Envoyer », « Confirmer »)
+ * compte seulement si le dépôt est prouvé (numéro, document ou écran de confirmation). Sinon, rien n'est affirmé.
+ */
+export function sitesDEnvoi(gestes: readonly { site: string; sur?: boolean }[], depotProuve: boolean): string[] {
+  return [...new Set(gestes.filter((g) => g.sur || depotProuve).map((g) => g.site))];
+}
+
 /** Les genres de sites dont une proposition devient la version d'une fiche de La norme : plateformes et mutuelles. */
 const GENRES_FICHE = new Set(["portail_mutuelle", "plateforme", "mutuelle"]);
 

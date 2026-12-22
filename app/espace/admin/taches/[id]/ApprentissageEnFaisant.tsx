@@ -29,7 +29,7 @@ export function ApprentissageEnFaisant({ pageId, propositions, note = false }: {
           <h3>Ce que Miya a retenu en faisant le dossier {p.client}</h3>
           <p className="muted">
             Sur {p.a.plateforme}{p.a.action ? `, pour « ${p.a.action} »` : ""}{date(p.a.le)}.{" "}
-            {p.a.envoi_fait || p.a.envoi_valide ? "Miya a fait l’envoi elle-même pendant cette mission." : "Aucun envoi fait pendant cette mission : relisez ces étapes, elles s’arrêtent peut-être avant l’envoi."}
+            {p.a.envoi_fait || p.a.envoi_valide ? "Miya a fait l’envoi elle-même pendant cette mission." : "Miya n’a pas repéré avec certitude d’envoi pendant cette mission : vérifiez sur le site avant de refaire quoi que ce soit, et relisez ces étapes, elles s’arrêtent peut-être avant l’envoi."}
             {" "}Les valeurs saisies, les choix dans les listes, les noms, les numéros, les dates et les montants sont masqués : relisez quand même chaque ligne avant de valider.
           </p>
           <ol>{p.a.etapes.map((e, i) => <li key={i}>{e}</li>)}</ol>

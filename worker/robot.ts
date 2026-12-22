@@ -54,7 +54,7 @@ import {
   confirmationAuDemarrage, confirmationDe, confirmationEnFin, confirmationUtilisee, siteAApprendreSous, sitesAApprendreDe, valideeAncienne,
   type Confirmation,
 } from "../lib/robot-confirmation";
-import { ajouterEtape, apprentissagesDeMission, etapesApprisesDe, motsDuClient, nomsDesChamps, siteAFormer, texteDuClic, type EtapeApprise } from "../lib/apprentissage-site";
+import { ajouterEtape, apprentissagesDeMission, etapesApprisesDe, motsDuClient, nomsDesChamps, siteAFormer, sitesDEnvoi, texteDuClic, type EtapeApprise } from "../lib/apprentissage-site";
 import { etapeDeLaQuestion, rappelQuestion, suiteAttente, textesQuestion, type Question } from "../lib/robot-question";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
 import { CONSIGNE_CONSULTER_FICHE, consulterFiche } from "../lib/robot-consulter-fiche";
@@ -2639,7 +2639,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         ? await db.from("dossiers").select("titre, champs").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle()
         : { data: null };
       apprises = apprentissagesDeMission(sitesAApprendre, etapesApprises,
-        motsDuClient(d?.titre as string | undefined, ...nomsDesChamps(d?.champs)), maintenant, { envoisSur: gestesEngages.filter((g) => g.sur).map((g) => g.site) });
+        motsDuClient(d?.titre as string | undefined, ...nomsDesChamps(d?.champs)), maintenant, { envoisSur: sitesDEnvoi(gestesEngages, !!preuve) });
     }
     const repriseFin = statut !== "terminee"
       ? memoriserReprise(finRetenue?.resume ?? humain ?? "Arrêt ou échec en cours de mission", { journal, telecharges, consignes, sensibles, tours: toursFaits, gestes: gestesReprise, du_logiciel: duLogiciel })

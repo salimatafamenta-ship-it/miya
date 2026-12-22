@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   ajouterEtape, apprentissagesDe, apprentissagesDeMission, etapesAEcrire, etapesApprisesDe, masquer, motsDuClient, nomsDesChamps, pourLaPage,
-  resultatValide, siteAFormer, texteDuClic, type EtapeApprise,
+  resultatValide, siteAFormer, sitesDEnvoi, texteDuClic, type EtapeApprise,
 } from "../lib/apprentissage-site";
 import type { SiteAApprendre } from "../lib/robot-confirmation";
 
@@ -122,4 +122,21 @@ test("relecture : les gestes d'avant une pause de la mission sont repris", () =>
   assert.deepEqual(etapesApprisesDe([{ plateforme: "SP Santé", texte: "Ouvrir le site SP Santé" }, { plateforme: "", texte: "x" }, "n'importe quoi"]),
     [{ plateforme: "SP Santé", texte: "Ouvrir le site SP Santé" }]);
   assert.deepEqual(etapesApprisesDe(undefined), []);
+});
+
+test("relecture : « envoi fait » avec un bouton général (« Valider », « Envoyer »…) seulement si le dépôt est prouvé", () => {
+  const gestes = [
+    { site: "SP Santé", sur: false, libelle: "Valider" },
+    { site: "Almerys", sur: true, libelle: "Envoyer la demande" },
+    { site: "Almerys", sur: true, libelle: "Envoyer la demande" },
+  ];
+  // Sans preuve de dépôt : seul le bouton qui nomme l'opération compte ; « Valider » n'affirme rien
+  assert.deepEqual(sitesDEnvoi(gestes, false), ["Almerys"]);
+  // Dépôt prouvé (numéro, document ou écran de confirmation) : le « Valider » final compte aussi
+  assert.deepEqual(sitesDEnvoi(gestes, true), ["SP Santé", "Almerys"]);
+  assert.deepEqual(sitesDEnvoi([], true), []);
+  const [p] = apprentissagesDeMission([SP], [{ plateforme: "SP Santé", texte: "Cliquer sur « Valider »" }], [], LE, { envoisSur: sitesDEnvoi(gestes, true) });
+  assert.equal(p.envoi_fait, true);
+  const [q] = apprentissagesDeMission([SP], [{ plateforme: "SP Santé", texte: "Cliquer sur « Valider »" }], [], LE, { envoisSur: sitesDEnvoi(gestes, false) });
+  assert.equal(q.envoi_fait, undefined);
 });
