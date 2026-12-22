@@ -5,7 +5,9 @@ import { creerTache } from "@/lib/taches-ecriture";
 import { blocRegles, etapesDe, procedureDepuisEtapes, sitesComplementairesDe, type MiniTache } from "@/lib/taches-miya";
 import { choisirVersion, lignesRegles, reponsesDesFiches, type VersionAction } from "@/lib/versions-action";
 import { avecReglagesDeBase, demanderSiNouveau, type Connaissances } from "@/lib/connaissances-serveur";
-import { chargerDefautsPlateformes } from "@/lib/cartes-plateformes";
+import { chargerDefautsPlateformes, chargerFacturationPortail } from "@/lib/cartes-plateformes";
+import { donneesAvecReglePortail, instructionsAvecFacturationPortail, regleFacturationPortail, type ReglePortail } from "@/lib/facturation-portail";
+import { estMissionFacturation, portailALaReprise } from "@/lib/facture-logiciel";
 import { contexteDossier, MAX_PIECES_MISSION, nomsDuDossier, venteDuDossier, type PecMission } from "@/lib/contexte-dossier";
 import { gardeMission, instructionsSavoir, messageDejaEnCours, messagePecDejaEnvoyee, operationsDuSavoir, pecDejaEnvoyee, type OperationsMission } from "@/lib/garde-mission";
 import { sujetsDe } from "@/lib/connaissances";
@@ -201,16 +203,23 @@ export async function missionDepuisSavoir(
   const autres = await autresAvecMessagerie(db, ownerId, {
     type: "executer_savoir_faire", titre: sf.titre, donnees: { savoir_faire_id: sf.id, ...(choixVente ? { vente: choixVente } : {}) },
   }, { autres: [...autresSet], principal: sf.acces_id, magasin: { parametres, autonomie: (mag?.autonomie as string | null) ?? null } });
+  // Plateforme où l'opticien facture lui-même (« Qui facture sur le portail », La norme) : la mission de facturation fait
+  // la facture dans le logiciel, relève les valeurs et ne facture jamais sur le portail (consigne en tête des instructions,
+  // règle gardée dans donnees pour le garde-fou du robot et l'enregistrement de la facture)
+  const donneesFacture = { savoir_faire_id: sf.id, ...(choixVente ? { vente: choixVente } : {}) };
+  const portail = missionQuiFacture({ type: "executer_savoir_faire", titre: sf.titre, donnees: donneesFacture })
+    ? regleFacturationPortail(noms, (await chargerFacturationPortail(db)) ?? []) : null;
   const { data, error } = await db.from("missions").insert({
     ...(options.id ? { id: options.id } : {}),
     owner_id: ownerId, acces_id: sf.acces_id, autres_acces_ids: autres, type: "executer_savoir_faire", dossier_id: dossierId,
     document_ids: pieces,
     titre: sf.titre,
-    instructions: instructionsSavoir({
+    instructions: instructionsAvecFacturationPortail(instructionsSavoir({
       titre: sf.titre, procedure: [options.pointDeDepart?.consigne, complete?.procedure || sf.procedure].filter(Boolean).join("\n"), contexte: texte, source: contexte ? "opticien" : "dossier",
       autorisations: garde?.consignes, methodes: complete?.methodes,
-    }),
-    donnees: { savoir_faire_id: sf.id, origine, ...(choixVente ? { vente: choixVente } : {}), ...(complete?.versions.length ? { versions: complete.versions } : {}) },
+    }), portail),
+    donnees: { savoir_faire_id: sf.id, origine, ...(choixVente ? { vente: choixVente } : {}), ...(complete?.versions.length ? { versions: complete.versions } : {}),
+      ...(portail ? { facturation_portail: portail } : {}) },
     statut: garde ? garde.statut : "en_attente",
   }).select("id").single();
   // Deux clics sur la même étape : la mission existe déjà sous cet identifiant, c'est elle qui est suivie
@@ -218,6 +227,54 @@ export async function missionDepuisSavoir(
   return (data?.id as string) ?? null;
 }
 
+/**
+ * La mission facture-t-elle dans le logiciel ? Lecture du site (estMissionFacturation) : une vente « À facturer » garde
+ * son choix dans les missions lancées ensuite depuis le dossier, mais un suivi des paiements, une annulation ou une
+ * commande ne facture pas (la lecture du robot, estMissionDeFacturation, les compte : la consigne leur ferait refaire
+ * une facture).
+ */
+export function missionQuiFacture(m: { type: string; titre?: string | null; donnees?: unknown }): boolean {
+  return estMissionFacturation(m);
+}
+
+/**
+ * À la relance d'une mission de facturation d'un dossier : « Qui facture sur le portail » relu aujourd'hui pour la
+ * plateforme du dossier (le réglage a pu changer, ou la mission a été créée avant lui). Une mission qui ne facture pas
+ * et porte encore la règle la perd ({ regle: null }). Rend null quand rien n'est à revoir : mission sans dossier, qui
+ * ne facture pas et n'a pas la règle, ou lecture impossible (rien n'est alors changé). Lecture limitée au magasin `ownerId`.
+ */
+export async function facturationPortailALaRelance(db: SupabaseClient, ownerId: string, m: {
+  type: string; titre?: string | null; donnees?: unknown; instructions?: string | null; dossier_id?: string | null;
+}): Promise<{ regle: ReglePortail | null } | null> {
+  const revoir = portailALaReprise(m);
+  if (!revoir) return null;
+  if (revoir === "retirer") return { regle: null };
+  const [{ data: dossier, error }, { data: pecs }] = await Promise.all([
+    db.from("dossiers").select("champs").eq("id", m.dossier_id).eq("owner_id", ownerId).maybeSingle(),
+    db.from("prises_en_charge").select("organisme, plateforme").eq("dossier_id", m.dossier_id).eq("owner_id", ownerId)
+      .order("created_at", { ascending: false }).limit(1),
+  ]);
+  if (error || !dossier) return null;
+  const cartes = await chargerFacturationPortail(db);
+  if (!cartes) return null;
+  return { regle: regleFacturationPortail(nomsDuDossier(dossier.champs, ((pecs ?? [])[0] as PecMission | undefined) ?? null), cartes) };
+}
+
+/**
+ * Ce qu'une reprise de mission écrit pour « Qui facture sur le portail » : les instructions (déjà préparées pour la
+ * reprise) avec la consigne relue, ou sans elle, et `donnees` avec la règle du jour (null : `donnees` ne change pas).
+ * Lecture impossible : les instructions données et aucun changement de `donnees`. À appeler par tout chemin de reprise.
+ */
+export async function repriseAvecFacturationPortail(db: SupabaseClient, ownerId: string, m: {
+  type: string; titre?: string | null; donnees?: unknown; instructions?: string | null; dossier_id?: string | null;
+}, instructions: string | null): Promise<{ instructions: string | null; donnees: Record<string, unknown> | null }> {
+  const portail = await facturationPortailALaRelance(db, ownerId, m);
+  if (!portail) return { instructions, donnees: null };
+  return {
+    instructions: instructions == null && !portail.regle ? instructions : instructionsAvecFacturationPortail(instructions, portail.regle),
+    donnees: donneesAvecReglePortail(m.donnees, portail.regle),
+  };
+}
 
 /** Heure, jour de semaine (1 = lundi) et jour du mois, à l'heure de Paris. */
 function maintenantParis() {

@@ -12,6 +12,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { PARCOURS } from "./departs";
 import { numeroValable } from "./robot-resultat";
+import { regleDeMission, valeursPortail, type ValeursPortail } from "./facturation-portail";
 
 /** Étapes du dossier qui précèdent la facture (même liste que lib/facture-emission.ts, qui la réexporte). */
 export const ETAPES_AVANT_FACTURE = ["processus", "pec_a_faire", "devis", "commande", "a_facturer"];
@@ -62,6 +63,18 @@ export function estMissionFacturation(m: MissionAFacturer): boolean {
   return texte(m.vente_choix ?? vente.choix) === "facturer" || texte(m.vente_point ?? objet(vente.point).id) === "facturer";
 }
 
+/**
+ * À la reprise d'une mission d'un dossier, « Qui facture sur le portail » : « relire » le réglage pour une mission de
+ * facturation (estMissionFacturation) ; « retirer » la règle d'une autre mission qui la porte encore (sa consigne
+ * demande de faire la facture : un suivi des paiements ou une annulation ne doit jamais refaire une facture) ; null
+ * quand rien n'est à revoir.
+ */
+export function portailALaReprise(m: MissionAFacturer & { instructions?: string | null; dossier_id?: string | null }): "relire" | "retirer" | null {
+  if (!m.dossier_id) return null;
+  if (estMissionFacturation(m)) return "relire";
+  return regleDeMission(m.donnees, m.instructions) ? "retirer" : null;
+}
+
 /** Un mot qui dit que le numéro voisin n'est pas celui d'une facture. */
 const AUTRE_NUMERO = /prise en charge|\bpec\b|commande|dossier|devis|adh[ée]rent|accord|ordonnance|\bfse\b|\blot\b/i;
 
@@ -109,9 +122,15 @@ export function dateEmissionDeMission(m: { resultat?: unknown; updated_at?: stri
 export type MissionLueFacture = MissionAFacturer & {
   id: string; owner_id?: string | null; dossier_id: string | null; statut: string;
   resultat?: unknown; numero?: string | null; created_at?: string | null; updated_at?: string | null;
+  /** Lecture à plat de `donnees.facturation_portail` : plateforme où l'opticien facture lui-même (lib/facturation-portail.ts). */
+  facturation_portail?: unknown;
 };
 export type FactureExistante = { owner_id?: string | null; dossier_id: string | null; numero: string; statut: string; details?: unknown };
-export type FactureRetrouvee = { ownerId: string; dossierId: string; numero: string; date: string; missionId: string };
+export type FactureRetrouvee = {
+  ownerId: string; dossierId: string; numero: string; date: string; missionId: string;
+  /** Plateforme où l'opticien facture lui-même : ce qu'il devra saisir sur le portail (valeurs non relevées : vides). */
+  portail?: ValeursPortail;
+};
 
 /** Le numéro d'une facture tel que le logiciel le connaît : son numéro, ou celui du logiciel noté à la confirmation. */
 const numerosDe = (f: FactureExistante) => [f.numero, texte(objet(f.details).numero_logiciel)].filter(Boolean).map(compact);
@@ -139,7 +158,9 @@ export function facturesRetrouvees(
     if (duDossier.some((f) => f.statut === "brouillon")) continue;
     if (duDossier.some((f) => numerosDe(f).includes(compact(numero)) || texte(objet(f.details).mission_id) === m.id)) continue;
     if (sortie.some((s) => s.ownerId === m.owner_id && s.dossierId === m.dossier_id && compact(s.numero) === compact(numero))) continue;
-    sortie.push({ ownerId: m.owner_id, dossierId: m.dossier_id, numero, date: dateEmissionDeMission(m), missionId: m.id });
+    const regle = regleDeMission({ facturation_portail: m.facturation_portail ?? objet(m.donnees).facturation_portail });
+    sortie.push({ ownerId: m.owner_id, dossierId: m.dossier_id, numero, date: dateEmissionDeMission(m), missionId: m.id,
+      ...(regle ? { portail: valeursPortail(m.resultat, regle) } : {}) });
   }
   return sortie;
 }
@@ -189,6 +210,10 @@ export type FactureLogiciel = {
   /** Mission qui a rendu le numéro (chemin automatique). */ missionId?: string | null;
   par: "robot" | "opticien";
   /** Date d'envoi à la mutuelle, si l'opticien dit l'avoir déjà envoyée. */ envoyeeLe?: string | null;
+  /**
+   * Plateforme où l'opticien facture lui-même sur le portail : la facture attend qu'il le fasse (`details.transmission =
+   * "portail_opticien"`), avec ce qu'il devra saisir (`details.portail`).
+   */ portail?: ValeursPortail | null;
 };
 export type Enregistrement = { ok: true; id: string } | { ok: false; message: string };
 
@@ -209,6 +234,7 @@ export function ligneFactureLogiciel(ownerId: string, f: FactureLogiciel, client
       ...(montant == null ? { montant_a_completer: true } : {}),
       envoi_mutuelle: f.envoyeeLe ? "envoyee" : "a_faire",
       ...(f.envoyeeLe ? { envoyee_le: f.envoyeeLe } : {}),
+      ...(f.portail ? { transmission: "portail_opticien", portail: f.portail } : {}),
     },
   };
 }
@@ -244,7 +270,8 @@ export async function enregistrerFactureLogiciel(db: SupabaseClient, ownerId: st
   }
   await db.from("dossiers").update({ etape: "facture" })
     .eq("id", f.dossierId).eq("owner_id", ownerId).in("etape", ETAPES_AVANT_FACTURE);
-  const complement = [ligne.details.montant_a_completer ? "Montant à compléter" : "", f.envoyeeLe ? "" : "Pas encore envoyée à la mutuelle"].filter(Boolean).join(", ");
+  const complement = [ligne.details.montant_a_completer ? "Montant à compléter" : "",
+    f.envoyeeLe ? "" : f.portail ? `À facturer par vous sur ${f.portail.plateforme}` : "Pas encore envoyée à la mutuelle"].filter(Boolean).join(", ");
   await db.from("observations").insert({
     owner_id: ownerId, dossier_id: f.dossierId, auteur: "ia", agent_id: "robot",
     texte: (f.par === "robot"
@@ -273,7 +300,7 @@ export const FILTRE_MISSIONS_FACTURATION = [
 export async function retrouverFacturesLogiciel(db: SupabaseClient, ownerId: string | null, dossierId?: string | null): Promise<number> {
   const lire = (filtrees: boolean) => {
     let qm = db.from("missions")
-      .select("id, owner_id, dossier_id, statut, type, titre, resultat, created_at, updated_at, numero:donnees->>numero, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, vente_point:donnees->vente->point->>id")
+      .select("id, owner_id, dossier_id, statut, type, titre, resultat, created_at, updated_at, numero:donnees->>numero, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, vente_point:donnees->vente->point->>id, facturation_portail:donnees->facturation_portail")
       .in("statut", STATUTS_FACTURE_RETROUVEE).in("type", ["facturer_logiciel", "executer_savoir_faire"])
       .not("dossier_id", "is", null).not("resultat->>numero", "is", null);
     // Seulement les missions qui peuvent facturer : les demandes de PEC et les commandes, qui rendent aussi un numéro,
@@ -298,7 +325,7 @@ export async function retrouverFacturesLogiciel(db: SupabaseClient, ownerId: str
   if (ef) return 0;
   let enregistrees = 0;
   for (const r of facturesRetrouvees(missions, (factures ?? []) as FactureExistante[], (pecs ?? []) as { owner_id: string | null; dossier_id: string | null; numero: string | null }[])) {
-    const e = await enregistrerFactureLogiciel(db, r.ownerId, { dossierId: r.dossierId, numero: r.numero, date: r.date, missionId: r.missionId, par: "robot" });
+    const e = await enregistrerFactureLogiciel(db, r.ownerId, { dossierId: r.dossierId, numero: r.numero, date: r.date, missionId: r.missionId, par: "robot", portail: r.portail ?? null });
     if (e.ok) enregistrees++;
   }
   return enregistrees;
@@ -311,6 +338,42 @@ export const FACTURE_PAS_ENVOYEE = "Facturé · pas encore envoyé";
 
 type FactureEnvoi = { statut: string; details?: unknown };
 
+// Plateforme où l'opticien facture lui-même (Mercer Pro Santé) : deux étapes bien distinctes.
+// Étape 1 : la facture est faite dans le logiciel (`details.transmission = "portail_opticien"`, `envoi_mutuelle =
+// "a_faire"`) ; étape 2 : l'opticien la facture sur le portail (« Facturé sur <Plateforme> »), ce qui vaut envoi.
+
+/** Valeur de `details.transmission` pour une facture que l'opticien facture lui-même sur le portail. */
+export const TRANSMISSION_PORTAIL_OPTICIEN = "portail_opticien";
+
+/** La facture est-elle à facturer par l'opticien sur un portail (ou déjà facturée par lui) ? */
+export const factureParPortailOpticien = (details: unknown) => objet(details).transmission === TRANSMISSION_PORTAIL_OPTICIEN;
+
+/** Le nom de la plateforme où l'opticien facture cette facture (`details.portail.plateforme`), ou « la plateforme ». */
+export function plateformeDeFacture(details: unknown): string {
+  return texte(objet(objet(details).portail).plateforme) || "la plateforme";
+}
+
+/** La facture attend que l'opticien la facture sur le portail : le nom de la plateforme, sinon null. */
+export function plateformeAFacturer(f: FactureEnvoi): string | null {
+  if (["brouillon", "annulee"].includes(f.statut)) return null;
+  const d = objet(f.details);
+  return d.envoi_mutuelle === "a_faire" && factureParPortailOpticien(d) ? plateformeDeFacture(d) : null;
+}
+
+/** « Facturé sur le logiciel · à facturer sur Mercer Pro Santé » : étape 1 faite, étape 2 à faire par l'opticien. */
+export const libelleAFacturerSur = (plateforme: string) => `Facturé sur le logiciel · à facturer sur ${plateforme}`;
+
+/**
+ * Le libellé « Facturé » d'un dossier dont une facture n'est pas encore partie : « Facturé sur le logiciel · à facturer
+ * sur <Plateforme> » (l'opticien facture lui-même sur le portail) avant « Facturé · pas encore envoyé » (envoi par
+ * e-mail) ; null quand tout est parti (« Facturé · attente paiement »).
+ */
+export function libelleFactureNonEnvoyee(factures: readonly FactureEnvoi[]): string | null {
+  const plateforme = factures.map(plateformeAFacturer).find(Boolean);
+  if (plateforme) return libelleAFacturerSur(plateforme);
+  return factureNonEnvoyee(factures) ? FACTURE_PAS_ENVOYEE : null;
+}
+
 /**
  * Le dossier a une facture émise que rien ne dit envoyée (`details.envoi_mutuelle = "a_faire"`). Les factures
  * d'avant ce réglage (sans `envoi_mutuelle`) ne sont jamais concernées : elles gardent leur affichage.
@@ -321,13 +384,25 @@ export function factureNonEnvoyee(factures: readonly FactureEnvoi[]): boolean {
 
 /** Le libellé de l'étape d'un dossier : « Facturé · pas encore envoyé » au lieu de « Facturé · attente paiement » si besoin. */
 export function libelleEtapeDossier(etape: string, libelles: Record<string, string>, factures: readonly FactureEnvoi[]): string {
-  if (etape === "facture" && factureNonEnvoyee(factures)) return FACTURE_PAS_ENVOYEE;
+  if (etape === "facture") {
+    const nonEnvoyee = libelleFactureNonEnvoyee(factures);
+    if (nonEnvoyee) return nonEnvoyee;
+  }
   return libelles[etape] ?? etape;
 }
 
 /** La ligne « Envoi » d'une facture enregistrée ici, ou null pour les autres (affichage d'avant). */
 export function envoiMutuelle(details: unknown): { valeur: string; detail?: string } | null {
   const d = objet(details);
+  if (factureParPortailOpticien(d)) {
+    const p = plateformeDeFacture(d);
+    if (d.envoi_mutuelle === "a_faire") return { valeur: `À facturer par vous sur ${p}`, detail: "Faite dans le logiciel. Le délai de paiement et les relances partiront de la date de facturation sur la plateforme" };
+    if (d.envoi_mutuelle === "envoyee") {
+      const le = texte(d.envoyee_le);
+      return { valeur: le ? `Facturé sur ${p} le ${le.split("-").reverse().join("/")}` : `Facturé sur ${p}`,
+        ...(d.montant_a_completer === true ? { detail: "Pas de relance tant que le montant n’est pas complété" } : {}) };
+    }
+  }
   if (d.envoi_mutuelle === "a_faire") return { valeur: "Pas encore envoyée à la mutuelle", detail: "Le délai de paiement et les relances partiront de la date d’envoi" };
   if (d.envoi_mutuelle === "envoyee") {
     const le = texte(d.envoyee_le);
@@ -347,6 +422,61 @@ export function envoiEnregistre(f: { statut: string; details?: unknown }, envoye
   const d = objet(f.details);
   if (d.envoi_mutuelle !== "a_faire") return { erreur: "Cette facture n’attend pas d’envoi : rechargez la page pour voir son état." };
   return { details: { ...d, envoi_mutuelle: "envoyee", envoyee_le: envoyeeLe }, echeance: d.montant_a_completer === true ? null : echeanceApresEnvoi(envoyeeLe) };
+}
+
+/**
+ * Une facture déjà enregistrée « pas encore envoyée » (par e-mail), que l'opticien doit en fait facturer lui-même sur
+ * une plateforme (facture retrouvée avant ce réglage, ou mauvais bouton choisi) : peut-elle passer à l'étape 2 ?
+ */
+export function peutPasserSurPlateforme(f: { statut: string; details?: unknown }): boolean {
+  const d = objet(f.details);
+  return !["brouillon", "annulee"].includes(f.statut) && d.envoi_mutuelle === "a_faire" && !factureParPortailOpticien(d);
+}
+
+/**
+ * La mise à jour qui la fait passer « à facturer sur <Plateforme> » : `details.transmission` et `details.portail`
+ * fusionnés (rien d'autre n'est retiré), et plus d'échéance tant que l'opticien n'a pas facturé sur le portail.
+ */
+export function passageSurPlateforme(f: { statut: string; details?: unknown }, portail: ValeursPortail): { details: Record<string, unknown>; echeance: null } | { erreur: string } {
+  if (!peutPasserSurPlateforme(f)) return { erreur: "Cette facture n’attend pas d’envoi : rechargez la page pour voir son état." };
+  return { details: { ...objet(f.details), transmission: TRANSMISSION_PORTAIL_OPTICIEN, portail }, echeance: null };
+}
+
+/**
+ * La note écrite dans la conversation du dossier quand l'opticien indique l'envoi : « Facturé sur Mercer Pro Santé
+ * par l'opticien le 22/12/2026 » pour une facture qu'il facture lui-même sur le portail, sinon l'envoi à la mutuelle.
+ */
+export function noteEnvoi(numero: string, envoyeeLe: string, details: unknown): string {
+  const le = envoyeeLe.split("-").reverse().join("/");
+  return factureParPortailOpticien(details)
+    ? `Facturé sur ${plateformeDeFacture(details)} par l'opticien le ${le} (facture n°${numero}).`
+    : `Facture n°${numero} envoyée à la mutuelle le ${le} (indiqué par l'opticien).`;
+}
+
+/**
+ * Parmi ces dossiers, le libellé « Facturé » de ceux dont une facture émise n'est pas encore partie
+ * (libelleFactureNonEnvoyee), pour les listes. Lecture limitée au magasin ; en cas d'erreur, aucun dossier
+ * (l'affichage d'avant reste).
+ */
+export async function libellesFactureNonEnvoyee(db: SupabaseClient, ownerId: string | null, dossierIds: readonly string[]): Promise<Map<string, string>> {
+  const ids = [...new Set(dossierIds.filter(Boolean))];
+  const parDossier = new Map<string, FactureEnvoi[]>();
+  for (let i = 0; i < ids.length; i += 200) {
+    let q = db.from("factures").select("dossier_id, statut, details").in("dossier_id", ids.slice(i, i + 200))
+      .eq("details->>envoi_mutuelle", "a_faire");
+    if (ownerId) q = q.eq("owner_id", ownerId);
+    const { data, error } = await q;
+    if (error) return new Map();
+    for (const f of (data ?? []) as { dossier_id: string | null; statut: string; details?: unknown }[]) {
+      if (f.dossier_id) parDossier.set(f.dossier_id, [...(parDossier.get(f.dossier_id) ?? []), f]);
+    }
+  }
+  const sortie = new Map<string, string>();
+  for (const [id, factures] of parDossier) {
+    const libelle = libelleFactureNonEnvoyee(factures);
+    if (libelle) sortie.set(id, libelle);
+  }
+  return sortie;
 }
 
 /**

@@ -4,6 +4,7 @@
 // carte « Première fois avec … ») : la réponse du magasin, si elle existe, gagne toujours.
 // Pas d'import serveur : utilisé aussi par le robot.
 import { OPTIONS_PLATEFORME, slug } from "./connaissances";
+import { CLE_FACTURATION_PORTAIL, type CarteFacturationPortail } from "./facturation-portail";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = { from: (t: string) => any };
@@ -106,6 +107,25 @@ export async function chargerDefautsPlateformes(db: Db): Promise<Record<string, 
     const noms = new Map<string, string>([...(pl.data ?? []), ...(mu.data ?? [])].map((x: { id: string; nom: string }) => [x.id, x.nom]));
     return defautsConnaissances((c.data ?? []) as Carte[], (p.data ?? []) as Process[], noms);
   } catch { return {}; }
+}
+
+/**
+ * Les cartes des plateformes du catalogue commun dont « Qui facture sur le portail » est réglé (lib/facturation-portail.ts),
+ * avec le nom de la plateforme. Règle générale de la créatrice : la réponse d'un magasin ne compte pas ici.
+ * null si la lecture échoue (l'appelant ne change alors rien à ce qui existe) ; [] si rien n'est réglé.
+ */
+export async function chargerFacturationPortail(db: Db): Promise<CarteFacturationPortail[] | null> {
+  try {
+    const [c, pl] = await Promise.all([
+      db.from("cartes_catalogue").select("plateforme_id, reponses").not("plateforme_id", "is", null),
+      db.from("plateformes_tp").select("id, nom").is("owner_id", null),
+    ]);
+    if (c.error || pl.error) return null;
+    const noms = new Map<string, string>(((pl.data ?? []) as { id: string; nom: string }[]).map((x) => [x.id, x.nom]));
+    return ((c.data ?? []) as { plateforme_id: string; reponses: unknown }[])
+      .filter((x) => !vide((x.reponses as Record<string, unknown> | null)?.[CLE_FACTURATION_PORTAIL]))
+      .map((x) => ({ plateforme_id: x.plateforme_id, nom: noms.get(x.plateforme_id) ?? null, reponses: x.reponses }));
+  } catch { return null; }
 }
 
 /** Réponses connues d'un magasin, avec les réglages de base là où il n'a rien répondu. */

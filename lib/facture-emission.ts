@@ -7,7 +7,10 @@
 // Testé dans tests/facture-emission.test.ts.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { numeroValable } from "./robot-resultat";
-import { ETAPES_AVANT_FACTURE, retrouverFacturesLogiciel } from "./facture-logiciel";
+import { ETAPES_AVANT_FACTURE, plateformeAFacturer, retrouverFacturesLogiciel, TRANSMISSION_PORTAIL_OPTICIEN } from "./facture-logiciel";
+import { accordPropose, donneesAvecReglePortail, instructionsAvecFacturationPortail, regleFacturationPortail, type ReglePortail } from "./facturation-portail";
+import { chargerFacturationPortail } from "./cartes-plateformes";
+import { nomsDuDossier, type PecMission } from "./contexte-dossier";
 
 /** Étapes du dossier qui précèdent la facture : seules celles-ci passent à « Facturé · attente paiement ». */
 export { ETAPES_AVANT_FACTURE };
@@ -58,15 +61,34 @@ export function emissionDe(f: FactureBrouillon, numeroLogiciel: string, aujourdh
   const delai = f.date_emission && f.echeance
     ? Math.round((new Date(`${f.echeance}T00:00:00Z`).getTime() - new Date(`${f.date_emission}T00:00:00Z`).getTime()) / JOUR)
     : null;
+  const d = objet(f.details);
+  // Plateforme où l'opticien facture lui-même : pas d'échéance avant qu'il ait facturé sur le portail (étape 2), et la
+  // date de délivrance est celle de la facture quand rien d'autre n'a été relevé
+  const portail = d.transmission === TRANSMISSION_PORTAIL_OPTICIEN && d.envoi_mutuelle === "a_faire";
+  const delivrance = portail && !(typeof objet(d.portail).date_delivrance === "string" && (objet(d.portail).date_delivrance as string).trim());
   return {
     id: f.id, owner_id: f.owner_id ?? null, dossier_id: f.dossier_id, numero: f.numero, numeroLogiciel, missionId,
     maj: {
       statut: "emise", date_emission: aujourdhui,
-      echeance: delai != null && Number.isFinite(delai) ? decaler(aujourdhui, Math.max(0, delai)) : f.echeance ?? null,
-      details: { ...objet(f.details), numero_logiciel: numeroLogiciel, emise_le: aujourdhui,
-        ...(missionId ? { mission_facturation: missionId } : { confirmee_par: "opticien" }) },
+      echeance: portail ? null : delai != null && Number.isFinite(delai) ? decaler(aujourdhui, Math.max(0, delai)) : f.echeance ?? null,
+      details: { ...d, numero_logiciel: numeroLogiciel, emise_le: aujourdhui,
+        ...(missionId ? { mission_facturation: missionId } : { confirmee_par: "opticien" }),
+        ...(delivrance ? { portail: { ...objet(d.portail), date_delivrance: aujourdhui } } : {}) },
     },
   };
+}
+
+/**
+ * Les `details` d'une facture préparée par Miya pour un dossier dont la plateforme est réglée « L'opticien facture
+ * lui-même sur le portail » : la facture attendra l'étape 2 (« Facturé sur <Plateforme> ») et entrera dans la liste
+ * « À facturer sur les plateformes ». N° d'accord : celui de la demande du dossier ; montant : la part mutuelle prévue ;
+ * date de délivrance : celle de l'émission (vide tant que la facture n'est pas émise). Sans règle : inchangés.
+ */
+export function detailsAvecPortail(details: Record<string, unknown>, regle: ReglePortail | null, accord: string, emiseLe: string | null): Record<string, unknown> {
+  if (!regle) return details;
+  const part = Number(details.part_mutuelle);
+  return { ...details, envoi_mutuelle: "a_faire", transmission: TRANSMISSION_PORTAIL_OPTICIEN,
+    portail: { plateforme: regle.plateforme, accord, date_delivrance: emiseLe ?? "", montant: Number.isFinite(part) && part > 0 ? part : null } };
 }
 
 /**
@@ -105,11 +127,13 @@ export async function appliquerEmission(db: SupabaseClient, e: Emission, proprie
   if (!e.dossier_id) return true;
   await db.from("dossiers").update({ etape: "facture" })
     .eq("id", e.dossier_id).eq("owner_id", proprietaire).in("etape", ETAPES_AVANT_FACTURE);
+  const aFacturerSur = plateformeAFacturer({ statut: "emise", details: e.maj.details });
   await db.from("observations").insert({
     owner_id: proprietaire, dossier_id: e.dossier_id, auteur: "ia", agent_id: "robot",
-    texte: e.missionId
+    texte: (e.missionId
       ? `Facture ${e.numero} créée dans le logiciel du magasin (n° ${e.numeroLogiciel}) : elle est maintenant émise.`
-      : `Facture ${e.numero} confirmée par l'opticien dans le logiciel du magasin (n° ${e.numeroLogiciel}) : elle est maintenant émise.`,
+      : `Facture ${e.numero} confirmée par l'opticien dans le logiciel du magasin (n° ${e.numeroLogiciel}) : elle est maintenant émise.`)
+      + (aFacturerSur ? ` À facturer par vous sur ${aFacturerSur} (liste « À facturer sur les plateformes »).` : ""),
   });
   return true;
 }
@@ -148,6 +172,17 @@ async function emettreBrouillons(db: SupabaseClient, ownerId: string | null, dos
     if (proprietaire && await appliquerEmission(db, e, proprietaire)) emises++;
   }
   return emises;
+}
+
+/** Consigne et règle « Qui facture sur le portail » ajoutées à une mission pas encore commencée, du magasin `ownerId`. */
+async function ajouterReglePortail(db: SupabaseClient, ownerId: string, missionId: string, regle: ReglePortail): Promise<void> {
+  const PAS_COMMENCEE = ["a_valider", "en_attente"];
+  const { data: m } = await db.from("missions").select("instructions, donnees, statut").eq("id", missionId).eq("owner_id", ownerId).maybeSingle();
+  if (!m || !PAS_COMMENCEE.includes(m.statut as string)) return;
+  await db.from("missions").update({
+    instructions: instructionsAvecFacturationPortail(m.instructions as string | null, regle),
+    donnees: donneesAvecReglePortail(m.donnees, regle) ?? m.donnees,
+  }).eq("id", missionId).eq("owner_id", ownerId).in("statut", PAS_COMMENCEE);
 }
 
 /** Statuts d'une mission de facturation qui n'avance plus : l'opticien peut alors confirmer la facture lui-même. */
@@ -201,12 +236,17 @@ export async function preparerFacture(db: SupabaseClient, ownerId: string, p: {
 }, lancer: (numero: string) => Promise<string | null>): Promise<string | null> {
   const { dossierId, donnees: o } = p;
   let garanties = false;
+  // Plateforme du dossier réglée « L'opticien facture lui-même sur le portail » (La norme) : règle et n° d'accord
+  let portail: ReglePortail | null = null;
+  let accord = "";
   if (dossierId) {
-    const [{ data: brouillons }, { data: missions }, { data: dossier }] = await Promise.all([
+    const [{ data: brouillons }, { data: missions }, { data: dossier }, { data: pecs }] = await Promise.all([
       db.from("factures").select("numero").eq("owner_id", ownerId).eq("dossier_id", dossierId).eq("statut", "brouillon"),
       db.from("missions").select("statut, numero:donnees->>numero").eq("owner_id", ownerId).eq("dossier_id", dossierId)
         .eq("type", "facturer_logiciel").neq("statut", "annulee"),
       db.from("dossiers").select("champs").eq("owner_id", ownerId).eq("id", dossierId).maybeSingle(),
+      db.from("prises_en_charge").select("organisme, plateforme, numero_pec, statut, created_at").eq("owner_id", ownerId).eq("dossier_id", dossierId)
+        .order("created_at", { ascending: false }).limit(20),
     ]);
     const attente = factureEnAttente((brouillons ?? []) as { numero: string }[], (missions ?? []) as { statut: string; numero: string | null }[]);
     if (attente) {
@@ -215,6 +255,11 @@ export async function preparerFacture(db: SupabaseClient, ownerId: string, p: {
       return null;
     }
     garanties = venteAvecGaranties(dossier?.champs);
+    if (dossier) {
+      const cartes = await chargerFacturationPortail(db);
+      portail = regleFacturationPortail(nomsDuDossier(dossier.champs, ((pecs ?? [])[0] as PecMission | undefined) ?? null), cartes ?? []);
+      if (portail) accord = accordPropose((pecs ?? []) as Parameters<typeof accordPropose>[0], portail.plateforme);
+    }
   }
   const annee = new Date().getFullYear();
   const { count } = await db.from("factures").select("id", { count: "exact", head: true })
@@ -224,12 +269,16 @@ export async function preparerFacture(db: SupabaseClient, ownerId: string, p: {
   const { data: facture } = await db.from("factures").insert({
     owner_id: ownerId, dossier_id: dossierId, numero, client_nom: String(o.client_nom ?? p.client),
     montant_ttc: o.total_ttc, part_secu: o.part_secu, part_mutuelle: o.part_mutuelle,
-    reste_a_charge: o.reste_a_charge, echeance, details: o,
+    reste_a_charge: o.reste_a_charge, echeance: portail ? null : echeance,
+    details: detailsAvecPortail(o, portail, accord, garanties ? new Date().toISOString().slice(0, 10) : null),
     statut: garanties ? "emise" : "brouillon",
   }).select("id").single();
   if (!facture) return null;
 
   const missionId = await lancer(numero);
+  // La mission « Facturer et télétransmettre » d'un tel dossier reçoit la consigne (ne jamais facturer sur le portail)
+  // et la règle (garde-fou du robot), écrites juste après sa création, tant que le robot ne l'a pas commencée
+  if (portail && missionId) await ajouterReglePortail(db, ownerId, missionId, portail);
   if (garanties) {
     if (dossierId) await db.from("dossiers").update({ etape: "facture" }).eq("id", dossierId).eq("owner_id", ownerId);
   } else if (!missionId) {

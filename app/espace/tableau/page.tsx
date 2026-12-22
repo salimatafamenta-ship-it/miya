@@ -8,6 +8,7 @@ import { ListePaginee } from "@/components/ListePaginee";
 import { Tache, type TacheRow } from "@/components/Tache";
 import { lancerTacheMiya, releverMaintenant, supprimerDoublons } from "../actions";
 import { ETAPE_LIBELLE } from "@/lib/dossiers";
+import { libellesFactureNonEnvoyee } from "@/lib/facture-logiciel";
 import { messageTacheSansAcces } from "@/lib/acces-tableau";
 import { chercherDossiers, RESULTATS_RECHERCHE } from "../confier/recherche";
 import "./tableau.css";
@@ -24,9 +25,11 @@ const jour = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "2-digit",
 
 export default async function TableauDeBord({ searchParams }: { searchParams: Promise<{ manque?: string; motif?: string; tache?: string; dossier?: string }> }) {
   const { manque, motif, tache, dossier } = await searchParams;
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
   // « Dossier existant » : recherche parmi les dossiers du magasin (nom du client ou n° de PEC), les plus récents d'abord
   const { recherche, trouves, erreur: erreurRecherche } = await chercherDossiers(supabase, dossier ?? "");
+  // « Facturé » pas encore parti : « Facturé · pas encore envoyé » ou « Facturé sur le logiciel · à facturer sur … »
+  const etapesFacture = await libellesFactureNonEnvoyee(supabase, user.id, (trouves ?? []).filter((d) => d.etape === "facture").map((d) => d.id));
   // Les tâches de Miya publiées « à la demande » : ce que l'opticien peut lancer d'ici
   const { data: tachesMiya } = await supabase.from("savoir_faire").select("id, titre, site, description")
     .eq("publie", true).eq("declencheur", "manuel").order("titre");
@@ -114,7 +117,7 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
                       <li key={d.id}>
                         <span className="ligne-texte">
                           <strong>{d.titre}</strong>
-                          <small>{d.type ?? "Lunettes"}{d.parent_id ? " (sous-dossier)" : ""} · {ETAPE_LIBELLE[d.etape] ?? d.etape} · mis à jour le {jour(d.updated_at)}</small>
+                          <small>{d.type ?? "Lunettes"}{d.parent_id ? " (sous-dossier)" : ""} · {etapesFacture.get(d.id) ?? ETAPE_LIBELLE[d.etape] ?? d.etape} · mis à jour le {jour(d.updated_at)}</small>
                         </span>
                         <span className="confier-liens">
                           <Link href={`/espace/confier/dossier?dossier=${d.id}`} className="btn primaire petit">Confier une tâche <ChevronRight size={16} strokeWidth={1.75} aria-hidden /></Link>

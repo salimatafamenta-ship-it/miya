@@ -1859,7 +1859,13 @@ export async function relancerMission(id: string) {
   const { prevueParFormulaire } = await import("@/lib/mission-prevue");
   if (geste?.etat !== "demandee" && prevueParFormulaire({ statut: m.statut as string, donnees: m.donnees })) {
     const { demarrerPrevue } = await import("@/lib/tache-serveur");
-    await demarrerPrevue(supabase, { id: m.id as string, owner_id: user.id, donnees: m.donnees, instructions: m.instructions, dossier_id: m.dossier_id, titre: m.titre },
+    // Facturation d'un dossier sur une plateforme où l'opticien facture lui-même : la consigne et la règle partent avec
+    // elle, écrites par demarrerPrevue dans la même mise à jour (lecture impossible : rien ne change)
+    const { repriseAvecFacturationPortail } = await import("@/lib/savoirs");
+    const portailPrevue = await repriseAvecFacturationPortail(supabase, m.owner_id as string,
+      m as Parameters<typeof repriseAvecFacturationPortail>[2], (m.instructions as string | null) ?? null);
+    await demarrerPrevue(supabase, { id: m.id as string, owner_id: user.id, donnees: portailPrevue.donnees ?? m.donnees,
+      instructions: portailPrevue.instructions ?? m.instructions, dossier_id: m.dossier_id, titre: m.titre },
       new Date(), { feuVert: true });
     revalidatePath("/espace/missions");
     revalidatePath(`/espace/missions/${id}`);
@@ -1879,14 +1885,22 @@ export async function relancerMission(id: string) {
   // pièce ajoutée par l'opticien) : rien n'est retiré, seulement ce dossier et ce magasin
   const { piecesALaReprise } = await import("@/lib/pieces-reprise");
   const pieces = await piecesALaReprise(supabase, m.owner_id as string, m);
+  // Plateforme où l'opticien facture lui-même (« Qui facture sur le portail », La norme) : la consigne et la règle sont
+  // relues à chaque relance (réglage changé depuis, ou mission créée avant lui). Lecture impossible : rien ne change.
+  const { facturationPortailALaRelance } = await import("@/lib/savoirs");
+  const { donneesAvecReglePortail, instructionsAvecFacturationPortail } = await import("@/lib/facturation-portail");
+  const portail = await facturationPortailALaRelance(supabase, m.owner_id as string, m);
+  const instructionsLues = estUneReprise(m) ? instructionsDeReprise(m.instructions as string | null) : (m.instructions as string | null);
+  const instructions = portail ? instructionsAvecFacturationPortail(instructionsLues, portail.regle) : instructionsLues;
+  const donnees = (portail ? donneesAvecReglePortail(accord.donnees ?? donneesLues, portail.regle) : null) ?? accord.donnees;
   // Mission déjà commencée : consulter d'abord l'état réel, ne jamais recommencer un dépôt au résultat incertain.
   // Le statut lu est revérifié : deux reprises simultanées n'en font qu'une.
   const { data: relancee } = await supabase.from("missions").update({
     statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
-    ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
+    ...(estUneReprise(m) || instructions !== m.instructions ? { instructions } : {}),
     ...(autres.length !== autresAvant.length ? { autres_acces_ids: autres } : {}),
     ...(pieces ? { document_ids: pieces } : {}),
-    ...accord,
+    ...(donnees ? { donnees } : {}),
   }).eq("id", id).eq("statut", m.statut).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget", "annulee"]).select("id");
   // Mission relancée : ses anciennes tâches (échec, aide, prise en main) sont fermées, la nouvelle course dira où elle en est
   if (relancee?.length) await fermerTachesDeMission(supabase, user.id, id, "La mission a été relancée.");
@@ -1900,7 +1914,7 @@ export async function relancerMission(id: string) {
  */
 export async function verifierEtReprendreMission(id: string) {
   const { supabase, user } = await requireUser();
-  const { data: m } = await supabase.from("missions").select("owner_id, statut, donnees, instructions, type, dossier_id, document_ids").eq("id", id).maybeSingle();
+  const { data: m } = await supabase.from("missions").select("owner_id, statut, donnees, instructions, type, titre, dossier_id, document_ids").eq("id", id).maybeSingle();
   if (!m || m.statut !== "besoin_humain") return;
   const donnees = { ...((m.donnees ?? {}) as Record<string, unknown>) };
   const reprise = donnees.reprise as Record<string, unknown> | undefined;
@@ -1909,9 +1923,16 @@ export async function verifierEtReprendreMission(id: string) {
   // Les documents actuels du dossier rejoignent les pièces de la mission (comme relancerMission)
   const { piecesALaReprise } = await import("@/lib/pieces-reprise");
   const pieces = await piecesALaReprise(supabase, m.owner_id as string, m);
+  // Plateforme où l'opticien facture lui-même : consigne et règle relues, comme à la relance
+  const { facturationPortailALaRelance } = await import("@/lib/savoirs");
+  const { donneesAvecReglePortail, instructionsAvecFacturationPortail } = await import("@/lib/facturation-portail");
+  const portail = await facturationPortailALaRelance(supabase, m.owner_id as string, m);
+  const instructions = instructionsDeReprise(m.instructions as string | null);
   // Reprise prudente : l'état réel d'abord, jamais un dépôt au résultat incertain recommencé
   const { data: repartie } = await supabase.from("missions").update({
-    statut: "en_attente", tentatives: 0, donnees, instructions: instructionsDeReprise(m.instructions as string | null), updated_at: new Date().toISOString(),
+    statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
+    donnees: (portail ? donneesAvecReglePortail(donnees, portail.regle) : null) ?? donnees,
+    instructions: portail ? instructionsAvecFacturationPortail(instructions, portail.regle) : instructions,
     ...(pieces ? { document_ids: pieces } : {}),
   }).eq("id", id).eq("statut", "besoin_humain").select("id");
   // L'opticien a vérifié : l'« envoi à vérifier » est réglé avec les autres tâches de la mission

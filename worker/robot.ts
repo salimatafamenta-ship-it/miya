@@ -49,6 +49,7 @@ import {
 } from "../lib/robot-onglets";
 import { estFacture, factureDejaJointe, factureFournie, idsDuLogiciel, ouvreNouveauMessage, refusAbandonSansFacture, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
 import { piecesALaReprise } from "../lib/pieces-reprise";
+import { estBoutonFacturationPortail, journalRefusFacturationPortail, messageRefusFacturationPortail, regleDeMission, surSiteDeLaPlateforme } from "../lib/facturation-portail";
 import { etapeDeLaQuestion, rappelQuestion, suiteAttente, textesQuestion, type Question } from "../lib/robot-question";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
 import { chargerDefautsPlateformes } from "../lib/cartes-plateformes";
@@ -648,6 +649,9 @@ async function executerMission(m: MissionAvecBail) {
   // Mission qui facture dans le logiciel (départ « À facturer », parcours « Vente prête à facturer »…) : la facture
   // produite par le logiciel est gardée dans le dossier, et peut partir depuis la messagerie du magasin si c'est permis
   const facturation = estMissionDeFacturation(m);
+  // Plateforme où l'opticien facture lui-même (« Qui facture sur le portail », La norme) : écrite par le site dans
+  // donnees.facturation_portail (ou lue dans la consigne des instructions). Sur son portail, aucun clic de facturation.
+  const reglePortail = regleDeMission(donnees, m.instructions);
   const parcours = typeof donnees.savoir_faire_id === "string" ? donnees.savoir_faire_id : null;
   const validationReprise = validationALaReprise(donnees.validation_geste, new Date().toISOString());
   if (validationReprise.change && !demo) {
@@ -1058,6 +1062,14 @@ async function executerMission(m: MissionAvecBail) {
    */
   const garde = async (cible: CibleEcran, clics = 1): Promise<string | null> => {
     if (!cible.libelle) return null;
+    // Plateforme facturée par l'opticien : « Facturer », « Facturer PEC », la confirmation de facturation… ne se cliquent
+    // jamais sur son portail, quels que soient les réglages. Le refus ne rend pas la mission « préparée » : elle se
+    // termine avec les valeurs relevées.
+    if (reglePortail && surSiteDeLaPlateforme(site, page.url(), reglePortail) && estBoutonFacturationPortail(cible.libelle, cible.ecran)) {
+      journal.push({ t: new Date().toISOString(), texte: journalRefusFacturationPortail(reglePortail, cible.libelle) });
+      await diffuser();
+      return messageRefusFacturationPortail(reglePortail, cible.libelle);
+    }
     // Nouveau message dans la messagerie : il n'a pas encore la facture, il faudra la joindre avant « Envoyer »
     if (factureJointe && site.type === "email" && ouvreNouveauMessage(cible.libelle)) noterFactureJointe(false);
     const geste = gesteEngageant({
