@@ -25,7 +25,7 @@ import { Rangee, ranger } from "./Rangee";
 import { CommandeVerres } from "./CommandeVerres";
 import { Mesures } from "./Mesures";
 import { ContexteMiya, type MarqueMiya, type PreremplissageVente } from "./contexte-conversation";
-import { pieceDejaLa, type ValeursDossier } from "@/lib/changer-tache";
+import { pieceDejaLa, type PaireEnregistree, type ValeursDossier } from "@/lib/changer-tache";
 
 /** Un choix de « Où en est le dossier ? » tel que le magasin le voit (choixPourMagasin : code et lignes de la créatrice). */
 export type DepartVente = ChoixPropose;
@@ -50,6 +50,8 @@ export type DossierAChanger = {
   valeurs: ValeursDossier;
   /** Noms et types des pièces déjà rangées dans le dossier (elles restent, rien n'est à redéposer). */
   pieces: string[]; typesPieces: string[];
+  /** Paires de verres enregistrées (« Miya commande les verres »). */
+  paires?: PaireEnregistree[];
 };
 
 const I = { size: 20, strokeWidth: 1.75, "aria-hidden": true } as const;
@@ -96,10 +98,11 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
   // confier, tant que l'opticien ne l'a pas choisie lui-même dans « Où en est le dossier ? »
   const [choisiParOpticien, setChoisiParOpticien] = useState(false);
   const [tacheConfirmee, setTacheConfirmee] = useState(false);
-  const [commandePartie, setCommandePartie] = useState("");
+  // « Changer de tâche » : la réponse enregistrée à « La commande est-elle déjà partie ? » (choix 5), sinon « Je ne sais pas »
+  const [commandePartie, setCommandePartie] = useState((choixLu || donnees.choixInitial) === "commande" ? lu.commande_partie ?? "" : "");
   const [type, setType] = useState<string>(lu.type ?? "Lunettes");
   const [optique, setOptique] = useState<string>(lu.type_optique ?? TYPES_OPTIQUES[0]);
-  const [avecLentilles, setAvecLentilles] = useState(false);
+  const [avecLentilles, setAvecLentilles] = useState(lu.avec_lentilles === "on");
   const [couverture, setCouverture] = useState<string>(lu.couverture ?? h.couverture);
   const [garanties, setGaranties] = useState(dossier ? lu.rechercher_garanties ?? "" : "");
   const [mutuelle, setMutuelle] = useState(org?.mutuelle ?? "");
@@ -112,6 +115,16 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
   const relire = () => { if (form.current) setInstant(lire(form.current)); };
   useEffect(relire, [page, choix, type, couverture, responsable, plateforme, deuxieme]);
   const v = instant.v;
+  // Après une réponse du serveur (une erreur à corriger), React vide le formulaire : la saisie est gardée, sinon un nouvel
+  // envoi enregistrerait une fiche presque vide (et, pour « Changer de tâche », l'écrirait dans le dossier). Écouteur du
+  // navigateur : React ignore ses propres gestionnaires pendant qu'il applique ce changement.
+  useEffect(() => {
+    const f = form.current;
+    if (!f) return;
+    const garder = (e: Event) => e.preventDefault();
+    f.addEventListener("reset", garder);
+    return () => f.removeEventListener("reset", garder);
+  }, []);
 
   // Conversation : les champs non pilotés reçoivent leur valeur une fois, à l'ouverture ; les pièces du client rejoignent
   // « Documents » comme si l'opticien les avait déposées. Une valeur sans champ affiché pour ce départ est montrée à part.
@@ -157,7 +170,11 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
     // Une plateforme enregistrée hors de la liste devient « Autre » avec son nom
     const valeurs = { ...(org?.plateformeAutre ? { plateforme_autre: org.plateformeAutre } : {}), ...dossier.valeurs };
     for (const [nom, valeur] of Object.entries(valeurs)) {
-      if (PILOTES.has(nom) || posees.current.has(nom)) continue;
+      if (PILOTES.has(nom)) continue;
+      // Un champ retiré de l'écran (sous-page masquée selon le départ, champ conditionnel) reçoit de nouveau la valeur
+      // du dossier quand il réapparaît, au lieu de revenir vide ou à l'habitude du magasin
+      if (!f.elements.namedItem(nom)) { posees.current.delete(nom); continue; }
+      if (posees.current.has(nom)) continue;
       if (poserValeur(f, nom, valeur)) { posees.current.add(nom); change = true; }
     }
     if (change) relire();
@@ -583,7 +600,7 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
           </>)}
 
           {section("apres_accord.commande", <>
-            {lunettes ? <CommandeVerres responsable={responsable} modifier={setResponsable} habitude={marque("responsable", responsable, h.responsable)} />
+            {lunettes ? <CommandeVerres responsable={responsable} modifier={setResponsable} habitude={marque("responsable", responsable, h.responsable)} paires={dossier?.paires} />
               : <p className="vente-aide">Lentilles ou autre équipement : la commande suit les autorisations du magasin.</p>}
             {((lunettes && responsable === RESPONSABLES_VERRES[2]) || existant.commande) && <Rangee className="champs-2 vente-encadre">
               <ChampVente id="commande.fournisseur"><input name="commande_fournisseur" autoComplete="off" /></ChampVente>
@@ -755,7 +772,10 @@ function poserValeur(f: HTMLFormElement, nom: string, valeur: string | string[])
   let pose = false;
   for (const c of cases) {
     if (c instanceof HTMLInputElement && (c.type === "checkbox" || c.type === "radio")) {
-      c.checked = c.type === "checkbox" && c.value === "on" ? valeurs.includes("on") : valeurs.includes(c.value);
+      const voulu = c.type === "checkbox" && c.value === "on" ? valeurs.includes("on") : valeurs.includes(c.value);
+      // Une case cochée par un clic : l'écran en est prévenu (une question à choix multiple requise compte ses cases)
+      if (c.type === "checkbox" && c.checked !== voulu && !c.disabled) c.click();
+      c.checked = voulu;
       pose = true;
     } else if ((c instanceof HTMLInputElement && c.type !== "file" && c.type !== "hidden") || c instanceof HTMLTextAreaElement || c instanceof HTMLSelectElement) {
       c.value = valeurs[0] ?? "";
