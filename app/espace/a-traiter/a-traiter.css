@@ -38,9 +38,16 @@
 .att-compte { font-size:14px; }
 .att-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .att-actions .btn { display:inline-flex; align-items:center; gap:6px; }
+/* Sous 900 px, la barre de raccourcis du bas est fixe : la barre de sélection reste au-dessus */
+@media (max-width:900px){ .att-barre { bottom:calc(72px + env(safe-area-inset-bottom)); } }
 @media (max-width:560px){
-  .att-groupe { padding:12px; }
-  .att-barre { bottom:8px; padding:12px; }
+  .att-groupe { padding:12px 8px; }
+  .att-ligne { gap:0; }
+  /* Le titre prend toute la largeur ; la date et la corbeille passent dessous, à droite */
+  .att-une .tache .tache-head { flex-wrap:wrap; align-items:center; }
+  .att-une .tache .tache-ouvrir { flex:1 1 100%; }
+  .att-une .tache .tache-head > .row { margin-left:auto; }
+  .att-barre { padding:10px 12px; gap:6px 8px; }
   .att-actions { width:100%; }
   .att-actions .btn { flex:1 1 140px; justify-content:center; }
 }
