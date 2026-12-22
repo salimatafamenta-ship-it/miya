@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import { ETAPE_LIBELLE } from "../lib/dossiers";
 import {
   envoiEnregistre, envoiMutuelle, FACTURE_PAS_ENVOYEE, libelleAFacturerSur, libelleEtapeDossier, libelleFactureNonEnvoyee,
-  libellesFactureNonEnvoyee, ligneFactureLogiciel, noteEnvoi, plateformeAFacturer,
+  libellesFactureNonEnvoyee, ligneFactureLogiciel, noteEnvoi, passageSurPlateforme, peutPasserSurPlateforme, plateformeAFacturer,
 } from "../lib/facture-logiciel";
+import { detailsAvecPortail, emissionDe } from "../lib/facture-emission";
 import { accordPropose, plateformeProposee, portailSaisi, type CarteFacturationPortail } from "../lib/facturation-portail";
 
 const MERCER = "c15f083f-e90b-4656-9105-000a731d8d09";
@@ -98,4 +99,41 @@ test("Listes de dossiers : libellé par dossier, lecture limitée au magasin, ri
   assert.equal(libelles.get("d2"), FACTURE_PAS_ENVOYEE);
   assert.ok(filtres.some(([c, v]) => c === "owner_id" && v === "o1"));
   assert.equal((await libellesFactureNonEnvoyee({ from: () => requete(true) } as never, "o1", ["d1"])).size, 0);
+});
+
+test("Facture déjà enregistrée « pas encore envoyée » (n°5438) : elle passe « à facturer sur Mercer », sans seconde facture", () => {
+  const ancienne = { statut: "emise", details: { origine: "logiciel", numero_logiciel: "5438", envoi_mutuelle: "a_faire", mission_id: "m1" } };
+  assert.equal(peutPasserSurPlateforme(ancienne), true);
+  const maj = passageSurPlateforme(ancienne, portail);
+  assert.ok(!("erreur" in maj));
+  // Tout le reste est gardé ; plus d'échéance tant que l'opticien n'a pas facturé sur le portail
+  assert.deepEqual(maj, { details: { ...ancienne.details, transmission: "portail_opticien", portail }, echeance: null });
+  assert.equal(plateformeAFacturer({ statut: "emise", details: maj.details }), "Mercer Pro Santé");
+  // Déjà sur une plateforme, déjà envoyée, brouillon ou annulée : refusé
+  for (const f of [aFacturer, { statut: "emise", details: { envoi_mutuelle: "envoyee" } }, { statut: "emise", details: {} },
+    { ...ancienne, statut: "brouillon" }, { ...ancienne, statut: "annulee" }]) {
+    assert.equal(peutPasserSurPlateforme(f), false);
+    assert.ok("erreur" in passageSurPlateforme(f, portail));
+  }
+});
+
+test("Facture préparée par Miya (« Facturer et télétransmettre ») sur une plateforme réglée « L'opticien » : à facturer sur la plateforme une fois émise", () => {
+  const regle = { par: "opticien" as const, plateforme: "Mercer Pro Santé", noms: ["Mercer Pro Santé"] };
+  const o = { client_nom: "SACKO Maka", total_ttc: 420, part_mutuelle: 300 };
+  const details = detailsAvecPortail(o, regle, "AC-778", null);
+  assert.deepEqual(details, { ...o, envoi_mutuelle: "a_faire", transmission: "portail_opticien",
+    portail: { plateforme: "Mercer Pro Santé", accord: "AC-778", date_delivrance: "", montant: 300 } });
+  // Sans règle : les données d'avant, telles quelles
+  assert.equal(detailsAvecPortail(o, null, "", null), o);
+  // Montant inconnu : vide, jamais le TTC
+  assert.equal((detailsAvecPortail({ total_ttc: 420 }, regle, "", null).portail as { montant: unknown }).montant, null);
+  // Émission (numéro du logiciel) : sans échéance, date de délivrance = date de la facture, dans la liste
+  const e = emissionDe({ id: "f1", numero: "F-2026-0001", dossier_id: "d1", date_emission: "2026-12-20", echeance: null, details }, "5438", "2026-12-22", "m1");
+  assert.equal(e.maj.echeance, null);
+  assert.equal((e.maj.details.portail as { date_delivrance: string }).date_delivrance, "2026-12-22");
+  assert.equal(plateformeAFacturer({ statut: e.maj.statut, details: e.maj.details }), "Mercer Pro Santé");
+  // Facture ordinaire : l'échéance d'avant, décalée au jour de l'émission
+  const ordinaire = emissionDe({ id: "f2", numero: "F-2026-0002", dossier_id: "d1", date_emission: "2026-12-20", echeance: "2027-01-19", details: o }, "5439", "2026-12-22", "m2");
+  assert.equal(ordinaire.maj.echeance, "2027-01-21");
+  assert.equal(ordinaire.maj.details.portail, undefined);
 });

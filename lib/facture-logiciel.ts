@@ -425,6 +425,24 @@ export function envoiEnregistre(f: { statut: string; details?: unknown }, envoye
 }
 
 /**
+ * Une facture déjà enregistrée « pas encore envoyée » (par e-mail), que l'opticien doit en fait facturer lui-même sur
+ * une plateforme (facture retrouvée avant ce réglage, ou mauvais bouton choisi) : peut-elle passer à l'étape 2 ?
+ */
+export function peutPasserSurPlateforme(f: { statut: string; details?: unknown }): boolean {
+  const d = objet(f.details);
+  return !["brouillon", "annulee"].includes(f.statut) && d.envoi_mutuelle === "a_faire" && !factureParPortailOpticien(d);
+}
+
+/**
+ * La mise à jour qui la fait passer « à facturer sur <Plateforme> » : `details.transmission` et `details.portail`
+ * fusionnés (rien d'autre n'est retiré), et plus d'échéance tant que l'opticien n'a pas facturé sur le portail.
+ */
+export function passageSurPlateforme(f: { statut: string; details?: unknown }, portail: ValeursPortail): { details: Record<string, unknown>; echeance: null } | { erreur: string } {
+  if (!peutPasserSurPlateforme(f)) return { erreur: "Cette facture n’attend pas d’envoi : rechargez la page pour voir son état." };
+  return { details: { ...objet(f.details), transmission: TRANSMISSION_PORTAIL_OPTICIEN, portail }, echeance: null };
+}
+
+/**
  * La note écrite dans la conversation du dossier quand l'opticien indique l'envoi : « Facturé sur Mercer Pro Santé
  * par l'opticien le 22/12/2026 » pour une facture qu'il facture lui-même sur le portail, sinon l'envoi à la mutuelle.
  */
