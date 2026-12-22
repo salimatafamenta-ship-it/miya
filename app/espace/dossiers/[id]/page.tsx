@@ -33,7 +33,8 @@ import { AGENTS } from "@/lib/agents/definitions";
 import { etatEnvoi, LIBELLE_PREUVE } from "@/lib/statut-demande";
 import {
   NON_RENSEIGNE, blocageMission, classementDossier, classerDocument, documentsManquants, echeanceDossier, etapesFacture,
-  etatParcours, euro, jour, prochaineAction, resolutionBlocage, vuesEquipement, vuesPriseEnCharge, STATUT_PREVUE, type Blocage, type LigneInfo,
+  etatParcours, euro, jour, libelleReglee, missionReglee, prochaineAction, resolutionBlocage, vuesEquipement, vuesPriseEnCharge, STATUT_PREVUE, STATUT_REGLEE,
+  type Blocage, type LigneInfo, type MissionReglee,
 } from "@/lib/fiche-dossier";
 
 const LIBELLE_AGENT = new Map<string, string>([
@@ -88,6 +89,8 @@ type MissionLue = {
   lancement?: unknown;
   /** Lus à plat dans `donnees` : savoir si la mission facture (lib/facture-logiciel.ts). */
   savoir_faire_id?: string | null; vente_choix?: string | null; vente_point?: string | null;
+  /** `donnees.reglee` : l'opticien a réglé lui-même ce que la mission devait faire (« C'est réglé »). */
+  reglee?: unknown;
 };
 
 function ParcoursVente({ plan }: { plan: PlanProcessus }) {
@@ -145,12 +148,12 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     supabase.from("observations").select("id, auteur, auteur_nom, agent_id, genre, texte, created_at").eq("dossier_id", id),
     supabase.from("documents").select("id, nom, type, chemin, source, envoye_logiciel, temporaire, expire_le, created_at").eq("dossier_id", id).order("created_at", { ascending: false }),
     supabase.from("taches").select("id, titre, detail, type, lien, created_at, dossier_id").eq("dossier_id", id).eq("statut", "a_faire"),
-    supabase.from("factures").select("id, numero, montant_ttc, montant_paye, part_mutuelle, statut, date_emission, echeance, details").eq("dossier_id", id),
+    supabase.from("factures").select("id, numero, montant_ttc, montant_paye, part_mutuelle, statut, date_emission, echeance, details, created_at").eq("dossier_id", id),
     supabase.from("prises_en_charge")
       .select("id, organisme, plateforme, numero_pec, montant_demande, montant_accorde, statut, motif, date_validite, details, created_at")
       .eq("dossier_id", id).order("created_at", { ascending: false }),
     // Seuls le numéro de facture et l'état de reprise sont lus dans `donnees` (pas les choix de vente complets)
-    supabase.from("missions").select("id, titre, statut, type, pec_id, resultat, created_at, updated_at, journal, numero:donnees->>numero, reprise:donnees->reprise, lancement:donnees->lancement, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, vente_point:donnees->vente->point->>id").eq("dossier_id", id),
+    supabase.from("missions").select("id, titre, statut, type, pec_id, resultat, created_at, updated_at, journal, numero:donnees->>numero, reprise:donnees->reprise, lancement:donnees->lancement, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, vente_point:donnees->vente->point->>id, reglee:donnees->reglee").eq("dossier_id", id),
   ]);
   const idsFactures = (factures ?? []).map((f) => f.id as string);
   const [{ data: sousDossiers }, { data: tachesMiya }, { data: parent }, { data: paiements }, { data: relances }] = await Promise.all([
@@ -174,6 +177,12 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     : { data: [] as { dossier_id: string; statut: string; details: unknown }[] };
   // Missions du dossier, de la plus récente à la plus ancienne
   const missions = ((missionsLues ?? []) as MissionLue[]).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  // Missions arrêtées que le dossier a dépassées (facture faite, étape plus loin, « C'est réglé ») : la fiche suit
+  // l'état réel du dossier, pas la dernière mission arrêtée. Leur statut en base ne change pas.
+  const reglees = new Map(missions.flatMap((m): [string, MissionReglee][] => {
+    const r = missionReglee(m, { etape: d.etape, factures: factures ?? [] });
+    return r ? [[m.id, r]] : [];
+  }));
   // Missions « Préparer sans envoyer » terminées : bouton « C'est bon, envoyer » (une seule fois, selon les autorisations)
   const { data: preparees } = await supabase.from("missions")
     .select("id, statut, type, titre, donnees, resultat, dossier_id, updated_at")
@@ -208,10 +217,10 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     })),
     ...missions.map((m) => ({
       t: m.created_at, genre: "mission", qui: "Miya · robot",
-      texte: `${m.titre} — ${prevues.find((p) => p.id === m.id)?.libelle.replace(/^Prévue/, "prévue") ?? MISSION_STATUT[m.statut] ?? m.statut}`, lien: `/espace/missions/${m.id}`,
+      texte: `${m.titre} — ${prevues.find((p) => p.id === m.id)?.libelle.replace(/^Prévue/, "prévue") ?? MISSION_STATUT[m.statut] ?? m.statut}${reglees.has(m.id) ? ` · ${libelleReglee(reglees.get(m.id)!)}` : ""}`, lien: `/espace/missions/${m.id}`,
     })),
     // Le robot attend une réponse : sa question devient un message de Miya dans la conversation
-    ...missions.filter((m) => ["prise_en_main", "besoin_humain"].includes(m.statut) && questionDuRobot(m.journal)).map((m) => ({
+    ...missions.filter((m) => ["prise_en_main", "besoin_humain"].includes(m.statut) && !reglees.has(m.id) && questionDuRobot(m.journal)).map((m) => ({
       t: m.updated_at ?? m.created_at, genre: "note", qui: "Miya · robot",
       texte: `${questionDuRobot(m.journal)}\n(Répondez ici ou sur la page de la mission.)\n/espace/missions/${m.id}`,
     })),
@@ -251,18 +260,21 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const confirmees = new Set((obs ?? []).filter((o) => o.agent_id === "suivi_processus").map((o) => o.id as string));
   const etapesProcessus = processus ? etapesSuivies(id, processus.plan, { pilote, confirmees }) : [];
   const statutProcessus = new Map(missions.map((m) => [m.id, m.statut]));
-  const suivante = prochaineEtape(etapesProcessus, statutProcessus, confirmees);
+  // Une étape dont la mission est réglée compte comme faite (le dossier a avancé sans elle)
+  const statutAvancement = new Map(missions.map((m) => [m.id, reglees.has(m.id) ? "terminee" : m.statut]));
+  const suivante = prochaineEtape(etapesProcessus, statutAvancement, confirmees);
   // Hors pilote, une étape que le magasin fait lui-même (« Je m’en occupe ») se confirme au lieu de se lancer
   const magasin = processus && suivante?.methode && !suivante.blocage && !pilote
     ? (await supabase.from("magasins").select("autonomie, parametres").eq("owner_id", user.id).maybeSingle()).data : null;
   const refus = processus && suivante && magasin
     ? refusDuMagasin(processus.plan, suivante, magasin.parametres as Record<string, unknown> | null, magasin.autonomie as string | null) : null;
   const formulaire = suivante ? formulaireEtape(suivante, pilote, refus) : null;
-  // Une mission prévue à une date est « Mission prévue · Prévue le … », jamais « à valider »
-  const statutVu = (m: MissionLue) => (prevueLe(m) ? STATUT_PREVUE : m.statut);
+  // Une mission prévue à une date est « Mission prévue · Prévue le … », jamais « à valider » ; une mission réglée est finie
+  const statutVu = (m: MissionLue) => (prevueLe(m) ? STATUT_PREVUE : reglees.has(m.id) ? STATUT_REGLEE : m.statut);
   const etatDuParcours = etatParcours({ etapes: etapesProcessus, statuts: new Map(missions.map((m) => [m.id, statutVu(m)])), confirmees,
-    missionsDossier: missions.map(statutVu), prevues: new Map(prevues.map((p) => [p.id, p.libelle])) });
-  const etapeBloquee = etapesProcessus.find((e) => e.blocage && !confirmees.has(e.id) && statutProcessus.get(e.id) !== "terminee");
+    missionsDossier: missions.map(statutVu), prevues: new Map(prevues.map((p) => [p.id, p.libelle])),
+    regleeDerniere: missions[0] ? reglees.get(missions[0].id)?.raison ?? null : null });
+  const etapeBloquee = etapesProcessus.find((e) => e.blocage && !confirmees.has(e.id) && statutAvancement.get(e.id) !== "terminee");
   const resolution = etapeBloquee?.blocage ? resolutionBlocage(etapeBloquee.blocage) : null;
   // Mission du robot en cours : son écran s'affiche en direct en haut de la fiche
   const idDirect = await missionActiveDuDossier(id);
@@ -270,9 +282,10 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
 
   // Ce qui attend l'opticien : question du robot, missions arrêtées, documents manquants
   const manquants = d.etape === "attente_document" ? documentsManquants(d.attente) : [];
-  const question = missions.filter((m) => ["prise_en_main", "besoin_humain"].includes(m.statut)).map((m) => questionDuRobot(m.journal)).find(Boolean) ?? null;
-  // Une mission prévue n'attend pas l'opticien : elle attend son jour
-  const blocages = missions.filter((m) => !prevueLe(m)).map((m, i) => blocageMission({ ...m, titre: m.titre, repriseAVerifier: !!m.reprise?.attente_verification }, { manquants, derniere: i === 0 }))
+  const question = missions.filter((m) => ["prise_en_main", "besoin_humain"].includes(m.statut) && !reglees.has(m.id)).map((m) => questionDuRobot(m.journal)).find(Boolean) ?? null;
+  // Une mission prévue n'attend pas l'opticien : elle attend son jour ; une mission réglée n'attend plus rien
+  const blocages = missions.filter((m) => !prevueLe(m)).map((m, i) => blocageMission({ ...m, titre: m.titre, repriseAVerifier: !!m.reprise?.attente_verification },
+    { manquants, derniere: i === 0, reglee: reglees.has(m.id) }))
     .filter((b): b is Blocage => !!b);
   const action = prochaineAction({ question: question ? sansEmoji(question) : null, blocage: blocages[0], manquants,
     etapeSuivante: suivante && !suivante.blocage ? suivante.libelle : null, premiereTache: taches?.[0]?.titre ?? null });
@@ -353,7 +366,8 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
         <summary>
           <span>{vente?.point ? "Instructions de la vente" : "Parcours du dossier"}</span>
           {(processus || missions.length > 0) && <span className={`chip ${etatDuParcours.ton}`}>{etatDuParcours.libelle}</span>}
-          <span className="bandeau-resume">{vente?.point ? `${vente.point.nom} · ${etatDuParcours.detail}` : etatDuParcours.detail}</span>
+          {/* Le nom du départ (« À facturer ») se lirait comme un état : il est toujours précédé de « Départ : » */}
+          <span className="bandeau-resume">{vente?.point ? `Départ : ${vente.point.nom} · ${etatDuParcours.detail}` : etatDuParcours.detail}</span>
           <ChevronDown size={20} strokeWidth={1.75} aria-hidden />
         </summary>
         <div className="depliable-corps stack">
@@ -368,7 +382,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
               icone={<RefreshCw size={18} strokeWidth={1.75} aria-hidden />} bouton="btn secondaire" className="parcours-recalculer" />
           </div>}
           {vente?.point && <>
-          <p>{vente.point.nom} · {vente.equipement}{vente.typeOptique && ` · ${vente.typeOptique}`} · {vente.couverture}</p>
+          <p>Départ : {vente.point.nom} · {vente.equipement}{vente.typeOptique && ` · ${vente.typeOptique}`} · {vente.couverture}</p>
           {vente.point.dejaRealise && <p>Déjà réalisé : {vente.point.dejaRealise}</p>}
           {vente.garanties && <p>Garanties à rechercher. {vente.garanties.apres === "validation"
             ? "Attendre la validation de l’opticien après obtention." : "Facturer seulement après obtention et vérification des conditions."}</p>}
@@ -388,7 +402,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
               <ol>{etapesProcessus.map((e) => {
                 const statut = statutProcessus.get(e.id);
                 return <li key={e.id}>
-                  {e.libelle} · {confirmees.has(e.id) ? "Confirmée" : statut ? <Link href={`/espace/missions/${e.id}`}>{MISSION_STATUT[statut] ?? statut}</Link>
+                  {e.libelle} · {confirmees.has(e.id) ? "Confirmée" : statut ? <Link href={`/espace/missions/${e.id}`}>{MISSION_STATUT[statut] ?? statut}{reglees.has(e.id) && ` · ${libelleReglee(reglees.get(e.id)!)}`}</Link>
                     : e.blocage ?? (e.id === suivante?.id ? "Étape suivante" : "À venir")}
                 </li>;
               })}</ol>
@@ -634,7 +648,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
               <p className="pec-envoi">Preuve de dépôt : {envoi.preuve
                 ? `${LIBELLE_PREUVE[envoi.preuve.type]} ${envoi.preuve.valeur}${envoi.preuve.date ? ` · le ${jour(envoi.preuve.date)}` : ""}`
                 : NON_RENSEIGNE}
-                {mission && <> · <Link href={`/espace/missions/${mission.id}`}>mission {MISSION_STATUT[mission.statut] ?? mission.statut}</Link></>}</p>
+                {mission && <> · <Link href={`/espace/missions/${mission.id}`}>mission {MISSION_STATUT[mission.statut] ?? mission.statut}{reglees.has(mission.id) && ` · ${libelleReglee(reglees.get(mission.id)!)}`}</Link></>}</p>
               <form action={majPec} className="stack">
                 <input type="hidden" name="pec_id" value={p.id} />
                 <label>Nouveau statut

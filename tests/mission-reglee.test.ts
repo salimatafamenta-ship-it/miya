@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   ETAPE_QUI_REGLE, STATUTS_ARRETES, STATUT_REGLEE, blocageMission, etatParcours, libelleReglee, missionReglee, phraseReglee,
-  prochaineAction, regleeEnregistree,
+  prochaineAction, regleeDite, regleeEnregistree,
 } from "../lib/fiche-dossier";
 import { PARCOURS } from "../lib/departs";
 
@@ -129,4 +129,11 @@ test("mission réglée : libellés, carte, prochaine action et état du parcours
   const apres = etatParcours({ etapes, statuts: new Map([["a", STATUT_REGLEE]]), confirmees: new Set<string>() });
   assert.deepEqual(apres, { cle: "en_cours", libelle: "Parcours en cours", ton: "", detail: "Étape suivante : Commander les verres." });
   assert.equal(etatParcours({ etapes, statuts: new Map([["a", STATUT_REGLEE], ["b", "terminee"]]), confirmees: new Set<string>() }).libelle, "Parcours terminé");
+});
+
+test("listes de missions : seulement ce que donnees.reglee dit, pour une mission arrêtée", () => {
+  assert.deepEqual(regleeDite({ statut: "echec", donnees: { reglee: { par: "opticien" } } }), { raison: "Réglé par vous", par: "opticien" });
+  assert.equal(regleeDite({ statut: "en_cours", donnees: { reglee: { par: "opticien" } } }), null);
+  assert.equal(regleeDite({ statut: "echec", donnees: {} }), null);
+  assert.equal(regleeDite({ statut: "echec", donnees: null }), null);
 });

@@ -167,6 +167,14 @@ export function regleeEnregistree(v: unknown): MissionReglee | null {
   return { raison: "Réglé par vous", par: "opticien" };
 }
 
+/**
+ * Seulement ce que `donnees.reglee` dit d'une mission arrêtée (sans lire le dossier) : pour les listes de missions,
+ * qui n'ont ni l'étape ni les factures du dossier sous la main. La fiche du dossier utilise missionReglee.
+ */
+export function regleeDite(m: { statut: string; donnees?: unknown }): MissionReglee | null {
+  return (STATUTS_ARRETES as readonly string[]).includes(m.statut) ? regleeEnregistree(objet(m.donnees).reglee) : null;
+}
+
 /** L'opération principale d'une mission : parcours publié (`donnees.savoir_faire_id`) ou ancienne mission d'assistant. */
 export function operationPrincipale(m: { type?: string | null; savoir_faire_id?: string | null; donnees?: unknown }): string | null {
   if (m.type === "executer_savoir_faire") {

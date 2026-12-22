@@ -11,6 +11,7 @@ import { lancerPrevueMaintenant } from "../../confier/actions";
 import "../../confier/confier.css";
 import { EnvoyerApresPreparation } from "@/components/EnvoyerApresPreparation";
 import { evaluerMission, propsBouton } from "@/lib/envoi-apres-preparation";
+import { libelleReglee, regleeDite } from "@/lib/fiche-dossier";
 
 const dateCourte = (iso: string) => {
   const d = new Date(iso);
@@ -32,6 +33,8 @@ export default async function MissionPage({ params, searchParams }: { params: Pr
   const envoi = await evaluerMission(supabase, user.id, id);
   const bouton = envoi ? propsBouton(envoi.mission, envoi.evaluation) : null;
   const accorde = envoi?.evaluation.cas === "deja_accorde" ? envoi.evaluation.le : null;
+  // L'opticien a réglé lui-même ce que la mission devait faire : son statut reste, la mention le dit
+  const reglee = m ? regleeDite({ statut: m.statut as string, donnees: m.donnees }) : null;
   return (
     <div className="page">
       <div className="section-tete">
@@ -44,6 +47,8 @@ export default async function MissionPage({ params, searchParams }: { params: Pr
         <span className="notice-texte"><strong>{libellePrevue(lancement)}.</strong> Elle part au début du jour choisi, avant l’ouverture du magasin. D’ici là, Miya n’y touche pas.</span>
         <form action={lancerPrevueMaintenant.bind(null, id)}><button className="btn secondaire petit"><Play size={16} strokeWidth={1.75} aria-hidden />Lancer maintenant</button></form>
       </div>}
+      {reglee && <p className="notice" role="status"><Info size={20} strokeWidth={1.75} aria-hidden />
+        <span className="notice-texte">Mission {libelleReglee(reglee)} : la fiche du dossier ne la montre plus comme bloquée, et rien n’est relancé. Si vous la relancez, elle repart et n’est plus réglée.</span></p>}
       {ajoutees.length > 0 && <section className="carte stack conf-infos" aria-labelledby="conf-infos-titre">
         <h2 id="conf-infos-titre">Informations ajoutées</h2>
         <dl className="conf-connu">{ajoutees.map((a, i) => <div key={i}><dt>{a.label}</dt><dd>{a.valeur}</dd></div>)}</dl>

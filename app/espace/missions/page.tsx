@@ -10,6 +10,7 @@ import "../confier/confier.css";
 import { EnvoyerApresPreparation } from "@/components/EnvoyerApresPreparation";
 import { evaluerEnvoi, lireContexteEnvoi, propsBouton, type MissionLue } from "@/lib/envoi-apres-preparation";
 import { estSansEnvoi } from "@/lib/robot-garde";
+import { libelleReglee, regleeDite } from "@/lib/fiche-dossier";
 
 const STATUT: Record<string, string> = {
   a_valider: "À valider", en_attente: "En file", en_cours: "En cours", prise_en_main: "À vous la main",
@@ -38,7 +39,8 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
   // Une mission prévue à une date attend son jour (« à valider » pour que le robot ne la prenne pas) : elle n'attend pas l'opticien
   const maintenant = maintenantParis();
   const prevue = (m: { statut: string; donnees: unknown }) => m.statut === "a_valider" && estPrevue(m.donnees, maintenant);
-  const attend = (m: { statut: string; donnees: unknown }) => ATTENTION.includes(m.statut) && !prevue(m);
+  // Une mission que l'opticien a réglée lui-même (« C'est réglé ») n'attend plus rien de lui ; son statut reste affiché
+  const attend = (m: { statut: string; donnees: unknown }) => ATTENTION.includes(m.statut) && !prevue(m) && !regleeDite(m);
   const liste = missions ?? [];
   // Préparées sans envoyer, terminées : « C'est bon, envoyer » (le dossier est relu pour chacune, au plus 20)
   const candidates = liste.filter((m) => m.statut === "terminee" && estSansEnvoi(m.donnees as Record<string, unknown> | null)
@@ -95,12 +97,14 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
             const aVerifier = m.statut === "besoin_humain" && !!(m.donnees as { reprise?: { attente_verification?: boolean } } | null)?.reprise?.attente_verification;
             const lancement = prevue(m) ? lireLancement(m.donnees) : null;
             const envoi = envois.get(m.id);
+            const reglee = regleeDite(m);
             return (
               <li key={m.id}>
                 <details className="depliable" open={attend(m) || aEnvoyer(m) || undefined}>
                   <summary>
                     <span className="mission-tete">
                       <span className={`chip ${lancement ? "" : aEnvoyer(m) ? "attention" : TON[m.statut] ?? ""}`}>{lancement ? "Prévue" : aEnvoyer(m) ? "Préparée, à envoyer" : STATUT[m.statut] ?? m.statut}</span>
+                      {reglee && <span className="chip succes">{libelleReglee(reglee)}</span>}
                       <span className="mission-titre">{sansEmoji(m.titre)}</span>
                       <small className="muted">{quand(m.updated_at)}</small>
                     </span>
