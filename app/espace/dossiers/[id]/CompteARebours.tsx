@@ -2,7 +2,7 @@
 
 import { ArrowLeftRight, Clock, Pencil, Play, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { libelleCompteARebours } from "@/lib/changer-tache";
 import { lienChangerTache } from "./ChangerTache";
 import { annulerAvantDepart, partirMaintenant, retenirPendantModification, type EtatDepart } from "./depart-actions";
@@ -12,7 +12,8 @@ const I = { size: 18, strokeWidth: 1.75, "aria-hidden": true } as const;
 /**
  * Compte à rebours (côté navigateur) avant que Miya commence, et les quatre boutons. « Changer de tâche » et « Modifier »
  * retiennent d'abord la mission (30 minutes de plus) puis ouvrent la vente. `surLaVente` : posé sur la page de la vente
- * rouverte, sans ces deux boutons, avec « Reprendre l'envoi » à la place de « Partir maintenant ».
+ * rouverte, sans ces deux boutons, avec « Reprendre l'envoi » à la place de « Partir maintenant » ; la mission y est
+ * retenue dès l'ouverture, et « Elle attend » ne s'affiche qu'une fois la retenue faite.
  */
 export function CompteARebours({ missionId, titre, dossierId, resteInitial, titreDossier, surLaVente = false }: {
   missionId: string; titre: string; dossierId: string;
@@ -35,6 +36,18 @@ export function CompteARebours({ missionId, titre, dossierId, resteInitial, titr
     }, 1000);
     return () => clearInterval(t);
   }, [resteInitial, router]);
+  // Sur la page de la vente, la mission est retenue dès l'ouverture, quel que soit le lien qui l'a ouverte (compte à
+  // rebours, bandeau, menu « Plus », proposition de tâche). Une seule fois par mission (le mode strict rejoue l'effet)
+  const [retenue, setRetenue] = useState(false);
+  const retenueDe = useRef<string | null>(null);
+  useEffect(() => {
+    if (!surLaVente || retenueDe.current === missionId) return;
+    retenueDe.current = missionId;
+    void retenirPendantModification(missionId).then((r) => {
+      if (r.ok) setRetenue(true); else setEtat(r);
+      router.refresh();
+    });
+  }, [surLaVente, missionId, router]);
   const agir = (f: (id: string) => Promise<EtatDepart>) => demarrer(async () => { setEtat(await f(missionId)); router.refresh(); });
   // La mission est retenue avant d'ouvrir la vente ; si le robot l'a déjà prise, la page de la vente le dit
   const ouvrir = (page?: "recapitulatif.lancement") => demarrer(async () => {
@@ -48,7 +61,9 @@ export function CompteARebours({ missionId, titre, dossierId, resteInitial, titr
       {/* Annoncé une fois, pas à chaque seconde */}
       <strong>{etat?.ok ? etat.message : reste > 0 ? `Miya commence dans ${libelleCompteARebours(reste)}` : "Miya peut commencer"}</strong>
       <span>{titreDossier ? `${titreDossier} · ` : ""}« {titre} »{fini ? "." : surLaVente
-        ? ". Elle attend pendant votre modification : rien n’est fait. Si vous ne changez rien, reprenez l’envoi."
+        ? retenue
+          ? ". Elle attend pendant votre modification : rien n’est fait. Si vous ne changez rien, reprenez l’envoi."
+          : ". D’ici là, rien n’est fait."
         : ". D’ici là, rien n’est fait : vous pouvez encore changer de tâche, modifier la vente ou l’annuler."}</span>
       {etat && !etat.ok && <span role="alert" className="error">{etat.message}</span>}
       <span role="status" className="sr-only">{etat?.ok ? etat.message : ""}</span>

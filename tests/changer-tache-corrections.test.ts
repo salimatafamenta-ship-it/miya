@@ -154,6 +154,13 @@ test("code : l'écran garde la saisie (réponse du serveur, rafraîchissement, s
   const compte = lire("app/espace/dossiers/[id]/CompteARebours.tsx");
   assert.match(compte, /const fin = Date\.now\(\) \+ resteInitial/);
   assert.match(compte, /await retenirPendantModification\(missionId\)/);
+  // Sur la vente rouverte, quel que soit le lien qui l'a ouverte (bandeau, menu « Plus »…), la mission est retenue au
+  // montage, et « Elle attend » n'est écrit qu'une fois la retenue confirmée
+  const debut = compte.indexOf("if (!surLaVente || retenueDe.current === missionId) return;");
+  assert.ok(debut > 0);
+  const effet = compte.slice(debut);
+  assert.match(effet.slice(0, 400), /void retenirPendantModification\(missionId\)\.then\(\(r\) => \{\s*if \(r\.ok\) setRetenue\(true\); else setEtat\(r\);\s*router\.refresh\(\);/);
+  assert.match(compte, /\? retenue\s*\? "\. Elle attend pendant votre modification/);
   const actions = lire("app/espace/dossiers/[id]/depart-actions.ts");
   const retenir = actions.slice(actions.indexOf("export async function retenirPendantModification"));
   assert.match(retenir, /requireUser\(\)/);
