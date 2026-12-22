@@ -124,7 +124,7 @@ function MissionBloquee({ b, dossierId }: { b: Blocage; dossierId: string }) {
     <span className="blocage-motif" title={motif}>{motif}</span>
     {etape && <span className="blocage-etape">Dernière étape notée par Miya : {etape}</span>}
     {aDeplier && <details className="blocage-compte-rendu">
-      <summary>Lire le compte rendu de Miya</summary>
+      <summary>Lire le compte rendu de Miya<ChevronDown size={16} strokeWidth={1.75} aria-hidden /></summary>
       <p className="pre">{compteRendu}</p>
     </details>}
     <div className="actions-ligne">
@@ -296,7 +296,9 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const etapeBloquee = etapesProcessus.find((e) => e.blocage && !confirmees.has(e.id) && statutAvancement.get(e.id) !== "terminee");
   const resolution = etapeBloquee?.blocage ? resolutionBlocage(etapeBloquee.blocage) : null;
   // Mission du robot en cours : son écran s'affiche en direct en haut de la fiche
-  const idDirect = await missionActiveDuDossier(id);
+  // (une mission « besoin de vous » réglée par l'opticien n'est plus suivie en direct)
+  const idActif = await missionActiveDuDossier(id);
+  const idDirect = idActif && !reglees.has(idActif) ? idActif : null;
   const etatDirect = idDirect ? await etatMission(idDirect) : null;
 
   // Ce qui attend l'opticien : question du robot, missions arrêtées, documents manquants
