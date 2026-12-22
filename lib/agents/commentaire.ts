@@ -18,6 +18,8 @@ import { autresAvecMessagerie } from "@/lib/messagerie-mission";
 import { libelleEtapeDossier } from "@/lib/facture-logiciel";
 import { creerTache, fermerTachesDeMission } from "@/lib/taches-ecriture";
 import { tacheDeConversation } from "@/lib/taches-conversation";
+import { STATUTS_ARRETES } from "@/lib/fiche-dossier";
+import { donneesSansReglee, marquerMissionReglee } from "@/lib/missions-reglees";
 
 const SYSTEM = `Tâche : l'opticien vient d'écrire un commentaire dans le fil d'un dossier client.
 Tu es Miya, son assistante : lis le commentaire avec tout le contexte du dossier et AGIS.
@@ -32,6 +34,10 @@ Ce que tu peux faire (une seule action principale) :
   id et ses entrées. Pour reprendre un assistant qui a échoué, reprends les entrées de la tâche de
   blocage en les complétant avec le commentaire.
 - "tache_miya" : lancer une tâche navigateur publiée → donne son id.
+- "mission_reglee" : l'opticien dit avoir fait LUI-MÊME ce qu'une mission arrêtée de ce dossier devait faire
+  (statut échec, besoin_humain, attente_document ou pause_budget ; ex. « je l'ai facturé sur Mercer », « la PEC
+  est faite ») → donne son id. La mission n'est pas relancée, sa carte disparaît de la fiche ; dis-le dans ta
+  réponse. Si tu n'es pas sûr de quelle mission il s'agit, choisis "aucune", ne marque rien et demande-lui laquelle.
 - "aucune" : simple note pour l'équipe, question à laquelle tu réponds, ou demande impossible.
 
 En plus, si le commentaire le dit clairement : mets à jour les champs du dossier (liste vide = rien à changer),
@@ -47,7 +53,7 @@ ${CONSIGNE_MOYENS}`;
 const SCHEMA = z.object({
   repondre: z.boolean(),
   reponse: z.string(),
-  action: z.enum(["aucune", "relancer_mission", "consigne_mission", "agent", "tache_miya"]),
+  action: z.enum(["aucune", "relancer_mission", "consigne_mission", "agent", "tache_miya", "mission_reglee"]),
   mission_id: z.string().nullable(),
   consigne: z.string().nullable(),
   agent_id: z.string().nullable(),
@@ -98,7 +104,7 @@ export async function reagirAuCommentaire(
   const [{ data: obs }, { data: missions }, { data: taches }, { data: docs }, { data: savoirs }] = await Promise.all([
     db.from("observations").select("auteur, agent_id, texte, created_at").eq("dossier_id", dossierId)
       .order("created_at", { ascending: false }).limit(20),
-    db.from("missions").select("id, titre, statut, type, created_at, updated_at, acces_id, autres_acces_ids, document_ids").eq("dossier_id", dossierId)
+    db.from("missions").select("id, titre, statut, type, created_at, updated_at, acces_id, autres_acces_ids, document_ids, reglee:donnees->reglee").eq("dossier_id", dossierId).eq("owner_id", ownerId)
       .order("created_at", { ascending: false }).limit(10),
     db.from("taches").select("titre, detail, type").eq("dossier_id", dossierId).eq("statut", "a_faire"),
     db.from("documents").select("nom, type, chemin").eq("dossier_id", dossierId).order("created_at", { ascending: false }).limit(10),
@@ -123,7 +129,7 @@ export async function reagirAuCommentaire(
     `Résumé : ${d.resume || "—"}`,
     `Champs : ${JSON.stringify(d.champs ?? {})}`,
     `Fil (du plus récent au plus ancien) :\n${(obs ?? []).map((o) => `- ${o.created_at.slice(0, 16)} ${o.auteur === "ia" ? `Miya (${o.agent_id ?? ""})` : "Opticien"} : ${o.texte}`).join("\n") || "—"}`,
-    `Missions du robot :\n${(missions ?? []).map((m) => `- id ${m.id} · ${m.titre} · statut ${m.statut} · maj ${String(m.updated_at ?? m.created_at).slice(0, 16)}`).join("\n") || "aucune"}`,
+    `Missions du robot :\n${(missions ?? []).map((m) => `- id ${m.id} · ${m.titre} · statut ${m.statut}${m.reglee ? " (déjà réglée par l'opticien)" : ""} · maj ${String(m.updated_at ?? m.created_at).slice(0, 16)}`).join("\n") || "aucune"}`,
     blocMoyensMissions(moyens, accesNommes, (piecesMissions ?? []) as PieceNommee[]),
     `Tâches à faire :\n${(taches ?? []).map((t) => `- [${t.type}] ${t.titre}${t.detail ? ` — ${String(t.detail).slice(0, 600)}` : ""}`).join("\n") || "aucune"}`,
     `Documents joints : ${(docs ?? []).map((x) => x.nom).join(", ") || "aucun"}`,
@@ -172,7 +178,8 @@ export async function reagirAuCommentaire(
   await db.from("dossiers").update(maj).eq("id", dossierId);
   // Au plus UNE tâche par réponse, rattachée à ce dossier, sans reprendre une tâche déjà ouverte du dossier ;
   // « Pour information » sauf si l'opticien a demandé un rappel (lib/taches-conversation.ts)
-  const aCreer = tacheDeConversation(r.taches_a_creer, commentaire, (taches ?? []).map((t) => String(t.titre ?? "")));
+  // « C'est réglé » dit dans la conversation : pas de nouvelle tâche pour ça
+  const aCreer = r.action === "mission_reglee" ? null : tacheDeConversation(r.taches_a_creer, commentaire, (taches ?? []).map((t) => String(t.titre ?? "")));
   if (aCreer) await creerTache(db, ownerId, { ...aCreer, type: "autre", source: "agent", dossier_id: dossierId });
   // Action retenue par un garde-fou : Miya a déjà dit pourquoi, sa réponse prévue (« Je lance… ») n'est pas écrite
   let retenue = false;
@@ -219,6 +226,22 @@ export async function reagirAuCommentaire(
         if (!res.ok) { await dire(`${agent.titre} : ${res.error}`); return { erreur: res.error }; }
         return { missionId: res.missionId ?? null };
       }
+      case "mission_reglee": {
+        // Seulement une mission arrêtée de CE dossier et de CE magasin ; sinon rien n'est marqué et Miya demande laquelle
+        if (!mission || !(STATUTS_ARRETES as readonly string[]).includes(mission.statut)) {
+          await dire("Je n'ai rien marqué comme réglé : je ne sais pas de quelle mission arrêtée vous parlez. Dites-moi laquelle, ou utilisez « C'est réglé » sur sa carte dans la fiche.");
+          retenue = true;
+          return {};
+        }
+        const fait = await marquerMissionReglee(db, ownerId, dossierId, mission.id);
+        if (!fait.ok) { await dire(fait.message); retenue = true; return {}; }
+        // La réponse de Miya le dit ; sans réponse prévue, une phrase claire
+        if (!r.repondre || !r.reponse.trim()) {
+          await dire(`C'est noté : « ${fait.titre} » est réglée, je ne la relance pas.`);
+          retenue = true;
+        }
+        return {};
+      }
       case "tache_miya": {
         const { data: sf } = await db.from("savoir_faire").select("id, titre, procedure, site")
           .eq("id", r.tache_miya_id ?? "").eq("publie", true).maybeSingle();
@@ -244,6 +267,8 @@ export async function reagirAuCommentaire(
   async function reprendre(id: string, depuis: string[]) {
     const { data: m } = await db.from("missions").select("statut, instructions, journal, donnees, type, titre, acces_id, autres_acces_ids").eq("id", id).eq("owner_id", ownerId).maybeSingle();
     if (!m || !depuis.includes(m.statut as string)) return;
+    // Une mission qui repart n'est plus « réglée » : donnees.reglee est retiré, rien d'autre
+    const sansReglee = donneesSansReglee(m.donnees);
     // Mission de facturation sans la messagerie du magasin : elle la reçoit à la reprise (comme relancerMission)
     const autresAvant = (m.autres_acces_ids ?? []) as string[];
     const autres = await autresAvecMessagerie(db, ownerId, { type: m.type as string, titre: m.titre as string, donnees: m.donnees },
@@ -252,6 +277,7 @@ export async function reagirAuCommentaire(
       statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
       ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
       ...(autres.length !== autresAvant.length ? { autres_acces_ids: autres } : {}),
+      ...(sansReglee ? { donnees: sansReglee } : {}),
     }).eq("id", id).eq("owner_id", ownerId).eq("statut", m.statut).select("id");
     // Mission relancée : ses anciennes tâches (échec, aide, prise en main) sont fermées, pas supprimées
     if (repartie?.length) await fermerTachesDeMission(db, ownerId, id, "La mission a été relancée depuis la conversation du dossier.");

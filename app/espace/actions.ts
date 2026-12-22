@@ -1897,7 +1897,10 @@ export async function relancerMission(id: string) {
   const portail = await facturationPortailALaRelance(supabase, m.owner_id as string, m);
   const instructionsLues = estUneReprise(m) ? instructionsDeReprise(m.instructions as string | null) : (m.instructions as string | null);
   const instructions = portail ? instructionsAvecFacturationPortail(instructionsLues, portail.regle) : instructionsLues;
-  const donnees = (portail ? donneesAvecReglePortail(accord.donnees ?? donneesLues, portail.regle) : null) ?? accord.donnees;
+  const donneesPrevues = (portail ? donneesAvecReglePortail(accord.donnees ?? donneesLues, portail.regle) : null) ?? accord.donnees;
+  // Une mission relancée n'est plus « réglée » (« C'est réglé », facture faite) : donnees.reglee est retiré, rien d'autre
+  const { donneesSansReglee } = await import("@/lib/missions-reglees");
+  const donnees = donneesSansReglee(donneesPrevues ?? donneesLues) ?? donneesPrevues;
   // Mission déjà commencée : consulter d'abord l'état réel, ne jamais recommencer un dépôt au résultat incertain.
   // Le statut lu est revérifié : deux reprises simultanées n'en font qu'une.
   const { data: relancee } = await supabase.from("missions").update({
@@ -1933,10 +1936,13 @@ export async function verifierEtReprendreMission(id: string) {
   const { donneesAvecReglePortail, instructionsAvecFacturationPortail } = await import("@/lib/facturation-portail");
   const portail = await facturationPortailALaRelance(supabase, m.owner_id as string, m);
   const instructions = instructionsDeReprise(m.instructions as string | null);
+  // Une mission qui repart n'est plus « réglée » : donnees.reglee est retiré, rien d'autre
+  const { donneesSansReglee } = await import("@/lib/missions-reglees");
+  const donneesReprise = (portail ? donneesAvecReglePortail(donnees, portail.regle) : null) ?? donnees;
   // Reprise prudente : l'état réel d'abord, jamais un dépôt au résultat incertain recommencé
   const { data: repartie } = await supabase.from("missions").update({
     statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
-    donnees: (portail ? donneesAvecReglePortail(donnees, portail.regle) : null) ?? donnees,
+    donnees: donneesSansReglee(donneesReprise) ?? donneesReprise,
     instructions: portail ? instructionsAvecFacturationPortail(instructions, portail.regle) : instructions,
     ...(pieces ? { document_ids: pieces } : {}),
   }).eq("id", id).eq("statut", "besoin_humain").select("id");

@@ -16,6 +16,7 @@ import { MenuDossier } from "./MenuDossier";
 import { ApercuConversation, FilMiya, SaisieMiya, type MessageFil } from "./ConversationDossier";
 import { FiltresDocuments } from "./FiltresDocuments";
 import { InfosDossier } from "./InfosDossier";
+import { CestRegle } from "./CestRegle";
 import { ArrowLeft, CheckCheck, ChevronDown, Copy, CornerDownRight, CornerLeftUp, Download, FileText, FileWarning, Hand, MonitorPlay, Play, Plus, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -33,7 +34,7 @@ import { AGENTS } from "@/lib/agents/definitions";
 import { etatEnvoi, LIBELLE_PREUVE } from "@/lib/statut-demande";
 import {
   NON_RENSEIGNE, blocageMission, classementDossier, classerDocument, documentsManquants, echeanceDossier, etapesFacture,
-  etatParcours, euro, jour, libelleReglee, missionReglee, prochaineAction, resolutionBlocage, vuesEquipement, vuesPriseEnCharge, STATUT_PREVUE, STATUT_REGLEE,
+  etatParcours, euro, jour, libelleReglee, missionReglee, prochaineAction, resolutionBlocage, vuesEquipement, vuesPriseEnCharge, STATUT_PREVUE, STATUT_REGLEE, STATUTS_ARRETES,
   type Blocage, type LigneInfo, type MissionReglee,
 } from "@/lib/fiche-dossier";
 
@@ -110,7 +111,7 @@ function Lignes({ lignes }: { lignes: LigneInfo[] }) {
 }
 
 /** Mission qui attend l'opticien : le motif, l'étape exacte et les commandes qui existent déjà. */
-function MissionBloquee({ b }: { b: Blocage }) {
+function MissionBloquee({ b, dossierId }: { b: Blocage; dossierId: string }) {
   return <section className="notice attention bloc blocage-mission" aria-label="Mission en attente de votre part">
     <strong><Hand size={18} strokeWidth={1.75} aria-hidden /> {sansEmoji(b.titre)} · {MISSION_STATUT[b.statut] ?? b.statut}</strong>
     <span>{sansEmoji(b.motif)}</span>
@@ -128,6 +129,8 @@ function MissionBloquee({ b }: { b: Blocage }) {
       {b.commandes.includes("reprendre") && <form action={relancerMission.bind(null, b.id)}>
         <BoutonEnvoi className="btn secondaire" attente="Reprise…"><Play size={18} strokeWidth={1.75} aria-hidden />Reprendre</BoutonEnvoi>
       </form>}
+      {/* L'opticien l'a fait lui-même : la carte disparaît, rien n'est relancé (le statut de la mission ne change pas) */}
+      {(STATUTS_ARRETES as readonly string[]).includes(b.statut) && <CestRegle dossierId={dossierId} missionId={b.id} titre={sansEmoji(b.titre)} />}
       <Link href={`/espace/missions/${b.id}`} className="btn fantome"><MonitorPlay size={18} strokeWidth={1.75} aria-hidden />Voir l&apos;écran et les étapes</Link>
     </div>
   </section>;
@@ -426,7 +429,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
         </div>
       </details>}
 
-      {blocages.slice(0, 3).map((b) => <MissionBloquee key={b.id} b={b} />)}
+      {blocages.slice(0, 3).map((b) => <MissionBloquee key={b.id} b={b} dossierId={d.id} />)}
       {envois.map((p) => <EnvoyerApresPreparation key={p.missionId} {...p} compact />)}
 
       <OngletsDossier sousDossiers={sousDossiers?.length ?? 0} />

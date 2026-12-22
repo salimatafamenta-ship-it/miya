@@ -193,7 +193,7 @@ const etapeAtteinte = (etape: string, seuil: string) => etape !== "attente_docum
  * entièrement faite (ni « pas encore envoyée », ni « à facturer sur une plateforme »), et liée à cette mission (même
  * numéro, `details.mission_id`) ou enregistrée après son lancement. La plus récente d'abord.
  */
-function factureFaitePour(m: MissionAReglee & { id?: string }, factures: readonly FactureReelle[]): FactureReelle | null {
+export function factureFaitePour(m: MissionAReglee & { id?: string }, factures: readonly FactureReelle[]): FactureReelle | null {
   const numeros = [texte(m.numero), texte(objet(m.donnees).numero)].filter(Boolean);
   const liee = (f: FactureReelle) => {
     const d = objet(f.details);

@@ -7,6 +7,19 @@ import { appliquerEmission, emissionParOpticien, MISSIONS_ARRETEES, type Facture
 import type { RetourActionProtegee } from "@/components/FormulaireActionProtegee";
 import { enregistrerFactureLogiciel, envoiEnregistre, factureParPortailOpticien, jourParis, montantSaisi, noteEnvoi, passageSurPlateforme } from "@/lib/facture-logiciel";
 import { portailSaisi } from "@/lib/facturation-portail";
+import { reglerMissionsFacturation } from "@/lib/missions-reglees";
+
+/**
+ * Une facture du dossier vient d'être faite entièrement (émise et envoyée, ou facturée sur la plateforme) : les missions
+ * de facturation arrêtées du dossier sont réglées (leur carte disparaît, leurs tâches sont fermées), jamais une
+ * mission en cours. Rien ne change tant que l'envoi reste à faire.
+ */
+async function reglerFacturation(supabase: Parameters<typeof reglerMissionsFacturation>[0], ownerId: string, dossierId: string) {
+  if (await reglerMissionsFacturation(supabase, ownerId, dossierId)) {
+    revalidatePath("/espace/missions");
+    revalidatePath("/espace/a-traiter");
+  }
+}
 
 /**
  * « J'ai vérifié, la facture existe dans le logiciel » : l'opticien donne le numéro du logiciel d'une facture préparée
@@ -29,6 +42,7 @@ export async function confirmerFactureDansLogiciel(dossierId: string, factureId:
   const e = emissionParOpticien(f as FactureBrouillon, String(form.get("numero_logiciel") ?? ""), new Date().toISOString().slice(0, 10));
   if ("erreur" in e) return { ok: false, message: e.erreur };
   if (!(await appliquerEmission(supabase, e, user.id))) return { ok: false, message: "La facture n’a pas pu être confirmée : rechargez la page pour voir son état." };
+  await reglerFacturation(supabase, user.id, dossierId);
   revalidatePath(`/espace/dossiers/${dossierId}`);
   return { ok: true, message: "Facture confirmée : elle est maintenant émise." };
 }
@@ -59,6 +73,7 @@ export async function enregistrerFactureDejaFaite(dossierId: string, form: FormD
     envoyeeLe: form.get("envoyee") === "oui" ? date : null,
   });
   if (!r.ok) return r;
+  await reglerFacturation(supabase, user.id, dossierId);
   revalidatePath(`/espace/dossiers/${dossierId}`);
   revalidatePath("/espace/factures");
   return { ok: true, message: "Facture enregistrée dans Miya." };
@@ -160,6 +175,7 @@ async function enregistrerEnvoi(dossierId: string, factureId: string, form: Form
   if (!faite?.length) return { ok: false, message: "La facture n’a pas pu être mise à jour : rechargez la page pour voir son état." };
   await supabase.from("observations").insert({ owner_id: user.id, dossier_id: dossierId, auteur: "ia", agent_id: "robot",
     texte: noteEnvoi(String(f.numero), date, f.details) });
+  await reglerFacturation(supabase, user.id, dossierId);
   revalidatePath(`/espace/dossiers/${dossierId}`);
   revalidatePath("/espace/factures");
   revalidatePath("/espace/facturer-plateformes");
