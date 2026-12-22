@@ -250,3 +250,16 @@ test("consigne seulement pour une mission qui facture : un suivi, une annulation
   // Retirer la consigne rend le texte d'avant
   assert.equal(instructionsAvecFacturationPortail(instructionsAvecFacturationPortail("Procédure", REGLE), null), "Procédure");
 });
+
+test("tâche prévue lancée par l'opticien : la consigne mise en tête survit à la réécriture des autorisations du jour", async () => {
+  const { remplacerAutorisations } = await import("../lib/tache-mission");
+  const avant = instructionsSavoir({ titre: "Vente prête à facturer", procedure: "1. Facturer dans MyEasy", autorisations: ["- Facturer : seule."] });
+  const parti = remplacerAutorisations(instructionsAvecFacturationPortail(avant, REGLE), ["- Facturer : valider d'abord."]);
+  assert.ok(parti.startsWith(consigneFacturationPortail(REGLE)));
+  assert.match(parti, /Facturer : valider d'abord\./);
+  assert.doesNotMatch(parti, /Facturer : seule\./);
+  assert.deepEqual(regleDeMission({}, parti)?.plateforme, "Mercer Pro Santé");
+  // Réglage revenu à « Miya » : la consigne est retirée, les autorisations restent celles du jour
+  const sans = remplacerAutorisations(instructionsAvecFacturationPortail(parti, null), ["- Facturer : seule."]);
+  assert.equal(sans, avant);
+});

@@ -1854,7 +1854,13 @@ export async function relancerMission(id: string) {
   const { prevueParFormulaire } = await import("@/lib/mission-prevue");
   if (geste?.etat !== "demandee" && prevueParFormulaire({ statut: m.statut as string, donnees: m.donnees })) {
     const { demarrerPrevue } = await import("@/lib/tache-serveur");
-    await demarrerPrevue(supabase, { id: m.id as string, owner_id: user.id, donnees: m.donnees, instructions: m.instructions, dossier_id: m.dossier_id, titre: m.titre },
+    // Facturation d'un dossier sur une plateforme où l'opticien facture lui-même : la consigne et la règle partent avec
+    // elle, écrites par demarrerPrevue dans la même mise à jour (lecture impossible : rien ne change)
+    const { repriseAvecFacturationPortail } = await import("@/lib/savoirs");
+    const portailPrevue = await repriseAvecFacturationPortail(supabase, m.owner_id as string,
+      m as Parameters<typeof repriseAvecFacturationPortail>[2], (m.instructions as string | null) ?? null);
+    await demarrerPrevue(supabase, { id: m.id as string, owner_id: user.id, donnees: portailPrevue.donnees ?? m.donnees,
+      instructions: portailPrevue.instructions ?? m.instructions, dossier_id: m.dossier_id, titre: m.titre },
       new Date(), { feuVert: true });
     revalidatePath("/espace/missions");
     revalidatePath(`/espace/missions/${id}`);
