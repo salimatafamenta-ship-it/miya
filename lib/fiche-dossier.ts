@@ -6,7 +6,7 @@ import { commandeDeLaPaire, garantieConfirmee, type SuiviVente } from "./vente-s
 import { estMissionFacturation, factureNonEnvoyee, jourParis, libelleFactureNonEnvoyee, plateformeAFacturer, type MissionAFacturer } from "./facture-logiciel";
 import { operationDuType, operationsDuSavoir } from "./garde-mission";
 import { PARCOURS } from "./departs";
-import { faitDesChamps } from "./detail-dossier";
+import { faitCommande, faitDesChamps } from "./detail-dossier";
 
 export const NON_RENSEIGNE = "non renseigné";
 /** Facture en brouillon : préparée par Miya, pas encore créée dans le logiciel du magasin (lib/facture-emission.ts). */
@@ -511,8 +511,13 @@ export function etatDuDossier(o: {
   // Ce que les champs disent (facture notée, commande, accord) passe avant la demande, qui dit moins sur la suite :
   // « lentilles à commander, demande … accordée »
   const deChamps = facture ? "" : faitDesChamps(o.champs, o.type);
+  // Commande passée ou reçue : la demande accordée se résume à « accord reçu » (son détail est dans l'échéance et
+  // l'onglet Prise en charge), pour que la ligne tienne en entier
+  const commandePassee = ["commandee", "recue"].includes(faitCommande(o.champs, o.type)?.etat ?? "") && deChamps.startsWith("commande");
+  const demande = !pec || (deChamps.startsWith("accord") && pec.statut === "accordee") ? ""
+    : commandePassee && pec.statut === "accordee" ? "accord reçu" : faitPec(pec);
   const fait = facture ? faitFacture(facture, etiquette)
-    : [deChamps, pec && !(deChamps.startsWith("accord") && pec.statut === "accordee") ? faitPec(pec) : ""].filter(Boolean).join(", ")
+    : [deChamps, demande].filter(Boolean).join(", ")
       || phraseCourte(o.resume, 100).replace(/[.!?…]+$/, "");
   const rien = !(o.missions ?? 0) && !factures.length && !pecs.length;
   const phrase = rien && !fait ? `${etiquette} · Miya n'a encore rien fait sur ce dossier.` : `${etiquette}${fait ? ` · ${fait}` : ""}.`;

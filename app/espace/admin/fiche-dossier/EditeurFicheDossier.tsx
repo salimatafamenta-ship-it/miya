@@ -18,7 +18,7 @@ const depuisChamp = (c: ChampDossier): Brouillon => ({
 });
 const OU: Record<SectionChamp, string> = {
   equipement: "Onglet « Équipement » de la fiche", prise_en_charge: "Onglet « Prise en charge » de la fiche", commande: "Onglet « Équipement », partie « Commande »",
-  facturation: "Onglet « Facturation » de la fiche", autre: "Vue d’ensemble, « Informations administratives »",
+  facturation: "Onglet « Facturation » de la fiche", autre: "Vue d’ensemble, « Informations du dossier »",
 };
 const SECTIONS = Object.keys(SECTIONS_CHAMP) as SectionChamp[];
 
