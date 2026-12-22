@@ -17,6 +17,7 @@ import { ApercuConversation, FilMiya, SaisieMiya, type MessageFil } from "./Conv
 import { FiltresDocuments } from "./FiltresDocuments";
 import { InfosDossier } from "./InfosDossier";
 import { CestRegle } from "./CestRegle";
+import { DirectSansReglees } from "./DirectSansReglees";
 import { ArrowLeft, CheckCheck, ChevronDown, Copy, CornerDownRight, CornerLeftUp, Download, FileText, FileWarning, Hand, MonitorPlay, Play, Plus, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -118,14 +119,21 @@ function MissionBloquee({ b, dossierId }: { b: Blocage; dossierId: string }) {
   const motif = phraseCourte(b.motif, 180);
   const etape = b.etape ? phraseCourte(b.etape, 140) : null;
   const compteRendu = sansEmoji(b.compteRendu).trim();
-  const aDeplier = !!compteRendu && !motif.includes(compteRendu.replace(/\s+/g, " "));
+  // Ce que la carte ne montre pas en entier se lit dans le dépliant : le motif complet (la question de Miya comprise),
+  // aussi quand le motif est long (coupé à deux lignes sur téléphone), puis le compte rendu s'il dit autre chose
+  const motifComplet = sansEmoji(b.motif).trim();
+  const aplati = motifComplet.replace(/\s+/g, " ");
+  const motifADeplier = aplati !== motif || motif.length > 70;
+  const compteRenduADeplier = !!compteRendu && !aplati.includes(compteRendu.replace(/\s+/g, " "));
+  const aDeplier = motifADeplier || compteRenduADeplier;
   return <section className="notice attention bloc blocage-mission" aria-label="Mission en attente de votre part">
     <strong><Hand size={18} strokeWidth={1.75} aria-hidden /> {sansEmoji(b.titre)} · {MISSION_STATUT[b.statut] ?? b.statut}</strong>
     <span className="blocage-motif" title={motif}>{motif}</span>
     {etape && <span className="blocage-etape">Dernière étape notée par Miya : {etape}</span>}
     {aDeplier && <details className="blocage-compte-rendu">
       <summary>Lire le compte rendu de Miya<ChevronDown size={16} strokeWidth={1.75} aria-hidden /></summary>
-      <p className="pre">{compteRendu}</p>
+      {motifADeplier && <p className="pre">{motifComplet}</p>}
+      {compteRenduADeplier && <p className="pre">{compteRendu}</p>}
     </details>}
     <div className="actions-ligne">
       {b.commandes.includes("repondre") && <VersOnglet onglet="conversation" saisie className="btn primaire">Répondre à Miya</VersOnglet>}
@@ -191,11 +199,21 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     : { data: [] as { dossier_id: string; statut: string; details: unknown }[] };
   // Missions du dossier, de la plus récente à la plus ancienne
   const missions = ((missionsLues ?? []) as MissionLue[]).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const vente = (d.champs as { vente?: VenteDossier } | null)?.vente;
+  const parcours = (d.champs as { parcours_points?: ParcoursPoints } | null)?.parcours_points;
+  const processus = parcours?.processus ?? vente?.processus;
+  // Le magasin pilote garde le rejeu surveillé et son découpage d'avant ; ailleurs, une étape part en mission ordinaire
+  const pilote = entrainementAutorise(user.id);
+  const confirmees = new Set((obs ?? []).filter((o) => o.agent_id === "suivi_processus").map((o) => o.id as string));
+  const etapesProcessus = processus ? etapesSuivies(id, processus.plan, { pilote, confirmees }) : [];
+  const idsEtapes = new Set(etapesProcessus.map((e) => e.id));
   // Missions arrêtées que le dossier a dépassées (facture faite, étape plus loin, « C'est réglé ») : la fiche suit
   // l'état réel du dossier, pas la dernière mission arrêtée. Leur statut en base ne change pas.
+  // L'étape d'un parcours n'est réglée qu'une fois confirmée (« C'est réglé » la confirme) : l'avancement du parcours
+  // (processus-actions.ts) ne passe qu'une étape terminée ou confirmée, la fiche ne propose donc pas d'aller plus loin.
   const reglees = new Map(missions.flatMap((m): [string, MissionReglee][] => {
     const r = missionReglee(m, { etape: d.etape, factures: factures ?? [] });
-    return r ? [[m.id, r]] : [];
+    return r && (!idsEtapes.has(m.id) || confirmees.has(m.id)) ? [[m.id, r]] : [];
   }));
   // Les tâches d'état de ces missions (échec, besoin de vous…) ne sont plus montrées ; « À traiter » les ferme
   // (même règle, lib/taches-fermeture.ts)
@@ -263,25 +281,17 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const dernierMessage = fil.find((e) => e.qui.startsWith("Miya") && e.genre === "note")?.t ?? null;
 
   const champs = (d.champs ?? {}) as Record<string, string>;
-  const vente = (d.champs as { vente?: VenteDossier } | null)?.vente;
   const suiviVente = (d.champs as { vente_suivi?: EtatVente } | null)?.vente_suivi ?? {};
-  const parcours = (d.champs as { parcours_points?: ParcoursPoints } | null)?.parcours_points;
   // Réponses aux questions ajoutées par la créatrice dans Nouvelle vente, rangées par onglet (gardées même si la question a disparu depuis)
   const ajoutees = questionsAjouteesDuDossier(d.champs);
   // Réponses aux questions ajoutées des formulaires de tâche (« Dossier existant »), gardées dans le dossier : libellé et valeur, jamais la consigne
   const ajouteesTaches: LigneInfo[] = reponsesTacheEnregistrees((d.champs as Record<string, unknown> | null)?.[CLE_DOSSIER_QUESTIONS])
     .map((r) => ({ label: r.libelle, valeur: r.valeur }));
   const informationsAjoutees = [...(ajoutees["vue-ensemble"] ?? []), ...ajouteesTaches];
-  const processus = parcours?.processus ?? vente?.processus;
   const choixPoints = processus ? [] : await pointsDisponibles(supabase, user.id, "existant");
-  // Le magasin pilote garde le rejeu surveillé et son découpage d'avant ; ailleurs, une étape part en mission ordinaire
-  const pilote = entrainementAutorise(user.id);
-  const confirmees = new Set((obs ?? []).filter((o) => o.agent_id === "suivi_processus").map((o) => o.id as string));
-  const etapesProcessus = processus ? etapesSuivies(id, processus.plan, { pilote, confirmees }) : [];
   const statutProcessus = new Map(missions.map((m) => [m.id, m.statut]));
-  // Une étape dont la mission est réglée compte comme faite (le dossier a avancé sans elle)
-  const statutAvancement = new Map(missions.map((m) => [m.id, reglees.has(m.id) ? "terminee" : m.statut]));
-  const suivante = prochaineEtape(etapesProcessus, statutAvancement, confirmees);
+  // Une étape réglée est confirmée (voir `reglees`) : même calcul que l'action qui fait avancer le parcours
+  const suivante = prochaineEtape(etapesProcessus, statutProcessus, confirmees);
   // Hors pilote, une étape que le magasin fait lui-même (« Je m’en occupe ») se confirme au lieu de se lancer
   const magasin = processus && suivante?.methode && !suivante.blocage && !pilote
     ? (await supabase.from("magasins").select("autonomie, parametres").eq("owner_id", user.id).maybeSingle()).data : null;
@@ -293,12 +303,14 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const etatDuParcours = etatParcours({ etapes: etapesProcessus, statuts: new Map(missions.map((m) => [m.id, statutVu(m)])), confirmees,
     missionsDossier: missions.map(statutVu), prevues: new Map(prevues.map((p) => [p.id, p.libelle])),
     regleeDerniere: missions[0] ? reglees.get(missions[0].id)?.raison ?? null : null });
-  const etapeBloquee = etapesProcessus.find((e) => e.blocage && !confirmees.has(e.id) && statutAvancement.get(e.id) !== "terminee");
+  const etapeBloquee = etapesProcessus.find((e) => e.blocage && !confirmees.has(e.id) && statutProcessus.get(e.id) !== "terminee");
   const resolution = etapeBloquee?.blocage ? resolutionBlocage(etapeBloquee.blocage) : null;
   // Mission du robot en cours : son écran s'affiche en direct en haut de la fiche
   // (une mission « besoin de vous » réglée par l'opticien n'est plus suivie en direct)
   const idActif = await missionActiveDuDossier(id);
   const idDirect = idActif && !reglees.has(idActif) ? idActif : null;
+  // … ni quelques secondes plus tard, quand l'écran en direct recherche la mission active
+  const directIgnorees = missions.filter((m) => m.statut === "besoin_humain" && reglees.has(m.id)).map((m) => m.id);
   const etatDirect = idDirect ? await etatMission(idDirect) : null;
 
   // Ce qui attend l'opticien : question du robot, missions arrêtées, documents manquants
@@ -465,7 +477,9 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
         </p>
       )}
 
-      <div className="zone-direct"><DirectDossier dossierId={d.id} initial={idDirect && etatDirect ? { id: idDirect, etat: etatDirect } : null} /></div>
+      <div className="zone-direct">{directIgnorees.length
+        ? <DirectSansReglees dossierId={d.id} initial={idDirect && etatDirect ? { id: idDirect, etat: etatDirect } : null} ignorer={directIgnorees} />
+        : <DirectDossier dossierId={d.id} initial={idDirect && etatDirect ? { id: idDirect, etat: etatDirect } : null} />}</div>
       {/* Toujours présent, montré par dossier.css seulement quand l'écran en direct existe et qu'il est caché */}
       <p className="notice rappel-direct" role="status">
         <MonitorPlay size={20} strokeWidth={1.75} aria-hidden />
