@@ -4,6 +4,7 @@
 // Pour une telle plateforme, Miya fait et vérifie la facture dans le logiciel, relève ce qu'il faut pour facturer
 // sur le portail, ne clique jamais sur « Facturer » du portail et termine la mission : l'opticien facture ensuite.
 // Fonctions pures (testées dans tests/facturation-portail.test.ts), utilisées par le site et par le robot.
+import { ENTETE_REPRISE } from "./reprise-mission";
 
 /** Clé du réglage dans cartes_catalogue.reponses (et champ de « La norme », genre plateforme). */
 export const CLE_FACTURATION_PORTAIL = "facturation_portail";
@@ -82,4 +83,179 @@ export function regleFacturationPortail(
     return { par: "opticien", plateforme, noms: tous };
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Consigne écrite dans missions.instructions (lue par le robot en service, même ancien)
+// ---------------------------------------------------------------------------
+const DEBUT = "CONSIGNE PRIORITAIRE — facturation sur le portail";
+const FIN = "FIN DE LA CONSIGNE DE FACTURATION SUR LE PORTAIL.";
+
+/** Le bloc de consigne pour une mission de facturation sur une plateforme réglée « opticien ». */
+export function consigneFacturationPortail(r: ReglePortail): string {
+  const p = `« ${r.plateforme} »`;
+  return [
+    `${DEBUT} ${p} (règle de Miya : elle passe avant les étapes de la procédure ci-dessous).`,
+    `Sur ${p}, c'est l'opticien qui facture lui-même. Tu ne factures JAMAIS sur ce portail.`,
+    "1. Fais la facture dans le logiciel du magasin comme d'habitude, vérifie-la, puis télécharge-la pour qu'elle reste dans le dossier.",
+    "2. Relève : le numéro de la facture dans le logiciel, sa date, le montant pris en charge (part de la plateforme), et le numéro " +
+      "d'accord de prise en charge (dans le dossier, ou sur le portail en consultant la demande, sans rien modifier). " +
+      "La date de délivrance est la date de la facture.",
+    `3. Sur ${p}, ne clique sur aucun bouton de facturation (« Facturer », « Facturer PEC », « Valider la facture », ` +
+      "« Transmettre la facture »…) et ne confirme aucune facturation.",
+    "4. Termine la mission avec terminer_mission : succes = true ; numero = le numéro de la facture dans le logiciel ; " +
+      "montant_accorde = le montant pris en charge (null si tu ne l'as pas lu) ; statut_pec = null ; date_validite = null ; motif = null ; " +
+      `resume sur ce modèle : « Facture n°… émise le JJ/MM/AAAA dans le logiciel, non facturée sur ${r.plateforme} (à facturer par ` +
+      "l'opticien). Accord de prise en charge n°… Date de délivrance JJ/MM/AAAA. Montant pris en charge … € ». " +
+      "Une valeur que tu n'as pas lue s'écrit « non relevé » : n'invente rien.",
+    FIN,
+  ].join("\n");
+}
+
+/**
+ * Les instructions d'une mission avec la consigne de la plateforme (en tête, ou juste après le bloc de reprise), ou
+ * sans elle quand la règle est nulle. Rejouable : l'ancien bloc est toujours retiré avant d'écrire le nouveau.
+ */
+export function instructionsAvecFacturationPortail(instructions: string | null | undefined, r: ReglePortail | null): string {
+  let t = instructions ?? "";
+  const debut = t.indexOf(DEBUT);
+  if (debut >= 0) {
+    const fin = t.indexOf(FIN, debut);
+    if (fin >= 0) t = t.slice(0, debut) + t.slice(fin + FIN.length).replace(/^\n+/, "");
+  }
+  if (!r) return t;
+  const bloc = `${consigneFacturationPortail(r)}\n\n`;
+  if (t.startsWith(ENTETE_REPRISE)) {
+    const i = t.indexOf("\n\n");
+    if (i >= 0) return `${t.slice(0, i + 2)}${bloc}${t.slice(i + 2)}`;
+    return `${t}\n\n${bloc.trimEnd()}`;
+  }
+  return bloc + t;
+}
+
+/**
+ * La règle d'une mission : missions.donnees.facturation_portail, sinon le bloc de consigne lu dans ses instructions
+ * (mission préparée par un autre chemin). null : Miya facture sur le portail comme avant.
+ */
+export function regleDeMission(donnees: unknown, instructions?: string | null): ReglePortail | null {
+  const d = objet(objet(donnees).facturation_portail);
+  const plateforme = texte(d.plateforme);
+  if (d.par === "opticien" && plateforme) {
+    const noms = Array.isArray(d.noms) ? d.noms.map(texte).filter(Boolean) : [];
+    return { par: "opticien", plateforme, noms: noms.length ? noms : [plateforme] };
+  }
+  const lu = new RegExp(`${DEBUT} « ([^»\\n]{2,80}) »`).exec(instructions ?? "");
+  return lu ? { par: "opticien", plateforme: lu[1].trim(), noms: [lu[1].trim()] } : null;
+}
+
+/**
+ * missions.donnees avec la règle du jour (ajoutée, remplacée, ou retirée si elle est nulle), en gardant tout le reste.
+ * null : rien ne change, inutile d'écrire.
+ */
+export function donneesAvecReglePortail(donnees: unknown, r: ReglePortail | null): Record<string, unknown> | null {
+  const d = objet(donnees);
+  // La base range les clés d'un objet dans son propre ordre : la comparaison se fait champ par champ
+  const cle = (x: ReglePortail | null) => (x ? JSON.stringify([x.par, x.plateforme, x.noms]) : "");
+  const avant = "facturation_portail" in d ? regleDeMission({ facturation_portail: d.facturation_portail }) : null;
+  if (cle(avant) === cle(r) && ("facturation_portail" in d) === !!r) return null;
+  const { facturation_portail: _ancienne, ...reste } = d;
+  return r ? { ...reste, facturation_portail: r } : reste;
+}
+
+// ---------------------------------------------------------------------------
+// Garde-fou du robot : aucun clic de facturation sur le site de cette plateforme
+// ---------------------------------------------------------------------------
+const GENERIQUES = new Set(["sante", "pro", "plateforme", "portail", "tiers", "payant", "mutuelle", "mutuelles", "optique", "groupe",
+  "service", "services", "espace", "professionnel", "professionnels", "www", "net", "com", "connexion"]);
+
+/** Les mots qui reconnaissent la plateforme dans le nom d'un accès ou une adresse (« mercer » pour « Mercer Pro Santé »). */
+function motsCles(nom: string): string[] {
+  const mots = slugP(nom).split("-").filter((m) => m.length >= 4 && !GENERIQUES.has(m));
+  return mots.length ? mots : [slugP(nom).replace(/-/g, "")].filter((m) => m.length >= 4);
+}
+
+/**
+ * Le robot est-il sur le site de cette plateforme ? Le nom de l'accès, son adresse ou l'adresse de la page nomment la
+ * plateforme. Jamais le logiciel du magasin ni la messagerie : la facture se fait et s'envoie là comme avant.
+ */
+export function surSiteDeLaPlateforme(site: { nom?: string | null; url?: string | null; type?: string | null }, pageUrl: string | null | undefined, r: ReglePortail | null): boolean {
+  if (!r || site.type === "logiciel" || site.type === "email") return false;
+  const hote = (u: string | null | undefined) => { try { return new URL(u ?? "").hostname.toLowerCase(); } catch { return ""; } };
+  const lieux = [slugP(site.nom ?? "").replace(/-/g, ""), hote(site.url).replace(/[^a-z0-9]/g, ""), hote(pageUrl).replace(/[^a-z0-9]/g, "")].filter(Boolean);
+  const cles = [...new Set(r.noms.flatMap(motsCles))];
+  return r.noms.some((n) => memePlateforme(n, site.nom)) || cles.some((c) => lieux.some((l) => l.includes(c)));
+}
+
+// Ce qui reste permis sur le portail : consulter, chercher, télécharger, imprimer, fermer
+const CONSULTER = /\b(recherch|consult|visualis|voir|afficher|telecharg|imprim|filtr|liste|historique|retour|fermer|annuler|detail)/;
+const VERBE_FACTURER = /\bfactur(er|ez)\b/;
+const NOM_FACTURE = /\bfactur(e|es|ation)\b/;
+const ACTION = /\b(valider|validez|transmettre|transmettez|envoyer|envoyez|deposer|deposez|soumettre|soumettez|confirmer|confirmez|emettre|creer|generer|enregistrer|saisir)\b/;
+const CONFIRMATION = /^(oui|ok|d accord|confirmer|je confirme|valider|continuer|enregistrer|oui,? .*)$/;
+
+/**
+ * Le bouton fait-il facturer sur le portail ? « Facturer », « Facturer PEC », « Valider la facture », « Transmettre
+ * la facture »…, ou une confirmation (« Oui », « OK », « Confirmer ») sur un écran qui parle de facturer
+ * (« Voulez-vous réellement facturer cette PEC ? »). Consulter, chercher, télécharger ou imprimer reste permis.
+ */
+export function estBoutonFacturationPortail(libelle: string | null | undefined, ecran?: string | null): boolean {
+  const l = sansAccent(texte(libelle)).replace(/[’'`]/g, " ").replace(/\s+/g, " ").trim();
+  if (!l) return false;
+  if (CONSULTER.test(l) && !/^factur/.test(l)) return false;
+  if (VERBE_FACTURER.test(l)) return true;
+  if (NOM_FACTURE.test(l) && ACTION.test(l)) return true;
+  const e = sansAccent(texte(ecran));
+  return CONFIRMATION.test(l) && /\bfactur/.test(e);
+}
+
+/** Ce que le robot répond à l'IA quand il refuse un clic de facturation sur ce portail. */
+export function messageRefusFacturationPortail(r: ReglePortail, libelle: string): string {
+  return `Geste refusé : « ${r.plateforme} » est facturée par l'opticien. Ne clique pas sur « ${texte(libelle).slice(0, 60)} » et ne ` +
+    "cherche aucun autre moyen de facturer sur ce portail : termine la mission avec les valeurs relevées (terminer_mission, " +
+    "succes = true, numero = n° de la facture du logiciel, et dans le compte rendu : n° d'accord, date de délivrance, montant pris en charge).";
+}
+
+/** Ce que l'opticien lit dans le journal de la mission. */
+export function journalRefusFacturationPortail(r: ReglePortail, libelle: string): string {
+  return `« ${texte(libelle).slice(0, 60)} » non cliqué : sur ${r.plateforme}, c'est vous qui facturez. Miya relève les valeurs pour votre liste.`;
+}
+
+// ---------------------------------------------------------------------------
+// Fin de mission : ce que l'opticien devra saisir sur le portail
+// ---------------------------------------------------------------------------
+/** Gardé dans factures.details.portail. Une valeur non relevée reste vide : jamais inventée. */
+export type ValeursPortail = { plateforme: string; accord: string; date_delivrance: string; montant: number | null };
+
+const isoDe = (m: RegExpExecArray | null) => {
+  if (!m) return "";
+  const iso = `${m[3]}-${m[2]}-${m[1]}`;
+  return Number.isNaN(new Date(`${iso}T00:00:00Z`).getTime()) ? "" : iso;
+};
+function montantLu(v: string): number | null {
+  const brut = v.replace(/[\s\u00a0\u202f€]/g, "");
+  const s = brut.includes(",") ? brut.replace(/\./g, "").replace(",", ".") : brut;
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
+  const n = Number(s);
+  return n > 0 ? n : null;
+}
+
+/**
+ * Les valeurs rendues par la mission (resultat de terminer_mission) : n° d'accord, date de délivrance (celle dite,
+ * sinon la date de la facture dite par le compte rendu, règle de l'opticienne), montant pris en charge
+ * (montant_accorde, sinon le compte rendu). Rien de deviné : une valeur absente reste vide.
+ */
+export function valeursPortail(resultat: unknown, r: ReglePortail): ValeursPortail {
+  const res = objet(resultat);
+  const cr = [texte(res.resume), texte(res.motif)].join(" ");
+  const accord = /accord[^.;\n]{0,40}?(?:n\s*[°o]|num[ée]ro)\s*:?\s*([A-Za-z0-9][A-Za-z0-9/_-]*)/i.exec(cr)?.[1] ?? "";
+  const delivrance = isoDe(/d[ée]livrance[^0-9\n.;]{0,20}(\d{2})\/(\d{2})\/(\d{4})/i.exec(cr))
+    || isoDe(/[ée]mise?s? le (\d{2})\/(\d{2})\/(\d{4})/i.exec(cr));
+  const dit = typeof res.montant_accorde === "number" && Number.isFinite(res.montant_accorde) && res.montant_accorde > 0 ? res.montant_accorde : null;
+  const lu = /montant pris en charge[^0-9\n.;]{0,20}(\d[\d\s\u00a0.,]*)/i.exec(cr)?.[1];
+  return {
+    plateforme: r.plateforme,
+    accord: /\d/.test(accord) ? accord : "",
+    date_delivrance: delivrance,
+    montant: dit ?? (lu ? montantLu(lu.trim().replace(/[.,]$/, "")) : null),
+  };
 }

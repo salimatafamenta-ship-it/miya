@@ -3,10 +3,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  CHOIX_FACTURATION_PORTAIL, factureParOpticien, memePlateforme, regleFacturationPortail, valeurFactureParOpticien,
-  type CarteFacturationPortail,
+  CHOIX_FACTURATION_PORTAIL, consigneFacturationPortail, donneesAvecReglePortail, estBoutonFacturationPortail, factureParOpticien,
+  instructionsAvecFacturationPortail, journalRefusFacturationPortail, memePlateforme, messageRefusFacturationPortail, regleDeMission,
+  regleFacturationPortail, surSiteDeLaPlateforme, valeurFactureParOpticien, valeursPortail, type CarteFacturationPortail, type ReglePortail,
 } from "../lib/facturation-portail";
 import { chargerFacturationPortail } from "../lib/cartes-plateformes";
+import { facturesRetrouvees, ligneFactureLogiciel, numeroFactureDeMission, dateEmissionDeMission, type MissionLueFacture } from "../lib/facture-logiciel";
+import { BLOC_REPRISE, instructionsDeReprise } from "../lib/reprise-mission";
+import { instructionsSavoir } from "../lib/garde-mission";
+import { PARCOURS } from "../lib/departs";
 
 const MERCER = "c15f083f-e90b-4656-9105-000a731d8d09";
 const OPTICIEN = CHOIX_FACTURATION_PORTAIL[1];
@@ -71,4 +76,140 @@ test("lecture des cartes : seulement celles qui ont le réglage, avec le nom ; e
   });
   assert.deepEqual(await chargerFacturationPortail(db()), [{ plateforme_id: MERCER, nom: "Mercer Pro Santé", reponses: { facturation_portail: OPTICIEN } }]);
   assert.equal(await chargerFacturationPortail(db(true)), null);
+});
+
+// ---------------------------------------------------------------------------------------------------------------
+// Point 2 : la mission de facturation d'une plateforme réglée « opticien »
+// ---------------------------------------------------------------------------------------------------------------
+const REGLE: ReglePortail = { par: "opticien", plateforme: "Mercer Pro Santé", noms: ["Mercer Pro Santé", "Mercer"] };
+const BASE = instructionsSavoir({ titre: "Facturation · Vente prête à facturer", procedure: "1. Facturer dans MyEasy\n2. Facturer sur le portail Mercer", contexte: "Client : MAKA SACKO", source: "dossier" });
+
+test("consigne : faire la facture dans le logiciel, relever les valeurs, ne pas facturer sur le portail, terminer", () => {
+  const c = consigneFacturationPortail(REGLE);
+  assert.match(c, /^CONSIGNE PRIORITAIRE — facturation sur le portail « Mercer Pro Santé »/);
+  assert.match(c, /facture dans le logiciel/);
+  assert.match(c, /Tu ne factures JAMAIS sur ce portail/);
+  assert.match(c, /numéro d'accord/);
+  assert.match(c, /date de délivrance est la date de la facture/i);
+  assert.match(c, /montant pris en charge/);
+  assert.match(c, /terminer_mission/);
+  assert.match(c, /n'invente rien/);
+  assert.doesNotMatch(c, /identifiant|mot de passe/i);
+});
+
+test("instructions : consigne en tête, une seule fois, retirée si la règle change, placée après le bloc de reprise", () => {
+  const avec = instructionsAvecFacturationPortail(BASE, REGLE);
+  assert.ok(avec.startsWith("CONSIGNE PRIORITAIRE"));
+  assert.ok(avec.endsWith(BASE));
+  // Rejouable : relue à chaque relance, jamais en double
+  assert.equal(instructionsAvecFacturationPortail(avec, REGLE), avec);
+  assert.equal(avec.split("CONSIGNE PRIORITAIRE").length, 2);
+  // Réglage revenu à « Miya facture » : la consigne disparaît, le reste est intact
+  assert.equal(instructionsAvecFacturationPortail(avec, null), BASE);
+  assert.equal(instructionsAvecFacturationPortail(BASE, null), BASE);
+  assert.equal(instructionsAvecFacturationPortail(null, null), "");
+  // Reprise : le bloc de reprise reste en tête (et n'est pas ajouté deux fois), la consigne juste après
+  const reprise = instructionsAvecFacturationPortail(instructionsDeReprise(avec), REGLE);
+  assert.ok(reprise.startsWith(BLOC_REPRISE));
+  assert.equal(instructionsDeReprise(reprise), reprise);
+  assert.ok(reprise.indexOf("CONSIGNE PRIORITAIRE") > reprise.indexOf(BLOC_REPRISE));
+  assert.equal(reprise.split("CONSIGNE PRIORITAIRE").length, 2);
+  assert.ok(reprise.endsWith(BASE));
+  const repriseSansConsigne = instructionsAvecFacturationPortail(instructionsDeReprise(BASE), REGLE);
+  assert.ok(repriseSansConsigne.startsWith(`${BLOC_REPRISE}\n\nCONSIGNE PRIORITAIRE`));
+});
+
+test("règle de la mission : donnees.facturation_portail, sinon relue dans la consigne ; rien sinon", () => {
+  assert.deepEqual(regleDeMission({ facturation_portail: REGLE }), REGLE);
+  assert.deepEqual(regleDeMission({ facturation_portail: { par: "opticien", plateforme: "Mercer" } }), { par: "opticien", plateforme: "Mercer", noms: ["Mercer"] });
+  assert.deepEqual(regleDeMission({}, instructionsAvecFacturationPortail(BASE, REGLE)), { par: "opticien", plateforme: "Mercer Pro Santé", noms: ["Mercer Pro Santé"] });
+  assert.equal(regleDeMission({}, BASE), null);
+  assert.equal(regleDeMission(null), null);
+  assert.equal(regleDeMission({ facturation_portail: { par: "miya", plateforme: "Mercer" } }), null);
+  // Données de la mission : règle ajoutée, remplacée ou retirée, le reste gardé ; rien à écrire si elle n'a pas changé
+  const d = { savoir_faire_id: "x", vente: { choix: "facturer" } };
+  assert.deepEqual(donneesAvecReglePortail(d, REGLE), { ...d, facturation_portail: REGLE });
+  assert.equal(donneesAvecReglePortail({ ...d, facturation_portail: { noms: REGLE.noms, plateforme: REGLE.plateforme, par: "opticien" } }, REGLE), null);
+  assert.deepEqual(donneesAvecReglePortail({ ...d, facturation_portail: REGLE }, null), d);
+  assert.equal(donneesAvecReglePortail(d, null), null);
+});
+
+test("garde-fou : seulement sur le site de la plateforme, jamais dans le logiciel ni la messagerie", () => {
+  const mercer = { nom: "Mercer", type: "portail_mutuelle", url: "https://prosante.mercernet.fr/login" };
+  assert.equal(surSiteDeLaPlateforme(mercer, "https://prosante.mercernet.fr/pec/123", REGLE), true);
+  assert.equal(surSiteDeLaPlateforme({ nom: "Portail tiers payant", type: "portail_mutuelle", url: "https://prosante.mercernet.fr" }, "", REGLE), true);
+  // Accès « à trouver » (recherche) : la page ouverte est celle de Mercer
+  assert.equal(surSiteDeLaPlateforme({ nom: "Recherche", type: "portail_mutuelle", url: "https://www.google.com/search?q=x" }, "https://prosante.mercernet.fr/x", REGLE), true);
+  assert.equal(surSiteDeLaPlateforme({ nom: "Mercer Pro Santé", type: "portail_mutuelle", url: "" }, "", REGLE), true);
+  // Le logiciel et la messagerie : la facture s'y fait et s'y envoie comme avant
+  assert.equal(surSiteDeLaPlateforme({ nom: "MyEasy", type: "logiciel", url: "https://myeasy.fr" }, "https://prosante.mercernet.fr", REGLE), false);
+  assert.equal(surSiteDeLaPlateforme({ nom: "Gmail", type: "email", url: "https://mail.google.com" }, "https://mail.google.com", REGLE), false);
+  // Une autre plateforme de la mission
+  assert.equal(surSiteDeLaPlateforme({ nom: "Almerys", type: "portail_mutuelle", url: "https://www.almerys.com" }, "https://www.almerys.com/pec", REGLE), false);
+  assert.equal(surSiteDeLaPlateforme(mercer, "https://prosante.mercernet.fr", null), false);
+});
+
+test("boutons de facturation reconnus (Mercer : « Facturer PEC » puis la confirmation) ; consulter reste permis", () => {
+  for (const b of ["Facturer", "Facturer PEC", "FACTURER LA PEC", "Valider la facture", "Transmettre la facture", "Envoyer la facture",
+    "Déposer la facture", "Enregistrer la facturation", "Facturez", "Oui, facturer"]) assert.equal(estBoutonFacturationPortail(b), true, b);
+  // « Voulez-vous réellement facturer cette PEC ? » : la confirmation est refusée aussi
+  for (const b of ["Oui", "OK", "Confirmer", "Valider"]) {
+    assert.equal(estBoutonFacturationPortail(b, "Voulez-vous réellement facturer cette PEC ?"), true, b);
+    assert.equal(estBoutonFacturationPortail(b, "Demande de PEC — Visualiser la demande"), false, `${b} hors facturation`);
+  }
+  for (const b of ["Visualiser la demande", "Demande de PEC", "Rechercher", "Factures", "Mes factures", "Voir la facture",
+    "Télécharger la facture", "Imprimer", "Annuler", "Rechercher les PEC à facturer", "Se connecter", "Détail de la facture", ""]) {
+    assert.equal(estBoutonFacturationPortail(b), false, b);
+  }
+  assert.equal(estBoutonFacturationPortail(null), false);
+});
+
+test("messages : clairs pour l'IA et pour l'opticien, sans identifiant", () => {
+  const ia = messageRefusFacturationPortail(REGLE, "Facturer PEC");
+  assert.match(ia, /« Mercer Pro Santé » est facturée par l'opticien/);
+  assert.match(ia, /termine la mission avec les valeurs relevées/);
+  assert.match(ia, /terminer_mission/);
+  assert.match(journalRefusFacturationPortail(REGLE, "Facturer PEC"), /« Facturer PEC » non cliqué : sur Mercer Pro Santé, c'est vous qui facturez/);
+});
+
+test("valeurs relevées : n° d'accord, date de délivrance, montant ; jamais inventées", () => {
+  const resume = "Facture n°5438 émise le 22/12/2026 dans le logiciel, non facturée sur Mercer Pro Santé (à facturer par l'opticien). " +
+    "Accord de prise en charge n° 2026-77812. Date de délivrance 22/12/2026. Montant pris en charge 245,50 €";
+  assert.deepEqual(valeursPortail({ succes: true, numero: "5438", resume, montant_accorde: null }, REGLE),
+    { plateforme: "Mercer Pro Santé", accord: "2026-77812", date_delivrance: "2026-12-22", montant: 245.5 });
+  // montant_accorde rendu par terminer_mission
+  assert.equal(valeursPortail({ resume, montant_accorde: 300 }, REGLE).montant, 300);
+  // Date de délivrance non dite : celle de la facture (règle de l'opticienne) ; rien du tout : vide
+  assert.equal(valeursPortail({ resume: "Facture n°5438 émise le 21/12/2026." }, REGLE).date_delivrance, "2026-12-21");
+  assert.deepEqual(valeursPortail({ resume: "Facture n°5438 faite. Accord de prise en charge n° non relevé. Date de délivrance non relevé. Montant pris en charge non relevé." }, REGLE),
+    { plateforme: "Mercer Pro Santé", accord: "", date_delivrance: "", montant: null });
+  assert.deepEqual(valeursPortail(null, REGLE), { plateforme: "Mercer Pro Santé", accord: "", date_delivrance: "", montant: null });
+  assert.equal(valeursPortail({ resume: "Montant pris en charge 1 200,00 €." }, REGLE).montant, 1200);
+});
+
+test("fin de mission : la facture est retrouvée et enregistrée « à facturer par l'opticien », avec les valeurs du portail", () => {
+  const resume = "Facture n°5438 émise le 22/12/2026 dans le logiciel, non facturée sur Mercer Pro Santé (à facturer par l'opticien). " +
+    "Accord de prise en charge n° 77812. Date de délivrance 22/12/2026. Montant pris en charge 245,50 €";
+  const m: MissionLueFacture = {
+    id: "m1", owner_id: "o1", dossier_id: "d1", statut: "terminee", type: "executer_savoir_faire", titre: "Facturation · Vente prête à facturer",
+    savoir_faire_id: PARCOURS.facturer, resultat: { succes: true, numero: "5438", resume, montant_accorde: null, statut_pec: null },
+    facturation_portail: REGLE, updated_at: "2026-12-22T15:00:00Z",
+  };
+  // Le compte rendu demandé par la consigne fait reconnaître le numéro de facture et sa date
+  assert.equal(numeroFactureDeMission(m), "5438");
+  assert.equal(dateEmissionDeMission(m), "2026-12-22");
+  const [r] = facturesRetrouvees([m], []);
+  assert.deepEqual(r.portail, { plateforme: "Mercer Pro Santé", accord: "77812", date_delivrance: "2026-12-22", montant: 245.5 });
+  const ligne = ligneFactureLogiciel("o1", { dossierId: "d1", numero: r.numero, date: r.date, missionId: r.missionId, par: "robot", portail: r.portail }, "SACKO Maka");
+  assert.equal(ligne.details.envoi_mutuelle, "a_faire");
+  assert.equal(ligne.details.transmission, "portail_opticien");
+  assert.deepEqual(ligne.details.portail, r.portail);
+  assert.equal(ligne.echeance, null); // ni retard ni relance avant que l'opticien ait facturé
+  // Une mission sans la règle : enregistrement d'avant, sans rien de plus
+  const [avant] = facturesRetrouvees([{ ...m, facturation_portail: null }], []);
+  assert.equal(avant.portail, undefined);
+  assert.equal("transmission" in ligneFactureLogiciel("o1", { dossierId: "d1", numero: "5438", date: "2026-12-22", par: "robot" }, "X").details, false);
+  // La règle lue dans donnees complètes (lecture sans colonne à plat)
+  const [complet] = facturesRetrouvees([{ ...m, facturation_portail: undefined, donnees: { facturation_portail: REGLE } }], []);
+  assert.equal(complet.portail?.plateforme, "Mercer Pro Santé");
 });

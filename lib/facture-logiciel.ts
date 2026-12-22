@@ -12,6 +12,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { PARCOURS } from "./departs";
 import { numeroValable } from "./robot-resultat";
+import { regleDeMission, valeursPortail, type ValeursPortail } from "./facturation-portail";
 
 /** Étapes du dossier qui précèdent la facture (même liste que lib/facture-emission.ts, qui la réexporte). */
 export const ETAPES_AVANT_FACTURE = ["processus", "pec_a_faire", "devis", "commande", "a_facturer"];
@@ -109,9 +110,15 @@ export function dateEmissionDeMission(m: { resultat?: unknown; updated_at?: stri
 export type MissionLueFacture = MissionAFacturer & {
   id: string; owner_id?: string | null; dossier_id: string | null; statut: string;
   resultat?: unknown; numero?: string | null; created_at?: string | null; updated_at?: string | null;
+  /** Lecture à plat de `donnees.facturation_portail` : plateforme où l'opticien facture lui-même (lib/facturation-portail.ts). */
+  facturation_portail?: unknown;
 };
 export type FactureExistante = { owner_id?: string | null; dossier_id: string | null; numero: string; statut: string; details?: unknown };
-export type FactureRetrouvee = { ownerId: string; dossierId: string; numero: string; date: string; missionId: string };
+export type FactureRetrouvee = {
+  ownerId: string; dossierId: string; numero: string; date: string; missionId: string;
+  /** Plateforme où l'opticien facture lui-même : ce qu'il devra saisir sur le portail (valeurs non relevées : vides). */
+  portail?: ValeursPortail;
+};
 
 /** Le numéro d'une facture tel que le logiciel le connaît : son numéro, ou celui du logiciel noté à la confirmation. */
 const numerosDe = (f: FactureExistante) => [f.numero, texte(objet(f.details).numero_logiciel)].filter(Boolean).map(compact);
@@ -139,7 +146,9 @@ export function facturesRetrouvees(
     if (duDossier.some((f) => f.statut === "brouillon")) continue;
     if (duDossier.some((f) => numerosDe(f).includes(compact(numero)) || texte(objet(f.details).mission_id) === m.id)) continue;
     if (sortie.some((s) => s.ownerId === m.owner_id && s.dossierId === m.dossier_id && compact(s.numero) === compact(numero))) continue;
-    sortie.push({ ownerId: m.owner_id, dossierId: m.dossier_id, numero, date: dateEmissionDeMission(m), missionId: m.id });
+    const regle = regleDeMission({ facturation_portail: m.facturation_portail ?? objet(m.donnees).facturation_portail });
+    sortie.push({ ownerId: m.owner_id, dossierId: m.dossier_id, numero, date: dateEmissionDeMission(m), missionId: m.id,
+      ...(regle ? { portail: valeursPortail(m.resultat, regle) } : {}) });
   }
   return sortie;
 }
@@ -189,6 +198,10 @@ export type FactureLogiciel = {
   /** Mission qui a rendu le numéro (chemin automatique). */ missionId?: string | null;
   par: "robot" | "opticien";
   /** Date d'envoi à la mutuelle, si l'opticien dit l'avoir déjà envoyée. */ envoyeeLe?: string | null;
+  /**
+   * Plateforme où l'opticien facture lui-même sur le portail : la facture attend qu'il le fasse (`details.transmission =
+   * "portail_opticien"`), avec ce qu'il devra saisir (`details.portail`).
+   */ portail?: ValeursPortail | null;
 };
 export type Enregistrement = { ok: true; id: string } | { ok: false; message: string };
 
@@ -209,6 +222,7 @@ export function ligneFactureLogiciel(ownerId: string, f: FactureLogiciel, client
       ...(montant == null ? { montant_a_completer: true } : {}),
       envoi_mutuelle: f.envoyeeLe ? "envoyee" : "a_faire",
       ...(f.envoyeeLe ? { envoyee_le: f.envoyeeLe } : {}),
+      ...(f.portail ? { transmission: "portail_opticien", portail: f.portail } : {}),
     },
   };
 }
@@ -244,7 +258,8 @@ export async function enregistrerFactureLogiciel(db: SupabaseClient, ownerId: st
   }
   await db.from("dossiers").update({ etape: "facture" })
     .eq("id", f.dossierId).eq("owner_id", ownerId).in("etape", ETAPES_AVANT_FACTURE);
-  const complement = [ligne.details.montant_a_completer ? "Montant à compléter" : "", f.envoyeeLe ? "" : "Pas encore envoyée à la mutuelle"].filter(Boolean).join(", ");
+  const complement = [ligne.details.montant_a_completer ? "Montant à compléter" : "",
+    f.envoyeeLe ? "" : f.portail ? `À facturer par vous sur ${f.portail.plateforme}` : "Pas encore envoyée à la mutuelle"].filter(Boolean).join(", ");
   await db.from("observations").insert({
     owner_id: ownerId, dossier_id: f.dossierId, auteur: "ia", agent_id: "robot",
     texte: (f.par === "robot"
@@ -273,7 +288,7 @@ export const FILTRE_MISSIONS_FACTURATION = [
 export async function retrouverFacturesLogiciel(db: SupabaseClient, ownerId: string | null, dossierId?: string | null): Promise<number> {
   const lire = (filtrees: boolean) => {
     let qm = db.from("missions")
-      .select("id, owner_id, dossier_id, statut, type, titre, resultat, created_at, updated_at, numero:donnees->>numero, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, vente_point:donnees->vente->point->>id")
+      .select("id, owner_id, dossier_id, statut, type, titre, resultat, created_at, updated_at, numero:donnees->>numero, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, vente_point:donnees->vente->point->>id, facturation_portail:donnees->facturation_portail")
       .in("statut", STATUTS_FACTURE_RETROUVEE).in("type", ["facturer_logiciel", "executer_savoir_faire"])
       .not("dossier_id", "is", null).not("resultat->>numero", "is", null);
     // Seulement les missions qui peuvent facturer : les demandes de PEC et les commandes, qui rendent aussi un numéro,
@@ -298,7 +313,7 @@ export async function retrouverFacturesLogiciel(db: SupabaseClient, ownerId: str
   if (ef) return 0;
   let enregistrees = 0;
   for (const r of facturesRetrouvees(missions, (factures ?? []) as FactureExistante[], (pecs ?? []) as { owner_id: string | null; dossier_id: string | null; numero: string | null }[])) {
-    const e = await enregistrerFactureLogiciel(db, r.ownerId, { dossierId: r.dossierId, numero: r.numero, date: r.date, missionId: r.missionId, par: "robot" });
+    const e = await enregistrerFactureLogiciel(db, r.ownerId, { dossierId: r.dossierId, numero: r.numero, date: r.date, missionId: r.missionId, par: "robot", portail: r.portail ?? null });
     if (e.ok) enregistrees++;
   }
   return enregistrees;
