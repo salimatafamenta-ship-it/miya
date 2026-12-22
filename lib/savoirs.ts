@@ -3,7 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { creerTache } from "@/lib/taches-ecriture";
 
 import { blocRegles, etapesDe, procedureDepuisEtapes, sitesComplementairesDe, type MiniTache } from "@/lib/taches-miya";
-import { choisirVersion, lignesRegles, reponsesDesFiches, type VersionAction } from "@/lib/versions-action";
+import { choisirVersion, lignesRegles, marquerNonUtilises, reponsesDesFiches, type AccesConnu, type VersionAction } from "@/lib/versions-action";
+import { accesDesSitesDuDossier, emporteSitesDuDossier, messageAccesDossierManquant, versionDeSite } from "@/lib/sites-dossier";
 import { avecReglagesDeBase, demanderSiNouveau, type Connaissances } from "@/lib/connaissances-serveur";
 import { chargerDefautsPlateformes, chargerFacturationPortail } from "@/lib/cartes-plateformes";
 import { donneesAvecReglePortail, instructionsAvecFacturationPortail, regleFacturationPortail, type ReglePortail } from "@/lib/facturation-portail";
@@ -55,11 +56,14 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string, ch
   const versions: { action: string; texte: string }[] = [];
   // Ce que le robot doit savoir du choix : une version nommée par le dossier mais non suivie, et pourquoi
   const methodes: { action: string; texte: string }[] = [];
+  // Les versions lues (pour savoir ensuite si une action utilisée a des versions par plateforme ou mutuelle)
+  let versionsLues: VersionAction[] = [];
   if (choix) {
     // « fiche » dit si la version est celle d'un logiciel, d'une plateforme ou d'une mutuelle ; avant la mise à jour
     // de la base qui l'ajoute, la lecture se fait sans elle
     let { data: liens } = await db.from("methodes_competences").select("competence_id, methode_id, magasin_id, plateforme, fiche");
     if (!liens) ({ data: liens } = await db.from("methodes_competences").select("competence_id, methode_id, magasin_id, plateforme") as { data: typeof liens });
+    versionsLues = (liens ?? []) as VersionAction[];
     for (const [id, action] of [...minis]) {
       const c = choisirVersion((liens ?? []) as VersionAction[], id, choix.magasin, {
         plateformes: choix.plateformes, mutuelles: choix.mutuelles, acces: choix.acces, logiciels: choix.logiciels,
@@ -93,10 +97,39 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string, ch
   const corps = etapes.some((e) => e.brique) || choix?.actionsFaites ? procedureDepuisEtapes(etapes, minis) : (sf.procedure || procedureDepuisEtapes(etapes));
   // Lancée seule, une action porte aussi ses propres règles
   const procedure = corps + blocRegles(sf.commun_valide_le ? lignesRegles(sf.regles) : [], corps).replace("\n   Règles", "\nRègles").replace(/\n   - /g, "\n- ");
+  // Une action utilisée qui a des versions par plateforme ou mutuelle : la mission emporte les sites du dossier
+  const versionsParSite = versionsLues.some((v) => utilisees.has(v.competence_id) && (v.magasin_id === null || v.magasin_id === choix?.magasin)
+    && versionDeSite(v, choix?.logiciels ?? []));
   return {
     procedure, sites: [...sites], accesIds: [...accesIds],
     versions: versions.filter((v) => utilisees.has(v.action)).map((v) => v.texte),
-    methodes: methodes.filter((m) => utilisees.has(m.action)).map((m) => m.texte), declencheur: (sf.declencheur as string | null) ?? null };
+    methodes: methodes.filter((m) => utilisees.has(m.action)).map((m) => m.texte), declencheur: (sf.declencheur as string | null) ?? null,
+    versionsParSite };
+}
+
+/**
+ * Les accès du magasin reliés à la plateforme et à la mutuelle d'un dossier (accesDesSitesDuDossier), pour une mission
+ * qui en a besoin (emporteSitesDuDossier). Lecture limitée au magasin : noms, types et adresses des accès, jamais un
+ * identifiant ni un mot de passe. « manquants » : à dire à l'opticien (prevenirAccesManquants) une fois la mission créée.
+ */
+export async function sitesDuDossierPourMission(db: SupabaseClient, ownerId: string, o: {
+  noms: { plateformes: readonly string[]; mutuelles: readonly string[] }; parametres: Record<string, unknown> | null; dejaPris: readonly string[];
+}): Promise<{ ids: string[]; manquants: string[] }> {
+  if (!o.noms.plateformes.length && !o.noms.mutuelles.length) return { ids: [], manquants: [] };
+  const { data, error } = await db.from("acces").select("id, nom, type, url").eq("owner_id", ownerId).order("created_at");
+  if (error) return { ids: [], manquants: [] };
+  const liste = marquerNonUtilises((data ?? []) as AccesConnu[], reponsesDesFiches(o.parametres?.connaissances));
+  return accesDesSitesDuDossier(liste, o.noms, o.dejaPris);
+}
+
+/** « Ajoutez l'accès … dans Sites & accès » dans la conversation du dossier, une seule fois par site et par dossier. */
+export async function prevenirAccesManquants(db: SupabaseClient, ownerId: string, dossierId: string, manquants: readonly string[]) {
+  for (const site of manquants) {
+    const texte = messageAccesDossierManquant(site);
+    const { data: deja } = await db.from("observations").select("id").eq("owner_id", ownerId).eq("dossier_id", dossierId).eq("texte", texte).limit(1);
+    if (deja?.length) continue;
+    await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot", texte });
+  }
 }
 
 /**
@@ -199,6 +232,13 @@ export async function missionDepuisSavoir(
     const a = await trouverAcces(db, ownerId, null, site, parametres);
     if (a && a.id !== sf.acces_id) autresSet.add(a.id);
   }
+  // Mission d'un dossier : les accès du magasin reliés à la plateforme et à la mutuelle du dossier, quand elle peut en avoir
+  // besoin (une mission sans dossier ne change pas)
+  const emporte = (ops: OperationsMission) => emporteSitesDuDossier({ savoirId: sf.id, operations: ops, versionsParSite: complete?.versionsParSite });
+  const sitesDossier = dossierId && (emporte(operations) || (options.operations ? emporte(options.operations) : false))
+    ? await sitesDuDossierPourMission(db, ownerId, { noms, parametres, dejaPris: [...autresSet, ...(sf.acces_id ? [sf.acces_id] : [])] })
+    : null;
+  for (const id of sitesDossier?.ids ?? []) autresSet.add(id);
   // Mission de facturation : la messagerie du magasin, pour envoyer la facture (sauf « Je m'en occupe » pour cet envoi)
   const autres = await autresAvecMessagerie(db, ownerId, {
     type: "executer_savoir_faire", titre: sf.titre, donnees: { savoir_faire_id: sf.id, ...(choixVente ? { vente: choixVente } : {}) },
@@ -224,6 +264,7 @@ export async function missionDepuisSavoir(
   }).select("id").single();
   // Deux clics sur la même étape : la mission existe déjà sous cet identifiant, c'est elle qui est suivie
   if (error?.code === "23505" && options.id) return options.id;
+  if (data?.id && dossierId && sitesDossier?.manquants.length) await prevenirAccesManquants(db, ownerId, dossierId, sitesDossier.manquants);
   return (data?.id as string) ?? null;
 }
 

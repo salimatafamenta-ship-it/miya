@@ -1,0 +1,69 @@
+// Les sites du dossier donnés à une mission (22/12 : la facturation d'un dossier SP Santé n'avait que MyEasy, parce que
+// la version SP Santé de « Envoyer la facture à la mutuelle » n'avait pas d'étapes ; l'accès SP Santé du magasin
+// n'était jamais donné). Une mission lancée sur un dossier reçoit aussi les accès du magasin reliés à la plateforme et à
+// la mutuelle du dossier, quand elle peut en avoir besoin. Accès du magasin seulement : seuls leurs identifiants
+// d'accès (acces.id) partent dans la mission, jamais un identifiant de connexion ni un mot de passe.
+// Fonctions pures : aucune lecture de base ici (lecture et message : lib/savoirs.ts, sitesDuDossierPourMission).
+import { PARCOURS } from "./departs";
+import { accesDeLaFiche, memeSite, siteNomme, type AccesConnu, type VersionAction } from "./versions-action";
+import type { OperationsMission } from "./garde-mission";
+
+/** Les opérations qui se font chez la plateforme ou la mutuelle : prise en charge, dérogation, facturation, paiements. */
+export const OPERATIONS_DES_SITES = new Set<string>([
+  "auto.pec", "auto.modifier_pec", "auto.annuler_pec", "auto.derogation",
+  "auto.facture", "auto.teletransmission", "auto.envoi_facture", "auto.relance", "auto.lettrage",
+]);
+/** Les parcours qui consultent la plateforme ou la mutuelle sans rien envoyer (contrôle, suivi d'une demande). */
+const PARCOURS_DES_SITES = new Set<string>([PARCOURS.controle, PARCOURS.suivi_pec, PARCOURS.refus, PARCOURS.suivi_paiements]);
+
+/**
+ * Une version d'action faite chez une plateforme ou une mutuelle (fiche « p: » ou « m: »). Sans fiche (avant la mise à
+ * jour de la base qui l'ajoute), toute version qui ne porte pas le nom d'un logiciel du magasin compte.
+ */
+export function versionDeSite(v: Pick<VersionAction, "fiche" | "plateforme">, logiciels: readonly string[] = []): boolean {
+  const genre = (v.fiche ?? "").slice(0, 2);
+  if (genre === "p:" || genre === "m:") return true;
+  if (genre) return false;
+  return !logiciels.some((l) => memeSite(l, v.plateforme));
+}
+
+/**
+ * La mission a-t-elle besoin des sites du dossier ? Oui si sa chaîne contient une action qui a des versions par
+ * plateforme ou mutuelle (« versionsParSite », procedureComplete), si elle touche la prise en charge, la facturation,
+ * les paiements, un refus, une dérogation ou un contrôle (operationsDuSavoir), ou pour une demande libre (toutes les
+ * opérations). Une commande de verres ou un devis seuls n'en ont pas besoin.
+ */
+export function emporteSitesDuDossier(o: { savoirId: string | null; operations: OperationsMission; versionsParSite?: boolean }): boolean {
+  if (o.versionsParSite) return true;
+  if (o.savoirId && PARCOURS_DES_SITES.has(o.savoirId)) return true;
+  return [...(o.operations.principale ? [o.operations.principale] : []), ...o.operations.autres].some((op) => OPERATIONS_DES_SITES.has(op));
+}
+
+/**
+ * Les accès du magasin qui correspondent à la plateforme et à la mutuelle du dossier (par nom, ou adresse qui le
+ * nomme ; le vrai compte avant le favori), sans le logiciel ni la messagerie, sans un accès indisponible (« Je ne
+ * l'utilise pas »), sans doublon ni ceux déjà pris (« dejaPris »). « manquants » : les sites nommés que le magasin n'a
+ * pas du tout ; une mutuelle n'y figure que si aucune plateforme n'est nommée (elle passe alors en direct).
+ */
+export function accesDesSitesDuDossier(
+  liste: readonly AccesConnu[], noms: { plateformes: readonly string[]; mutuelles: readonly string[] }, dejaPris: readonly string[] = [],
+): { ids: string[]; manquants: string[] } {
+  const sites = liste.filter((a) => a.type !== "logiciel" && a.type !== "email");
+  const plateformes = noms.plateformes.filter(siteNomme);
+  const mutuelles = noms.mutuelles.filter(siteNomme);
+  const ids: string[] = [];
+  const manquants: string[] = [];
+  const chercher = (nom: string, signaler: boolean) => {
+    const trouves = accesDeLaFiche(sites, { nom });
+    const utilisable = trouves.find((a) => !a.indisponible);
+    if (utilisable) { if (!dejaPris.includes(utilisable.id) && !ids.includes(utilisable.id)) ids.push(utilisable.id); return; }
+    if (!trouves.length && signaler && !manquants.some((m) => m.toLowerCase() === nom.trim().toLowerCase())) manquants.push(nom.trim());
+  };
+  for (const p of plateformes) chercher(p, true);
+  for (const m of mutuelles) chercher(m, !plateformes.length);
+  return { ids, manquants };
+}
+
+/** Ce que l'opticien lit, une seule fois par dossier, quand le magasin n'a pas l'accès au site du dossier. */
+export const messageAccesDossierManquant = (site: string) =>
+  `Ajoutez l'accès ${site} dans « Sites & accès » : sans lui, Miya ne peut pas aller sur ${site} pour ce dossier.`;

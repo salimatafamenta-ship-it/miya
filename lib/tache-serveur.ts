@@ -17,7 +17,10 @@ import {
 } from "@/lib/garde-mission";
 import { OPERATIONS } from "@/lib/inscription";
 import { chercherAcces, missionEnCoursDuDossier, trouverAcces } from "@/lib/missions";
-import { dossierPourMission, missionQuiFacture, procedureComplete, repriseAvecFacturationPortail } from "@/lib/savoirs";
+import {
+  dossierPourMission, missionQuiFacture, prevenirAccesManquants, procedureComplete, repriseAvecFacturationPortail, sitesDuDossierPourMission,
+} from "@/lib/savoirs";
+import { emporteSitesDuDossier } from "@/lib/sites-dossier";
 import { etapesDe } from "@/lib/taches-miya";
 import { lignesRegles, messageAccesManquant, reponsesDesFiches } from "@/lib/versions-action";
 import { estChoixVente } from "@/lib/vente";
@@ -220,6 +223,12 @@ export async function creerMissionTache(
     const a = await trouverAcces(db, ownerId, null, site, parametres);
     if (a && a.id !== choix.acces.id) autres.add(a.id);
   }
+  // Tâche sur un dossier : les accès du magasin reliés à la plateforme et à la mutuelle du dossier, quand elle peut en avoir besoin
+  const sitesDossier = dossierId && duDossier
+    && emporteSitesDuDossier({ savoirId: (sf?.id as string | undefined) ?? null, operations, versionsParSite: complete?.versionsParSite })
+    ? await sitesDuDossierPourMission(db, ownerId, { noms: duDossier.noms, parametres, dejaPris: [choix.acces.id, ...autres] })
+    : null;
+  for (const id of sitesDossier?.ids ?? []) autres.add(id);
   const instant = (o.maintenant ?? new Date()).toISOString();
   const { ligne, prevue, lancement: lancementEcrit } = ligneMissionTache({
     ownerId, demande, titre, signature, accesId: choix.acces.id, autresAcces: [...autres], documentIds: duDossier?.documentIds ?? [],
@@ -256,6 +265,8 @@ export async function creerMissionTache(
     const quand = enAttente ? " Elle est enregistrée en attente : lancez-la depuis « Missions de Miya » quand vous voulez."
       : prevue ? ` ${libellePrevue(prevue)}.` : "";
     await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "opticien", texte: `Tâche confiée à Miya : ${titre}.${quand}` });
+    // Le site du dossier que le magasin n'a pas : dit une seule fois dans la conversation
+    if (sitesDossier?.manquants.length) await prevenirAccesManquants(db, ownerId, dossierId, sitesDossier.manquants);
     await retenirReponses(db, ownerId, dossierId, demande, titre, (o.maintenant ?? new Date()).toISOString().slice(0, 10));
   }
   return { genre: "creee", missionId: data.id as string, prevue: prevue ? libellePrevue(prevue) : null };
