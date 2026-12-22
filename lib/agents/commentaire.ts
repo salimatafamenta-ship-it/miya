@@ -158,8 +158,9 @@ export async function reagirAuCommentaire(
     return { erreur: msg };
   }
 
-  // Annuler une PEC, annuler une commande, modifier une facture déjà émise : rien n'est fait sans « Je confirme »
-  const sensible = sensibleDeLaDecision(commentaire, {
+  // Annuler une PEC, annuler une commande, modifier une facture déjà émise : rien n'est fait sans « Je confirme ».
+  // « mission_reglee » ne fait rien partir : « j'ai annulé la PEC moi-même » marque la mission, sans confirmation
+  const sensible = r.action === "mission_reglee" ? null : sensibleDeLaDecision(commentaire, {
     action: r.action, agentId: r.agent_id, consigne: r.consigne,
     entrees: Object.fromEntries(r.agent_entrees.map((e) => [e.cle, e.valeur])),
     tacheTitre: r.action === "tache_miya" ? (savoirs ?? []).find((x) => x.id === r.tache_miya_id)?.titre ?? null : null,
