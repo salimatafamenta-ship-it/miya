@@ -139,7 +139,7 @@ test("compte rendu court de ce qui est déjà fait, sans les missions annulées 
   ]);
   assert.match(cr, /^Déjà réalisé sur ce dossier/);
   assert.match(cr, /« Demande de prise en charge » \(terminée\) : Demande déposée sur Almerys, n° 456\./);
-  assert.match(cr, /« Suivi » \(arrêtée\) : Accord trouvé : 120 €/);
+  assert.match(cr, /« Suivi » \(arrêtée en cours de route\) : Accord trouvé : 120 €/);
   assert.ok(!cr.includes("Ancienne tâche") && !cr.includes("Arrêtée sans étape"));
   assert.equal(compteRenduMissions([{ id: "1", statut: "annulee" }]), "");
   // Les notes reçoivent le compte rendu une seule fois

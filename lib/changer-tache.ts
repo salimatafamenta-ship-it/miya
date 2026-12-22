@@ -2,8 +2,9 @@
 // Fonctions pures, partagées par la page, l'action serveur et les tests. Aucune lecture de base ici.
 import { CHAMPS_VENTE, IDS_CHAMPS, RUBRIQUES_VENTE, type IdPage } from "./vente-formulaire";
 import { COUVERTURES, EQUIPEMENTS_VENTE, RESPONSABLES_VERRES, SUITES_APRES_ACCORD, TYPES_OPTIQUES, TYPES_PIECE_VENTE } from "./vente";
-import { DOCS_DEPART } from "./points-depart";
-import { choixDepart, etapeDuChoix, etapeDuDepart, type ChoixPropose } from "./departs";
+import { cleExigence, DOCS_DEPART, INFOS_DEPART } from "./points-depart";
+import { choixDepart, etapeDuChoix, etapeDuDepart, PREFIXE_POINT, type ChoixPropose } from "./departs";
+import { nomQuestion } from "./formulaire-vente";
 
 /** Valeurs du formulaire « Nouvelle vente » par nom d'envoi (« nom », « mutuelle », « equipements »…). */
 export type ValeursDossier = Record<string, string | string[]>;
@@ -14,8 +15,10 @@ const texte = (x: unknown): string => (typeof x === "string" ? x.trim() : typeof
 
 /**
  * Ce que le dossier sait déjà, rangé sous les noms du formulaire « Nouvelle vente » : la fiche de la vente
- * (`champs.vente.fiche`), ses choix (équipement, financement, commande) et, pour un dossier plus ancien, les champs
- * d'origine du dossier. Ni le point de départ, ni le début souhaité, ni le bouton : ils sont propres à la nouvelle tâche.
+ * (`champs.vente.fiche`), ses choix (équipement, financement, commande, sous-dossier lentilles, début souhaité), les
+ * réponses du point de départ et aux questions ajoutées. Les champs du dossier que « Infos du dossier », la conversation
+ * ou les assistants corrigent (mutuelle, n° de PEC, monture, prix, verres, transition, couleur) priment sur la fiche,
+ * figée à la création de la vente. Ni le point de départ ni le bouton : ils sont propres à la nouvelle tâche.
  */
 export function valeursDuDossier(champs: unknown, dossier: { titre?: string | null; type?: string | null } = {}): ValeursDossier {
   const c = objet(champs), vente = objet(c.vente), f = objet(vente.fiche);
@@ -44,19 +47,19 @@ export function valeursDuDossier(champs: unknown, dossier: { titre?: string | nu
     visite: texte(visite.choix), visite_reference: texte(visite.reference),
     couverture, rechercher_garanties: couverture === COUVERTURES[2] ? (garanties ? "oui" : "non") : "",
     apres_garanties: garanties ? texte(garanties.apres) : "",
-    mutuelle: texte(org.mutuelle) || texte(c.mutuelle), plateforme: texte(org.plateforme) || texte(vente.plateforme),
+    mutuelle: texte(c.mutuelle) || texte(org.mutuelle), plateforme: texte(org.plateforme) || texte(vente.plateforme),
     plateforme_autre: texte(org.plateformeAutre), reseau: texte(org.reseau),
     mutuelle2: texte(m2.nom), plateforme2: texte(m2.plateforme), adherent2: texte(m2.adherent),
-    pec_reference: texte(demande.reference) || texte(c.numero_pec), pec_date: texte(demande.date),
+    pec_reference: texte(c.numero_pec) || texte(demande.reference), pec_date: texte(demande.date),
     accord_montant: texte(accord.montant), accord_date: texte(accord.date), accord_validite: texte(accord.validite),
     facture_numero: texte(facture.numero), facture_date: texte(facture.date), facture_envoyee: texte(facture.envoyee),
     type: equipement, type_optique: equipement === "Lunettes" ? typeOptique : "",
     articles: texte(f.articles),
     od: texte(corr.od) || texte(vente.od), og: texte(corr.og) || texte(vente.og),
     ordonnance_date: texte(corr.date), prescripteur: texte(corr.prescripteur),
-    monture: texte(monture.designation) || texte(c.monture), prix_monture: texte(monture.prix) || texte(c.prix_monture),
-    verres: texte(verres.designation) || texte(c.verres), verrier: texte(verres.verrier),
-    transition: texte(f.transition) || texte(c.transition), couleur: texte(f.couleur) || texte(c.couleur),
+    monture: texte(c.monture) || texte(monture.designation), prix_monture: texte(c.prix_monture) || texte(monture.prix),
+    verres: texte(c.verres) || texte(verres.designation), verrier: texte(verres.verrier),
+    transition: texte(c.transition) || texte(f.transition), couleur: texte(c.couleur) || texte(f.couleur),
     lentilles_od: texte(lentilles.od), lentilles_og: texte(lentilles.og), lentilles_boites: texte(lentilles.boites),
     responsable_verres: (RESPONSABLES_VERRES as readonly string[]).includes(responsable) ? responsable : "",
     commande_fournisseur: texte(cmd.fournisseur), commande_reference: texte(cmd.reference), commande_date: texte(cmd.date),
@@ -67,7 +70,23 @@ export function valeursDuDossier(champs: unknown, dossier: { titre?: string | nu
     valider_avant_envoi: exceptions.validerAvantEnvoi === true ? "on" : "",
     priorite: texte(f.priorite),
     notes: texte(f.notes),
+    // Début souhaité (« à réception de la carte », une date…) : gardé, la nouvelle tâche ne part pas plus tôt
+    ...(texte(objet(f.debut).quand) && texte(objet(f.debut).quand) !== "maintenant"
+      ? { debut: texte(objet(f.debut).quand), debut_valeur: texte(objet(f.debut).valeur) } : {}),
+    // « La commande est-elle déjà partie ? » (choix 5) et le sous-dossier lentilles
+    commande_partie: vente.commandePartie === true ? "oui" : vente.commandePartie === false ? "non" : "",
+    avec_lentilles: vente.avecLentilles === true ? "on" : "",
   };
+  // Informations demandées par le point de départ (hors téléphone, mutuelle, plateforme et notes, qui ont leur champ)
+  for (const [nom, valeur] of Object.entries(objet(vente.informations))) {
+    if (!(INFOS_DEPART as readonly string[]).includes(nom)) v[cleExigence("information", nom)] = texte(valeur);
+  }
+  // Réponses aux questions ajoutées par la créatrice (un choix multiple en a plusieurs)
+  for (const r of Array.isArray(vente.questionsAjoutees) ? vente.questionsAjoutees : []) {
+    const q = objet(r), id = texte(q.id);
+    if (!id) continue;
+    v[nomQuestion(id)] = Array.isArray(q.valeur) ? q.valeur.map(texte).filter(Boolean) : texte(q.valeur);
+  }
   for (const s of SUITES_APRES_ACCORD) v[s.champ] = texte(suites[s.id]);
   for (const oeil of ["od", "og"] as const) {
     const d = objet(detail[oeil]);
@@ -76,6 +95,28 @@ export function valeursDuDossier(champs: unknown, dossier: { titre?: string | nu
   const equipements = Array.isArray(f.equipements) ? f.equipements.map(texte).filter(Boolean) : [];
   if (equipements.length) v.equipements = equipements;
   return Object.fromEntries(Object.entries(v).filter(([, x]) => (Array.isArray(x) ? x.length > 0 : x !== "")));
+}
+
+/** Une paire de verres enregistrée dans la vente (« Miya commande les verres »), pour rouvrir la commande telle quelle. */
+export type PaireEnregistree = {
+  source: "ordonnance" | "autre"; transition: string; couleur: string; antireflet: string; instructions: string;
+  /** Mesures d'une « autre correction », par nom d'envoi sans le préfixe de la paire (« od_sphere »…). */
+  mesures: Record<string, string>;
+};
+
+/** Les paires de verres de la vente (`champs.vente.commande.paires`), dans l'ordre ; vide si Miya ne commande pas. */
+export function pairesDuDossier(champs: unknown): PaireEnregistree[] {
+  const paires = objet(objet(objet(champs).vente).commande).paires;
+  if (!Array.isArray(paires)) return [];
+  return paires.map(objet).filter((p) => p.source === "ordonnance" || p.source === "autre").map((p) => {
+    const mesures: Record<string, string> = {};
+    for (const oeil of ["od", "og"] as const) {
+      const o = objet(p[oeil]);
+      for (const m of ["sphere", "cylindre", "axe", "addition"]) if (texte(o[m])) mesures[`${oeil}_${m}`] = texte(o[m]);
+    }
+    return { source: p.source as PaireEnregistree["source"], transition: texte(p.transition), couleur: texte(p.couleur),
+      antireflet: texte(p.antireflet), instructions: texte(p.instructions), mesures };
+  });
 }
 
 /** Les noms d'envoi des sous-pages de « Un dossier à la fois », avec leur sous-page. */
@@ -136,45 +177,90 @@ export function pieceDejaLa(type: string, types: readonly string[]): boolean {
 export const MISSIONS_NON_COMMENCEES = ["a_valider", "en_attente"] as const;
 /** Miya y travaille : le changement est refusé tant qu'elle n'est pas arrêtée. */
 export const MISSIONS_AU_TRAVAIL = ["en_cours", "prise_en_main"] as const;
+/**
+ * Miya attend une réponse, un document ou du budget : la mission n'est pas finie et peut reprendre avec l'ancienne
+ * tâche (et une nouvelle mission de la même opération ne serait pas créée). Le changement est refusé tant qu'elle existe.
+ */
+export const MISSIONS_EN_PAUSE = ["besoin_humain", "attente_document", "pause_budget"] as const;
 export const MESSAGE_MIYA_AU_TRAVAIL =
   "Miya travaille sur ce dossier. Arrêtez-la d’abord (« Arrêter » dans la vue en direct), puis changez de tâche.";
 
+/** Le refus quand une mission attend encore (réponse, document, validation, budget) : comment la clore d'abord. */
+export function messageMissionsEnAttente(titres: readonly string[]): string {
+  const noms = titres.map((t) => `« ${t || "Mission"} »`).join(", ");
+  return `Miya n’a pas fini ${noms} : elle attend votre réponse, un document, une validation ou du budget, et a peut-être déjà commencé. `
+    + "Terminez cette mission (répondez-lui ou validez-la) ou supprimez-la depuis « Missions », puis changez de tâche.";
+}
+
 export type MissionDuDossier = {
-  id: string; titre?: string | null; statut: string; resultat?: unknown; journal?: unknown; updated_at?: string | null;
+  id: string; titre?: string | null; statut: string; resultat?: unknown; journal?: unknown; donnees?: unknown; updated_at?: string | null;
 };
+
+/**
+ * Une mission « en attente » ou « à valider » que le robot a déjà commencée : elle a un journal, un état de reprise
+ * (mission relancée) ou un geste à valider (arrêtée avant « Envoyer »). Elle n'est jamais annulée à la place de l'opticien.
+ */
+export function missionCommencee(m: Pick<MissionDuDossier, "journal" | "donnees">): boolean {
+  const d = objet(m.donnees);
+  return (Array.isArray(m.journal) && m.journal.length > 0) || Object.keys(objet(d.reprise)).length > 0 || Object.keys(objet(d.validation_geste)).length > 0;
+}
 
 export function repartirMissions<T extends MissionDuDossier>(missions: readonly T[]) {
   const dans = (l: readonly string[], m: T) => l.includes(m.statut);
+  const nonCommencee = (m: T) => dans(MISSIONS_NON_COMMENCEES, m) && !missionCommencee(m);
+  const enAttente = (m: T) => dans(MISSIONS_EN_PAUSE, m) || (dans(MISSIONS_NON_COMMENCEES, m) && missionCommencee(m));
   return {
-    aAnnuler: missions.filter((m) => dans(MISSIONS_NON_COMMENCEES, m)),
+    aAnnuler: missions.filter(nonCommencee),
     auTravail: missions.filter((m) => dans(MISSIONS_AU_TRAVAIL, m)),
-    gardees: missions.filter((m) => !dans(MISSIONS_NON_COMMENCEES, m) && !dans(MISSIONS_AU_TRAVAIL, m)),
+    /** Pas finies : le changement est refusé tant qu'elles existent (messageMissionsEnAttente). */
+    enAttente: missions.filter(enAttente),
+    gardees: missions.filter((m) => !nonCommencee(m) && !dans(MISSIONS_AU_TRAVAIL, m) && !enAttente(m)),
   };
+}
+
+/**
+ * Le choix de « Où en est le dossier ? » de la tâche actuelle : celui enregistré dans la vente, sinon, pour un point de
+ * départ publié par la créatrice (aucun choix enregistré), « point:<id> » comme la liste le propose. "" sinon.
+ */
+export function choixActuelDe(champs: unknown): string {
+  const vente = objet(objet(champs).vente);
+  if (texte(vente.choix)) return texte(vente.choix);
+  const premier = Array.isArray(vente.points) ? texte(objet(vente.points[0]).id) : "";
+  return premier ? `${PREFIXE_POINT}${premier}` : "";
 }
 
 /** Raison écrite dans une mission annulée par un changement de tâche. */
 export const raisonRemplacement = (nouvelle: string) => `Remplacée par « ${nouvelle} »`;
 
-const LIBELLE_STATUT: Record<string, string> = {
-  terminee: "terminée", annulee: "arrêtée", echec: "en échec", besoin_humain: "en attente de votre réponse",
-  attente_document: "en attente d’un document", pause_budget: "en pause",
-};
 const court = (s: string, max = 240) => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
 
 /**
- * Le compte rendu court de ce que les missions arrêtées ou terminées ont déjà fait, pour que la nouvelle tâche ne le
- * refasse pas. Une mission annulée sans avoir rien fait (aucune étape, ou remplacée par un changement) n'y figure pas.
+ * Le compte rendu court des missions finies, pour que la nouvelle tâche ne refasse rien. « Déjà réalisé » : seulement
+ * les missions terminées, ou arrêtées après avoir agi (journal). Une mission annulée sans rien faire (aucune étape, ou
+ * remplacée par un changement) n'y figure pas. Une mission en échec n'a peut-être rien fait : elle est à part, comme
+ * une tentative à vérifier, jamais comme un travail fait.
  */
 export function compteRenduMissions(missions: readonly MissionDuDossier[]): string {
-  const lignes = missions.flatMap((m) => {
+  const ligne = (m: MissionDuDossier, etat: string, ce: string) => `- « ${texte(m.titre) || "Mission"} » (${etat}) : ${court(ce.replace(/\s+/g, " "))}`;
+  const faites: string[] = [], tentees: string[] = [];
+  for (const m of missions) {
     const r = objet(m.resultat);
     const journal = Array.isArray(m.journal) ? (m.journal as unknown[]).map((e) => texte(objet(e).texte)).filter(Boolean) : [];
-    if (m.statut === "annulee" && (!journal.length || texte(r.raison).startsWith("Remplacée par"))) return [];
-    const ce = texte(r.resume) || texte(r.message) || journal.at(-1) || texte(r.raison) || texte(r.erreur);
-    if (!ce) return [];
-    return [`- « ${texte(m.titre) || "Mission"} » (${LIBELLE_STATUT[m.statut] ?? m.statut}) : ${court(ce.replace(/\s+/g, " "))}`];
-  });
-  return lignes.length ? `Déjà réalisé sur ce dossier avant le changement de tâche (ne le refais pas, vérifie seulement l’état réel) :\n${lignes.slice(0, 6).join("\n")}` : "";
+    if (m.statut === "terminee") {
+      const ce = texte(r.resume) || texte(r.message) || journal.at(-1);
+      if (ce) faites.push(ligne(m, "terminée", ce));
+    } else if (m.statut === "annulee") {
+      if (!journal.length || texte(r.raison).startsWith("Remplacée par")) continue;
+      faites.push(ligne(m, "arrêtée en cours de route", journal.at(-1) ?? ""));
+    } else if (m.statut === "echec") {
+      const ce = texte(r.erreur) || texte(r.raison) || journal.at(-1);
+      if (ce) tentees.push(ligne(m, "en échec", ce));
+    }
+  }
+  return [
+    faites.length && `Déjà réalisé sur ce dossier avant le changement de tâche (ne le refais pas, vérifie seulement l’état réel) :\n${faites.slice(0, 6).join("\n")}`,
+    tentees.length && `Tentatives non abouties avant le changement de tâche (rien n’est sûr : vérifie l’état réel avant d’agir) :\n${tentees.slice(0, 4).join("\n")}`,
+  ].filter(Boolean).join("\n\n");
 }
 
 /** Notes pour Miya de la nouvelle tâche : celles du dossier, puis ce qui est déjà réalisé (une seule fois). */
@@ -220,6 +306,19 @@ export function lireDelaiSaisi(saisie: string): number | null {
 /** `donnees.pas_avant` d'une mission confiée maintenant : maintenant + délai, ou null sans délai. */
 export function pasAvantDe(maintenant: Date, minutes: number): string | null {
   return minutes > 0 ? new Date(maintenant.getTime() + minutes * 60_000).toISOString() : null;
+}
+
+/** « Changer de tâche » ou « Modifier » pendant le délai : la mission attend au moins ce temps de plus, le temps de la saisie. */
+export const DELAI_MODIFICATION_MINUTES = 30;
+
+/**
+ * `donnees.pas_avant` pendant une modification : repoussé à maintenant + 30 minutes, jamais avancé (un départ prévu
+ * plus tard le reste). Sans heure lisible, maintenant + 30 minutes.
+ */
+export function pasAvantPendantModification(pasAvant: unknown, maintenant: Date): string {
+  const repousse = maintenant.getTime() + DELAI_MODIFICATION_MINUTES * 60_000;
+  const actuel = typeof pasAvant === "string" ? Date.parse(pasAvant) : NaN;
+  return new Date(Number.isFinite(actuel) && actuel > repousse ? actuel : repousse).toISOString();
 }
 
 /** Millisecondes avant que Miya puisse commencer (0 si l'heure est passée ou illisible). */
