@@ -1,0 +1,209 @@
+// Miya remplit les champs de la fiche du dossier : outil « noter_dossier » du robot et valeurs rendues par
+// « terminer_mission ». Le robot écrit dans la base avec sa propre connexion (comme pour une demande de prise en charge,
+// worker/robot.ts) ; tout passe par ici, avec les mêmes contrôles :
+// - la mission est encore en cours (ou vient de se terminer, pour son compte rendu) et le dossier est du même magasin ;
+// - seules les clés de la liste des champs actifs (table `champs_dossier`, lib/champs-dossier.ts) qui concernent ce type
+//   de dossier sont acceptées, avec une valeur du bon type (montant, date, choix de la liste, Oui / Non) ;
+// - rien de secret (identifiant, mot de passe, code) n'entre dans le dossier ;
+// - une valeur saisie par l'opticien n'est jamais écrasée : si Miya lit autre chose, elle le dit dans la conversation ;
+// - chaque écriture est gardée dans `champs.historique_champs`, et une note courte part dans la conversation.
+// Les fonctions pures sont testées dans tests/robot-champs.test.ts, les écritures avec un faux client.
+import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  champPourDossier, cleReservee, ecritureMiya, lireSaisie, saisieOpticien, valeurAffichee, TYPES_CHAMP_DOSSIER, type ChampDossier,
+} from "./champs-dossier";
+import { lireChampsDossier } from "./champs-dossier-lecture";
+
+/** L'historique des valeurs notées par Miya : `dossiers.champs.historique_champs` (les plus récentes à la fin). */
+export const CLE_HISTORIQUE = "historique_champs";
+const HISTORIQUE_MAX = 200;
+const NOTES_MAX = 40;
+
+export type NoteChamp = { cle: string; valeur: unknown };
+export type EntreeHistorique = {
+  cle: string; avant: string; apres: string; par: "miya"; source: string; le: string; mission?: string;
+  /** Valeur lue par Miya mais gardée telle que l'opticien l'avait saisie (la note n'est écrite qu'une fois). */
+  gardee?: boolean;
+};
+
+const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
+const texte = (v: unknown) => (typeof v === "string" ? v.trim() : typeof v === "number" && Number.isFinite(v) ? String(v) : "");
+const sansAccent = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+
+/** Ce que Miya ne note jamais dans un dossier : identifiant de connexion, mot de passe, code reçu, jeton. */
+const SECRET = /mot\s*de\s*passe|password|passwd|\bmdp\b|identifiant\s+de\s+connexion|\blogin\b|\btoken\b|\bjeton\b|\bsecret\b|code\s+(sms|re[cç]u|d'acc[eè]s|de\s+connexion|de\s+v[eé]rification|confidentiel)|\botp\b|\bpin\b|\bcvv\b|\biban\b/i;
+export function ressembleSecret(cle: string, valeur: string): boolean {
+  if (SECRET.test(cle.replace(/_/g, " ")) || SECRET.test(valeur)) return true;
+  // Une longue suite de caractères sans espace, mêlant lettres et chiffres, ressemble à un jeton ou à une clé
+  return /^[A-Za-z0-9_\-+/=.]{32,}$/.test(valeur) && /\d/.test(valeur) && /[A-Za-z]/.test(valeur);
+}
+
+/** Ce que l'IA a passé à « noter_dossier », relu prudemment : des paires clé → valeur, et d'où elles viennent. */
+export function lireNotesOutil(input: unknown): { notes: NoteChamp[]; source: string } {
+  const i = objet(input);
+  const liste = Array.isArray(i.valeurs) ? i.valeurs : [];
+  const notes = liste.slice(0, NOTES_MAX).map((x) => objet(x)).filter((x) => typeof x.cle === "string")
+    .map((x) => ({ cle: String(x.cle).trim().toLowerCase(), valeur: x.valeur }));
+  const source = texte(i.source).replace(/\s+/g, " ").slice(0, 120) || "pendant la mission";
+  return { notes, source };
+}
+
+/** Une valeur rendue par l'IA mise en texte pour la vérifier comme une saisie (nombre, Oui / Non, choix sans accent). */
+function brutPour(c: ChampDossier, v: unknown): string {
+  if (typeof v === "boolean") return c.type === "oui_non" ? (v ? "Oui" : "Non") : "";
+  if (typeof v === "number") return Number.isFinite(v) ? (c.type === "montant" || c.type === "nombre" ? String(v).replace(".", ",") : String(v)) : "";
+  const t = texte(v).replace(/\s+/g, " ");
+  if (c.type === "choix") return c.options.find((o) => sansAccent(o) === sansAccent(t)) ?? t;
+  return t;
+}
+
+export type ChampNote = { cle: string; nom: string; avant: string; apres: string };
+export type IssueNotes = {
+  /** Les champs du dossier après les notes (toutes les autres clés restent telles quelles). */
+  champs: Record<string, unknown>;
+  ecrits: ChampNote[];
+  /** Phrases pour la conversation : valeur de l'opticien gardée (« J'ai lu …, vous aviez mis … : je garde la vôtre. »). */
+  gardes: string[];
+  /** Ce qui n'a pas été noté, et pourquoi (rendu à l'IA). */
+  refus: string[];
+  /** Valeurs déjà notées, identiques (rien à écrire). */
+  inchanges: string[];
+};
+
+/**
+ * Applique les notes de Miya aux champs du dossier. N'accepte que les clés de la liste des champs ACTIFS qui concernent
+ * ce type de dossier, jamais une clé réservée ; chaque valeur est vérifiée selon son type (lireSaisie). Une valeur vide
+ * n'efface rien. Une valeur saisie par l'opticien est gardée (ecritureMiya) : la phrase n'est écrite qu'une fois pour
+ * une même valeur lue. Chaque écriture entre dans l'historique.
+ */
+export function noterDansChamps(avant: unknown, liste: readonly ChampDossier[], typeDossier: string | null | undefined, notes: readonly NoteChamp[],
+  o: { source: string; quand: Date; mission?: string }): IssueNotes {
+  const champs: Record<string, unknown> = { ...objet(avant) };
+  const historique: EntreeHistorique[] = (Array.isArray(champs[CLE_HISTORIQUE]) ? champs[CLE_HISTORIQUE] as unknown[] : [])
+    .map(objet).filter((h) => typeof h.cle === "string") as EntreeHistorique[];
+  const r: IssueNotes = { champs, ecrits: [], gardes: [], refus: [], inchanges: [] };
+  const le = o.quand.toISOString();
+  const trace = (h: Omit<EntreeHistorique, "par" | "source" | "le" | "mission">) =>
+    historique.push({ ...h, par: "miya", source: o.source, le, ...(o.mission ? { mission: o.mission } : {}) });
+  let historiqueChange = false;
+  for (const n of notes) {
+    const c = liste.find((x) => x.cle === n.cle && x.actif);
+    if (!c || cleReservee(n.cle)) { r.refus.push(`« ${n.cle} » : ce champ n'existe pas dans la fiche du dossier.`); continue; }
+    if (!champPourDossier(c, typeDossier)) { r.refus.push(`« ${c.nom} » : ce champ ne concerne pas ce type de dossier.`); continue; }
+    const brut = brutPour(c, n.valeur);
+    if (!brut) { r.refus.push(`« ${c.nom} » : valeur vide, rien n'est effacé.`); continue; }
+    if (ressembleSecret(c.cle, brut)) { r.refus.push(`« ${c.nom} » : rien de secret (identifiant, mot de passe, code) n'entre dans le dossier.`); continue; }
+    const actuelle = texte(champs[c.cle]);
+    const lue = lireSaisie(c, brut, actuelle);
+    if (!lue.ok) { r.refus.push(lue.message); continue; }
+    if (!lue.valeur) continue;
+    const decision = ecritureMiya(champs, c, lue.valeur, o.source);
+    if (!decision.ecrire) {
+      // Une même lecture n'est signalée qu'une fois
+      const dejaDite = historique.some((h) => h.cle === c.cle && h.gardee && h.apres === lue.valeur);
+      if (decision.note && !dejaDite) {
+        r.gardes.push(decision.note);
+        trace({ cle: c.cle, avant: actuelle, apres: lue.valeur, gardee: true });
+        historiqueChange = true;
+      }
+      continue;
+    }
+    if (lue.valeur === actuelle) { r.inchanges.push(c.nom); continue; }
+    champs[c.cle] = lue.valeur;
+    trace({ cle: c.cle, avant: actuelle, apres: lue.valeur });
+    historiqueChange = true;
+    r.ecrits.push({ cle: c.cle, nom: c.nom, avant: actuelle, apres: lue.valeur });
+  }
+  if (historiqueChange) champs[CLE_HISTORIQUE] = historique.slice(-HISTORIQUE_MAX);
+  return r;
+}
+
+/** « Miya a noté : N° de vente 14265, Total TTC 300,00 € (lu dans le logiciel). » */
+export function noteConversation(ecrits: readonly ChampNote[], liste: readonly ChampDossier[], source: string): string | null {
+  if (!ecrits.length) return null;
+  const parties = ecrits.map((e) => {
+    const c = liste.find((x) => x.cle === e.cle);
+    return `${e.nom} ${c ? valeurAffichee(c, e.apres) : e.apres}`;
+  });
+  return `Miya a noté : ${parties.join(", ")}${source ? ` (${/^(lu|vu|relev|trouv|pendant|d'apr|selon)/i.test(source) ? source : `lu ${source}`})` : ""}.`;
+}
+
+const DESCRIPTION_TYPE: Record<keyof typeof TYPES_CHAMP_DOSSIER, (c: ChampDossier) => string> = {
+  texte: () => "texte", nombre: () => "nombre", montant: () => "montant en euros (ex. 300,50)", date: () => "date JJ/MM/AAAA",
+  choix: (c) => `un choix parmi : ${c.options.join(" / ")}`, oui_non: () => "Oui ou Non",
+};
+
+/**
+ * Le passage des consignes du robot sur la fiche du dossier : les champs actifs qui concernent ce dossier (clé, nom,
+ * type, consigne de la créatrice, valeur actuelle), et comment les noter. Vide si aucun champ ne concerne le dossier.
+ */
+export function texteChampsPourRobot(liste: readonly ChampDossier[], typeDossier: string | null | undefined, champsDossier: unknown): string {
+  const champs = liste.filter((c) => c.actif && !cleReservee(c.cle) && champPourDossier(c, typeDossier));
+  if (!champs.length) return "";
+  const valeurs = objet(champsDossier);
+  const lignes = champs.map((c) => {
+    const v = texte(valeurs[c.cle]);
+    const etat = v ? `actuellement : ${valeurAffichee(c, v)}${saisieOpticien(valeurs, c.cle) ? " (saisi par l'opticien, il garde sa valeur)" : ""}` : "vide";
+    return `- ${c.cle} · ${c.nom} · ${DESCRIPTION_TYPE[c.type](c)} · ${etat}${c.consigne ? `\n  ${c.consigne}` : ""}`;
+  });
+  return "FICHE DU DOSSIER : dès que tu lis une de ces informations (logiciel, plateforme, document), note-la avec noter_dossier " +
+    "(clé → valeur, et où tu l'as lue). N'invente rien et ne note jamais rien de secret (identifiant, mot de passe, code). " +
+    "Un numéro va dans SON champ : un n° de facture n'est jamais un n° de prise en charge, ni un n° de vente ou de commande.\n" +
+    `${lignes.join("\n")}\n\n`;
+}
+
+// ---------------------------------------------------------------- Écritures (connexion du robot)
+
+export type MissionDuDossier = { id: string; owner_id: string; dossier_id: string | null };
+export type IssueNoterDossier = {
+  ok: boolean;
+  /** Réponse rendue à l'IA. */
+  texte: string;
+  ecrits: ChampNote[];
+  /** Phrases écrites dans la conversation du dossier. */
+  notes: string[];
+};
+/** Statuts d'une mission qui peut encore noter : en cours, ou prise en main par l'opticien. */
+export const MISSION_EN_COURS = ["en_cours", "prise_en_main"];
+
+async function ecrireNote(db: SupabaseClient, ownerId: string, dossierId: string, t: string) {
+  await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot", texte: t });
+}
+
+/**
+ * « noter_dossier » : contrôle la mission (en cours, ou parmi `statuts`) et le dossier (même magasin), écrit les valeurs
+ * acceptées dans `dossiers.champs` (le dossier est relu au moment d'écrire : ce que l'opticien a saisi entre-temps n'est
+ * jamais perdu) et ajoute la note dans la conversation. Rien n'est écrit si un contrôle échoue.
+ */
+export async function noterDossier(db: SupabaseClient, m: MissionDuDossier, notes: readonly NoteChamp[], source: string,
+  o: { statuts?: readonly string[]; liste?: readonly ChampDossier[]; quand?: Date } = {}): Promise<IssueNoterDossier> {
+  const vide = (t: string): IssueNoterDossier => ({ ok: false, texte: t, ecrits: [], notes: [] });
+  if (!m.dossier_id) return vide("Cette mission n'est liée à aucun dossier : rien n'est noté.");
+  if (!notes.length) return vide("Aucune valeur à noter : donne des paires clé → valeur.");
+  const { data: mission } = await db.from("missions").select("statut").eq("id", m.id).eq("owner_id", m.owner_id).maybeSingle();
+  if (!mission || !(o.statuts ?? MISSION_EN_COURS).includes(String(mission.statut))) return vide("La mission n'est plus en cours : rien n'est noté.");
+  const liste = o.liste ?? (await lireChampsDossier(db)).champs.filter((c) => c.actif);
+  for (let essai = 0; essai < 3; essai++) {
+    const { data: d } = await db.from("dossiers").select("type, champs, updated_at").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle();
+    if (!d) return vide("Ce dossier n'est pas accessible : rien n'est noté.");
+    const r = noterDansChamps(d.champs, liste, d.type as string | null, notes, { source, quand: o.quand ?? new Date(), mission: m.id });
+    const aEcrire = r.ecrits.length > 0 || r.gardes.length > 0;
+    if (aEcrire) {
+      const { data: maj, error } = await db.from("dossiers").update({ champs: r.champs, updated_at: new Date().toISOString() })
+        .eq("id", m.dossier_id).eq("owner_id", m.owner_id).eq("updated_at", d.updated_at).select("id");
+      if (error) return vide("L'enregistrement dans le dossier n'a pas marché : continue la mission, rien n'est noté.");
+      // Le dossier a changé entre la lecture et l'écriture (l'opticien vient d'enregistrer) : relu, puis nouvel essai
+      if (!maj?.length) continue;
+    }
+    const phrases = [noteConversation(r.ecrits, liste, source), ...r.gardes].filter((x): x is string => !!x);
+    for (const p of phrases) await ecrireNote(db, m.owner_id, m.dossier_id, p);
+    const reponse = [
+      r.ecrits.length ? `Noté : ${r.ecrits.map((e) => e.nom).join(", ")}.` : "",
+      r.inchanges.length ? `Déjà noté : ${r.inchanges.join(", ")}.` : "",
+      r.gardes.length ? `Gardé tel que l'opticien l'a saisi (c'est signalé dans la conversation) : ${r.gardes.length} champ(s).` : "",
+      r.refus.length ? `Pas noté : ${r.refus.join(" ")}` : "",
+    ].filter(Boolean).join(" ");
+    return { ok: r.ecrits.length > 0 || r.inchanges.length > 0 || r.gardes.length > 0, texte: reponse || "Rien n'a été noté.", ecrits: r.ecrits, notes: phrases };
+  }
+  return vide("Le dossier change en ce moment : réessaie noter_dossier dans un instant.");
+}

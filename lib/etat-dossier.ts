@@ -227,7 +227,8 @@ export function etatDuDossier(e: EntreeEtat): EtatDossier {
     if (issue) {
       const r = objet(issue.resultat);
       const virtuelle: DemandePec = {
-        statut: texte(r.statut_pec), numero_pec: texte(r.numero), motif: texte(r.motif), updated_at: issue.updated_at ?? issue.created_at,
+        // Compte rendu du robot à jour : seul `numero_pec` est un n° de PEC (`numero` peut être celui d'une facture)
+        statut: texte(r.statut_pec), numero_pec: texte("numero_pec" in r ? r.numero_pec : r.numero), motif: texte(r.motif), updated_at: issue.updated_at ?? issue.created_at,
         montant_accorde: typeof r.montant_accorde === "number" ? r.montant_accorde : null, date_validite: dateDuJour(r.date_validite) || null,
       };
       const etat = selonEtape(selonDemande(virtuelle, "mission"));

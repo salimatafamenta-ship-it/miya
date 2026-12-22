@@ -39,9 +39,11 @@ import {
 } from "../lib/robot-garde";
 import { cibleDuClic, cibleElement, cibleEntree, type CibleEcran } from "../lib/robot-ecran";
 import {
-  confirmationVisible, documentsAArchiver, documentsDePreuve, estMissionDeCommande, etapeApresMission, etatEnvoiApres, majPecApresMission, operationsDejaEngagees,
-  pecDuDossier, preuveDeDepot, type LignePec, type MajPec, type Preuve,
+  champsDeFin, confirmationVisible, documentsAArchiver, documentsDePreuve, estMissionDeCommande, etapeApresMission, etatEnvoiApres, majPecApresMission,
+  numeroDePreuve, numerosDeFin, numerosEnTexte, operationsDejaEngagees, pecDuDossier, preuveDeDepot, preuvePourLaPec, type LignePec, type MajPec, type NumerosFin, type Preuve,
 } from "../lib/robot-resultat";
+import { lireNotesOutil, noterDossier, texteChampsPourRobot } from "../lib/robot-champs";
+import { lireChampsDossier } from "../lib/champs-dossier-lecture";
 import { choixDeLaVente } from "../lib/robot-message";
 import {
   agitSurLaPage, choisirOnglet, domaineAffiche, envoiFacturePossible, estMissionDeFacturation, fichiersAJoindre, trouverPieces, listeOnglets, messageEnvoyeVisible,
@@ -286,6 +288,8 @@ type Mission = {
 type Fin = {
   succes: boolean; resume: string; numero: string | null; statut_pec: string | null;
   montant_accorde: number | null; date_validite: string | null; motif: string | null;
+  // Numéros précis : chacun à sa place (lib/robot-resultat.ts, numerosDeFin). `numero` reste pour les anciens comptes rendus.
+  numero_pec?: string | null; numero_facture?: string | null; numero_commande?: string | null; numero_vente?: string | null;
 };
 
 // ---------------------------------------------------------------------------
@@ -425,20 +429,50 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
     input_schema: { type: "object", properties: { raison: { type: "string" } }, required: ["raison"], additionalProperties: false },
   },
   {
+    name: "noter_dossier",
+    description: "Note dans la fiche du dossier ce que tu as lu (logiciel, plateforme, document) : des paires clé → valeur, avec les clés " +
+      "de la liste « FICHE DU DOSSIER » du message de mission, et d'où viennent les valeurs. Utilise-le dès que tu lis une information, " +
+      "pendant toute la mission. N'invente rien, ne note jamais rien de secret (identifiant, mot de passe, code). Une valeur saisie par " +
+      "l'opticien est gardée : Miya lui signale ce que tu as lu. Les montants s'écrivent 300,50 ; les dates JJ/MM/AAAA.",
+    input_schema: {
+      type: "object",
+      properties: {
+        valeurs: {
+          type: "array", description: "Les valeurs lues, une par champ.",
+          items: {
+            type: "object",
+            properties: {
+              cle: { type: "string", description: "Clé du champ (ex. numero_vente)." },
+              valeur: { type: ["string", "number", "boolean"], description: "La valeur lue, telle quelle." },
+            },
+            required: ["cle", "valeur"], additionalProperties: false,
+          },
+        },
+        source: { type: "string", description: "Où tu l'as lue, en quelques mots (ex. « dans le logiciel », « sur l'accord Almerys »)." },
+      },
+      required: ["valeurs", "source"], additionalProperties: false,
+    },
+  },
+  {
     name: "terminer_mission",
-    description: "Termine la mission et rend compte. Appelle-le une seule fois, quand le travail est fait (ou impossible).",
+    description: "Termine la mission et rend compte. Appelle-le une seule fois, quand le travail est fait (ou impossible). " +
+      "Chaque numéro va dans SON champ : un n° de facture n'est jamais un n° de prise en charge, ni un n° de vente ou de commande.",
     input_schema: {
       type: "object",
       properties: {
         succes: { type: "boolean" },
         resume: { type: "string", description: "Compte rendu court et précis de ce qui a été fait, sans omettre de détail." },
-        numero: { type: ["string", "null"], description: "N° de prise en charge, de commande ou de dossier obtenu." },
+        numero: { type: ["string", "null"], description: "Le numéro principal obtenu (le même que dans le champ précis ci-dessous), ou null." },
+        numero_pec: { type: ["string", "null"], description: "N° de la demande ou de l'accord de prise en charge donné par la plateforme, ou null." },
+        numero_facture: { type: ["string", "null"], description: "N° de la facture (logiciel ou plateforme), ou null." },
+        numero_commande: { type: ["string", "null"], description: "N° de la commande chez le fournisseur, ou null." },
+        numero_vente: { type: ["string", "null"], description: "N° de la vente dans le logiciel du magasin, ou null." },
         statut_pec: { type: ["string", "null"], enum: ["envoyee", "accordee", "refusee", "annulee", null] },
         montant_accorde: { type: ["number", "null"] },
         date_validite: { type: ["string", "null"], description: "AAAA-MM-JJ" },
         motif: { type: ["string", "null"], description: "Motif de refus ou d'annulation" },
       },
-      required: ["succes", "resume", "numero", "statut_pec", "montant_accorde", "date_validite", "motif"],
+      required: ["succes", "resume", "numero", "numero_pec", "numero_facture", "numero_commande", "numero_vente", "statut_pec", "montant_accorde", "date_validite", "motif"],
       additionalProperties: false,
     },
   },
@@ -1834,9 +1868,21 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         "relève son numéro et son état. Le robot t'arrêtera avant tout nouvel envoi pour demander la validation de l'opticien.\n\n" : "") +
       (validees.size ? `VALIDATION DE L'OPTICIEN : il a validé « ${[...validees].map(libelleOperation).join(", ")} » pour cette mission. ` +
         "Vérifie d'abord à l'écran que rien n'a changé et que rien n'est déjà parti, puis fais ce geste une seule fois.\n\n" : "");
+    // Fiche du dossier : les champs actifs que Miya remplit (clé, nom, type, consigne de la créatrice, valeur actuelle).
+    // Lecture en échec ou mission sans dossier : rien n'est ajouté, la mission se déroule comme avant.
+    let ficheDossier = "";
+    if (m.dossier_id && !demo) {
+      try {
+        const [liste, { data: dossierFiche }] = await Promise.all([
+          lireChampsDossier(db),
+          db.from("dossiers").select("type, champs").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle(),
+        ]);
+        if (dossierFiche) ficheDossier = texteChampsPourRobot(liste.champs, dossierFiche.type as string | null, dossierFiche.champs);
+      } catch (e) { console.error("Champs du dossier illisibles :", e); }
+    }
     const messages: Anthropic.MessageParam[] = [{
       role: "user",
-      content: `Mission : ${m.titre}\n\n${m.instructions}\n\n${rappels}${facturation ? `${piecesPourIA()}\n` : ""}${choixDeLaVente(donnees.vente, m.instructions)}Documents fournis pour dépôt : ${(docs ?? []).map((d) => d.nom).join(", ") || "aucun"}.\n` +
+      content: `Mission : ${m.titre}\n\n${m.instructions}\n\n${ficheDossier}${rappels}${facturation ? `${piecesPourIA()}\n` : ""}${choixDeLaVente(donnees.vente, m.instructions)}Documents fournis pour dépôt : ${(docs ?? []).map((d) => d.nom).join(", ") || "aucun"}.\n` +
         // Facturation dont la facture peut partir : depuis la messagerie du magasin, dans un onglet à côté du logiciel
         (envoiFacture ? phraseMessagerie(sites.filter((s) => s.type === "email").map((s) => String(s.nom))) : "") +
         (reprise ? texteReprise(reprise) + (repriseValidation ? "" : rappelQuestion(reprise.question, (reponsesEnAttente ?? [])
@@ -1844,7 +1890,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         "Commence par une capture d'écran pour voir où tu en es.",
     }];
     const tools = [{ type: "computer_toolset_20260801" },
-      ...OUTILS_ROBOT.filter((o) => !createur || o.name !== "signaler_blocage_technique")] as unknown as Anthropic.ToolUnion[];
+      ...OUTILS_ROBOT.filter((o) => (!createur || o.name !== "signaler_blocage_technique") && (o.name !== "noter_dossier" || !!ficheDossier))] as unknown as Anthropic.ToolUnion[];
 
     const maxTours = m.type === "dossier_pec_complet" ? 160 : MAX_TOURS;
     let pause: BudgetAtteint | null = null;
@@ -2319,6 +2365,18 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             journal.push({ t: new Date().toISOString(), texte: `📄 Document manquant : ${manquant.documents.join(", ")}` });
             break;
           }
+          case "noter_dossier": {
+            // Écrit dans la fiche du dossier : mission encore en cours, dossier du même magasin, clés de la liste active,
+            // valeurs du bon type, rien de secret ; une valeur saisie par l'opticien est gardée (lib/robot-champs.ts)
+            const { notes, source } = lireNotesOutil(a.input);
+            const r = await noterDossier(db, m, notes, source).catch((e: unknown) => ({
+              ok: false, texte: `Notes non enregistrées : ${e instanceof Error ? e.message : String(e)}. Continue la mission.`, ecrits: [], notes: [],
+            }));
+            if (r.ecrits.length) journal.push({ t: new Date().toISOString(), texte: r.notes[0] ?? "Miya a noté des informations dans le dossier." });
+            texte = r.texte;
+            erreur = !r.ok;
+            break;
+          }
           case "terminer_mission": {
             const f = a.input as unknown as Fin;
             // Toujours récupérer les documents de la plateforme (accord, refus, accusé…)
@@ -2477,7 +2535,9 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
     // Rien n'est parti : « préparer sans envoyer », ou tous les boutons d'envoi ont été refusés et aucun n'a jamais été cliqué
     const rienParti = prepare && (sansEnvoi || !gestesEngages.length);
     const refusees = [...new Set(refus.map((r) => r.verdict.operation ?? "").filter(Boolean))];
-    const preuve = finRetenue && !rienParti ? preuveDeDepot({ numero: finRetenue.numero, documents: documentsSite, captureConfirmee: capturePreuve }, maintenant) : null;
+    // Chaque numéro du compte rendu à sa place : un n° de facture ou de vente n'est jamais pris pour un n° de PEC
+    const numeros = numerosDeFin(finRetenue, { missionPec: gestesPec(m, gestesEngages).viseUnePec, missionCommande: estMissionDeCommande(m.type, parcours) });
+    const preuve = finRetenue && !rienParti ? preuveDeDepot({ numero: numeroDePreuve(finRetenue, numeros), documents: documentsSite, captureConfirmee: capturePreuve }, maintenant) : null;
     const preuveSansNumero = finRetenue && !rienParti ? preuveDeDepot({ documents: documentsSite, captureConfirmee: capturePreuve }, maintenant) : null;
     const annonceEnvoi = !!finRetenue?.succes && (pecAvecDocument || ["envoyee", "accordee", "refusee", "annulee"].includes(String(finRetenue.statut_pec ?? "")));
     // Mission « préparée » après d'autres gestes : l'état de l'envoi est porté par la demande elle-même, pas par la mission
@@ -2507,7 +2567,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       // Pas de « j'ai besoin de vous » : seulement une information, l'équipe Miya s'en occupe
       await noter(m, `Mission « ${m.titre} » en attente : ${humain}`);
       await marquerEnvoiIncertain(m, gestesEngages).catch(console.error);
-    } else await appliquerResultat(m, statut, finRetenue, humain, telecharges, { rienParti, sansEnvoi, refusees, preuve, preuveSansNumero, gestes: gestesEngages, duLogiciel, parcours });
+    } else await appliquerResultat(m, statut, finRetenue, humain, telecharges, { rienParti, sansEnvoi, refusees, preuve, preuveSansNumero, gestes: gestesEngages, duLogiciel, parcours, numeros });
   } finally {
     // Le Chrome du magasin reste ouvert : les écouteurs de cette mission ne doivent pas servir à la suivante
     for (const d of detacher) { try { d(); } catch { /* onglet déjà fermé */ } }
@@ -2605,6 +2665,8 @@ type SuiteMission = {
   /** Documents récupérés qui viennent du logiciel du magasin. */
   duLogiciel?: string[];
   parcours?: string | null;
+  /** Les numéros du compte rendu, chacun à sa place (numerosDeFin). */
+  numeros?: NumerosFin;
 };
 const OPERATIONS_PEC = ["auto.pec", "auto.modifier_pec", "auto.annuler_pec"];
 const COLONNES_PEC = "id, statut, numero_pec, details, created_at, plateforme";
@@ -2653,15 +2715,21 @@ async function enregistrerEnvoiPec(m: Mission, e: {
   creer: boolean; plateforme?: string;
   /** Mission d'annulation : le robot a cliqué sur un bouton qui nomme l'annulation (« Annuler la demande »). */
   annulationCliquee?: boolean;
+  /** Le n° de la demande lu dans le compte rendu (numerosDeFin) ; absent : `fin.numero`, comme avant. */
+  numeroPec?: string | null;
 }): Promise<(MajPec & { change: boolean }) | null> {
-  const { ligne, introuvable } = await lignePecDeLaMission(m, e.fin?.numero ?? null, e.plateforme);
+  const numeroPec = e.numeroPec !== undefined ? e.numeroPec : (e.fin?.numero ?? null);
+  const { ligne, introuvable } = await lignePecDeLaMission(m, numeroPec, e.plateforme);
   if (introuvable) return null;
+  // Un numéro qui n'est pas celui de la demande (facture, commande, vente) ne prouve pas son dépôt
+  const preuveDemande = e.numeroPec !== undefined ? preuvePourLaPec(e.preuve, e.preuveSansNumero, numeroPec) : e.preuve;
   // Un numéro déjà connu avant la mission (modification) ne prouve pas le nouvel envoi. Pour une annulation, c'est le
   // numéro de la demande annulée : il vaut preuve si le robot a réellement cliqué sur un bouton qui nomme l'annulation.
-  const memeNumero = e.preuve?.type === "numero" && !!ligne && (ligne.numero_pec ?? "").trim() === e.preuve.valeur;
-  const preuve = memeNumero && !e.annulationCliquee ? e.preuveSansNumero : e.preuve;
+  const memeNumero = preuveDemande?.type === "numero" && !!ligne && (ligne.numero_pec ?? "").trim() === preuveDemande.valeur;
+  const preuve = memeNumero && !e.annulationCliquee ? e.preuveSansNumero : preuveDemande;
   const maintenant = new Date().toISOString();
-  const maj = majPecApresMission({ typeMission: m.type, fin: e.fin, preuve, gesteFait: e.gesteFait, prepare: e.prepare, actuel: ligne, missionId: m.id, maintenant });
+  const maj = majPecApresMission({ typeMission: m.type, fin: e.fin, preuve, gesteFait: e.gesteFait, prepare: e.prepare, actuel: ligne, missionId: m.id, maintenant,
+    ...(e.numeroPec !== undefined ? { numeroPec: e.numeroPec } : {}) });
   if (!maj) return null;
   if (ligne) {
     const { error } = await db.from("prises_en_charge").update({ ...maj.colonnes, details: maj.details, updated_at: maintenant }).eq("id", ligne.id).eq("owner_id", m.owner_id);
@@ -2725,7 +2793,8 @@ async function appliquerResultatBrut(m: Mission, statut: string, fin: Fin | null
     return;
   }
 
-  await noter(m, `${m.titre} : ${fin.resume}${fin.numero ? ` (n° ${fin.numero})` : ""}` +
+  const numerosTexte = suite.numeros ? numerosEnTexte(fin, suite.numeros) : fin.numero ? `n° ${fin.numero}` : "";
+  await noter(m, `${m.titre} : ${fin.resume}${numerosTexte ? ` (${numerosTexte})` : ""}` +
     (telecharges.length ? ` ${telecharges.length} document(s) récupéré(s) et rangé(s) dans le dossier.` : ""));
   // PEC envoyée par e-mail ou à la main chez ce magasin : l'opticien l'envoie, le statut ne bouge pas ici
   const pecHorsPlateforme = ["email", "manuel"].includes(String((m.donnees as { mode_envoi_pec?: string } | null)?.mode_envoi_pec ?? ""));
@@ -2745,7 +2814,14 @@ async function appliquerResultatBrut(m: Mission, statut: string, fin: Fin | null
       creer: pec.surs.length > 0 || (!!suite.preuve && ["envoyee", "accordee", "refusee"].includes(String(fin.statut_pec ?? ""))),
       plateforme: pec.surs[pec.surs.length - 1]?.site,
       annulationCliquee: m.type === "annuler_pec" && pec.surs.some((g) => g.operations.includes("auto.annuler_pec")),
+      ...(suite.numeros ? { numeroPec: suite.numeros.pec } : {}),
     });
+  }
+  // Les numéros et l'accord du compte rendu remplissent aussi la fiche du dossier (mêmes contrôles que noter_dossier ;
+  // une valeur saisie par l'opticien est gardée et Miya le dit dans la conversation)
+  if (m.dossier_id && suite.numeros) {
+    const notes = champsDeFin(fin, suite.numeros);
+    if (notes.length) await noterDossier(db, m, notes, "dans le compte rendu de la mission", { statuts: ["terminee"] }).catch(console.error);
   }
   if (envoi?.colonnes.statut === "refusee") {
     await db.from("retours").insert({ owner_id: m.owner_id, agent_id: "prise_en_charge", correct: false,
