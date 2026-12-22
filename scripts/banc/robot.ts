@@ -33,6 +33,8 @@ import { confirmationDe, confirmationUtilisee, decisionSiteAApprendre, donneesAv
 import { accesDuMagasinMarques, autresSitesDuMagasin, texteAutresSites, type AccesDuMagasin } from "../../lib/robot-sites-magasin";
 import { autresAccesApresAjout, decisionOuvrirSite, gardeDuSite, siteAApprendreEnRoute, trouverSite } from "../../lib/robot-site-en-route";
 import type { ReglePortail } from "../../lib/facturation-portail";
+import { choisirVersion, type VersionAction } from "../../lib/versions-action";
+import { sitesNonAppris } from "../../lib/sites-dossier";
 
 // Hypothèses (affichées dans le rapport) : à remplacer par les valeurs réelles du banc payant
 const H = {
@@ -326,10 +328,26 @@ async function gardeFous(): Promise<boolean> {
       verifier(!!c && decisionOuvrirSite({ cible: c, mission: sitesMission, ownerId: MAGASIN, messagerie: false }).action === "refuser", `ouvrir_site « ${nom} » : refusé (${raison})`);
     }
     verifier(trouverSite("Portail Voisin", sitesMission, ouvrables) === null, "ouvrir_site « Portail Voisin » (autre magasin) : inconnu, jamais ouvert");
-    // Rien n'est appris sur ce portail : site pas encore appris, comme le site l'aurait déclaré au départ
+    // Le magasin a une procédure sur ce portail, mais pour la prise en charge ; la version « Envoyer la demande » du
+    // portail existe sans étapes. En route (siteAApprendreEnRoute) comme au départ (choisirVersion + sitesNonAppris,
+    // le calcul du site), le portail est pas encore appris pour cette action : deux calculs distincts, comparés ici.
     const siteEnRoute = { nom: "Portail Essai", url, type: "portail_mutuelle" };
-    const appris = siteAApprendreEnRoute({ cible: siteEnRoute, connus: [], procedures: 0 });
-    const auDepart: SiteAApprendre[] = [{ plateforme: "Portail Essai", noms: ["Portail Essai"] }];
+    const actionsEssai = [{ id: "action-pec", titre: "Demander la prise en charge" }, { id: "action-envoi", titre: "Envoyer la demande" }];
+    const versionsEssai: VersionAction[] = [
+      { competence_id: "action-pec", methode_id: "version-pec", magasin_id: null, plateforme: "Portail Essai", fiche: "p:essai" },
+      { competence_id: "action-envoi", methode_id: "version-envoi", magasin_id: null, plateforme: "Portail Essai", fiche: "p:essai" },
+    ];
+    const avecEtapesEssai = (id: string) => id === "version-pec";
+    const appris = siteAApprendreEnRoute({ cible: siteEnRoute, connus: [], procedures: 1, actions: actionsEssai, versions: versionsEssai,
+      magasin: MAGASIN, logiciels: ["Logiciel du magasin"], aDesEtapes: avecEtapesEssai });
+    const auDepart: SiteAApprendre[] = sitesNonAppris({
+      actions: actionsEssai.map((a) => ({ ...a, choix: choisirVersion(versionsEssai, a.id, MAGASIN, { plateformes: ["Portail Essai"],
+        acces: ["Logiciel du magasin", "Portail Essai"], logiciels: ["Logiciel du magasin"], siteAction: null }, avecEtapesEssai) })),
+      versions: versionsEssai, magasin: MAGASIN, logiciels: ["Logiciel du magasin"], plateformes: ["Portail Essai"],
+    });
+    verifier(!!appris && appris.action_id === "action-envoi" && auDepart.length === 1 && auDepart[0].action_id === "action-envoi"
+      && appris.version_id === auDepart[0].version_id,
+      "portail ouvert en route : pas encore appris pour « Envoyer la demande » (une procédure d'une autre action ne suffit pas), comme au départ");
     const regleEssai: ReglePortail = { par: "opticien", plateforme: "Portail Essai", noms: ["Portail Essai"] };
     /** La chaîne entière du robot (garde, worker/robot.ts) : règle du portail, « Je valide ? », puis réglages du magasin. */
     const jugerSite = (p: Page, cible: CibleEcran, a: { sites: SiteAApprendre[]; reglages: Reglages; confirmation: Confirmation | null; regle?: ReglePortail | null }) => {
