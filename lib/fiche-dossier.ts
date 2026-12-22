@@ -3,8 +3,9 @@
 // absente s'affiche « non renseigné ».
 import { ETAPES, ETAPE_LIBELLE } from "./dossiers";
 import { commandeDeLaPaire, garantieConfirmee, type SuiviVente } from "./vente-suivi";
-import { estMissionFacturation, factureNonEnvoyee, libelleFactureNonEnvoyee, plateformeAFacturer, type MissionAFacturer } from "./facture-logiciel";
+import { estMissionFacturation, factureNonEnvoyee, jourParis, libelleFactureNonEnvoyee, plateformeAFacturer, type MissionAFacturer } from "./facture-logiciel";
 import { operationDuType, operationsDuSavoir } from "./garde-mission";
+import { PARCOURS } from "./departs";
 
 export const NON_RENSEIGNE = "non renseigné";
 /** Facture en brouillon : préparée par Miya, pas encore créée dans le logiciel du magasin (lib/facture-emission.ts). */
@@ -134,11 +135,15 @@ export type MissionReglee = { raison: string; par: "opticien" | "facture" | "dos
 /**
  * L'étape du dossier à partir de laquelle une mission est dépassée, d'après son opération principale (lib/garde-mission.ts).
  * « En attente de document » n'est jamais « plus loin ». Une opération absente de cette table (devis, annulation,
- * parcours de suivi, tâche du magasin…) n'est réglée que par l'opticien ou un dossier fini.
+ * modification ou dérogation d'une PEC, parcours de suivi, tâche du magasin…) n'est réglée que par l'opticien ou un
+ * dossier fini.
+ * Le seuil d'une demande de prise en charge est « Commandé », pas « Devis » : le site met lui-même le dossier au devis
+ * en créant la mission « Dossier PEC complet » (lib/missions.ts), et plusieurs départs le créent au devis avant toute
+ * demande (lib/departs.ts). « Devis » ne prouve donc pas que la demande est faite.
  */
 export const ETAPE_QUI_REGLE: Readonly<Record<string, string>> = {
-  // Demande de prise en charge : réglée quand le dossier est au devis ou plus loin
-  "auto.pec": "devis", "auto.modifier_pec": "devis", "auto.derogation": "devis",
+  // Demande de prise en charge : réglée quand le dossier est commandé ou plus loin
+  "auto.pec": "commande",
   // Commande : réglée quand le dossier est à facturer ou plus loin
   "auto.commande": "a_facturer", "auto.commande_lentilles": "a_facturer",
   // Relance et lettrage des paiements : réglés quand le dossier est payé ou clos
@@ -146,10 +151,18 @@ export const ETAPE_QUI_REGLE: Readonly<Record<string, string>> = {
 };
 /** Un dossier fini : plus aucune mission arrêtée n'y attend rien. */
 const DOSSIER_FINI = ["paye", "clos", "sans_suite"];
+/**
+ * Ce qui se lance justement sur un dossier fini (annuler une prise en charge quand le client renonce, répondre à un
+ * contrôle de la mutuelle après le paiement) : un dossier fini ne les règle pas, seul l'opticien le peut.
+ */
+const OPERATIONS_APRES_LA_FIN = ["auto.annuler_pec"];
+const PARCOURS_APRES_LA_FIN: readonly string[] = [PARCOURS.annuler_pec, PARCOURS.controle];
 
 /** Une mission telle que la fiche la lit (colonnes et lectures à plat de `donnees`). */
 export type MissionAReglee = Omit<MissionAFacturer, "type"> & {
   type?: string | null; statut: string; created_at?: string | null;
+  /** Dernière mise à jour de la mission : une reprise la change, le marquage « réglée » non (voir regleeEnregistree). */
+  updated_at?: string | null;
   /** Référence Miya de la facture d'une mission « Facturer et télétransmettre » (`donnees.numero`). */
   numero?: string | null;
   /** `donnees.reglee`, lu à plat (sinon lu dans `donnees`). */
@@ -158,10 +171,19 @@ export type MissionAReglee = Omit<MissionAFacturer, "type"> & {
 export type FactureReelle = { numero: string; statut: string; details?: unknown; created_at?: string | null };
 export type DossierReel = { etape: string; factures?: readonly FactureReelle[] };
 
-/** Ce que l'opticien (ou un bouton de facture) a écrit dans `donnees.reglee`, ou null. */
-export function regleeEnregistree(v: unknown): MissionReglee | null {
+const instant = (v: unknown) => { const t = typeof v === "string" && v ? new Date(v).getTime() : NaN; return Number.isNaN(t) ? null : t; };
+
+/**
+ * Ce que l'opticien (ou un bouton de facture) a écrit dans `donnees.reglee`, ou null. Le marquage ne touche pas à
+ * `updated_at` ; toute reprise de la mission le met à jour. Une mission mise à jour après son marquage est donc
+ * repartie depuis (même par un chemin qui n'a pas retiré la marque) : la marque ne compte plus, son nouvel arrêt
+ * s'affiche.
+ */
+export function regleeEnregistree(v: unknown, misAJour?: string | null): MissionReglee | null {
   if (!v) return null;
   const r = objet(v);
+  const le = instant(r.le), maj = instant(misAJour);
+  if (le !== null && maj !== null && maj > le) return null;
   const facture = texte(r.facture);
   if (r.par === "facture" && facture) return { raison: `Facture n° ${facture} enregistrée`, par: "facture" };
   return { raison: "Réglé par vous", par: "opticien" };
@@ -171,8 +193,8 @@ export function regleeEnregistree(v: unknown): MissionReglee | null {
  * Seulement ce que `donnees.reglee` dit d'une mission arrêtée (sans lire le dossier) : pour les listes de missions,
  * qui n'ont ni l'étape ni les factures du dossier sous la main. La fiche du dossier utilise missionReglee.
  */
-export function regleeDite(m: { statut: string; donnees?: unknown }): MissionReglee | null {
-  return (STATUTS_ARRETES as readonly string[]).includes(m.statut) ? regleeEnregistree(objet(m.donnees).reglee) : null;
+export function regleeDite(m: { statut: string; donnees?: unknown; updated_at?: string | null }): MissionReglee | null {
+  return (STATUTS_ARRETES as readonly string[]).includes(m.statut) ? regleeEnregistree(objet(m.donnees).reglee, m.updated_at) : null;
 }
 
 /** L'opération principale d'une mission : parcours publié (`donnees.savoir_faire_id`) ou ancienne mission d'assistant. */
@@ -188,42 +210,66 @@ const rang = (etape: string) => (ETAPES as readonly string[]).indexOf(etape);
 /** Le dossier est-il à cette étape ou plus loin ? « En attente de document » ne l'est jamais. */
 const etapeAtteinte = (etape: string, seuil: string) => etape !== "attente_document" && rang(etape) >= 0 && rang(seuil) >= 0 && rang(etape) >= rang(seuil);
 
+/** Statuts d'une facture qui ne peuvent venir que d'un envoi fait (envoyée, payée, en retard de paiement). */
+const FACTURE_PARTIE = ["envoyee", "payee", "payee_partiel", "en_retard"];
+
 /**
- * La facture du dossier qui fait le travail d'une mission de facturation : active (ni brouillon ni annulée) et
- * entièrement faite (ni « pas encore envoyée », ni « à facturer sur une plateforme »), et liée à cette mission (même
- * numéro, `details.mission_id`) ou enregistrée après son lancement. La plus récente d'abord.
+ * Une facture entièrement faite, avec une preuve réelle : envoyée à la mutuelle ou facturée sur la plateforme
+ * (`details.envoi_mutuelle = "envoyee"`), ou un statut qui suppose l'envoi (envoyée, payée, en retard). « Émise »
+ * seule ne suffit pas : une vente avec garanties a sa facture « émise » par Miya AVANT la mission qui doit la créer
+ * dans le logiciel (lib/facture-emission.ts), et « la facture existe dans le logiciel » ne dit rien de sa
+ * télétransmission. Jamais une facture « pas encore envoyée » ni « à facturer sur une plateforme ».
+ */
+function factureEntierementFaite(f: FactureReelle): boolean {
+  if (["brouillon", "annulee"].includes(f.statut) || factureNonEnvoyee([f]) || plateformeAFacturer(f)) return false;
+  return objet(f.details).envoi_mutuelle === "envoyee" || FACTURE_PARTIE.includes(f.statut);
+}
+
+/**
+ * La facture du dossier qui fait le travail d'une mission de facturation : entièrement faite (factureEntierementFaite)
+ * et liée à cette mission (même numéro, `details.mission_id`), ou enregistrée ou envoyée depuis son lancement (une
+ * facture enregistrée avant la mission puis envoyée après compte : c'est le travail que la mission devait finir).
+ * La plus récente d'abord.
  */
 export function factureFaitePour(m: MissionAReglee & { id?: string }, factures: readonly FactureReelle[]): FactureReelle | null {
   const numeros = [texte(m.numero), texte(objet(m.donnees).numero)].filter(Boolean);
+  const lancee = m.created_at ? jourParis(m.created_at) : "";
   const liee = (f: FactureReelle) => {
     const d = objet(f.details);
     if (m.id && texte(d.mission_id) === m.id) return true;
     if (numeros.some((n) => n === f.numero || n === texte(d.numero_logiciel))) return true;
-    return !f.created_at || !m.created_at || f.created_at >= m.created_at;
+    if (!f.created_at || !m.created_at || f.created_at >= m.created_at) return true;
+    return !!texte(d.envoyee_le) && texte(d.envoyee_le) >= lancee;
   };
   return [...factures].sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))
-    .find((f) => !["brouillon", "annulee"].includes(f.statut) && !factureNonEnvoyee([f]) && !plateformeAFacturer(f) && liee(f)) ?? null;
+    .find((f) => factureEntierementFaite(f) && liee(f)) ?? null;
 }
 
 /**
  * Une mission arrêtée est-elle réglée, le dossier ayant avancé sans elle ? Rend la raison, sinon null. Dans cet ordre :
  * a) l'opticien l'a dit (`donnees.reglee`) ;
- * b) le dossier est payé, clos ou sans suite ;
+ * b) le dossier est payé, clos ou sans suite (sauf une annulation de PEC ou une réponse à un contrôle, qui se lancent
+ *    justement après la fin du dossier) ;
  * c) mission de facturation : une facture entièrement faite (voir factureFaitePour). Tant que l'envoi reste à faire, la
  *    mission n'est PAS réglée : sa carte et « Reprendre » restent, c'est ainsi que Miya finit l'envoi ;
- * d) autre mission : le dossier a atteint l'étape de ETAPE_QUI_REGLE pour son opération principale.
+ * d) autre mission : le dossier a atteint l'étape de ETAPE_QUI_REGLE pour son opération principale. Jamais une mission
+ *    « besoin de vous » : sa question reste posée tant que l'opticien n'y a pas répondu ou n'a pas dit « C'est réglé ».
  * Le statut de la mission n'est jamais changé : un échec reste un échec, la fiche le voit seulement comme réglé.
  */
 export function missionReglee(m: MissionAReglee & { id?: string }, dossier: DossierReel): MissionReglee | null {
   if (!(STATUTS_ARRETES as readonly string[]).includes(m.statut)) return null;
-  const dite = regleeEnregistree(m.reglee ?? objet(m.donnees).reglee);
+  const dite = regleeEnregistree(m.reglee ?? objet(m.donnees).reglee, m.updated_at);
   if (dite) return dite;
+  const operation = operationPrincipale(m);
+  const apresLaFin = (!!operation && OPERATIONS_APRES_LA_FIN.includes(operation))
+    || (m.type === "executer_savoir_faire" && PARCOURS_APRES_LA_FIN.includes(texte(m.savoir_faire_id ?? objet(m.donnees).savoir_faire_id)));
+  if (apresLaFin) return null;
   if (DOSSIER_FINI.includes(dossier.etape)) return { raison: `Dossier classé « ${ETAPE_LIBELLE[dossier.etape]} »`, par: "dossier" };
   if (estMissionFacturation({ ...m, type: m.type ?? "" })) {
     const f = factureFaitePour(m, dossier.factures ?? []);
     return f ? { raison: `Facture n° ${f.numero} enregistrée`, par: "facture" } : null;
   }
-  const operation = operationPrincipale(m);
+  if (m.statut === "besoin_humain") return null;
   const seuil = operation ? ETAPE_QUI_REGLE[operation] : undefined;
   return seuil && etapeAtteinte(dossier.etape, seuil)
     ? { raison: `Dossier passé à « ${ETAPE_LIBELLE[dossier.etape]} »`, par: "dossier" } : null;
@@ -365,6 +411,8 @@ const EMOJIS = /[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{20E3}]/gu;
 const FIN_PHRASE = /[.!?…]+(?=\s|$)/g;
 /** Pas de fin de phrase avant ce nombre de caractères (« M. », « n° 3. » en tête de texte). */
 const PHRASE_MIN = 15;
+/** Abréviation suivie de son point : civilité, titre, « réf. », « cf. », ou une initiale (« J. Martin »). */
+const ABREVIATION = /(?:^|[\s(«'’])(?:M|MM|Mme|Mmes|Mlle|Dr|Pr|Me|St|Ste|réf|Réf|ref|Ref|ex|Ex|cf|Cf|env|Env|tél|Tél|[A-Z])\.$/u;
 /** Un retour à la ligne termine la phrase si elle a déjà au moins ce nombre de caractères (compte rendu en liste). */
 const LIGNE_MIN = 40;
 
@@ -383,6 +431,8 @@ export function phraseCourte(texteBrut: string | null | undefined, max = 140): s
   }
   for (const m of t.matchAll(FIN_PHRASE)) {
     const fin = (m.index ?? 0) + m[0].length;
+    // Le point d'une abréviation (« M. Martin », « Dr. Durand », « réf. ») ne termine pas la phrase
+    if (m[0] === "." && ABREVIATION.test(t.slice(0, fin))) continue;
     if (fin >= PHRASE_MIN) { t = t.slice(0, fin); break; }
   }
   if (t.length <= max) return t;
@@ -462,6 +512,8 @@ export function etatDuDossier(o: {
 }
 
 export type ProchaineAction = { texte: string; cible: "conversation" | "documents" | "parcours" | "taches" | null };
+/** Longueur d'une question ou d'un motif d'arrêt dans « Prochaine action » (une ligne sur un écran de bureau). */
+const ACTION_MAX = 90;
 
 /**
  * Quand rien n'attend l'opticien : ce que l'étape du dossier laisse à faire. Facturé : la facture à finir (sur la
@@ -490,9 +542,10 @@ export function prochaineAction(o: {
   /** Étape du dossier et ses factures : ce qui reste quand rien n'attend l'opticien. */
   etape?: string; factures?: readonly FactureEtat[];
 }): ProchaineAction {
-  if (o.question) return { texte: phraseCourte(`Répondre à Miya : ${o.question}`), cible: "conversation" };
+  // Une question ou un motif d'arrêt tient sur une ligne : le texte entier est sur la carte de la mission
+  if (o.question) return { texte: phraseCourte(`Répondre à Miya : ${o.question}`, ACTION_MAX), cible: "conversation" };
   if (o.manquants?.length) return { texte: phraseCourte(`Ajouter ${o.manquants.join(", ")} dans « Documents ».`), cible: "documents" };
-  if (o.blocage) return { texte: phraseCourte(o.blocage.motif), cible: o.blocage.commandes.includes("repondre") ? "conversation" : null };
+  if (o.blocage) return { texte: phraseCourte(o.blocage.motif, ACTION_MAX), cible: o.blocage.commandes.includes("repondre") ? "conversation" : null };
   if (o.etapeSuivante) return { texte: phraseCourte(`Étape suivante du parcours : ${o.etapeSuivante}.`), cible: "parcours" };
   if (o.premiereTache) return { texte: phraseCourte(o.premiereTache), cible: "taches" };
   return { texte: actionDeLEtape(o.etape, o.factures ?? []), cible: null };

@@ -33,6 +33,13 @@ test("mission réglée a) : l'opticien l'a dit (donnees.reglee)", () => {
   assert.equal(missionReglee({ ...inconnue, donnees: { reglee: { par: "opticien" } } }, { etape: "pec_a_faire" })?.par, "opticien");
   assert.deepEqual(regleeEnregistree({ par: "facture", facture: "7781", le: "2026-12-22" }), { raison: "Facture n° 7781 enregistrée", par: "facture" });
   assert.equal(regleeEnregistree(null), null);
+  // La mission a été mise à jour après le marquage : elle est repartie depuis, la marque ne compte plus
+  const marque = { par: "opticien", le: "2026-12-22T10:00:00.000Z" };
+  assert.equal(regleeEnregistree(marque, "2026-12-22T11:30:00.123456+00:00"), null);
+  assert.ok(regleeEnregistree(marque, "2026-12-22T09:59:00+00:00"));
+  assert.ok(regleeEnregistree(marque, null));
+  assert.equal(missionReglee({ ...inconnue, updated_at: "2026-12-22T12:00:00Z", reglee: marque }, { etape: "pec_a_faire" }), null);
+  assert.equal(regleeDite({ statut: "echec", updated_at: "2026-12-22T12:00:00Z", donnees: { reglee: marque } }), null);
   assert.equal(missionReglee(inconnue, { etape: "pec_a_faire" }), null);
 });
 
@@ -42,6 +49,11 @@ test("mission réglée b) : dossier payé, clos ou sans suite", () => {
   assert.equal(missionReglee(inconnue, { etape: "clos" })?.raison, "Dossier classé « Clos »");
   assert.equal(missionReglee(inconnue, { etape: "sans_suite" })?.raison, "Dossier classé « Sans suite »");
   assert.equal(missionReglee(inconnue, { etape: "facture" }), null);
+  // Annuler une PEC ou répondre à un contrôle : lancés justement sur un dossier fini, seul l'opticien les règle
+  assert.equal(missionReglee({ id: "a", type: "annuler_pec", titre: "Annulation de la prise en charge", statut: "echec" }, { etape: "sans_suite" }), null);
+  assert.equal(missionReglee({ ...inconnue, savoir_faire_id: PARCOURS.annuler_pec }, { etape: "clos" }), null);
+  assert.equal(missionReglee({ ...inconnue, savoir_faire_id: PARCOURS.controle }, { etape: "paye" }), null);
+  assert.equal(missionReglee({ ...inconnue, savoir_faire_id: PARCOURS.controle, reglee: { par: "opticien" } }, { etape: "paye" })?.par, "opticien");
 });
 
 test("mission réglée c) : facturation, seulement avec une facture entièrement faite", () => {
@@ -59,38 +71,58 @@ test("mission réglée c) : facturation, seulement avec une facture entièrement
   assert.equal(missionReglee(facturation, { etape: "facture", factures: [{ ...envoyee, statut: "annulee" }] }), null);
   // Facture d'avant le réglage d'envoi (sans `envoi_mutuelle`) : faite
   assert.ok(missionReglee(facturation, { etape: "facture", factures: [{ numero: "FA-1", statut: "envoyee", details: {}, created_at: "2026-12-23T00:00:00Z" }] }));
-  // Une facture plus ancienne que la mission, sans lien avec elle, ne la règle pas (nouvel essai de facturation)
-  assert.equal(missionReglee(facturation, { etape: "facture", factures: [{ ...envoyee, created_at: "2026-12-01T00:00:00Z" }] }), null);
+  // Une facture plus ancienne que la mission, envoyée avant elle et sans lien avec elle, ne la règle pas (nouvel essai)
+  const ancienne = { ...envoyee, created_at: "2026-12-01T00:00:00Z", details: { ...envoyee.details, envoyee_le: "2026-12-01" } };
+  assert.equal(missionReglee(facturation, { etape: "facture", factures: [ancienne] }), null);
+  // Enregistrée avant la mission mais envoyée (ou facturée sur la plateforme) depuis son lancement : réglée
+  assert.ok(missionReglee(facturation, { etape: "facture", factures: [{ ...ancienne, details: { ...ancienne.details, envoyee_le: "2026-12-22" } }] }));
   // … sauf si c'est la facture de cette mission (même numéro, ou details.mission_id)
   assert.ok(missionReglee({ ...facturation, type: "facturer_logiciel", savoir_faire_id: null, numero: "7781" },
-    { etape: "facture", factures: [{ ...envoyee, created_at: "2026-12-01T00:00:00Z" }] }));
-  assert.ok(missionReglee(facturation, { etape: "facture", factures: [{ ...envoyee, created_at: "2026-12-01T00:00:00Z", details: { ...envoyee.details, mission_id: "m1" } }] }));
+    { etape: "facture", factures: [ancienne] }));
+  assert.ok(missionReglee(facturation, { etape: "facture", factures: [{ ...ancienne, details: { ...ancienne.details, mission_id: "m1" } }] }));
+  // Payée ou en retard de paiement : la facture est partie
+  assert.ok(missionReglee(facturation, { etape: "facture", factures: [{ numero: "FA-2", statut: "payee", details: {}, created_at: "2026-12-23T00:00:00Z" }] }));
+  // Vente avec garanties : la facture est « émise » par Miya AVANT la mission qui doit la créer dans le logiciel
+  // (même référence F-…, sans envoi) ; la mission échoue : rien n'est fait, la carte reste
+  const telet = { id: "m5", type: "facturer_logiciel", titre: "Facturer et télétransmettre F-2026-0007", statut: "echec", numero: "F-2026-0007", created_at: "2026-12-22T09:00:01Z" };
+  const preparee = { numero: "F-2026-0007", statut: "emise", created_at: "2026-12-22T09:00:00Z", details: { emise_le: "2026-12-22", part_mutuelle: 120 } };
+  assert.equal(missionReglee(telet, { etape: "facture", factures: [preparee] }), null);
+  assert.equal(missionReglee({ ...telet, statut: "besoin_humain" }, { etape: "facture", factures: [preparee] }), null);
+  // « J'ai vérifié, la facture existe dans le logiciel » : la facture existe, sa télétransmission n'est pas prouvée
+  const confirmee = { ...preparee, details: { ...preparee.details, numero_logiciel: "5501", confirmee_par: "opticien" } };
+  assert.equal(missionReglee(telet, { etape: "facture", factures: [confirmee] }), null);
   // Une mission de facturation n'est pas réglée par l'étape seule (« Facturé » sans facture enregistrée)
   assert.equal(missionReglee(facturation, { etape: "facture", factures: [] }), null);
 });
 
 test("mission réglée d) : la table des opérations, ligne par ligne", () => {
   assert.deepEqual({ ...ETAPE_QUI_REGLE }, {
-    "auto.pec": "devis", "auto.modifier_pec": "devis", "auto.derogation": "devis",
+    "auto.pec": "commande",
     "auto.commande": "a_facturer", "auto.commande_lentilles": "a_facturer",
     "auto.relance": "paye", "auto.lettrage": "paye",
   });
-  // Demande de prise en charge (parcours « Vente avec PEC » : auto.pec)
+  // Demande de prise en charge (parcours « Vente avec PEC » : auto.pec) : « Commandé » ou plus loin. « Devis » ne
+  // suffit pas : le site met le dossier au devis en créant la mission « Dossier PEC complet »
   assert.equal(missionReglee(pec, { etape: "pec_a_faire" }), null);
   assert.equal(missionReglee(pec, { etape: "attente_document" }), null, "« En attente de document » n'est jamais plus loin");
-  assert.deepEqual(missionReglee(pec, { etape: "devis" }), { raison: "Dossier passé à « Devis »", par: "dossier" });
-  assert.equal(missionReglee(pec, { etape: "commande" })?.raison, "Dossier passé à « Commandé »");
+  assert.equal(missionReglee(pec, { etape: "devis" }), null);
+  assert.equal(missionReglee({ id: "x", type: "dossier_pec_complet", titre: "Dossier PEC complet", statut: "echec" }, { etape: "devis" }), null);
+  assert.deepEqual(missionReglee(pec, { etape: "commande" }), { raison: "Dossier passé à « Commandé »", par: "dossier" });
   // Ancienne mission d'assistant (type envoyer_pec : auto.pec)
-  assert.ok(missionReglee({ id: "x", type: "envoyer_pec", titre: "Demande de PEC", statut: "attente_document" }, { etape: "devis" }));
-  // Modifier et refaire une PEC (auto.modifier_pec), dérogation (auto.derogation)
-  assert.equal(missionReglee({ ...pec, savoir_faire_id: PARCOURS.refaire_pec }, { etape: "pec_a_faire" }), null);
-  assert.ok(missionReglee({ ...pec, savoir_faire_id: PARCOURS.refaire_pec }, { etape: "devis" }));
-  assert.ok(missionReglee({ ...pec, savoir_faire_id: PARCOURS.derogation }, { etape: "commande" }));
+  assert.equal(missionReglee({ id: "x", type: "envoyer_pec", titre: "Demande de PEC", statut: "attente_document" }, { etape: "devis" }), null);
+  assert.ok(missionReglee({ id: "x", type: "envoyer_pec", titre: "Demande de PEC", statut: "attente_document" }, { etape: "commande" }));
+  // Modifier et refaire une PEC, dérogation : lancées justement sur un dossier au devis ou commandé, jamais réglées par l'étape
+  assert.equal(missionReglee({ ...pec, savoir_faire_id: PARCOURS.refaire_pec }, { etape: "commande" }), null);
+  assert.equal(missionReglee({ ...pec, savoir_faire_id: PARCOURS.derogation }, { etape: "a_facturer" }), null);
   // Commande (auto.commande) : à facturer ou plus loin
-  assert.equal(missionReglee(commande, { etape: "commande" }), null);
-  assert.equal(missionReglee(commande, { etape: "devis" }), null);
-  assert.equal(missionReglee(commande, { etape: "a_facturer" })?.raison, "Dossier passé à « À facturer »");
-  assert.ok(missionReglee({ ...commande, type: "executer_savoir_faire", savoir_faire_id: PARCOURS.commander }, { etape: "facture" }));
+  const commandeEchec = { ...commande, statut: "echec" };
+  assert.equal(missionReglee(commandeEchec, { etape: "commande" }), null);
+  assert.equal(missionReglee(commandeEchec, { etape: "devis" }), null);
+  assert.equal(missionReglee(commandeEchec, { etape: "a_facturer" })?.raison, "Dossier passé à « À facturer »");
+  assert.ok(missionReglee({ ...commandeEchec, type: "executer_savoir_faire", savoir_faire_id: PARCOURS.commander }, { etape: "facture" }));
+  // « Besoin de vous » : sa question reste posée, l'étape seule ne la règle jamais
+  assert.equal(missionReglee(commande, { etape: "a_facturer" }), null);
+  assert.equal(missionReglee({ ...pec, statut: "besoin_humain" }, { etape: "commande" }), null);
   // Opération inconnue (devis, suivi, tâche du magasin) : seulement a) ou b)
   assert.equal(missionReglee({ ...pec, savoir_faire_id: PARCOURS.devis }, { etape: "commande" }), null);
   assert.equal(missionReglee({ ...pec, savoir_faire_id: PARCOURS.suivi_paiements }, { etape: "facture" }), null);

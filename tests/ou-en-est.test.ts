@@ -14,6 +14,14 @@ test("phraseCourte : la première phrase, sans émoji, espaces normalisés, rien
   assert.ok(!phraseCourte("Une phrase entière qui tient.").endsWith("…"));
   // Une abréviation en tête n'est pas une fin de phrase
   assert.equal(phraseCourte("M. Exemple a appelé pour sa commande. Rappeler demain."), "M. Exemple a appelé pour sa commande.");
+  // … ni au milieu du texte : « M. », « Dr. », « réf. », une initiale
+  assert.equal(phraseCourte("Répondre à Miya : Pour le dossier de M. Exemple, quelle carte faut-il utiliser ? La seconde est expirée."),
+    "Répondre à Miya : Pour le dossier de M. Exemple, quelle carte faut-il utiliser ?");
+  assert.equal(phraseCourte("L'ordonnance du Dr. Modèle est illisible sur la signature. Rien n'est parti."),
+    "L'ordonnance du Dr. Modèle est illisible sur la signature.");
+  assert.equal(phraseCourte("La plateforme refuse la demande pour le bénéficiaire Mme Exemple, réf. 4471. Vérifiez."),
+    "La plateforme refuse la demande pour le bénéficiaire Mme Exemple, réf. 4471.");
+  assert.equal(phraseCourte("Fiche client trouvée pour J. Exemple, née en 1961. Suite."), "Fiche client trouvée pour J. Exemple, née en 1961.");
   // Compte rendu en liste : la première ligne assez longue suffit
   assert.equal(phraseCourte("Échec de la facturation sur la plateforme : erreur 403\n- étape 1 : connexion\n- étape 2 : recherche"),
     "Échec de la facturation sur la plateforme : erreur 403");
@@ -74,7 +82,13 @@ test("Prochaine action : textes courts, et ce que l'étape laisse à faire", () 
   const b = blocageMission({ id: "m1", titre: "Facturation", statut: "echec", resultat: { resume: compteRendu } }, { derniere: true });
   const a = prochaineAction({ blocage: b });
   assert.equal(a.texte, "La mission s’est arrêtée : Échec : la plateforme a répondu 403 au moment de facturer.");
-  assert.ok(a.texte.length <= 140);
+  assert.ok(a.texte.length <= 90);
+  // Un motif d'une seule longue phrase tient sur une ligne : coupé sur un mot, avec « … »
+  const long = blocageMission({ id: "m2", titre: "Facturation", statut: "echec",
+    resultat: { raison: "la page a répondu « 403 accès refusé » après la connexion au portail de la plateforme et le robot n'a pas pu continuer" } }, { derniere: true });
+  const coupe = prochaineAction({ blocage: long }).texte;
+  assert.ok(coupe.length <= 90 && coupe.endsWith("…"), coupe);
+  assert.ok(prochaineAction({ question: "Pour le dossier de M. Exemple, quelle carte utiliser entre celle de 1961 et celle de 1987, la seconde étant expirée depuis peu ?" }).texte.length <= 90);
   assert.equal(b?.compteRendu, compteRendu.trim(), "le compte rendu complet reste disponible pour le dépliant");
   assert.equal(prochaineAction({ premiereTache: "⚠️ Rappeler le client" }).texte, "Rappeler le client");
   // Rien n'attend : d'après l'étape
