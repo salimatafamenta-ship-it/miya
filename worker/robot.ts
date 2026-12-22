@@ -42,7 +42,7 @@ import {
   champsDeFin, confirmationVisible, documentsAArchiver, documentsDePreuve, estMissionDeCommande, etapeApresMission, etatEnvoiApres, majPecApresMission,
   numeroDePreuve, numerosDeFin, numerosEnTexte, operationsDejaEngagees, pecDuDossier, preuveDeDepot, preuvePourLaPec, type LignePec, type MajPec, type NumerosFin, type Preuve,
 } from "../lib/robot-resultat";
-import { lireNotesOutil, noterDossier, texteChampsPourRobot } from "../lib/robot-champs";
+import { lireNotesOutil, noterDossier, suivreEtapeDossier, texteChampsPourRobot } from "../lib/robot-champs";
 import { lireChampsDossier } from "../lib/champs-dossier-lecture";
 import { choixDeLaVente } from "../lib/robot-message";
 import {
@@ -2369,10 +2369,12 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             // Écrit dans la fiche du dossier : mission encore en cours, dossier du même magasin, clés de la liste active,
             // valeurs du bon type, rien de secret ; une valeur saisie par l'opticien est gardée (lib/robot-champs.ts)
             const { notes, source } = lireNotesOutil(a.input);
+            // Puis l'étape du dossier suit les faits notés (lib/etape-suivie.ts)
             const r = await noterDossier(db, m, notes, source).catch((e: unknown) => ({
-              ok: false, texte: `Notes non enregistrées : ${e instanceof Error ? e.message : String(e)}. Continue la mission.`, ecrits: [], notes: [],
+              ok: false, texte: `Notes non enregistrées : ${e instanceof Error ? e.message : String(e)}. Continue la mission.`, ecrits: [], notes: [], etape: null,
             }));
             if (r.ecrits.length) journal.push({ t: new Date().toISOString(), texte: r.notes[0] ?? "Miya a noté des informations dans le dossier." });
+            if (r.etape?.note) journal.push({ t: new Date().toISOString(), texte: r.etape.note });
             texte = r.texte;
             erreur = !r.ok;
             break;
@@ -2641,12 +2643,25 @@ async function mettreEnAttente(m: Mission, manquant: { documents: string[]; rais
  * demandé…) ne l'est jamais une seconde fois, même si elle est relancée ou reprise.
  */
 async function appliquerResultat(m: Mission, statut: string, fin: Fin | null, humain: string | null, telecharges: string[], suite: SuiteMission = {}) {
-  if (statut !== "terminee") return appliquerResultatBrut(m, statut, fin, humain, telecharges, suite);
+  if (statut !== "terminee") {
+    await appliquerResultatBrut(m, statut, fin, humain, telecharges, suite);
+    return suivreEtape(m);
+  }
   const { data } = await db.from("missions").select("donnees").eq("id", m.id).maybeSingle();
   const d = (data?.donnees ?? {}) as Record<string, unknown>;
   if (dejaAppliquee(d)) { await noter(m, `Mission « ${m.titre} » : résultat déjà appliqué, rien n'est refait.`); return; }
   await db.from("missions").update({ donnees: { ...d, resultat_applique: new Date().toISOString() } }).eq("id", m.id);
   await appliquerResultatBrut(m, statut, fin, humain, telecharges, suite);
+  await suivreEtape(m);
+}
+
+/**
+ * Après chaque mission, l'étape du dossier suit les faits enregistrés (demande envoyée ou accordée, commande, facture,
+ * paiement) : elle ne fait qu'avancer, une fois par fait, et le dit dans la conversation (lib/etape-suivie.ts).
+ */
+async function suivreEtape(m: Mission) {
+  if (!m.dossier_id) return;
+  await suivreEtapeDossier(db, m.owner_id, m.dossier_id).catch((e: unknown) => console.error("Étape du dossier non suivie :", e));
 }
 
 /** Ce que les garde-fous ont relevé pendant la mission (voir lib/robot-garde.ts et lib/robot-resultat.ts). */

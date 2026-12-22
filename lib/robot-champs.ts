@@ -6,17 +6,19 @@
 //   de dossier sont acceptées, avec une valeur du bon type (montant, date, choix de la liste, Oui / Non) ;
 // - rien de secret (identifiant, mot de passe, code) n'entre dans le dossier ;
 // - une valeur saisie par l'opticien n'est jamais écrasée : si Miya lit autre chose, elle le dit dans la conversation ;
-// - chaque écriture est gardée dans `champs.historique_champs`, et une note courte part dans la conversation.
+// - chaque écriture est gardée dans `champs.historique_champs`, et une note courte part dans la conversation ;
+// - puis l'étape du dossier suit les faits (lib/etape-suivie.ts).
 // Les fonctions pures sont testées dans tests/robot-champs.test.ts, les écritures avec un faux client.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   champPourDossier, cleReservee, ecritureMiya, lireSaisie, saisieOpticien, valeurAffichee, TYPES_CHAMP_DOSSIER, type ChampDossier,
 } from "./champs-dossier";
 import { lireChampsDossier } from "./champs-dossier-lecture";
+import { CLE_ETAPE_SUIVIE, etapeSelonFaits, type DemandeFait, type EtapeSuivie, type FactureFait } from "./etape-suivie";
 
 /** L'historique des valeurs notées par Miya : `dossiers.champs.historique_champs` (les plus récentes à la fin). */
 export const CLE_HISTORIQUE = "historique_champs";
-const HISTORIQUE_MAX = 200;
+const HISTORIQUE_MAX = 100;
 const NOTES_MAX = 40;
 
 export type NoteChamp = { cle: string; valeur: unknown };
@@ -162,6 +164,7 @@ export type IssueNoterDossier = {
   ecrits: ChampNote[];
   /** Phrases écrites dans la conversation du dossier. */
   notes: string[];
+  etape: EtapeSuivie | null;
 };
 /** Statuts d'une mission qui peut encore noter : en cours, ou prise en main par l'opticien. */
 export const MISSION_EN_COURS = ["en_cours", "prise_en_main"];
@@ -173,11 +176,11 @@ async function ecrireNote(db: SupabaseClient, ownerId: string, dossierId: string
 /**
  * « noter_dossier » : contrôle la mission (en cours, ou parmi `statuts`) et le dossier (même magasin), écrit les valeurs
  * acceptées dans `dossiers.champs` (le dossier est relu au moment d'écrire : ce que l'opticien a saisi entre-temps n'est
- * jamais perdu) et ajoute la note dans la conversation. Rien n'est écrit si un contrôle échoue.
+ * jamais perdu), ajoute la note dans la conversation, puis fait suivre l'étape. Rien n'est écrit si un contrôle échoue.
  */
 export async function noterDossier(db: SupabaseClient, m: MissionDuDossier, notes: readonly NoteChamp[], source: string,
   o: { statuts?: readonly string[]; liste?: readonly ChampDossier[]; quand?: Date } = {}): Promise<IssueNoterDossier> {
-  const vide = (t: string): IssueNoterDossier => ({ ok: false, texte: t, ecrits: [], notes: [] });
+  const vide = (t: string): IssueNoterDossier => ({ ok: false, texte: t, ecrits: [], notes: [], etape: null });
   if (!m.dossier_id) return vide("Cette mission n'est liée à aucun dossier : rien n'est noté.");
   if (!notes.length) return vide("Aucune valeur à noter : donne des paires clé → valeur.");
   const { data: mission } = await db.from("missions").select("statut").eq("id", m.id).eq("owner_id", m.owner_id).maybeSingle();
@@ -197,13 +200,41 @@ export async function noterDossier(db: SupabaseClient, m: MissionDuDossier, note
     }
     const phrases = [noteConversation(r.ecrits, liste, source), ...r.gardes].filter((x): x is string => !!x);
     for (const p of phrases) await ecrireNote(db, m.owner_id, m.dossier_id, p);
+    const etape = r.ecrits.length ? await suivreEtapeDossier(db, m.owner_id, m.dossier_id).catch(() => null) : null;
     const reponse = [
       r.ecrits.length ? `Noté : ${r.ecrits.map((e) => e.nom).join(", ")}.` : "",
       r.inchanges.length ? `Déjà noté : ${r.inchanges.join(", ")}.` : "",
       r.gardes.length ? `Gardé tel que l'opticien l'a saisi (c'est signalé dans la conversation) : ${r.gardes.length} champ(s).` : "",
       r.refus.length ? `Pas noté : ${r.refus.join(" ")}` : "",
+      etape?.note ?? "",
     ].filter(Boolean).join(" ");
-    return { ok: r.ecrits.length > 0 || r.inchanges.length > 0 || r.gardes.length > 0, texte: reponse || "Rien n'a été noté.", ecrits: r.ecrits, notes: phrases };
+    return { ok: r.ecrits.length > 0 || r.inchanges.length > 0 || r.gardes.length > 0, texte: reponse || "Rien n'a été noté.", ecrits: r.ecrits, notes: phrases, etape };
   }
   return vide("Le dossier change en ce moment : réessaie noter_dossier dans un instant.");
+}
+
+/**
+ * L'étape du dossier suit les faits (lib/etape-suivie.ts) : lit le dossier, ses demandes de prise en charge et ses
+ * factures (même magasin), écrit la nouvelle étape et les faits comptés, puis la note « Étape : … → … (…) ».
+ * L'écriture ne passe que si le dossier n'a pas bougé depuis la lecture (même étape, même mise à jour).
+ */
+export async function suivreEtapeDossier(db: SupabaseClient, ownerId: string, dossierId: string): Promise<EtapeSuivie | null> {
+  for (let essai = 0; essai < 3; essai++) {
+    const [{ data: d }, { data: pecs }, { data: factures }] = await Promise.all([
+      db.from("dossiers").select("etape, champs, updated_at").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle(),
+      db.from("prises_en_charge").select("id, statut, numero_pec, details, updated_at").eq("dossier_id", dossierId).eq("owner_id", ownerId),
+      db.from("factures").select("id, numero, statut, details, payee_le").eq("dossier_id", dossierId).eq("owner_id", ownerId),
+    ]);
+    if (!d) return null;
+    const r = etapeSelonFaits({ etape: d.etape as string, champs: d.champs, pecs: (pecs ?? []) as DemandeFait[], factures: (factures ?? []) as FactureFait[] });
+    if (!r) return null;
+    const champs = { ...objet(d.champs), [CLE_ETAPE_SUIVIE]: { vus: r.vus, le: new Date().toISOString() } };
+    const { data: maj, error } = await db.from("dossiers").update({ champs, ...(r.etape ? { etape: r.etape } : {}), updated_at: new Date().toISOString() })
+      .eq("id", dossierId).eq("owner_id", ownerId).eq("etape", d.etape).eq("updated_at", d.updated_at).select("id");
+    if (error) return null;
+    if (!maj?.length) continue;
+    if (r.note) await ecrireNote(db, ownerId, dossierId, r.note);
+    return r;
+  }
+  return null;
 }
