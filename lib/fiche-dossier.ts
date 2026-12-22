@@ -3,7 +3,7 @@
 // absente s'affiche « non renseigné ».
 import { ETAPES, ETAPE_LIBELLE } from "./dossiers";
 import { commandeDeLaPaire, garantieConfirmee, type SuiviVente } from "./vente-suivi";
-import { estMissionFacturation, factureNonEnvoyee, plateformeAFacturer, type MissionAFacturer } from "./facture-logiciel";
+import { estMissionFacturation, factureNonEnvoyee, libelleFactureNonEnvoyee, plateformeAFacturer, type MissionAFacturer } from "./facture-logiciel";
 import { operationDuType, operationsDuSavoir } from "./garde-mission";
 
 export const NON_RENSEIGNE = "non renseigné";
@@ -360,19 +360,142 @@ export function blocageMission(m: MissionFiche, o: { manquants?: string[]; derni
 
 // ---------------------------------------------------------------- Vue d'ensemble
 
+const EMOJIS = /[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{20E3}]/gu;
+/** Fin de phrase : ponctuation suivie d'un espace ou de la fin du texte. */
+const FIN_PHRASE = /[.!?…]+(?=\s|$)/g;
+/** Pas de fin de phrase avant ce nombre de caractères (« M. », « n° 3. » en tête de texte). */
+const PHRASE_MIN = 15;
+/** Un retour à la ligne termine la phrase si elle a déjà au moins ce nombre de caractères (compte rendu en liste). */
+const LIGNE_MIN = 40;
+
+/**
+ * Une phrase courte pour une ligne d'affichage : la première phrase du texte, émojis retirés, espaces normalisés,
+ * coupée sur un espace (jamais au milieu d'un mot, d'un nombre « 1 250,00 € » ni d'une date « 22/12/2026 »), avec
+ * « … » seulement si elle a été coupée. Au plus `max` caractères, « … » compris.
+ */
+export function phraseCourte(texteBrut: string | null | undefined, max = 140): string {
+  const lignes = (texteBrut ?? "").replace(EMOJIS, " ").split(/\r?\n/)
+    .map((l) => l.replace(/\s+/g, " ").trim().replace(/^[-•*]\s+/, "")).filter(Boolean);
+  let t = "";
+  for (const l of lignes) {
+    if (t.length >= LIGNE_MIN) break;
+    t = t ? `${t} ${l}` : l;
+  }
+  for (const m of t.matchAll(FIN_PHRASE)) {
+    const fin = (m.index ?? 0) + m[0].length;
+    if (fin >= PHRASE_MIN) { t = t.slice(0, fin); break; }
+  }
+  if (t.length <= max) return t;
+  // Coupure sur un espace qui ne sépare ni un nombre de son unité ou de ses milliers, ni « n° » de son numéro
+  const coupable = (i: number) => t[i] === " " && !(/\d/.test(t[i - 1] ?? "") && /[\d€%]/.test(t[i + 1] ?? "")) && t[i - 1] !== "°";
+  let i = max - 1;
+  while (i > 0 && !coupable(i)) i--;
+  const debut = (i > 0 ? t.slice(0, i) : t.slice(0, max - 1)).replace(/[\s,;:.\-–—(«]+$/u, "");
+  return `${debut}…`;
+}
+
+/** Un nom à afficher dans une phrase : « demande Almerys », jamais « demande  ». */
+const nomDemande = (p: { organisme?: string | null; plateforme?: string | null }) => texte(p.organisme) || texte(p.plateforme);
+const PEC_ETAT: Record<string, string> = {
+  a_envoyer: "à envoyer", envoyee: "envoyée", accordee: "accordée", refusee: "refusée",
+  annulation_demandee: "annulation demandée", annulee: "annulée",
+};
+const dateCourte = (v: unknown) => { const j = jour(v); return j === NON_RENSEIGNE ? "" : j; };
+
+export type FactureEtat = FactureReelle & { date_emission?: string | null };
+export type PecEtat = {
+  statut: string; organisme?: string | null; plateforme?: string | null; numero_pec?: string | null;
+  date_validite?: string | null; created_at?: string | null;
+};
+
+/** Le fait le plus utile sur la facture la plus récente du dossier (sans répéter ce que l'étiquette dit déjà), ou "". */
+function faitFacture(f: FactureEtat, etiquette: string): string {
+  if (f.statut === "brouillon") return `facture ${f.numero} préparée, à confirmer dans le logiciel`;
+  const d = objet(f.details);
+  const emise = dateCourte(f.date_emission ?? d.emise_le);
+  const base = `facture n° ${f.numero}${emise ? ` du ${emise}` : ""}`;
+  const plateforme = plateformeAFacturer(f);
+  if (f.statut === "payee") return `${base}, payée`;
+  if (plateforme) return etiquette.includes(plateforme) ? base : `${base}, à facturer sur ${plateforme}`;
+  if (d.envoi_mutuelle === "a_faire") return /pas encore envoy/.test(etiquette) ? base : `${base}, pas encore envoyée`;
+  const envoyee = dateCourte(d.envoyee_le);
+  if (d.envoi_mutuelle === "envoyee") {
+    const ou = d.transmission === "portail_opticien" ? `facturée sur ${texte(objet(d.portail).plateforme) || "la plateforme"}` : "envoyée";
+    return `${base}, ${ou}${envoyee ? ` le ${envoyee}` : ""}`;
+  }
+  if (f.statut === "envoyee") return `${base}, envoyée`;
+  if (f.statut === "payee_partiel") return `${base}, payée en partie`;
+  if (f.statut === "en_retard") return `${base}, en retard de paiement`;
+  return base;
+}
+
+/** Le fait le plus utile sur la demande de prise en charge la plus récente, ou "". */
+function faitPec(p: PecEtat): string {
+  const nom = nomDemande(p);
+  const etat = PEC_ETAT[p.statut] ?? p.statut;
+  const numero = texte(p.numero_pec);
+  const validite = p.statut === "accordee" ? dateCourte(p.date_validite) : "";
+  return `demande${nom ? ` ${nom}` : ""} ${etat}${numero ? ` (n° ${numero})` : ""}${validite ? `, valable jusqu’au ${validite}` : ""}`;
+}
+
+const recentes = <T extends { created_at?: string | null }>(l: readonly T[]) =>
+  [...l].sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")));
+
+/**
+ * « État » de « Où en est le dossier », en une phrase courte, d'après le dossier réel : l'étiquette de l'étape
+ * (« Facturé · pas encore envoyé » d'abord, sinon celle de l'étape) et le fait le plus utile (facture, sinon demande
+ * de prise en charge, sinon la première phrase de l'ancien résumé). « Miya n'a encore rien fait sur ce dossier. »
+ * seulement sans aucune mission, facture ni prise en charge.
+ */
+export function etatDuDossier(o: {
+  etape: string; factures?: readonly FactureEtat[]; pecs?: readonly PecEtat[]; resume?: string | null; missions?: number; max?: number;
+}): string {
+  const factures = recentes(o.factures ?? []);
+  const pecs = recentes(o.pecs ?? []);
+  const etiquette = (o.etape === "facture" ? libelleFactureNonEnvoyee(factures) : null) ?? ETAPE_LIBELLE[o.etape] ?? o.etape;
+  const facture = factures.find((f) => f.statut !== "annulee");
+  const pec = pecs.find((p) => p.statut !== "annulee") ?? pecs[0];
+  const fait = facture ? faitFacture(facture, etiquette) : pec ? faitPec(pec) : phraseCourte(o.resume, 100).replace(/[.!?…]+$/, "");
+  const rien = !(o.missions ?? 0) && !factures.length && !pecs.length;
+  const phrase = rien && !fait ? `${etiquette} · Miya n'a encore rien fait sur ce dossier.` : `${etiquette}${fait ? ` · ${fait}` : ""}.`;
+  return phraseCourte(phrase, o.max ?? 160);
+}
+
 export type ProchaineAction = { texte: string; cible: "conversation" | "documents" | "parcours" | "taches" | null };
 
-/** La prochaine action, dans cet ordre : question en attente, mission bloquée, document manquant, parcours, tâche. */
+/**
+ * Quand rien n'attend l'opticien : ce que l'étape du dossier laisse à faire. Facturé : la facture à finir (sur la
+ * plateforme, ou à envoyer), sinon attendre le paiement ; payé ou clos : rien.
+ */
+function actionDeLEtape(etape: string | undefined, factures: readonly FactureEtat[]): string {
+  if (etape === "facture") {
+    const actives = recentes(factures).filter((f) => !["brouillon", "annulee"].includes(f.statut));
+    const surPlateforme = actives.find((f) => plateformeAFacturer(f));
+    if (surPlateforme) return `Facturer la facture n° ${surPlateforme.numero} sur ${plateformeAFacturer(surPlateforme)}.`;
+    const aEnvoyer = actives.find((f) => factureNonEnvoyee([f]));
+    if (aEnvoyer) return `Envoyer la facture n° ${aEnvoyer.numero} à la mutuelle.`;
+    return "Attendre le paiement de la mutuelle.";
+  }
+  if (etape && DOSSIER_FINI.includes(etape)) return "Rien à faire.";
+  return "Aucune action en attente.";
+}
+
+/**
+ * La prochaine action, dans cet ordre : question en attente, document manquant, mission bloquée, parcours, tâche,
+ * puis ce que l'étape laisse à faire. Toujours une phrase courte (phraseCourte) : le détail est ailleurs sur la fiche.
+ */
 export function prochaineAction(o: {
   question?: string | null; blocage?: Blocage | null; manquants?: string[];
   etapeSuivante?: string | null; premiereTache?: string | null;
+  /** Étape du dossier et ses factures : ce qui reste quand rien n'attend l'opticien. */
+  etape?: string; factures?: readonly FactureEtat[];
 }): ProchaineAction {
-  if (o.question) return { texte: `Répondre à Miya : ${o.question}`, cible: "conversation" };
-  if (o.manquants?.length) return { texte: `Ajouter ${o.manquants.join(", ")} dans « Documents ».`, cible: "documents" };
-  if (o.blocage) return { texte: o.blocage.motif, cible: o.blocage.commandes.includes("repondre") ? "conversation" : null };
-  if (o.etapeSuivante) return { texte: `Étape suivante du parcours : ${o.etapeSuivante}.`, cible: "parcours" };
-  if (o.premiereTache) return { texte: o.premiereTache, cible: "taches" };
-  return { texte: "Aucune action en attente.", cible: null };
+  if (o.question) return { texte: phraseCourte(`Répondre à Miya : ${o.question}`), cible: "conversation" };
+  if (o.manquants?.length) return { texte: phraseCourte(`Ajouter ${o.manquants.join(", ")} dans « Documents ».`), cible: "documents" };
+  if (o.blocage) return { texte: phraseCourte(o.blocage.motif), cible: o.blocage.commandes.includes("repondre") ? "conversation" : null };
+  if (o.etapeSuivante) return { texte: phraseCourte(`Étape suivante du parcours : ${o.etapeSuivante}.`), cible: "parcours" };
+  if (o.premiereTache) return { texte: phraseCourte(o.premiereTache), cible: "taches" };
+  return { texte: actionDeLEtape(o.etape, o.factures ?? []), cible: null };
 }
 
 /** L'échéance la plus utile parmi ce qui est enregistré (document attendu, validité d'un accord, échéance d'une facture). */

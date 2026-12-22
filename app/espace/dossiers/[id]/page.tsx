@@ -36,7 +36,7 @@ import { AGENTS } from "@/lib/agents/definitions";
 import { etatEnvoi, LIBELLE_PREUVE } from "@/lib/statut-demande";
 import {
   NON_RENSEIGNE, blocageMission, classementDossier, classerDocument, documentsManquants, echeanceDossier, etapesFacture,
-  etatParcours, euro, jour, libelleReglee, missionReglee, prochaineAction, resolutionBlocage, vuesEquipement, vuesPriseEnCharge, STATUT_PREVUE, STATUT_REGLEE, STATUTS_ARRETES,
+  etatDuDossier, etatParcours, euro, jour, libelleReglee, missionReglee, prochaineAction, resolutionBlocage, vuesEquipement, vuesPriseEnCharge, STATUT_PREVUE, STATUT_REGLEE, STATUTS_ARRETES,
   type Blocage, type LigneInfo, type MissionReglee,
 } from "@/lib/fiche-dossier";
 
@@ -298,7 +298,8 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     { manquants, derniere: i === 0, reglee: reglees.has(m.id) }))
     .filter((b): b is Blocage => !!b);
   const action = prochaineAction({ question: question ? sansEmoji(question) : null, blocage: blocages[0], manquants,
-    etapeSuivante: suivante && !suivante.blocage ? suivante.libelle : null, premiereTache: taches[0]?.titre ?? null });
+    etapeSuivante: suivante && !suivante.blocage ? suivante.libelle : null, premiereTache: taches[0]?.titre ?? null,
+    etape: d.etape, factures: factures ?? [] });
   // « Facture déjà faite dans le logiciel » : numéro rendu par la dernière mission de facturation, date du jour
   const numeroPropose = dernierNumeroFacturation(missions.map((m) => ({ ...m, type: m.type ?? "" })), (pecs ?? []).map((p) => String(p.numero_pec ?? "")));
   const aujourdhui = jourParis(new Date());
@@ -312,6 +313,8 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const accordPortail = proposerPortail ? accordPropose(pecs ?? [], plateformePortail) : "";
   const classementFacture = d.etape === "facture" ? libelleFactureNonEnvoyee(factures ?? []) : null;
   const echeance = echeanceDossier({ etape: d.etape, attente: d.attente, pecs: pecs ?? [], factures: factures ?? [] });
+  // « Où en est le dossier » : trois lignes courtes calculées ici (état réel, prochaine action, échéance)
+  const etatDossier = etatDuDossier({ etape: d.etape, factures: factures ?? [], pecs: pecs ?? [], resume: d.resume, missions: missions.length });
 
   const type = d.type ?? "Lunettes";
   const vues = vuesEquipement({ type: d.type, champs: d.champs, sousDossiers: sousDossiers ?? [], documents: docs ?? [] });
@@ -463,10 +466,10 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
       <section className="carte resume-dossier ou-en-est" id="vue-ensemble" data-section-dossier="vue-ensemble">
         <div>
           <h2>Où en est le dossier</h2>
-          <p className="pre">{d.resume || "Miya n'a encore rien fait sur ce dossier."}</p>
-          <dl>
-            <dt>Prochaine action</dt><dd>{action.texte}</dd>
-            <dt>Échéance</dt><dd className={echeance === NON_RENSEIGNE ? "valeur-absente" : undefined}>{echeance}</dd>
+          <dl className="ou-en-est-lignes">
+            <dt>État</dt><dd title={etatDossier}>{etatDossier}</dd>
+            <dt>Prochaine action</dt><dd title={action.texte}>{action.texte}</dd>
+            <dt>Échéance</dt><dd className={echeance === NON_RENSEIGNE ? "valeur-absente" : undefined} title={echeance}>{echeance}</dd>
           </dl>
         </div>
         {question ? <VersOnglet onglet="conversation" saisie className="btn primaire">Répondre à Miya</VersOnglet>
