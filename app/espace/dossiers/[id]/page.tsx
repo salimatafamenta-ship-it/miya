@@ -19,6 +19,7 @@ import { InfosDossier } from "./InfosDossier";
 import { ChampsDossier, type ChampVu } from "./ChampsDossier";
 import { champPourDossier, saisieOpticien, valeurAffichee, valeurDeSaisie, type ChampDossier, type SectionChamp } from "@/lib/champs-dossier";
 import { lireChampsDossier } from "@/lib/champs-dossier-serveur";
+import { actionDesChamps, complementsChamps, envoiDeLaFacture, lignesDemande } from "@/lib/detail-dossier";
 import { CestRegle } from "./CestRegle";
 import { ArrowLeft, CheckCheck, ChevronDown, Copy, CornerDownRight, CornerLeftUp, Download, FileText, FileWarning, Hand, MonitorPlay, Play, Plus, RefreshCw } from "lucide-react";
 import Link from "next/link";
@@ -39,7 +40,7 @@ import { AGENTS } from "@/lib/agents/definitions";
 import { etatEnvoi, LIBELLE_PREUVE } from "@/lib/statut-demande";
 import {
   NON_RENSEIGNE, blocageMission, classementDossier, classerDocument, documentsManquants, echeanceDossier, etapesFacture,
-  etatDuDossier, etatParcours, euro, jour, libelleReglee, missionReglee, phraseCourte, prochaineAction, resolutionBlocage, vuesEquipement, vuesPriseEnCharge, STATUT_PREVUE, STATUT_REGLEE, STATUTS_ARRETES,
+  etatDuDossier, etatParcours, euro, jour, libelleReglee, lignesCommande, lignesPaires, missionReglee, phraseCourte, prochaineAction, resolutionBlocage, vuesEquipement, vuesPriseEnCharge, STATUT_PREVUE, STATUT_REGLEE, STATUTS_ARRETES,
   type Blocage, type LigneInfo, type MissionReglee,
 } from "@/lib/fiche-dossier";
 
@@ -321,9 +322,11 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const blocages = missions.filter((m) => !prevueLe(m)).map((m, i) => blocageMission({ ...m, titre: m.titre, repriseAVerifier: !!m.reprise?.attente_verification },
     { manquants, derniere: i === 0, reglee: reglees.has(m.id) }))
     .filter((b): b is Blocage => !!b);
+  // Ce que les champs imposent (commande à passer ou attendue, facture à faire) ; rien tant que Miya travaille en direct
+  const selonChamps = idDirect ? null : actionDesChamps({ etape: d.etape, type: d.type, champs: d.champs, pecs: pecs ?? [], factures: factures ?? [] });
   const action = prochaineAction({ question: question ? sansEmoji(question) : null, blocage: blocages[0], manquants,
     etapeSuivante: suivante && !suivante.blocage ? suivante.libelle : null, premiereTache: taches[0]?.titre ?? null,
-    etape: d.etape, factures: factures ?? [] });
+    selonChamps, etape: d.etape, factures: factures ?? [] });
   // « Facture déjà faite dans le logiciel » : numéro rendu par la dernière mission de facturation, date du jour
   const numeroPropose = dernierNumeroFacturation(missions.map((m) => ({ ...m, type: m.type ?? "" })), (pecs ?? []).map((p) => String(p.numero_pec ?? "")));
   const aujourdhui = jourParis(new Date());
@@ -338,7 +341,8 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const classementFacture = d.etape === "facture" ? libelleFactureNonEnvoyee(factures ?? []) : null;
   const echeance = echeanceDossier({ etape: d.etape, attente: d.attente, pecs: pecs ?? [], factures: factures ?? [] });
   // « Où en est le dossier » : trois lignes courtes calculées ici (état réel, prochaine action, échéance)
-  const etatDossier = etatDuDossier({ etape: d.etape, factures: factures ?? [], pecs: pecs ?? [], resume: d.resume, missions: missions.length });
+  const etatDossier = etatDuDossier({ etape: d.etape, factures: factures ?? [], pecs: pecs ?? [], resume: d.resume, missions: missions.length,
+    champs: d.champs, type: d.type });
 
   const type = d.type ?? "Lunettes";
   const vues = vuesEquipement({ type: d.type, champs: d.champs, sousDossiers: sousDossiers ?? [], documents: docs ?? [] });
@@ -353,14 +357,27 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   // champ actif qui a déjà une valeur (rien d'enregistré n'est caché). Rangés par rubrique dans les onglets.
   const listeChamps = (await lireChampsDossier(supabase)).champs
     .filter((c) => c.actif && (champPourDossier(c, d.type) || !!String(champs[c.cle] ?? "").trim()));
+  // Un champ vide dont la valeur est déjà enregistrée ailleurs (demande, facture, suivi de la vente) l'affiche, avec sa source
+  const complements = complementsChamps({ champs: d.champs, pecs: pecs ?? [], factures: factures ?? [] });
   const champVu = (c: ChampDossier): ChampVu => {
     const marque = saisieOpticien(d.champs, c.cle);
+    const complement = complements[c.cle];
+    const valeur = complement && !String(champs[c.cle] ?? "").trim() ? complement.valeur : champs[c.cle];
     return {
-      cle: c.cle, nom: c.nom, type: c.type, options: c.options, saisie: valeurDeSaisie(c, champs[c.cle]), affichee: valeurAffichee(c, champs[c.cle]),
-      absent: !String(champs[c.cle] ?? "").trim(), saisiLe: marque ? jour(marque.le) : null,
+      cle: c.cle, nom: c.nom, type: c.type, options: c.options, saisie: valeurDeSaisie(c, valeur), affichee: valeurAffichee(c, valeur),
+      absent: !String(valeur ?? "").trim(), saisiLe: marque ? jour(marque.le) : null, source: complement && valeur === complement.valeur ? complement.source : null,
     };
   };
   const champsDe = (section: SectionChamp) => listeChamps.filter((c) => c.section === section).map(champVu);
+  // Autour des champs : la demande de prise en charge (état, envoi, montant demandé, refus), les paires et la commande
+  // de la vente, l'envoi de la facture. Les parts déjà connues restent lisibles dans l'onglet Prise en charge.
+  const demande = lignesDemande({ champs: d.champs, pecs: pecs ?? [] });
+  const parts: LigneInfo[] = ([["Part Sécu", champs.part_secu], ["Part mutuelle", champs.part_mutuelle], ["Reste à charge", champs.reste_a_charge]] as const)
+    .filter(([, v]) => String(v ?? "").trim()).map(([label, v]) => ({ label, valeur: euro(v) }));
+  const responsable = String((d.champs as { vente?: { commande?: { responsable?: unknown } } } | null)?.vente?.commande?.responsable ?? "").trim();
+  // Les vues « Monture et verres » et « Commande » sont dans les blocs de champs ci-dessous (plus de doublon) ;
+  // « Lentilles » reste pour un dossier lunettes qui en a (sous-dossier ou demande à la vente)
+  const vuesSansChamps = vues.filter((v) => v.id === "ordonnance" || (v.id === "lentilles" && d.type !== "Lentilles"));
   const resumeInfos: LigneInfo[] = [
     { label: "Offre", valeur: champs.offre || NON_RENSEIGNE, absent: !champs.offre },
     { label: "Total TTC", valeur: euro(champs.montant_total), absent: !champs.montant_total },
@@ -589,12 +606,13 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
           <button className="btn secondaire"><Plus size={18} strokeWidth={1.75} aria-hidden />Sous-dossier</button>
         </form>
         <div className="vues-courtes">
-          {vues.map((v) => <div key={v.id} className="vue-courte"><h3>{v.titre}</h3><Lignes lignes={v.lignes} /></div>)}
+          {vuesSansChamps.map((v) => <div key={v.id} className="vue-courte"><h3>{v.titre}</h3><Lignes lignes={v.lignes} /></div>)}
           {ajoutees.equipements && <div className="vue-courte"><h3>Informations ajoutées</h3><Lignes lignes={ajoutees.equipements} /></div>}
         </div>
         <div className="vues-courtes">
-          <ChampsDossier dossierId={d.id} titre="Équipement vendu" champs={champsDe("equipement")} />
-          <ChampsDossier dossierId={d.id} titre="Suivi de la commande" champs={champsDe("commande")} />
+          <ChampsDossier dossierId={d.id} titre="Équipement vendu" champs={champsDe("equipement")} apres={lignesPaires(d.champs)} />
+          <ChampsDossier dossierId={d.id} titre="Suivi de la commande" champs={champsDe("commande")}
+            avant={responsable ? [{ label: "Qui commande", valeur: responsable }] : []} apres={lignesCommande(d.champs)} />
         </div>
       </section>
 
@@ -714,16 +732,15 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
         {!pecs?.length && <p className="muted">Aucune prise en charge pour ce dossier.</p>}
         <div className="vues-courtes">
           {vuesPec.garanties && <div className="vue-courte"><h3>Garanties</h3><Lignes lignes={vuesPec.garanties} /></div>}
-          <div className="vue-courte"><h3>Tiers payant</h3><Lignes lignes={vuesPec.tiersPayant} /></div>
+          <ChampsDossier dossierId={d.id} titre="Demande et accord" champs={champsDe("prise_en_charge")} avant={demande.avant} apres={[...demande.apres, ...parts]} />
           {ajoutees["prise-en-charge"] && <div className="vue-courte"><h3>Informations ajoutées</h3><Lignes lignes={ajoutees["prise-en-charge"]} /></div>}
-          <ChampsDossier dossierId={d.id} titre="Détail de la prise en charge" champs={champsDe("prise_en_charge")} />
         </div>
       </section>
 
       {/* ---------------- Facturation et paiements ---------------- */}
       <section className="carte" id="facturation" data-section-dossier="facturation">
         <h2>Facturation et paiements</h2>
-        <div className="vues-courtes"><ChampsDossier dossierId={d.id} titre="Vente et facture" champs={champsDe("facturation")} /></div>
+        <div className="vues-courtes"><ChampsDossier dossierId={d.id} titre="Vente et facture" champs={champsDe("facturation")} apres={[envoiDeLaFacture(factures ?? [])]} /></div>
         <Lignes lignes={[classementFacture
           ? { label: "Classement", valeur: `Dossier classé « ${classementFacture} »` } : classementDossier(d.etape)]} />
         {factures?.length ? factures.map((f) => {

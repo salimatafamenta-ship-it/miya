@@ -6,6 +6,7 @@ import { commandeDeLaPaire, garantieConfirmee, type SuiviVente } from "./vente-s
 import { estMissionFacturation, factureNonEnvoyee, jourParis, libelleFactureNonEnvoyee, plateformeAFacturer, type MissionAFacturer } from "./facture-logiciel";
 import { operationDuType, operationsDuSavoir } from "./garde-mission";
 import { PARCOURS } from "./departs";
+import { faitDesChamps } from "./detail-dossier";
 
 export const NON_RENSEIGNE = "non renseigné";
 /** Facture en brouillon : préparée par Miya, pas encore créée dans le logiciel du magasin (lib/facture-emission.ts). */
@@ -499,13 +500,20 @@ const recentes = <T extends { created_at?: string | null }>(l: readonly T[]) =>
  */
 export function etatDuDossier(o: {
   etape: string; factures?: readonly FactureEtat[]; pecs?: readonly PecEtat[]; resume?: string | null; missions?: number; max?: number;
+  /** Les champs du dossier et son type : la commande ou l'accord qui y sont notés (lib/detail-dossier.ts, faitDesChamps). */
+  champs?: unknown; type?: string | null;
 }): string {
   const factures = recentes(o.factures ?? []);
   const pecs = recentes(o.pecs ?? []);
   const etiquette = (o.etape === "facture" ? libelleFactureNonEnvoyee(factures) : null) ?? ETAPE_LIBELLE[o.etape] ?? o.etape;
   const facture = factures.find((f) => f.statut !== "annulee");
   const pec = pecs.find((p) => p.statut !== "annulee") ?? pecs[0];
-  const fait = facture ? faitFacture(facture, etiquette) : pec ? faitPec(pec) : phraseCourte(o.resume, 100).replace(/[.!?…]+$/, "");
+  // Ce que les champs disent (facture notée, commande, accord) passe avant la demande, qui dit moins sur la suite :
+  // « lentilles à commander, demande … accordée »
+  const deChamps = facture ? "" : faitDesChamps(o.champs, o.type);
+  const fait = facture ? faitFacture(facture, etiquette)
+    : [deChamps, pec && !(deChamps.startsWith("accord") && pec.statut === "accordee") ? faitPec(pec) : ""].filter(Boolean).join(", ")
+      || phraseCourte(o.resume, 100).replace(/[.!?…]+$/, "");
   const rien = !(o.missions ?? 0) && !factures.length && !pecs.length;
   const phrase = rien && !fait ? `${etiquette} · Miya n'a encore rien fait sur ce dossier.` : `${etiquette}${fait ? ` · ${fait}` : ""}.`;
   return phraseCourte(phrase, o.max ?? 160);
@@ -533,12 +541,15 @@ function actionDeLEtape(etape: string | undefined, factures: readonly FactureEta
 }
 
 /**
- * La prochaine action, dans cet ordre : question en attente, document manquant, mission bloquée, parcours, tâche,
- * puis ce que l'étape laisse à faire. Toujours une phrase courte (phraseCourte) : le détail est ailleurs sur la fiche.
+ * La prochaine action, dans cet ordre : question en attente, document manquant, mission bloquée, parcours, ce que
+ * les champs imposent (commande à passer ou attendue, facture à faire), tâche, puis ce que l'étape laisse à faire.
+ * Toujours une phrase courte (phraseCourte) : le détail est ailleurs sur la fiche.
  */
 export function prochaineAction(o: {
   question?: string | null; blocage?: Blocage | null; manquants?: string[];
   etapeSuivante?: string | null; premiereTache?: string | null;
+  /** Ce que les champs du dossier imposent (« Commander les lentilles : l'accord est reçu. », lib/detail-dossier.ts). */
+  selonChamps?: string | null;
   /** Étape du dossier et ses factures : ce qui reste quand rien n'attend l'opticien. */
   etape?: string; factures?: readonly FactureEtat[];
 }): ProchaineAction {
@@ -547,6 +558,7 @@ export function prochaineAction(o: {
   if (o.manquants?.length) return { texte: phraseCourte(`Ajouter ${o.manquants.join(", ")} dans « Documents ».`), cible: "documents" };
   if (o.blocage) return { texte: phraseCourte(o.blocage.motif, ACTION_MAX), cible: o.blocage.commandes.includes("repondre") ? "conversation" : null };
   if (o.etapeSuivante) return { texte: phraseCourte(`Étape suivante du parcours : ${o.etapeSuivante}.`), cible: "parcours" };
+  if (o.selonChamps) return { texte: phraseCourte(o.selonChamps), cible: null };
   if (o.premiereTache) return { texte: phraseCourte(o.premiereTache), cible: "taches" };
   return { texte: actionDeLEtape(o.etape, o.factures ?? []), cible: null };
 }
@@ -590,9 +602,7 @@ export function vuesEquipement(o: {
 }): VueCourte[] {
   const champs = objet(o.champs);
   const vente = objet(champs.vente);
-  const suivi = objet(champs.vente_suivi) as SuiviVente;
   const commande = objet(vente.commande);
-  const paires = (Array.isArray(commande.paires) ? commande.paires : []).map(objet);
   const type = o.type ?? "Lunettes";
   const lentillesSeules = type === "Lentilles";
   const vues: VueCourte[] = [];
@@ -612,11 +622,7 @@ export function vuesEquipement(o: {
       { ...ligne("Prix monture", champs.prix_monture), ...(texte(champs.prix_monture) ? { valeur: euro(champs.prix_monture) } : {}) },
       ligne("Verres", champs.verres),
       ligne("Transition", [texte(champs.transition), texte(champs.transition) === "Oui" && texte(champs.couleur)].filter(Boolean).join(" · ")),
-      ...paires.map((p, i) => ligne(`Paire ${i + 1}`, [
-        p.source === "ordonnance" ? "Correction de l’ordonnance" : `Autre correction · OD ${mesures(p.od) || NON_RENSEIGNE} · OG ${mesures(p.og) || NON_RENSEIGNE}`,
-        texte(p.transition) && `Transition ${texte(p.transition).toLocaleLowerCase("fr")}${texte(p.couleur) ? ` ${texte(p.couleur).toLocaleLowerCase("fr")}` : ""}`,
-        texte(p.antireflet), texte(p.instructions),
-      ].filter(Boolean).join(" · "))),
+      ...lignesPaires(champs),
     ] });
   }
 
@@ -630,17 +636,35 @@ export function vuesEquipement(o: {
   }
 
   if (!lentillesSeules || texte(commande.responsable)) {
-    vues.push({ id: "commande", titre: "Commande", lignes: [
-      ligne("Qui commande les verres", commande.responsable),
-      ...paires.map((p, i) => {
-        const c = commandeDeLaPaire(suivi, p.id, i + 1);
-        return c
-          ? ligne(`Paire ${i + 1}`, `Commande confirmée · référence ${c.reference}${c.confirmeeLe ? ` · le ${jour(c.confirmeeLe)}` : ""}`)
-          : ligne(`Paire ${i + 1}`, "Commande à confirmer");
-      }),
-    ] });
+    vues.push({ id: "commande", titre: "Commande", lignes: [ligne("Qui commande les verres", commande.responsable), ...lignesCommande(champs)] });
   }
   return vues;
+}
+
+const pairesVendues = (champsDossier: unknown) => {
+  const paires = objet(objet(objet(champsDossier).vente).commande).paires;
+  return (Array.isArray(paires) ? paires : []).map(objet);
+};
+
+/** Les paires choisies à la vente (`champs.vente.commande.paires`) : correction, transition, antireflet, consignes. */
+export function lignesPaires(champsDossier: unknown): LigneInfo[] {
+  return pairesVendues(champsDossier).map((p, i) => ligne(`Paire ${i + 1}`, [
+    p.source === "ordonnance" ? "Correction de l’ordonnance" : `Autre correction · OD ${mesures(p.od) || NON_RENSEIGNE} · OG ${mesures(p.og) || NON_RENSEIGNE}`,
+    texte(p.transition) && `Transition ${texte(p.transition).toLocaleLowerCase("fr")}${texte(p.couleur) ? ` ${texte(p.couleur).toLocaleLowerCase("fr")}` : ""}`,
+    texte(p.antireflet), texte(p.instructions),
+  ].filter(Boolean).join(" · ")));
+}
+
+/** La commande de chaque paire, d'après le suivi de la vente (référence confirmée, sinon « Commande à confirmer »). */
+export function lignesCommande(champsDossier: unknown): LigneInfo[] {
+  const champs = objet(champsDossier);
+  const suivi = objet(champs.vente_suivi) as SuiviVente;
+  return pairesVendues(champs).map((p, i) => {
+    const c = commandeDeLaPaire(suivi, p.id, i + 1);
+    return c
+      ? ligne(`Paire ${i + 1}`, `Commande confirmée · référence ${c.reference}${c.confirmeeLe ? ` · le ${jour(c.confirmeeLe)}` : ""}`)
+      : ligne(`Paire ${i + 1}`, "Commande à confirmer");
+  });
 }
 
 /** Garanties vérifiées et parts enregistrées, pour l'onglet Prise en charge. */
