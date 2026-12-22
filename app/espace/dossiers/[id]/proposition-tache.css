@@ -1,0 +1,16 @@
+/* Étape et tâche liées : « Le dossier est passé à … Lancer … à la place de … ? » (fiche du dossier) */
+.proposition-tache { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.proposition-tache-texte { display: flex; flex-direction: column; gap: 6px; flex: 1 1 280px; min-width: 0; }
+.proposition-tache-texte strong { overflow-wrap: anywhere; }
+.proposition-tache-liste { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.proposition-tache-liste li { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  border-top: 1px solid var(--border); padding-top: 8px; }
+.proposition-tache-liste li > span { min-width: 0; overflow-wrap: anywhere; }
+.proposition-tache-boutons { display: flex; flex-wrap: wrap; gap: 8px; }
+.proposition-tache-boutons form { display: contents; }
+.proposition-tache svg { color: currentColor; }
+@media (max-width: 600px) {
+  .proposition-tache-boutons { width: 100%; }
+  .proposition-tache-boutons > * { flex: 1 1 calc(50% - 4px); justify-content: center; }
+  .proposition-tache-boutons form > button { flex: 1 1 calc(50% - 4px); justify-content: center; }
+}

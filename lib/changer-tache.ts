@@ -3,6 +3,7 @@
 import { CHAMPS_VENTE, IDS_CHAMPS, RUBRIQUES_VENTE, type IdPage } from "./vente-formulaire";
 import { COUVERTURES, EQUIPEMENTS_VENTE, RESPONSABLES_VERRES, SUITES_APRES_ACCORD, TYPES_OPTIQUES, TYPES_PIECE_VENTE } from "./vente";
 import { DOCS_DEPART } from "./points-depart";
+import { choixDepart, etapeDuChoix, etapeDuDepart, type ChoixPropose } from "./departs";
 
 /** Valeurs du formulaire « Nouvelle vente » par nom d'envoi (« nom », « mutuelle », « equipements »…). */
 export type ValeursDossier = Record<string, string | string[]>;
@@ -233,4 +234,94 @@ export function libelleCompteARebours(ms: number): string {
   const min = Math.floor(s / 60), sec = s % 60;
   if (!min) return `${sec} s`;
   return sec ? `${min} min ${String(sec).padStart(2, "0")}` : `${min} min`;
+}
+
+// ---------------------------------------------------------------- Étape et tâche liées
+
+/**
+ * Un changement d'étape fait à la main (« Changer d'étape », glisser-déposer) ou par la conversation, sur un dossier qui
+ * a une vente : `champs.etape_changee`. Seul ce changement-là ouvre la proposition de tâche (une étape avancée par Miya
+ * elle-même ne propose rien). « Non, garder » le marque `gardee` : la proposition ne revient pas pour ce changement.
+ */
+export const CLE_ETAPE_CHANGEE = "etape_changee";
+export type EtapeChangee = { de: string | null; vers: string; le: string; par: "opticien" | "conversation"; gardee?: true };
+
+/** Les champs du dossier avec le changement d'étape noté ; null si le dossier n'a pas de vente (rien à noter). */
+export function champsAvecEtapeChangee(champs: unknown, de: string | null, vers: string, par: EtapeChangee["par"], maintenant: Date): Record<string, unknown> | null {
+  const c = objet(champs);
+  if (!objet(c.vente).point || de === vers) return null;
+  const marque: EtapeChangee = { de, vers, le: maintenant.toISOString(), par };
+  return { ...c, [CLE_ETAPE_CHANGEE]: marque };
+}
+
+/** « Non, garder » : les champs avec le changement en cours marqué gardé ; null s'il n'y a rien à garder pour cette étape. */
+export function champsTacheGardee(champs: unknown, etape: string | null): Record<string, unknown> | null {
+  const c = objet(champs), marque = objet(c[CLE_ETAPE_CHANGEE]);
+  if (!etape || texte(marque.vers) !== etape || marque.gardee === true) return null;
+  return { ...c, [CLE_ETAPE_CHANGEE]: { ...marque, gardee: true } };
+}
+
+/** Un choix de « Où en est le dossier ? » tel que la liste du magasin le donne (lib/departs.ts, choixPourMagasin). */
+export type ChoixAvecEtape = Pick<ChoixPropose, "id" | "label" | "disponible" | "lignes" | "commandePartie" | "point">;
+
+/**
+ * Les étapes où un choix range le dossier à sa création, comme « Nouvelle vente » (creerVente) : l'étape d'entrée réglée
+ * sur sa ligne, sinon celle du choix. Un départ publié sans étape d'entrée réglée n'en a pas (« Processus en cours »
+ * par défaut ne désigne aucune étape). Choix 5 : une étape par réponse proposée à « La commande est-elle déjà partie ? ».
+ */
+export function etapesEntreeDuChoix(c: ChoixAvecEtape): string[] {
+  if (!c.disponible) return [];
+  if (c.point) {
+    const e = etapeDuDepart(c.lignes[""], "");
+    return e ? [e] : [];
+  }
+  const id = choixDepart(c.id)?.id;
+  if (!id) return [];
+  if (id === "commande") {
+    return (["oui", "non"] as const).filter((r) => c.commandePartie?.[r])
+      .map((r) => etapeDuDepart(c.lignes[r], etapeDuChoix(id, { commandePartie: r === "oui" })));
+  }
+  return [etapeDuDepart(c.lignes[""], etapeDuChoix(id))];
+}
+
+export type PropositionTache = {
+  /** La nouvelle étape du dossier. */
+  etape: string;
+  /** Le nom de la tâche actuelle (point de départ de la vente), ou "". */
+  actuelle: string;
+  /** Les choix proposés au magasin dont l'étape d'entrée est la nouvelle étape (au plus 4). */
+  candidats: { id: string; label: string }[];
+};
+
+/**
+ * La proposition de la fiche : l'étape a été changée à la main ou par la conversation (et pas gardée), elle n'est plus
+ * l'étape d'entrée de la tâche actuelle, et au moins un choix disponible pour le magasin entre à cette étape.
+ * La tâche actuelle n'est jamais proposée. null sinon.
+ */
+export function propositionTache(champs: unknown, etape: string | null | undefined, choix: readonly ChoixAvecEtape[]): PropositionTache | null {
+  const c = objet(champs), vente = objet(c.vente), point = objet(vente.point), marque = objet(c[CLE_ETAPE_CHANGEE]);
+  if (!vente.point || !etape || texte(marque.vers) !== etape || marque.gardee === true) return null;
+  if (texte(vente.etapeEntree) === etape) return null;
+  const choixActuel = texte(vente.choix), pointActuel = texte(point.id);
+  const candidats = choix
+    .filter((x) => x.id !== choixActuel && !(x.point && x.point === pointActuel) && etapesEntreeDuChoix(x).includes(etape))
+    .slice(0, 4).map((x) => ({ id: x.id, label: x.label }));
+  return candidats.length ? { etape, actuelle: texte(point.nom), candidats } : null;
+}
+
+const guillemets = (s: string) => `« ${s} »`;
+const listeOu = (noms: readonly string[]) => noms.length < 2 ? noms.join("") : `${noms.slice(0, -1).join(", ")} ou ${noms.at(-1)}`;
+
+/** La question de la fiche : « Le dossier est passé à « À facturer ». Lancer « … » à la place de « … » ? » */
+export function questionProposition(p: PropositionTache, libelleEtape: string): string {
+  const place = p.actuelle ? `à la place de ${guillemets(p.actuelle)}` : "à la place de la tâche actuelle";
+  const quoi = p.candidats.length === 1 ? guillemets(p.candidats[0].label) : "une de ces tâches";
+  return `Le dossier est passé à ${guillemets(libelleEtape)}. Lancer ${quoi} ${place} ?`;
+}
+
+/** La même proposition, en une phrase, dans la réponse de la conversation (Miya ne lance rien elle-même). */
+export function phraseProposition(p: PropositionTache, libelleEtape: string): string {
+  const place = p.actuelle ? `à la place de ${guillemets(p.actuelle)}` : "à la place de la tâche actuelle";
+  return `Le dossier est passé à ${guillemets(libelleEtape)} : pour lancer ${listeOu(p.candidats.map((x) => guillemets(x.label)))} ${place}, `
+    + "choisissez « Changer de tâche » sur la fiche du dossier.";
 }

@@ -46,7 +46,7 @@ import { messageGardeFou, parentsDe, verifierEtapes, type Noeud } from "@/lib/ta
 import { accesAUtiliser, accesDeLaFiche } from "@/lib/versions-action";
 import { accesDuMagasin } from "@/lib/acces-magasin";
 import { creerTache, fermerTachesDeMission } from "@/lib/taches-ecriture";
-import { completerFormulaire, lireDelaiDepart, MESSAGE_MIYA_AU_TRAVAIL, pasAvantDe, MISSIONS_NON_COMMENCEES, noteChangement, pieceDejaLa, raisonRemplacement, repartirMissions, titreApresChangement } from "@/lib/changer-tache";
+import { champsAvecEtapeChangee, completerFormulaire, lireDelaiDepart, MESSAGE_MIYA_AU_TRAVAIL, pasAvantDe, MISSIONS_NON_COMMENCEES, noteChangement, pieceDejaLa, raisonRemplacement, repartirMissions, titreApresChangement } from "@/lib/changer-tache";
 import { lireDossierAChanger, type DossierLu } from "@/lib/changer-tache-serveur";
 import { pagesVisibles } from "@/lib/vente-formulaire";
 
@@ -710,9 +710,11 @@ export async function changerEtape(form: FormData) {
   const id = txt(form, "dossier_id");
   const etape = txt(form, "etape");
   if (!ETAPES.includes(etape as (typeof ETAPES)[number])) return;
-  const { data: d } = await supabase.from("dossiers").select("etape").eq("id", id).maybeSingle();
+  const { data: d } = await supabase.from("dossiers").select("etape, champs").eq("id", id).maybeSingle();
   if (!d || d.etape === etape) return;
-  await supabase.from("dossiers").update({ etape, updated_at: new Date().toISOString() }).eq("id", id);
+  // Dossier avec une vente : le changement est noté, la fiche propose alors la tâche qui entre à cette étape
+  const champs = champsAvecEtapeChangee(d.champs, d.etape, etape, "opticien", new Date());
+  await supabase.from("dossiers").update({ etape, ...(champs ? { champs } : {}), updated_at: new Date().toISOString() }).eq("id", id);
   await corrigerMiya(supabase, user.id, id, "Étape", ETAPE_LIBELLE[d.etape] ?? d.etape, ETAPE_LIBELLE[etape] ?? etape);
   revalidatePath("/espace/dossiers", "layout");
 }
