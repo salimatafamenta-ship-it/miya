@@ -2,9 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { BROUILLONS, PARCOURS } from "../lib/departs";
 import {
-  CONSIGNE_A_FORMER, RUBRIQUES_DOSSIER, RUBRIQUE_A_FORMER, RUBRIQUE_AUTRES, autresTachesDossier, tacheCorrespond, tachesPourDossier,
+  CONSIGNE_A_FORMER, PHRASE_A_FORMER, RUBRIQUES_DOSSIER, RUBRIQUE_A_FORMER, RUBRIQUE_AUTRES, autresTachesDossier, tacheCorrespond, tachesPourDossier,
   type EtatTache, type TacheCatalogue,
 } from "../lib/tache-confier";
+import { siteAFormer } from "../lib/apprentissage-site";
 
 const prete: EtatTache = { etat: "prete", raison: "" };
 const tous = () => new Map<string, EtatTache | null>(Object.values(PARCOURS).map((id) => [id, prete]));
@@ -63,4 +64,13 @@ test("à former : Miya fait la tâche seule jusqu'au bout, selon les autorisatio
   assert.match(CONSIGNE_A_FORMER, /Je m'en occupe/);
   assert.match(CONSIGNE_A_FORMER, /proposition d'étapes/);
   assert.doesNotMatch(CONSIGNE_A_FORMER, /TÂCHE EN APPRENTISSAGE|demander_confirmation|demander_prise_en_main|Je valide|n'envoies jamais seule|plus forte que/);
+});
+
+test("relecture : « à former » ne promet des étapes que pour une action sur une plateforme ou une mutuelle (ni parcours, ni logiciel)", () => {
+  assert.match(PHRASE_A_FORMER, /Pour une action faite sur une plateforme ou une mutuelle, elle vous propose ensuite ses étapes/);
+  assert.match(PHRASE_A_FORMER, /pour un parcours ou une tâche faite dans le logiciel, rien n’est proposé/);
+  assert.match(CONSIGNE_A_FORMER, /Sur une plateforme ou une mutuelle, tes gestes deviendront une proposition d'étapes/);
+  // Ce que le robot retient réellement : rien pour le logiciel (siteAFormer)
+  assert.equal(siteAFormer({ aFormer: true, connus: [], site: { nom: "MyEasy", type: "logiciel" }, tache: { id: "t1" } }), null);
+  assert.equal(siteAFormer({ aFormer: true, connus: [], site: { nom: "Verrier", type: "verrier" }, tache: { id: "t1" } }), null);
 });

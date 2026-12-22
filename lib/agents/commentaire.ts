@@ -169,7 +169,7 @@ export async function reagirAuCommentaire(
     `Tâches à faire :\n${(taches ?? []).map((t) => `- [${t.type}] ${t.titre}${t.detail ? ` — ${String(t.detail).slice(0, 600)}` : ""}`).join("\n") || "aucune"}`,
     `Documents joints : ${(docs ?? []).map((x) => x.nom).join(", ") || "aucun"}`,
     `Assistants disponibles :\n${AGENTS.map((a) => `- ${a.id} : ${a.titre} — entrées : ${a.champs.map((c) => `${c.name}${c.options ? ` (${c.options.join(" | ")})` : ""}`).join(", ") || "aucune"}`).join("\n")}`,
-    `Tâches navigateur publiées :\n${(savoirs ?? []).filter((s) => s.publie || aFormerIds.has(s.id as string)).map((s) => `- id ${s.id} : ${s.titre}${s.site ? ` (${s.site})` : ""}${sitesEnPlus(s.sites)}${s.publie ? "" : " — à former, créatrice seule : Miya la fait seule, selon les autorisations du magasin, et propose ses étapes"}`).join("\n") || "aucune"}`,
+    `Tâches navigateur publiées :\n${(savoirs ?? []).filter((s) => s.publie || aFormerIds.has(s.id as string)).map((s) => `- id ${s.id} : ${s.titre}${s.site ? ` (${s.site})` : ""}${sitesEnPlus(s.sites)}${s.publie ? "" : " — à former, créatrice seule : Miya la fait seule, selon les autorisations du magasin ; pour une action sur une plateforme ou une mutuelle, elle propose ensuite ses étapes à la créatrice"}`).join("\n") || "aucune"}`,
     ligneSitesDuDossier(nomsDuDossier(d.champs, ((dernierePec ?? [])[0] as PecMission | undefined) ?? null), accesNommes),
   ].join("\n\n");
 

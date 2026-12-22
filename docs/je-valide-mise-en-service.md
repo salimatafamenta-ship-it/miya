@@ -14,6 +14,12 @@ tâche est « à former ». Sur un tel site, elle suit sa fiche (consignes, rép
 elle-même jusqu'au bout. Ce qu'elle y fait devient une proposition d'étapes que la créatrice valide sur la page de
 l'action (« Ce que Miya a retenu en faisant le dossier … », « Valider l'apprentissage »).
 
+Limite pour une tâche « à former » : la proposition n'est faite que pour une action (pas un parcours) dont le site
+principal est une plateforme ou une mutuelle. Pour un parcours, ou pour une tâche faite dans le logiciel, chez un
+verrier ou sur un autre site, Miya fait la tâche seule mais ne propose aucune étape : la page d'un parcours ne lit pas
+ces propositions, et « Valider l'apprentissage » ne sait les écrire que dans la version d'une fiche de plateforme ou
+de mutuelle.
+
 ## Ce qui ne change pas
 
 Un envoi, une validation, une signature ou une facture sur un site pas encore appris passe par les mêmes garde-fous que

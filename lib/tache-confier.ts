@@ -141,7 +141,9 @@ export type GroupeTaches<R extends string> = { rubrique: R; titre: string; tache
 /** Les deux groupes ajoutés après les rubriques de « Dossier existant ». */
 export const RUBRIQUE_AUTRES = { id: "autres", titre: "Autres tâches" } as const;
 export const RUBRIQUE_A_FORMER = { id: "a_former", titre: "À former · vous seule" } as const;
-export const PHRASE_A_FORMER = "Miya apprend sur ce dossier : elle fait la tâche seule, jusqu’à l’envoi, puis vous propose ses étapes.";
+// Les étapes ne sont proposées (page de l'action) que pour une action faite sur une plateforme ou une mutuelle :
+// lib/apprentissage-site.ts, siteAFormer, et validerApprentissageSite (déclencheur « etape » seulement)
+export const PHRASE_A_FORMER = "Miya apprend sur ce dossier : elle fait la tâche seule, jusqu’à l’envoi. Pour une action faite sur une plateforme ou une mutuelle, elle vous propose ensuite ses étapes sur la page de l’action ; pour un parcours ou une tâche faite dans le logiciel, rien n’est proposé.";
 export type RubriqueDossierEtendue = RubriqueDossier | typeof RUBRIQUE_AUTRES.id | typeof RUBRIQUE_A_FORMER.id;
 
 /** Une ligne du catalogue de la créatrice (parcours ou action), telle que le serveur la lit. */
@@ -416,13 +418,14 @@ export function blocDemande(o: {
 /**
  * Tâche non publiée lancée par la créatrice sur un dossier de son magasin : écrite EN TÊTE des instructions. Miya la
  * fait seule, jusqu'au bout (22/12, « totalement autonome ») : les autorisations du magasin jugent chaque envoi comme
- * pour une tâche publiée, et ses gestes deviennent une proposition d'étapes que la créatrice valide.
+ * pour une tâche publiée, et ses gestes sur une plateforme ou une mutuelle deviennent une proposition d'étapes que la
+ * créatrice valide sur la page de l'action (rien n'est proposé pour un parcours ni pour le logiciel).
  */
 export const CONSIGNE_A_FORMER =
   "TÂCHE À FORMER — cette tâche n'est pas encore publiée : la créatrice de Miya la lance sur ce dossier pour que tu l'apprennes en la faisant. " +
   "Aucune étape apprise : suivez sa fiche (consignes, réponses de La norme), faites l'opération vous-même jusqu'au bout, avec la procédure " +
   "ci-dessous et ce que tu lis à l'écran. Les autorisations du magasin et les consignes prioritaires de cette mission s'appliquent comme pour " +
-  "une tâche publiée : ce que le magasin a réglé sur « Je m'en occupe » reste interdit. Tes gestes deviendront une proposition d'étapes que la créatrice validera.";
+  "une tâche publiée : ce que le magasin a réglé sur « Je m'en occupe » reste interdit. Sur une plateforme ou une mutuelle, tes gestes deviendront une proposition d'étapes que la créatrice validera.";
 
 /** Les consignes prioritaires écrites EN TÊTE des instructions (« Préparer sans envoyer », date de départ). */
 export function enTete(o: { sansEnvoi: boolean; lancement?: string | null }): string {
