@@ -61,9 +61,9 @@ import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission
 import { CONSIGNE_CONSULTER_FICHE, consulterFiche } from "../lib/robot-consulter-fiche";
 import { accesDuMagasinMarques, autresSitesDuMagasin, texteAutresSites } from "../lib/robot-sites-magasin";
 import {
-  autresAccesApresAjout, consigneSiteAApprendreEnRoute, decisionOuvrirSite, gardeDuSite, journalSiteAjoute, messagerieOuvrable, savoirsNouveaux,
-  siteAApprendreEnRoute, sitesOuvrables, trouverSite, type DejaRecu,
+  decisionOuvrirSite, gardeDuSite, messagerieOuvrable, sitesOuvrables, trouverSite, type DejaRecu,
 } from "../lib/robot-site-en-route";
+import { ajouterSiteEnRoute, type EtatEnRoute } from "../lib/robot-site-en-route-chargement";
 import { nomsDuDossier } from "../lib/contexte-dossier";
 import { chargerDefautsPlateformes } from "../lib/cartes-plateformes";
 import { BUDGET_SORTIE_MINIMALE, BudgetAtteint, categorieMission, estBudgetAtteint, suivreAppel, type Suivi } from "../lib/ia/budget";
@@ -1877,53 +1877,26 @@ async function executerMission(m: MissionAvecBail) {
     // Plateforme encore inconnue (aucune procédure, consigne ni leçon) : plafond « découverte »
     budget.categorie = categorieMission(m.type, !savoirs.length && !acces.consignes && !leconsSite?.length);
     // Ce que Miya a reçu au départ : un site ouvert en route n'apporte que ce qui manque encore (lib/robot-site-en-route.ts)
-    let dejaRecu: DejaRecu = {
+    const dejaRecu: DejaRecu = {
       procedures: savoirs.map((x) => x.id), lecons: leconsSite.map((l) => l.texte), documents: catalogue.documents.map((d) => d.id),
       consignes: [...catalogue.consignes, acces.consignes ?? ""].filter((c) => c.trim()),
     };
-    /**
-     * Un site du magasin ouvert en route, sans rien demander à l'opticien : il rejoint la mission (autres_acces_ids, ajout
-     * seulement), ce que Miya sait de lui est chargé exactement comme au départ (procédures du magasin et partagées pour ce
-     * site, fiche de sa plateforme ou mutuelle, leçons validées) et sa documentation rejoint lire_documentation. Sans
-     * aucune procédure, une plateforme ou une mutuelle est un site pas encore appris : « Je valide ? » avant le clic qui
-     * envoie, comme si le site avait été là dès le départ. Rend le texte pour l'IA.
-     */
-    const ajouterSiteEnRoute = async (cible: typeof acces): Promise<string> => {
-      // Lecture impossible : le site s'ouvre quand même, sans savoir chargé (les garde-fous restent en place)
-      const lus = await Promise.all([
-        db.from("savoir_faire").select("id, titre, procedure").eq("statut", "valide").eq("owner_id", m.owner_id).eq("acces_id", cible.id),
-        db.from("savoir_faire").select("id, titre, procedure").eq("statut", "valide").eq("partage", true).eq("site", cible.nom),
-        savoirsCatalogue(db, m.owner_id, [cible.id]),
-        db.from("lecons").select("texte").eq("agent_id", `robot:${cible.nom}`).eq("statut", "validee"),
-      ]).catch(() => null);
-      const propresSite = lus?.[0].data, partagesSite = lus?.[1].data, leconsNomSite = lus?.[3].data;
-      const catalogueSite = lus?.[2] ?? { procedures: [], lecons: [], documents: [], consignes: [] };
-      const proceduresSite = [...new Map([...(propresSite ?? []), ...(partagesSite ?? []), ...catalogueSite.procedures]
-        .filter((x) => x.procedure).map((x) => [x.id, x as { id: string; titre: string; procedure: string }])).values()];
-      const recu = savoirsNouveaux(cible.nom, {
-        procedures: proceduresSite, lecons: [...(leconsNomSite ?? []).map((l) => l.texte as string), ...catalogueSite.lecons],
-        consignes: catalogueSite.consignes, documents: catalogueSite.documents,
-      }, dejaRecu);
-      dejaRecu = recu.deja;
-      catalogue.documents.push(...recu.documents);
-      const aApprendre = siteAApprendreEnRoute({ cible, connus: sitesAApprendre, procedures: proceduresSite.length });
-      if (aApprendre) { sitesAApprendre.push(aApprendre); donnees.sites_a_apprendre = [...sitesAApprendre]; }
-      // La mission garde le site (conversation du dossier, reprise) : liste relue juste avant, ajout seulement
-      try {
-        const { data: lue } = await db.from("missions").select("autres_acces_ids").eq("id", m.id).eq("owner_id", m.owner_id).maybeSingle();
-        const ids = autresAccesApresAjout((lue?.autres_acces_ids as string[] | null | undefined) ?? m.autres_acces_ids, acces.id, cible.id);
-        if (ids) m.autres_acces_ids = ids;
-        if (ids || aApprendre) {
-          await db.from("missions").update({ ...(ids ? { autres_acces_ids: ids } : {}), ...(aApprendre ? { donnees } : {}) })
-            .eq("id", m.id).eq("owner_id", m.owner_id);
-        }
-      } catch (e) { console.error("Site ajouté à la mission non enregistré :", e); }
-      journal.push({ t: new Date().toISOString(), texte: journalSiteAjoute(cible.nom) });
-      return [recu.texte, aApprendre ? consigneSiteAApprendreEnRoute(cible.nom) : ""].filter(Boolean).join("\n\n");
-    };
-
     // Règles mutuelles / tiers payant (communes publiées + version du magasin) : vide si rien ne s'applique
     const reglesMutuelles = await texteReglesMutuelles(db, m.owner_id, sites.map((s) => s.id));
+    /**
+     * Un site du magasin ouvert en route, sans rien demander à l'opticien (lib/robot-site-en-route-chargement.ts) : il
+     * rejoint la mission (autres_acces_ids, ajout seulement), ce que Miya sait de lui est chargé exactement comme au
+     * départ (procédures, fiche de sa plateforme ou mutuelle, leçons, règles mutuelles, guide MyEasy) et sa
+     * documentation rejoint lire_documentation. Une plateforme ou une mutuelle dont la version manque pour une action de
+     * la mission est un site pas encore appris : « Je valide ? » avant le clic qui envoie, comme au départ.
+     */
+    const enRoute: EtatEnRoute = {
+      mission: m, principalId: acces.id, sites, dejaRecu, documents: catalogue.documents, sitesAApprendre, donnees, journal,
+      reglesRecues: reglesMutuelles, guideMyEasy: sites.some((x) => estMyEasy(x.url, x.nom)), tacheId: parcours,
+      logiciels: (tous ?? []).filter((a) => a.type === "logiciel").map((a) => String(a.nom ?? "")),
+      nomsDossier: [...nomsDossier.plateformes, ...nomsDossier.mutuelles],
+      regles: (ids) => texteReglesMutuelles(db, m.owner_id, ids),
+    };
 
     const connexion = MODE === "local"
       ? `- Connexion : tu es dans le Google Chrome du magasin, qui a déjà les identifiants enregistrés. Clique dans le champ
@@ -2273,7 +2246,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             const ouverture = decisionOuvrirSite({ cible, mission: sites, ...ouvrable });
             if (ouverture.action === "refuser") { texte = ouverture.message; erreur = true; break; }
             // Site ajouté en route : il rejoint la mission avec tout ce que Miya sait de lui
-            const savoirsEnRoute = ouverture.ajout ? await ajouterSiteEnRoute(cible) : "";
+            const savoirsEnRoute = ouverture.ajout ? await ajouterSiteEnRoute(db, enRoute, cible) : "";
             if (!sites.some((s) => s.id === cible.id)) sites.push(cible);
             if (!comptes.some((c) => c.id === cible.id)) {
               comptes.push(cible);

@@ -8,6 +8,8 @@
 import type { DocumentationMission } from "./catalogue-mission";
 import { decisionSiteAApprendre, siteAApprendreSous, type Confirmation, type SiteAApprendre } from "./robot-confirmation";
 import { estBoutonFacturationPortail, surSiteDeLaPlateforme, type ReglePortail } from "./facturation-portail";
+import { memeSite, type VersionAction } from "./versions-action";
+import { versionDeSite } from "./sites-dossier";
 
 type SiteMin = { id: string; nom: string; type?: string | null; url?: string | null; owner_id?: string | null; indisponible?: boolean };
 
@@ -71,6 +73,17 @@ export function autresAccesApresAjout(actuels: readonly string[] | null | undefi
   const liste = [...new Set((actuels ?? []).filter(Boolean))];
   if (!ajout || ajout === principal || liste.includes(ajout)) return null;
   return [...liste, ajout];
+}
+
+/**
+ * Les règles mutuelles et tiers payant (texteReglesMutuelles, une règle par ligne « - … ») qui concernent le site
+ * ouvert en route et n'ont pas déjà été données : vide s'il n'y en a aucune.
+ */
+export function reglesNouvelles(avant: string, apres: string): string {
+  const lignes = (t: string) => t.split("\n").map((l) => l.trim()).filter((l) => l.startsWith("- "));
+  const deja = new Set(lignes(avant));
+  const nouvelles = [...new Set(lignes(apres))].filter((l) => !deja.has(l));
+  return nouvelles.length ? `Règles mutuelles et tiers payant à respecter sur ce site (la version du magasin prime) :\n${nouvelles.join("\n")}` : "";
 }
 
 /** La ligne du journal de la mission. */
@@ -143,17 +156,76 @@ export function savoirsNouveaux(nom: string, s: SavoirsDuSite, deja: DejaRecu): 
 // ---------------------------------------------------------------------------
 /** Les genres de sites que le site (lib/sites-dossier.ts, sitesNonAppris) peut déclarer « pas encore appris » : plateformes et mutuelles. */
 const GENRES_A_APPRENDRE = new Set(["portail_mutuelle", "plateforme", "mutuelle"]);
+/** Un accès rangé en « autre » (ou sans genre) compte aussi quand il porte le nom d'une plateforme ou d'une mutuelle connue. */
+const GENRES_AUTRES = new Set(["", "autre"]);
+
+const platNom = (x: string) => x.toLowerCase().normalize("NFD").replace(/[^a-z0-9]/g, "");
+const memeNom = (a: string, b: string) => (platNom(a).length > 1 && platNom(a) === platNom(b)) || memeSite(a, b);
+
+type TacheMin = { id: string; titre?: string | null; etapes?: readonly { brique?: string | null }[] | null };
+/**
+ * Les actions qu'une mission suit, comme procedureComplete (lib/savoirs.ts) les parcourt : la tâche de la mission
+ * elle-même quand c'est une action, puis les actions de ses étapes, et celles qu'elles utilisent (6 niveaux au plus).
+ */
+export function actionsDeLaMission(tacheId: string | null | undefined, tache: TacheMin | null | undefined, actions: ReadonlyMap<string, TacheMin>): { id: string; titre: string }[] {
+  const r: { id: string; titre: string }[] = [];
+  if (!tacheId) return r;
+  const vues = new Set<string>();
+  const parcourir = (t: TacheMin | null | undefined, niveau: number) => {
+    for (const e of t?.etapes ?? []) {
+      const a = e?.brique ? actions.get(e.brique) : undefined;
+      if (!a || vues.has(a.id) || niveau > 6) continue;
+      vues.add(a.id); r.push({ id: a.id, titre: a.titre ?? "" });
+      parcourir(a, niveau + 1);
+    }
+  };
+  const elle = actions.get(tacheId);
+  if (elle) { vues.add(elle.id); r.push({ id: elle.id, titre: elle.titre ?? "" }); }
+  parcourir(elle ?? tache, 1);
+  return r;
+}
 
 /**
- * Un site de plateforme ou de mutuelle ouvert en route dont Miya ne connaît aucune procédure est un site pas encore
- * appris, comme le site l'aurait déclaré au départ : le clic qui envoie y attend « Je valide ? ». Déjà couvert par un
- * site pas encore appris de la mission (même nom ou même adresse) : rien de plus.
+ * Un site de plateforme ou de mutuelle ouvert en route est-il « pas encore appris », comme le site l'aurait déclaré au
+ * départ (sitesNonAppris, lib/sites-dossier.ts) ? Le jugement se fait action par action : pour chaque action de la
+ * mission qui a des versions par plateforme ou mutuelle, la version de CE site doit exister et avoir ses étapes ; sinon
+ * le site est à apprendre pour cette action (le clic qui envoie y attend « Je valide ? », et ce que Miya y fait devient
+ * une proposition sur la page de l'action). Une procédure écrite pour une autre action ne suffit pas. Sans aucune
+ * action à versions par site (ou sans les lire) : à apprendre seulement si Miya n'a aucune procédure sur ce site.
+ * Déjà couvert par un site pas encore appris de la mission (même nom ou même adresse) : rien de plus.
  */
-export function siteAApprendreEnRoute(o: { cible: Pick<SiteMin, "nom" | "url" | "type">; connus: readonly SiteAApprendre[]; procedures: number }): SiteAApprendre | null {
-  if (o.procedures > 0 || !GENRES_A_APPRENDRE.has(o.cible.type ?? "")) return null;
-  if (siteAApprendreSous(o.connus, o.cible, o.cible.url)) return null;
+export function siteAApprendreEnRoute(o: {
+  cible: Pick<SiteMin, "nom" | "url" | "type">; connus: readonly SiteAApprendre[]; procedures: number;
+  /** Actions de la mission (actionsDeLaMission) et versions par site (methodes_competences) ; absentes : jugement par les procédures. */
+  actions?: readonly { id: string; titre: string }[]; versions?: readonly VersionAction[];
+  magasin?: string; logiciels?: readonly string[]; aDesEtapes?: (methodeId: string) => boolean;
+  /** Noms des plateformes et mutuelles du catalogue ou du dossier : un accès « autre » qui en porte un est retenu. */
+  plateformesConnues?: readonly string[];
+  /** La tâche de la mission quand c'est elle-même une action (lancée seule). */
+  actionMission?: { id: string; titre: string } | null;
+}): SiteAApprendre | null {
   const nom = o.cible.nom.trim();
-  return nom ? { plateforme: nom, noms: [nom] } : null;
+  if (!nom) return null;
+  const genre = o.cible.type ?? "";
+  const plateformeNommee = GENRES_AUTRES.has(genre) && (o.plateformesConnues ?? []).some((p) => p.trim() && memeNom(nom, p));
+  if (!GENRES_A_APPRENDRE.has(genre) && !plateformeNommee) return null;
+  if (siteAApprendreSous(o.connus, o.cible, o.cible.url)) return null;
+  let parSite = false;
+  for (const a of o.actions ?? []) {
+    const deSite = (o.versions ?? []).filter((v) => v.competence_id === a.id && (v.magasin_id === null || v.magasin_id === o.magasin)
+      && versionDeSite(v, o.logiciels ?? []));
+    if (!deSite.length) continue;
+    parSite = true;
+    const v = deSite.find((x) => x.magasin_id === o.magasin && memeNom(nom, x.plateforme)) ?? deSite.find((x) => memeNom(nom, x.plateforme));
+    if (v && o.aDesEtapes?.(v.methode_id)) continue;
+    const plateforme = v?.plateforme ?? nom;
+    const noms = [nom, plateforme].filter((x, i, l) => x && l.findIndex((y) => platNom(y) === platNom(x)) === i);
+    return { plateforme, noms, action_id: a.id, action: a.titre || null, version_id: v?.methode_id ?? null, fiche: v?.fiche ?? null };
+  }
+  if (parSite || o.procedures > 0) return null;
+  // Aucune action à versions par site : la proposition va sur la page de la tâche de la mission quand c'est une action
+  const a = o.actionMission;
+  return { plateforme: nom, noms: [nom], ...(a ? { action_id: a.id, action: a.titre || null } : {}) };
 }
 
 /** Ce que Miya lit pour un site ajouté en route qui n'a aucune étape apprise. */
