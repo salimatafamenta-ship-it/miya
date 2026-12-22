@@ -52,8 +52,10 @@ import { piecesALaReprise } from "../lib/pieces-reprise";
 import { estBoutonFacturationPortail, journalRefusFacturationPortail, messageRefusFacturationPortail, regleDeMission, surSiteDeLaPlateforme } from "../lib/facturation-portail";
 import {
   confirmationDe, confirmationUtilisee, decisionSiteAApprendre, journalConfirmerDabord, journalDemande, messageConfirmerDabord,
-  messageReponsePourIA, noteDemande, nouvelleConfirmation, raisonAttenteConfirmation, raisonNonValidee, sitesAApprendreDe, type Confirmation,
+  messageReponsePourIA, noteDemande, nouvelleConfirmation, raisonAttenteConfirmation, raisonNonValidee, siteAApprendreSous, sitesAApprendreDe,
+  type Confirmation,
 } from "../lib/robot-confirmation";
+import { ajouterEtape, apprentissagesDeMission, motsDuClient, type EtapeApprise } from "../lib/apprentissage-site";
 import { etapeDeLaQuestion, rappelQuestion, suiteAttente, textesQuestion, type Question } from "../lib/robot-question";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
 import { chargerDefautsPlateformes } from "../lib/cartes-plateformes";
@@ -674,6 +676,8 @@ async function executerMission(m: MissionAvecBail) {
   // donnees.sites_a_apprendre (ou lu dans la consigne). Sur ce site, le clic qui envoie attend « Valider » (« Je valide ? »).
   const sitesAApprendre = sitesAApprendreDe(donnees, m.instructions);
   let confirmation: Confirmation | null = demo ? null : confirmationDe(donnees);
+  // Apprendre en faisant : les gestes faits sur ce site pendant la mission (sans aucune valeur saisie)
+  const etapesApprises: EtapeApprise[] = [];
   const parcours = typeof donnees.savoir_faire_id === "string" ? donnees.savoir_faire_id : null;
   const validationReprise = validationALaReprise(donnees.validation_geste, new Date().toISOString());
   if (validationReprise.change && !demo) {
@@ -1080,6 +1084,20 @@ async function executerMission(m: MissionAvecBail) {
     return { signal: [bascule, ...avis.splice(0)].filter(Boolean).join("\n"), bascule: !!bascule };
   };
 
+  /** Apprendre en faisant : note un geste fait sur un site pas encore appris (jamais une valeur saisie). */
+  const noterEtapeApprise = (texte: string) => {
+    const s = sitesAApprendre.length && !demo ? siteAApprendreSous(sitesAApprendre, site, page.url()) : null;
+    if (s) ajouterEtape(etapesApprises, { plateforme: s.plateforme, texte });
+  };
+  /** Le nom d'un champ (étiquette, aide, nom) : pour une étape apprise, jamais sa valeur. */
+  const NOM_CHAMP = (n: Element | null) => {
+    const el = n as HTMLInputElement | null;
+    if (!el) return "";
+    const etiquette = el.labels?.[0]?.innerText || el.getAttribute?.("aria-label") || el.getAttribute?.("placeholder") || el.getAttribute?.("name") || "";
+    return etiquette.replace(/\s+/g, " ").trim().slice(0, 60);
+  };
+  const champ = (nom: string) => (nom ? `dans « ${nom} »` : "dans le champ");
+
   /**
    * Garde-fou avant un clic ou une touche Entrée du robot : rend null si le geste peut être fait, sinon le message
    * pour l'IA (le geste n'est PAS fait). Un geste autorisé qui engage le magasin est noté dans la mission avant d'être fait.
@@ -1128,6 +1146,7 @@ async function executerMission(m: MissionAvecBail) {
       }
     }
     if (verdict.action === "continuer") {
+      noterEtapeApprise(`Cliquer sur « ${cible.libelle.trim().slice(0, 60)} »`);
       apresMotDePasse = false;
       // La validation a servi à ce clic : un autre envoi demandera de nouveau « Je valide ? »
       if (apprendre.confirme && confirmation) {
@@ -2084,6 +2103,9 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             }
             // Le journal ne note le geste qu'une fois les garde-fous passés (un geste refusé n'est pas fait)
             if (etape) journal.push({ t: new Date().toISOString(), texte: etape });
+            if (a.name === "type" && sitesAApprendre.length) {
+              noterEtapeApprise(`Saisir l'information du dossier ${champ(await page.evaluateHandle(() => document.activeElement).then((h) => h.evaluate(NOM_CHAMP)).catch(() => ""))}`);
+            }
             resultats.push({ type: "tool_result", tool_use_id: a.id, toolset_name: "computer", content: avecAvis(await ecran.executer(a.name, a.input), signal) });
             await releverConfirmation();
             if (a.name === "screenshot" || a.name === "zoom") mesures.captures++;
@@ -2135,10 +2157,12 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
               if (a.name === "cliquer") { await el.click({ timeout: 8000 }); journal.push({ t: new Date().toISOString(), texte: "🖱️ Clic" }); }
               else if (a.name === "remplir") {
                 await el.fill(String(a.input.texte ?? ""), { timeout: 8000 });
+                if (sitesAApprendre.length) noterEtapeApprise(`Saisir l'information du dossier ${champ(await el.evaluate(NOM_CHAMP).catch(() => ""))}`);
                 journal.push({ t: new Date().toISOString(), texte: `⌨️ Saisie : « ${String(a.input.texte ?? "").slice(0, 80)} »` });
               } else {
                 const option = String(a.input.option ?? "");
                 await el.selectOption({ label: option }, { timeout: 8000 }).catch(() => el.selectOption(option, { timeout: 8000 }));
+                if (sitesAApprendre.length) noterEtapeApprise(`Choisir « ${option.slice(0, 60)} » ${champ(await el.evaluate(NOM_CHAMP).catch(() => ""))}`);
                 journal.push({ t: new Date().toISOString(), texte: `📋 Choix : « ${option.slice(0, 80)} »` });
               }
               await page.waitForLoadState("domcontentloaded").catch(() => {});
@@ -2199,6 +2223,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             await attendreStabilisationPage(page, 10_000);
             siteDeOnglet.set(page, { site: cible, hote: hoteDeOnglet(page) });
             journal.push({ t: new Date().toISOString(), texte: `🌐 Ouvre ${cible.nom}` });
+            noterEtapeApprise(`Ouvrir le site ${cible.nom}`);
             await diffuser();
             texte = `Site « ${cible.nom} » ouvert (les autres onglets restent ouverts). Consignes pour ce site : ${cible.consignes || "aucune"}. Prends une capture d'écran.`;
             break;
@@ -2261,6 +2286,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             if (!c) { texte = `Aucun compte « ${String(a.input.compte)} » enregistré dans Miya : demander_prise_en_main pour que l'opticien se connecte (et l'enregistre).`; erreur = true; break; }
             if (!c.identifiant) { texte = "Aucun identifiant dans le coffre-fort : compte sur le remplissage automatique de Chrome, sinon demander_prise_en_main."; break; }
             await page.keyboard.type(c.identifiant, { delay: 20 });
+            noterEtapeApprise("Se connecter avec le compte du magasin : identifiant, puis mot de passe");
             journal.push({ t: new Date().toISOString(), texte: `🔑 Saisie de l'identifiant (${c.nom})` }); await diffuser(); break;
           }
           case "saisir_mot_de_passe": {
@@ -2611,6 +2637,15 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       prepare: rienParti, tente: !rienParti && (gestesEngages.length > 0 || annonceEnvoi),
       preuve: statut === "terminee" ? preuve : null,
     });
+    // Apprendre en faisant : mission réussie, les gestes faits sur le site pas encore appris deviennent une proposition
+    // d'étapes pour sa version (relue puis validée par la créatrice ; rien n'est publié ni écrit dans une action)
+    let apprises: ReturnType<typeof apprentissagesDeMission> = [];
+    if (statut === "terminee" && etapesApprises.length) {
+      const { data: d } = m.dossier_id
+        ? await db.from("dossiers").select("titre").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle()
+        : { data: null };
+      apprises = apprentissagesDeMission(sitesAApprendre, etapesApprises, motsDuClient(d?.titre as string | undefined), maintenant);
+    }
     const repriseFin = statut !== "terminee"
       ? memoriserReprise(finRetenue?.resume ?? humain ?? "Arrêt ou échec en cours de mission", { journal, telecharges, consignes, sensibles, tours: toursFaits, gestes: gestesReprise, du_logiciel: duLogiciel })
       : undefined;
@@ -2622,6 +2657,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         ...(finRetenue ?? { raison: humain ?? "nombre d'étapes maximal atteint" }), mesures,
         ...(etatEnvoi ? { etat_envoi: etatEnvoi } : {}), ...(etatEnvoi === "envoye" && preuve ? { preuve } : {}),
         ...(aVous.length ? { a_vous: aVous.map((r) => r.verdict.operation) } : {}),
+        ...(apprises.length ? { apprentissage_site: apprises } : {}),
       }, journal, capture,
       updated_at: maintenant,
     }).eq("id", m.id);

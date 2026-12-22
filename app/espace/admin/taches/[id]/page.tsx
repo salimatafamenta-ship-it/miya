@@ -4,6 +4,8 @@ import { accesDuMagasin } from "@/lib/acces-magasin";
 import { formationTache, type EssaiCatalogue } from "@/lib/catalogue-miya";
 import { etapesDe } from "@/lib/taches-miya";
 import { lignesRegles } from "@/lib/versions-action";
+import { apprentissagesDe, pourLaPage } from "@/lib/apprentissage-site";
+import type { PropositionFaite } from "./ApprentissageEnFaisant";
 import type { ActionCatalogue, LienVersion } from "@/lib/departs-createur";
 import { chargerVersions } from "./versions-donnees";
 import { VueAction } from "./VueAction";
@@ -11,10 +13,10 @@ import "./chaine.css";
 
 /** Page d'une action ou d'un parcours de Miya, en 4 temps : je la nomme, je la montre, ses règles, Miya la refait. */
 export default async function TacheMiya({ params, searchParams }: {
-  params: Promise<{ id: string }>; searchParams: Promise<{ erreur?: string; detail?: string; restauree?: string; cree?: string; retour?: string }>;
+  params: Promise<{ id: string }>; searchParams: Promise<{ erreur?: string; detail?: string; restauree?: string; cree?: string; retour?: string; apprise?: string }>;
 }) {
   const { id } = await params;
-  const { erreur, detail, restauree, cree, retour } = await searchParams;
+  const { erreur, detail, restauree, cree, retour, apprise } = await searchParams;
   const filtres = new URLSearchParams(retour ?? "");
   const retourBibliotheque = {
     pathname: "/espace/admin/taches",
@@ -76,8 +78,24 @@ export default async function TacheMiya({ params, searchParams }: {
       liens: (liens ?? []) as LienVersion[],
     };
   }
+  // Apprendre en faisant : ce que Miya a retenu sur un vrai dossier de ce magasin, pour cette version (ou, sur la page de
+  // l'action, pour une version pas encore créée). Missions de la créatrice seulement ; le nom du client vient de son dossier.
+  let apprises: PropositionFaite[] = [];
+  if (t.declencheur === "etape") {
+    const { data: faites } = await supabase.from("missions").select("id, dossier_id, resultat, updated_at").eq("owner_id", user.id)
+      .eq("statut", "terminee").not("resultat->apprentissage_site", "is", null).order("updated_at", { ascending: false }).limit(30);
+    const page = { id, version: parent ? { actionId: parent.id, nom: parent.nom, fiche: parent.fiche } : null };
+    const retenues = (faites ?? []).flatMap((m) => apprentissagesDe(m.resultat).filter((a) => pourLaPage(a, page))
+      .map((a) => ({ missionId: m.id as string, dossierId: (m.dossier_id as string | null) ?? null, a })));
+    const ids = [...new Set(retenues.map((r) => r.dossierId).filter((x): x is string => !!x))];
+    const { data: dossiers } = ids.length
+      ? await supabase.from("dossiers").select("id, titre").eq("owner_id", user.id).in("id", ids)
+      : { data: [] as { id: string; titre: string }[] };
+    const titre = new Map((dossiers ?? []).map((d) => [d.id as string, d.titre as string]));
+    apprises = retenues.map((r) => ({ missionId: r.missionId, client: (r.dossierId && titre.get(r.dossierId)) || "sans nom", a: r.a }));
+  }
   return (
-    <VueAction chaine={chaine}
+    <VueAction chaine={chaine} apprises={apprises} apprise={apprise}
       t={t} userId={user.id} acces={acces} missions={missions} minis={actions} plans={plans} toutes={toutes} versions={versions}
       versionsAction={versionsAction} parent={parent} questions={questions}
       retourBibliotheque={retourBibliotheque} erreur={erreur} detail={detail} restauree={restauree} cree={cree}
