@@ -57,6 +57,8 @@ export default async function EspaceLayout({ children }: { children: React.React
     // Former Miya : un seul endroit pour construire (la norme), un seul pour valider.
     { titre: "Former Miya", liens: [
       { href: "/espace/admin/former", label: "La norme", icone: "savoir" },
+      // Les champs de la fiche du dossier (ce que l'opticien voit, ce que Miya remplit)
+      { href: "/espace/admin/fiche-dossier", label: "Fiche du dossier", icone: "dossiers" },
       { href: "/espace/admin", label: "À valider & règles", icone: "lecons", exact: true },
     ] },
     // Le magasin du créateur sert de magasin de test : on y essaie, ses réponses ne sont jamais des valeurs par défaut.
