@@ -11,7 +11,7 @@ import { supprimerTaches, terminerTaches } from "./actions";
 
 export type TacheAffichee = TacheRow & TacheTri;
 
-/** Au-delà, un groupe montre ses premiers dossiers et un bouton « Voir les autres » : l'écran reste court. */
+/** Au-delà, un groupe montre ses premières tâches et un bouton « Voir les autres » : l'écran reste court. */
 const PREMIERES = 12;
 const I = { size: 18, strokeWidth: 1.75, "aria-hidden": true } as const;
 
@@ -21,7 +21,7 @@ const I = { size: 18, strokeWidth: 1.75, "aria-hidden": true } as const;
  */
 export function TachesParPriorite({ groupes, dossiers }: { groupes: GroupeTaches<TacheAffichee>[]; dossiers: Record<string, string> }) {
   const [choisies, setChoisies] = useState<Set<string>>(new Set());
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<{ texte: string; ok: boolean } | null>(null);
   const [pending, start] = useTransition();
   // Une tâche qui n'est plus affichée (traitée ailleurs, fermée par Miya) sort de la sélection
   const presentes = useMemo(() => new Set(groupes.flatMap((g) => g.blocs.flatMap((b) => b.taches.map((t) => t.id)))), [groupes]);
@@ -31,12 +31,12 @@ export function TachesParPriorite({ groupes, dossiers }: { groupes: GroupeTaches
     for (const id of ids) if (oui) suite.add(id); else suite.delete(id);
     return suite;
   });
-  const apres = (r: { message: string }) => { setChoisies(new Set()); setMessage(r.message); };
+  // Réussite : la sélection est vidée ; échec : elle est gardée pour réessayer, et le message est une erreur
+  const apres = (r: { ok: boolean; message: string }) => { if (r.ok) setChoisies(new Set()); setMessage({ texte: r.message, ok: r.ok }); };
   const marquer = () => start(async () => apres(await terminerTaches(selection)));
   const supprimer = async () => apres(await supprimerTaches(selection));
 
   return <div className="att-groupes">
-    <p className="att-message" role="status" aria-live="polite">{message}</p>
     {groupes.map((g) => {
       const ids = g.blocs.flatMap((b) => b.taches.map((t) => t.id));
       const contenu = <ContenuGroupe g={g} dossiers={dossiers} choisies={choisies} basculer={basculer} />;
@@ -52,14 +52,21 @@ export function TachesParPriorite({ groupes, dossiers }: { groupes: GroupeTaches
             {contenu}
           </section>;
     })}
-    {selection.length > 0 && <div className="att-barre" role="region" aria-label="Actions sur la sélection">
-      <span className="att-compte"><strong>{nombreDeTaches(selection.length)}</strong> {selection.length > 1 ? "sélectionnées" : "sélectionnée"}</span>
-      <span className="att-actions">
-        <button type="button" className="btn primaire" disabled={pending} onClick={marquer}><CircleCheck {...I} />{pending ? "En cours…" : "Marquer comme fait"}</button>
-        <BoutonConfirmer action={supprimer} message={messageSuppression(selection.length)} className="btn secondaire danger-texte"><Trash2 {...I} />Supprimer</BoutonConfirmer>
-        <button type="button" className="btn fantome" disabled={pending} onClick={() => setChoisies(new Set())}><X {...I} />Annuler la sélection</button>
-      </span>
-    </div>}
+    {/* En bas de l'écran, près des boutons : le compte rendu reste visible même en bas d'une longue liste */}
+    <div className="att-pied">
+      <div className={`att-message${message && !message.ok ? " erreur" : ""}`} role="status" aria-live="polite">
+        {message && <><span>{message.texte}</span>
+          <button type="button" className="btn fantome" onClick={() => setMessage(null)} aria-label="Masquer le message"><X {...I} /></button></>}
+      </div>
+      {selection.length > 0 && <div className="att-barre" role="region" aria-label="Actions sur la sélection">
+        <span className="att-compte"><strong>{nombreDeTaches(selection.length)}</strong> {selection.length > 1 ? "sélectionnées" : "sélectionnée"}</span>
+        <span className="att-actions">
+          <button type="button" className="btn primaire" disabled={pending} onClick={marquer}><CircleCheck {...I} />{pending ? "En cours…" : "Marquer comme fait"}</button>
+          <BoutonConfirmer action={supprimer} message={messageSuppression(selection.length)} className="btn secondaire danger-texte"><Trash2 {...I} />Supprimer</BoutonConfirmer>
+          <button type="button" className="btn fantome" disabled={pending} onClick={() => setChoisies(new Set())}><X {...I} />Annuler la sélection</button>
+        </span>
+      </div>}
+    </div>
   </div>;
 }
 
@@ -90,9 +97,15 @@ function ToutSelectionner({ g, ids, choisies, basculer }: { g: GroupeTaches<Tach
 function ContenuGroupe({ g, dossiers, choisies, basculer }: { g: GroupeTaches<TacheAffichee>; dossiers: Record<string, string> } & Selection) {
   const [tout, setTout] = useState(false);
   if (!g.total) return <p className="muted att-vide">Rien dans ce groupe.</p>;
-  // Dossiers entiers jusqu'à PREMIERES tâches environ : un dossier n'est jamais coupé en deux
-  let vues = 0;
-  const blocs = tout ? g.blocs : g.blocs.filter((b) => { const garder = vues < PREMIERES; if (garder) vues += b.taches.length; return garder; });
+  // Les PREMIERES tâches du groupe, dans l'ordre des dossiers ; un dossier très chargé est coupé lui aussi
+  let reste = tout ? Infinity : PREMIERES;
+  const blocs: typeof g.blocs = [];
+  for (const b of g.blocs) {
+    if (reste <= 0) break;
+    const taches = b.taches.slice(0, reste);
+    reste -= taches.length;
+    blocs.push({ ...b, taches });
+  }
   const cachees = g.total - blocs.reduce((n, b) => n + b.taches.length, 0);
   return <div className="att-contenu">
     {blocs.map((b) => <div key={b.dossierId ?? "magasin"} className="att-dossier">

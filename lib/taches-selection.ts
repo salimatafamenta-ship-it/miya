@@ -18,8 +18,8 @@ export const nombreDeTaches = (n: number) => `${n} tâche${n > 1 ? "s" : ""}`;
 /** Le texte de la confirmation de suppression, avec le nombre. */
 export function messageSuppression(n: number): string {
   return n > 1
-    ? `Supprimer ces ${n} tâches de la liste ? Elles seront effacées définitivement. Pour les garder dans l’historique, utilisez plutôt « Marquer comme fait ».`
-    : "Supprimer cette tâche de la liste ? Elle sera effacée définitivement. Pour la garder dans l’historique, utilisez plutôt « Marquer comme fait ».";
+    ? `Supprimer ces ${n} tâches de la liste ? Elles seront effacées définitivement. « Marquer comme fait » les retire de la liste sans les effacer.`
+    : "Supprimer cette tâche de la liste ? Elle sera effacée définitivement. « Marquer comme fait » la retire de la liste sans l’effacer.";
 }
 
 /** Le compte rendu après l'action, d'après le nombre de tâches réellement modifiées. */
