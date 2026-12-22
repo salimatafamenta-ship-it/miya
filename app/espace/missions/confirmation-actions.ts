@@ -1,0 +1,57 @@
+"use server";
+// « Je valide ? » (lib/robot-confirmation.ts) : sur un site pas encore appris, Miya demande avant le clic qui envoie.
+// L'opticien répond « Valider » ou « Ne pas valider » (commentaire facultatif) depuis la vue en direct, la page de la
+// mission ou le dossier. La réponse est écrite dans missions.donnees.confirmation, que le robot lit pendant qu'il attend.
+// Toujours avec le client du compte connecté et limité à son magasin (owner_id).
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { requireUser } from "@/lib/supabase/server";
+import { confirmationDe, donneesAvecReponse, raisonNonValidee, type Confirmation } from "@/lib/robot-confirmation";
+import { fermerTachesDeMission } from "@/lib/taches-ecriture";
+import { relancerMission } from "@/app/espace/actions";
+
+/** Ce que l'écran affiche : la demande en attente, ou la dernière réponse donnée. Rien pour une autre mission. */
+export async function lireConfirmation(id: string): Promise<Pick<Confirmation, "etat" | "envoi" | "site" | "demandee_le" | "commentaire"> | null> {
+  if (!z.uuid().safeParse(id).success) return null;
+  const { supabase, user } = await requireUser();
+  const { data: m } = await supabase.from("missions").select("confirmation:donnees->confirmation").eq("id", id).eq("owner_id", user.id).maybeSingle();
+  const c = confirmationDe({ confirmation: (m as { confirmation?: unknown } | null)?.confirmation });
+  return c ? { etat: c.etat, envoi: c.envoi, site: c.site, demandee_le: c.demandee_le, ...(c.commentaire ? { commentaire: c.commentaire } : {}) } : null;
+}
+
+const ACTIF = ["en_attente", "en_cours", "prise_en_main"];
+
+/**
+ * « Valider » ou « Ne pas valider ». Pendant que Miya attend, le robot lit la réponse lui-même. Si elle a déjà libéré
+ * la file (mission « Miya a besoin de vous »), « Valider » relance la mission, qui fait le dernier clic une seule fois ;
+ * « Ne pas valider » l'arrête : rien n'est parti.
+ */
+export async function repondreConfirmation(id: string, valide: boolean, commentaire: string): Promise<{ ok: boolean; message: string }> {
+  if (!z.uuid().safeParse(id).success) return { ok: false, message: "Mission inconnue." };
+  const { supabase, user } = await requireUser();
+  const { data: m } = await supabase.from("missions").select("statut, donnees, dossier_id, titre").eq("id", id).eq("owner_id", user.id).maybeSingle();
+  if (!m) return { ok: false, message: "Mission inconnue." };
+  const maintenant = new Date().toISOString();
+  const r = donneesAvecReponse(m.donnees, valide, typeof commentaire === "string" ? commentaire : "", maintenant);
+  if ("erreur" in r) return { ok: false, message: r.erreur };
+  const actif = ACTIF.includes(String(m.statut));
+  const arret = !valide && !actif;
+  const { data: ecrite, error } = await supabase.from("missions").update({
+    donnees: r.donnees, updated_at: maintenant,
+    ...(arret ? { statut: "annulee", resultat: { raison: raisonNonValidee(r.confirmation) } } : {}),
+  }).eq("id", id).eq("owner_id", user.id).eq("statut", m.statut).select("id").maybeSingle();
+  if (error || !ecrite) return { ok: false, message: "La réponse n’a pas été enregistrée. Rechargez la page et réessayez." };
+  if (m.dossier_id) {
+    await supabase.from("observations").insert({ owner_id: user.id, dossier_id: m.dossier_id, auteur: "opticien",
+      texte: valide ? `Je valide : ${r.confirmation.envoi}${r.confirmation.commentaire ? ` (${r.confirmation.commentaire})` : ""}`
+        : `Je ne valide pas : ${r.confirmation.envoi}${r.confirmation.commentaire ? ` (${r.confirmation.commentaire})` : ""}` });
+  }
+  if (arret) await fermerTachesDeMission(supabase, user.id, id, "Envoi non validé : rien n’est parti.");
+  // Miya avait libéré la file en attendant : « Valider » la relance, elle reprend sur ce dernier écran
+  else if (valide && !actif) await relancerMission(id);
+  revalidatePath(`/espace/missions/${id}`);
+  if (m.dossier_id) revalidatePath(`/espace/dossiers/${m.dossier_id}`);
+  return { ok: true, message: valide
+    ? (actif ? "Validé : Miya fait le dernier clic, une seule fois." : "Validé : Miya reprend la mission et fera le dernier clic, une seule fois.")
+    : "Non validé : rien n’est parti, Miya s’arrête." };
+}

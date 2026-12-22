@@ -18,9 +18,10 @@ import {
 import { OPERATIONS } from "@/lib/inscription";
 import { chercherAcces, missionEnCoursDuDossier, trouverAcces } from "@/lib/missions";
 import {
-  dossierPourMission, missionQuiFacture, prevenirAccesManquants, procedureComplete, repriseAvecFacturationPortail, sitesDuDossierPourMission,
+  dossierPourMission, missionQuiFacture, prevenirAccesManquants, procedureComplete, repriseAvecFacturationPortail, sitesAApprendrePourMission, sitesDuDossierPourMission,
 } from "@/lib/savoirs";
 import { emporteSitesDuDossier } from "@/lib/sites-dossier";
+import { instructionsAvecSitesAApprendre, methodesSansSitesAApprendre } from "@/lib/robot-confirmation";
 import { etapesDe } from "@/lib/taches-miya";
 import { lignesRegles, messageAccesManquant, reponsesDesFiches } from "@/lib/versions-action";
 import { estChoixVente } from "@/lib/vente";
@@ -229,11 +230,13 @@ export async function creerMissionTache(
     ? await sitesDuDossierPourMission(db, ownerId, { noms: duDossier.noms, parametres, dejaPris: [choix.acces.id, ...autres] })
     : null;
   for (const id of sitesDossier?.ids ?? []) autres.add(id);
+  // Site du dossier qu'aucune version n'a appris, dont le magasin a l'accès : « suivez sa fiche » et « Je valide ? »
+  const apprendre = sitesDossier ? await sitesAApprendrePourMission(db, complete?.nonAppris, sitesDossier.trouves, reponsesFiches) : null;
   const instant = (o.maintenant ?? new Date()).toISOString();
   const { ligne, prevue, lancement: lancementEcrit } = ligneMissionTache({
     ownerId, demande, titre, signature, accesId: choix.acces.id, autresAcces: [...autres], documentIds: duDossier?.documentIds ?? [],
     savoirFaireId: (sf?.id as string | undefined) ?? null, procedure: sf ? (complete?.procedure || String(sf.procedure ?? "")) : PROCEDURE_LIBRE,
-    contexteDossier: duDossier?.contexte, autorisations: garde.consignes, methodes: complete?.methodes,
+    contexteDossier: duDossier?.contexte, autorisations: garde.consignes, methodes: methodesSansSitesAApprendre(complete?.methodes, apprendre?.sites ?? []),
     vente: estChoixVente(duDossier?.vente) ? duDossier!.vente! : null, versions: complete?.versions,
     statutGarde: garde.statut, lancement, maintenant: maintenantParis(o.maintenant), instant, reponsesEcrites: conciliees.reponses,
   });
@@ -247,6 +250,10 @@ export async function creerMissionTache(
       ligneEcrite = { ...ligne, instructions: instructionsAvecFacturationPortail(ligne.instructions, regle),
         donnees: donneesAvecReglePortail(ligne.donnees, regle) ?? ligne.donnees };
     }
+  }
+  if (apprendre?.sites.length) {
+    ligneEcrite = { ...ligneEcrite, instructions: instructionsAvecSitesAApprendre(ligneEcrite.instructions, apprendre.sites, apprendre.fiches),
+      donnees: { ...ligneEcrite.donnees, sites_a_apprendre: apprendre.sites } };
   }
   // Tâche à former (créatrice seule) : la consigne d'apprentissage passe en tête, et la mission le garde dans ses données
   if (aFormer) {

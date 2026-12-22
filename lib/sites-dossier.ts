@@ -5,7 +5,8 @@
 // d'accès (acces.id) partent dans la mission, jamais un identifiant de connexion ni un mot de passe.
 // Fonctions pures : aucune lecture de base ici (lecture et message : lib/savoirs.ts, sitesDuDossierPourMission).
 import { PARCOURS } from "./departs";
-import { accesDeLaFiche, memeSite, siteNomme, type AccesConnu, type VersionAction } from "./versions-action";
+import { accesDeLaFiche, memeSite, methodeDuCanal, siteNomme, type AccesConnu, type ChoixDeVersion, type VersionAction } from "./versions-action";
+import type { SiteAApprendre } from "./robot-confirmation";
 import type { OperationsMission } from "./garde-mission";
 
 /** Les opérations qui se font chez la plateforme ou la mutuelle : prise en charge, dérogation, facturation, paiements. */
@@ -97,4 +98,54 @@ export function ligneSitesDuDossier(noms: { plateformes: readonly string[]; mutu
     ? "accès enregistré dans « Sites & accès » ; une tâche de prise en charge, de facturation, de paiement ou de contrôle lancée maintenant sur ce dossier l'emporte"
     : "aucun accès enregistré dans « Sites & accès »"}`);
   return lignes.length ? `Sites de ce dossier :\n${lignes.join("\n")}` : "Sites de ce dossier : aucune plateforme ni mutuelle nommée.";
+}
+
+/** La réponse du magasin (ou de la norme) pour un site : « plateforme-<nom>.<clé> », la clé exacte d'abord, sinon le même site. */
+function reponseDuSite(reponses: Readonly<Record<string, string>>, nom: string, cle: string): string {
+  const plat = (x: string) => x.toLowerCase().normalize("NFD").replace(/[^a-z0-9]/g, "");
+  const cles = Object.keys(reponses).filter((k) => k.startsWith("plateforme-") && k.endsWith(`.${cle}`));
+  const sujet = (k: string) => k.slice("plateforme-".length, -(cle.length + 1));
+  const k = cles.find((x) => plat(sujet(x)) === plat(nom)) ?? cles.find((x) => memeSite(sujet(x), nom));
+  return k ? String(reponses[k] ?? "").trim() : "";
+}
+
+/**
+ * Les sites du dossier qu'aucune version utilisable n'a encore appris, pour les actions de la mission qui ont des
+ * versions par plateforme ou mutuelle : la version du site n'existe pas, ou elle existe sans étapes. Une version écartée
+ * pour une autre raison (« depuis mon logiciel », « par e-mail », « Je ne l'utilise pas ») ne compte pas : la mission ne
+ * va pas sur ce site. La plateforme du dossier d'abord ; une mutuelle seulement sans plateforme nommée et si le magasin
+ * a répondu qu'elle passe « Par son site, en direct ». Le filtre « le magasin a l'accès » se fait ensuite
+ * (lib/savoirs.ts) : un site sans accès est déjà signalé par « Ajoutez l'accès … ».
+ */
+export function sitesNonAppris(o: {
+  actions: readonly { id: string; titre: string; choix: ChoixDeVersion | undefined }[];
+  versions: readonly VersionAction[]; magasin: string; logiciels?: readonly string[];
+  plateformes: readonly string[]; mutuelles?: readonly string[]; reponses?: Readonly<Record<string, string>>;
+}): SiteAApprendre[] {
+  const reponses = o.reponses ?? {};
+  const plateformes = o.plateformes.filter(siteNomme);
+  const visees = plateformes.length ? plateformes : (o.mutuelles ?? []).filter((m) => siteNomme(m) && mutuelleEnDirect(m, reponses));
+  const plat = (x: string) => x.toLowerCase().normalize("NFD").replace(/[^a-z0-9]/g, "");
+  const meme = (a: string, b: string) => (plat(a).length > 1 && plat(a) === plat(b)) || memeSite(a, b);
+  const sites: SiteAApprendre[] = [];
+  for (const a of o.actions) {
+    if (a.choix?.raison === "nommee") continue;
+    const deSite = o.versions.filter((v) => v.competence_id === a.id && (v.magasin_id === null || v.magasin_id === o.magasin) && versionDeSite(v, o.logiciels ?? []));
+    if (!deSite.length) continue;
+    for (const nom of visees) {
+      const v = deSite.find((x) => x.magasin_id === o.magasin && meme(nom, x.plateforme)) ?? deSite.find((x) => meme(nom, x.plateforme));
+      if (v) {
+        // Version présente : seulement si elle est écartée faute d'étapes
+        const ecartee = a.choix?.ecartees.find((e) => e.plateforme === v.plateforme);
+        if (!ecartee || !/pas encore d'étapes/.test(ecartee.motif)) continue;
+      } else {
+        const m = methodeDuCanal(reponseDuSite(reponses, nom, "canal"));
+        if (m === "logiciel" || m === "email" || m === "non_utilise") continue;
+      }
+      const plateforme = v?.plateforme ?? nom.trim();
+      const noms = [nom.trim(), plateforme].filter((x, i, l) => x && l.findIndex((y) => plat(y) === plat(x)) === i);
+      sites.push({ plateforme, noms, action_id: a.id, action: a.titre, version_id: v?.methode_id ?? null, fiche: v?.fiche ?? null });
+    }
+  }
+  return sites;
 }

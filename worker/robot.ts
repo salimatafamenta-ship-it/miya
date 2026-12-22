@@ -50,6 +50,10 @@ import {
 import { estFacture, factureDejaJointe, factureFournie, idsDuLogiciel, ouvreNouveauMessage, refusAbandonSansFacture, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
 import { piecesALaReprise } from "../lib/pieces-reprise";
 import { estBoutonFacturationPortail, journalRefusFacturationPortail, messageRefusFacturationPortail, regleDeMission, surSiteDeLaPlateforme } from "../lib/facturation-portail";
+import {
+  confirmationDe, confirmationUtilisee, decisionSiteAApprendre, journalConfirmerDabord, journalDemande, messageConfirmerDabord,
+  messageReponsePourIA, noteDemande, nouvelleConfirmation, raisonAttenteConfirmation, raisonNonValidee, sitesAApprendreDe, type Confirmation,
+} from "../lib/robot-confirmation";
 import { etapeDeLaQuestion, rappelQuestion, suiteAttente, textesQuestion, type Question } from "../lib/robot-question";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
 import { chargerDefautsPlateformes } from "../lib/cartes-plateformes";
@@ -123,6 +127,8 @@ const MODE: "cloud" | "local" = JUMELE || process.env.ROBOT_MODE === "local" ? "
 const PROFIL_CHROME = process.env.CHROME_PROFIL
   ?? (JUMELE ? path.join(DOSSIER_MIYA, "chrome-profil") : path.join(homedir(), "OptiqueAgents", "chrome-profil"));
 const PRISE_EN_MAIN_MAX_MIN = 15;
+/** « Je valide ? » : temps d'attente de la réponse avant de libérer le robot (la mission attend ensuite sans le bloquer). */
+const CONFIRMATION_MAX_MIN = 15;
 // Avec la session du magasin (Robot Miya), la colonne des mots de passe chiffrés n'est pas lisible
 const COLONNES_ACCES = (JUMELE ? "id, owner_id, nom, type, url, identifiant, consignes, created_at, interface" : "*") as "*";
 // Règle générale : le navigateur se présente toujours comme en France (heure, langue, position),
@@ -389,6 +395,18 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
     },
   },
   {
+    name: "demander_confirmation",
+    description: "« Je valide ? » : sur un site pas encore appris, juste AVANT le clic qui envoie, valide, signe ou facture, " +
+      "dis à l'opticien en une ou deux lignes ce qui va être envoyé. La mission attend sa réponse (sans se terminer) : " +
+      "« Valider » : tu fais ce clic une seule fois et tu continues ; « Ne pas valider » : rien n'est envoyé, la mission s'arrête. " +
+      "Sans réponse, tu n'envoies jamais.",
+    input_schema: {
+      type: "object",
+      properties: { envoi: { type: "string", description: "Ce qui va être envoyé, en une ou deux lignes (ex. « Facture n° 5438 du 22/12, 180 € à la charge de la plateforme »)." } },
+      required: ["envoi"], additionalProperties: false,
+    },
+  },
+  {
     name: "lire_documentation",
     description: "Ouvre un document de la documentation de la plateforme (liste « Documentation de la plateforme », identifiant entre crochets). " +
       "Un PDF t'est joint en entier ; une page web t'est renvoyée en texte. N'ouvre que celui qui t'aide pour l'étape en cours.",
@@ -652,6 +670,10 @@ async function executerMission(m: MissionAvecBail) {
   // Plateforme où l'opticien facture lui-même (« Qui facture sur le portail », La norme) : écrite par le site dans
   // donnees.facturation_portail (ou lue dans la consigne des instructions). Sur son portail, aucun clic de facturation.
   const reglePortail = regleDeMission(donnees, m.instructions);
+  // Site pas encore appris (aucune version utilisable pour la plateforme du dossier) : écrit par le site dans
+  // donnees.sites_a_apprendre (ou lu dans la consigne). Sur ce site, le clic qui envoie attend « Valider » (« Je valide ? »).
+  const sitesAApprendre = sitesAApprendreDe(donnees, m.instructions);
+  let confirmation: Confirmation | null = demo ? null : confirmationDe(donnees);
   const parcours = typeof donnees.savoir_faire_id === "string" ? donnees.savoir_faire_id : null;
   const validationReprise = validationALaReprise(donnees.validation_geste, new Date().toISOString());
   if (validationReprise.change && !demo) {
@@ -978,6 +1000,8 @@ async function executerMission(m: MissionAvecBail) {
   let aValider: ArretValidation | null = null;
   let arretGarde = false;           // plusieurs gestes refusés : la mission s'arrête, « préparée »
   let questionLiberee: Question | null = null; // question restée sans réponse : la mission attend, la file est libérée
+  let confirmationLiberee = false;  // « Je valide ? » resté sans réponse : la mission attend, la file est libérée
+  let confirmationRefusee = false;  // « Ne pas valider » : rien n'est envoyé, la mission s'arrête
   let apresMotDePasse = false;      // le robot vient de saisir le mot de passe (le bouton suivant est celui de la connexion)
   let modification = false;         // une modification de demande est en cours sur la plateforme
   let guetter = 0;                  // après un geste qui engage : guette l'écran de confirmation (preuve)
@@ -1070,13 +1094,22 @@ async function executerMission(m: MissionAvecBail) {
       await diffuser();
       return messageRefusFacturationPortail(reglePortail, cible.libelle);
     }
+    // Site pas encore appris : le clic qui envoie, valide, signe ou facture attend « Valider » (demander_confirmation)
+    const apprendre = decisionSiteAApprendre({ sites: sitesAApprendre, site, pageUrl: page.url(), cible, apresMotDePasse, confirmation });
+    if (apprendre.action === "confirmer") {
+      journal.push({ t: new Date().toISOString(), texte: journalConfirmerDabord(apprendre.site, cible.libelle) });
+      await diffuser();
+      return messageConfirmerDabord(apprendre.site, cible.libelle);
+    }
     // Nouveau message dans la messagerie : il n'a pas encore la facture, il faudra la joindre avant « Envoyer »
     if (factureJointe && site.type === "email" && ouvreNouveauMessage(cible.libelle)) noterFactureJointe(false);
     const geste = gesteEngageant({
       libelle: cible.libelle, ecran: cible.ecran, connexion: cible.connexion, apresMotDePasse,
       typeSite: site.type, typeMission: m.type, parcours, titreMission: m.titre, modification, facturation,
     });
-    const regles = { parametres: parametresMagasin, autonomie: autonomieMagasin, sansEnvoi, vente: autorisationsVente, validees: [...validees], dejaTentees: [...dejaTentees] };
+    // « Valider » de l'opticien sur ce clic : il vaut aussi validation de l'opération (jamais contre « Jamais Miya »)
+    const regles = { parametres: parametresMagasin, autonomie: autonomieMagasin, sansEnvoi, vente: autorisationsVente,
+      validees: [...validees, ...(apprendre.confirme && geste ? geste.operations : [])], dejaTentees: [...dejaTentees] };
     const cle = `${site.nom}|${cible.libelle.trim().toLowerCase()}|${page.url().split("#")[0]}`;
     const unique = !!geste?.sur && geste.operations.some((o) => OPERATIONS_UNIQUES.includes(o));
     const verdict = deciderGeste(geste, { ...regles, clics, dejaClique: unique && envoisCliques.has(cle) });
@@ -1096,6 +1129,12 @@ async function executerMission(m: MissionAvecBail) {
     }
     if (verdict.action === "continuer") {
       apresMotDePasse = false;
+      // La validation a servi à ce clic : un autre envoi demandera de nouveau « Je valide ? »
+      if (apprendre.confirme && confirmation) {
+        confirmation = confirmationUtilisee(confirmation, t);
+        donnees.confirmation = confirmation;
+        if (!geste) await db.from("missions").update({ donnees }).eq("id", m.id);
+      }
       if (site.type === "portail_mutuelle" && /\bmodifi/i.test(cible.libelle)) modification = true;
       if (geste) {
         const fait: GesteFait = { t, operations: geste.operations, libelle: cible.libelle, site: site.nom, sur: geste.sur };
@@ -1320,6 +1359,52 @@ async function executerMission(m: MissionAvecBail) {
     return gestes.length
       ? `L'opticien a repris la main (« ${raison} ») et a fait, dans l'ordre :\n- ${gestes.join("\n- ")}\nIl t'a rendu la main. Prends une capture d'écran et continue la mission là où il l'a laissée.`
       : "L'opticien n'a rien fait pendant la prise en main. Prends une capture d'écran ; si tu es toujours bloqué, utilise besoin_humain.";
+  };
+
+  /**
+   * « Je valide ? » : Miya dit ce qui va être envoyé, la mission attend la réponse de l'opticien (boutons « Valider » et
+   * « Ne pas valider » de la vue en direct, de la page de la mission et du dossier), sans se terminer. Sans réponse
+   * après CONFIRMATION_MAX_MIN minutes, la mission attend sans bloquer les autres dossiers ; rien n'est envoyé.
+   */
+  const demanderConfirmation = async (envoi: string): Promise<string> => {
+    const demande = nouvelleConfirmation(envoi, site.nom, new Date().toISOString());
+    confirmation = demande;
+    donnees.confirmation = demande;
+    await db.from("missions").update({ donnees }).eq("id", m.id);
+    journal.push({ t: demande.demandee_le, texte: journalDemande(demande) });
+    await diffuser();
+    const creee = await creerTache(db, m.owner_id, {
+      dossier_id: m.dossier_id, type: "validation", source: "agent", titre: `Je valide ? ${m.titre}`,
+      detail: `${demande.envoi}\nRépondez « Valider » ou « Ne pas valider » dans la page de la mission. Sans votre réponse, rien ne part.`,
+      lien: { mission_id: m.id },
+    }, { remplacerEtat: true }).catch(() => ({ id: null }));
+    await noter(m, noteDemande(demande, m.titre));
+    const limite = Date.now() + CONFIRMATION_MAX_MIN * 60_000;
+    let tours = 0;
+    while (Date.now() < limite) {
+      const { data: lue } = await db.from("missions").select("statut, donnees").eq("id", m.id).maybeSingle();
+      if (lue?.statut === "annulee") { arrete = true; return "Mission arrêtée par l'opticien. N'agis plus."; }
+      const reponse = confirmationDe(lue?.donnees);
+      if (reponse && reponse.demandee_le === demande.demandee_le && (reponse.etat === "validee" || reponse.etat === "refusee")) {
+        confirmation = reponse;
+        donnees.confirmation = reponse;
+        if (creee.id) await db.from("taches").update({ statut: "fait" }).eq("id", creee.id);
+        if (reponse.etat === "refusee") {
+          confirmationRefusee = true;
+          journal.push({ t: new Date().toISOString(), texte: raisonNonValidee(reponse) });
+        } else {
+          journal.push({ t: new Date().toISOString(), texte: `Vous avez validé : Miya fait le dernier clic.${reponse.commentaire ? ` (« ${reponse.commentaire} »)` : ""}` });
+        }
+        await diffuser();
+        return messageReponsePourIA(reponse);
+      }
+      if (++tours % 5 === 0) await diffuser();
+      await page.waitForTimeout(2000);
+    }
+    confirmationLiberee = true;
+    journal.push({ t: new Date().toISOString(), texte: "Pas de réponse pour l'instant : rien n'est parti. Miya enregistre où elle en est et passe aux autres dossiers ; elle reprendra dès votre réponse." });
+    await diffuser();
+    return "Pas de réponse de l'opticien : la mission attend sa réponse. N'envoie rien et n'agis plus.";
   };
 
   /** Démonstration → procédure pas à pas, réutilisable (sans donnée personnelle). */
@@ -1832,6 +1917,9 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         (gestesEngages.some((g) => !verifieLe || g.t > verifieLe) ? "Lors d'une exécution précédente, un bouton d'envoi a déjà été cliqué pour ce dossier. " : "") +
         "Avant tout, consulte son état sur le site (liste ou suivi des demandes, historique des commandes). S'il apparaît comme reçu, ne le refais pas : " +
         "relève son numéro et son état. Le robot t'arrêtera avant tout nouvel envoi pour demander la validation de l'opticien.\n\n" : "") +
+      (confirmation?.etat === "validee" ? `« JE VALIDE ? » : l'opticien a répondu « Valider » pour : ${confirmation.envoi}` +
+        `${confirmation.commentaire ? ` (son commentaire : « ${confirmation.commentaire} »)` : ""}. Retourne sur cet écran, vérifie que rien n'a ` +
+        "changé et que rien n'est déjà parti, puis fais ce clic une seule fois, sans redemander.\n\n" : "") +
       (validees.size ? `VALIDATION DE L'OPTICIEN : il a validé « ${[...validees].map(libelleOperation).join(", ")} » pour cette mission. ` +
         "Vérifie d'abord à l'écran que rien n'a changé et que rien n'est déjà parti, puis fais ce geste une seule fois.\n\n" : "");
     const messages: Anthropic.MessageParam[] = [{
@@ -1863,7 +1951,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       plancher = e.vers; etat.niveau = e.vers; etat.tours = 0; etat.echecsDeSuite = 0;
       return true;
     };
-    for (let tour = 0; tour < maxTours && !fin && !humain && !manquant && !aValider && !arretGarde && !questionLiberee; tour++) {
+    for (let tour = 0; tour < maxTours && !fin && !humain && !manquant && !aValider && !arretGarde && !questionLiberee && !confirmationLiberee && !confirmationRefusee && !arrete; tour++) {
       // Ce que l'opticien a dit ou demandé pendant que Claude travaillait
       const { data: etatMissionCourante } = await db.from("missions").select("statut").eq("id", m.id).maybeSingle();
       if (etatMissionCourante?.statut === "annulee") { arrete = true; break; }
@@ -1951,7 +2039,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         "(capture d'écran ou lire_page), puis agis ; l'outil onglets permet de revenir à un autre onglet.";
       for (const a of appels) {
         // Arrêt décidé par un garde-fou, ou question laissée à l'opticien : plus rien n'est exécuté dans ce tour
-        if (aValider || arretGarde || questionLiberee) {
+        if (aValider || arretGarde || questionLiberee || confirmationLiberee || confirmationRefusee || arrete) {
           resultats.push({ type: "tool_result", tool_use_id: a.id, ...(a.toolset_name === "computer" ? { toolset_name: "computer" } : {}),
             is_error: true, content: "Non exécuté : la mission s'arrête ici." });
           continue;
@@ -2237,6 +2325,17 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             relireApres = -1; derniereLecture = null;
             break;
           }
+          case "demander_confirmation": {
+            // « Préparer sans envoyer » : rien ne part, il n'y a rien à valider
+            if (sansEnvoi) {
+              texte = "Pas de confirmation : en mode « Préparer sans envoyer », rien ne part et Miya prévient elle-même l'opticien. " +
+                "Prends une capture du dernier écran puis appelle terminer_mission (succes = true) en décrivant ce qui est prêt.";
+              break;
+            }
+            texte = await demanderConfirmation(String(a.input.envoi ?? ""));
+            relireApres = -1; derniereLecture = null;
+            break;
+          }
           case "choisir_pieces": {
             const noms = Array.isArray(a.input.noms) ? a.input.noms.map(String) : [];
             const { trouves, inconnus } = trouverPieces(fichiers, noms);
@@ -2394,6 +2493,33 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         statut: "annulee", resultat: { raison: "Arrêtée par l'opticien" }, journal, capture, updated_at: new Date().toISOString(),
       }).eq("id", m.id);
       await noter(m, `Mission « ${m.titre} » arrêtée par l'opticien.`);
+      return;
+    }
+    // « Ne pas valider » : rien n'est parti, la mission s'arrête et dit pourquoi
+    if (confirmationRefusee && confirmation) {
+      const raison = raisonNonValidee(confirmation);
+      await db.from("missions").update({
+        statut: "annulee", donnees, resultat: { raison, mesures }, journal, capture, updated_at: new Date().toISOString(),
+      }).eq("id", m.id);
+      await noter(m, `Mission « ${m.titre} » : ${raison}`);
+      return;
+    }
+    // « Je valide ? » sans réponse : la mission attend la réponse sur ce dernier écran, sans bloquer les autres dossiers
+    if (confirmationLiberee && confirmation) {
+      const maintenant = new Date().toISOString();
+      const raison = raisonAttenteConfirmation(confirmation);
+      const etape = etapeDeLaQuestion({ site: confirmation.site || site.nom, titrePage: await page.title().catch(() => "") });
+      const repriseConfirmation = memoriserReprise(raison, {
+        journal, telecharges, consignes: [...(reprise?.consignes ?? []), ...consignes],
+        sensibles: [...(reprise?.sensibles ?? []), ...sensibles], tours: (reprise?.tours ?? 0) + toursFaits,
+        gestes: gestesReprise, du_logiciel: duLogiciel, question: { texte: raison, etape, posee_le: confirmation.demandee_le },
+      });
+      const { error } = await db.from("missions").update({
+        statut: "besoin_humain", donnees: { ...donnees, reprise: repriseConfirmation },
+        resultat: { raison, etape, confirmation: confirmation.envoi, mesures }, journal, capture, updated_at: maintenant,
+      }).eq("id", m.id);
+      if (error) throw new Error(`État d'attente non enregistré : ${error.message}`);
+      await tache(m, `Je valide ? ${m.titre}`, `${raison}\nÉtape : ${etape}`);
       return;
     }
 

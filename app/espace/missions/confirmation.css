@@ -1,0 +1,6 @@
+/* « Je valide ? » dans l'écran en direct d'une mission (ConfirmationMission.tsx) */
+.confirmation-miya { border: 1px solid var(--border); min-width: 0; }
+.confirmation-miya h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 18px; }
+.confirmation-miya .confirmation-envoi { margin: 0; font-weight: 500; overflow-wrap: anywhere; white-space: pre-line; }
+.confirmation-miya .confirmation-commentaire textarea { width: 100%; min-width: 0; resize: vertical; }
+.confirmation-miya .actions-ligne { flex-wrap: wrap; }

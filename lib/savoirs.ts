@@ -3,8 +3,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { creerTache } from "@/lib/taches-ecriture";
 
 import { blocRegles, etapesDe, procedureDepuisEtapes, sitesComplementairesDe, type MiniTache } from "@/lib/taches-miya";
-import { choisirVersion, lignesRegles, marquerNonUtilises, reponsesDesFiches, type AccesConnu, type VersionAction } from "@/lib/versions-action";
-import { accesDesSitesDuDossier, emporteSitesDuDossier, messageAccesDossierManquant, versionDeSite } from "@/lib/sites-dossier";
+import { accesDeLaFiche, choisirVersion, lignesRegles, marquerNonUtilises, reponsesDesFiches, siteNomme, type AccesConnu, type ChoixDeVersion, type VersionAction } from "@/lib/versions-action";
+import { accesDesSitesDuDossier, emporteSitesDuDossier, messageAccesDossierManquant, sitesNonAppris, versionDeSite } from "@/lib/sites-dossier";
+import { instructionsAvecSitesAApprendre, lignesDeLaFiche, methodesSansSitesAApprendre, type SiteAApprendre } from "@/lib/robot-confirmation";
+import { memePlateforme } from "@/lib/facturation-portail";
 import { avecReglagesDeBase, demanderSiNouveau, type Connaissances } from "@/lib/connaissances-serveur";
 import { chargerDefautsPlateformes, chargerFacturationPortail } from "@/lib/cartes-plateformes";
 import { donneesAvecReglePortail, instructionsAvecFacturationPortail, regleFacturationPortail, type ReglePortail } from "@/lib/facturation-portail";
@@ -58,6 +60,8 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string, ch
   const methodes: { action: string; texte: string }[] = [];
   // Les versions lues (pour savoir ensuite si une action utilisée a des versions par plateforme ou mutuelle)
   let versionsLues: VersionAction[] = [];
+  // Le choix de version de chaque action (pour trouver ensuite les sites du dossier qu'aucune version n'a appris)
+  const choixParAction = new Map<string, ChoixDeVersion>();
   if (choix) {
     // « fiche » dit si la version est celle d'un logiciel, d'une plateforme ou d'une mutuelle ; avant la mise à jour
     // de la base qui l'ajoute, la lecture se fait sans elle
@@ -69,6 +73,7 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string, ch
         plateformes: choix.plateformes, mutuelles: choix.mutuelles, acces: choix.acces, logiciels: choix.logiciels,
         siteAction: action.site, reponses: choix.reponses,
       }, (m) => (minis.get(m)?.etapes.length ?? 0) > 0);
+      choixParAction.set(id, c);
       for (const e of c.ecartees) methodes.push({ action: id, texte: `« ${action.titre} » : la version ${e.plateforme} n'est pas suivie, car ${e.motif}.` });
       const v = c.version;
       const version = v ? minis.get(v.methode_id) : undefined;
@@ -100,8 +105,14 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string, ch
   // Une action utilisée qui a des versions par plateforme ou mutuelle : la mission emporte les sites du dossier
   const versionsParSite = versionsLues.some((v) => utilisees.has(v.competence_id) && (v.magasin_id === null || v.magasin_id === choix?.magasin)
     && versionDeSite(v, choix?.logiciels ?? []));
+  // Sites du dossier qu'aucune version n'a appris (version absente ou sans étapes) : la mission suivra leur fiche
+  const nonAppris = choix ? sitesNonAppris({
+    actions: [...utilisees].map((id) => ({ id, titre: minis.get(id)?.titre ?? "", choix: choixParAction.get(id) })),
+    versions: versionsLues, magasin: choix.magasin, logiciels: choix.logiciels, plateformes: choix.plateformes, mutuelles: choix.mutuelles,
+    reponses: choix.reponses,
+  }) : [];
   return {
-    procedure, sites: [...sites], accesIds: [...accesIds],
+    procedure, sites: [...sites], accesIds: [...accesIds], nonAppris,
     versions: versions.filter((v) => utilisees.has(v.action)).map((v) => v.texte),
     methodes: methodes.filter((m) => utilisees.has(m.action)).map((m) => m.texte), declencheur: (sf.declencheur as string | null) ?? null,
     versionsParSite };
@@ -114,12 +125,41 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string, ch
  */
 export async function sitesDuDossierPourMission(db: SupabaseClient, ownerId: string, o: {
   noms: { plateformes: readonly string[]; mutuelles: readonly string[] }; parametres: Record<string, unknown> | null; dejaPris: readonly string[];
-}): Promise<{ ids: string[]; manquants: string[] }> {
-  if (!o.noms.plateformes.length && !o.noms.mutuelles.length) return { ids: [], manquants: [] };
+}): Promise<{ ids: string[]; manquants: string[]; trouves: string[] }> {
+  if (!o.noms.plateformes.length && !o.noms.mutuelles.length) return { ids: [], manquants: [], trouves: [] };
   const { data, error } = await db.from("acces").select("id, nom, type, url").eq("owner_id", ownerId).order("created_at");
-  if (error) return { ids: [], manquants: [] };
+  if (error) return { ids: [], manquants: [], trouves: [] };
   const reponses = reponsesDesFiches(o.parametres?.connaissances);
-  return accesDesSitesDuDossier(marquerNonUtilises((data ?? []) as AccesConnu[], reponses), o.noms, o.dejaPris, reponses);
+  const liste = marquerNonUtilises((data ?? []) as AccesConnu[], reponses);
+  // Les noms du dossier dont le magasin a un accès utilisable (pour les sites pas encore appris)
+  const sitesMagasin = liste.filter((a) => a.type !== "logiciel" && a.type !== "email");
+  const trouves = [...o.noms.plateformes, ...o.noms.mutuelles].filter((n) => siteNomme(n) && accesDeLaFiche(sitesMagasin, { nom: n }).some((a) => !a.indisponible));
+  return { ...accesDesSitesDuDossier(liste, o.noms, o.dejaPris, reponses), trouves };
+}
+
+/**
+ * Les sites pas encore appris d'une mission (procedureComplete, nonAppris) dont le magasin a l'accès (« trouves »), avec
+ * les réponses utiles de leur fiche (réponses du magasin et de la norme, mises à plat : reponsesDesFiches). Les libellés
+ * des champs de la norme sont lus s'ils sont lisibles ; sinon la clé sert de libellé. Jamais un secret.
+ */
+export async function sitesAApprendrePourMission(db: SupabaseClient, nonAppris: readonly SiteAApprendre[] | undefined, trouves: readonly string[],
+  reponses: Readonly<Record<string, string>>): Promise<{ sites: SiteAApprendre[]; fiches: Record<string, string[]> }> {
+  const plat = (x: string) => x.toLowerCase().normalize("NFD").replace(/[^a-z0-9]/g, "");
+  const sites = (nonAppris ?? []).filter((s) => s.noms.some((n) => trouves.some((t) => plat(t) === plat(n) || memePlateforme(t, n))))
+    .map((s) => ({ ...s, noms: [...s.noms, ...trouves.filter((t) => s.noms.some((n) => plat(t) === plat(n) || memePlateforme(t, n)))]
+      .filter((x, i, l) => l.findIndex((y) => plat(y) === plat(x)) === i) }));
+  if (!sites.length) return { sites: [], fiches: {} };
+  const libelles: Record<string, string> = {};
+  try {
+    const { data } = await db.from("champs_norme").select("cle, nom, genre").in("genre", ["plateforme", "mutuelle"]);
+    for (const c of (data ?? []) as { cle: string; nom: string }[]) if (c.cle && c.nom && !libelles[c.cle]) libelles[c.cle] = c.nom;
+  } catch { /* libellés illisibles : la clé sert de libellé */ }
+  const fiches: Record<string, string[]> = {};
+  for (const s of sites) {
+    if (fiches[s.plateforme]) continue;
+    fiches[s.plateforme] = s.noms.map((n) => lignesDeLaFiche(n, reponses, libelles)).find((l) => l.length) ?? [];
+  }
+  return { sites, fiches };
 }
 
 /** « Ajoutez l'accès … dans Sites & accès » dans la conversation du dossier, une seule fois par site et par dossier. */
@@ -239,6 +279,9 @@ export async function missionDepuisSavoir(
     ? await sitesDuDossierPourMission(db, ownerId, { noms, parametres, dejaPris: [...autresSet, ...(sf.acces_id ? [sf.acces_id] : [])] })
     : null;
   for (const id of sitesDossier?.ids ?? []) autresSet.add(id);
+  // Site du dossier qu'aucune version n'a appris, dont le magasin a l'accès : « suivez sa fiche » en tête des instructions,
+  // et la règle dans donnees pour le garde-fou du robot (« Je valide ? » avant le clic qui envoie)
+  const apprendre = sitesDossier ? await sitesAApprendrePourMission(db, complete?.nonAppris, sitesDossier.trouves, reponses) : null;
   // Mission de facturation : la messagerie du magasin, pour envoyer la facture (sauf « Je m'en occupe » pour cet envoi)
   const autres = await autresAvecMessagerie(db, ownerId, {
     type: "executer_savoir_faire", titre: sf.titre, donnees: { savoir_faire_id: sf.id, ...(choixVente ? { vente: choixVente } : {}) },
@@ -254,12 +297,12 @@ export async function missionDepuisSavoir(
     owner_id: ownerId, acces_id: sf.acces_id, autres_acces_ids: autres, type: "executer_savoir_faire", dossier_id: dossierId,
     document_ids: pieces,
     titre: sf.titre,
-    instructions: instructionsAvecFacturationPortail(instructionsSavoir({
+    instructions: instructionsAvecSitesAApprendre(instructionsAvecFacturationPortail(instructionsSavoir({
       titre: sf.titre, procedure: [options.pointDeDepart?.consigne, complete?.procedure || sf.procedure].filter(Boolean).join("\n"), contexte: texte, source: contexte ? "opticien" : "dossier",
-      autorisations: garde?.consignes, methodes: complete?.methodes,
-    }), portail),
+      autorisations: garde?.consignes, methodes: methodesSansSitesAApprendre(complete?.methodes, apprendre?.sites ?? []),
+    }), portail), apprendre?.sites ?? [], apprendre?.fiches),
     donnees: { savoir_faire_id: sf.id, origine, ...(choixVente ? { vente: choixVente } : {}), ...(complete?.versions.length ? { versions: complete.versions } : {}),
-      ...(portail ? { facturation_portail: portail } : {}) },
+      ...(portail ? { facturation_portail: portail } : {}), ...(apprendre?.sites.length ? { sites_a_apprendre: apprendre.sites } : {}) },
     statut: garde ? garde.statut : "en_attente",
   }).select("id").single();
   // Deux clics sur la même étape : la mission existe déjà sous cet identifiant, c'est elle qui est suivie

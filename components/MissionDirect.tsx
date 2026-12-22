@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { envoyerCommande, etatMission, relancerMission, type EtatMission } from "@/app/espace/actions";
 import { libelleMissionPrevue } from "@/app/espace/missions/prevue-actions";
+import { ConfirmationMission } from "@/app/espace/missions/ConfirmationMission";
 
 const STATUT: Record<string, string> = {
   a_valider: "À valider", en_attente: "Miya se prépare…", en_cours: "En direct — Miya travaille",
@@ -258,6 +259,9 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
           </div>
         </div>
       )}
+
+      {/* « Je valide ? » : sur un site pas encore appris, Miya attend votre réponse avant le dernier clic */}
+      <ConfirmationMission id={id} maj={etat.maj} statut={etat.statut} />
 
       <div className={`direct-grille${journalOuvert ? "" : " direct-grille-compacte"}`}>
         <div className={`ecran ${aLaMain ? "pilotable" : ""}`}>
