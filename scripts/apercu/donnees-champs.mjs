@@ -30,7 +30,8 @@ export function scenarioChamps({ owner, id, il }) {
       numero_vente: "10001",
       saisies_opticien: { numero_vente: { le: il(0.2), valeur: "10001" } },
     }),
-    dossier(2, "Alice EXEMPLE", "Lentilles", "pec_a_faire", {
+    // Comme l'exemple de l'opticienne (sans rien en recopier) : « À facturer », accord reçu, lentilles pas encore commandées
+    dossier(2, "Alice EXEMPLE", "Lentilles", "a_facturer", {
       mutuelle: "Mutuelle Exemple", numero_vente: "10002", lentilles: "Lentilles mensuelles exemple", quantite_boites: "4", prix_unitaire: "37,50",
       montant_total: "150", part_mutuelle: "100", reste_a_charge: "50", statut_commande: "À commander",
     }),
@@ -44,5 +45,13 @@ export function scenarioChamps({ owner, id, il }) {
     note(3, 1, 29.8, "Étape : Devis → Commandé (commande n° CMD-0001 chez Verrier Exemple passée le 19/12/2026)."),
     note(4, 2, 5, "Miya a noté : Lentilles (produit) Lentilles mensuelles exemple, Quantité (boîtes) 4, Prix unitaire 37,50 €, Total TTC 150,00 € (lu dans le logiciel)."),
   ];
-  return { champs_dossier, dossiers, observations };
+  // Les demandes de prise en charge : lunettes envoyée avec preuve puis accordée (montant demandé connu), lentilles accordée
+  const pec = (n, dossier, o) => ({ id: id("f", 950 + n), owner_id: owner, dossier_id: D(dossier), organisme: "Mutuelle Exemple", plateforme: "Plateforme Exemple",
+    motif: null, created_at: il(3), updated_at: il(1), ...o });
+  const prises_en_charge = [
+    pec(1, 1, { numero_pec: "PEC-0001", montant_demande: 470, montant_accorde: 450, statut: "accordee", date_validite: "2027-02-18",
+      details: { etat_envoi: "envoye", preuve: { type: "numero", valeur: "PEC-0001", date: "2026-12-17T10:00:00Z" } } }),
+    pec(2, 2, { numero_pec: "PEC-0002", montant_demande: null, montant_accorde: 100, statut: "accordee", date_validite: "2027-03-01", details: {} }),
+  ];
+  return { champs_dossier, dossiers, observations, prises_en_charge };
 }
