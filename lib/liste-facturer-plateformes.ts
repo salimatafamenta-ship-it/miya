@@ -110,17 +110,36 @@ export const COLONNES_PDF = [
   { titre: "Délivrance", largeur: 62 }, { titre: "N° facture", largeur: 70 }, { titre: "Montant", largeur: 64 }, { titre: "Fait", largeur: 37.28 },
 ] as const;
 
-// Les polices standard ne couvrent que WinAnsi : le reste est remplacé ou retiré
-const propre = (s: string) => s.replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/[\u202f\u00a0]/g, " ")
-  .replace(/…/g, "...").replace(/[^\x20-\x7E\xA0-\xFF€]/g, "");
+// Les polices standard ne couvrent que WinAnsi (ASCII, Latin-1, et € Œ œ Š š Ÿ Ž ž) : une autre lettre accentuée perd
+// son accent (« Ł » devient « L »), jamais la lettre ; un signe inconnu est retiré.
+const WINANSI = /^[\x20-\x7E\xA0-\xFF€ŒœŠšŸŽž]$/;
+const LETTRES: Record<string, string> = { Ł: "L", ł: "l", Đ: "D", đ: "d", Ħ: "H", ħ: "h", ı: "i", Ŀ: "L", ŀ: "l", ŉ: "n", Ŧ: "T", ŧ: "t", ẞ: "SS" };
+export function propre(s: string): string {
+  const t = s.replace(/[’‘]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/[\u202f\u00a0]/g, " ").replace(/…/g, "...");
+  return [...t].map((c) => {
+    if (WINANSI.test(c)) return c;
+    if (LETTRES[c]) return LETTRES[c];
+    const base = c.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    return [...base].every((x) => WINANSI.test(x)) ? base : "";
+  }).join("");
+}
 
-/** Coupe le texte pour qu'il tienne dans la largeur donnée (« ... » à la fin). */
-function ajuste(t: string, police: PDFFont, taille: number, largeur: number): string {
+/**
+ * Le texte d'une cellule, sans jamais rien couper : à la taille donnée s'il tient, sinon en plus petit (jusqu'à 7 pt),
+ * sinon sur plusieurs lignes (aux espaces si possible). Un n° d'accord ou de facture reste entier, à recopier sur le portail.
+ */
+export function lignesCellule(t: string, police: PDFFont, taille: number, largeur: number): { taille: number; lignes: string[] } {
   const s = propre(t);
-  if (police.widthOfTextAtSize(s, taille) <= largeur) return s;
-  let r = s;
-  while (r.length > 1 && police.widthOfTextAtSize(`${r}...`, taille) > largeur) r = r.slice(0, -1);
-  return `${r.trimEnd()}...`;
+  for (let z = taille; z >= 7; z -= 0.5) if (police.widthOfTextAtSize(s, z) <= largeur) return { taille: z, lignes: [s] };
+  const lignes: string[] = [];
+  let ligne = "";
+  for (const mot of s.split(/(?<= )/)) {
+    for (const c of police.widthOfTextAtSize(mot, 7) <= largeur ? [mot] : [...mot]) {
+      if (ligne && police.widthOfTextAtSize(ligne + c, 7) > largeur) { lignes.push(ligne.trimEnd()); ligne = c.trimStart(); } else ligne += c;
+    }
+  }
+  if (ligne.trim()) lignes.push(ligne.trimEnd());
+  return { taille: 7, lignes };
 }
 
 /**
@@ -148,7 +167,7 @@ export async function pdfAFacturer(o: { magasin: string; date: string; groupes: 
   ecrire(`Liste du ${dateFr(o.date)} · ${total} facture${total > 1 ? "s" : ""} à facturer par vous sur le site de la plateforme. Cochez « Fait » au fur et à mesure.`, MARGE, 9, normal, GRIS);
   y -= 22;
 
-  const HAUT_LIGNE = 20;
+  const HAUT_LIGNE = 20, INTERLIGNE = 8.5;
   const entete = () => {
     page.drawRectangle({ x: MARGE, y: y - 6, width: LARGEUR - 2 * MARGE, height: HAUT_LIGNE, color: FOND });
     let x = MARGE;
@@ -165,18 +184,19 @@ export async function pdfAFacturer(o: { magasin: string; date: string; groupes: 
     y -= 18;
     entete();
     for (const l of g.lignes) {
-      if (y < MARGE + 30) { nouvellePage(); ecrire(`${g.plateforme} (suite)`, MARGE, 10, gras); y -= 16; entete(); }
       const valeurs = [l.client, dateFr(l.naissance), l.accord, dateFr(l.delivrance), l.numero, montantFr(l.montant)];
+      const cellules = valeurs.map((v, i) => lignesCellule(v || "-", i === 0 ? gras : normal, 9, COLONNES_PDF[i].largeur - 8));
+      const enPlus = (Math.max(...cellules.map((c) => c.lignes.length)) - 1) * INTERLIGNE;
+      if (y - enPlus < MARGE + 30) { nouvellePage(); ecrire(`${g.plateforme} (suite)`, MARGE, 10, gras); y -= 16; entete(); }
       let x = MARGE;
-      valeurs.forEach((v, i) => {
-        const c = COLONNES_PDF[i];
-        ecrire(ajuste(v || "-", i === 0 ? gras : normal, 9, c.largeur - 8), x + 4, 9, i === 0 ? gras : normal, v ? NOIR : GRIS);
-        x += c.largeur;
+      cellules.forEach((c, i) => {
+        c.lignes.forEach((t, k) => page.drawText(t, { x: x + 4, y: y - k * INTERLIGNE, size: c.taille, font: i === 0 ? gras : normal, color: valeurs[i] ? NOIR : GRIS }));
+        x += COLONNES_PDF[i].largeur;
       });
       // Case « Fait » à cocher sur papier
       page.drawRectangle({ x: x + 12, y: y - 2, width: 11, height: 11, borderColor: NOIR, borderWidth: 0.8 });
-      page.drawLine({ start: { x: MARGE, y: y - 7 }, end: { x: LARGEUR - MARGE, y: y - 7 }, thickness: 0.5, color: TRAIT });
-      y -= HAUT_LIGNE;
+      page.drawLine({ start: { x: MARGE, y: y - 7 - enPlus }, end: { x: LARGEUR - MARGE, y: y - 7 - enPlus }, thickness: 0.5, color: TRAIT });
+      y -= HAUT_LIGNE + enPlus;
     }
     y -= 12;
   }

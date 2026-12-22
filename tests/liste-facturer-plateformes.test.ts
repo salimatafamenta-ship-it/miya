@@ -2,9 +2,9 @@
 // aucun site, aucune base.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, StandardFonts } from "pdf-lib";
 import {
-  adressePlateforme, COLONNES_PDF, dateFr, groupesAFacturer, montantFr, nombreDossiersAFacturer, pdfAFacturer,
+  adressePlateforme, COLONNES_PDF, dateFr, groupesAFacturer, lignesCellule, montantFr, nombreDossiersAFacturer, pdfAFacturer, propre,
   type DossierLu, type FactureLue,
 } from "../lib/liste-facturer-plateformes";
 
@@ -82,4 +82,29 @@ test("PDF A4 : un bloc par plateforme, plusieurs pages si besoin, sans erreur su
   assert.equal(Math.round(height), 842);
   // Liste vide : un PDF d'une page qui le dit
   assert.equal((await PDFDocument.load(await pdfAFacturer({ magasin: "", date: "2026-12-22", groupes: [] }))).getPageCount(), 1);
+});
+
+test("PDF : aucun nom mutilé, aucun n° d'accord ou de facture coupé", async () => {
+  // Œ œ Š Ÿ Ž sont écrits ; une lettre que la police n'a pas perd seulement son accent
+  assert.equal(propre("LECŒUR Łukasz"), "LECŒUR Lukasz");
+  assert.equal(propre("Šimon Žižek, Ÿvette, Dvořák, Nguyễn"), "Šimon Žižek, Ÿvette, Dvorák, Nguyen");
+  assert.equal(propre("Éloïse Müller-Façade 12 €"), "Éloïse Müller-Façade 12 €");
+  const doc = await PDFDocument.create();
+  const police = await doc.embedFont(StandardFonts.Helvetica);
+  const largeur = COLONNES_PDF[2].largeur - 8;
+  // Court : une ligne à la taille normale
+  assert.deepEqual(lignesCellule("AC-778", police, 9, largeur), { taille: 9, lignes: ["AC-778"] });
+  // Long : plus petit, puis sur plusieurs lignes, mais jamais tronqué
+  for (const accord of ["2026-12-000123456789012", "2026-12-000123456789012-PEC-MERCER-PRO-SANTE-0001"]) {
+    const c = lignesCellule(accord, police, 9, largeur);
+    assert.equal(c.lignes.join(""), accord);
+    assert.ok(c.lignes.every((l) => police.widthOfTextAtSize(l, c.taille) <= largeur), accord);
+  }
+  const nom = lignesCellule("LECŒUR-DUPONT DE LA VILLARDIÈRE Marie-Ségolène", police, 9, COLONNES_PDF[0].largeur - 8);
+  assert.equal(nom.lignes.join(" "), "LECŒUR-DUPONT DE LA VILLARDIÈRE Marie-Ségolène");
+  // Le PDF se fabrique avec ces valeurs
+  const bytes = await pdfAFacturer({ magasin: "Optique Œillet", date: "2026-12-22", groupes: [{ plateforme: "Mercer Pro Santé", lignes: [
+    { factureId: "f1", dossierId: "d1", client: "LECŒUR Łukasz", naissance: "", accord: "2026-12-000123456789012", delivrance: "2026-12-22", numero: "FA-2026-000054389999", montant: 300 },
+  ] }] });
+  assert.equal((await PDFDocument.load(bytes)).getPageCount(), 1);
 });
