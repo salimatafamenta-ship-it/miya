@@ -7,7 +7,7 @@
 .facturer-plateformes .facturer-table th,
 .facturer-plateformes .facturer-table td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
 .facturer-plateformes .facturer-table thead th { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: none; white-space: nowrap; }
-.facturer-plateformes .facturer-table tbody th { font-weight: 600; }
+.facturer-plateformes .facturer-table tbody th { font-weight: 600; font-size: 14px; }
 .facturer-plateformes .facturer-table tbody th a { color: var(--text); }
 .facturer-plateformes .facturer-table .montant { text-align: right; white-space: nowrap; }
 .facturer-plateformes .facturer-table .fait { text-align: center; width: 48px; }
@@ -28,7 +28,7 @@
   .facturer-plateformes .facturer-table th,
   .facturer-plateformes .facturer-table td { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 0; text-align: right; min-width: 0; overflow-wrap: anywhere; }
   .facturer-plateformes .facturer-table th[data-label]::before,
-  .facturer-plateformes .facturer-table td[data-label]::before { content: attr(data-label); color: var(--muted); font-weight: 400; text-align: left; flex-shrink: 0; }
+  .facturer-plateformes .facturer-table td[data-label]::before { content: attr(data-label); color: var(--muted); font-weight: 400; font-style: normal; text-align: left; flex-shrink: 0; }
   .facturer-plateformes .facturer-table .fait { width: auto; }
   .facturer-plateformes .facturer-ligne-actions { justify-content: flex-start; padding-top: 10px; border-top: 1px solid var(--border); }
 }
@@ -39,12 +39,13 @@
   .facturer-plateformes .imprime-seulement { display: block; margin: 4px 0 0; color: #000; }
   .facturer-plateformes .page-sous { color: #000; }
   .facturer-plateformes .carte { box-shadow: none; border: 1px solid #999; padding: 12px; break-inside: auto; }
-  .facturer-plateformes .facturer-table thead { display: table-header-group; }
-  .facturer-plateformes .facturer-table tbody { display: table-row-group; }
-  .facturer-plateformes .facturer-table { display: table; font-size: 11pt; }
-  .facturer-plateformes .facturer-table tr { display: table-row; border: 0; padding: 0; margin: 0; break-inside: avoid; }
+  /* La page imprimée est étroite (A4) : les règles « téléphone » (tableau en cartes, ici et dans globals.css) sont annulées */
+  .facturer-plateformes .facturer-table thead { display: table-header-group; position: static; width: auto; height: auto; overflow: visible; clip: auto; }
+  .facturer-plateformes .facturer-table tbody { display: table-row-group; width: auto; }
+  .facturer-plateformes .facturer-table { display: table; width: 100%; font-size: 10pt; }
+  .facturer-plateformes .facturer-table tr { display: table-row; width: auto; border: 0; padding: 0; margin: 0; background: none; break-inside: avoid; }
   .facturer-plateformes .facturer-table th,
-  .facturer-plateformes .facturer-table td { display: table-cell; padding: 6px 4px; border-bottom: 1px solid #999; text-align: left; color: #000; }
+  .facturer-plateformes .facturer-table td { display: table-cell; width: auto; max-width: none !important; padding: 6px 4px; border-bottom: 1px solid #999; text-align: left; color: #000; font-size: 10pt; overflow-wrap: normal; }
   .facturer-plateformes .facturer-table th[data-label]::before,
   .facturer-plateformes .facturer-table td[data-label]::before { content: none; }
   .facturer-plateformes .facturer-table .montant { text-align: right; }

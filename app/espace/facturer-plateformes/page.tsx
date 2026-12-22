@@ -70,7 +70,7 @@ export default async function FacturerPlateformes() {
                   <td data-label="N° de facture">{l.numero}</td>
                   <td data-label="Montant" className={`montant${l.montant == null ? " valeur-absente" : ""}`}>{l.montant == null ? "non relevé" : montantFr(l.montant)}</td>
                   <td data-label="Fait" className="fait"><span className="case-papier" aria-label="À cocher sur papier" /></td>
-                  <td className="pas-imprime facturer-ligne-actions">
+                  <td data-label="" className="pas-imprime facturer-ligne-actions">
                     <FormulaireActionProtegee action={marquerFactureeSurPlateforme.bind(null, l.dossierId, l.factureId)} libelle={`Facturé sur ${g.plateforme}`}
                       attente="Enregistrement…" bouton="btn secondaire petit" className="facturer-etape2">
                       <input type="hidden" name="envoyee_le" value={aujourdhui} />
