@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
+import { ArrowLeftRight, Check, ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import { Fragment, isValidElement, useActionState, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { CAS_PARTICULIERS, raccourciVente, reglagesDuChoix, type ChoixPropose } from "@/lib/departs";
@@ -92,6 +92,10 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
   const choixLu = prerempli?.client.choix && departs.some((d) => d.id === prerempli.client.choix && d.disponible) ? prerempli.client.choix : "";
   const [page, setPage] = useState<IdPage>(donnees.pageInitiale ?? "depart.choix");
   const [choix, setChoix] = useState(choixLu || (donnees.choixInitial ?? ""));
+  // Tâche choisie par Miya d'après la conversation : à confirmer (« C'est bien cette tâche ») avant de préparer ou de
+  // confier, tant que l'opticien ne l'a pas choisie lui-même dans « Où en est le dossier ? »
+  const [choisiParOpticien, setChoisiParOpticien] = useState(false);
+  const [tacheConfirmee, setTacheConfirmee] = useState(false);
   const [commandePartie, setCommandePartie] = useState("");
   const [type, setType] = useState<string>(lu.type ?? "Lunettes");
   const [optique, setOptique] = useState<string>(lu.type_optique ?? TYPES_OPTIQUES[0]);
@@ -192,6 +196,8 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
   const estRA = lunettes && optique === TYPES_OPTIQUES[2];
   // Le choix tel que la créatrice l'a réglé (libellé, aide, ce qu'il demande), le même que le serveur contrôle
   const choisi = departs.find((d) => d.id === choix);
+  const parMiya = !!choixLu && choix === choixLu && !choisiParOpticien;
+  const aConfirmer = parMiya && !tacheConfirmee;
   const existant = existantDuChoix(choix, commandePartie);
   const sansMutuelle = couverture === COUVERTURES[3];
   const mutuelleConnue = o.mutuelles.find((m) => cle(m.nom) === cle(mutuelle));
@@ -236,6 +242,7 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
 
   function choisir(id: string) {
     setChoix(id);
+    setChoisiParOpticien(true);
     if (id !== "commande") setCommandePartie("");
   }
   function raccourci(id: string) {
@@ -622,8 +629,23 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
           </>)}
 
           {section("recapitulatif.lancement", <>
+            {/* La tâche en premier, en plus grand : c'est elle que Miya fera */}
+            <div className={`vente-recap-tache${parMiya ? " par-miya" : ""}`}>
+              <div className="vente-recap-tache-texte">
+                <span className="vente-recap-tache-titre">Tâche</span>
+                <strong>{choisi ? `${choisi.numero}. ${choisi.label}${choix === "commande" ? ` · ${commandePartie === "oui" ? "déjà partie" : commandePartie === "non" ? "à passer" : "je ne sais pas si elle est partie"}` : ""}` : <span className="muted">À choisir</span>}</strong>
+                {parMiya && <span className="chip attention">Choisie par Miya d’après votre message : vérifiez</span>}
+              </div>
+              <button type="button" className="btn secondaire" onClick={() => aller("depart.choix")}><ArrowLeftRight {...I} />Changer</button>
+              {parMiya && <>
+                <input type="hidden" name="choix_miya" value={choixLu} />
+                <label className="case vente-recap-tache-case">
+                  <input type="checkbox" name="tache_confirmee" checked={tacheConfirmee} onChange={(e) => setTacheConfirmee(e.target.checked)} />
+                  C’est bien cette tâche
+                </label>
+              </>}
+            </div>
             <dl className="vente-recap vente-recap-complet">
-              <Ligne titre="Tâche" valeur={choisi ? `${choisi.numero}. ${choisi.label}${choix === "commande" ? ` · ${commandePartie === "oui" ? "déjà partie" : commandePartie === "non" ? "à passer" : "je ne sais pas si elle est partie"}` : ""}` : ""} manque="À choisir" modifier={() => aller("depart.choix")} />
               <Ligne titre="Client" valeur={[v.nom?.toLocaleUpperCase("fr"), v.prenom].filter(Boolean).join(" ")} manque="Nom à saisir" modifier={() => aller("client.identite")} />
               <Ligne titre="Logiciel" valeur={h.logiciel} manque="Non renseigné dans vos réglages" />
               <Ligne titre="Mutuelle" valeur={sansMutuelle ? "Sans mutuelle" : [couverture, mutuelle].filter(Boolean).join(" · ")} modifier={() => aller("mutuelle.organisme")} />
@@ -655,21 +677,22 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
             {etat?.erreur && <p className="error" role="alert">{etat.erreur}</p>}
             {apercu && <p className="vente-garde" role="status"><strong>Aperçu :</strong> rien n’est enregistré ni envoyé depuis cette page.</p>}
             <ChampVente id="lancement.mode" forme="groupe">
+              {aConfirmer && <p className="vente-garde" role="status">Cochez « C’est bien cette tâche » pour préparer ou confier la vente à Miya. « Enregistrer en brouillon » reste possible.</p>}
               <div className="vente-boutons">
                 <div className="vente-bouton">
                   <button type="submit" name="mode" value="brouillon" className="btn secondaire" disabled={pending || apercu} onClick={verifier}>Enregistrer en brouillon</button>
                   <small>{dossier ? "Le dossier est mis à jour, rien n’est lancé." : "Le dossier est créé, rien n’est lancé."}</small>
                 </div>
                 <div className="vente-bouton">
-                  <button type="submit" name="mode" value="preparer" className="btn secondaire" disabled={pending || apercu} onClick={verifier}>Préparer sans envoyer</button>
+                  <button type="submit" name="mode" value="preparer" className="btn secondaire" disabled={pending || apercu || aConfirmer} onClick={verifier}>Préparer sans envoyer</button>
                   <small>Miya prépare tout, sans transmission, commande ni facture.</small>
                 </div>
                 <div className="vente-bouton">
-                  <button type="submit" name="mode" value="confier" className="btn primaire" disabled={pending || apercu} onClick={verifier}>Confier à Miya</button>
+                  <button type="submit" name="mode" value="confier" className="btn primaire" disabled={pending || apercu || aConfirmer} onClick={verifier}>Confier à Miya</button>
                   <small>Miya lance la mission, dans les limites de vos autorisations.</small>
                 </div>
                 <div className="vente-bouton">
-                  <button type="submit" name="mode" value="confier_suivant" className="btn primaire" disabled={pending || apercu} onClick={verifier}>Confier à Miya et créer le dossier suivant</button>
+                  <button type="submit" name="mode" value="confier_suivant" className="btn primaire" disabled={pending || apercu || aConfirmer} onClick={verifier}>Confier à Miya et créer le dossier suivant</button>
                   <small>Puis un formulaire vierge : seules les habitudes du magasin sont reprises.</small>
                 </div>
               </div>
@@ -786,7 +809,7 @@ function Ligne({ titre, valeur, manque = "—", modifier }: { titre: string; val
 
 function CarteDepart({ d, choix, choisir, actuel }: { d: DepartVente; choix: string; choisir: (id: string) => void; actuel?: string }) {
   return <label className={`vente-depart${choix === d.id ? " selectionnee" : ""}`}>
-    <input type="radio" name="choix" value={d.id} checked={choix === d.id} required onChange={() => choisir(d.id)} />
+    <input type="radio" name="choix" value={d.id} checked={choix === d.id} required onChange={() => choisir(d.id)} onClick={() => choisir(d.id)} />
     <span className="vente-depart-num" aria-hidden>{d.numero}</span>
     <span className="vente-depart-texte"><strong>{d.label}</strong><small>{d.aide}</small>{actuel === d.id && <span className="chip vente-depart-actuel">Tâche actuelle</span>}</span>
   </label>;

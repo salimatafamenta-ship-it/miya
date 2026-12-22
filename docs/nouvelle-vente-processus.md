@@ -32,6 +32,7 @@ Tous les champs sont facultatifs sauf mention. Un texte trop long est coupé ; u
 | `lancer` | `on` | ancien champ, seulement si `mode` est absent |
 | `lot`, `lot_ligne` | UUID du lot, numéro 1 à 60 | mode « Plusieurs dossiers » (§ 5) ; enregistrés dans `champs.vente.lot` |
 | `dossier_id` | UUID d'un dossier du magasin connecté | « Changer de tâche » (§ 8) : les boutons agissent sur ce dossier au lieu d'en créer un. Refusé avec `lot`. |
+| `choix_miya`, `tache_confirmee` | le choix lu dans la conversation ; `on` | Tâche choisie par Miya d'après la conversation (§ 4) : `choix_miya` n'est envoyé que tant que l'opticien n'a pas choisi lui-même dans « Où en est le dossier ? ». Si `choix_miya` = `choix` sans `tache_confirmee`, `preparer`, `confier` et `confier_suivant` sont refusés (`tacheAConfirmer`) ; `brouillon` reste accepté. |
 
 ### « Où en est le dossier ? » (un seul des trois)
 
@@ -170,6 +171,8 @@ Le début souhaité et la priorité sont enregistrés et écrits pour Miya. Un d
 | « Préparer sans envoyer » | `preparer` | mission créée avec `donnees.vente.mode = "preparer_sans_envoyer"` et, tout en haut des instructions, `CONSIGNE_SANS_ENVOI` (aucune transmission externe, aucune commande, aucune facture) | page de la mission |
 | « Confier à Miya » | `confier` | mission autorisée créée (§ 3) | page de la mission (sinon la fiche) |
 | « Confier à Miya et créer le dossier suivant » | `confier_suivant` | comme `confier` | `/espace/vente?suivant=<id du dossier créé>` : formulaire vierge (nouveau `vente_id`), seules les habitudes du magasin sont reprises |
+
+**La tâche dans le récapitulatif.** La ligne « Tâche » passe en premier, en plus grand, avec « Changer » (retour à « Où en est le dossier ? »). Quand la tâche a été choisie par Miya d'après la conversation et que l'opticien ne l'a pas choisie lui-même, elle est mise en avant (« Choisie par Miya d’après votre message : vérifiez ») et « Préparer sans envoyer », « Confier à Miya » et « Confier à Miya et créer le dossier suivant » attendent que « C’est bien cette tâche » soit cochée (contrôlé aussi par le serveur). « Enregistrer en brouillon » reste toujours possible.
 
 **Délai avant que Miya commence.** Après « Confier à Miya » et « Confier à Miya et créer le dossier suivant » (début « Immédiatement », mission qui part vraiment), la mission reste `en_attente` avec `donnees.pas_avant` = maintenant + le délai du magasin (« Délai avant que Miya commence », Paramètres > Mon magasin, `magasins.parametres.delai_depart_minutes`, 2 minutes par défaut, 0 = tout de suite, 60 au plus ; `lireDelaiDepart`, `lib/changer-tache.ts`). Le robot ne la prend pas avant (`robot_prendre_mission`, migration `20270113_mission_pas_avant.sql`). Pendant le délai, la fiche du dossier montre « Miya commence dans 1 min 40 » avec « Changer de tâche », « Modifier » (la vente rouverte sur ce dossier, au récapitulatif), « Annuler » (mission annulée, rien n'a été fait) et « Partir maintenant » (retire `pas_avant`) ; « Confier à Miya » redirige alors vers la fiche du dossier au lieu de la page de la mission, et « … créer le dossier suivant » montre le même bandeau pour le dossier précédent. Sans la migration, le robot prend la mission sans attendre, comme avant.
 

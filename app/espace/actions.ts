@@ -46,7 +46,7 @@ import { messageGardeFou, parentsDe, verifierEtapes, type Noeud } from "@/lib/ta
 import { accesAUtiliser, accesDeLaFiche } from "@/lib/versions-action";
 import { accesDuMagasin } from "@/lib/acces-magasin";
 import { creerTache, fermerTachesDeMission } from "@/lib/taches-ecriture";
-import { champsAvecEtapeChangee, completerFormulaire, lireDelaiDepart, MESSAGE_MIYA_AU_TRAVAIL, pasAvantDe, MISSIONS_NON_COMMENCEES, noteChangement, pieceDejaLa, raisonRemplacement, repartirMissions, titreApresChangement } from "@/lib/changer-tache";
+import { champsAvecEtapeChangee, completerFormulaire, lireDelaiDepart, MESSAGE_MIYA_AU_TRAVAIL, pasAvantDe, MISSIONS_NON_COMMENCEES, noteChangement, pieceDejaLa, raisonRemplacement, repartirMissions, tacheAConfirmer, MESSAGE_TACHE_A_CONFIRMER, titreApresChangement } from "@/lib/changer-tache";
 import { lireDossierAChanger, type DossierLu } from "@/lib/changer-tache-serveur";
 import { pagesVisibles } from "@/lib/vente-formulaire";
 
@@ -131,6 +131,8 @@ export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVen
   const { supabase, user } = await requireUser();
   const lot = lireLigneLot(form);
   if (lot && "erreur" in lot) return { erreur: lot.erreur };
+  // Tâche choisie par Miya d'après la conversation : rien ne part tant que l'opticien ne l'a pas confirmée
+  if (tacheAConfirmer(form, modeDeVente(form))) return { erreur: MESSAGE_TACHE_A_CONFIRMER };
   let changement: DossierLu | null = null;
   if (txt(form, "dossier_id")) {
     if (lot) return { erreur: "Un changement de tâche se fait dossier par dossier." };

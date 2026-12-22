@@ -325,3 +325,19 @@ export function phraseProposition(p: PropositionTache, libelleEtape: string): st
   return `Le dossier est passé à ${guillemets(libelleEtape)} : pour lancer ${listeOu(p.candidats.map((x) => guillemets(x.label)))} ${place}, `
     + "choisissez « Changer de tâche » sur la fiche du dossier.";
 }
+
+// ---------------------------------------------------------------- Récapitulatif : tâche choisie par Miya, à confirmer
+
+export const MESSAGE_TACHE_A_CONFIRMER =
+  "La tâche a été choisie par Miya d’après votre message : cochez « C’est bien cette tâche » dans le récapitulatif, ou choisissez-en une autre.";
+
+/**
+ * La tâche (point de départ) a été choisie par Miya d'après la conversation (`choix_miya`, envoyé seulement tant que
+ * l'opticien ne l'a pas choisie lui-même) et n'est pas confirmée (`tache_confirmee`) : « Préparer sans envoyer » et
+ * « Confier à Miya » sont refusés. « Enregistrer en brouillon » reste toujours possible.
+ */
+export function tacheAConfirmer(form: Pick<FormData, "get">, mode: string | null): boolean {
+  const miya = String(form.get("choix_miya") ?? "").trim();
+  if (!miya || !mode || mode === "brouillon") return false;
+  return miya === String(form.get("choix") ?? "").trim() && !form.get("tache_confirmee");
+}
