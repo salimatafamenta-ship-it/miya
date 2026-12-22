@@ -39,7 +39,7 @@ export function SupprimerDocument({ dossierId, documentId, nom }: { dossierId: s
         onClick={(e) => { if (e.target === e.currentTarget && !pending) dialog.current?.close(); }}>
         <div className="miya-confirmation-corps" aria-busy={pending || undefined}>
           <div className="miya-confirmation-texte">
-            <h2 id={titreId}>Supprimer « {nom} » de ce dossier ?</h2>
+            <h2 id={titreId}>Supprimer « {nom} » de ce dossier{"\u00a0"}?</h2>
             <p id={texteId}>Il ne sera plus joint aux envois.</p>
             {message && <p className="miya-confirmation-erreur" role="alert">{message}</p>}
           </div>
