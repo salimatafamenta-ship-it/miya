@@ -16,7 +16,9 @@ export type SavoirsCatalogue = {
   consignes: string[];
 };
 
-const VIDE: SavoirsCatalogue = { procedures: [], lecons: [], documents: [], consignes: [] };
+// Un objet neuf à chaque fois : le robot complète la liste des documents d'une mission (site ouvert en route,
+// consulter_fiche) ; un objet partagé la ferait passer d'une mission, et d'un magasin, à l'autre.
+const vide = (): SavoirsCatalogue => ({ procedures: [], lecons: [], documents: [], consignes: [] });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Filtre PostgREST « plateforme_id dans P OU mutuelle_id dans M » (identifiants vérifiés). */
@@ -32,14 +34,14 @@ export function filtreCatalogue(plateformes: string[], mutuelles: string[]) {
 
 export async function savoirsCatalogue(db: Db, ownerId: string, accesIds: string[]): Promise<SavoirsCatalogue> {
   try {
-    if (!accesIds.length) return VIDE;
+    if (!accesIds.length) return vide();
     const { data: liens, error } = await db.from("acces").select("plateforme_id, mutuelle_id").eq("owner_id", ownerId).in("id", accesIds);
-    if (error) return VIDE;
+    if (error) return vide();
     const filtre = filtreCatalogue(
       (liens ?? []).map((l: { plateforme_id: string | null }) => l.plateforme_id).filter(Boolean),
       (liens ?? []).map((l: { mutuelle_id: string | null }) => l.mutuelle_id).filter(Boolean),
     );
-    if (!filtre) return VIDE;
+    if (!filtre) return vide();
     const [p, l, d, c] = await Promise.all([
       db.from("savoir_faire").select("id, titre, procedure").eq("statut", "valide").eq("partage", true).or(filtre).limit(30),
       db.from("lecons").select("texte").eq("statut", "validee").or(filtre).limit(50),
@@ -52,7 +54,7 @@ export async function savoirsCatalogue(db: Db, ownerId: string, accesIds: string
       documents: d.error ? [] : (d.data ?? []) as DocumentationMission[],
       consignes: c.error ? [] : (c.data ?? []).map((x: { consignes: string }) => x.consignes).filter((x: string) => x?.trim()),
     };
-  } catch { return VIDE; }
+  } catch { return vide(); }
 }
 
 /** Liste courte remise à Miya : elle ouvre seulement le document utile (lire_documentation), pas tous. */

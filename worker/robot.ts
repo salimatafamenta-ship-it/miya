@@ -1864,7 +1864,9 @@ async function executerMission(m: MissionAvecBail) {
         .in("site", sites.map((s) => s.nom)),
     ]);
     // Lot 2 : ce que la créatrice a appris pour la plateforme / mutuelle reliée à ces sites (quel que soit leur nom)
-    const catalogue = await savoirsCatalogue(db, m.owner_id, sites.map((s) => s.id));
+    // Copie propre à cette mission : sa liste de documents grandit en route (site ouvert en route, consulter_fiche)
+    const catalogueLu = await savoirsCatalogue(db, m.owner_id, sites.map((s) => s.id));
+    const catalogue = { ...catalogueLu, documents: [...catalogueLu.documents] };
     const reglagesDeBase = await chargerDefautsPlateformes(db);
     const savoirs = [...new Map([...(propres ?? []), ...(partages ?? []), ...catalogue.procedures].map((x) => [x.id, x])).values()];
 
