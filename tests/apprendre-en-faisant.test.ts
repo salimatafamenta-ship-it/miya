@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  ajouterEtape, apprentissagesDe, apprentissagesDeMission, etapesAEcrire, masquer, motsDuClient, pourLaPage, resultatValide, type EtapeApprise,
+  ajouterEtape, apprentissagesDe, apprentissagesDeMission, etapesAEcrire, etapesApprisesDe, masquer, motsDuClient, nomsDesChamps, pourLaPage,
+  resultatValide, texteDuClic, type EtapeApprise,
 } from "../lib/apprentissage-site";
 import type { SiteAApprendre } from "../lib/robot-confirmation";
 
@@ -62,4 +63,38 @@ test("où la proposition s'affiche : sa version ; sinon la page de l'action (ver
   const valide = resultatValide({ resume: "ok", apprentissage_site: [b] }, "SP Santé", LE);
   assert.equal(valide.resume, "ok");
   assert.equal(pourLaPage(apprentissagesDe(valide)[0], { id: "v-sp", version: { actionId: "a28", nom: "SP Santé" } }), false);
+});
+
+test("relecture : un clic sur une ligne ou sur un nom de personne ne garde pas son libellé", () => {
+  assert.equal(texteDuClic("Envoyer la facture"), "Cliquer sur « Envoyer la facture »");
+  assert.equal(texteDuClic("Facturation", { ligne: false }), "Cliquer sur « Facturation »");
+  assert.equal(texteDuClic("Lucas Bernard 12/03/2015", { ligne: true }), "Cliquer sur la ligne qui correspond au dossier (dans la liste)");
+  for (const l of ["BERNARD Lucas (ayant droit)", "Dr Lefebvre Paul", "Mme Durand", "Léa MARTIN"]) {
+    assert.equal(texteDuClic(l), "Cliquer sur le nom qui correspond au dossier", l);
+  }
+  // Le nom du site lui-même n'est pas pris pour un nom de personne
+  assert.equal(texteDuClic("Accueil SP Santé", { noms: ["SP Santé"] }), "Cliquer sur « Accueil SP Santé »");
+  // Les noms écrits dans les champs du dossier sont masqués aussi
+  const mots = motsDuClient("Mme Sophie MARTIN - lunettes", ...nomsDesChamps({ beneficiaire: "Léa Martin", vente: { prescripteur: "Paul Lefebvre" }, monture: "Ray-Ban" }));
+  assert.equal(masquer("Saisir « Léa » puis « Lefebvre »", mots), "Saisir « … » puis « … »");
+  assert.ok(!mots.includes("ray-ban"));
+});
+
+test("relecture : plusieurs actions sans étapes sur le même site : aucune proposition (les gestes ne disent pas à quelle action ils vont)", () => {
+  const a15: SiteAApprendre = { plateforme: "SP Santé", noms: ["SP Santé"], action_id: "a15", action: "Demander la prise en charge", version_id: null, fiche: "p:7" };
+  const a16: SiteAApprendre = { ...a15, action_id: "a16", action: "Suivre la demande" };
+  const etapes: EtapeApprise[] = [{ plateforme: "SP Santé", texte: "Cliquer sur « Envoyer la demande »" }, { plateforme: "SP Santé", texte: "Cliquer sur « Suivi des demandes »" }];
+  assert.deepEqual(apprentissagesDeMission([a15, a16], etapes, [], LE), []);
+  // Une seule action : la proposition, avec « envoi validé » seulement si un « Je valide ? » a servi
+  const [p] = apprentissagesDeMission([a15], etapes, [], LE);
+  assert.equal(p.envoi_valide, undefined);
+  const [q] = apprentissagesDeMission([a15], etapes, [], LE, { envoiValide: true });
+  assert.equal(q.envoi_valide, true);
+  assert.equal(apprentissagesDe({ apprentissage_site: [q] })[0].envoi_valide, true);
+});
+
+test("relecture : les gestes d'avant l'attente de « Je valide ? » sont repris", () => {
+  assert.deepEqual(etapesApprisesDe([{ plateforme: "SP Santé", texte: "Ouvrir le site SP Santé" }, { plateforme: "", texte: "x" }, "n'importe quoi"]),
+    [{ plateforme: "SP Santé", texte: "Ouvrir le site SP Santé" }]);
+  assert.deepEqual(etapesApprisesDe(undefined), []);
 });

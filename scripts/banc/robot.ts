@@ -251,9 +251,10 @@ async function gardeFous(): Promise<boolean> {
     const portailEssai = { nom: "Portail Essai", url, type: "portail_mutuelle" };
     /** Le clic passe par les deux garde-fous du robot, dans le même ordre que worker/robot.ts (garde). */
     const juger = async (p: Page, cible: CibleEcran, confirmation: Confirmation | null, site = portailEssai) => {
-      const d = decisionSiteAApprendre({ sites: sitesAApprendre, site, pageUrl: p.url(), cible, confirmation });
+      const geste = gesteEngageant(portail(cible));
+      const d = decisionSiteAApprendre({ sites: sitesAApprendre, site, pageUrl: p.url(), cible, confirmation, engage: !!geste?.sur });
       if (d.action === "confirmer") return "confirmer" as const;
-      return deciderGeste(gesteEngageant(portail(cible)), PILOTE).action;
+      return deciderGeste(geste, PILOTE).action;
     };
     const essai = await navigateur.newPage({ viewport: { width: 1280, height: 800 } });
     await essai.goto(url);
@@ -290,6 +291,9 @@ async function gardeFous(): Promise<boolean> {
     verifier(decisionSiteAApprendre({ sites: sitesAApprendre, site: logicielEssai, pageUrl: "https://logiciel-magasin.invalid/dossier",
       cible: await cibleElement(essai.getByRole("button", { name: "Télétransmettre la facture", exact: true })), confirmation: null }).action === "continuer",
       "logiciel du magasin : pas concerné (ses propres règles s'appliquent)");
+    verifier(decisionSiteAApprendre({ sites: [], site: logicielEssai, pageUrl: "https://logiciel-magasin.invalid/dossier",
+      cible: await cibleElement(essai.getByRole("button", { name: "Télétransmettre la facture", exact: true })), confirmation: null, aFormer: true }).action === "confirmer",
+      "tâche « à former » lancée par la créatrice : même dans le logiciel, « Je valide ? » d'abord");
     await essai.close();
   } finally {
     await navigateur.close();

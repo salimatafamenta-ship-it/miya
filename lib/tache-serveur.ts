@@ -164,6 +164,10 @@ export async function creerMissionTache(
   const aFormer = !!lue && !lue.publie && !!o.createur && !!dossierId && lue.owner_id === ownerId;
   const sf = lue && (lue.publie || aFormer) ? lue : null;
   if (demande.savoirFaireId && !sf) return { genre: "refus", message: "Cette tâche n’est plus disponible." };
+  // Une tâche « à former » ne se répète pas : les suivantes seraient refusées sans bruit (elle n'est pas publiée)
+  if (aFormer && lancement?.frequence) {
+    return { genre: "refus", message: "Une tâche à former ne se répète pas encore : confiez-la une fois. Vous pourrez la répéter une fois publiée." };
+  }
   const libre = (demande.libre ?? "").trim();
   if (!sf && !libre) return { genre: "refus", message: "Écrivez ce que Miya doit faire." };
   const titre = sf ? String(sf.titre) : `Demande libre : ${libre.length > 60 ? `${libre.slice(0, 57)}…` : libre}`;

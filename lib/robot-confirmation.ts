@@ -77,7 +77,8 @@ export function consigneSitesAApprendre(sites: readonly SiteAApprendre[], fiches
     `Avant le clic qui envoie, valide, signe ou facture sur ${liste} : appelle demander_confirmation en disant, en une ou deux lignes, ` +
       "ce qui va être envoyé, puis attends la réponse. « Valider » : fais ce clic une seule fois, puis continue. « Ne pas valider » : " +
       "n'envoie rien. Sans réponse, tu n'envoies jamais seule. Si l'outil demander_confirmation n'existe pas, appelle " +
-      "demander_prise_en_main avec ce qui va être envoyé et laisse l'opticien faire ce dernier clic.",
+      "demander_prise_en_main avec ce qui va être envoyé et laisse l'opticien faire ce dernier clic ; s'il te rend la main sans " +
+      "l'avoir fait (ou si le délai passe), ne clique pas : appelle besoin_humain.",
     FIN,
   );
   return parties.join("\n");
@@ -140,17 +141,23 @@ export function siteAApprendreSous(sites: readonly SiteAApprendre[], site: { nom
 // ---------------------------------------------------------------------------
 // Le clic qui envoie, valide, signe ou facture
 // ---------------------------------------------------------------------------
-const VERBES = /\b(envoyer|envoyez|envoi|transmettre|transmettez|teletransmettre|teletransmission|valider|validez|validation|signer|signez|facturer|facturez|soumettre|soumettez|deposer|deposez|confirmer|confirmez|commander|commandez|payer|regler)\b/;
+const VERBES = /\b(envoyer|envoyez|envoi|transmettre|transmettez|transmission|teletransmettre|teletransmission|valider|validez|validation|signer|signez|facturer|facturez|soumettre|soumettez|deposer|deposez|confirmer|confirmez|commander|commandez|payer|regler|finaliser|finalisez|generer|generez|adresser|adressez)\b/;
+// « Demander la prise en charge », « Faire la demande », « Lancer la facturation » : l'opération est nommée
+const OPERATION_NOMMEE = /\b(demander|demandez) (la|une|l) (prise en charge|pec|facture|facturation|derogation|accord|teletransmission)\b|\b(faire|faites) (la|ma|cette) demande\b|\b(lancer|lancez) (la|l|le) (facturation|teletransmission|envoi|demande|paiement)\b/;
 const NOMS_ENVOI = /\b(facture|factures|demande|signature|dossier|envoi|paiement)\b/;
 const ENREGISTRER = /\b(enregistrer|enregistrez|emettre|emettez|cloturer|terminer)\b/;
 // Valider une recherche, des critères, une connexion : rien ne part
 const SANS_ENVOI = /\b(recherch\w*|criteres?|filtres?|connexion|connecter|identifi\w*|mot de passe|cookies?)\b/;
-const CONFIRMATION = /^(oui|ok|d accord|je confirme|continuer|poursuivre|confirmer|valider)$/;
-const ECRAN_ENVOI = /(envo|transmi|teletransm|valid|sign|factur|soumi|depos|definiti)/;
+// Confirmation générale : elle n'envoie que si l'écran parle d'envoyer, de valider, de signer ou de facturer
+const CONFIRMATION = /^(oui|ok|d accord|je confirme|continuer|poursuivre|confirmer|valider|terminer|accepter|j accepte|accepter et (poursuivre|continuer))$/;
+const ECRAN_ENVOI = /(envo|transm|teletransm|valid|sign|factur|soum|depos|definiti|finalis)/;
+// Un écran ou un bouton de connexion (« Déconnexion » ne compte pas : pas de limite de mot avant « connexion »)
+const CONNEXION = /\b(connexion|connecter|connectez|identification|identifiez|identifier|authentification|login|ouvrir (la |une )?session)\b/;
 
 /**
  * Le bouton envoie-t-il, valide-t-il, signe-t-il ou facture-t-il ? « Envoyer la demande », « Valider », « Signer »,
- * « Facturer », « Enregistrer la facture », ou une confirmation (« Oui », « OK ») sur un écran qui parle d'envoyer.
+ * « Facturer », « Finaliser la facture », « Demander la prise en charge », « Enregistrer la facture », ou une
+ * confirmation (« Oui », « OK », « Terminer ») sur un écran qui parle d'envoyer ou de transmettre.
  * Chercher, consulter, ouvrir un menu (« Factures »), se connecter ou valider une recherche reste permis.
  */
 export function estClicDEnvoi(libelle: string | null | undefined, ecran?: string | null): boolean {
@@ -161,8 +168,24 @@ export function estClicDEnvoi(libelle: string | null | undefined, ecran?: string
     if (l === "confirmer" || l === "valider") return true;
     return ECRAN_ENVOI.test(sansAccent(texte(ecran)));
   }
-  if (VERBES.test(l)) return true;
+  if (VERBES.test(l) || OPERATION_NOMMEE.test(l)) return true;
   return ENREGISTRER.test(l) && NOMS_ENVOI.test(l);
+}
+
+// Ce que le bouton envoie, quand il le nomme (« Valider et envoyer la facture »)
+const OBJET_ENVOI = /\b(envo\w*|transm\w*|teletransm\w*|factur\w*|sign\w*|soum\w*|depos\w*|demande|paiement|commande)\b/;
+
+/**
+ * Un clic de connexion : un champ mot de passe est visible (ou vient d'être rempli) ET le bouton ou l'écran parle de se
+ * connecter. Un bouton qui nomme un envoi (« Valider et envoyer la facture » sous « Mot de passe de signature ») n'en
+ * est jamais un, même si l'écran parle de connexion.
+ */
+export function estClicDeConnexion(libelle: string | null | undefined, ecran?: string | null): boolean {
+  const t = (s: string | null | undefined) => sansAccent(texte(s)).replace(/[’'`]/g, " ").replace(/\s+/g, " ");
+  const l = t(libelle);
+  if (CONNEXION.test(l)) return true;
+  const e = t(ecran);
+  return (CONNEXION.test(e) || /\b(identifiant|mot de passe oublie)\b/.test(e)) && !OBJET_ENVOI.test(l);
 }
 
 // ---------------------------------------------------------------------------
@@ -178,6 +201,8 @@ export type Confirmation = {
   repondu_le?: string;
   commentaire?: string;
   utilisee_le?: string;
+  /** « Valider » lu au démarrage d'une exécution du robot : il ne vaut que pour cette exécution. */
+  prise_le?: string;
 };
 const ETATS: EtatConfirmation[] = ["attente", "validee", "refusee", "utilisee"];
 
@@ -191,12 +216,15 @@ export function confirmationDe(donnees: unknown): Confirmation | null {
     ...(texte(c.repondu_le) ? { repondu_le: texte(c.repondu_le) } : {}),
     ...(texte(c.commentaire) ? { commentaire: texte(c.commentaire) } : {}),
     ...(texte(c.utilisee_le) ? { utilisee_le: texte(c.utilisee_le) } : {}),
+    ...(texte(c.prise_le) ? { prise_le: texte(c.prise_le) } : {}),
   };
 }
 
 /** Une nouvelle demande « Je valide ? » (elle remplace la précédente). */
 export function nouvelleConfirmation(envoi: string, site: string, le: string): Confirmation {
-  return { etat: "attente", envoi: texte(envoi).replace(/\s+/g, " ").slice(0, 300) || "Envoi sur le site", site: texte(site).slice(0, 120), demandee_le: le };
+  const t = texte(envoi).replace(/\s+/g, " ").slice(0, 300) || "Envoi sur le site";
+  // Un point final : la phrase suivante (« Rien n'est parti. ») ne se colle pas au texte de Miya
+  return { etat: "attente", envoi: /[.!?…»)]$/.test(t) ? t : `${t}.`, site: texte(site).slice(0, 120), demandee_le: le };
 }
 
 /**
@@ -212,27 +240,57 @@ export function donneesAvecReponse(donnees: unknown, valide: boolean, commentair
   return { donnees: { ...objet(donnees), confirmation }, confirmation };
 }
 
+/**
+ * Une réponse à « Je valide ? » a-t-elle encore un sens ? Seulement pendant que la mission attend, travaille ou a
+ * besoin de l'opticien. Arrêtée, finie ou en échec : plus de question affichée, et « Valider » ne la relance jamais.
+ */
+export const reponsePossible = (statut: string | null | undefined) =>
+  ["en_attente", "en_cours", "prise_en_main", "besoin_humain"].includes(String(statut ?? ""));
+
 /** La validation a servi au clic : elle ne vaut plus pour un autre envoi. */
 export const confirmationUtilisee = (c: Confirmation, le: string): Confirmation => ({ ...c, etat: "utilisee", utilisee_le: le });
 
 /**
+ * Au démarrage d'une exécution du robot : un « Valider » ne vaut que pour UNE exécution. Pas encore pris : il est pris
+ * par celle-ci (prise_le, à écrire en base avant d'agir). Déjà pris par une exécution précédente qui ne l'a pas utilisé
+ * (échec, plantage) : il ne vaut plus, Miya redemandera « Je valide ? ».
+ */
+export function confirmationAuDemarrage(c: Confirmation | null, le: string): { confirmation: Confirmation | null; change: boolean } {
+  if (!c || c.etat !== "validee") return { confirmation: c, change: false };
+  if (c.prise_le) return { confirmation: confirmationUtilisee(c, le), change: true };
+  return { confirmation: { ...c, prise_le: le }, change: true };
+}
+
+/** En fin d'exécution (hors attente de la réponse) : un « Valider » resté inutilisé ne vaut plus pour la suivante. */
+export const confirmationEnFin = (c: Confirmation | null, le: string): Confirmation | null =>
+  c && c.etat === "validee" ? confirmationUtilisee(c, le) : c;
+
+/**
  * Le garde-fou, pour un clic ou une touche Entrée : sur un site pas encore appris, un clic qui envoie, valide, signe
  * ou facture n'est permis qu'après « Valider ». « confirme » : ce clic utilise la validation (à marquer utilisée).
+ * - aFormer : tâche « à former » lancée par la créatrice (donnees.a_former) : la règle vaut sur TOUS les sites ;
+ * - engage : le garde-fou du magasin (gesteEngageant) reconnaît sûrement un envoi (« Finaliser la facture »…) ;
+ * - un clic de connexion (mot de passe visible ou tout juste saisi, ET bouton ou écran de connexion) reste permis.
  */
 export function decisionSiteAApprendre(o: {
   sites: readonly SiteAApprendre[]; site: { nom?: string | null; url?: string | null; type?: string | null }; pageUrl: string | null | undefined;
   cible: { libelle: string; ecran?: string | null; connexion?: boolean }; apresMotDePasse?: boolean; confirmation: Confirmation | null;
+  aFormer?: boolean; engage?: boolean;
 }): { action: "continuer"; confirme: boolean } | { action: "confirmer"; site: SiteAApprendre } {
-  if (!o.sites.length || o.cible.connexion || o.apresMotDePasse || !estClicDEnvoi(o.cible.libelle, o.cible.ecran)) return { action: "continuer", confirme: false };
-  const site = siteAApprendreSous(o.sites, o.site, o.pageUrl);
-  if (!site) return { action: "continuer", confirme: false };
+  const continuer = { action: "continuer", confirme: false } as const;
+  if (!o.sites.length && !o.aFormer) return continuer;
+  if ((o.cible.connexion || o.apresMotDePasse) && estClicDeConnexion(o.cible.libelle, o.cible.ecran)) return continuer;
+  if (!estClicDEnvoi(o.cible.libelle, o.cible.ecran) && !o.engage) return continuer;
+  const nom = texte(o.site.nom) || "ce site";
+  const site = siteAApprendreSous(o.sites, o.site, o.pageUrl) ?? (o.aFormer ? { plateforme: nom, noms: [nom] } : null);
+  if (!site) return continuer;
   if (o.confirmation?.etat === "validee") return { action: "continuer", confirme: true };
   return { action: "confirmer", site };
 }
 
 /** Ce que le robot répond à l'IA quand il refuse le clic faute de « Valider ». */
-export function messageConfirmerDabord(s: SiteAApprendre, libelle: string): string {
-  return `Geste refusé : « ${texte(libelle).slice(0, 60)} » sur ${s.plateforme}, site pas encore appris. Appelle d'abord demander_confirmation ` +
+export function messageConfirmerDabord(s: SiteAApprendre, libelle: string, aFormer = false): string {
+  return `Geste refusé : « ${texte(libelle).slice(0, 60)} » sur ${s.plateforme}, ${aFormer ? "tâche en apprentissage" : "site pas encore appris"}. Appelle d'abord demander_confirmation ` +
     "en disant en une ou deux lignes ce qui va être envoyé, puis attends la réponse de l'opticien. Ne cherche aucun autre chemin " +
     "(autre bouton, touche Entrée) pour envoyer.";
 }

@@ -51,11 +51,11 @@ import { estFacture, factureDejaJointe, factureFournie, idsDuLogiciel, ouvreNouv
 import { piecesALaReprise } from "../lib/pieces-reprise";
 import { estBoutonFacturationPortail, journalRefusFacturationPortail, messageRefusFacturationPortail, regleDeMission, surSiteDeLaPlateforme } from "../lib/facturation-portail";
 import {
-  confirmationDe, confirmationUtilisee, decisionSiteAApprendre, journalConfirmerDabord, journalDemande, messageConfirmerDabord,
+  confirmationAuDemarrage, confirmationDe, confirmationEnFin, confirmationUtilisee, decisionSiteAApprendre, journalConfirmerDabord, journalDemande, messageConfirmerDabord,
   messageReponsePourIA, noteDemande, nouvelleConfirmation, raisonAttenteConfirmation, raisonNonValidee, siteAApprendreSous, sitesAApprendreDe,
   type Confirmation,
 } from "../lib/robot-confirmation";
-import { ajouterEtape, apprentissagesDeMission, motsDuClient, type EtapeApprise } from "../lib/apprentissage-site";
+import { ajouterEtape, apprentissagesDeMission, etapesApprisesDe, motsDuClient, nomsDesChamps, texteDuClic, type EtapeApprise } from "../lib/apprentissage-site";
 import { etapeDeLaQuestion, rappelQuestion, suiteAttente, textesQuestion, type Question } from "../lib/robot-question";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
 import { chargerDefautsPlateformes } from "../lib/cartes-plateformes";
@@ -676,8 +676,12 @@ async function executerMission(m: MissionAvecBail) {
   // donnees.sites_a_apprendre (ou lu dans la consigne). Sur ce site, le clic qui envoie attend « Valider » (« Je valide ? »).
   const sitesAApprendre = sitesAApprendreDe(donnees, m.instructions);
   let confirmation: Confirmation | null = demo ? null : confirmationDe(donnees);
-  // Apprendre en faisant : les gestes faits sur ce site pendant la mission (sans aucune valeur saisie)
-  const etapesApprises: EtapeApprise[] = [];
+  // Tâche « à former » lancée par la créatrice (non publiée) : « Je valide ? » avant chaque envoi, sur tous les sites
+  const aFormer = !demo && donnees.a_former === true;
+  // Apprendre en faisant : les gestes faits sur ce site pendant la mission (sans aucune valeur saisie). Après une attente
+  // de « Je valide ? », ceux d'avant la pause sont repris (gardés dans donnees.etapes_apprises le temps de l'attente).
+  const etapesApprises: EtapeApprise[] = demo ? [] : etapesApprisesDe(donnees.etapes_apprises);
+  delete donnees.etapes_apprises;
   const parcours = typeof donnees.savoir_faire_id === "string" ? donnees.savoir_faire_id : null;
   const validationReprise = validationALaReprise(donnees.validation_geste, new Date().toISOString());
   if (validationReprise.change && !demo) {
@@ -719,7 +723,7 @@ async function executerMission(m: MissionAvecBail) {
     const controle = controleReprise(reprise, { pecAvecDocument, pecDejaTraitee });
     if (controle.bloquer) {
       await db.from("missions").update({
-        statut: "besoin_humain", donnees: { ...donnees, reprise: { ...reprise, attente_verification: true } },
+        statut: "besoin_humain", donnees: { ...donnees, reprise: { ...reprise, attente_verification: true }, ...(etapesApprises.length ? { etapes_apprises: etapesApprises } : {}) },
         resultat: { raison: `Vérification nécessaire avant de reprendre :\n- ${controle.raisons.join("\n- ")}` },
         updated_at: new Date().toISOString(),
       }).eq("id", m.id);
@@ -727,6 +731,16 @@ async function executerMission(m: MissionAvecBail) {
         `Avant la pause, une opération a peut-être déjà été validée :\n- ${controle.raisons.join("\n- ")}\n` +
         "Vérifiez sur la plateforme, puis cliquez sur « J'ai vérifié, reprendre » dans la page Missions. Miya ne refera rien sans votre confirmation.");
       return;
+    }
+  }
+  // Un « Valider » ne vaut que pour une exécution : pris par celle-ci, ou périmé s'il a déjà été pris (échec, plantage).
+  // Après le contrôle de reprise : une reprise bloquée pour vérification ne le consomme pas.
+  if (!demo) {
+    const debut = confirmationAuDemarrage(confirmation, new Date().toISOString());
+    if (debut.change) {
+      confirmation = debut.confirmation;
+      donnees.confirmation = confirmation;
+      await db.from("missions").update({ donnees }).eq("id", m.id);
     }
   }
   // Vide quand Chrome connaît déjà le mot de passe (mode local) : rien dans le coffre-fort
@@ -1112,19 +1126,20 @@ async function executerMission(m: MissionAvecBail) {
       await diffuser();
       return messageRefusFacturationPortail(reglePortail, cible.libelle);
     }
-    // Site pas encore appris : le clic qui envoie, valide, signe ou facture attend « Valider » (demander_confirmation)
-    const apprendre = decisionSiteAApprendre({ sites: sitesAApprendre, site, pageUrl: page.url(), cible, apresMotDePasse, confirmation });
-    if (apprendre.action === "confirmer") {
-      journal.push({ t: new Date().toISOString(), texte: journalConfirmerDabord(apprendre.site, cible.libelle) });
-      await diffuser();
-      return messageConfirmerDabord(apprendre.site, cible.libelle);
-    }
-    // Nouveau message dans la messagerie : il n'a pas encore la facture, il faudra la joindre avant « Envoyer »
-    if (factureJointe && site.type === "email" && ouvreNouveauMessage(cible.libelle)) noterFactureJointe(false);
     const geste = gesteEngageant({
       libelle: cible.libelle, ecran: cible.ecran, connexion: cible.connexion, apresMotDePasse,
       typeSite: site.type, typeMission: m.type, parcours, titreMission: m.titre, modification, facturation,
     });
+    // Site pas encore appris, ou tâche « à former » : le clic qui envoie, valide, signe ou facture (ou que le garde-fou
+    // du magasin reconnaît sûrement comme un envoi) attend « Valider » (demander_confirmation)
+    const apprendre = decisionSiteAApprendre({ sites: sitesAApprendre, site, pageUrl: page.url(), cible, apresMotDePasse, confirmation, aFormer, engage: !!geste?.sur });
+    if (apprendre.action === "confirmer") {
+      journal.push({ t: new Date().toISOString(), texte: journalConfirmerDabord(apprendre.site, cible.libelle) });
+      await diffuser();
+      return messageConfirmerDabord(apprendre.site, cible.libelle, aFormer);
+    }
+    // Nouveau message dans la messagerie : il n'a pas encore la facture, il faudra la joindre avant « Envoyer »
+    if (factureJointe && site.type === "email" && ouvreNouveauMessage(cible.libelle)) noterFactureJointe(false);
     // « Valider » de l'opticien sur ce clic : il vaut aussi validation de l'opération (jamais contre « Jamais Miya »)
     const regles = { parametres: parametresMagasin, autonomie: autonomieMagasin, sansEnvoi, vente: autorisationsVente,
       validees: [...validees, ...(apprendre.confirme && geste ? geste.operations : [])], dejaTentees: [...dejaTentees] };
@@ -1146,7 +1161,7 @@ async function executerMission(m: MissionAvecBail) {
       }
     }
     if (verdict.action === "continuer") {
-      noterEtapeApprise(`Cliquer sur « ${cible.libelle.trim().slice(0, 60)} »`);
+      noterEtapeApprise(texteDuClic(cible.libelle, { ligne: cible.ligne, noms: [site.nom] }));
       apresMotDePasse = false;
       // La validation a servi à ce clic : un autre envoi demandera de nouveau « Je valide ? »
       if (apprendre.confirme && confirmation) {
@@ -1946,7 +1961,8 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       content: `Mission : ${m.titre}\n\n${m.instructions}\n\n${rappels}${facturation ? `${piecesPourIA()}\n` : ""}${choixDeLaVente(donnees.vente, m.instructions)}Documents fournis pour dépôt : ${(docs ?? []).map((d) => d.nom).join(", ") || "aucun"}.\n` +
         // Facturation dont la facture peut partir : depuis la messagerie du magasin, dans un onglet à côté du logiciel
         (envoiFacture ? phraseMessagerie(sites.filter((s) => s.type === "email").map((s) => String(s.nom))) : "") +
-        (reprise ? texteReprise(reprise) + (repriseValidation ? "" : rappelQuestion(reprise.question, (reponsesEnAttente ?? [])
+        // « Je valide ? » déjà validé : pas de rappel de la question (le bloc « JE VALIDE ? » dit de faire le clic sans redemander)
+        (reprise ? texteReprise(reprise) + (repriseValidation || confirmation?.etat === "validee" ? "" : rappelQuestion(reprise.question, (reponsesEnAttente ?? [])
           .map((c) => String((c.donnees as { texte?: string } | null)?.texte ?? "").trim()).filter(Boolean))) : "") +
         "Commence par une capture d'écran pour voir où tu en es.",
     }];
@@ -2162,7 +2178,8 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
               } else {
                 const option = String(a.input.option ?? "");
                 await el.selectOption({ label: option }, { timeout: 8000 }).catch(() => el.selectOption(option, { timeout: 8000 }));
-                if (sitesAApprendre.length) noterEtapeApprise(`Choisir « ${option.slice(0, 60)} » ${champ(await el.evaluate(NOM_CHAMP).catch(() => ""))}`);
+                // Jamais la valeur choisie (un bénéficiaire, un prescripteur…) : seulement le champ
+                if (sitesAApprendre.length) noterEtapeApprise(`Choisir l'information du dossier ${champ(await el.evaluate(NOM_CHAMP).catch(() => ""))}`);
                 journal.push({ t: new Date().toISOString(), texte: `📋 Choix : « ${option.slice(0, 80)} »` });
               }
               await page.waitForLoadState("domcontentloaded").catch(() => {});
@@ -2492,6 +2509,14 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
     if (sortieTronquee) await preuveFinale.catch(console.error);
     else await preuveFinale;
 
+    // « Valider » resté inutilisé (échec, arrêt, pause…) : il ne vaut pas pour une exécution suivante. Seule l'attente
+    // de la réponse (confirmationLiberee) garde la demande ouverte.
+    if (!demo && !confirmationLiberee && confirmation?.etat === "validee") {
+      confirmation = confirmationEnFin(confirmation, new Date().toISOString());
+      donnees.confirmation = confirmation;
+      await db.from("missions").update({ donnees }).eq("id", m.id);
+    }
+
     if (sortieTronquee) {
       const raison = "Le budget restant limite la réponse de Miya. La réponse est incomplète et aucune action de ce tour n’a été exécutée.";
       journal.push({ t: new Date().toISOString(), texte: raison });
@@ -2541,7 +2566,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         gestes: gestesReprise, du_logiciel: duLogiciel, question: { texte: raison, etape, posee_le: confirmation.demandee_le },
       });
       const { error } = await db.from("missions").update({
-        statut: "besoin_humain", donnees: { ...donnees, reprise: repriseConfirmation },
+        statut: "besoin_humain", donnees: { ...donnees, reprise: repriseConfirmation, ...(etapesApprises.length ? { etapes_apprises: etapesApprises } : {}) },
         resultat: { raison, etape, confirmation: confirmation.envoi, mesures }, journal, capture, updated_at: maintenant,
       }).eq("id", m.id);
       if (error) throw new Error(`État d'attente non enregistré : ${error.message}`);
@@ -2642,9 +2667,10 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
     let apprises: ReturnType<typeof apprentissagesDeMission> = [];
     if (statut === "terminee" && etapesApprises.length) {
       const { data: d } = m.dossier_id
-        ? await db.from("dossiers").select("titre").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle()
+        ? await db.from("dossiers").select("titre, champs").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle()
         : { data: null };
-      apprises = apprentissagesDeMission(sitesAApprendre, etapesApprises, motsDuClient(d?.titre as string | undefined), maintenant);
+      apprises = apprentissagesDeMission(sitesAApprendre, etapesApprises,
+        motsDuClient(d?.titre as string | undefined, ...nomsDesChamps(d?.champs)), maintenant, { envoiValide: confirmation?.etat === "utilisee" });
     }
     const repriseFin = statut !== "terminee"
       ? memoriserReprise(finRetenue?.resume ?? humain ?? "Arrêt ou échec en cours de mission", { journal, telecharges, consignes, sensibles, tours: toursFaits, gestes: gestesReprise, du_logiciel: duLogiciel })

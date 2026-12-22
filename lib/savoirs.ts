@@ -18,6 +18,7 @@ import { etapesPourVente, sansActionsFaites } from "@/lib/points-depart";
 import { estChoixVente, type ChoixVente } from "@/lib/vente";
 import { missionEnCoursDuDossier, trouverAcces } from "@/lib/missions";
 import { autresAvecMessagerie } from "@/lib/messagerie-mission";
+import { CONSIGNE_A_FORMER } from "@/lib/tache-confier";
 
 type Savoir = { id: string; titre: string; procedure: string; acces_id: string | null };
 
@@ -82,7 +83,12 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string, ch
       versions.push({ action: id, texte: `${action.titre} → ${v.plateforme}` });
     }
   }
-  const etapes = pourVente(sansActionsFaites(etapesDe(sf), choix?.actionsFaites ?? 0));
+  // Action lancée seule (« Autres tâches ») : suivie elle aussi dans la version choisie pour le dossier (étapes apprises
+  // de la version SP Santé…), comme quand un parcours l'appelle
+  const versionRacine = choix ? choixParAction.get(savoirId)?.version ?? null : null;
+  const racine = versionRacine ? minis.get(savoirId) : undefined;
+  const suivieEnVersion = !!racine?.etapes.length;
+  const etapes = pourVente(sansActionsFaites(suivieEnVersion ? racine!.etapes : etapesDe(sf), choix?.actionsFaites ?? 0));
   // Sites des mini-tâches utilisées (y compris les mini-tâches imbriquées)
   const sites = new Set<string>();
   const accesIds = new Set<string>(sitesComplementairesDe(etapes));
@@ -98,8 +104,9 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string, ch
     parcourir(m.etapes, [...vues, m.id]);
   });
   parcourir(etapes, []);
+  if (suivieEnVersion && racine?.site) sites.add(racine.site);
   // Une procédure coupée au point de départ se réécrit depuis les étapes, même sans action reliée
-  const corps = etapes.some((e) => e.brique) || choix?.actionsFaites ? procedureDepuisEtapes(etapes, minis) : (sf.procedure || procedureDepuisEtapes(etapes));
+  const corps = etapes.some((e) => e.brique) || choix?.actionsFaites || suivieEnVersion ? procedureDepuisEtapes(etapes, minis) : (sf.procedure || procedureDepuisEtapes(etapes));
   // Lancée seule, une action porte aussi ses propres règles
   const procedure = corps + blocRegles(sf.commun_valide_le ? lignesRegles(sf.regles) : [], corps).replace("\n   Règles", "\nRègles").replace(/\n   - /g, "\n- ");
   // Une action utilisée qui a des versions par plateforme ou mutuelle : la mission emporte les sites du dossier
@@ -219,6 +226,10 @@ export async function missionDepuisSavoir(
      * Point de départ d'une vente « J'ai déjà commencé » : les premières actions du parcours, déjà faites par le
      * magasin, ne sont pas envoyées au robot, et la consigne de départ est écrite en tête de la procédure.
      */ pointDeDepart?: { actionsFaites: number; consigne: string };
+    /**
+     * Tâche non publiée lancée par la créatrice sur son dossier (« à former ») : la consigne d'apprentissage EN TÊTE
+     * des instructions et donnees.a_former (le robot demande « Je valide ? » avant chaque envoi, sur tous les sites).
+     */ aFormer?: boolean;
   } = {},
 ) {
   // Jamais deux fois la même opération sur un dossier : la mission déjà en cours est rendue, rien n'est créé
@@ -297,12 +308,13 @@ export async function missionDepuisSavoir(
     owner_id: ownerId, acces_id: sf.acces_id, autres_acces_ids: autres, type: "executer_savoir_faire", dossier_id: dossierId,
     document_ids: pieces,
     titre: sf.titre,
-    instructions: instructionsAvecSitesAApprendre(instructionsAvecFacturationPortail(instructionsSavoir({
+    instructions: (options.aFormer ? `${CONSIGNE_A_FORMER}\n\n` : "") + instructionsAvecSitesAApprendre(instructionsAvecFacturationPortail(instructionsSavoir({
       titre: sf.titre, procedure: [options.pointDeDepart?.consigne, complete?.procedure || sf.procedure].filter(Boolean).join("\n"), contexte: texte, source: contexte ? "opticien" : "dossier",
       autorisations: garde?.consignes, methodes: methodesSansSitesAApprendre(complete?.methodes, apprendre?.sites ?? []),
     }), portail), apprendre?.sites ?? [], apprendre?.fiches),
     donnees: { savoir_faire_id: sf.id, origine, ...(choixVente ? { vente: choixVente } : {}), ...(complete?.versions.length ? { versions: complete.versions } : {}),
-      ...(portail ? { facturation_portail: portail } : {}), ...(apprendre?.sites.length ? { sites_a_apprendre: apprendre.sites } : {}) },
+      ...(portail ? { facturation_portail: portail } : {}), ...(apprendre?.sites.length ? { sites_a_apprendre: apprendre.sites } : {}),
+      ...(options.aFormer ? { a_former: true } : {}) },
     statut: garde ? garde.statut : "en_attente",
   }).select("id").single();
   // Deux clics sur la même étape : la mission existe déjà sous cet identifiant, c'est elle qui est suivie

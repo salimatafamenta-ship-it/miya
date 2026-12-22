@@ -20,7 +20,7 @@ import { creerTache, fermerTachesDeMission } from "@/lib/taches-ecriture";
 import { tacheDeConversation } from "@/lib/taches-conversation";
 import { nomsDuDossier, type PecMission } from "@/lib/contexte-dossier";
 import { ligneSitesDuDossier } from "@/lib/sites-dossier";
-import { CONSIGNE_A_FORMER } from "@/lib/tache-confier";
+import { autresTachesDuCatalogue } from "@/lib/tache-serveur";
 
 const SYSTEM = `Tâche : l'opticien vient d'écrire un commentaire dans le fil d'un dossier client.
 Tu es Miya, son assistante : lis le commentaire avec tout le contexte du dossier et AGIS.
@@ -106,6 +106,9 @@ export async function reagirAuCommentaire(
   const titreDossier = d.titre as string;
   // La créatrice (rôle posé par le serveur) peut aussi lancer ses tâches non publiées, sur un dossier de son magasin
   const createur = await estCreatrice(db, ownerId);
+  // Ses tâches non publiées proposables : la même règle que l'écran « Confier » (autresTachesDossier) : ni version d'une
+  // action, ni brouillon « point de départ », ni proposition non validée
+  const aFormerIds = createur ? new Set((await autresTachesDuCatalogue(ownerId, true)).aFormer.map((t) => t.id)) : new Set<string>();
   const [{ data: obs }, { data: missions }, { data: taches }, { data: docs }, { data: savoirs }, { data: dernierePec }] = await Promise.all([
     db.from("observations").select("auteur, agent_id, texte, created_at").eq("dossier_id", dossierId)
       .order("created_at", { ascending: false }).limit(20),
@@ -143,7 +146,7 @@ export async function reagirAuCommentaire(
     `Tâches à faire :\n${(taches ?? []).map((t) => `- [${t.type}] ${t.titre}${t.detail ? ` — ${String(t.detail).slice(0, 600)}` : ""}`).join("\n") || "aucune"}`,
     `Documents joints : ${(docs ?? []).map((x) => x.nom).join(", ") || "aucun"}`,
     `Assistants disponibles :\n${AGENTS.map((a) => `- ${a.id} : ${a.titre} — entrées : ${a.champs.map((c) => `${c.name}${c.options ? ` (${c.options.join(" | ")})` : ""}`).join(", ") || "aucune"}`).join("\n")}`,
-    `Tâches navigateur publiées :\n${(savoirs ?? []).map((s) => `- id ${s.id} : ${s.titre}${s.site ? ` (${s.site})` : ""}${s.publie ? "" : " — à former, créatrice seule : Miya demandera avant chaque envoi"}`).join("\n") || "aucune"}`,
+    `Tâches navigateur publiées :\n${(savoirs ?? []).filter((s) => s.publie || aFormerIds.has(s.id as string)).map((s) => `- id ${s.id} : ${s.titre}${s.site ? ` (${s.site})` : ""}${s.publie ? "" : " — à former, créatrice seule : Miya demandera avant chaque envoi"}`).join("\n") || "aucune"}`,
     ligneSitesDuDossier(nomsDuDossier(d.champs, ((dernierePec ?? [])[0] as PecMission | undefined) ?? null), accesNommes),
   ].join("\n\n");
 
@@ -239,7 +242,7 @@ export async function reagirAuCommentaire(
         const { data: lue } = await db.from("savoir_faire").select("id, titre, procedure, site, publie, owner_id")
           .eq("id", r.tache_miya_id ?? "").maybeSingle();
         // Publiée : pour tous. Non publiée : la créatrice seule, sa propre tâche, sur ce dossier de son magasin (« à former »)
-        const aFormer = !!lue && !lue.publie && createur && lue.owner_id === ownerId;
+        const aFormer = !!lue && !lue.publie && createur && lue.owner_id === ownerId && aFormerIds.has(lue.id as string);
         const sf = lue && (lue.publie || aFormer) ? { id: lue.id as string, titre: lue.titre as string, procedure: lue.procedure as string, site: lue.site as string | null } : null;
         if (!sf) break;
         // Même recherche d'accès que « Demander à Miya » : les accès de ce magasin seulement, jamais un autre au hasard
@@ -248,7 +251,7 @@ export async function reagirAuCommentaire(
         // La mission emporte le dossier (informations, pièces, choix de la vente) et les autorisations du magasin
         // (les sites du dossier s'ajoutent dans missionDepuisSavoir ; « à former » : la consigne d'apprentissage en tête)
         const id = await missionDepuisSavoir(db, ownerId, { ...sf, acces_id: choix.acces.id }, "manuel", dossierId, "", [], undefined,
-          aFormer ? { pointDeDepart: { actionsFaites: 0, consigne: CONSIGNE_A_FORMER } } : {});
+          aFormer ? { aFormer: true } : {});
         // Pas de mission (le magasin s'en occupe, ou la demande est déjà envoyée) : le motif est déjà dans le fil
         if (!id) retenue = true;
         return { missionId: id };
