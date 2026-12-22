@@ -118,7 +118,7 @@ test("la conversation voit les sites qu'une mission arrêtée recevra en reparta
   assert.match(bloc, /sites MyEasy \(logiciel\) ; à la relance, en plus : Portail Exemple \(plateforme\)/);
   // Sans site en plus, la ligne ne change pas
   assert.doesNotMatch(blocMoyensMissions([{ ...missions[0], a_la_relance: null }], acces, []), /à la relance/);
-  // La messagerie que la relance apporte n'est pas signalée comme absente
-  assert.deepEqual(outilsAbsents("envoie par mail", [{ ...missions[0], a_la_relance: [MAIL] }], acces), []);
-  assert.deepEqual(outilsAbsents("envoie par mail", missions, acces), ["la messagerie du magasin"]);
+  // La messagerie du magasin n'est jamais signalée comme absente : le robot l'ouvre lui-même en route
+  assert.deepEqual(outilsAbsents("envoie par mail", missions, acces), []);
+  assert.deepEqual(outilsAbsents("envoie par mail", missions, acces.filter((a) => a.id !== MAIL)), ["la messagerie du magasin"]);
 });

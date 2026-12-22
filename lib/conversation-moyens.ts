@@ -21,14 +21,18 @@ const GENRE: Record<string, string> = {
 const nomAcces = (a: AccesNomme) => (a.type && GENRE[a.type] ? `${a.nom} (${GENRE[a.type]})` : a.nom);
 
 /** Consigne ajoutée aux règles de l'assistant de la conversation. */
-export const CONSIGNE_MOYENS = `Ce que le robot peut réellement faire : une mission n'ouvre que les sites listés pour elle dans
-« Ce que chaque mission peut ouvrir et joindre », et ne joint que les pièces listées, plus les documents qu'elle
-récupère elle-même en cours de route (voir le paragraphe qui suit cette liste : une facture du logiciel, par exemple).
-- Si le commentaire demande un site ou un outil absent de la liste de la mission (par exemple un Google Drive, une
-  messagerie, une plateforme ou un site qui n'est pas enregistré dans « Sites & accès »), dis-le clairement dans
-  « reponse » : la mission n'y a pas accès. N'écris pas « C'est noté », ne promets pas que le robot le fera, et ne mets
-  pas cette partie dans la consigne envoyée au robot. Propose ce qui est possible : ajouter l'accès dans
-  « Sites & accès » puis relancer la mission, ou le faire vous-même.
+export const CONSIGNE_MOYENS = `Ce que le robot peut réellement faire : une mission part avec les sites listés pour elle dans
+« Ce que chaque mission peut ouvrir et joindre au départ », et EN COURS DE ROUTE le robot ouvre lui-même tout autre site
+enregistré dans « Sites & accès » du magasin (sauf un accès marqué « Je ne l'utilise pas », et la messagerie dans une
+facturation où l'envoi de la facture n'est pas permis), avec ce que Miya sait de ce site. Il ne demande aucune
+autorisation pour cela. Il joint les pièces listées, plus les documents qu'il récupère lui-même en cours de route (voir
+le paragraphe qui suit cette liste : une facture du logiciel, par exemple).
+- Si le commentaire demande un site enregistré dans « Sites & accès » : ne dis jamais que la mission n'y a pas accès.
+  Transmets la demande en nommant le site ("consigne_mission" à une mission en cours, "relancer_mission" avec la
+  consigne pour une mission arrêtée, ou "tache_miya" pour lancer la tâche qui le fait) : le robot l'ouvrira lui-même.
+- Seulement si le site ou l'outil n'est pas du tout dans « Sites & accès » (par exemple un Google Drive) : dis-le
+  clairement dans « reponse ». N'écris pas « C'est noté », ne promets pas que le robot le fera, et ne mets pas cette
+  partie dans la consigne envoyée au robot. Propose d'ajouter l'accès dans « Sites & accès », ou de le faire vous-même.
 - Un site noté « à la relance, en plus » vient de la tâche de la mission (site complémentaire ajouté depuis, action
   reliée) : il est donné au robot dès que la mission repart. Si le commentaire demande ce site pour cette mission, relance-la
   ("relancer_mission") au lieu de dire qu'elle n'y a pas accès, et dis que la relance l'emporte.
@@ -78,21 +82,21 @@ const OUTILS: { nom: string; demande: RegExp; present: (a: AccesNomme) => boolea
 ];
 
 /**
- * Les outils nommés par le commentaire qu'aucune mission du dossier ne peut ouvrir (rien si aucune mission n'est
- * concernée) : rappelés à l'assistant pour qu'il le dise au lieu de le promettre.
+ * Les outils nommés par le commentaire que le magasin n'a pas du tout dans « Sites & accès » (rien si aucune mission
+ * n'est concernée) : rappelés à l'assistant pour qu'il le dise au lieu de le promettre.
  */
 export function outilsAbsents(commentaire: string, missions: readonly MissionMoyens[], acces: readonly AccesNomme[]): string[] {
   const actives = missions.filter((m) => m.statut !== "annulee");
   if (!actives.length) return [];
-  const ids = new Set(actives.flatMap((m) => [m.acces_id, ...(m.autres_acces_ids ?? []), ...(m.a_la_relance ?? [])]).filter((x): x is string => !!x));
-  const ouverts = acces.filter((a) => ids.has(a.id));
-  return OUTILS.filter((o) => o.demande.test(commentaire) && !ouverts.some(o.present)).map((o) => o.nom);
+  // Le robot ouvre lui-même en cours de route tout site du magasin : un outil manque seulement s'il n'est pas du tout
+  // dans « Sites & accès »
+  return OUTILS.filter((o) => o.demande.test(commentaire) && !acces.some(o.present)).map((o) => o.nom);
 }
 
 /** La ligne d'alerte ajoutée au texte envoyé à l'IA, ou "". */
 export function alerteOutilsAbsents(outils: readonly string[]): string {
   return outils.length
-    ? `ATTENTION : le commentaire demande ${outils.join(" et ")}, qu'aucune mission de ce dossier ne peut ouvrir. Dis-le clairement, ne le promets pas.`
+    ? `ATTENTION : le commentaire demande ${outils.join(" et ")}, qui n'est pas dans « Sites & accès » du magasin. Dis-le clairement, ne le promets pas.`
     : "";
 }
 

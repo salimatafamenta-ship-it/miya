@@ -30,9 +30,11 @@ test("conversation : chaque mission avec ses sites et ses pièces, des noms seul
 test("conversation : Drive ou messagerie absents sont signalés, jamais promis", () => {
   assert.deepEqual(outilsAbsents("si tu peux pas télécharger, mets-le dans le Drive Google", [mission], acces), ["Google Drive"]);
   assert.deepEqual(outilsAbsents("envoie la facture par mail à Almerys", [mission], acces), ["la messagerie du magasin"]);
-  // La mission a reçu la messagerie du magasin : plus d'alerte pour l'e-mail
+  // Le magasin a sa messagerie dans « Sites & accès » : le robot l'ouvre lui-même en route, plus d'alerte pour l'e-mail,
+  // même si la mission ne l'avait pas au départ
   const avecGmail = [...acces, { id: "a3", nom: "Gmail magasin", type: "email" }];
   assert.deepEqual(outilsAbsents("envoie la facture par mail", [{ ...mission, autres_acces_ids: ["a3"] }], avecGmail), []);
+  assert.deepEqual(outilsAbsents("envoie la facture par mail", [mission], avecGmail), []);
   // Sans mission, ou sans outil nommé : rien
   assert.deepEqual(outilsAbsents("mets-le dans le Drive", [], acces), []);
   assert.deepEqual(outilsAbsents("le n° adhérent est 123", [mission], acces), []);
@@ -40,7 +42,7 @@ test("conversation : Drive ou messagerie absents sont signalés, jamais promis",
 
   // Le texte envoyé à l'IA porte la consigne, le contexte, le commentaire et l'alerte
   const texte = texteCommentaire("CONTEXTE", "mets-le dans le Drive Google", { alerte: alerteOutilsAbsents(["Google Drive"]) });
-  assert.match(texte, /^CONTEXTE\n\nNOUVEAU COMMENTAIRE DE L'OPTICIEN :\nmets-le dans le Drive Google\n\nATTENTION : le commentaire demande Google Drive, qu'aucune mission de ce dossier ne peut ouvrir/);
+  assert.match(texte, /^CONTEXTE\n\nNOUVEAU COMMENTAIRE DE L'OPTICIEN :\nmets-le dans le Drive Google\n\nATTENTION : le commentaire demande Google Drive, qui n'est pas dans « Sites & accès » du magasin/);
   assert.doesNotMatch(texteCommentaire("C", "x"), /ATTENTION|confirme/);
   assert.match(texteCommentaire("C", "Je confirme", { confirme: true }), /exécute cette demande-là, et elle seule/);
   assert.match(CONSIGNE_MOYENS, /N'écris pas « C'est noté »/);
@@ -62,5 +64,5 @@ test("conversation : une facture absente des pièces n'empêche pas de relancer 
   const bloc = blocMoyensMissions([{ id: "m1", titre: "Facturation", statut: "echec", acces_id: "a1", document_ids: [] }], [{ id: "a1", nom: "MyEasy", type: "logiciel" }], []);
   assert.match(bloc, /va la chercher dans le logiciel/);
   assert.match(bloc, /n'empêche donc pas de relancer/);
-  assert.match(CONSIGNE_MOYENS, /récupère elle-même en cours de route/);
+  assert.match(CONSIGNE_MOYENS, /récupère lui-même en cours de route/);
 });
