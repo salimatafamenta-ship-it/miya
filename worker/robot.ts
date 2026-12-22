@@ -58,6 +58,8 @@ import {
 import { ajouterEtape, apprentissagesDeMission, motsDuClient, type EtapeApprise } from "../lib/apprentissage-site";
 import { etapeDeLaQuestion, rappelQuestion, suiteAttente, textesQuestion, type Question } from "../lib/robot-question";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
+import { autresSitesDuMagasin, texteAutresSites } from "../lib/robot-sites-magasin";
+import { nomsDuDossier } from "../lib/contexte-dossier";
 import { chargerDefautsPlateformes } from "../lib/cartes-plateformes";
 import { BUDGET_SORTIE_MINIMALE, BudgetAtteint, categorieMission, estBudgetAtteint, suivreAppel, type Suivi } from "../lib/ia/budget";
 import { compteurs } from "../lib/ia/modeles";
@@ -745,7 +747,20 @@ async function executerMission(m: MissionAvecBail) {
   const messageriesAjoutees = messageriesAAjouter({ ownerId: m.owner_id, facturation, envoiPossible: envoiFacture, sites, tous: tous ?? [] });
   // (sans chercher d'autres comptes sur le même domaine : google.com porte aussi les sites « à trouver »)
   sites.push(...messageriesAjoutees);
-  const comptes = [...sites, ...(tous ?? []).filter((a) => hotes.has(hoteDe(a.url)) && !sites.some((x) => x.id === a.id))];
+  // Plateforme et mutuelle du dossier (champs, vente, dernière demande) : leurs accès passent en tête des autres sites
+  // du magasin dans les instructions. Lecture limitée au magasin de la mission ; illisible : liste sans tête.
+  let nomsDossier: { plateformes: string[]; mutuelles: string[] } = { plateformes: [], mutuelles: [] };
+  if (m.dossier_id) {
+    try {
+      const [{ data: dossierSites }, { data: pecSites }] = await Promise.all([
+        db.from("dossiers").select("champs").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle(),
+        db.from("prises_en_charge").select("organisme, plateforme").eq("dossier_id", m.dossier_id).eq("owner_id", m.owner_id)
+          .order("created_at", { ascending: false }).limit(1),
+      ]);
+      if (dossierSites) nomsDossier = nomsDuDossier(dossierSites.champs, (pecSites ?? [])[0] ?? null);
+    } catch { /* sans les noms du dossier, la liste reste complète */ }
+  }
+  const comptes =[...sites, ...(tous ?? []).filter((a) => hotes.has(hoteDe(a.url)) && !sites.some((x) => x.id === a.id))];
   let site = acces; // site sur lequel le robot travaille en ce moment
   const motsDePasse = new Map<string, string>();
   for (const s of comptes) {
@@ -1863,7 +1878,7 @@ connexion appelle enregistrer_adresse_site. Chrome remplit ensuite l'identifiant
 Comptes enregistrés (pour saisir_identifiant / saisir_mot_de_passe, donne le nom du compte quand un site en a plusieurs) : ${comptes.map((c) => `« ${c.nom} »${c.identifiant && !messageriesAjoutees.some((x) => x.id === c.id) ? ` (${c.identifiant})` : ""}${c.interface ? ` [interface ${c.interface} : ${c.interface === 1 ? "écran magasin" : "écran utilisateur"}]` : ""} sur ${hoteDe(c.url)}`).join(" ; ")}.
 Logiciel à deux écrans de connexion : sur le 1er écran (magasin) utilise compte="interface 1", sur le 2e écran (utilisateur) compte="interface 2".
 Sites de cette mission (passe de l'un à l'autre avec ouvrir_site) : ${sites.map((s) => `« ${s.nom} » (${s.type === "logiciel" ? "logiciel du magasin" : s.type === "portail_mutuelle" ? "plateforme de tiers payant" : s.type === "email" ? "messagerie du magasin" : s.type}) : ${s.url}`).join(" ; ")}.
-Autres sites enregistrés dans le magasin (tu peux aussi les ouvrir intuitivement avec ouvrir_site dès que le parcours en a besoin) : ${(tous ?? []).filter((a) => !sites.some((s) => s.id === a.id)).map((s) => `« ${s.nom} » (${s.type})`).join(" ; ") || "aucun"}.
+${texteAutresSites(autresSitesDuMagasin({ tous: tous ?? [], mission: sites, ownerId: m.owner_id, dossier: nomsDossier, connaissances: parametresMagasin?.connaissances, messagerie: envoiFacture }))}
 L'opticien regarde ton écran en direct : va droit au but, sans commentaire inutile.
 Pour voir la page : utilise D'ABORD lire_page (texte, rapide, peu coûteux) puis agis avec cliquer / remplir / choisir.
 Ne prends une capture d'écran que si le texte ne suffit pas : image ou document scanné à lire, élément introuvable dans le
