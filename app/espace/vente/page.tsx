@@ -10,6 +10,7 @@ import { MESSAGE_MIYA_AU_TRAVAIL, notesAvecDejaRealise } from "@/lib/changer-tac
 import type { IdPage } from "@/lib/vente-formulaire";
 import { EcranVente } from "./EcranVente";
 import { RetourEnHaut } from "./RetourEnHaut";
+import { DepartDiffere } from "../dossiers/[id]/DepartDiffere";
 import "./vente.css";
 
 // Miya peut lire les pièces et préparer la suite pendant l'envoi du formulaire
@@ -96,6 +97,8 @@ export default async function NouvelleVente({ searchParams }: { searchParams: Pr
       {precedent && <p className="vente-suivant" role="status">
         Dossier « {String(precedent.titre)} » enregistré : sa fiche montre ce que Miya en fait. <Link href={`/espace/dossiers/${precedent.id}`} className="link">Voir le dossier</Link>
       </p>}
+      {/* « Confier à Miya et créer le dossier suivant » : le délai avant que Miya commence, pour le dossier précédent */}
+      {precedent && <DepartDiffere dossierId={String(precedent.id)} titreDossier={String(precedent.titre)} />}
       <EcranVente key={donnees.idVente} donnees={donnees} />
     </div>
   );

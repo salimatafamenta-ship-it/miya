@@ -6,6 +6,8 @@ import { FenetreAction } from "@/components/FenetreAction";
 import { OngletsParametres } from "@/components/OngletsParametres";
 import { basculerModeDemo, basculerPlanif } from "../actions";
 import { reponsesManquantes } from "@/lib/inscription-serveur";
+import { DelaiDepart } from "./DelaiDepart";
+import "./delai.css";
 import {
   BADGE_ABONNEMENT, BADGE_FACTURE, LIBELLE_ABONNEMENT, LIBELLE_FACTURE, dateFr, euros, prixEffectif, ttc,
   type StatutAbonnement, type StatutFacture,
@@ -118,6 +120,7 @@ export default async function ReglagesPage({ searchParams }: { searchParams: Pro
             : manques ? "Toutes les questions ont une réponse. Vous pouvez les relire et les modifier."
             : "Miya ouvre la première question sans réponse ; vos réponses actuelles et vos autorisations ne changent pas."}</small></span>
             {!!manques?.nombre && <span className="chip attention">{manques.nombre}</span>}<ChevronRight size={20} strokeWidth={1.75} aria-hidden /></Link></li>
+          <li><DelaiDepart /></li>
           <li><Link href="/bienvenue/configuration" className="reglage"><span className="ligne-texte"><strong>Configuration du magasin</strong><small>Mon magasin, mes outils, mes habitudes et autorisations : voir ce qui manque et le compléter</small></span><ChevronRight size={20} strokeWidth={1.75} aria-hidden /></Link></li>
           <li><Link href="/espace/acces" className="reglage"><span className="ligne-texte"><strong>Sites et accès</strong><small>Accès de l&apos;assistant (logiciel, plateformes, verriers)</small></span><ChevronRight size={20} strokeWidth={1.75} aria-hidden /></Link></li>
           <li><Link href="/espace/magasin" className="reglage"><span className="ligne-texte"><strong>Identité du magasin</strong><small>Coordonnées, SIRET, ADELI, mentions de facture</small></span><ChevronRight size={20} strokeWidth={1.75} aria-hidden /></Link></li>

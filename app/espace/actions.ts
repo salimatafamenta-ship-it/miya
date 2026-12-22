@@ -46,7 +46,7 @@ import { messageGardeFou, parentsDe, verifierEtapes, type Noeud } from "@/lib/ta
 import { accesAUtiliser, accesDeLaFiche } from "@/lib/versions-action";
 import { accesDuMagasin } from "@/lib/acces-magasin";
 import { creerTache, fermerTachesDeMission } from "@/lib/taches-ecriture";
-import { completerFormulaire, MESSAGE_MIYA_AU_TRAVAIL, MISSIONS_NON_COMMENCEES, noteChangement, pieceDejaLa, raisonRemplacement, repartirMissions, titreApresChangement } from "@/lib/changer-tache";
+import { completerFormulaire, lireDelaiDepart, MESSAGE_MIYA_AU_TRAVAIL, pasAvantDe, MISSIONS_NON_COMMENCEES, noteChangement, pieceDejaLa, raisonRemplacement, repartirMissions, titreApresChangement } from "@/lib/changer-tache";
 import { lireDossierAChanger, type DossierLu } from "@/lib/changer-tache-serveur";
 import { pagesVisibles } from "@/lib/vente-formulaire";
 
@@ -441,10 +441,14 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     // Début à une date et une heure : la mission retenue part d'elle-même ce jour-là (passage horaire)
     const prevu = retenue ? await prevoirDepartVente(supabase, ownerId, data.id, missionId, fiche.debut) : null;
     if (sansEnvoi) await enTeteSansEnvoi(supabase, ownerId, data.id, missionId);
+    // « Confier à Miya » : la mission attend le délai du magasin avant que le robot la prenne (donnees.pas_avant)
+    const differe = !sansEnvoi && !retenue ? await differerDepart(supabase, ownerId, data.id, missionId, lireDelaiDepart(parametres)) : null;
     const message = (sansEnvoi ? `Miya prépare « ${regle.titre} » sans rien envoyer${autorisations?.preparerSeulement ? " (votre réglage : vous vous en occupez)" : ""}.`
-      : `Mission confiée à Miya : ${regle.titre}.`) + (prevu ? ` ${prevu}` : retenue ? ` Elle attend le début choisi : lancez-la depuis « À traiter » le moment venu.` : "");
+      : `Mission confiée à Miya : ${regle.titre}.`) + (prevu ? ` ${prevu}` : retenue ? ` Elle attend le début choisi : lancez-la depuis « À traiter » le moment venu.` : "")
+      + (differe ? ` ${differe}` : "");
     await noter(supabase, data.id, sansEnvoi ? message : `Règle Miya lancée : ${regle.titre}.`, "ia");
-    return { dossierId: data.id, missionId, message, aller: vers(missionId) };
+    // Pendant le délai, la fiche du dossier montre le compte à rebours et ses boutons (changer, modifier, annuler, partir)
+    return { dossierId: data.id, missionId, message, aller: differe && mode === "confier" ? `/espace/dossiers/${data.id}` : vers(missionId) };
   }
   // Sans parcours publié pour ce départ : l'ancien assistant, seulement si Miya a le droit d'envoyer
   if (!depart) {
@@ -463,7 +467,9 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
   if (res.ok && res.missionId) {
     const retenue = debut ? await retenirJusquauDebut(supabase, ownerId, data.id, res.missionId) : false;
     const prevu = retenue ? await prevoirDepartVente(supabase, ownerId, data.id, res.missionId, fiche.debut) : null;
-    return { dossierId: data.id, missionId: res.missionId, message: `Mission confiée à Miya.${prevu ? ` ${prevu}` : retenue ? " Elle attend le début choisi : lancez-la depuis « À traiter » le moment venu." : ""}`, aller: vers(res.missionId) };
+    const differe = !retenue ? await differerDepart(supabase, ownerId, data.id, res.missionId, lireDelaiDepart(parametres)) : null;
+    return { dossierId: data.id, missionId: res.missionId, message: `Mission confiée à Miya.${prevu ? ` ${prevu}` : retenue ? " Elle attend le début choisi : lancez-la depuis « À traiter » le moment venu." : ""}${differe ? ` ${differe}` : ""}`,
+      aller: differe && mode === "confier" ? `/espace/dossiers/${data.id}` : vers(res.missionId) };
   }
   if (!res.ok) {
     await supabase.from("observations").insert({ dossier_id: data.id, auteur: "opticien", texte: `Miya n'a pas pu lancer la suite : ${res.error}` });
@@ -533,6 +539,25 @@ async function enTeteSansEnvoi(supabase: Db, ownerId: string, dossierId: string,
   const { data: fait } = await supabase.from("missions").update({ instructions: `${CONSIGNE_SANS_ENVOI}\n\n${instructions}` })
     .eq("id", missionId).eq("owner_id", ownerId).in("statut", ["en_attente", "a_valider"]).select("id").maybeSingle();
   if (!fait) await noter(supabase, dossierId, "La mission a démarré avant que « Préparer sans envoyer » soit placé en tête de ses instructions : la consigne y figure dans les informations de l’opticien. Vérifiez la mission.");
+}
+
+/**
+ * « Délai avant que Miya commence » (réglage du magasin, 2 minutes par défaut) : la mission confiée reste « en attente »
+ * avec donnees.pas_avant = maintenant + délai ; le robot ne la prend pas avant (robot_prendre_mission, migration
+ * 20270113). Sans la migration, le robot la prend sans attendre, comme avant. Données de la mission gardées (fusion),
+ * seulement si le robot ne l'a pas déjà prise. Rend la phrase à afficher, ou null (aucun délai).
+ */
+async function differerDepart(supabase: Db, ownerId: string, dossierId: string, missionId: string, minutes: number) {
+  const pasAvant = pasAvantDe(new Date(), minutes);
+  if (!pasAvant) return null;
+  const { data: m } = await supabase.from("missions").select("donnees").eq("id", missionId).eq("owner_id", ownerId).eq("statut", "en_attente").maybeSingle();
+  if (!m) return null;
+  const { data: fait } = await supabase.from("missions").update({ donnees: { ...((m.donnees as Record<string, unknown> | null) ?? {}), pas_avant: pasAvant } })
+    .eq("id", missionId).eq("owner_id", ownerId).eq("statut", "en_attente").select("id").maybeSingle();
+  if (!fait) return null;
+  const phrase = `Miya commence dans ${minutes} min : d’ici là, vous pouvez changer de tâche, modifier la vente, l’annuler ou la faire partir tout de suite depuis le dossier.`;
+  await noter(supabase, dossierId, phrase);
+  return phrase;
 }
 
 /** « Début souhaité » : la mission attend l'opticien (« à valider », visible dans « À traiter ») au lieu de partir tout de suite. */

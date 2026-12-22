@@ -1,0 +1,4 @@
+/* « Délai avant que Miya commence » : champ court et bouton sur une ligne, qui passent dessous sur petit écran */
+.delai-depart { margin: 0; }
+.delai-depart-saisie { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.delai-depart-saisie input { width: 96px; }

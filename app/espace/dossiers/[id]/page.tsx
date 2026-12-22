@@ -14,6 +14,7 @@ import { SupprimerDocument } from "./SupprimerDocument";
 import { CadreDossier, VersOnglet } from "./CadreDossier";
 import { MenuDossier } from "./MenuDossier";
 import { ChangerTache } from "./ChangerTache";
+import { DepartDiffere } from "./DepartDiffere";
 import { ApercuConversation, FilMiya, SaisieMiya, type MessageFil } from "./ConversationDossier";
 import { FiltresDocuments } from "./FiltresDocuments";
 import { InfosDossier } from "./InfosDossier";
@@ -351,6 +352,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
         </div>
       </header>
 
+      <DepartDiffere dossierId={d.id} />
       {!!choixPoints.length && <PointsDossier id={id} points={choixPoints.map(({ id, nom, requis, documents }) => ({ id, nom, requis, documents }))} documents={docs ?? []} />}
       {(vente?.point || processus) && <details className="carte depliable bandeau-parcours">
         <summary>
