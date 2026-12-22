@@ -16,7 +16,8 @@ import {
   STATUTS_EN_COURS, gardeMission, messageDejaEnCours, messagePecDejaEnvoyee, operationsDuSavoir, pecDejaEnvoyee,
 } from "@/lib/garde-mission";
 import { OPERATIONS } from "@/lib/inscription";
-import { chercherAcces, missionEnCoursDuDossier, trouverAcces } from "@/lib/missions";
+import { chercherAcces, missionEnCoursDuDossier } from "@/lib/missions";
+import { accesPropresDuMagasin } from "@/lib/sites-mission";
 import { dossierPourMission, missionQuiFacture, procedureComplete, repriseAvecFacturationPortail } from "@/lib/savoirs";
 import { etapesDe } from "@/lib/taches-miya";
 import { lignesRegles, messageAccesManquant, reponsesDesFiches } from "@/lib/versions-action";
@@ -179,11 +180,10 @@ export async function creerMissionTache(
   }
 
   await demanderSiNouveau(db, ownerId, sujetsDe({ typeMission: "executer_savoir_faire" }));
-  const autres = new Set<string>((complete?.accesIds ?? []).filter((id) => id && id !== choix.acces!.id));
-  for (const site of complete?.sites ?? []) {
-    const a = await trouverAcces(db, ownerId, null, site, parametres);
-    if (a && a.id !== choix.acces.id) autres.add(a.id);
-  }
+  // Sites des actions et sites complémentaires : toujours les accès de CE magasin (le même accès s'il est à lui, sinon
+  // le sien du même nom) ; un accès d'un autre magasin n'est jamais donné à la mission
+  const autres = new Set<string>(await accesPropresDuMagasin(db, ownerId,
+    { ids: complete?.accesIds ?? [], noms: complete?.sites ?? [], principal: choix.acces.id, parametres }));
   const instant = (o.maintenant ?? new Date()).toISOString();
   const { ligne, prevue, lancement: lancementEcrit } = ligneMissionTache({
     ownerId, demande, titre, signature, accesId: choix.acces.id, autresAcces: [...autres], documentIds: duDossier?.documentIds ?? [],

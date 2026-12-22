@@ -40,7 +40,9 @@ import { estTypeAcces, type TypeAcces } from "@/lib/categories-acces";
 import { depuisQuestionnaire, trouverSujet, type Connaissances } from "@/lib/connaissances-serveur";
 import { chargerDefautsPlateformes } from "@/lib/cartes-plateformes";
 import type { Question } from "@/lib/questionnaire";
-import { DECLENCHEURS, etapesDe, procedureDepuisEtapes, sitesComplementairesDe, type Etape } from "@/lib/taches-miya";
+import { DECLENCHEURS, etapesAEnregistrer, etapesDe, procedureDepuisEtapes, sitesComplementairesDe, type Etape } from "@/lib/taches-miya";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 import { configurationEntrainement, creerPlanRecherche, entrainementAutorise, lireEntrainement, planifierTestTache, sessionEntrainement } from "@/lib/procedures/entrainement";
 import { messageGardeFou, parentsDe, verifierEtapes, type Noeud } from "@/lib/taches-graphe";
 import { accesAUtiliser, accesDeLaFiche } from "@/lib/versions-action";
@@ -1448,13 +1450,15 @@ export type TacheMiyaSaisie = {
 /** Enregistre la tâche telle qu'écrite dans l'éditeur (la procédure du robot suit les étapes). */
 export async function enregistrerTacheMiya(id: string, t: TacheMiyaSaisie): Promise<{ ok: boolean; message: string }> {
   const { supabase } = await requireCreateur();
-  const etapes = t.etapes.map((e) => ({
-    texte: String(e.texte ?? "").slice(0, 2000), attention: String(e.attention ?? "").slice(0, 1000),
-    ...(e.brique && e.brique !== id ? { brique: String(e.brique) } : {}),
-    ...(["si", "sinon"].includes(e.mode ?? "") && e.condition && Object.hasOwn(CONDITIONS_VENTE, e.condition)
-      ? { mode: e.mode, condition: e.condition }
-      : (e.mode === "attente" || e.mode === "facultative") ? { mode: e.mode } : {}),
-  })).filter((e) => e.texte.trim() || e.brique);
+  // Les accès nommés par les étapes (sites complémentaires, accès d'une étape) : gardés seulement s'ils sont lisibles
+  // par la créatrice, avec leur nom (id et nom seulement, jamais d'identifiant de connexion)
+  const idsAcces = [...new Set((t.etapes ?? []).flatMap((e) => [e.acces_id, ...(Array.isArray(e.autres_acces_ids) ? e.autres_acces_ids : [])])
+    .filter((x): x is string => typeof x === "string" && UUID.test(x)))];
+  const { data: accesLus } = idsAcces.length ? await supabase.from("acces").select("id, nom").in("id", idsAcces) : { data: [] };
+  const nomsAcces = new Map((accesLus ?? []).map((a) => [a.id as string, String(a.nom ?? "")]));
+  const etapes = etapesAEnregistrer(t.etapes ?? [], {
+    id, principal: t.acces_id || null, nomsAcces, conditionValide: (c) => Object.hasOwn(CONDITIONS_VENTE, c),
+  });
   if (!t.titre.trim()) return { ok: false, message: "Donnez un titre à la tâche." };
   if (t.etapes.some((e) => ["si", "sinon"].includes(e.mode ?? "") && (!e.condition || !Object.hasOwn(CONDITIONS_VENTE, e.condition)))) {
     return { ok: false, message: "Choisissez une condition pour chaque étape conditionnelle." };
@@ -1885,10 +1889,11 @@ export async function relancerMission(id: string) {
     : {};
   // Mission de facturation créée sans la messagerie du magasin : elle la reçoit à la relance (sauf « Je m'en occupe »)
   // Les accès lus sont ceux du magasin de la mission, jamais ceux d'un autre compte
-  const { autresAvecMessagerie } = await import("@/lib/messagerie-mission");
+  // Les sites que sa tâche donne aujourd'hui au magasin (site complémentaire ajouté depuis) la rejoignent aussi
+  const { autresALaReprise } = await import("@/lib/savoirs");
   const autresAvant = ((m.autres_acces_ids ?? []) as string[]);
-  const autres = await autresAvecMessagerie(supabase, m.owner_id as string, { type: m.type as string, titre: m.titre as string, donnees: m.donnees },
-    { autres: autresAvant, principal: (m.acces_id as string | null) ?? null });
+  const autres = await autresALaReprise(supabase, m.owner_id as string, { type: m.type as string, titre: m.titre as string, donnees: m.donnees,
+    dossier_id: (m.dossier_id as string | null) ?? null, acces_id: (m.acces_id as string | null) ?? null, autres_acces_ids: autresAvant });
   // Les documents actuels du dossier rejoignent les pièces de la mission (facture rangée lors d'un essai précédent,
   // pièce ajoutée par l'opticien) : rien n'est retiré, seulement ce dossier et ce magasin
   const { piecesALaReprise } = await import("@/lib/pieces-reprise");
@@ -1925,7 +1930,7 @@ export async function relancerMission(id: string) {
  */
 export async function verifierEtReprendreMission(id: string) {
   const { supabase, user } = await requireUser();
-  const { data: m } = await supabase.from("missions").select("owner_id, statut, donnees, instructions, type, titre, dossier_id, document_ids").eq("id", id).maybeSingle();
+  const { data: m } = await supabase.from("missions").select("owner_id, statut, donnees, instructions, type, titre, dossier_id, document_ids, acces_id, autres_acces_ids").eq("id", id).maybeSingle();
   if (!m || m.statut !== "besoin_humain") return;
   const donnees = { ...((m.donnees ?? {}) as Record<string, unknown>) };
   const reprise = donnees.reprise as Record<string, unknown> | undefined;
@@ -1939,6 +1944,11 @@ export async function verifierEtReprendreMission(id: string) {
   const { donneesAvecReglePortail, instructionsAvecFacturationPortail } = await import("@/lib/facturation-portail");
   const portail = await facturationPortailALaRelance(supabase, m.owner_id as string, m);
   const instructions = instructionsDeReprise(m.instructions as string | null);
+  // Les sites que sa tâche donne aujourd'hui au magasin la rejoignent (comme relancerMission) ; rien n'est retiré
+  const { autresALaReprise } = await import("@/lib/savoirs");
+  const autresAvant = ((m.autres_acces_ids ?? []) as string[]);
+  const autres = await autresALaReprise(supabase, m.owner_id as string, { type: m.type as string, titre: m.titre as string, donnees: m.donnees,
+    dossier_id: (m.dossier_id as string | null) ?? null, acces_id: (m.acces_id as string | null) ?? null, autres_acces_ids: autresAvant });
   // Une mission qui repart n'est plus « réglée » : donnees.reglee est retiré, rien d'autre
   const { donneesSansReglee } = await import("@/lib/missions-reglees");
   const donneesReprise = (portail ? donneesAvecReglePortail(donnees, portail.regle) : null) ?? donnees;
@@ -1948,6 +1958,7 @@ export async function verifierEtReprendreMission(id: string) {
     donnees: donneesSansReglee(donneesReprise) ?? donneesReprise,
     instructions: portail ? instructionsAvecFacturationPortail(instructions, portail.regle) : instructions,
     ...(pieces ? { document_ids: pieces } : {}),
+    ...(autres.length !== autresAvant.length ? { autres_acces_ids: autres } : {}),
   }).eq("id", id).eq("statut", "besoin_humain").select("id");
   // L'opticien a vérifié : l'« envoi à vérifier » est réglé avec les autres tâches de la mission
   if (repartie?.length) await fermerTachesDeMission(supabase, user.id, id, "Vous avez vérifié l’envoi : la mission a été relancée.", "verifie");

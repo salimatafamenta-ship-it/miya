@@ -4,7 +4,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { CHAMPS_IDS, ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
-import { missionDepuisSavoir } from "@/lib/savoirs";
+import { accesDeLaTacheDuMoment, autresALaReprise, missionDepuisSavoir } from "@/lib/savoirs";
 import { chercherAcces } from "@/lib/missions";
 import { messageAccesManquant } from "@/lib/versions-action";
 import { AGENTS, getAgent } from "./definitions";
@@ -14,7 +14,6 @@ import { AGENT_CONFIRMATION, confirmationValide, messageConfirmation, questionSu
 import { estUneReprise, instructionsDeReprise } from "@/lib/reprise-mission";
 import { messagePecDejaEnvoyee, pecDejaEnvoyee } from "@/lib/garde-mission";
 import { alerteOutilsAbsents, blocMoyensMissions, CONSIGNE_MOYENS, outilsAbsents, reponseSansPromesse, texteCommentaire, type AccesNomme, type MissionMoyens, type PieceNommee } from "@/lib/conversation-moyens";
-import { autresAvecMessagerie } from "@/lib/messagerie-mission";
 import { libelleEtapeDossier } from "@/lib/facture-logiciel";
 import { creerTache, fermerTachesDeMission } from "@/lib/taches-ecriture";
 import { tacheDeConversation } from "@/lib/taches-conversation";
@@ -67,6 +66,11 @@ const SCHEMA = z.object({
 });
 
 const ARRETEES = ["a_valider", "echec", "besoin_humain"];
+/** Les sites complémentaires d'une tâche publiée (noms enregistrés avec sa première étape), pour la liste des tâches. */
+const sitesEnPlus = (v: unknown) => {
+  const noms = Array.isArray(v) ? v.filter((n): n is string => typeof n === "string" && !!n.trim()) : [];
+  return noms.length ? ` · sites complémentaires : ${noms.join(", ")}` : "";
+};
 const ACTIVES = ["en_cours", "prise_en_main", "en_attente", "besoin_humain"];
 const LISIBLES = ["image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf"];
 
@@ -104,11 +108,13 @@ export async function reagirAuCommentaire(
   const [{ data: obs }, { data: missions }, { data: taches }, { data: docs }, { data: savoirs }] = await Promise.all([
     db.from("observations").select("auteur, agent_id, texte, created_at").eq("dossier_id", dossierId)
       .order("created_at", { ascending: false }).limit(20),
-    db.from("missions").select("id, titre, statut, type, created_at, updated_at, acces_id, autres_acces_ids, document_ids, reglee:donnees->reglee").eq("dossier_id", dossierId).eq("owner_id", ownerId)
+    db.from("missions").select("id, titre, statut, type, created_at, updated_at, acces_id, autres_acces_ids, document_ids, reglee:donnees->reglee, savoir_faire_id:donnees->>savoir_faire_id").eq("dossier_id", dossierId).eq("owner_id", ownerId)
       .order("created_at", { ascending: false }).limit(10),
     db.from("taches").select("titre, detail, type").eq("dossier_id", dossierId).eq("statut", "a_faire"),
     db.from("documents").select("nom, type, chemin").eq("dossier_id", dossierId).order("created_at", { ascending: false }).limit(10),
-    db.from("savoir_faire").select("id, titre, site, description").eq("publie", true),
+    // Avec les noms de leurs sites complémentaires (première étape) : la conversation ne dit plus qu'une tâche « n'ouvre
+    // que » son site principal quand elle en ouvre d'autres
+    db.from("savoir_faire").select("id, titre, site, description, sites:etapes->0->sites").eq("publie", true),
   ]);
 
   // Ce que les missions peuvent ouvrir et joindre : des noms seulement (jamais identifiant ni mot de passe)
@@ -121,7 +127,16 @@ export async function reagirAuCommentaire(
       ? db.from("factures").select("statut, details").eq("dossier_id", dossierId).eq("owner_id", ownerId)
       : Promise.resolve({ data: [] as { statut: string; details: unknown }[] }),
   ]);
-  const moyens = (missions ?? []) as MissionMoyens[];
+  // Pour une mission arrêtée (qui peut être relancée) : les sites que sa tâche lui donnera en repartant (site
+  // complémentaire ajouté depuis sa création), des accès de ce magasin seulement. Trois missions au plus.
+  const enPlus = new Map<string, string[]>();
+  for (const m of (missions ?? []).filter((x) => ARRETEES.includes(x.statut as string) && x.savoir_faire_id).slice(0, 3)) {
+    const actuels = new Set([m.acces_id, ...((m.autres_acces_ids ?? []) as string[])].filter(Boolean));
+    const ids = (await accesDeLaTacheDuMoment(db, ownerId, { donnees: { savoir_faire_id: m.savoir_faire_id }, dossier_id: dossierId, acces_id: m.acces_id as string | null }))
+      .filter((id) => !actuels.has(id));
+    if (ids.length) enPlus.set(m.id as string, ids);
+  }
+  const moyens = (missions ?? []).map((m) => ({ ...m, a_la_relance: enPlus.get(m.id as string) ?? null })) as MissionMoyens[];
   const accesNommes = (accesMagasin ?? []) as AccesNomme[];
 
   const contexte = [
@@ -134,7 +149,7 @@ export async function reagirAuCommentaire(
     `Tâches à faire :\n${(taches ?? []).map((t) => `- [${t.type}] ${t.titre}${t.detail ? ` — ${String(t.detail).slice(0, 600)}` : ""}`).join("\n") || "aucune"}`,
     `Documents joints : ${(docs ?? []).map((x) => x.nom).join(", ") || "aucun"}`,
     `Assistants disponibles :\n${AGENTS.map((a) => `- ${a.id} : ${a.titre} — entrées : ${a.champs.map((c) => `${c.name}${c.options ? ` (${c.options.join(" | ")})` : ""}`).join(", ") || "aucune"}`).join("\n")}`,
-    `Tâches navigateur publiées :\n${(savoirs ?? []).map((s) => `- id ${s.id} : ${s.titre}${s.site ? ` (${s.site})` : ""}`).join("\n") || "aucune"}`,
+    `Tâches navigateur publiées :\n${(savoirs ?? []).map((s) => `- id ${s.id} : ${s.titre}${s.site ? ` (${s.site})` : ""}${sitesEnPlus(s.sites)}`).join("\n") || "aucune"}`,
   ].join("\n\n");
 
   // « Je confirme » juste après une demande de confirmation de Miya : valable pour cette demande seulement
@@ -266,14 +281,15 @@ export async function reagirAuCommentaire(
    * déjà commencée reçoit en tête la consigne de reprise prudente.
    */
   async function reprendre(id: string, depuis: string[]) {
-    const { data: m } = await db.from("missions").select("statut, instructions, journal, donnees, type, titre, acces_id, autres_acces_ids").eq("id", id).eq("owner_id", ownerId).maybeSingle();
+    const { data: m } = await db.from("missions").select("statut, instructions, journal, donnees, type, titre, acces_id, autres_acces_ids, dossier_id").eq("id", id).eq("owner_id", ownerId).maybeSingle();
     if (!m || !depuis.includes(m.statut as string)) return;
     // Une mission qui repart n'est plus « réglée » : donnees.reglee est retiré, rien d'autre
     const sansReglee = donneesSansReglee(m.donnees);
     // Mission de facturation sans la messagerie du magasin : elle la reçoit à la reprise (comme relancerMission)
     const autresAvant = (m.autres_acces_ids ?? []) as string[];
-    const autres = await autresAvecMessagerie(db, ownerId, { type: m.type as string, titre: m.titre as string, donnees: m.donnees },
-      { autres: autresAvant, principal: (m.acces_id as string | null) ?? null });
+    // et les sites que sa tâche donne aujourd'hui au magasin (site complémentaire ajouté depuis la création)
+    const autres = await autresALaReprise(db, ownerId, { type: m.type as string, titre: m.titre as string, donnees: m.donnees,
+      dossier_id: (m.dossier_id as string | null) ?? null, acces_id: (m.acces_id as string | null) ?? null, autres_acces_ids: autresAvant });
     const { data: repartie } = await db.from("missions").update({
       statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
       ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),

@@ -2,7 +2,8 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { creerTache } from "@/lib/taches-ecriture";
 
-import { blocRegles, etapesDe, procedureDepuisEtapes, sitesComplementairesDe, type MiniTache } from "@/lib/taches-miya";
+import { blocRegles, etapesDe, nomsDesSites, procedureDepuisEtapes, sitesComplementairesDe, type MiniTache } from "@/lib/taches-miya";
+import { accesPropresDuMagasin } from "@/lib/sites-mission";
 import { choisirVersion, lignesRegles, reponsesDesFiches, type VersionAction } from "@/lib/versions-action";
 import { avecReglagesDeBase, demanderSiNouveau, type Connaissances } from "@/lib/connaissances-serveur";
 import { chargerDefautsPlateformes, chargerFacturationPortail } from "@/lib/cartes-plateformes";
@@ -13,7 +14,7 @@ import { gardeMission, instructionsSavoir, messageDejaEnCours, messagePecDejaEnv
 import { sujetsDe } from "@/lib/connaissances";
 import { etapesPourVente, sansActionsFaites } from "@/lib/points-depart";
 import { estChoixVente, type ChoixVente } from "@/lib/vente";
-import { missionEnCoursDuDossier, trouverAcces } from "@/lib/missions";
+import { missionEnCoursDuDossier } from "@/lib/missions";
 import { autresAvecMessagerie } from "@/lib/messagerie-mission";
 
 type Savoir = { id: string; titre: string; procedure: string; acces_id: string | null };
@@ -77,11 +78,18 @@ export async function procedureComplete(db: SupabaseClient, savoirId: string, ch
   // Sites des mini-tâches utilisées (y compris les mini-tâches imbriquées)
   const sites = new Set<string>();
   const accesIds = new Set<string>(sitesComplementairesDe(etapes));
+  // Les sites complémentaires du parcours (rangés sur sa première étape) valent même quand le point de départ de la
+  // vente saute cette étape : ils sont lus sur toutes les étapes enregistrées, avec leurs noms
+  const enregistrees = etapesDe(sf);
+  for (const id of enregistrees[0]?.autres_acces_ids ?? []) if (id) accesIds.add(id);
+  for (const n of nomsDesSites(enregistrees.slice(0, 1))) sites.add(n);
   // Actions réellement utilisées par cette mission : seules leurs versions écartées sont signalées au robot
   const utilisees = new Set<string>([savoirId]);
   const parcourir = (l: typeof etapes, vues: string[]) => l.forEach((e) => {
     if (e.acces_id) accesIds.add(e.acces_id);
     for (const id of e.autres_acces_ids ?? []) accesIds.add(id);
+    // Leurs noms : un autre magasin y retrouve SES accès du même nom (lib/sites-mission.ts)
+    for (const n of nomsDesSites([e])) sites.add(n);
     const m = e.brique ? minis.get(e.brique) : undefined;
     if (!m || vues.includes(m.id)) return;
     utilisees.add(m.id);
@@ -193,12 +201,10 @@ export async function missionDepuisSavoir(
     return null;
   }
   await demanderSiNouveau(db, ownerId, sujetsDe({ typeMission: "executer_savoir_faire" }));
-  // Sites des mini-tâches : les accès du magasin qui portent ce nom
-  const autresSet = new Set<string>((complete?.accesIds ?? []).filter((id) => id && id !== sf.acces_id));
-  for (const site of complete?.sites ?? []) {
-    const a = await trouverAcces(db, ownerId, null, site, parametres);
-    if (a && a.id !== sf.acces_id) autresSet.add(a.id);
-  }
+  // Sites des mini-tâches et sites complémentaires : toujours les accès de CE magasin (le même accès s'il est à lui,
+  // sinon le sien du même nom) ; un accès d'un autre magasin n'est jamais donné à la mission
+  const autresSet = new Set<string>(await accesPropresDuMagasin(db, ownerId,
+    { ids: complete?.accesIds ?? [], noms: complete?.sites ?? [], principal: sf.acces_id ?? null, parametres }));
   // Mission de facturation : la messagerie du magasin, pour envoyer la facture (sauf « Je m'en occupe » pour cet envoi)
   const autres = await autresAvecMessagerie(db, ownerId, {
     type: "executer_savoir_faire", titre: sf.titre, donnees: { savoir_faire_id: sf.id, ...(choixVente ? { vente: choixVente } : {}) },
@@ -304,4 +310,53 @@ export async function executerPlanifications(admin: SupabaseClient) {
     if (missionId) lances++;
   }
   return lances;
+}
+
+/**
+ * Les sites que la tâche d'une mission donne AUJOURD'HUI au magasin de la mission : sites complémentaires du parcours,
+ * accès des étapes et sites des actions reliées, dans la version du dossier. 22/12 : un site complémentaire ajouté à
+ * la tâche après la création de la mission n'arrivait jamais au robot (« la mission n'a accès qu'à MyEasy »). Lecture
+ * impossible ou mission sans tâche : liste vide, rien ne change.
+ */
+export async function accesDeLaTacheDuMoment(db: SupabaseClient, ownerId: string, m: {
+  donnees?: unknown; dossier_id?: string | null; acces_id?: string | null;
+}): Promise<string[]> {
+  const d = m.donnees && typeof m.donnees === "object" && !Array.isArray(m.donnees) ? m.donnees as Record<string, unknown> : {};
+  const savoirId = typeof d.savoir_faire_id === "string" ? d.savoir_faire_id : null;
+  if (!savoirId) return [];
+  try {
+    const [{ data: mag }, { data: accesMagasin }] = await Promise.all([
+      db.from("magasins").select("parametres").eq("owner_id", ownerId).maybeSingle(),
+      db.from("acces").select("nom, type").eq("owner_id", ownerId),
+    ]);
+    const parametres = (mag?.parametres as Record<string, unknown> | null) ?? null;
+    const duDossier = m.dossier_id ? await dossierPourMission(db, ownerId, m.dossier_id) : null;
+    const venteLue = estChoixVente(d.vente) ? d.vente : duDossier?.vente;
+    const noms = duDossier?.noms ?? nomsDuDossier({ vente: venteLue, mutuelle: (venteLue as { mutuelle?: unknown } | undefined)?.mutuelle });
+    const reponses = reponsesDesFiches(avecReglagesDeBase((parametres?.connaissances ?? {}) as Connaissances, await chargerDefautsPlateformes(db)));
+    const complete = await procedureComplete(db, savoirId, {
+      magasin: ownerId, plateformes: noms.plateformes, mutuelles: noms.mutuelles, reponses,
+      acces: (accesMagasin ?? []).map((a) => a.nom as string),
+      logiciels: (accesMagasin ?? []).filter((a) => a.type === "logiciel").map((a) => a.nom as string),
+      vente: estChoixVente(venteLue) ? venteLue : null,
+    });
+    if (!complete) return [];
+    return await accesPropresDuMagasin(db, ownerId, { ids: complete.accesIds, noms: complete.sites, principal: m.acces_id ?? null, parametres });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Les sites d'une mission qui repart (relance, reprise depuis la conversation, « vérifié, reprendre ») : ceux qu'elle
+ * avait, plus ceux que sa tâche donne aujourd'hui au magasin, plus la messagerie d'une facturation. Rien n'est retiré.
+ */
+export async function autresALaReprise(db: SupabaseClient, ownerId: string, m: {
+  type: string; titre: string; donnees?: unknown; dossier_id?: string | null; acces_id?: string | null; autres_acces_ids?: readonly string[] | null;
+}): Promise<string[]> {
+  const avant = [...(m.autres_acces_ids ?? [])];
+  const principal = m.acces_id ?? null;
+  const deLaTache = await accesDeLaTacheDuMoment(db, ownerId, m);
+  const union = [...new Set([...avant, ...deLaTache])].filter((id) => id && id !== principal);
+  return autresAvecMessagerie(db, ownerId, { type: m.type, titre: m.titre, donnees: m.donnees }, { autres: union, principal });
 }

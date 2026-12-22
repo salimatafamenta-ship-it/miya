@@ -8,6 +8,8 @@
 export type MissionMoyens = {
   id: string; titre: string; statut: string;
   acces_id?: string | null; autres_acces_ids?: readonly string[] | null; document_ids?: readonly string[] | null;
+  /** Mission arrêtée : les accès que sa tâche lui donnera en repartant (site complémentaire ajouté depuis). */
+  a_la_relance?: readonly string[] | null;
 };
 export type AccesNomme = { id: string; nom: string; type?: string | null };
 export type PieceNommee = { id: string; nom: string };
@@ -27,6 +29,11 @@ récupère elle-même en cours de route (voir le paragraphe qui suit cette liste
   « reponse » : la mission n'y a pas accès. N'écris pas « C'est noté », ne promets pas que le robot le fera, et ne mets
   pas cette partie dans la consigne envoyée au robot. Propose ce qui est possible : ajouter l'accès dans
   « Sites & accès » puis relancer la mission, ou le faire vous-même.
+- Un site noté « à la relance, en plus » vient de la tâche de la mission (site complémentaire ajouté depuis, action
+  reliée) : il est donné au robot dès que la mission repart. Si le commentaire demande ce site pour cette mission, relance-la
+  ("relancer_mission") au lieu de dire qu'elle n'y a pas accès, et dis que la relance l'emporte.
+- Une tâche publiée ouvre aussi ses « sites complémentaires » listés avec elle : ne dis pas qu'elle « n'ouvre que » son site
+  principal.
 - N'écris « je transmets » que si tu choisis "consigne_mission" ou "relancer_mission" avec une consigne, pour une
   mission qui peut encore la recevoir.`;
 
@@ -52,7 +59,8 @@ export function blocMoyensMissions(missions: readonly MissionMoyens[], acces: re
     const ids = [...new Set([m.acces_id, ...(m.autres_acces_ids ?? [])].filter((x): x is string => !!x))];
     const sites = ids.map((id) => parId.get(id)).filter((a): a is AccesNomme => !!a).map(nomAcces);
     const jointes = (m.document_ids ?? []).map((id) => pieceParId.get(id)).filter((n): n is string => !!n);
-    return `- id ${m.id} · ${m.titre} (statut ${m.statut}) : sites ${sites.join(", ") || "aucun"} ; pièces ${jointes.join(", ") || "aucune"}`;
+    const relance = (m.a_la_relance ?? []).filter((id) => !ids.includes(id)).map((id) => parId.get(id)).filter((a): a is AccesNomme => !!a).map(nomAcces);
+    return `- id ${m.id} · ${m.titre} (statut ${m.statut}) : sites ${sites.join(", ") || "aucun"}${relance.length ? ` ; à la relance, en plus : ${relance.join(", ")}` : ""} ; pièces ${jointes.join(", ") || "aucune"}`;
   });
   const enregistres = acces.map(nomAcces);
   return [
@@ -76,7 +84,7 @@ const OUTILS: { nom: string; demande: RegExp; present: (a: AccesNomme) => boolea
 export function outilsAbsents(commentaire: string, missions: readonly MissionMoyens[], acces: readonly AccesNomme[]): string[] {
   const actives = missions.filter((m) => m.statut !== "annulee");
   if (!actives.length) return [];
-  const ids = new Set(actives.flatMap((m) => [m.acces_id, ...(m.autres_acces_ids ?? [])]).filter((x): x is string => !!x));
+  const ids = new Set(actives.flatMap((m) => [m.acces_id, ...(m.autres_acces_ids ?? []), ...(m.a_la_relance ?? [])]).filter((x): x is string => !!x));
   const ouverts = acces.filter((a) => ids.has(a.id));
   return OUTILS.filter((o) => o.demande.test(commentaire) && !ouverts.some(o.present)).map((o) => o.nom);
 }
