@@ -84,3 +84,9 @@ main .conf-tache.indisponible strong { color: var(--muted); }
 .conf-ajouts fieldset.conf-groupe > small { clear: both; }
 .conf-infos { margin-bottom: 16px; }
 .conf-infos h2 { margin: 0; font-size: 17px; }
+
+/* « Chercher une tâche » et le groupe « À former · vous seule » (dossier existant) */
+.conf-chercher { width: 100%; min-width: 0; }
+.conf-chercher input { width: 100%; min-width: 0; }
+.conf-liste-taches { gap: 20px; min-width: 0; }
+fieldset.conf-groupe > .conf-phrase { clear: both; font-size: 13px; line-height: 1.45; }

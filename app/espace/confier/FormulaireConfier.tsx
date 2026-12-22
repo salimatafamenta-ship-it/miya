@@ -1,9 +1,10 @@
 "use client";
 
 import { useActionState, useMemo, useState, type ReactNode } from "react";
+import { Search } from "lucide-react";
 import { confierTache, type EtatConfier } from "./actions";
 import { QuestionsAjouteesTache } from "./QuestionsAjoutees";
-import { PERIODES, RESULTATS, SOURCES, TYPES_PERIMETRE, recapitulatif, type Resultat } from "@/lib/tache-confier";
+import { PERIODES, PHRASE_A_FORMER, RESULTATS, RUBRIQUE_A_FORMER, SOURCES, TYPES_PERIMETRE, recapitulatif, tacheCorrespond, type Resultat } from "@/lib/tache-confier";
 import { ORIGINE_DEJA_DONNEE, questionsUtiles, type ContexteQuestions, type QuestionTache } from "@/lib/tache-questions";
 import { DEPART_MATIN, jourEnClair, premierJour, repetitionEnClair, type Frequence } from "@/lib/tache-lancement";
 import type { CleParcours } from "@/lib/tache-confier";
@@ -16,6 +17,8 @@ export type TacheVue = {
   id: string; cle: CleParcours | null; titre: string; etat: "prete" | "a_former" | "a_vous"; raison: string; conseillee: boolean;
   /** Les opérations que la tâche engage (garde-mission), pour le récapitulatif. */
   operations: string[];
+  /** Tâche non publiée, proposée à la créatrice seule. */
+  aFormer?: boolean;
 };
 export type GroupeVue = { rubrique: string; titre: string; taches: TacheVue[] };
 export type DonneesConfier = {
@@ -33,6 +36,8 @@ export type DonneesConfier = {
   logiciel: string;
   /** Réglages publiés par la créatrice (sans ses consignes pour Miya) ; absents ou null : le formulaire d'origine. */
   formulaire?: TacheReglee | null;
+  /** Le champ « Chercher une tâche » au-dessus de la liste. */
+  recherche?: boolean;
 };
 
 /** Nombre d'étapes de chaque formulaire ; leurs titres et textes viennent de lib/formulaire-taches.ts (réglables). */
@@ -89,10 +94,17 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
   const [sources, setSources] = useState<string[]>([SOURCES[0]]);
   const [resultat, setResultat] = useState<Resultat>("analyser");
   const [alerte, setAlerte] = useState("");
+  const [filtre, setFiltre] = useState("");
   const changerAjout = (id: string, v: string[]) => { setAjouts((a) => ({ ...a, [id]: v })); setAlerte(""); };
   const ajoutsVisibles = (n: number) => (reglee?.questions ?? []).some((q) => q.etape === n && questionTacheVisible(q, reglee!.questions, ajouts));
 
   const taches = d.groupes.flatMap((g) => g.taches);
+  // « Chercher une tâche » : les tâches et les rubriques qui correspondent (vide : tout est montré)
+  const filtrees = useMemo(() => {
+    const actif = !!d.recherche && filtre.trim().length > 0;
+    const vues = new Set(actif ? d.groupes.flatMap((g) => g.taches).filter((t) => tacheCorrespond(t.titre, filtre)).map((t) => t.id) : []);
+    return { actif, taches: vues, groupes: new Set(d.groupes.filter((g) => g.taches.some((t) => vues.has(t.id))).map((g) => g.rubrique)), aucune: actif && !vues.size };
+  }, [d.recherche, d.groupes, filtre]);
   const choisie = taches.find((t) => t.id === tache) ?? null;
   const libre = tache === "libre";
   const questions = useMemo(() => questionsUtiles(choisie?.cle ?? null, { ...(d.contexte ?? {}), saisies }), [choisie, d.contexte, saisies]);
@@ -151,19 +163,29 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
           <section hidden={etape !== 0} className="stack" aria-labelledby="conf-t1">
             <h2 id="conf-t1">{etapes[0]}</h2>
             {intro(1) && <p className="muted">{intro(1)}</p>}
+            {d.recherche && <label className="champ-recherche conf-chercher">
+              <Search size={20} strokeWidth={1.75} aria-hidden />
+              <input type="search" value={filtre} onChange={(e) => setFiltre(e.target.value)} placeholder="Chercher une tâche"
+                aria-label="Chercher une tâche" aria-controls="conf-liste-taches" autoComplete="off" />
+            </label>}
+            {filtrees.aucune && <p className="conf-vide" role="status">Aucune tâche ne correspond à « {filtre.trim()} ». Vous pouvez écrire une demande libre ci-dessous.</p>}
+            <div className="stack conf-liste-taches" id="conf-liste-taches">
             {d.groupes.map((g) => (
-              <fieldset key={g.rubrique} className="conf-groupe">
+              // Une tâche écartée par la recherche reste dans la page (masquée) : un choix déjà fait part toujours avec le formulaire
+              <fieldset key={g.rubrique} className="conf-groupe" hidden={filtrees.actif && !filtrees.groupes.has(g.rubrique)}>
                 <legend>{g.titre}</legend>
+                {g.rubrique === RUBRIQUE_A_FORMER.id && <small className="muted conf-phrase">{PHRASE_A_FORMER}</small>}
                 {g.taches.length ? <div className="conf-taches">
                   {g.taches.map((t) => {
                     const ok = t.etat === "prete";
-                    return <label key={t.id} className={`conf-tache${tache === t.id ? " choisie" : ""}${ok ? "" : " indisponible"}`}>
+                    return <label key={t.id} hidden={filtrees.actif && !filtrees.taches.has(t.id)} className={`conf-tache${tache === t.id ? " choisie" : ""}${ok ? "" : " indisponible"}`}>
                       <input type="radio" name="tache" value={t.id} disabled={!ok} checked={tache === t.id} onChange={() => { setTache(t.id); setAlerte(""); }} />
                       <span className="conf-tache-texte">
                         <strong>{t.titre}</strong>
-                        {(t.conseillee || !ok) && <span className="conf-chips">
+                        {(t.conseillee || !ok || t.aFormer) && <span className="conf-chips">
                           {t.conseillee && ok && <span className="chip succes">Conseillée</span>}
                           {!ok && <span className="chip attention">{CHIP[t.etat]}</span>}
+                          {t.aFormer && <span className="chip attention">Non publiée</span>}
                         </span>}
                         {t.raison && <small>{t.raison}</small>}
                       </span>
@@ -172,6 +194,7 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
                 </div> : <p className="conf-vide"><span className="chip attention">À former</span> Miya n’a pas encore de tâche dans cette rubrique.</p>}
               </fieldset>
             ))}
+            </div>
             <fieldset className="conf-groupe">
               <legend>Autre chose</legend>
               <label className={`conf-tache${libre ? " choisie" : ""}`}>

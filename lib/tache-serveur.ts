@@ -21,7 +21,9 @@ import { dossierPourMission, missionQuiFacture, procedureComplete, repriseAvecFa
 import { etapesDe } from "@/lib/taches-miya";
 import { lignesRegles, messageAccesManquant, reponsesDesFiches } from "@/lib/versions-action";
 import { estChoixVente } from "@/lib/vente";
-import { decisionsDuMagasin, etatDuParcours, signatureDemande, type EtatTache } from "@/lib/tache-confier";
+import {
+  CONSIGNE_A_FORMER, autresTachesDossier, decisionsDuMagasin, etatDuParcours, signatureDemande, type AutresTaches, type EtatTache, type TacheCatalogue,
+} from "@/lib/tache-confier";
 import { PROCEDURE_LIBRE, dossierDeDemande, ligneMissionTache, missionIdentique, remplacerAutorisations, type DemandeTache } from "@/lib/tache-mission";
 import { concilierReponses } from "@/lib/tache-questions";
 import { CLE_DOSSIER_QUESTIONS, fusionnerReponsesDossier } from "@/lib/formulaire-taches";
@@ -84,6 +86,29 @@ export async function etatsDesParcours(ownerId: string): Promise<{
   }
 }
 
+/**
+ * Les tâches proposées sur un dossier en plus des rubriques (autresTachesDossier) : toutes les tâches publiées, et
+ * pour la créatrice ses tâches non publiées. Lu par le serveur (les actions de la créatrice ne sont pas toutes lisibles
+ * par l'opticien) ; une tâche non publiée n'est lue que si elle appartient à ce compte, et seulement pour la créatrice.
+ * Lecture impossible : rien de plus n'est proposé.
+ */
+export async function autresTachesDuCatalogue(ownerId: string, createur: boolean): Promise<AutresTaches> {
+  try {
+    const admin = createAdminClient();
+    const base = admin.from("savoir_faire").select("id, titre, publie, owner_id, statut");
+    const [{ data: taches, error }, { data: liens }] = await Promise.all([
+      createur ? base.or(`publie.eq.true,owner_id.eq.${ownerId}`) : base.eq("publie", true),
+      admin.from("methodes_competences").select("methode_id"),
+    ]);
+    if (error) return { publiees: [], aFormer: [] };
+    const versions = new Set((liens ?? []).map((l) => l.methode_id as string));
+    return autresTachesDossier(((taches ?? []) as TacheCatalogue[]).map((t) => ({ ...t, titre: String(t.titre ?? ""), publie: Boolean(t.publie) })),
+      { ownerId, createur, versions });
+  } catch {
+    return { publiees: [], aFormer: [] };
+  }
+}
+
 // ------------------------------------------------------------------ La mission
 
 export type { DemandeTache };
@@ -112,7 +137,15 @@ async function demandeIdentique(db: Db, ownerId: string, signature: string, suit
  * prend pas. Une tâche du magasin n'a jamais de dossier. « suite » : la suivante d'une tâche répétée.
  */
 export async function creerMissionTache(
-  db: Db, ownerId: string, demande: DemandeTache, lancement: Lancement | null, o: { suite?: boolean; maintenant?: Date } = {},
+  db: Db, ownerId: string, demande: DemandeTache, lancement: Lancement | null,
+  o: {
+    suite?: boolean; maintenant?: Date;
+    /**
+     * Compte de la créatrice (rôle vérifié par l'appelant) : une de SES tâches non publiées peut être lancée sur un
+     * dossier de son magasin, « à former » (elle demande avant chaque envoi). Jamais pour une tâche du magasin.
+     */
+    createur?: boolean;
+  } = {},
 ): Promise<IssueTache> {
   const dossierId = dossierDeDemande(demande);
   if (demande.genre === "dossier" && !dossierId) return { genre: "refus", message: "Choisissez d’abord le dossier." };
@@ -120,9 +153,12 @@ export async function creerMissionTache(
     const { data: d } = await db.from("dossiers").select("id").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
     if (!d) return { genre: "refus", message: "Ce dossier est introuvable dans votre magasin." };
   }
-  const sf = demande.savoirFaireId
-    ? (await db.from("savoir_faire").select("id, titre, procedure, site, acces_id, declencheur").eq("id", demande.savoirFaireId).eq("publie", true).maybeSingle()).data
+  const lue = demande.savoirFaireId
+    ? (await db.from("savoir_faire").select("id, titre, procedure, site, acces_id, declencheur, publie, owner_id").eq("id", demande.savoirFaireId).maybeSingle()).data
     : null;
+  // Publiée : pour tous. Non publiée : seulement la créatrice, sa propre tâche, sur un dossier de son magasin
+  const aFormer = !!lue && !lue.publie && !!o.createur && !!dossierId && lue.owner_id === ownerId;
+  const sf = lue && (lue.publie || aFormer) ? lue : null;
   if (demande.savoirFaireId && !sf) return { genre: "refus", message: "Cette tâche n’est plus disponible." };
   const libre = (demande.libre ?? "").trim();
   if (!sf && !libre) return { genre: "refus", message: "Écrivez ce que Miya doit faire." };
@@ -202,6 +238,10 @@ export async function creerMissionTache(
       ligneEcrite = { ...ligne, instructions: instructionsAvecFacturationPortail(ligne.instructions, regle),
         donnees: donneesAvecReglePortail(ligne.donnees, regle) ?? ligne.donnees };
     }
+  }
+  // Tâche à former (créatrice seule) : la consigne d'apprentissage passe en tête, et la mission le garde dans ses données
+  if (aFormer) {
+    ligneEcrite = { ...ligneEcrite, instructions: `${CONSIGNE_A_FORMER}\n\n${ligneEcrite.instructions}`, donnees: { ...ligneEcrite.donnees, a_former: true } };
   }
   const enAttente = demande.mode === "attente";
   const { data, error } = await db.from("missions").insert(ligneEcrite).select("id").single();
