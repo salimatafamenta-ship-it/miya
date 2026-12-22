@@ -17,7 +17,7 @@ const COMPTE_RENDU = [
   "À faire : vérifier les accès de la plateforme ou facturer vous-même.",
 ].join("\n");
 
-/** Les quatre dossiers du scénario pour le compte « opticien » (owner), avec leurs missions, factures et tâches. */
+/** Les sept dossiers du scénario pour le compte « opticien » (owner), avec leurs missions, factures et tâches. */
 export function scenarioFiche({ owner, id, il }) {
   const aujourdhui = new Date().toISOString().slice(0, 10);
   const D = (n) => id("d", 900 + n);
@@ -35,6 +35,11 @@ export function scenarioFiche({ owner, id, il }) {
     dossier(2, "Hugo FICTIF", "facture", { id: "facturer", nom: "À facturer" }),
     dossier(3, "Rose ESSAI", "commande", { id: "pec", nom: "PEC à faire" }),
     dossier(4, "Paul MODELE", "a_facturer", { id: "commande", nom: "Commande à passer" }),
+    // Corrections après relecture : la demande de PEC lancée met le dossier au devis (pas réglée), facture enregistrée
+    // avant la mission puis envoyée (réglée), vente avec garanties dont la facture est seulement « émise » (pas réglée)
+    dossier(5, "Nora TEST", "devis", { id: "pec", nom: "PEC à faire" }),
+    dossier(6, "Marc EXEMPLE", "facture", { id: "facturer", nom: "À facturer" }),
+    dossier(7, "Léa FICTIVE", "facture", { id: "facturer", nom: "À facturer" }),
   ];
   // Les colonnes lues à plat par la fiche (numero, savoir_faire_id, reglee…) sont recopiées : le faux Supabase ne lit pas `donnees->…`
   const mission = (n, dossierN, o) => {
@@ -56,6 +61,15 @@ export function scenarioFiche({ owner, id, il }) {
       resultat: { resume: "La plateforme ne trouvait pas le bénéficiaire. Demande non envoyée." }, donnees: { savoir_faire_id: VENTE_PEC, vente: { choix: "pec" } } }),
     mission(4, 4, { type: "commander_verres", titre: "Commander les verres", statut: "besoin_humain", created_at: il(1), updated_at: il(0.9),
       resultat: { raison: "Le verrier demande la référence exacte de la monture." }, donnees: { verrier: "Verrier Exemple", reglee: { par: "opticien", le: il(0.2) } } }),
+    mission(5, 5, { type: "dossier_pec_complet", titre: "Dossier PEC complet — Nora TEST (Plateforme Exemple)", statut: "besoin_humain", created_at: il(0.5), updated_at: il(0.45),
+      journal: [{ t: il(0.46), texte: "Recherche du bénéficiaire pour M. Test sur la plateforme." },
+        { t: il(0.45), texte: "🙋 Miya vous passe la main : J'ai trouvé deux bénéficiaires au même nom, nés en 1961 et en 1987. Lequel dois-je choisir ?" }],
+      resultat: null, donnees: {} }),
+    mission(6, 6, { type: "executer_savoir_faire", titre: "Facturation · Vente prête à facturer", statut: "echec", resultat: { resume: COMPTE_RENDU },
+      donnees: { savoir_faire_id: FACTURER, vente: { choix: "facturer", point: { id: "facturer" } } } }),
+    mission(7, 7, { type: "facturer_logiciel", titre: "Facturer et télétransmettre F-2026-0007", statut: "echec", created_at: il(0.3), updated_at: il(0.25),
+      resultat: { raison: "Le logiciel du magasin était fermé : la plateforme a refusé la connexion du robot pour le bénéficiaire M. Fictive, aucune facture n'a été créée." },
+      donnees: { numero: "F-2026-0007" } }),
   ];
   const facture = (n, dossierN, numero, details) => ({
     id: id("5", 900 + n), owner_id: owner, client_id: null, client_nom: dossiers[dossierN - 1].titre, numero, date_emission: aujourdhui,
@@ -66,6 +80,8 @@ export function scenarioFiche({ owner, id, il }) {
   const factures = [
     facture(1, 1, "6120", { source: "logiciel", envoi_mutuelle: "envoyee", envoyee_le: aujourdhui, enregistree_par: "opticien", numero_logiciel: "6120", emise_le: aujourdhui }),
     facture(2, 2, "6121", { source: "logiciel", envoi_mutuelle: "a_faire", enregistree_par: "opticien", numero_logiciel: "6121", emise_le: aujourdhui }),
+    { ...facture(3, 6, "6122", { source: "logiciel", envoi_mutuelle: "envoyee", envoyee_le: aujourdhui, enregistree_par: "opticien", numero_logiciel: "6122", emise_le: aujourdhui }), created_at: il(2) },
+    { ...facture(4, 7, "F-2026-0007", { emise_le: aujourdhui, part_mutuelle: 339.91 }), created_at: il(0.31), echeance: new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10) },
   ];
   const prises_en_charge = [
     { id: id("4", 900), owner_id: owner, dossier_id: D(3), organisme: "Mutuelle Exemple", plateforme: "Plateforme Exemple", numero_pec: "PEC-4471", montant_demande: 360,
@@ -78,6 +94,9 @@ export function scenarioFiche({ owner, id, il }) {
     t({ titre: "⚠️ Facturation · Vente prête à facturer : échec", dossier_id: D(2), lien: { mission_id: M(2) } }),
     t({ titre: "⚠️ Vente · Lunettes avec PEC : échec", dossier_id: D(3), lien: { mission_id: M(3) } }),
     t({ titre: "Rappeler le client pour le rendez-vous", type: "autre", source: "opticien", dossier_id: D(3), lien: null, detail: "" }),
+    t({ titre: "🙋 Dossier PEC complet : j'ai besoin de vous", dossier_id: D(5), lien: { mission_id: M(5) } }),
+    t({ titre: "⚠️ Facturation · Vente prête à facturer : échec", dossier_id: D(6), lien: { mission_id: M(6) } }),
+    t({ titre: "⚠️ Facturer et télétransmettre F-2026-0007 : échec", dossier_id: D(7), lien: { mission_id: M(7) } }),
   ];
   const observations = [
     { id: id("2", 900), owner_id: owner, dossier_id: D(4), auteur: "ia", auteur_nom: null, agent_id: "robot", genre: "note", created_at: il(0.2),
