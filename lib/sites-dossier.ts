@@ -40,13 +40,28 @@ export function emporteSitesDuDossier(o: { savoirId: string | null; operations: 
 }
 
 /**
+ * Le magasin a-t-il répondu que cette mutuelle passe « Par son site, en direct » ? (réponses des fiches mises à plat,
+ * reponsesDesFiches : « plateforme-<nom>.passage »).
+ */
+export function mutuelleEnDirect(nom: string, reponses: Readonly<Record<string, string>>): boolean {
+  const plat = (x: string) => x.toLowerCase().normalize("NFD").replace(/[^a-z0-9]/g, "");
+  return Object.entries(reponses).some(([k, v]) => {
+    if (!k.startsWith("plateforme-") || !k.endsWith(".passage")) return false;
+    const sujet = k.slice("plateforme-".length, -".passage".length);
+    return (plat(sujet) === plat(nom) || memeSite(sujet, nom)) && /en direct/i.test(v);
+  });
+}
+
+/**
  * Les accès du magasin qui correspondent à la plateforme et à la mutuelle du dossier (par nom, ou adresse qui le
  * nomme ; le vrai compte avant le favori), sans le logiciel ni la messagerie, sans un accès indisponible (« Je ne
  * l'utilise pas »), sans doublon ni ceux déjà pris (« dejaPris »). « manquants » : les sites nommés que le magasin n'a
- * pas du tout ; une mutuelle n'y figure que si aucune plateforme n'est nommée (elle passe alors en direct).
+ * pas du tout : une plateforme nommée ; une mutuelle seulement si aucune plateforme n'est nommée et que le magasin a
+ * répondu qu'elle passe par son site, en direct (sinon elle passe peut-être par une plateforme : rien n'est réclamé).
  */
 export function accesDesSitesDuDossier(
   liste: readonly AccesConnu[], noms: { plateformes: readonly string[]; mutuelles: readonly string[] }, dejaPris: readonly string[] = [],
+  reponses: Readonly<Record<string, string>> = {},
 ): { ids: string[]; manquants: string[] } {
   const sites = liste.filter((a) => a.type !== "logiciel" && a.type !== "email");
   const plateformes = noms.plateformes.filter(siteNomme);
@@ -60,7 +75,7 @@ export function accesDesSitesDuDossier(
     if (!trouves.length && signaler && !manquants.some((m) => m.toLowerCase() === nom.trim().toLowerCase())) manquants.push(nom.trim());
   };
   for (const p of plateformes) chercher(p, true);
-  for (const m of mutuelles) chercher(m, !plateformes.length);
+  for (const m of mutuelles) chercher(m, !plateformes.length && mutuelleEnDirect(m, reponses));
   return { ids, manquants };
 }
 

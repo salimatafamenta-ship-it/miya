@@ -118,8 +118,8 @@ export async function sitesDuDossierPourMission(db: SupabaseClient, ownerId: str
   if (!o.noms.plateformes.length && !o.noms.mutuelles.length) return { ids: [], manquants: [] };
   const { data, error } = await db.from("acces").select("id, nom, type, url").eq("owner_id", ownerId).order("created_at");
   if (error) return { ids: [], manquants: [] };
-  const liste = marquerNonUtilises((data ?? []) as AccesConnu[], reponsesDesFiches(o.parametres?.connaissances));
-  return accesDesSitesDuDossier(liste, o.noms, o.dejaPris);
+  const reponses = reponsesDesFiches(o.parametres?.connaissances);
+  return accesDesSitesDuDossier(marquerNonUtilises((data ?? []) as AccesConnu[], reponses), o.noms, o.dejaPris, reponses);
 }
 
 /** « Ajoutez l'accès … dans Sites & accès » dans la conversation du dossier, une seule fois par site et par dossier. */

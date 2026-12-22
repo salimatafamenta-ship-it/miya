@@ -31,8 +31,12 @@ test("sites du dossier : un accès absent est signalé, un accès « Je ne l'uti
   const sans = accesDesSitesDuDossier(acces.filter((a) => !a.id.startsWith("sp")), { plateformes: ["SP Santé"], mutuelles: [] });
   assert.deepEqual(sans, { ids: [], manquants: ["SP Santé"] });
   assert.deepEqual(accesDesSitesDuDossier(acces, { plateformes: ["Almerys"], mutuelles: [] }), { ids: [], manquants: [] });
-  // Mutuelle en direct (aucune plateforme nommée) : son accès manquant est signalé
-  assert.deepEqual(accesDesSitesDuDossier(acces, { plateformes: [], mutuelles: ["Mutuelle Exemple"] }).manquants, ["Mutuelle Exemple"]);
+  // Mutuelle sans plateforme nommée : réclamée seulement si le magasin a répondu qu'elle passe par son site, en direct
+  assert.deepEqual(accesDesSitesDuDossier(acces, { plateformes: [], mutuelles: ["Mutuelle Exemple"] }).manquants, []);
+  assert.deepEqual(accesDesSitesDuDossier(acces, { plateformes: [], mutuelles: ["Mutuelle Exemple"] }, [],
+    { "plateforme-mutuelle-exemple.passage": "Par son site, en direct" }).manquants, ["Mutuelle Exemple"]);
+  assert.deepEqual(accesDesSitesDuDossier(acces, { plateformes: [], mutuelles: ["Mutuelle Exemple"] }, [],
+    { "plateforme-mutuelle-exemple.passage": "Par une plateforme" }).manquants, []);
   // Rien de nommé (« à confirmer ») : rien
   assert.deepEqual(accesDesSitesDuDossier(acces, { plateformes: ["À confirmer"], mutuelles: [] }), { ids: [], manquants: [] });
   assert.equal(messageAccesDossierManquant("SP Santé"), "Ajoutez l'accès SP Santé dans « Sites & accès » : sans lui, Miya ne peut pas aller sur SP Santé pour ce dossier.");
