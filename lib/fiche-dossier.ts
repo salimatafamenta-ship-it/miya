@@ -165,6 +165,8 @@ export type MissionAReglee = Omit<MissionAFacturer, "type"> & {
   updated_at?: string | null;
   /** Référence Miya de la facture d'une mission « Facturer et télétransmettre » (`donnees.numero`). */
   numero?: string | null;
+  /** Résultat de la mission (`resultat.raison` d'une mission annulée par « Changer de tâche » ou « Annuler »). */
+  resultat?: unknown;
   /** `donnees.reglee`, lu à plat (sinon lu dans `donnees`). */
   reglee?: unknown;
 };
@@ -257,6 +259,12 @@ export function factureFaitePour(m: MissionAReglee & { id?: string }, factures: 
  * Le statut de la mission n'est jamais changé : un échec reste un échec, la fiche le voit seulement comme réglé.
  */
 export function missionReglee(m: MissionAReglee & { id?: string }, dossier: DossierReel): MissionReglee | null {
+  // Annulée par l'opticien avant que Miya commence, ou remplacée par « Changer de tâche » : rien n'attend, ce n'est
+  // pas un blocage (le dossier ne doit pas afficher « Parcours bloqué »)
+  if (m.statut === "annulee") {
+    const raison = texte(objet(m.resultat).raison);
+    return /^(Remplacée par|Annulée par l’opticien avant)/.test(raison) ? { raison: raison.replace(/[ .:]+rien n’a été fait\.?$/, ""), par: "opticien" } : null;
+  }
   if (!(STATUTS_ARRETES as readonly string[]).includes(m.statut)) return null;
   const dite = regleeEnregistree(m.reglee ?? objet(m.donnees).reglee, m.updated_at);
   if (dite) return dite;

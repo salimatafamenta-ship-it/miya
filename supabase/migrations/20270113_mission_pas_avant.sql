@@ -4,7 +4,7 @@
 --
 -- Seul changement : la même fonction robot_prendre_mission que 20261221_robots_postes.sql, recopiée mot pour mot,
 -- avec une seule condition en plus sur la mission choisie :
---   and (m0.donnees->>'pas_avant' is null or (m0.donnees->>'pas_avant')::timestamptz <= now())
+--   pas_avant ignoré s'il n'est pas une heure au format ISO (une valeur abîmée ne bloque jamais la file des autres magasins)
 -- Une mission sans pas_avant (toutes les missions existantes) est prise comme avant. Aucune donnée n'est modifiée.
 -- Retour arrière : supabase/rollback/20270113_mission_pas_avant_down.sql (la définition d'avant).
 
@@ -27,7 +27,7 @@ begin
     from public.missions m0
     left join public.magasins g on g.owner_id = m0.owner_id
     where m0.statut = 'en_attente' and (p_owner is null or p_owner = m0.owner_id)
-      and (m0.donnees->>'pas_avant' is null or (m0.donnees->>'pas_avant')::timestamptz <= now())
+      and (case when m0.donnees->>'pas_avant' ~ '^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$' then (m0.donnees->>'pas_avant')::timestamptz <= now() else true end)
       and coalesce(g.robot, 'cloud') = p_mode
       and (m0.robot_cible_id is null or m0.robot_cible_id = p_robot)
       and not exists (select 1 from public.robot_executions e where e.owner_id = m0.owner_id)

@@ -59,7 +59,7 @@ function fonctionPrendre(fichier: string) {
 test("migration : la même robot_prendre_mission, avec la seule condition pas_avant ; retour arrière = définition d'avant", () => {
   const avant = fonctionPrendre("supabase/migrations/20261221_robots_postes.sql");
   const apres = fonctionPrendre("supabase/migrations/20270113_mission_pas_avant.sql");
-  const condition = "      and (m0.donnees->>'pas_avant' is null or (m0.donnees->>'pas_avant')::timestamptz <= now())\n";
+  const condition = "      and (case when m0.donnees->>'pas_avant' ~ '^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$' then (m0.donnees->>'pas_avant')::timestamptz <= now() else true end)\n";
   assert.equal(apres.split(condition).length, 2, "une seule fois la condition");
   assert.equal(apres.replace(condition, ""), avant, "tout le reste mot pour mot");
   assert.equal(fonctionPrendre("supabase/rollback/20270113_mission_pas_avant_down.sql"), avant);
