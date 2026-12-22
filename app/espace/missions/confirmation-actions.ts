@@ -1,7 +1,7 @@
 "use server";
-// « Je valide ? » (lib/robot-confirmation.ts) : sur un site pas encore appris, Miya demande avant le clic qui envoie.
-// L'opticien répond « Valider » ou « Ne pas valider » (commentaire facultatif) depuis la vue en direct, la page de la
-// mission ou le dossier. La réponse est écrite dans missions.donnees.confirmation, que le robot lit pendant qu'il attend.
+// « Je valide ? » des anciennes missions (lib/robot-confirmation.ts) : Miya ne pose plus cette question, mais une mission
+// qui l'attend encore reçoit toujours la réponse de l'opticien, « Valider » ou « Ne pas valider » (commentaire facultatif),
+// depuis la vue en direct, la page de la mission ou le dossier. La réponse est écrite dans missions.donnees.confirmation.
 // Toujours avec le client du compte connecté et limité à son magasin (owner_id).
 import { revalidatePath } from "next/cache";
 import { z } from "zod";

@@ -1,5 +1,7 @@
 "use client";
-// « Je valide ? » : Miya dit ce qui va être envoyé sur un site pas encore appris et attend la réponse de l'opticien.
+// « Je valide ? » des anciennes missions. Miya ne pose plus cette question (22/12 : sur un site pas encore appris, elle
+// fait l'envoi seule, selon les réglages du magasin) : une nouvelle mission ne porte jamais donnees.confirmation, et rien
+// ne s'affiche. Une ancienne mission qui l'attend encore garde ses boutons « Valider » / « Ne pas valider ».
 // Affiché dans l'écran en direct (components/MissionDirect.tsx), donc sur la page de la mission et dans le dossier.
 import { useEffect, useState } from "react";
 import { CheckCircle2, CircleSlash, ShieldQuestion } from "lucide-react";

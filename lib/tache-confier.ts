@@ -141,7 +141,7 @@ export type GroupeTaches<R extends string> = { rubrique: R; titre: string; tache
 /** Les deux groupes ajoutés après les rubriques de « Dossier existant ». */
 export const RUBRIQUE_AUTRES = { id: "autres", titre: "Autres tâches" } as const;
 export const RUBRIQUE_A_FORMER = { id: "a_former", titre: "À former · vous seule" } as const;
-export const PHRASE_A_FORMER = "Miya apprend sur ce dossier : elle vous demandera avant chaque envoi.";
+export const PHRASE_A_FORMER = "Miya apprend sur ce dossier : elle fait la tâche seule, jusqu’à l’envoi, puis vous propose ses étapes.";
 export type RubriqueDossierEtendue = RubriqueDossier | typeof RUBRIQUE_AUTRES.id | typeof RUBRIQUE_A_FORMER.id;
 
 /** Une ligne du catalogue de la créatrice (parcours ou action), telle que le serveur la lit. */
