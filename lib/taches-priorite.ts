@@ -16,6 +16,7 @@ export const NIVEAUX_TACHE: readonly { id: NiveauTache; libelle: string; aide: s
 export type TacheTri = {
   id: string; titre: string; type: string; created_at: string;
   detail?: string | null; source?: string | null; lien?: unknown; dossier_id?: string | null; statut?: string | null;
+  facture_id?: string | null;
 };
 
 /** Une mission telle que lue dans la table missions (colonnes utiles au tri). */
@@ -47,10 +48,17 @@ export function titreNormalise(titre: string | null | undefined): string {
 
 /** Le service Miya est bloqué : IA indisponible, appels bloqués par le budget, plafond d'un magasin atteint. */
 export const SERVICE_BLOQUE = /ia indisponible|momentanément indisponible|appels bloqués|plafond d.un magasin atteint|budget ia atteint/i;
+/** Types de tâches où un titre « service bloqué » vient bien de Miya (pas d'un e-mail ou d'une conversation, au titre libre). */
+export const TYPES_SERVICE = ["blocage", "mission"] as const;
+/** Une alerte de service bloqué : titre reconnu, sur une tâche d'alerte ou de mission seulement. */
+export const serviceBloque = (t: { type: string; titre: string }) =>
+  (TYPES_SERVICE as readonly string[]).includes(t.type) && SERVICE_BLOQUE.test(titreNormalise(t.titre));
 /** Seuil de budget franchi (50 %, 80 %…) : rien n'est bloqué. */
 export const SEUIL_BUDGET = /budget ia\s*:\s*\d+\s*%\s*atteint/i;
 /** Tâches de résultat d'une mission (à garder quand la mission se termine) ; les autres décrivent son état. */
 const RESULTAT_MISSION = /prise en charge refusée|envoi à vérifier|document de la plateforme non récupéré|^à vous\s*:/i;
+/** Envoi au résultat incertain : seule la vérification de l'opticien (« J'ai vérifié, reprendre ») le règle. */
+export const ENVOI_A_VERIFIER = /envoi à vérifier/i;
 /** Tâches « autre » qui ne viennent pas de la conversation du dossier. */
 const AUTRE_UTILE = /à faire par vous|relance j\+|ordonnance à scanner|préparer la suite/i;
 
@@ -95,7 +103,7 @@ export function niveauTache(t: TacheTri, missions: ReadonlyMap<string, MissionTr
   if (t.source === "opticien") return { niveau: "a_faire", raison: "Tâche que vous avez ajoutée" };
   if (t.type === "synthese") return { niveau: "information", raison: "Synthèse" };
   if (SEUIL_BUDGET.test(titre)) return { niveau: "information", raison: "Seuil de budget : rien n'est bloqué" };
-  if (SERVICE_BLOQUE.test(titre)) return { niveau: "urgent", raison: "Le service Miya est bloqué" };
+  if (serviceBloque(t)) return { niveau: "urgent", raison: "Le service Miya est bloqué" };
   const idMission = missionDeTache(t);
   const m = idMission ? missions.get(idMission) : undefined;
   if (t.type === "prise_en_main" || t.type === "validation") {
@@ -105,7 +113,10 @@ export function niveauTache(t: TacheTri, missions: ReadonlyMap<string, MissionTr
       : { niveau: "information", raison: "Miya n'attend plus votre main sur cette mission" };
   }
   if (t.type === "mission") {
-    if (m && essaisSuivants(m, missions.values()).length) return { niveau: "information", raison: "Un essai plus récent de cette mission existe" };
+    // Un essai plus récent rend l'état d'avant caduc ; un résultat (envoi à vérifier, refus…) reste à faire
+    if (m && genreTacheMission(t.titre) === "etat" && essaisSuivants(m, missions.values()).length) {
+      return { niveau: "information", raison: "Un essai plus récent de cette mission existe" };
+    }
     if (m && ["terminee", "annulee"].includes(m.statut) && genreTacheMission(t.titre) === "etat") {
       return { niveau: "information", raison: m.statut === "terminee" ? "La mission est terminée" : "La mission a été arrêtée" };
     }

@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { doublonOuvert, fermeturesAutomatiques, lienFerme, tachesDeMissionAFermer } from "../lib/taches-fermeture";
+import { doublonOuvert, fermeturesAutomatiques, lienFerme, miseAJourDoublon, tachesDeMissionAFermer } from "../lib/taches-fermeture";
 import { creerTache, fermerTachesDeMission, nettoyerTaches } from "../lib/taches-ecriture";
 import type { MissionTri, TacheTri } from "../lib/taches-priorite";
 
@@ -11,7 +11,7 @@ const t = (o: Partial<TacheTri> & { id: string; titre: string }): TacheTri => ({
 const carte = (...ms: MissionTri[]) => new Map(ms.map((m) => [m.id, m]));
 const raisons = (f: { id: string; raison: string }[]) => Object.fromEntries(f.map((x) => [x.id, x.raison]));
 
-test("ZEMZEMI : mission terminée, ses essais successifs encore ouverts sont fermés (sauf le résultat à vérifier)", () => {
+test("facturation : mission terminée, ses essais successifs encore ouverts sont fermés (sauf le résultat à vérifier)", () => {
   const essai1: MissionTri = { id: "m1", statut: "echec", dossier_id: "d1", titre: "Facturation", created_at: "2026-12-18T10:00:00Z" };
   const essai2: MissionTri = { id: "m2", statut: "terminee", dossier_id: "d1", titre: "Facturation", created_at: "2026-12-20T10:00:00Z" };
   const taches = [
@@ -87,7 +87,9 @@ test("tâches d'une mission à fermer, doublon à la création, lien de fermetur
     t({ id: "c", titre: "🙋 URGENT : Miya a besoin de vous — X", type: "prise_en_main", lien: { mission_id: "m1" } }),
     t({ id: "d", titre: "⚠️ Y : échec", lien: { mission_id: "m2" } }),
   ];
-  assert.deepEqual(tachesDeMissionAFermer(taches, "m1", "tout").map((x) => x.id), ["a", "b", "c"]);
+  // Relance ou arrêt : l'« envoi à vérifier » reste ouvert ; « J'ai vérifié, reprendre » le règle
+  assert.deepEqual(tachesDeMissionAFermer(taches, "m1", "tout").map((x) => x.id), ["a", "c"]);
+  assert.deepEqual(tachesDeMissionAFermer(taches, "m1", "verifie").map((x) => x.id), ["a", "b", "c"]);
   assert.deepEqual(tachesDeMissionAFermer(taches, "m1", "etat").map((x) => x.id), ["a"]);
   assert.equal(doublonOuvert(taches, { titre: "⚠️  x : ÉCHEC", dossier_id: "d1", lien: { mission_id: "m1" } }), "a");
   // Nouvel essai d'une demande (autre mission) : pas un doublon ; autre dossier : pas un doublon
@@ -95,6 +97,76 @@ test("tâches d'une mission à fermer, doublon à la création, lien de fermetur
   assert.equal(doublonOuvert(taches, { titre: "⚠️ X : échec", dossier_id: "d2" }), null);
   assert.deepEqual(lienFerme({ mission_id: "m1" }, "Raison", "2026-12-22T12:00:00.000Z"), { mission_id: "m1", ferme_auto: true, raison: "Raison", ferme_le: "2026-12-22T12:00:00.000Z" });
   assert.deepEqual(lienFerme(null, "R", "x"), { ferme_auto: true, raison: "R", ferme_le: "x" });
+});
+
+test("arrêt ou relance : un résultat de mission (envoi à vérifier, refus) reste ouvert ; supprimée : fermé", () => {
+  const taches = [
+    t({ id: "a", titre: "Dossier PEC : envoi à vérifier", lien: { mission_id: "m1" } }),
+    t({ id: "b", titre: "Dossier PEC : prise en charge refusée", lien: { mission_id: "m2" } }),
+    t({ id: "c", titre: "⚠️ Dossier PEC : échec", lien: { mission_id: "m1" } }),
+    t({ id: "d", titre: "Autre : envoi à vérifier", lien: { mission_id: "m3" } }),
+  ];
+  const r = raisons(fermeturesAutomatiques(taches, carte({ id: "m1", statut: "annulee" }, { id: "m2", statut: "en_attente" }), { missionsConnues: true }));
+  assert.equal(r.a, undefined);
+  assert.equal(r.b, undefined);
+  assert.equal(r.c, "La mission a été arrêtée.");
+  assert.equal(r.d, "La mission liée n’existe plus.");
+});
+
+test("service bloqué : seule l'alerte du magasin sans mission est fermée par la réussite d'une autre mission", () => {
+  const vieux = "2026-12-03T10:00:00Z";
+  const taches = [
+    t({ id: "a", titre: "IA indisponible : crédits épuisés ou clé invalide", type: "blocage", dossier_id: null, created_at: vieux }),
+    t({ id: "b", titre: "⏸️ Service Miya momentanément indisponible", lien: { mission_id: "m1" }, created_at: vieux }),
+    t({ id: "c", titre: "Budget IA : plafond d'un magasin atteint", type: "blocage", dossier_id: null, created_at: vieux }),
+    t({ id: "d", titre: "Email mutuelle : portail momentanément indisponible", type: "email", dossier_id: null, created_at: vieux, lien: { email_id: "e1" } }),
+  ];
+  const r = raisons(fermeturesAutomatiques(taches, carte({ id: "m1", statut: "echec" }), { missionsConnues: true, derniereReussite: "2026-12-10T09:00:00Z" }));
+  assert.match(r.a, /Le service a refonctionné/);
+  assert.equal(r.b, undefined, "la mission A est toujours en échec : sa tâche reste");
+  assert.equal(r.c, undefined, "le plafond d'un autre magasin n'est pas réglé par une mission du créateur");
+  assert.equal(r.d, undefined, "un e-mail au titre libre n'est pas une alerte de service");
+});
+
+test("doublons : deux bons, deux e-mails, deux documents ou deux missions au même titre restent distincts", () => {
+  const taches = [
+    t({ id: "s1", titre: "5 monture(s) reçue(s) à ajouter au stock", type: "stock", dossier_id: null, lien: { run_id: "r1", stock: {} }, created_at: "2026-12-20T10:00:00Z" }),
+    t({ id: "s2", titre: "5 monture(s) reçue(s) à ajouter au stock", type: "stock", dossier_id: null, lien: { run_id: "r2", stock: {} }, created_at: "2026-12-20T11:00:00Z" }),
+    t({ id: "e1", titre: "Email fournisseur : Question", type: "email", dossier_id: null, lien: { email_id: "x1" }, created_at: "2026-12-20T10:00:00Z" }),
+    t({ id: "e2", titre: "Email fournisseur : Question", type: "email", dossier_id: null, lien: { email_id: "x2" }, created_at: "2026-12-20T11:00:00Z" }),
+    t({ id: "o1", titre: "Ordonnance à scanner dans le logiciel avant le 26/12", type: "autre", lien: { document_id: "doc1" }, created_at: "2026-12-20T10:00:00Z" }),
+    t({ id: "o2", titre: "Ordonnance à scanner dans le logiciel avant le 26/12", type: "autre", lien: { document_id: "doc2" }, created_at: "2026-12-20T10:00:00Z" }),
+    t({ id: "m1", titre: "⚠️ X : échec", dossier_id: null, lien: { mission_id: "ma" }, created_at: "2026-12-20T10:00:00Z" }),
+    t({ id: "m2", titre: "⚠️ X : échec", dossier_id: null, lien: { mission_id: "mb" }, created_at: "2026-12-20T11:00:00Z" }),
+  ];
+  const missions = carte({ id: "ma", statut: "echec" }, { id: "mb", statut: "echec" });
+  assert.deepEqual(fermeturesAutomatiques(taches, missions, { missionsConnues: true }), []);
+  // À la création non plus
+  assert.equal(doublonOuvert(taches, { titre: "5 monture(s) reçue(s) à ajouter au stock", type: "stock", dossier_id: null, lien: { run_id: "r3", stock: {} } }), null);
+  assert.equal(doublonOuvert(taches, { titre: "5 monture(s) reçue(s) à ajouter au stock", type: "stock", dossier_id: null, lien: { run_id: "r2", stock: {} } }), "s2");
+  assert.equal(doublonOuvert(taches, { titre: "Email fournisseur : Question", type: "email", dossier_id: null, lien: { email_id: "x3" } }), null);
+  assert.equal(doublonOuvert(taches, { titre: "Ordonnance à scanner dans le logiciel avant le 26/12", type: "autre", dossier_id: "d1", lien: { document_id: "doc3" } }), null);
+  assert.equal(doublonOuvert(taches, { titre: "Ordonnance à scanner dans le logiciel avant le 26/12", type: "autre", dossier_id: "d1", lien: { document_id: "doc1" } }), "o1");
+});
+
+test("tâche ajoutée à la main : pas avalée par une tâche de Miya ni par une autre tâche à elle au détail différent", () => {
+  const taches = [
+    t({ id: "a", titre: "Appeler le client", type: "autre", source: "agent", lien: { origine: "conversation", rappel: false } }),
+    t({ id: "b", titre: "Rappeler le client", type: "autre", source: "opticien", detail: "mardi 14 h" }),
+  ];
+  assert.equal(doublonOuvert(taches, { titre: "Appeler le client", type: "autre", source: "opticien", dossier_id: "d1", detail: "reste à charge à confirmer" }), null);
+  assert.equal(doublonOuvert(taches, { titre: "Rappeler le client", type: "autre", source: "opticien", dossier_id: "d1", detail: "jeudi, pour le devis" }), null);
+  // Double clic : même titre et même détail, rien n'est recréé
+  assert.equal(doublonOuvert(taches, { titre: "Rappeler le client", type: "autre", source: "opticien", dossier_id: "d1", detail: "mardi 14 h" }), "b");
+});
+
+test("doublon créé par Miya : la tâche ouverte prend le nouveau détail et le nouveau lien ; celle de l'opticien jamais", () => {
+  const pec = t({ id: "p", titre: "Prise en charge Almerys à envoyer par e-mail — M. Exemple", type: "pec", detail: "Montant : 100 €", lien: { pec_id: "pec-1", brouillon: { text: "100 €" } } });
+  assert.deepEqual(miseAJourDoublon(pec, { detail: "Montant : 180 €", lien: { pec_id: "pec-2", brouillon: { text: "180 €" } } }),
+    { detail: "Montant : 180 €", lien: { pec_id: "pec-2", brouillon: { text: "180 €" } } });
+  assert.equal(miseAJourDoublon(pec, { detail: "Montant : 100 €", lien: { pec_id: "pec-1", brouillon: { text: "100 €" } } }), null, "rien de nouveau : aucune écriture");
+  assert.equal(miseAJourDoublon(pec, { detail: "Montant : 180 €" }, true), null, "« garder » : alerte du créateur inchangée");
+  assert.equal(miseAJourDoublon({ ...pec, source: "opticien" }, { detail: "autre" }), null);
 });
 
 // ------------------------------------------------------------------ Petite base en mémoire (filtres utilisés seulement)
@@ -177,4 +249,27 @@ test("nettoyage de « À traiter » : limité au magasin, idempotent", async () 
   assert.equal(await nettoyerTaches(db, MOI), 1);
   assert.equal(await nettoyerTaches(db, MOI), 0);
   assert.deepEqual(tables.taches.map((l) => l.statut), ["fait", "a_faire"]);
+});
+
+test("création : une demande de prise en charge refaite met à jour la tâche ouverte (montant, brouillon, pec_id)", async () => {
+  const tables: Record<string, Ligne[]> = { taches: [
+    { id: "p1", owner_id: MOI, titre: "Prise en charge Almerys à envoyer par e-mail — M. Exemple", type: "pec", source: "agent", statut: "a_faire", dossier_id: "d1", detail: "Montant : 100 €", lien: { pec_id: "pec-1", brouillon: { text: "100 €" } }, created_at: "2026-12-21T12:00:00Z" },
+    { id: "p2", owner_id: AUTRE, titre: "Prise en charge Almerys à envoyer par e-mail — M. Exemple", type: "pec", source: "agent", statut: "a_faire", dossier_id: "d1", detail: "Montant : 100 €", lien: { pec_id: "pec-1" }, created_at: "2026-12-21T12:00:00Z" },
+  ] };
+  const db = fausseBase(tables);
+  const r = await creerTache(db, MOI, { titre: "Prise en charge Almerys à envoyer par e-mail — M. Exemple", type: "pec", source: "agent", dossier_id: "d1", detail: "Montant : 180 €", lien: { pec_id: "pec-2", brouillon: { text: "180 €" } } });
+  assert.deepEqual(r, { id: "p1", existante: true });
+  assert.equal(tables.taches[0].detail, "Montant : 180 €");
+  assert.deepEqual(tables.taches[0].lien, { pec_id: "pec-2", brouillon: { text: "180 €" } });
+  assert.equal(tables.taches[1].detail, "Montant : 100 €", "le magasin voisin n'est jamais touché");
+  // Un second bon de livraison au même titre : une nouvelle tâche
+  const bon = { titre: "5 monture(s) reçue(s) à ajouter au stock", type: "stock", source: "email" as const, lien: { run_id: "r1", stock: {} } };
+  const b1 = await creerTache(db, MOI, bon);
+  const b2 = await creerTache(db, MOI, { ...bon, lien: { run_id: "r2", stock: {} } });
+  assert.equal(b1.existante, false);
+  assert.equal(b2.existante, false);
+  assert.notEqual(b1.id, b2.id);
+  // Tâche ajoutée à la main au même titre qu'une tâche de Miya : créée
+  const main = await creerTache(db, MOI, { titre: "Prise en charge Almerys à envoyer par e-mail — M. Exemple", type: "autre", source: "opticien", dossier_id: "d1", detail: "à voir avec le client" });
+  assert.equal(main.existante, false);
 });

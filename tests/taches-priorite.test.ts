@@ -40,6 +40,14 @@ test("à faire : échec ou aide de la DERNIÈRE mission ; information pour un es
   assert.equal(niveauTache(t({ id: "c", titre: "🙋 Facturation : j'ai besoin de vous", type: "mission", lien: { mission_id: "m0" }, dossier_id: "d1" }), autre).niveau, "a_faire");
 });
 
+test("un résultat d'un essai dépassé reste à faire ; un e-mail au titre « indisponible » n'est pas une alerte de service", () => {
+  const ancien: MissionTri = { id: "m0", statut: "annulee", dossier_id: "d1", titre: "Demande de PEC", created_at: "2026-12-19T10:00:00Z" };
+  const dernier: MissionTri = { id: "m2", statut: "en_cours", dossier_id: "d1", titre: "Demande de PEC", created_at: "2026-12-21T10:00:00Z" };
+  assert.equal(niveauTache(t({ id: "a", titre: "Demande de PEC : envoi à vérifier", type: "mission", lien: { mission_id: "m0" }, dossier_id: "d1" }), carte(ancien, dernier)).niveau, "a_faire");
+  assert.equal(niveauTache(t({ id: "b", titre: "Email mutuelle : portail momentanément indisponible", type: "email", lien: { email_id: "e" } }), carte()).niveau, "a_faire");
+  assert.equal(niveauTache(t({ id: "c", titre: "IA indisponible : crédits épuisés ou clé invalide", type: "blocage" }), carte()).niveau, "urgent");
+});
+
 test("à faire : accès manquant, document à scanner, tâche ajoutée par l'opticien, assistant bloqué", () => {
   assert.equal(niveauTache(t({ id: "a", titre: "Facturation : ajoutez l'accès à votre logiciel", type: "acces" }), carte()).niveau, "a_faire");
   assert.equal(niveauTache(t({ id: "b", titre: "Ordonnance à scanner dans le logiciel avant le 26/12", lien: { document_id: "x" } }), carte()).niveau, "a_faire");
@@ -50,7 +58,7 @@ test("à faire : accès manquant, document à scanner, tâche ajoutée par l'opt
 
 test("information : synthèse, suggestions de la conversation (anciennes et nouvelles), sauf rappel demandé", () => {
   assert.equal(niveauTache(t({ id: "a", titre: "Synthèse de la semaine : 120.00 € en attente", type: "synthese", source: "planifie" }), carte()).niveau, "information");
-  assert.equal(niveauTache(t({ id: "b", titre: "Vérifier la mutuelle de M. Sacko", dossier_id: "d1" }), carte()).niveau, "information");
+  assert.equal(niveauTache(t({ id: "b", titre: "Vérifier la mutuelle de M. Exemple", dossier_id: "d1" }), carte()).niveau, "information");
   assert.equal(niveauTache(t({ id: "c", titre: "Vérifier la mutuelle", dossier_id: "d1", lien: { origine: "conversation" } }), carte()).niveau, "information");
   assert.equal(niveauTache(t({ id: "d", titre: "Rappeler le client", dossier_id: "d1", lien: { origine: "conversation", rappel: true } }), carte()).niveau, "a_faire");
 });

@@ -1914,7 +1914,8 @@ export async function verifierEtReprendreMission(id: string) {
     statut: "en_attente", tentatives: 0, donnees, instructions: instructionsDeReprise(m.instructions as string | null), updated_at: new Date().toISOString(),
     ...(pieces ? { document_ids: pieces } : {}),
   }).eq("id", id).eq("statut", "besoin_humain").select("id");
-  if (repartie?.length) await fermerTachesDeMission(supabase, user.id, id, "La mission a été relancée.");
+  // L'opticien a vérifié : l'« envoi à vérifier » est réglé avec les autres tâches de la mission
+  if (repartie?.length) await fermerTachesDeMission(supabase, user.id, id, "Vous avez vérifié l’envoi : la mission a été relancée.", "verifie");
   revalidatePath("/espace/missions");
 }
 

@@ -3,11 +3,11 @@
 // Toute lecture et toute écriture sont limitées au magasin (owner_id), y compris avec le client administrateur.
 // Aucune dépendance au serveur Next (pas de « server-only ») : le robot (worker/robot.ts) l'utilise aussi.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { TYPES_MISSION, doublonOuvert, fermeturesAutomatiques, lienFerme, tachesDeMissionAFermer, type Fermeture } from "./taches-fermeture";
+import { TYPES_MISSION, fermeturesAutomatiques, lienFerme, miseAJourDoublon, tacheIdentique, tachesDeMissionAFermer, type Fermeture } from "./taches-fermeture";
 import { genreTacheMission, missionDeTache, type MissionTri, type TacheTri } from "./taches-priorite";
 
 type Db = SupabaseClient;
-const COLONNES = "id, titre, type, source, lien, created_at, dossier_id, statut";
+const COLONNES = "id, titre, detail, type, source, lien, facture_id, created_at, dossier_id, statut";
 
 /** Une tâche à créer. type : mission, prise_en_main, acces, autre, blocage, relance, email, stock, synthese, pec… */
 export type NouvelleTache = {
@@ -30,11 +30,13 @@ export async function appliquerFermetures(db: Db, ownerId: string, taches: reado
 }
 
 /**
- * Ferme les tâches ouvertes d'une mission : « tout » quand elle est relancée ou arrêtée (tâches de mission et de
- * prise en main), « etat » quand un nouvel état la remplace (tâches d'état seulement), « main » pour une nouvelle
- * prise en main (les précédentes). Rend le nombre de tâches fermées ; une erreur de lecture ne ferme rien.
+ * Ferme les tâches ouvertes d'une mission : « tout » quand elle est relancée ou arrêtée (tâches d'état et de prise
+ * en main ; un résultat comme « envoi à vérifier » reste ouvert), « verifie » quand l'opticien a vérifié l'envoi
+ * incertain (les mêmes, plus « envoi à vérifier »), « etat » quand un nouvel état la remplace (tâches d'état
+ * seulement), « main » pour une nouvelle prise en main (les précédentes). Rend le nombre de tâches fermées ; une
+ * erreur de lecture ne ferme rien.
  */
-export async function fermerTachesDeMission(db: Db, ownerId: string, missionId: string, raison: string, portee: "tout" | "etat" | "main" = "tout"): Promise<number> {
+export async function fermerTachesDeMission(db: Db, ownerId: string, missionId: string, raison: string, portee: "tout" | "etat" | "main" | "verifie" = "tout"): Promise<number> {
   try {
     const { data, error } = await db.from("taches").select(COLONNES).eq("owner_id", ownerId).eq("statut", "a_faire")
       .in("type", [...TYPES_MISSION]).contains("lien", { mission_id: missionId }).limit(200);
@@ -51,11 +53,14 @@ export async function fermerTachesDeMission(db: Db, ownerId: string, missionId: 
 
 /**
  * Crée une tâche pour le magasin, sauf si une tâche ouverte identique existe déjà (même dossier, même titre
- * normalisé ; pour une tâche de mission, de la même mission) : rend alors celle-ci. « remplacerEtat » : une
- * nouvelle tâche d'état d'une mission ferme les précédentes de cette mission (une nouvelle prise en main, les
- * précédentes prises en main). Rend l'id (null si l'écriture a échoué) et si la tâche existait déjà.
+ * normalisé, même objet : mission, e-mail, document, bon de livraison… ; voir tacheIdentique) : rend alors
+ * celle-ci, mise à jour avec le nouveau détail et le nouveau lien (le brouillon ou le montant le plus récent),
+ * sauf « garder » ou si c'est une tâche de l'opticien. Une tâche saisie par l'opticien n'est écartée que si la
+ * même (titre et détail) vient d'être ajoutée. « remplacerEtat » : une nouvelle tâche d'état d'une mission ferme
+ * les précédentes de cette mission (une nouvelle prise en main, les précédentes prises en main). Rend l'id (null
+ * si l'écriture a échoué) et si la tâche existait déjà.
  */
-export async function creerTache(db: Db, ownerId: string, nouvelle: NouvelleTache, o: { remplacerEtat?: boolean } = {}): Promise<{ id: string | null; existante: boolean }> {
+export async function creerTache(db: Db, ownerId: string, nouvelle: NouvelleTache, o: { remplacerEtat?: boolean; garder?: boolean } = {}): Promise<{ id: string | null; existante: boolean }> {
   const dossierId = nouvelle.dossier_id ?? null;
   const missionId = missionDeTache(nouvelle);
   if (o.remplacerEtat && missionId) {
@@ -68,8 +73,14 @@ export async function creerTache(db: Db, ownerId: string, nouvelle: NouvelleTach
     let lecture = db.from("taches").select(COLONNES).eq("owner_id", ownerId).eq("statut", "a_faire");
     lecture = dossierId ? lecture.eq("dossier_id", dossierId) : lecture.is("dossier_id", null);
     const { data: ouvertes, error } = await lecture.order("created_at", { ascending: false }).limit(500);
-    const deja = !error ? doublonOuvert((ouvertes ?? []) as TacheTri[], nouvelle) : null;
-    if (deja) return { id: deja, existante: true };
+    const deja = !error ? tacheIdentique((ouvertes ?? []) as TacheTri[], nouvelle) : null;
+    if (deja) {
+      const maj = nouvelle.source === "opticien" ? null : miseAJourDoublon(deja, nouvelle, o.garder);
+      if (maj) {
+        await db.from("taches").update(maj).eq("id", deja.id).eq("owner_id", ownerId).eq("statut", "a_faire").neq("source", "opticien");
+      }
+      return { id: deja.id, existante: true };
+    }
   } catch { /* lecture impossible : la tâche est créée, mieux vaut un doublon qu'une tâche perdue */ }
   const ligne: Record<string, unknown> = {
     owner_id: ownerId, titre: nouvelle.titre, detail: nouvelle.detail ?? "", type: nouvelle.type, source: nouvelle.source, dossier_id: dossierId,

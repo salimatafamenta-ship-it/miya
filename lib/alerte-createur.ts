@@ -14,8 +14,8 @@ export async function alerterCreateur(titre: string, detail: string) {
     const db = createAdminClient();
     const { data } = await db.auth.admin.listUsers({ perPage: 200 });
     for (const u of (data?.users ?? []).filter((x) => x.app_metadata?.role === "admin")) {
-      // Une seule fois tant qu'elle n'est pas traitée : creerTache ne recrée pas une tâche ouverte identique
-      await creerTache(db, u.id, { type: "blocage", source: "agent", titre, detail });
+      // Une seule fois tant qu'elle n'est pas traitée (même titre) : la tâche ouverte est gardée telle quelle
+      await creerTache(db, u.id, { type: "blocage", source: "agent", titre, detail }, { garder: true });
     }
   } catch (e) { console.error("Alerte créateur impossible :", e); }
 }

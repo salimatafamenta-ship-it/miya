@@ -156,10 +156,12 @@ export async function ordonnancesTemporaires(admin: SupabaseClient) {
     const expire = new Date(Date.now() + 5 * JOUR);
     const jjmm = expire.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", timeZone: "Europe/Paris" });
     await admin.from("documents").update({ expire_le: expire.toISOString() }).eq("id", d.id);
-    // Une seule tâche par dossier et par date : un second passage du cron ne la recrée pas
+    // Une tâche par document (lien.document_id, nommé dans le titre) : deux documents du même dossier sont
+    // signalés tous les deux, et un second passage du cron ne recrée pas la tâche d'un document
+    const nom = String(d.nom ?? "");
     await creerTache(admin, d.owner_id as string, {
       dossier_id: d.dossier_id as string | null, type: "autre", source: "agent",
-      titre: `Ordonnance à scanner dans le logiciel avant le ${jjmm}`,
+      titre: `Ordonnance à scanner dans le logiciel avant le ${jjmm}${nom ? ` : ${nom.length > 60 ? `${nom.slice(0, 59)}…` : nom}` : ""}`,
       detail: `Miya n'a pas réussi à mettre « ${d.nom} » dans les scans de la fiche client. ` +
         `Elle la garde jusqu'au ${jjmm}, puis la supprime : scannez-la dans le logiciel avant cette date.`,
       lien: { document_id: d.id },
