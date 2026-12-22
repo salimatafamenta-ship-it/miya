@@ -259,3 +259,42 @@ export function valeursPortail(resultat: unknown, r: ReglePortail): ValeursPorta
     montant: dit ?? (lu ? montantLu(lu.trim().replace(/[.,]$/, "")) : null),
   };
 }
+
+// ---------------------------------------------------------------------------
+// Fiche du dossier : « Facturé sur le logiciel, pas sur la plateforme » (saisie de l'opticien)
+// ---------------------------------------------------------------------------
+type PecProposee = { plateforme?: string | null; organisme?: string | null; numero_pec?: string | null; statut?: string | null; created_at?: string | null };
+
+/**
+ * La plateforme proposée dans le formulaire : celle que le dossier nomme et qui est réglée « L'opticien facture
+ * lui-même » (nom du catalogue), sinon la première plateforme que le dossier nomme, sinon rien (l'opticien l'écrit).
+ */
+export function plateformeProposee(noms: { plateformes: readonly string[]; mutuelles?: readonly string[] }, cartes: readonly CarteFacturationPortail[]): string {
+  return regleFacturationPortail(noms, cartes)?.plateforme ?? noms.plateformes[0]?.trim() ?? "";
+}
+
+/**
+ * Le n° d'accord proposé : celui de la demande de prise en charge accordée la plus récente sur cette plateforme (sinon
+ * accordée tout court, sinon rien). Jamais un numéro d'une demande refusée ou annulée.
+ */
+export function accordPropose(pecs: readonly PecProposee[], plateforme: string): string {
+  const valables = [...pecs].filter((p) => texte(p.numero_pec) && !["refusee", "annulee", "annulation_demandee"].includes(texte(p.statut)))
+    .sort((a, b) => texte(b.created_at).localeCompare(texte(a.created_at)));
+  const surPlateforme = (p: PecProposee) => !!plateforme && (memePlateforme(p.plateforme, plateforme) || memePlateforme(p.organisme, plateforme));
+  const accordee = (p: PecProposee) => texte(p.statut) === "accordee";
+  const p = valables.find((x) => surPlateforme(x) && accordee(x)) ?? valables.find(surPlateforme) ?? valables.find(accordee);
+  return texte(p?.numero_pec);
+}
+
+/**
+ * Ce que l'opticien saisit pour une facture faite dans le logiciel et à facturer par lui sur la plateforme :
+ * la plateforme (obligatoire), le n° d'accord (facultatif), la date de délivrance (= date de la facture) et le
+ * montant pris en charge (facultatif). Rien n'est deviné : une valeur absente reste vide.
+ */
+export function portailSaisi(v: { plateforme: unknown; accord: unknown; date: string; montant: number | null }): ValeursPortail | { erreur: string } {
+  const plateforme = texte(v.plateforme).replace(/\s+/g, " ");
+  if (plateforme.length < 2 || plateforme.length > 120) return { erreur: "Indiquez la plateforme où vous facturerez (par exemple Mercer Pro Santé)." };
+  const accord = texte(v.accord).replace(/\s+/g, " ");
+  if (accord.length > 80) return { erreur: "Le n° d’accord est trop long (80 caractères au plus)." };
+  return { plateforme, accord, date_delivrance: v.date, montant: v.montant != null && v.montant > 0 ? v.montant : null };
+}

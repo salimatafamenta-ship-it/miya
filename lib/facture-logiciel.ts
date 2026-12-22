@@ -326,6 +326,42 @@ export const FACTURE_PAS_ENVOYEE = "Facturé · pas encore envoyé";
 
 type FactureEnvoi = { statut: string; details?: unknown };
 
+// Plateforme où l'opticien facture lui-même (Mercer Pro Santé) : deux étapes bien distinctes.
+// Étape 1 : la facture est faite dans le logiciel (`details.transmission = "portail_opticien"`, `envoi_mutuelle =
+// "a_faire"`) ; étape 2 : l'opticien la facture sur le portail (« Facturé sur <Plateforme> »), ce qui vaut envoi.
+
+/** Valeur de `details.transmission` pour une facture que l'opticien facture lui-même sur le portail. */
+export const TRANSMISSION_PORTAIL_OPTICIEN = "portail_opticien";
+
+/** La facture est-elle à facturer par l'opticien sur un portail (ou déjà facturée par lui) ? */
+export const factureParPortailOpticien = (details: unknown) => objet(details).transmission === TRANSMISSION_PORTAIL_OPTICIEN;
+
+/** Le nom de la plateforme où l'opticien facture cette facture (`details.portail.plateforme`), ou « la plateforme ». */
+export function plateformeDeFacture(details: unknown): string {
+  return texte(objet(objet(details).portail).plateforme) || "la plateforme";
+}
+
+/** La facture attend que l'opticien la facture sur le portail : le nom de la plateforme, sinon null. */
+export function plateformeAFacturer(f: FactureEnvoi): string | null {
+  if (["brouillon", "annulee"].includes(f.statut)) return null;
+  const d = objet(f.details);
+  return d.envoi_mutuelle === "a_faire" && factureParPortailOpticien(d) ? plateformeDeFacture(d) : null;
+}
+
+/** « Facturé sur le logiciel · à facturer sur Mercer Pro Santé » : étape 1 faite, étape 2 à faire par l'opticien. */
+export const libelleAFacturerSur = (plateforme: string) => `Facturé sur le logiciel · à facturer sur ${plateforme}`;
+
+/**
+ * Le libellé « Facturé » d'un dossier dont une facture n'est pas encore partie : « Facturé sur le logiciel · à facturer
+ * sur <Plateforme> » (l'opticien facture lui-même sur le portail) avant « Facturé · pas encore envoyé » (envoi par
+ * e-mail) ; null quand tout est parti (« Facturé · attente paiement »).
+ */
+export function libelleFactureNonEnvoyee(factures: readonly FactureEnvoi[]): string | null {
+  const plateforme = factures.map(plateformeAFacturer).find(Boolean);
+  if (plateforme) return libelleAFacturerSur(plateforme);
+  return factureNonEnvoyee(factures) ? FACTURE_PAS_ENVOYEE : null;
+}
+
 /**
  * Le dossier a une facture émise que rien ne dit envoyée (`details.envoi_mutuelle = "a_faire"`). Les factures
  * d'avant ce réglage (sans `envoi_mutuelle`) ne sont jamais concernées : elles gardent leur affichage.
@@ -336,13 +372,25 @@ export function factureNonEnvoyee(factures: readonly FactureEnvoi[]): boolean {
 
 /** Le libellé de l'étape d'un dossier : « Facturé · pas encore envoyé » au lieu de « Facturé · attente paiement » si besoin. */
 export function libelleEtapeDossier(etape: string, libelles: Record<string, string>, factures: readonly FactureEnvoi[]): string {
-  if (etape === "facture" && factureNonEnvoyee(factures)) return FACTURE_PAS_ENVOYEE;
+  if (etape === "facture") {
+    const nonEnvoyee = libelleFactureNonEnvoyee(factures);
+    if (nonEnvoyee) return nonEnvoyee;
+  }
   return libelles[etape] ?? etape;
 }
 
 /** La ligne « Envoi » d'une facture enregistrée ici, ou null pour les autres (affichage d'avant). */
 export function envoiMutuelle(details: unknown): { valeur: string; detail?: string } | null {
   const d = objet(details);
+  if (factureParPortailOpticien(d)) {
+    const p = plateformeDeFacture(d);
+    if (d.envoi_mutuelle === "a_faire") return { valeur: `À facturer par vous sur ${p}`, detail: "Faite dans le logiciel. Le délai de paiement et les relances partiront de la date de facturation sur la plateforme" };
+    if (d.envoi_mutuelle === "envoyee") {
+      const le = texte(d.envoyee_le);
+      return { valeur: le ? `Facturé sur ${p} le ${le.split("-").reverse().join("/")}` : `Facturé sur ${p}`,
+        ...(d.montant_a_completer === true ? { detail: "Pas de relance tant que le montant n’est pas complété" } : {}) };
+    }
+  }
   if (d.envoi_mutuelle === "a_faire") return { valeur: "Pas encore envoyée à la mutuelle", detail: "Le délai de paiement et les relances partiront de la date d’envoi" };
   if (d.envoi_mutuelle === "envoyee") {
     const le = texte(d.envoyee_le);
@@ -362,6 +410,43 @@ export function envoiEnregistre(f: { statut: string; details?: unknown }, envoye
   const d = objet(f.details);
   if (d.envoi_mutuelle !== "a_faire") return { erreur: "Cette facture n’attend pas d’envoi : rechargez la page pour voir son état." };
   return { details: { ...d, envoi_mutuelle: "envoyee", envoyee_le: envoyeeLe }, echeance: d.montant_a_completer === true ? null : echeanceApresEnvoi(envoyeeLe) };
+}
+
+/**
+ * La note écrite dans la conversation du dossier quand l'opticien indique l'envoi : « Facturé sur Mercer Pro Santé
+ * par l'opticien le 22/12/2026 » pour une facture qu'il facture lui-même sur le portail, sinon l'envoi à la mutuelle.
+ */
+export function noteEnvoi(numero: string, envoyeeLe: string, details: unknown): string {
+  const le = envoyeeLe.split("-").reverse().join("/");
+  return factureParPortailOpticien(details)
+    ? `Facturé sur ${plateformeDeFacture(details)} par l'opticien le ${le} (facture n°${numero}).`
+    : `Facture n°${numero} envoyée à la mutuelle le ${le} (indiqué par l'opticien).`;
+}
+
+/**
+ * Parmi ces dossiers, le libellé « Facturé » de ceux dont une facture émise n'est pas encore partie
+ * (libelleFactureNonEnvoyee), pour les listes. Lecture limitée au magasin ; en cas d'erreur, aucun dossier
+ * (l'affichage d'avant reste).
+ */
+export async function libellesFactureNonEnvoyee(db: SupabaseClient, ownerId: string | null, dossierIds: readonly string[]): Promise<Map<string, string>> {
+  const ids = [...new Set(dossierIds.filter(Boolean))];
+  const parDossier = new Map<string, FactureEnvoi[]>();
+  for (let i = 0; i < ids.length; i += 200) {
+    let q = db.from("factures").select("dossier_id, statut, details").in("dossier_id", ids.slice(i, i + 200))
+      .eq("details->>envoi_mutuelle", "a_faire");
+    if (ownerId) q = q.eq("owner_id", ownerId);
+    const { data, error } = await q;
+    if (error) return new Map();
+    for (const f of (data ?? []) as { dossier_id: string | null; statut: string; details?: unknown }[]) {
+      if (f.dossier_id) parDossier.set(f.dossier_id, [...(parDossier.get(f.dossier_id) ?? []), f]);
+    }
+  }
+  const sortie = new Map<string, string>();
+  for (const [id, factures] of parDossier) {
+    const libelle = libelleFactureNonEnvoyee(factures);
+    if (libelle) sortie.set(id, libelle);
+  }
+  return sortie;
 }
 
 /**

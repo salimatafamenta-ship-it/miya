@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Bell, ChevronRight, Clock, CornerDownRight, FolderOpen, Info, MessageCircle, Plus, Search, Trash2 } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
-import { dossiersFactureNonEnvoyee, FACTURE_PAS_ENVOYEE } from "@/lib/facture-logiciel";
+import { libellesFactureNonEnvoyee } from "@/lib/facture-logiciel";
 import { ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
 import { sansEmoji } from "@/lib/affichage-texte";
 import {
@@ -139,8 +139,9 @@ export default async function DossiersPage({ searchParams }: {
 
   // Une ligne par dossier, chaque dossier une seule fois : le compteur est le nombre de lignes
   const lignes = lignesDossiers(dossiers);
-  // « Facturé » ne veut pas dire « envoyé » : les dossiers dont la facture n'est pas encore partie chez la mutuelle
-  const nonEnvoyees = await dossiersFactureNonEnvoyee(supabase, user.id, tous.filter((d) => d.etape === "facture").map((d) => d.id));
+  // « Facturé » ne veut pas dire « envoyé » : les dossiers dont la facture n'est pas encore partie chez la mutuelle,
+  // ou pas encore facturée par l'opticien sur la plateforme (« Facturé sur le logiciel · à facturer sur … »)
+  const nonEnvoyees = await libellesFactureNonEnvoyee(supabase, user.id, tous.filter((d) => d.etape === "facture").map((d) => d.id));
   const titres = new Map(tous.map((d) => [d.id, d.titre]));
   const sousDossiers = dossiers.filter((d) => d.parent_id).length;
 
@@ -253,7 +254,7 @@ export default async function DossiersPage({ searchParams }: {
       ) : vue === "tableau" ? (
         <Tableau dossiers={dossiers.map(({ suivi, ...d }) => ({
           ...d,
-          libelleFacture: nonEnvoyees.has(d.id) ? FACTURE_PAS_ENVOYEE : undefined,
+          libelleFacture: nonEnvoyees.get(d.id),
           suivi: suivi ? {
             libelle: suivi.etat.libelle, ton: suivi.etat.ton,
             miya: suivi.file?.genre === "opticien" ? "Miya attend votre réponse" : suivi.file?.genre === "en_cours" ? "Miya y travaille"
@@ -288,7 +289,7 @@ export default async function DossiersPage({ searchParams }: {
                         <small className="suivi-sous">{d.type}{d.parent_id && !niveau ? ` · sous-dossier de ${titres.get(d.parent_id) ?? "un dossier masqué par les filtres"}` : ""}</small>
                         <small className="suivi-sous date">Mis à jour le {date(d.updated_at)}</small>
                       </td>
-                      <td><EtapeChip etape={d.etape} libelle={nonEnvoyees.has(d.id) ? FACTURE_PAS_ENVOYEE : undefined} /></td>
+                      <td><EtapeChip etape={d.etape} libelle={nonEnvoyees.get(d.id)} /></td>
                       <td>
                         {d.champs.mutuelle || vide}
                         {s && <small className="suivi-sous">{s.plateforme ?? "Plateforme non renseignée"}</small>}
@@ -335,7 +336,7 @@ export default async function DossiersPage({ searchParams }: {
                       <ChevronRight size={20} strokeWidth={1.75} aria-hidden />
                     </Link>
                     <p className="carte-pastilles">
-                      <span className="sr-only">Étape : </span><EtapeChip etape={d.etape} libelle={nonEnvoyees.has(d.id) ? FACTURE_PAS_ENVOYEE : undefined} />
+                      <span className="sr-only">Étape : </span><EtapeChip etape={d.etape} libelle={nonEnvoyees.get(d.id)} />
                       {s && <><span className="sr-only">État de traitement : </span>{etatChip(s)}</>}
                     </p>
                     {s && <p className="carte-raison">{sansEmoji(s.etat.raison)}</p>}
