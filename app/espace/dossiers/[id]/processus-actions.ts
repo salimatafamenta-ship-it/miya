@@ -15,23 +15,30 @@ import { chercherAcces } from "@/lib/missions";
 import { messageAccesManquant } from "@/lib/versions-action";
 import { instructionsDeReprise } from "@/lib/reprise-mission";
 import { refusDuMagasin } from "@/lib/formulaire-etape";
+import { missionReglee, type FactureReelle } from "@/lib/fiche-dossier";
+import { donneesSansReglee } from "@/lib/missions-reglees";
 import { z } from "zod";
 
 export async function avancerProcessus(dossier: string, idEtape: string, form: FormData) {
   const { supabase, user } = await requireUser();
   if (!z.uuid().safeParse(dossier).success || !z.uuid().safeParse(idEtape).success) return { ok: false, message: "Étape introuvable." };
-  const [d, ms, observations] = await Promise.all([
-    supabase.from("dossiers").select("champs").eq("id", dossier).eq("owner_id", user.id).maybeSingle(),
-    supabase.from("missions").select("id, statut, donnees, updated_at").eq("owner_id", user.id).eq("dossier_id", dossier),
+  const [d, ms, observations, factures] = await Promise.all([
+    supabase.from("dossiers").select("champs, etape").eq("id", dossier).eq("owner_id", user.id).maybeSingle(),
+    supabase.from("missions").select("id, type, titre, statut, donnees, created_at, updated_at").eq("owner_id", user.id).eq("dossier_id", dossier),
     supabase.from("observations").select("id").eq("dossier_id", dossier).eq("agent_id", "suivi_processus"),
+    supabase.from("factures").select("numero, statut, details, created_at").eq("owner_id", user.id).eq("dossier_id", dossier),
   ]);
   const contenu = d.data?.champs as { parcours_points?: ParcoursPoints; vente?: { processus?: { plan?: PlanProcessus } } } | undefined;
   const plan = contenu?.parcours_points?.processus.plan ?? contenu?.vente?.processus?.plan;
-  if (d.error || ms.error || observations.error || !plan) return { ok: false, message: "Le parcours enregistré n’est pas accessible." };
+  if (d.error || ms.error || observations.error || factures.error || !plan) return { ok: false, message: "Le parcours enregistré n’est pas accessible." };
   const confirmees = new Set((observations.data ?? []).map((o) => o.id as string));
   // Même découpage que la fiche : le pilote garde celui d'avant, une sous-étape déjà confirmée garde son suivi
   const etapes = etapesSuivies(dossier, plan, { pilote: entrainementAutorise(user.id), confirmees });
-  const etape = prochaineEtape(etapes, new Map((ms.data ?? []).map((m) => [m.id, m.statut])), confirmees);
+  // Une mission arrêtée réglée (même règle que la fiche : facture faite, étape plus loin, « C'est réglé ») compte comme
+  // terminée pour le parcours. Son statut en base ne change pas.
+  const dossierReel = { etape: String(d.data?.etape ?? ""), factures: (factures.data ?? []) as FactureReelle[] };
+  const statuts = new Map((ms.data ?? []).map((m) => [m.id as string, missionReglee(m as Parameters<typeof missionReglee>[0], dossierReel) ? "terminee" : m.statut as string]));
+  const etape = prochaineEtape(etapes, statuts, confirmees);
   if (!etape || etape.id !== idEtape) return { ok: false, message: "L’étape en cours a changé. Rechargez le dossier." };
   const mission = ms.data?.find((m) => m.id === idEtape);
   if (mission && !["echec", "annulee", "besoin_humain"].includes(mission.statut)) redirect(`/espace/missions/${mission.id}`);
@@ -135,9 +142,12 @@ async function lancerEtapeOrdinaire(
     // Plateforme où l'opticien facture lui-même (« Qui facture sur le portail ») : consigne et règle relues, comme à la relance
     const portail = m ? await repriseAvecFacturationPortail(supabase, ownerId, m as Parameters<typeof repriseAvecFacturationPortail>[2], instructionsDeReprise(m.instructions as string | null))
       : { instructions: instructionsDeReprise(null), donnees: null };
+    // Relancée, la mission n'est plus réglée : `donnees.reglee` est retiré (les autres clés restent)
+    const sansReglee = donneesSansReglee(portail.donnees ?? m?.donnees);
+    const donnees = sansReglee ?? portail.donnees;
     const { data: relancee } = await supabase.from("missions").update({
       statut: "en_attente", tentatives: 0, instructions: portail.instructions, updated_at: new Date().toISOString(),
-      ...(portail.donnees ? { donnees: portail.donnees } : {}),
+      ...(donnees ? { donnees } : {}),
     }).eq("id", mission.id).eq("owner_id", ownerId).eq("statut", mission.statut).eq("updated_at", mission.updated_at).select("id").maybeSingle();
     if (!relancee) return { ok: false, message: "La mission de cette étape a changé. Rechargez le dossier." };
     if (reference) await supabase.from("commandes_mission").insert({ mission_id: mission.id, type: "consigne", donnees: { texte: `Référence à rechercher : ${reference}` } });

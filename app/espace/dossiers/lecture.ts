@@ -3,6 +3,7 @@
 // du compte connecté : les règles de la base limitent chaque table au magasin. Rien n'est lu ligne par ligne.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { MISSIONS_HORS_DEMANDE, type DemandePec, type MissionDossier } from "@/lib/etat-dossier";
+import { regleesDesMissions } from "@/lib/missions-reglees";
 
 export const LIMITE_DOSSIERS = 500;
 const MISSIONS_PAR_DOSSIER = 12;
@@ -12,7 +13,8 @@ const LECTURE_SIMPLE = `${COLONNES_DOSSIER}, taches(count)`;
 // ni le journal ni les données (seul le parcours exécuté) : la liste reste légère avec plusieurs centaines de dossiers.
 const LECTURE_SUIVI = `${COLONNES_DOSSIER}, attente, taches(type, detail, lien), ` +
   "prises_en_charge(statut, plateforme, organisme, numero_pec, montant_accorde, motif, date_validite, created_at, updated_at, etat_envoi:details->>etat_envoi, preuve:details->preuve), " +
-  "missions(id, type, titre, statut, resultat, created_at, updated_at, savoir_faire_id:donnees->>savoir_faire_id)";
+  "missions(id, type, titre, statut, resultat, created_at, updated_at, savoir_faire_id:donnees->>savoir_faire_id, " +
+  "numero:donnees->>numero, vente_choix:donnees->vente->>choix, vente_point:donnees->vente->point->>id, reglee:donnees->reglee)";
 // Les missions de rangement terminées (archivage après chaque téléchargement) ne disent rien de la demande :
 // elles ne prennent pas la place des missions utiles parmi les plus récentes. En file ou bloquées, elles restent lues.
 const MISSIONS_UTILES = `type.not.in.(${MISSIONS_HORS_DEMANDE.join(",")}),statut.neq.terminee`;
@@ -29,9 +31,10 @@ const nettoyer = (s: string) => s.replace(/[%_,()*"\\]/g, "").trim();
 
 /**
  * Les dossiers du magasin, les plus récents d'abord. `suivi` ajoute la dernière demande, les missions et les tâches ;
- * sans lui, c'est la lecture d'origine (dossiers et nombre de tâches à faire).
+ * sans lui, c'est la lecture d'origine (dossiers et nombre de tâches à faire). Avec `suivi`, chaque mission arrêtée
+ * réglée (même règle que la fiche du dossier) porte `reglee: true` ; si cette lecture échoue, rien n'est marqué.
  */
-export async function lireDossiers(db: SupabaseClient, f: FiltresDossiers, suivi: boolean) {
+export async function lireDossiers(db: SupabaseClient, ownerId: string, f: FiltresDossiers, suivi: boolean) {
   let req = db.from("dossiers").select(suivi ? LECTURE_SUIVI : LECTURE_SIMPLE)
     .eq("taches.statut", "a_faire")
     .order("updated_at", { ascending: false }).limit(LIMITE_DOSSIERS);
@@ -48,7 +51,13 @@ export async function lireDossiers(db: SupabaseClient, f: FiltresDossiers, suivi
   }
   if (f.etape) req = req.eq("etape", f.etape);
   const { data, error } = await req;
-  return { data: (data ?? []) as unknown as DossierLu[], error };
+  const lus = (data ?? []) as unknown as DossierLu[];
+  if (suivi && !error) {
+    const reglees = await regleesDesMissions(db, ownerId, lus.flatMap((d) => (d.missions ?? []).map((m) => ({ ...m, dossier_id: d.id }))))
+      .catch(() => null);
+    for (const d of lus) for (const m of d.missions ?? []) m.reglee = reglees?.has(m.id) ?? false;
+  }
+  return { data: lus, error };
 }
 
 /** La file de Miya : toutes les missions du magasin qui attendent leur tour (y compris sans dossier), par ancienneté. */

@@ -9,6 +9,7 @@ import { genererPdf } from "@/lib/pdf";
 import type { Fichier } from "@/lib/agents/run";
 import { choisirAcces, marquerNonUtilises, reponsesDesFiches, siteNomme, type AccesChoisi, type AccesConnu } from "@/lib/versions-action";
 import { preparerFacture } from "@/lib/facture-emission";
+import { regleeDite } from "@/lib/fiche-dossier";
 import { blocAutorisations, gardeMission, messageDejaEnCours, messagePecDejaEnvoyee, missionMemeOperation, operationDuType, pecDejaEnvoyee, STATUTS_EN_COURS } from "@/lib/garde-mission";
 
 type TypeAcces = "logiciel" | "portail_mutuelle" | "verrier";
@@ -59,9 +60,12 @@ export async function trouverAcces(db: SupabaseClient, ownerId: string, type: Ty
 export async function missionEnCoursDuDossier(
   db: SupabaseClient, ownerId: string, dossierId: string, cible: { type: string; savoirFaireId?: string | null; donnees?: unknown },
 ): Promise<string | null> {
-  const { data } = await db.from("missions").select("id, type, statut, donnees")
+  const { data } = await db.from("missions").select("id, type, statut, donnees, updated_at")
     .eq("owner_id", ownerId).eq("dossier_id", dossierId).in("statut", [...STATUTS_EN_COURS]);
-  return missionMemeOperation(data ?? [], cible);
+  // Une mission arrêtée que l'opticien a dite réglée (« C'est réglé ») ne bloque plus une nouvelle opération. Les
+  // réglages par l'étape du dossier ne sont pas écartés ici : lib/attente.ts relancerait encore la mission à l'arrivée
+  // d'un document, à côté de la nouvelle.
+  return missionMemeOperation((data ?? []).filter((m) => !regleeDite(m)), cible);
 }
 
 /**

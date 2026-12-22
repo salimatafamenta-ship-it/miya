@@ -17,7 +17,6 @@ import { ApercuConversation, FilMiya, SaisieMiya, type MessageFil } from "./Conv
 import { FiltresDocuments } from "./FiltresDocuments";
 import { InfosDossier } from "./InfosDossier";
 import { CestRegle } from "./CestRegle";
-import { DirectSansReglees } from "./DirectSansReglees";
 import { ArrowLeft, CheckCheck, ChevronDown, Copy, CornerDownRight, CornerLeftUp, Download, FileText, FileWarning, Hand, MonitorPlay, Play, Plus, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -206,14 +205,13 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const pilote = entrainementAutorise(user.id);
   const confirmees = new Set((obs ?? []).filter((o) => o.agent_id === "suivi_processus").map((o) => o.id as string));
   const etapesProcessus = processus ? etapesSuivies(id, processus.plan, { pilote, confirmees }) : [];
-  const idsEtapes = new Set(etapesProcessus.map((e) => e.id));
   // Missions arrêtées que le dossier a dépassées (facture faite, étape plus loin, « C'est réglé ») : la fiche suit
   // l'état réel du dossier, pas la dernière mission arrêtée. Leur statut en base ne change pas.
-  // L'étape d'un parcours n'est réglée qu'une fois confirmée (« C'est réglé » la confirme) : l'avancement du parcours
-  // (processus-actions.ts) ne passe qu'une étape terminée ou confirmée, la fiche ne propose donc pas d'aller plus loin.
+  // Une étape du parcours réglée compte comme terminée, ici comme dans l'action qui fait avancer le parcours
+  // (processus-actions.ts, même règle) : la fiche propose l'étape suivante.
   const reglees = new Map(missions.flatMap((m): [string, MissionReglee][] => {
     const r = missionReglee(m, { etape: d.etape, factures: factures ?? [] });
-    return r && (!idsEtapes.has(m.id) || confirmees.has(m.id)) ? [[m.id, r]] : [];
+    return r ? [[m.id, r]] : [];
   }));
   // Les tâches d'état de ces missions (échec, besoin de vous…) ne sont plus montrées ; « À traiter » les ferme
   // (même règle, lib/taches-fermeture.ts)
@@ -289,8 +287,8 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     .map((r) => ({ label: r.libelle, valeur: r.valeur }));
   const informationsAjoutees = [...(ajoutees["vue-ensemble"] ?? []), ...ajouteesTaches];
   const choixPoints = processus ? [] : await pointsDisponibles(supabase, user.id, "existant");
-  const statutProcessus = new Map(missions.map((m) => [m.id, m.statut]));
-  // Une étape réglée est confirmée (voir `reglees`) : même calcul que l'action qui fait avancer le parcours
+  const statutProcessus = new Map(missions.map((m) => [m.id, reglees.has(m.id) ? "terminee" : m.statut]));
+  // Une étape réglée compte comme terminée (voir `reglees`) : même calcul que l'action qui fait avancer le parcours
   const suivante = prochaineEtape(etapesProcessus, statutProcessus, confirmees);
   // Hors pilote, une étape que le magasin fait lui-même (« Je m’en occupe ») se confirme au lieu de se lancer
   const magasin = processus && suivante?.methode && !suivante.blocage && !pilote
@@ -477,9 +475,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
         </p>
       )}
 
-      <div className="zone-direct">{directIgnorees.length
-        ? <DirectSansReglees dossierId={d.id} initial={idDirect && etatDirect ? { id: idDirect, etat: etatDirect } : null} ignorer={directIgnorees} />
-        : <DirectDossier dossierId={d.id} initial={idDirect && etatDirect ? { id: idDirect, etat: etatDirect } : null} />}</div>
+      <div className="zone-direct"><DirectDossier dossierId={d.id} initial={idDirect && etatDirect ? { id: idDirect, etat: etatDirect } : null} ignorer={directIgnorees} /></div>
       {/* Toujours présent, montré par dossier.css seulement quand l'écran en direct existe et qu'il est caché */}
       <p className="notice rappel-direct" role="status">
         <MonitorPlay size={20} strokeWidth={1.75} aria-hidden />

@@ -46,6 +46,7 @@ import { messageGardeFou, parentsDe, verifierEtapes, type Noeud } from "@/lib/ta
 import { accesAUtiliser, accesDeLaFiche } from "@/lib/versions-action";
 import { accesDuMagasin } from "@/lib/acces-magasin";
 import { creerTache, fermerTachesDeMission } from "@/lib/taches-ecriture";
+import { regleeDite } from "@/lib/fiche-dossier";
 
 export type EtatAgent = Resultat | null;
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -666,10 +667,12 @@ export async function ajouterDocumentsDossier(form: FormData) {
 /** Mission du robot en cours sur ce dossier (pour l'afficher en direct dans la fiche). */
 export async function missionActiveDuDossier(dossierId: string): Promise<string | null> {
   const { supabase } = await requireUser();
-  const { data } = await supabase.from("missions").select("id").eq("dossier_id", dossierId)
+  const { data } = await supabase.from("missions").select("id, statut, donnees, updated_at").eq("dossier_id", dossierId)
     .in("statut", ["a_valider", "en_attente", "en_cours", "prise_en_main", "besoin_humain"])
-    .order("created_at", { ascending: false }).limit(1).maybeSingle();
-  return (data?.id as string) ?? null;
+    .order("created_at", { ascending: false }).limit(10);
+  // Une mission « besoin de vous » que l'opticien a dite réglée (« C'est réglé ») n'est plus active
+  const active = ((data ?? []) as { id: string; statut: string; donnees?: unknown; updated_at?: string | null }[]).find((m) => !regleeDite(m));
+  return active?.id ?? null;
 }
 
 export async function ajouterTacheDossier(form: FormData) {
