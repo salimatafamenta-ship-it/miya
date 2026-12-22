@@ -51,8 +51,41 @@ test("préparation : la facture est insérée en brouillon et le dossier garde s
   // Ni étape « facture » ni suppression : le brouillon attend le numéro du logiciel
   assert.ok(!appels.some((a) => a.table === "dossiers" && a.op === "update"));
   assert.ok(!appels.some((a) => a.op === "delete"));
-  // Les lectures sont limitées au magasin
-  for (const a of appels.filter((x) => x.op === "select")) assert.equal(filtre(a, "owner_id"), "o1", a.table);
+  // Les lectures sont limitées au magasin (sauf le catalogue commun de la créatrice : « Qui facture sur le portail »)
+  for (const a of appels.filter((x) => x.op === "select" && !["cartes_catalogue", "plateformes_tp"].includes(x.table))) assert.equal(filtre(a, "owner_id"), "o1", a.table);
+  // Dossier sans plateforme réglée « L'opticien » : la facture d'avant, avec son échéance
+  assert.equal(ligne.details, donnees);
+  assert.ok(ligne.echeance);
+  assert.ok(!appels.some((a) => a.table === "missions" && a.op === "update"));
+});
+
+test("préparation : dossier Mercer réglé « L'opticien facture lui-même », la facture attendra l'étape 2 et la mission reçoit la consigne", async () => {
+  const MERCER = "c15f083f-e90b-4656-9105-000a731d8d09";
+  const { db, appels } = fauxClient((a) => {
+    if (a.table === "factures" && a.op === "select" && a.colonnes === "id") return { count: 6 };
+    if (a.table === "factures" && a.op === "insert") return { data: { id: "f1" } };
+    if (a.table === "dossiers" && a.op === "select") return { data: { champs: { vente: { equipement: "Lunettes" } } } };
+    if (a.table === "prises_en_charge") return { data: [{ organisme: "Mercer", plateforme: "Mercer Pro Santé", numero_pec: "MPS-2026-4471", statut: "accordee", created_at: "2026-12-20" }] };
+    if (a.table === "cartes_catalogue") return { data: [{ plateforme_id: MERCER, reponses: { facturation_portail: "L'opticien facture lui-même sur le portail" } }] };
+    if (a.table === "plateformes_tp") return { data: [{ id: MERCER, nom: "Mercer Pro Santé" }] };
+    if (a.table === "missions" && a.op === "select" && filtre(a, "id") === "m1") return { data: { instructions: "Dans le logiciel du magasin, crée la facture.", donnees: { numero: "F-2026-0007" }, statut: "en_attente" } };
+    return { data: [] };
+  });
+  assert.equal(await preparerFacture(db, "o1", { dossierId: "d1", client: "DUPONT Marie", donnees }, async () => "m1"), "m1");
+  const ligne = appels.find((a) => a.table === "factures" && a.op === "insert")!.valeur as Record<string, unknown>;
+  assert.equal(ligne.echeance, null);
+  assert.deepEqual(ligne.details, { ...donnees, envoi_mutuelle: "a_faire", transmission: "portail_opticien",
+    portail: { plateforme: "Mercer Pro Santé", accord: "MPS-2026-4471", date_delivrance: "", montant: 300 } });
+  const maj = appels.find((a) => a.table === "missions" && a.op === "update")!;
+  const v = maj.valeur as { instructions: string; donnees: Record<string, unknown> };
+  assert.match(v.instructions, /^CONSIGNE PRIORITAIRE — facturation sur le portail « Mercer Pro Santé »/);
+  assert.match(v.instructions, /Dans le logiciel du magasin, crée la facture\.$/);
+  assert.deepEqual(v.donnees.facturation_portail, { par: "opticien", plateforme: "Mercer Pro Santé", noms: ["Mercer Pro Santé"] });
+  assert.equal(v.donnees.numero, "F-2026-0007");
+  // Seulement cette mission, de ce magasin, pas encore commencée
+  assert.equal(filtre(maj, "id"), "m1");
+  assert.equal(filtre(maj, "owner_id"), "o1");
+  assert.deepEqual(filtre(maj, "statut"), ["a_valider", "en_attente"]);
 });
 
 test("préparation : une facture préparée dont la mission existe encore empêche une seconde facture", async () => {
