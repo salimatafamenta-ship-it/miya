@@ -1,18 +1,32 @@
 import Link from "next/link";
 import { ChevronRight, CircleCheck, Clock, FileWarning, Hand, ListTodo } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
-import { Tache, type TacheRow } from "@/components/Tache";
 import { ListePaginee } from "@/components/ListePaginee";
+import { grouperTaches, missionDeTache, type MissionTri } from "@/lib/taches-priorite";
+import { TachesParPriorite, type TacheAffichee } from "./TachesParPriorite";
+import "./a-traiter.css";
 import { prevueLe } from "@/lib/mission-prevue";
 import { maintenantParis } from "@/lib/tache-lancement";
 const I={size:20,strokeWidth:1.75,"aria-hidden":true} as const;
 export default async function ATraiter() {
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
   const [missions, dossiers, taches] = await Promise.all([
     supabase.from("missions").select("id,titre,statut,dossier_id,updated_at,lancement:donnees->lancement").in("statut",["a_valider","attente_document","besoin_humain","prise_en_main","pause_budget"]).order("updated_at",{ascending:false}).limit(100),
     supabase.from("dossiers").select("id,titre,attente,updated_at").eq("etape","attente_document").order("updated_at",{ascending:false}).limit(100),
-    supabase.from("taches").select("id,titre,detail,type,lien,created_at,dossier_id").eq("statut","a_faire").order("created_at",{ascending:false}).limit(100),
+    supabase.from("taches").select("id,titre,detail,type,source,lien,created_at,dossier_id").eq("owner_id",user.id).eq("statut","a_faire").order("created_at",{ascending:false}).limit(100),
   ]);
+  // Priorité des tâches : les missions liées et celles des mêmes dossiers (quel essai est le dernier), les noms des dossiers
+  const lues=(taches.data??[]) as TacheAffichee[];
+  const idsMissions=[...new Set(lues.map(missionDeTache).filter((x):x is string=>!!x))];
+  const idsDossiers=[...new Set(lues.map(t=>t.dossier_id).filter((x):x is string=>!!x))];
+  const [liees, duDossier, nomsDossiers] = await Promise.all([
+    idsMissions.length?supabase.from("missions").select("id,statut,dossier_id,titre,created_at,updated_at").eq("owner_id",user.id).in("id",idsMissions):Promise.resolve({data:[] as MissionTri[]}),
+    idsDossiers.length?supabase.from("missions").select("id,statut,dossier_id,titre,created_at,updated_at").eq("owner_id",user.id).in("dossier_id",idsDossiers).order("created_at",{ascending:false}).limit(500):Promise.resolve({data:[] as MissionTri[]}),
+    idsDossiers.length?supabase.from("dossiers").select("id,titre").eq("owner_id",user.id).in("id",idsDossiers):Promise.resolve({data:[] as {id:string;titre:string}[]}),
+  ]);
+  const missionsTri=new Map<string,MissionTri>([...(duDossier.data??[]),...(liees.data??[])].map(m=>[m.id as string,m as MissionTri]));
+  const groupes=grouperTaches(lues,missionsTri);
+  const dossiersNoms=Object.fromEntries((nomsDossiers.data??[]).map(d=>[d.id as string,String(d.titre??"Dossier")]));
   // Une mission prévue à une date reste « à valider » jusqu'à son jour : elle n'attend pas l'opticien, elle est montrée à part
   const maintenant=maintenantParis();
   const prevues=(missions.data??[]).flatMap(m=>{const libelle=prevueLe({statut:m.statut,donnees:{lancement:m.lancement}},maintenant);return libelle?[{...m,libelle}]:[];});
@@ -24,6 +38,7 @@ export default async function ATraiter() {
   return <div className="page a-traiter-page">
     <header className="page-tete"><div><h1>À traiter</h1><p className="page-sous">Les situations qui demandent votre intervention. Les missions du robot restent dans Missions web.</p></div><Link href="/espace/missions" className="btn secondaire">Missions web</Link></header>
     <div className="a-traiter-sections">
+      <section className="carte att-taches"><h2 className="titre-icone"><ListTodo {...I}/> Tâches</h2><p className="muted">Classées par priorité, puis par dossier : la plus récente d’abord.</p>{taches.error?<p role="alert" className="error">Chargement impossible.</p>:<TachesParPriorite groupes={groupes} dossiers={dossiersNoms}/>}<Link className="btn secondaire" href="/espace/tableau#a-faire">Voir sur le tableau de bord</Link></section>
       <section className="carte"><h2 className="titre-icone"><CircleCheck {...I}/> Validations nécessaires</h2>{missions.error?<p role="alert" className="error">Chargement impossible.</p>:validations.length?<ListePaginee taille={5} libelle="Validations nécessaires">{validations.map(lienMission)}</ListePaginee>:<p className="muted">Aucune validation nécessaire.</p>}
         {prevues.length>0&&<details className="a-traiter-prevues"><summary>{prevues.length>1?`${prevues.length} missions prévues à une date`:"1 mission prévue à une date"} : rien à faire d’ici là</summary>
           <ul className="lignes">{prevues.map(m=><li key={m.id}><Link href={`/espace/missions/${m.id}`} className="ligne-lien"><Clock {...I}/><span className="ligne-texte"><strong>{m.titre}</strong><small>{m.libelle}</small></span><ChevronRight {...I}/></Link></li>)}</ul>
@@ -33,7 +48,7 @@ export default async function ATraiter() {
         {!dossiers.error&&!missions.error&&!dossiers.data?.length&&!documents.length&&<p className="muted">Aucun document manquant.</p>}
       </section>
       <section className="carte"><h2 className="titre-icone"><Hand {...I}/> Interventions nécessaires</h2>{missions.error?<p role="alert" className="error">Chargement impossible.</p>:interventions.length?<ListePaginee taille={5} libelle="Interventions nécessaires">{interventions.map(lienMission)}</ListePaginee>:<p className="muted">Aucune intervention nécessaire.</p>}</section>
-      <section className="carte"><h2 className="titre-icone"><ListTodo {...I}/> Liste de tâches</h2><p className="muted">Les tâches à faire déjà enregistrées, y compris celles liées à un dossier ou à une mission.</p>{taches.error?<p role="alert" className="error">Chargement impossible.</p>:taches.data?.length?<ListePaginee taille={8} className="taches" libelle="Liste de tâches">{(taches.data as TacheRow[]).map(t=><Tache key={t.id} t={t}/>)}</ListePaginee>:<p className="muted">Aucune tâche à faire.</p>}<Link className="btn secondaire" href="/espace/tableau#a-faire">Voir sur le tableau de bord</Link></section>
+
     </div>
     <p className="muted">Affichage limité aux 100 éléments les plus récents par source. Les tâches et les missions ne sont pas additionnées.</p>
   </div>;
