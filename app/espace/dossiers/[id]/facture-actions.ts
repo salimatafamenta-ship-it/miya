@@ -42,7 +42,8 @@ export async function confirmerFactureDansLogiciel(dossierId: string, factureId:
   const e = emissionParOpticien(f as FactureBrouillon, String(form.get("numero_logiciel") ?? ""), new Date().toISOString().slice(0, 10));
   if ("erreur" in e) return { ok: false, message: e.erreur };
   if (!(await appliquerEmission(supabase, e, user.id))) return { ok: false, message: "La facture n’a pas pu être confirmée : rechargez la page pour voir son état." };
-  await reglerFacturation(supabase, user.id, dossierId);
+  // La facture existe dans le logiciel, mais rien ne dit qu'elle est télétransmise ou envoyée : la mission de
+  // facturation arrêtée reste à traiter (sa carte et « Reprendre » restent)
   revalidatePath(`/espace/dossiers/${dossierId}`);
   return { ok: true, message: "Facture confirmée : elle est maintenant émise." };
 }

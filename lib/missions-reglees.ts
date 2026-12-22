@@ -4,8 +4,11 @@
 // La règle « mission réglée » elle-même est dans lib/fiche-dossier.ts (missionReglee).
 // Toute lecture et toute écriture sont limitées au magasin (owner_id) et au dossier donné.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { STATUTS_ARRETES, factureFaitePour, missionReglee, type FactureReelle, type MissionAReglee } from "./fiche-dossier";
-import { estMissionFacturation } from "./facture-logiciel";
+import { STATUTS_ARRETES, factureFaitePour, missionReglee, regleeEnregistree, type FactureReelle, type MissionAReglee } from "./fiche-dossier";
+import { ETAPES_AVANT_FACTURE, estMissionFacturation } from "./facture-logiciel";
+import { etapesSuivies } from "./processus/suivi";
+import { entrainementAutorise } from "./procedures/entrainement";
+import type { PlanProcessus } from "./points-depart";
 import { appliquerFermetures, fermerTachesDeMission } from "./taches-ecriture";
 import { TYPES_MISSION, fermeturesMissionsReglees } from "./taches-fermeture";
 import { missionDeTache, type TacheTri } from "./taches-priorite";
@@ -26,6 +29,44 @@ export function donneesSansReglee(donnees: unknown): Record<string, unknown> | n
   return reste;
 }
 
+/** `donnees.reglee` compte-t-il encore (présent, et la mission n'est pas repartie depuis) ? */
+const dejaReglee = (m: { donnees?: unknown; updated_at?: string | null }) => !!regleeEnregistree(objet(m.donnees).reglee, m.updated_at);
+
+/**
+ * Le dossier attendait un document pour CETTE mission (« En attente de document », `attente.mission_id`) : il revient à
+ * son étape d'avant (ou à `etapeApres`) et n'attend plus rien. Sinon l'arrivée d'un document relancerait toute seule
+ * la mission réglée (lib/attente.ts), et sans document le dossier finirait « Sans suite ». Limité au magasin.
+ */
+async function libererAttente(db: SupabaseClient, ownerId: string, dossierId: string, missionId: string, etapeApres?: (avant: string) => string) {
+  const { data: d } = await db.from("dossiers").select("etape, attente").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
+  const attente = objet(d?.attente);
+  if (!d || d.etape !== "attente_document" || attente.mission_id !== missionId) return;
+  const avant = typeof attente.etape_avant === "string" && attente.etape_avant ? attente.etape_avant : "pec_a_faire";
+  await db.from("dossiers").update({ etape: etapeApres ? etapeApres(avant) : avant, attente: null, updated_at: new Date().toISOString() })
+    .eq("id", dossierId).eq("owner_id", ownerId).eq("etape", "attente_document");
+}
+
+/**
+ * La mission est une étape du parcours du dossier (son identifiant est celui de l'étape) : l'étape est confirmée, comme
+ * « Étape confirmée par l'opticien » (app/espace/dossiers/[id]/processus-actions.ts), pour que le parcours passe à
+ * l'étape suivante au lieu de proposer encore celle-ci. Même découpage que la fiche ; rien si ce n'est pas une étape.
+ */
+async function confirmerEtape(db: SupabaseClient, ownerId: string, dossierId: string, missionId: string) {
+  const [{ data: d }, { data: obs }] = await Promise.all([
+    db.from("dossiers").select("champs").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle(),
+    db.from("observations").select("id").eq("dossier_id", dossierId).eq("owner_id", ownerId).eq("agent_id", "suivi_processus"),
+  ]);
+  const champs = objet(d?.champs);
+  const plan = (objet(objet(champs.parcours_points).processus).plan ?? objet(objet(champs.vente).processus).plan) as PlanProcessus | undefined;
+  if (!plan || !Array.isArray(plan.etapes)) return;
+  const confirmees = new Set(((obs ?? []) as { id: string }[]).map((o) => o.id));
+  if (confirmees.has(missionId)) return;
+  const etape = etapesSuivies(dossierId, plan, { pilote: entrainementAutorise(ownerId), confirmees }).find((e) => e.id === missionId);
+  if (!etape) return;
+  await db.from("observations").insert({ id: missionId, owner_id: ownerId, dossier_id: dossierId, auteur: "opticien", agent_id: "suivi_processus",
+    texte: `Étape réglée par l’opticien : ${etape.libelle}` });
+}
+
 /** La note écrite dans la conversation du dossier. */
 export const noteReglee = (titre: string) => `Vous avez indiqué avoir réglé vous-même « ${titre.trim()} ».`;
 
@@ -37,20 +78,24 @@ export type IssueReglee = { ok: true; titre: string } | { ok: false; message: st
  * dans la conversation du dossier. Refuse une mission qui tourne, attend son tour ou une validation, ou est finie.
  */
 export async function marquerMissionReglee(db: SupabaseClient, ownerId: string, dossierId: string, missionId: string, quand = new Date()): Promise<IssueReglee> {
-  const { data: m } = await db.from("missions").select("id, titre, statut, donnees, dossier_id")
+  const { data: m } = await db.from("missions").select("id, titre, statut, donnees, dossier_id, updated_at")
     .eq("id", missionId).eq("owner_id", ownerId).eq("dossier_id", dossierId).maybeSingle();
   if (!m) return { ok: false, message: "Cette mission n’est pas accessible." };
   if (!(STATUTS_ARRETES as readonly string[]).includes(m.statut as string)) {
     return { ok: false, message: "Cette mission n’est pas arrêtée : rechargez la page pour voir son état." };
   }
   const titre = String(m.titre ?? "cette mission");
-  if (objet(m.donnees).reglee) return { ok: true, titre };
-  const { data: faite, error } = await db.from("missions")
-    .update({ donnees: donneesAvecReglee(m.donnees, { par: "opticien", le: quand.toISOString() }) })
-    .eq("id", missionId).eq("owner_id", ownerId).eq("statut", m.statut as string).select("id");
-  if (error || !faite?.length) return { ok: false, message: "La mission n’a pas pu être marquée réglée : rechargez la page pour voir son état." };
-  await fermerTachesDeMission(db, ownerId, missionId, "Réglé par vous");
-  await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot", texte: noteReglee(titre) });
+  if (!dejaReglee(m)) {
+    const { data: faite, error } = await db.from("missions")
+      .update({ donnees: donneesAvecReglee(m.donnees, { par: "opticien", le: quand.toISOString() }) })
+      .eq("id", missionId).eq("owner_id", ownerId).eq("statut", m.statut as string).select("id");
+    if (error || !faite?.length) return { ok: false, message: "La mission n’a pas pu être marquée réglée : rechargez la page pour voir son état." };
+    await fermerTachesDeMission(db, ownerId, missionId, "Réglé par vous");
+    await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot", texte: noteReglee(titre) });
+  }
+  // Rien ne la relance ensuite, et le parcours passe à l'étape suivante (sans effet si déjà fait)
+  await libererAttente(db, ownerId, dossierId, missionId);
+  await confirmerEtape(db, ownerId, dossierId, missionId);
   return { ok: true, titre };
 }
 
@@ -63,14 +108,14 @@ export async function marquerMissionReglee(db: SupabaseClient, ownerId: string, 
 export async function reglerMissionsFacturation(db: SupabaseClient, ownerId: string, dossierId: string, quand = new Date()): Promise<number> {
   try {
     const [{ data: missions, error: em }, { data: factures, error: ef }] = await Promise.all([
-      db.from("missions").select("id, type, titre, statut, donnees, created_at")
+      db.from("missions").select("id, type, titre, statut, donnees, created_at, updated_at")
         .eq("owner_id", ownerId).eq("dossier_id", dossierId).in("statut", [...STATUTS_ARRETES]),
       db.from("factures").select("numero, statut, details, created_at").eq("owner_id", ownerId).eq("dossier_id", dossierId),
     ]);
     if (em || ef || !missions?.length) return 0;
     let marquees = 0;
-    for (const m of missions as { id: string; type: string; titre: string; statut: string; donnees: unknown; created_at: string }[]) {
-      if (objet(m.donnees).reglee || !estMissionFacturation(m)) continue;
+    for (const m of missions as { id: string; type: string; titre: string; statut: string; donnees: unknown; created_at: string; updated_at?: string | null }[]) {
+      if (dejaReglee(m) || !estMissionFacturation(m)) continue;
       const f = factureFaitePour(m, (factures ?? []) as FactureReelle[]);
       if (!f) continue;
       const { data: faite } = await db.from("missions")
@@ -79,6 +124,9 @@ export async function reglerMissionsFacturation(db: SupabaseClient, ownerId: str
       if (!faite?.length) continue;
       marquees++;
       await fermerTachesDeMission(db, ownerId, m.id, `Facture n° ${f.numero} enregistrée`);
+      // La facture est faite : un dossier qui attendait un document pour cette mission passe « Facturé »
+      await libererAttente(db, ownerId, dossierId, m.id, (avant) => (ETAPES_AVANT_FACTURE.includes(avant) ? "facture" : avant));
+      await confirmerEtape(db, ownerId, dossierId, m.id);
     }
     return marquees;
   } catch {
@@ -101,7 +149,7 @@ export async function fermerTachesMissionsReglees(db: SupabaseClient, ownerId: s
     const ids = [...new Set(taches.map(missionDeTache).filter((x): x is string => !!x))];
     if (!ids.length) return 0;
     const { data: missions, error: em } = await db.from("missions")
-      .select("id, type, titre, statut, dossier_id, created_at, numero:donnees->>numero, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, vente_point:donnees->vente->point->>id, reglee:donnees->reglee")
+      .select("id, type, titre, statut, dossier_id, created_at, updated_at, numero:donnees->>numero, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, vente_point:donnees->vente->point->>id, reglee:donnees->reglee")
       .eq("owner_id", ownerId).in("id", ids).in("statut", [...STATUTS_ARRETES]);
     if (em || !missions?.length) return 0;
     const arretees = missions as (MissionAReglee & { id: string; dossier_id: string | null })[];

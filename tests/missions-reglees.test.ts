@@ -7,6 +7,8 @@ import { donneesAvecReglee, donneesSansReglee, fermerTachesMissionsReglees, marq
 import { fermeturesMissionsReglees } from "../lib/taches-fermeture";
 import { missionReglee } from "../lib/fiche-dossier";
 import { PARCOURS } from "../lib/departs";
+import { etapesSuivies, prochaineEtape } from "../lib/processus/suivi";
+import type { PlanProcessus } from "../lib/points-depart";
 
 type Ligne = Record<string, unknown>;
 /** Petite base en mémoire : seulement les filtres utilisés ici. */
@@ -89,6 +91,71 @@ test("« C'est réglé » : mission arrêtée de ce dossier et de ce magasin, st
   assert.equal(tables.missions[1].donnees && (tables.missions[1].donnees as Ligne).reglee, undefined);
   assert.equal((tables.missions[2].donnees as Ligne).reglee, undefined);
   assert.equal(tables.observations.length, 1, "une seule note");
+});
+
+test("« C'est réglé » : une mission repartie depuis son marquage se marque de nouveau", async () => {
+  const tables: Record<string, Ligne[]> = {
+    missions: [{ id: "m1", owner_id: MOI, dossier_id: "d1", titre: "Commander les verres", statut: "echec", updated_at: "2026-12-22T16:00:00Z",
+      donnees: { reglee: { par: "opticien", le: "2026-12-22T10:00:00.000Z" } } }],
+    taches: [], observations: [],
+  };
+  const db = fausseBase(tables);
+  assert.equal((await marquerMissionReglee(db, MOI, "d1", "m1", QUAND)).ok, true);
+  assert.deepEqual((tables.missions[0].donnees as Ligne).reglee, { par: "opticien", le: QUAND.toISOString() });
+  assert.equal(tables.observations.length, 1);
+});
+
+test("« C'est réglé » sur une mission qui attend un document : le dossier n'attend plus, rien ne la relancera", async () => {
+  const attente = { documents: ["Ordonnance"], depuis: "2026-12-20T10:00:00Z", etape_avant: "pec_a_faire", mission_id: "m1" };
+  const tables: Record<string, Ligne[]> = {
+    missions: [{ id: "m1", owner_id: MOI, dossier_id: "d1", titre: "Demande de PEC", statut: "attente_document", donnees: {} }],
+    dossiers: [{ id: "d1", owner_id: MOI, etape: "attente_document", attente }, { id: "d2", owner_id: MOI, etape: "attente_document", attente: { ...attente, mission_id: "m9" } }],
+    taches: [], observations: [],
+  };
+  const db = fausseBase(tables);
+  assert.equal((await marquerMissionReglee(db, MOI, "d1", "m1", QUAND)).ok, true);
+  assert.equal(tables.missions[0].statut, "attente_document", "le statut de la mission ne change pas");
+  assert.equal(tables.dossiers[0].etape, "pec_a_faire");
+  assert.equal(tables.dossiers[0].attente, null);
+  assert.equal(tables.dossiers[1].etape, "attente_document", "un autre dossier n'est pas touché");
+});
+
+test("« C'est réglé » sur l'étape d'un parcours : l'étape est confirmée, le parcours passe à la suivante", async () => {
+  const enfant = (id: string) => ({ id, titre: id, version: "1", site: null, formation: "oui", etapes: [] });
+  const plan = { id: "p1", titre: "Vente", version: "v1", site: null,
+    etapes: [{ texte: "Demander la prise en charge", mode: "obligatoire", enfant: enfant("a1") }, { texte: "Commander les verres", mode: "obligatoire", enfant: enfant("a2") }] } as unknown as PlanProcessus;
+  const etapes = etapesSuivies("d1", plan, { pilote: false, confirmees: new Set() });
+  assert.equal(etapes.length, 2);
+  const tables: Record<string, Ligne[]> = {
+    missions: [{ id: etapes[0].id, owner_id: MOI, dossier_id: "d1", titre: "Demander la prise en charge", statut: "echec", donnees: {} }],
+    dossiers: [{ id: "d1", owner_id: MOI, etape: "pec_a_faire", champs: { parcours_points: { processus: { plan } } } }],
+    taches: [], observations: [],
+  };
+  const db = fausseBase(tables);
+  assert.equal((await marquerMissionReglee(db, MOI, "d1", etapes[0].id, QUAND)).ok, true);
+  const confirmees = new Set(tables.observations.filter((o) => o.agent_id === "suivi_processus").map((o) => o.id as string));
+  assert.deepEqual([...confirmees], [etapes[0].id]);
+  // Même calcul que l'action « avancer le parcours » : l'étape suivante est bien la seconde
+  assert.equal(prochaineEtape(etapes, new Map([[etapes[0].id, "echec"]]), confirmees)?.id, etapes[1].id);
+  // Deuxième clic : pas de seconde confirmation
+  await marquerMissionReglee(db, MOI, "d1", etapes[0].id, QUAND);
+  assert.equal(tables.observations.filter((o) => o.agent_id === "suivi_processus").length, 1);
+  // Une mission qui n'est pas une étape : rien n'est confirmé
+  tables.missions.push({ id: "autre", owner_id: MOI, dossier_id: "d1", titre: "Rappeler", statut: "echec", donnees: {} });
+  await marquerMissionReglee(db, MOI, "d1", "autre", QUAND);
+  assert.equal(tables.observations.filter((o) => o.agent_id === "suivi_processus").length, 1);
+});
+
+test("bouton de facture : une facture seulement « émise » (vente avec garanties, confirmée dans le logiciel) ne règle rien", async () => {
+  const tables: Record<string, Ligne[]> = {
+    missions: [{ id: "m1", owner_id: MOI, dossier_id: "d1", type: "facturer_logiciel", titre: "Facturer et télétransmettre F-2026-0007", statut: "echec",
+      donnees: { numero: "F-2026-0007" }, created_at: "2026-12-22T09:00:01Z" }],
+    factures: [{ numero: "F-2026-0007", statut: "emise", owner_id: MOI, dossier_id: "d1", created_at: "2026-12-22T09:00:00Z",
+      details: { numero_logiciel: "5501", confirmee_par: "opticien", emise_le: "2026-12-22" } }],
+    taches: [],
+  };
+  assert.equal(await reglerMissionsFacturation(fausseBase(tables), MOI, "d1", QUAND), 0);
+  assert.equal((tables.missions[0].donnees as Ligne).reglee, undefined);
 });
 
 test("bouton de facture : missions de facturation arrêtées réglées seulement quand la facture est entièrement faite", async () => {
