@@ -232,32 +232,62 @@ export async function noterDossier(db: SupabaseClient, m: MissionDuDossier, note
 }
 
 /**
- * L'étape du dossier suit les faits (lib/etape-suivie.ts) : lit le dossier, ses demandes de prise en charge et ses
- * factures (même magasin), écrit la nouvelle étape et les faits comptés, puis la note « Étape : … → … (…) ».
- * L'écriture ne passe que si le dossier n'a pas bougé depuis la lecture (même étape, même mise à jour).
- */
-/**
  * Le dernier changement d'étape fait à la main par l'opticien (menu de la fiche ou glisser-déposer : la correction
  * « Correction — Étape : … » écrite par changerEtape, app/espace/actions.ts), ou null.
  */
-async function dernierChangementManuel(db: SupabaseClient, ownerId: string, dossierId: string): Promise<string | null> {
-  const { data } = await db.from("observations").select("texte, created_at").eq("dossier_id", dossierId).eq("owner_id", ownerId)
+async function dernierChangementManuel(db: SupabaseClient, ownerId: string, dossierId: string): Promise<string | null | undefined> {
+  const { data, error } = await db.from("observations").select("texte, created_at").eq("dossier_id", dossierId).eq("owner_id", ownerId)
     .eq("auteur", "opticien").eq("genre", "correction").order("created_at", { ascending: false }).limit(50);
+  if (error) return undefined; // lecture impossible : on ne sait pas, rien n'est conclu
   const l = (Array.isArray(data) ? data : []) as { texte?: unknown; created_at?: unknown }[];
   const c = l.find((o) => typeof o.texte === "string" && o.texte.startsWith("Correction — Étape :"));
   return typeof c?.created_at === "string" ? c.created_at : null;
 }
 
+/**
+ * Les factures payées reçoivent la date de leur dernier paiement (table `paiements`, même magasin) : c'est le
+ * paiement, pas la facture, qui fait passer à « Payé ». null si la lecture échoue.
+ */
+async function avecPaiements(db: SupabaseClient, ownerId: string, factures: FactureFait[]): Promise<FactureFait[] | null> {
+  const ids = factures.filter((f) => f.statut === "payee" && typeof f.id === "string" && f.id).map((f) => f.id as string);
+  if (!ids.length) return factures;
+  const { data, error } = await db.from("paiements").select("facture_id, date_paiement, created_at").eq("owner_id", ownerId).in("facture_id", ids);
+  if (error) return null;
+  const dernier = new Map<string, { date_paiement?: unknown; created_at?: unknown }>();
+  for (const p of (Array.isArray(data) ? data : []) as { facture_id?: unknown; date_paiement?: unknown; created_at?: unknown }[]) {
+    if (typeof p.facture_id !== "string") continue;
+    const avant = dernier.get(p.facture_id);
+    if (!avant || String(p.created_at ?? "") > String(avant.created_at ?? "")) dernier.set(p.facture_id, p);
+  }
+  return factures.map((f) => {
+    const p = typeof f.id === "string" ? dernier.get(f.id) : undefined;
+    return p ? { ...f, payee_le: typeof p.date_paiement === "string" ? p.date_paiement : null, paiement_le: typeof p.created_at === "string" ? p.created_at : null } : f;
+  });
+}
+
+/**
+ * L'étape du dossier suit les faits (lib/etape-suivie.ts) : lit le dossier, ses demandes de prise en charge et ses
+ * factures (même magasin), écrit la nouvelle étape et les faits comptés, puis la note « Étape : … → … (…) ».
+ * L'écriture ne passe que si le dossier n'a pas bougé depuis la lecture (même étape, même mise à jour).
+ */
 export async function suivreEtapeDossier(db: SupabaseClient, ownerId: string, dossierId: string): Promise<EtapeSuivie | null> {
   for (let essai = 0; essai < 3; essai++) {
-    const [{ data: d }, { data: pecs }, { data: factures }] = await Promise.all([
+    // La table `factures` n'a que `created_at` pour date (ni `updated_at` ni `payee_le`, qui sont ceux des
+    // factures d'abonnement) : une colonne inconnue ferait échouer toute la lecture.
+    const [lu, lp, lf] = await Promise.all([
       db.from("dossiers").select("etape, champs, updated_at").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle(),
       db.from("prises_en_charge").select("id, statut, numero_pec, details, updated_at").eq("dossier_id", dossierId).eq("owner_id", ownerId),
-      db.from("factures").select("id, numero, statut, details, payee_le, updated_at").eq("dossier_id", dossierId).eq("owner_id", ownerId),
+      db.from("factures").select("id, numero, statut, details, created_at").eq("dossier_id", dossierId).eq("owner_id", ownerId),
     ]);
+    // Une lecture qui échoue ne prouve pas l'absence de fait : on ne conclut rien, on n'écrit rien
+    if (lu.error || lp.error || lf.error) return null;
+    const d = lu.data;
     if (!d) return null;
+    const factures = await avecPaiements(db, ownerId, (lf.data ?? []) as FactureFait[]);
+    if (!factures) return null;
     const changementManuel = await dernierChangementManuel(db, ownerId, dossierId);
-    const r = etapeSelonFaits({ etape: d.etape as string, champs: d.champs, pecs: (pecs ?? []) as DemandeFait[], factures: (factures ?? []) as FactureFait[], changementManuel });
+    if (changementManuel === undefined) return null;
+    const r = etapeSelonFaits({ etape: d.etape as string, champs: d.champs, pecs: (lp.data ?? []) as DemandeFait[], factures, changementManuel });
     if (!r) return null;
     const champs = { ...objet(d.champs), [CLE_ETAPE_SUIVIE]: { vus: r.vus, le: new Date().toISOString() } };
     const { data: maj, error } = await db.from("dossiers").update({ champs, ...(r.etape ? { etape: r.etape } : {}), updated_at: new Date().toISOString() })

@@ -24,7 +24,15 @@ const MODIFIABLES = ["processus", "pec_a_faire", "devis", "commande", "a_facture
 const VUS_MAX = 100;
 
 export type DemandeFait = { id: string; statut: string; numero_pec?: string | null; details?: unknown; updated_at?: string | null };
-export type FactureFait = { id?: string | null; numero?: string | null; statut: string; details?: unknown; payee_le?: string | null; updated_at?: string | null };
+/**
+ * Une facture du dossier (table `factures`, qui n'a pas de date de mise à jour : elle est datée par `created_at`,
+ * ou par la date d'envoi notée dans ses détails). `payee_le` et `paiement_le` viennent de son dernier paiement
+ * (table `paiements` : date du paiement, et quand il a été enregistré).
+ */
+export type FactureFait = {
+  id?: string | null; numero?: string | null; statut: string; details?: unknown; created_at?: string | null;
+  payee_le?: string | null; paiement_le?: string | null;
+};
 export type FaitsDossier = {
   etape: string | null | undefined;
   champs: unknown;
@@ -111,9 +119,11 @@ export function faitsDuDossier(f: FaitsDossier): Fait[] {
     const id = texte(x.id) || n;
     if (!id) continue;
     if (FACTURE_PARTIE.includes(x.statut) || d.envoi_mutuelle === "envoyee" || texte(d.numero_logiciel)) {
-      pousser({ cle: `facture:${id}`, etape: "facture", texte: `facture${numero(n)} ${FACTURE_PARTIE.includes(x.statut) || d.envoi_mutuelle === "envoyee" ? "envoyée" : "faite"}` }, x.updated_at);
+      // Datée par la plus récente des dates connues : enregistrement de la facture, envoi noté par l'opticien
+      const quand = [x.created_at, d.envoyee_le].filter((v) => instant(v) !== null).sort((a, b) => instant(a)! - instant(b)!).pop();
+      pousser({ cle: `facture:${id}`, etape: "facture", texte: `facture${numero(n)} ${FACTURE_PARTIE.includes(x.statut) || d.envoi_mutuelle === "envoyee" ? "envoyée" : "faite"}` }, quand);
     }
-    if (x.statut === "payee") pousser({ cle: `paiement:${id}`, etape: "paye", texte: `facture${numero(n)} payée${le(jour(x.payee_le))}` }, x.updated_at ?? x.payee_le);
+    if (x.statut === "payee") pousser({ cle: `paiement:${id}`, etape: "paye", texte: `facture${numero(n)} payée${le(jour(x.payee_le))}` }, x.paiement_le ?? x.payee_le);
   }
   return faits;
 }

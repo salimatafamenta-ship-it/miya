@@ -86,14 +86,14 @@ test("étape : seuls des faits enregistrés comptent, jamais le statut d'une mis
 
 // ---------------------------------------------------------------- Application par le robot, avec un faux client
 
-type Appel = { table: string; op: "select" | "insert" | "update"; filtres: [string, unknown][]; valeur?: unknown };
+type Appel = { table: string; op: "select" | "insert" | "update"; filtres: [string, unknown][]; valeur?: unknown; colonnes?: string };
 function fauxClient(repondre: (a: Appel) => { data?: unknown; error?: unknown }) {
   const appels: Appel[] = [];
   const from = (table: string) => {
     const a: Appel = { table, op: "select", filtres: [] };
     const fin = () => { appels.push(a); const r = repondre(a); return Promise.resolve({ data: r.data ?? null, error: r.error ?? null }); };
     const q: Record<string, unknown> = {
-      select: () => q, insert: (v: unknown) => { a.op = "insert"; a.valeur = v; return q; }, update: (v: unknown) => { a.op = "update"; a.valeur = v; return q; },
+      select: (c?: string) => { if (a.op === "select" && typeof c === "string") a.colonnes = c; return q; }, insert: (v: unknown) => { a.op = "insert"; a.valeur = v; return q; }, update: (v: unknown) => { a.op = "update"; a.valeur = v; return q; },
       eq: (k: string, v: unknown) => { a.filtres.push([k, v]); return q; }, in: (k: string, v: unknown) => { a.filtres.push([k, v]); return q; },
       order: () => q, limit: () => q, single: fin, maybeSingle: fin,
       then: (ok: (v: unknown) => unknown, ko: (e: unknown) => unknown) => fin().then(ok, ko),
@@ -224,4 +224,55 @@ test("robot : le dernier changement d'étape à la main est lu dans les correcti
   const lecture = appels.find((a) => a.table === "observations" && a.op === "select")!;
   assert.equal(filtre(lecture, "owner_id"), "o1");
   assert.equal(filtre(lecture, "dossier_id"), "d1");
+});
+
+test("robot : une facture payée fait passer à « Payé » ; la lecture ne demande que des colonnes de la table `factures`", async () => {
+  // Colonnes réelles de `factures` (supabase/schema.sql) : ni updated_at ni payee_le. Une colonne inconnue ferait échouer la lecture.
+  const COLONNES_FACTURES = ["id", "owner_id", "client_id", "client_nom", "numero", "date_emission", "echeance", "montant_ttc", "part_secu",
+    "part_mutuelle", "reste_a_charge", "montant_paye", "statut", "details", "created_at", "dossier_id"];
+  const { db, appels } = fauxClient((a) => {
+    if (a.table === "factures" && a.colonnes?.split(",").some((c) => !COLONNES_FACTURES.includes(c.trim()))) {
+      return { error: { code: "42703", message: "column does not exist" } };
+    }
+    if (a.table === "dossiers" && a.op === "select") return { data: { etape: "facture", champs: { [CLE_ETAPE_SUIVIE]: { vus: ["facture:f1"], le: "2026-12-01T09:00:00Z" } }, updated_at: "t1" } };
+    if (a.table === "factures") return { data: [{ id: "f1", numero: "F-1", statut: "payee", details: {}, created_at: "2026-12-01T09:00:00Z" }] };
+    if (a.table === "paiements") return { data: [
+      { facture_id: "f1", date_paiement: "2026-12-08", created_at: "2026-12-08T10:00:00Z" },
+      { facture_id: "f1", date_paiement: "2026-12-10", created_at: "2026-12-10T10:00:00Z" },
+    ] };
+    // L'opticien a changé l'étape à la main APRÈS la facture, AVANT le dernier paiement : le paiement compte
+    if (a.table === "observations" && a.op === "select") return { data: [{ texte: "Correction — Étape : « Payé » → « Facturé · attente paiement ».", created_at: "2026-12-05T09:00:00Z" }] };
+    if (a.table === "dossiers" && a.op === "update") return { data: [{ id: "d1" }] };
+    return { data: [] };
+  });
+  const r = await suivreEtapeDossier(db, "o1", "d1");
+  assert.equal(r?.etape, "paye");
+  assert.equal(r?.note, "Étape : Facturé · attente paiement → Payé (facture n° F-1 payée le 10/12/2026).");
+  const lecture = appels.find((a) => a.table === "paiements")!;
+  assert.equal(filtre(lecture, "owner_id"), "o1");
+  assert.deepEqual(filtre(lecture, "facture_id"), ["f1"]);
+  const note = appels.find((a) => a.table === "observations" && a.op === "insert")!.valeur as Record<string, unknown>;
+  assert.equal(note.texte, r?.note);
+});
+
+test("robot : si la lecture des demandes, des factures ou des corrections échoue, rien n'est conclu ni écrit", async () => {
+  for (const table of ["prises_en_charge", "factures", "paiements", "observations"]) {
+    const { db, appels } = fauxClient((a) => {
+      if (a.table === table && a.op === "select") return { error: { message: "lecture impossible" } };
+      if (a.table === "dossiers" && a.op === "select") return { data: { etape: "facture", champs: { numero_commande: "C-1" }, updated_at: "t1" } };
+      if (a.table === "factures") return { data: [{ id: "f1", numero: "F-1", statut: "payee", details: {}, created_at: "2026-12-01T09:00:00Z" }] };
+      if (a.table === "dossiers" && a.op === "update") return { data: [{ id: "d1" }] };
+      return { data: [] };
+    });
+    assert.equal(await suivreEtapeDossier(db, "o1", "d1"), null, table);
+    assert.equal(appels.filter((a) => a.op !== "select").length, 0, table);
+  }
+});
+
+test("étape : une facture est datée par son enregistrement ou son envoi, le paiement par le dernier paiement", () => {
+  const faits = faitsDuDossier(dossier({ factures: [{ id: "f1", numero: "F-1", statut: "payee", created_at: "2026-12-01T09:00:00Z",
+    details: { envoi_mutuelle: "envoyee", envoyee_le: "2026-12-03" }, payee_le: "2026-12-10", paiement_le: "2026-12-10T10:00:00Z" }] }));
+  assert.deepEqual(faits.map((f) => [f.cle, f.date]), [["facture:f1", "2026-12-03"], ["paiement:f1", "2026-12-10T10:00:00Z"]]);
+  // Payée sans paiement connu : pas de date (la date de la facture n'est pas celle du paiement)
+  assert.equal(faitsDuDossier(dossier({ factures: [{ id: "f1", statut: "payee", created_at: "2026-12-01T09:00:00Z" }] })).find((f) => f.cle === "paiement:f1")?.date, undefined);
 });
