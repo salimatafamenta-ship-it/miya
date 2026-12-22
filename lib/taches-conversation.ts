@@ -7,7 +7,8 @@ const TITRE_MAX = 160;
 
 /** L'opticien demande-t-il explicitement un rappel ou une tâche dans son message ? */
 export function rappelDemande(commentaire: string): boolean {
-  return /\brappel(?:le|lez|er)?[- ]?(?:moi|nous)\b|\bfai(?:s|tes)[- ](?:moi|nous)[- ]penser\b|\bpense[rz]? à (?:me|nous) (?:le )?(?:rappeler|dire)\b|\bn['’]oubli(?:e|ez) pas\b|\b(?:ajoute|ajoutez|crée|créez|mets|mettez|note|notez)\b[^.!?\n]{0,30}\b(?:tâche|rappel|à faire|todo)\b|\b(?:une|en) tâche\b|\bun rappel\b/i
+  // Pas de \b devant « à faire » : sans le drapeau u, « à » n'est pas une lettre pour \b
+  return /\brappel(?:le|lez|er)?[- ]?(?:moi|nous)\b|\bfai(?:s|tes)[- ](?:moi|nous)[- ]penser\b|\bpense[rz]? à (?:me|nous) (?:le )?(?:rappeler|dire)\b|\b(?:me|nous) (?:le |la |les |l['’]|en )?rappeler\b|\bn['’]oubli(?:e|ez) pas\b|\b(?:ajoute|ajoutez|crée|créez|mets|mettez|note|notez)\b[^.!?\n]{0,30}(?:\btâche\b|\brappel\b|à faire\b|\btodo\b)|\b(?:une|en) tâche\b|\bun rappel\b/i
     .test(commentaire);
 }
 

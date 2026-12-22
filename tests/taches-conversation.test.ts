@@ -20,7 +20,8 @@ test("pas de doublon avec une tâche ouverte du dossier ; rien à créer : aucun
 });
 
 test("rappel demandé explicitement : la tâche passe « À faire », sinon « Pour information »", () => {
-  for (const m of ["Rappelle-moi d'appeler la mutuelle demain", "Fais-moi penser à commander les verres", "Ajoute une tâche pour vérifier le devis", "N'oublie pas la carte mutuelle", "mets un rappel pour lundi"]) {
+  for (const m of ["Rappelle-moi d'appeler la mutuelle demain", "Fais-moi penser à commander les verres", "Ajoute une tâche pour vérifier le devis", "N'oublie pas la carte mutuelle", "mets un rappel pour lundi",
+    "Mets ça à faire pour demain", "Peux-tu me le rappeler vendredi ?", "Note-le dans les choses à faire"]) {
     assert.equal(rappelDemande(m), true, m);
   }
   for (const m of ["Relance la facturation", "Le n° adhérent est 123", "Où en est ma PEC ?", "Rappelle le client pour sa monture"]) {
