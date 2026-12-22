@@ -8,6 +8,7 @@ import {
   libellesFactureNonEnvoyee, ligneFactureLogiciel, noteEnvoi, passageSurPlateforme, peutPasserSurPlateforme, plateformeAFacturer,
 } from "../lib/facture-logiciel";
 import { detailsAvecPortail, emissionDe } from "../lib/facture-emission";
+import { lignesFactures } from "../lib/contexte-dossier";
 import { accordPropose, plateformeProposee, portailSaisi, type CarteFacturationPortail } from "../lib/facturation-portail";
 
 const MERCER = "c15f083f-e90b-4656-9105-000a731d8d09";
@@ -136,4 +137,14 @@ test("Facture préparée par Miya (« Facturer et télétransmettre ») sur une 
   const ordinaire = emissionDe({ id: "f2", numero: "F-2026-0002", dossier_id: "d1", date_emission: "2026-12-20", echeance: "2027-01-19", details: o }, "5439", "2026-12-22", "m2");
   assert.equal(ordinaire.maj.echeance, "2027-01-21");
   assert.equal(ordinaire.maj.details.portail, undefined);
+});
+
+test("Ce que le robot lit d'une facture à facturer par l'opticien sur la plateforme : ni envoi, ni facturation sur le portail", () => {
+  assert.deepEqual(lignesFactures([{ numero: "5438", ...aFacturer }]),
+    ["Facture n°5438 déjà faite dans le logiciel (ne jamais la refaire) : à facturer sur Mercer Pro Santé par l'opticien lui-même ; ne l'envoie pas et ne la facture pas sur le portail."]);
+  // Envoi par e-mail : comme avant
+  assert.deepEqual(lignesFactures([{ numero: "5439", statut: "emise", details: { envoi_mutuelle: "a_faire" } }]),
+    ["Facture n°5439 déjà faite dans le logiciel (ne jamais la refaire) : pas encore envoyée à la mutuelle."]);
+  // Étape 2 faite : « déjà envoyée »
+  assert.match(lignesFactures([{ numero: "5438", statut: "emise", details: { ...aFacturer.details, envoi_mutuelle: "envoyee" } }])[0], /déjà envoyée/);
 });

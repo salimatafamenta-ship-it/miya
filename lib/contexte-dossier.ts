@@ -1,7 +1,7 @@
 // Ce qu'une mission lancée depuis un dossier emporte : le dossier mis en texte pour le robot, les noms que le
 // dossier donne (mutuelle, plateforme) et les choix de la vente. Fonctions pures : aucune lecture de base ici.
 import { CHAMPS, ETAPE_LIBELLE } from "./dossiers";
-import { libelleEtapeDossier } from "./facture-logiciel";
+import { libelleEtapeDossier, plateformeAFacturer } from "./facture-logiciel";
 import { MODE_SANS_ENVOI, consigneCommande, estChoixVente } from "./vente";
 import { siteNomme } from "./versions-action";
 import { etatEnvoi } from "./statut-demande";
@@ -187,9 +187,14 @@ export function contexteDossier(d: { dossier: DossierMission; pec?: PecMission |
 /**
  * Les factures émises du dossier, dites au robot : leur numéro, et si elles sont déjà envoyées à la mutuelle. Une facture
  * enregistrée dans Miya existe dans le logiciel : ne jamais la refaire ; « pas encore envoyée » : l'envoi reste à faire.
+ * Une facture que l'opticien facture lui-même sur une plateforme (Mercer Pro Santé) : ni envoi ni facturation sur le portail.
  */
 export function lignesFactures(factures: readonly FactureMission[]): string[] {
   return factures.filter((f) => !["brouillon", "annulee"].includes(f.statut) && f.numero).slice(0, 3).map((f) => {
+    const aFacturerSur = plateformeAFacturer(f);
+    if (aFacturerSur) {
+      return `Facture n°${f.numero} déjà faite dans le logiciel (ne jamais la refaire) : à facturer sur ${aFacturerSur} par l'opticien lui-même ; ne l'envoie pas et ne la facture pas sur le portail.`;
+    }
     const envoi = (f.details && typeof f.details === "object" ? (f.details as Record<string, unknown>).envoi_mutuelle : undefined);
     const etat = envoi === "a_faire" ? " : pas encore envoyée à la mutuelle" : envoi === "envoyee" ? " : déjà envoyée à la mutuelle" : "";
     return `Facture n°${f.numero} déjà faite dans le logiciel (ne jamais la refaire)${etat}.`;
