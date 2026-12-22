@@ -1,6 +1,7 @@
 // Données 100 % FICTIVES pour l'aperçu local (captures, tests de navigation). Aucun vrai magasin,
 // aucun vrai patient. Les noms sont inventés.
 import { scenarioTaches } from "./donnees-taches.mjs";
+import { scenarioFiche } from "./donnees-fiche.mjs";
 const ADMIN = "a0000000-0000-4000-8000-000000000001";
 const OPT = "b0000000-0000-4000-8000-000000000002";
 const OPT2 = "b0000000-0000-4000-8000-000000000003";
@@ -139,3 +140,8 @@ export const DONNEES = {
   ia_operations: [{ operation_id: id("7", 1), owner_id: null, mission_id: id("7", 1), categorie: "standard", plafond_base_usd: 1, created_at: il(1) }],
   ia_supplements: [],
 };
+
+// APERCU_FICHE=1 : dossiers dont la mission s'est arrêtée mais qui ont avancé sans elle (scripts/apercu/donnees-fiche.mjs)
+if (process.env.APERCU_FICHE === "1") {
+  for (const [cle, lignes] of Object.entries(scenarioFiche({ owner: OPT, id, il }))) DONNEES[cle] = [...(DONNEES[cle] ?? []), ...lignes];
+}
