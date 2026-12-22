@@ -1,39 +1,74 @@
-# « Je valide ? » : redéployer le robot AVANT de mettre le site en ligne
+# Mise en service du robot sans « Je valide ? »
 
-Lot « Confier n'importe quelle tâche sur un dossier existant » (décembre 2026).
+Lots « Confier n'importe quelle tâche sur un dossier existant » (CT), « Miya trouve elle-même le site » (DS) et
+« Autonomie totale » (AT), décembre 2026.
 
-## Pourquoi
+## La décision
 
-Avec ce lot, une mission lancée sur un dossier emporte les accès du magasin pour la plateforme et la mutuelle du
-dossier (par exemple SP Santé), même quand Miya n'a encore aucune étape apprise sur ce site. Avant ce lot, la mission
-n'y allait pas du tout.
+Question posée à la créatrice le 22/12 : « Sur un site jamais appris, Miya demande-t-elle encore « Je valide ? » avant
+d'envoyer ? ». Réponse : « Non totalement autonome » (« il faut qu'il soit autonome au maximum, je ne peux pas passer ma
+vie à lui donner des autorisations »).
 
-Ce qui empêche un envoi sans l'accord de l'opticien sur un site pas encore appris est dans le code du robot :
+Depuis le lot AT, Miya ne pose plus jamais « Je valide ? » parce qu'un site n'est pas encore appris, ni parce qu'une
+tâche est « à former ». Sur un tel site, elle suit sa fiche (consignes, réponses de La norme) et fait l'opération
+elle-même jusqu'au bout. Ce qu'elle y fait devient une proposition d'étapes que la créatrice valide sur la page de
+l'action (« Ce que Miya a retenu en faisant le dossier … », « Valider l'apprentissage »).
 
-- `worker/robot.ts` : le garde-fou qui refuse le clic d'envoi, de validation, de signature ou de facture tant que
-  l'opticien n'a pas répondu « Valider », l'outil `demander_confirmation`, la règle des tâches « à former » ;
-- `lib/robot-confirmation.ts`, `lib/robot-ecran.ts`, `lib/apprentissage-site.ts` : les règles qu'il utilise.
+## Ce qui ne change pas
 
-Le robot en service (version du 7 décembre) n'a rien de cela. Il ne lit que la consigne écrite dans
-`missions.instructions` : « appelle demander_prise_en_main avant le clic qui envoie ; si la main te revient sans que
-l'opticien ait fait ce clic, ou si le délai passe, ne clique pas et appelle besoin_humain ». C'est une consigne
-pour l'IA, pas une barrière : rien dans le code ne retient le clic. Le magasin pilote est en autonomie totale.
+Un envoi, une validation, une signature ou une facture sur un site pas encore appris passe par les mêmes garde-fous que
+sur un site appris, et rien d'autre :
+
+- le refus de facturer sur le portail d'une plateforme où l'opticien facture lui-même (« Qui facture sur le portail »,
+  La norme), quels que soient les réglages ;
+- les réglages du magasin : son autonomie, « Je m'en occupe » et « Jamais Miya » (refusé), « Miya prépare, je valide »
+  (arrêt pour validation, comme avant), « Préparer sans envoyer », la « validation avant envoi » choisie pour une vente ;
+- pas d'envoi d'e-mail sans la facture jointe, pas de second clic sur une opération unique, messagerie du magasin
+  ouverte seulement quand l'envoi de la facture est permis.
+
+Un site du magasin ouvert en route (outil `ouvrir_site`) reçoit exactement les mêmes garde-fous qu'un site présent dès
+le départ.
+
+## Ce qui part avec le site, et ce qui attend le robot
+
+Écrit par le site dans `missions.instructions` : le robot en service (version du 7 décembre) le reçoit dès la mise en
+ligne du site, sans redéploiement.
+
+- « Sur <site>, aucune étape apprise : suivez sa fiche (consignes, réponses de La norme), faites l'opération vous-même
+  jusqu'au bout », avec les réponses utiles de la fiche (`lib/robot-confirmation.ts`, `consigneSitesAApprendre`).
+- La consigne des tâches « à former » de la créatrice (`lib/tache-confier.ts`, `CONSIGNE_A_FORMER`) : même règle.
+- Les autorisations du magasin, opération par opération, écrites dans chaque mission.
+
+Dans le code du robot (`worker/robot.ts`, `lib/robot-site-en-route.ts`, `lib/robot-site-en-route-chargement.ts`,
+`lib/robot-consulter-fiche.ts`, `lib/apprentissage-site.ts`, `lib/robot-garde.ts`) : seulement après redéploiement.
+
+- Ouvrir un autre site du magasin en route, sans rien demander, avec ce que Miya sait de lui (`ouvrir_site`).
+- Lire la fiche d'une plateforme, d'une mutuelle ou d'un verrier (`consulter_fiche`).
+- Les propositions d'étapes « Ce que Miya a retenu en faisant le dossier » (`resultat.apprentissage_site`).
+- Le garde-fou écrit dans le code qui applique les réglages du magasin à chaque clic (`deciderGeste`) et le refus de
+  facturer sur le portail. Avec le robot du 7 décembre, ces règles ne sont que des consignes lues par l'IA.
+
+L'outil `demander_confirmation` n'existe plus. Une consigne ne le cite jamais.
 
 ## Ordre à suivre
 
-1. Redéployer le robot avec ce lot : le robot cloud ET les postes des magasins (robot local, Miya Desktop).
+1. Redéployer le robot : le robot cloud (Railway, `worker/Dockerfile`) ET les postes des magasins (robot local, Miya
+   Desktop ; le fichier `public/robot/robot.mjs` est reconstruit par `npm run build`).
 2. Vérifier la version : « Version moteur » sur la page « Robot du magasin » (`/espace/robot`), ou colonne `version`
-   de la table `robots_actifs` (signal de vie du robot). Elle doit être une révision qui contient ce lot.
-3. Lancer le banc : `CHROMIUM_PATH=/opt/pw-browsers/chromium npm run -s banc:robot`. La partie « Garde-fou « Je
-   valide ? » » doit finir par « Garde-fous : tous les cas sont conformes. ».
-4. Seulement ensuite, mettre le site en ligne avec ce lot.
+   de la table `robots_actifs` (signal de vie du robot). Elle doit être une révision qui contient le lot AT.
+3. Lancer le banc : `CHROMIUM_PATH=/opt/pw-browsers/chromium npm run -s banc:robot`. Les parties « Site pas encore
+   appris » et « Site ouvert en route » doivent montrer « Envoyer la demande » cliqué sans question en autonomie
+   totale, et le banc doit finir par « Garde-fous : tous les cas sont conformes. ».
+4. Mettre le site en ligne avec ces lots.
 
-Si le site part en ligne avant le robot : ne lancez aucune tâche sur un dossier dont la plateforme n'a pas encore
-d'étapes apprises (SP Santé par exemple), et surveillez en direct toute mission en cours sur un tel site.
+Si le site part en ligne avant le robot : les missions vont sur les sites pas encore appris du dossier (SP Santé par
+exemple) et Miya y fait l'opération seule, en suivant les autorisations écrites dans la mission, sans barrière dans le
+code. Surveillez en direct les premières missions sur un tel site, surtout pour un magasin dont les réglages ne sont
+pas en autonomie totale.
 
-## Ce qui n'apparaît qu'avec le nouveau robot
+## Anciennes missions
 
-- Les boutons « Valider » / « Ne pas valider » : ils n'existent que si la mission porte `donnees.confirmation`, que
-  seul le nouveau robot écrit.
-- Les propositions « Ce que Miya a retenu en faisant le dossier » (`resultat.apprentissage_site`), sur les missions
-  de la créatrice seulement.
+Une mission créée avec le robot des lots CT et DS peut porter une question « Je valide ? » (`donnees.confirmation`).
+Ses boutons « Valider » / « Ne pas valider » restent affichés tant qu'elle attend une réponse, et la réponse est
+toujours enregistrée. Un « Valider » déjà donné sert une seule fois, au premier envoi sur le site de la question.
+Une nouvelle mission ne porte jamais cette question : les boutons ne s'affichent pas.
