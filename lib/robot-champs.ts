@@ -50,6 +50,19 @@ export function lireNotesOutil(input: unknown): { notes: NoteChamp[]; source: st
   return { notes, source };
 }
 
+/** Les champs qui prouvent qu'une demande, une commande ou une facture est partie (lib/etape-suivie.ts s'en sert). */
+const CHAMPS_D_ENVOI = ["numero_pec", "numero_commande", "numero_facture", "statut_commande"];
+/**
+ * Pendant une mission où rien ne peut partir (« préparer sans envoyer », opération refusée par les réglages du
+ * magasin), ces champs ne se notent pas : ils feraient croire à un envoi et avancer l'étape. Le reste se note.
+ */
+export function notesSiRienParti(notes: readonly NoteChamp[], rienNePart: boolean): { notes: NoteChamp[]; ecartees: string[] } {
+  if (!rienNePart) return { notes: [...notes], ecartees: [] };
+  const gardees = notes.filter((n) => !CHAMPS_D_ENVOI.includes(n.cle));
+  const cles = notes.filter((n) => CHAMPS_D_ENVOI.includes(n.cle)).map((n) => n.cle);
+  return { notes: gardees, ecartees: cles.length ? [`Non noté (${[...new Set(cles)].join(", ")}) : rien n'est parti pendant cette mission, ces champs ne se remplissent pas. Dis-le dans ton compte rendu.`] : [] };
+}
+
 /** Une valeur rendue par l'IA mise en texte pour la vérifier comme une saisie (nombre, Oui / Non, choix sans accent). */
 function brutPour(c: ChampDossier, v: unknown): string {
   if (typeof v === "boolean") return c.type === "oui_non" ? (v ? "Oui" : "Non") : "";
@@ -120,12 +133,16 @@ export function noterDansChamps(avant: unknown, liste: readonly ChampDossier[], 
   return r;
 }
 
-/** « Miya a noté : N° de vente 14265, Total TTC 300,00 € (lu dans le logiciel). » */
+/**
+ * « Miya a noté : N° de vente 14265, Total TTC 300,00 € (lu dans le logiciel). » Une valeur déjà remplie qui change
+ * est citée (« Reste à charge 0,00 € (avant : 120,00 €) ») : l'opticien voit ce qui a été remplacé.
+ */
 export function noteConversation(ecrits: readonly ChampNote[], liste: readonly ChampDossier[], source: string): string | null {
   if (!ecrits.length) return null;
   const parties = ecrits.map((e) => {
     const c = liste.find((x) => x.cle === e.cle);
-    return `${e.nom} ${c ? valeurAffichee(c, e.apres) : e.apres}`;
+    const vue = (v: string) => (c ? valeurAffichee(c, v) : v);
+    return `${e.nom} ${vue(e.apres)}${e.avant ? ` (avant : ${vue(e.avant)})` : ""}`;
   });
   return `Miya a noté : ${parties.join(", ")}${source ? ` (${/^(lu|vu|relev|trouv|pendant|d'apr|selon)/i.test(source) ? source : `lu ${source}`})` : ""}.`;
 }

@@ -39,10 +39,10 @@ import {
 } from "../lib/robot-garde";
 import { cibleDuClic, cibleElement, cibleEntree, type CibleEcran } from "../lib/robot-ecran";
 import {
-  champsDeFin, confirmationVisible, documentsAArchiver, documentsDePreuve, estMissionDeCommande, etapeApresMission, etatEnvoiApres, majPecApresMission,
+  avecNumeroPourLeSite, champsDeFin, confirmationVisible, documentsAArchiver, documentsDePreuve, estMissionDeCommande, etapeApresMission, etatEnvoiApres, majPecApresMission,
   numeroDePreuve, numerosDeFin, numerosEnTexte, operationsDejaEngagees, pecDuDossier, preuveDeDepot, preuvePourLaPec, type LignePec, type MajPec, type NumerosFin, type Preuve,
 } from "../lib/robot-resultat";
-import { lireNotesOutil, noterDossier, suivreEtapeDossier, texteChampsPourRobot } from "../lib/robot-champs";
+import { lireNotesOutil, noterDossier, notesSiRienParti, suivreEtapeDossier, texteChampsPourRobot } from "../lib/robot-champs";
 import { lireChampsDossier } from "../lib/champs-dossier-lecture";
 import { choixDeLaVente } from "../lib/robot-message";
 import {
@@ -2368,11 +2368,15 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
           case "noter_dossier": {
             // Écrit dans la fiche du dossier : mission encore en cours, dossier du même magasin, clés de la liste active,
             // valeurs du bon type, rien de secret ; une valeur saisie par l'opticien est gardée (lib/robot-champs.ts)
-            const { notes, source } = lireNotesOutil(a.input);
+            const lues = lireNotesOutil(a.input);
+            // « Préparer sans envoyer » ou opération refusée par les réglages : rien n'est parti, un n° de PEC, de
+            // commande ou de facture (ou une commande dite passée) ne se note pas, il ferait avancer l'étape à tort
+            const { notes, ecartees } = notesSiRienParti(lues.notes, sansEnvoi || refus.length > 0);
             // Puis l'étape du dossier suit les faits notés (lib/etape-suivie.ts)
-            const r = await noterDossier(db, m, notes, source).catch((e: unknown) => ({
+            const r = await noterDossier(db, m, notes, lues.source).catch((e: unknown) => ({
               ok: false, texte: `Notes non enregistrées : ${e instanceof Error ? e.message : String(e)}. Continue la mission.`, ecrits: [], notes: [], etape: null,
             }));
+            if (ecartees.length) r.texte = `${r.texte} ${ecartees.join(" ")}`.trim();
             if (r.ecrits.length) journal.push({ t: new Date().toISOString(), texte: r.notes[0] ?? "Miya a noté des informations dans le dossier." });
             if (r.etape?.note) journal.push({ t: new Date().toISOString(), texte: r.etape.note });
             texte = r.texte;
@@ -2538,9 +2542,12 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
     const rienParti = prepare && (sansEnvoi || !gestesEngages.length);
     const refusees = [...new Set(refus.map((r) => r.verdict.operation ?? "").filter(Boolean))];
     // Chaque numéro du compte rendu à sa place : un n° de facture ou de vente n'est jamais pris pour un n° de PEC
-    const numeros = numerosDeFin(finRetenue, { missionPec: gestesPec(m, gestesEngages).viseUnePec, missionCommande: estMissionDeCommande(m.type, parcours) });
+    const genreMission = { facturation, missionPec: gestesPec(m, gestesEngages).viseUnePec, missionCommande: estMissionDeCommande(m.type, parcours) };
+    const numeros = numerosDeFin(finRetenue, genreMission);
     const preuve = finRetenue && !rienParti ? preuveDeDepot({ numero: numeroDePreuve(finRetenue, numeros), documents: documentsSite, captureConfirmee: capturePreuve }, maintenant) : null;
     const preuveSansNumero = finRetenue && !rienParti ? preuveDeDepot({ documents: documentsSite, captureConfirmee: capturePreuve }, maintenant) : null;
+    // Le site lit encore `numero` (factures, n° de PEC) : celui du genre de la mission, jamais un autre (numéros déjà triés)
+    finRetenue = avecNumeroPourLeSite(finRetenue, { ...genreMission, rienParti });
     const annonceEnvoi = !!finRetenue?.succes && (pecAvecDocument || ["envoyee", "accordee", "refusee", "annulee"].includes(String(finRetenue.statut_pec ?? "")));
     // Mission « préparée » après d'autres gestes : l'état de l'envoi est porté par la demande elle-même, pas par la mission
     const etatEnvoi = prepare && !rienParti ? null : etatEnvoiApres({
@@ -2835,7 +2842,7 @@ async function appliquerResultatBrut(m: Mission, statut: string, fin: Fin | null
   // Les numéros et l'accord du compte rendu remplissent aussi la fiche du dossier (mêmes contrôles que noter_dossier ;
   // une valeur saisie par l'opticien est gardée et Miya le dit dans la conversation)
   if (m.dossier_id && suite.numeros) {
-    const notes = champsDeFin(fin, suite.numeros);
+    const notes = champsDeFin(fin, suite.numeros, { rienParti });
     if (notes.length) await noterDossier(db, m, notes, "dans le compte rendu de la mission", { statuts: ["terminee"] }).catch(console.error);
   }
   if (envoi?.colonnes.statut === "refusee") {

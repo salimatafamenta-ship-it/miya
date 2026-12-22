@@ -5,10 +5,10 @@ import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { CHAMPS_DEPART, type ChampDossier } from "../lib/champs-dossier";
 import {
-  CLE_HISTORIQUE, lireNotesOutil, noteConversation, noterDansChamps, noterDossier, ressembleSecret, texteChampsPourRobot,
+  CLE_HISTORIQUE, lireNotesOutil, noteConversation, noterDansChamps, noterDossier, notesSiRienParti, ressembleSecret, texteChampsPourRobot,
 } from "../lib/robot-champs";
 import {
-  champsDeFin, majPecApresMission, numeroDePreuve, numerosDeFin, numerosEnTexte, preuvePourLaPec, type FinMission, type Preuve,
+  avecNumeroPourLeSite, champsDeFin, majPecApresMission, numeroDePreuve, numerosDeFin, numerosEnTexte, preuvePourLaPec, type FinMission, type Preuve,
 } from "../lib/robot-resultat";
 
 const QUAND = new Date("2027-01-05T10:00:00.000Z");
@@ -222,4 +222,43 @@ test("terminer_mission : la demande de prise en charge ne reçoit que son propre
   const ancien = majPecApresMission({ typeMission: "dossier_pec_complet", fin: fin({ numero: "PEC-0042", statut_pec: "accordee" }), preuve: capture, gesteFait: true, prepare: false,
     actuel: { statut: "envoyee", numero_pec: null, details: {} }, missionId: "m1", maintenant: DATE });
   assert.equal(ancien?.colonnes.numero_pec, "PEC-0042");
+});
+
+test("rien n'est parti (préparé sans envoyer, opération refusée) : aucun n° de PEC, de commande ou de facture n'est noté", () => {
+  const COMMANDE = { missionPec: false, missionCommande: true };
+  const f = fin({ numero: "PANIER-77", numero_commande: "PANIER-77", numero_vente: "14265" });
+  const n = numerosDeFin(f, COMMANDE);
+  assert.deepEqual(champsDeFin(f, n), [{ cle: "numero_commande", valeur: "PANIER-77" }, { cle: "numero_vente", valeur: "14265" }]);
+  assert.deepEqual(champsDeFin(f, n, { rienParti: true }), [{ cle: "numero_vente", valeur: "14265" }]);
+  const accord = fin({ numero_pec: "A1", statut_pec: "accordee", montant_accorde: 120 });
+  assert.deepEqual(champsDeFin(accord, numerosDeFin(accord, PEC), { rienParti: true }), []);
+  // Pendant la mission, avec noter_dossier
+  const notes = [{ cle: "numero_commande", valeur: "PANIER-77" }, { cle: "statut_commande", valeur: "Commandée" }, { cle: "lentilles", valeur: "Lentille Exemple" }];
+  assert.deepEqual(notesSiRienParti(notes, false).notes, notes);
+  const r = notesSiRienParti(notes, true);
+  assert.deepEqual(r.notes, [{ cle: "lentilles", valeur: "Lentille Exemple" }]);
+  assert.match(r.ecartees[0], /numero_commande, statut_commande/);
+});
+
+test("compte rendu enregistré : `numero` (lu par le site pour les factures et les PEC) est celui du genre de la mission", () => {
+  const FACT = { facturation: true, missionPec: false, missionCommande: false };
+  // Le n° de vente rendu comme « numéro principal » ne devient jamais un n° de facture
+  assert.equal(avecNumeroPourLeSite(fin({ numero: "10002", numero_vente: "10002", numero_facture: "5409" }), FACT)?.numero, "5409");
+  assert.equal(avecNumeroPourLeSite(fin({ numero: null, numero_facture: "5409" }), FACT)?.numero, "5409");
+  assert.equal(avecNumeroPourLeSite(fin({ numero: "10002", numero_vente: "10002" }), FACT)?.numero, null);
+  assert.equal(avecNumeroPourLeSite(fin({ numero: "5409", numero_facture: "5409", numero_pec: null }), { ...PEC, facturation: false })?.numero, null);
+  assert.equal(avecNumeroPourLeSite(fin({ numero: "X", numero_commande: "CMD-1" }), { facturation: false, missionPec: false, missionCommande: true })?.numero, "CMD-1");
+  // Rien n'est parti : aucun numéro
+  assert.equal(avecNumeroPourLeSite(fin({ numero_facture: "5409" }), { ...FACT, rienParti: true })?.numero, null);
+  // Ancien compte rendu, ou autre mission : inchangé
+  assert.equal(avecNumeroPourLeSite(fin({ numero: "PEC-0042" }), { ...PEC, facturation: false })?.numero, "PEC-0042");
+  assert.equal(avecNumeroPourLeSite(fin({ numero: "Z", numero_vente: "1" }), { facturation: false, missionPec: false, missionCommande: false })?.numero, "Z");
+});
+
+test("note de la conversation : une valeur remplacée est citée", () => {
+  const liste = CHAMPS_DEPART;
+  assert.equal(noteConversation([
+    { cle: "reste_a_charge", nom: "Reste à charge", avant: "120", apres: "0" },
+    { cle: "numero_vente", nom: "N° de vente du logiciel", avant: "", apres: "14265" },
+  ], liste, "dans le logiciel")?.replace(/[\u00a0\u202f]/g, " "), "Miya a noté : Reste à charge 0,00 € (avant : 120,00 €), N° de vente du logiciel 14265 (lu dans le logiciel).");
 });
