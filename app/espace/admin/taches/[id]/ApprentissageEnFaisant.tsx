@@ -14,10 +14,16 @@ const date = (iso: string) => {
  * Apprendre en faisant : ce que Miya a retenu en faisant un vrai dossier sur un site pas encore appris
  * (lib/apprentissage-site.ts), avec le même « Valider l'apprentissage » que la démonstration. Rien n'est publié.
  */
-export function ApprentissageEnFaisant({ pageId, propositions }: { pageId: string; propositions: PropositionFaite[] }) {
-  if (!propositions.length) return null;
+export function ApprentissageEnFaisant({ pageId, propositions, note = false }: { pageId: string; propositions: PropositionFaite[]; note?: boolean }) {
+  if (!propositions.length && !note) return null;
   return (
     <>
+      {/* Séparation des magasins : ce que Miya fait sur les dossiers d'un autre magasin n'est montré nulle part */}
+      <p className="muted">
+        Seules les missions faites sur vos propres dossiers apparaissent ici : ce que Miya fait sur les dossiers des autres
+        magasins ne vous est jamais proposé. Pour eux, elle redemande « Je valide ? » avant chaque envoi tant que ce site
+        n’est pas appris.
+      </p>
       {propositions.map((p) => (
         <div key={`${p.missionId}-${p.a.plateforme}`} className="stack apprise-en-faisant">
           <h3>Ce que Miya a retenu en faisant le dossier {p.client}</h3>

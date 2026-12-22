@@ -326,7 +326,7 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
         ) : <p className="muted">Aucune étape pour l’instant : écrivez une consigne au temps 3, ou montrez directement.</p>}
 
         {apprise && <p className="notice succes" role="status"><CircleCheck size={18} aria-hidden /><span className="notice-texte">Apprentissage validé : ces étapes sont maintenant celles de cette version. Elle reste non publiée.</span></p>}
-        <ApprentissageEnFaisant pageId={id} propositions={apprises} />
+        <ApprentissageEnFaisant pageId={id} propositions={apprises} note={estAction && etapesAnalysees.length === 0} />
         {propositions.map((p) => (
           <div key={p.id} className="stack">
             <h3>Ce que Miya a retenu de votre démonstration</h3>
