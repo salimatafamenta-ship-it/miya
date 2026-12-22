@@ -1,0 +1,7 @@
+/* « Noter dans le champ… » sous le sujet affiché des règles d'une action (ReglesAction.tsx) */
+.regles-champ { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; background: var(--bg); min-width: 0; }
+.regles-champ-ligne { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.regles-champ-choix { display: flex; flex-direction: column; gap: 4px; flex: 1 1 240px; min-width: 0; font-weight: 600; font-size: 14px; }
+.regles-champ-choix select { width: 100%; min-width: 0; }
+.regles-champ .muted { font-size: 13px; }
+.regles-champ-cites { margin: 0; font-size: 13px; color: var(--text); }

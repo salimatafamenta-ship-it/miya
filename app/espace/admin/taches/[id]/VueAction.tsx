@@ -26,6 +26,7 @@ import { relierAccesVersion, validerParcours, validerCommun } from "./versions-a
 import type { GroupeVersions } from "./versions-donnees";
 import { accesAUtiliser, accesDeLaFiche, lignesRegles, lireRegles, nbRegles, proposerRegles, SUJETS, type AccesMagasin, type Lieu } from "@/lib/versions-action";
 import type { ActionCatalogue, LienVersion } from "@/lib/departs-createur";
+import type { ChampPropose } from "@/lib/regles-champs";
 import { chaineParcours, phraseCompteOnglet } from "@/lib/parcours-chaine";
 import { CadreTemps, type Temps } from "./CadreTemps";
 import { estReglesParcours, etiquetteMode } from "@/lib/parcours";
@@ -45,11 +46,13 @@ const ERREURS: Record<string, string> = {
 type Ligne = any;
 
 /** Page d'une action ou d'un parcours de Miya, en 4 temps : je la nomme, je la montre, ses règles, Miya la refait. */
-export function VueAction({ t, userId, acces, missions, minis, plans, toutes, versions, versionsAction, parent, questions = [], retourBibliotheque, erreur, detail, restauree, cree, chaine = null }: {
+export function VueAction({ t, userId, acces, missions, minis, plans, toutes, versions, versionsAction, parent, questions = [], retourBibliotheque, erreur, detail, restauree, cree, chaine = null, champsDossier = [] }: {
   t: Ligne; userId: string; acces: Ligne[] | null; missions: Ligne[] | null; minis: Ligne[] | null; plans: Ligne[] | null;
   toutes: Ligne[] | null; versions: Ligne[] | null; questions?: QuestionPosee[];
   /** Parcours : toutes les actions (versions comprises) et leurs liens de version, pour la chaîne que reçoit le robot. */
   chaine?: { catalogue: ActionCatalogue[]; liens: LienVersion[] } | null;
+  /** Les champs de la fiche du dossier, proposés dans les règles (« Noter dans le champ… »). */
+  champsDossier?: ChampPropose[];
   /** Action mère : ses versions par endroit. */
   versionsAction: { groupes: GroupeVersions[]; choisis: Lieu[] } | null;
   /** Cette page est la version d’une action, pour une fiche de la norme. */
@@ -235,7 +238,7 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
         <section className="carte stack" data-temps="regles" aria-labelledby="titre-regles">
           <h2 id="titre-regles">Miya me questionne</h2>
           <p className="muted">Ses règles valent pour toutes ses versions. Miya a rangé ce qui était déjà écrit : vous relisez.</p>
-          <ReglesAction id={t.id} regles={regles} proposees={proposees} validees={communValide} />
+          <ReglesAction id={t.id} regles={regles} proposees={proposees} validees={communValide} champs={champsDossier} />
         </section>
       )}
 

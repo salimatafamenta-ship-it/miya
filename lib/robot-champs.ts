@@ -150,7 +150,8 @@ export function texteChampsPourRobot(liste: readonly ChampDossier[], typeDossier
   });
   return "FICHE DU DOSSIER : dès que tu lis une de ces informations (logiciel, plateforme, document), note-la avec noter_dossier " +
     "(clé → valeur, et où tu l'as lue). N'invente rien et ne note jamais rien de secret (identifiant, mot de passe, code). " +
-    "Un numéro va dans SON champ : un n° de facture n'est jamais un n° de prise en charge, ni un n° de vente ou de commande.\n" +
+    "Un numéro va dans SON champ : un n° de facture n'est jamais un n° de prise en charge, ni un n° de vente ou de commande. " +
+    "Une règle « Noter dans le champ « … » (clé) » se fait avec noter_dossier, sur cette clé.\n" +
     `${lignes.join("\n")}\n\n`;
 }
 
