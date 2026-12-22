@@ -4,9 +4,11 @@
 // La règle « mission réglée » elle-même est dans lib/fiche-dossier.ts (missionReglee).
 // Toute lecture et toute écriture sont limitées au magasin (owner_id) et au dossier donné.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { STATUTS_ARRETES, factureFaitePour, type FactureReelle } from "./fiche-dossier";
+import { STATUTS_ARRETES, factureFaitePour, missionReglee, type FactureReelle, type MissionAReglee } from "./fiche-dossier";
 import { estMissionFacturation } from "./facture-logiciel";
-import { fermerTachesDeMission } from "./taches-ecriture";
+import { appliquerFermetures, fermerTachesDeMission } from "./taches-ecriture";
+import { TYPES_MISSION, fermeturesMissionsReglees } from "./taches-fermeture";
+import { missionDeTache, type TacheTri } from "./taches-priorite";
 
 /** Ce qui est écrit dans `donnees.reglee`. */
 export type RegleeEcrite = { par: "opticien"; le: string } | { par: "facture"; le: string; facture: string };
@@ -79,6 +81,48 @@ export async function reglerMissionsFacturation(db: SupabaseClient, ownerId: str
       await fermerTachesDeMission(db, ownerId, m.id, `Facture n° ${f.numero} enregistrée`);
     }
     return marquees;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Nettoyage de « À traiter » : les tâches d'état ouvertes des missions réglées sont fermées (statut « fait »,
+ * lien.ferme_auto, lien.raison = la raison du réglage). Même règle que la fiche du dossier (missionReglee) : facture
+ * entièrement faite, étape du dossier plus loin, dossier fini, ou « C'est réglé ». Jamais une tâche de l'opticien.
+ * Limité au magasin ; une erreur de lecture ne ferme rien. Rend le nombre de tâches fermées.
+ */
+export async function fermerTachesMissionsReglees(db: SupabaseClient, ownerId: string, quand = new Date()): Promise<number> {
+  try {
+    const { data: lues, error } = await db.from("taches").select("id, titre, detail, type, source, lien, facture_id, created_at, dossier_id, statut")
+      .eq("owner_id", ownerId).eq("statut", "a_faire").in("type", [...TYPES_MISSION]).neq("source", "opticien").limit(300);
+    if (error || !lues?.length) return 0;
+    const taches = lues as TacheTri[];
+    const ids = [...new Set(taches.map(missionDeTache).filter((x): x is string => !!x))];
+    if (!ids.length) return 0;
+    const { data: missions, error: em } = await db.from("missions")
+      .select("id, type, titre, statut, dossier_id, created_at, numero:donnees->>numero, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, vente_point:donnees->vente->point->>id, reglee:donnees->reglee")
+      .eq("owner_id", ownerId).in("id", ids).in("statut", [...STATUTS_ARRETES]);
+    if (em || !missions?.length) return 0;
+    const arretees = missions as (MissionAReglee & { id: string; dossier_id: string | null })[];
+    const dossiers = [...new Set(arretees.map((m) => m.dossier_id).filter((x): x is string => !!x))];
+    const [{ data: etapes, error: ed }, { data: factures, error: ef }] = dossiers.length ? await Promise.all([
+      db.from("dossiers").select("id, etape").eq("owner_id", ownerId).in("id", dossiers),
+      db.from("factures").select("dossier_id, numero, statut, details, created_at").eq("owner_id", ownerId).in("dossier_id", dossiers),
+    ]) : [{ data: [], error: null }, { data: [], error: null }];
+    if (ed || ef) return 0;
+    const etapeDe = new Map(((etapes ?? []) as { id: string; etape: string }[]).map((d) => [d.id, d.etape]));
+    const reglees = new Map<string, string>();
+    for (const m of arretees) {
+      // Sans dossier, seul « C'est réglé » compte (aucune étape ni facture à lire)
+      const r = missionReglee(m, {
+        etape: (m.dossier_id && etapeDe.get(m.dossier_id)) || "",
+        factures: ((factures ?? []) as (FactureReelle & { dossier_id: string | null })[]).filter((f) => f.dossier_id === m.dossier_id),
+      });
+      if (r) reglees.set(m.id, r.raison);
+    }
+    const fermetures = fermeturesMissionsReglees(taches, reglees);
+    return fermetures.length ? await appliquerFermetures(db, ownerId, taches, fermetures, quand) : 0;
   } catch {
     return 0;
   }

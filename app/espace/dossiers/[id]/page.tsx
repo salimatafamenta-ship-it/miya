@@ -22,6 +22,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
 import { Tache, type TacheRow } from "@/components/Tache";
+import { fermeturesMissionsReglees } from "@/lib/taches-fermeture";
+import type { TacheTri } from "@/lib/taches-priorite";
 import { BoutonEnvoi } from "@/components/BoutonEnvoi";
 import { EnvoyerApresPreparation } from "@/components/EnvoyerApresPreparation";
 import { evaluerEnvoi, lireContexteEnvoi, propsBouton, type MissionLue as MissionEnvoi } from "@/lib/envoi-apres-preparation";
@@ -147,10 +149,10 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const { data: d } = await supabase.from("dossiers").select("*").eq("id", id).maybeSingle();
   if (!d) notFound();
 
-  const [{ data: obs }, { data: docs }, { data: taches }, { data: factures }, { data: pecs }, { data: missionsLues }] = await Promise.all([
+  const [{ data: obs }, { data: docs }, { data: tachesLues }, { data: factures }, { data: pecs }, { data: missionsLues }] = await Promise.all([
     supabase.from("observations").select("id, auteur, auteur_nom, agent_id, genre, texte, created_at").eq("dossier_id", id),
     supabase.from("documents").select("id, nom, type, chemin, source, envoye_logiciel, temporaire, expire_le, created_at").eq("dossier_id", id).order("created_at", { ascending: false }),
-    supabase.from("taches").select("id, titre, detail, type, lien, created_at, dossier_id").eq("dossier_id", id).eq("statut", "a_faire"),
+    supabase.from("taches").select("id, titre, detail, type, source, lien, created_at, dossier_id").eq("dossier_id", id).eq("statut", "a_faire"),
     supabase.from("factures").select("id, numero, montant_ttc, montant_paye, part_mutuelle, statut, date_emission, echeance, details, created_at").eq("dossier_id", id),
     supabase.from("prises_en_charge")
       .select("id, organisme, plateforme, numero_pec, montant_demande, montant_accorde, statut, motif, date_validite, details, created_at")
@@ -186,6 +188,11 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     const r = missionReglee(m, { etape: d.etape, factures: factures ?? [] });
     return r ? [[m.id, r]] : [];
   }));
+  // Les tâches d'état de ces missions (échec, besoin de vous…) ne sont plus montrées ; « À traiter » les ferme
+  // (même règle, lib/taches-fermeture.ts)
+  const tachesReglees = new Set(fermeturesMissionsReglees((tachesLues ?? []) as TacheTri[],
+    new Map([...reglees].map(([idMission, r]) => [idMission, r.raison]))).map((f) => f.id));
+  const taches = (tachesLues ?? []).filter((t) => !tachesReglees.has(t.id as string));
   // Missions « Préparer sans envoyer » terminées : bouton « C'est bon, envoyer » (une seule fois, selon les autorisations)
   const { data: preparees } = await supabase.from("missions")
     .select("id, statut, type, titre, donnees, resultat, dossier_id, updated_at")
@@ -291,7 +298,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     { manquants, derniere: i === 0, reglee: reglees.has(m.id) }))
     .filter((b): b is Blocage => !!b);
   const action = prochaineAction({ question: question ? sansEmoji(question) : null, blocage: blocages[0], manquants,
-    etapeSuivante: suivante && !suivante.blocage ? suivante.libelle : null, premiereTache: taches?.[0]?.titre ?? null });
+    etapeSuivante: suivante && !suivante.blocage ? suivante.libelle : null, premiereTache: taches[0]?.titre ?? null });
   // « Facture déjà faite dans le logiciel » : numéro rendu par la dernière mission de facturation, date du jour
   const numeroPropose = dernierNumeroFacturation(missions.map((m) => ({ ...m, type: m.type ?? "" })), (pecs ?? []).map((p) => String(p.numero_pec ?? "")));
   const aujourdhui = jourParis(new Date());
@@ -518,8 +525,8 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
           </section>
 
           <section className="carte">
-            <h2>À faire · {taches?.length ?? 0}</h2>
-            {taches?.length ? <ListePaginee className="taches" taille={5} libelle="Tâches du dossier">{(taches as TacheRow[]).map((t) => <Tache key={t.id} t={t} />)}</ListePaginee>
+            <h2>À faire · {taches.length}</h2>
+            {taches.length ? <ListePaginee className="taches" taille={5} libelle="Tâches du dossier">{(taches as TacheRow[]).map((t) => <Tache key={t.id} t={t} />)}</ListePaginee>
               : <p className="muted">Aucune tâche en attente.</p>}
             <form action={ajouterTacheDossier} className="actions-ligne">
               <input type="hidden" name="dossier_id" value={d.id} />

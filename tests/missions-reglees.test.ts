@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { donneesAvecReglee, donneesSansReglee, marquerMissionReglee, noteReglee, reglerMissionsFacturation } from "../lib/missions-reglees";
+import { donneesAvecReglee, donneesSansReglee, fermerTachesMissionsReglees, marquerMissionReglee, noteReglee, reglerMissionsFacturation } from "../lib/missions-reglees";
+import { fermeturesMissionsReglees } from "../lib/taches-fermeture";
 import { missionReglee } from "../lib/fiche-dossier";
 import { PARCOURS } from "../lib/departs";
 
@@ -119,4 +120,52 @@ test("bouton de facture : missions de facturation arrêtées réglées seulement
   assert.equal((tables.taches[0].lien as Ligne).raison, "Facture n° 7781 enregistrée");
   // Idempotent
   assert.equal(await reglerMissionsFacturation(db, MOI, "d1", QUAND), 0);
+});
+
+test("tâches : celles d'une mission réglée sont fermées, jamais celles de l'opticien ni un résultat", () => {
+  const t = (o: Ligne) => ({ id: "t", titre: "", type: "mission", source: "agent", statut: "a_faire", created_at: "2026-12-22T10:00:00Z", ...o }) as never;
+  const reglees = new Map([["m1", "Facture n° 7781 enregistrée"]]);
+  assert.deepEqual(fermeturesMissionsReglees([
+    t({ id: "a", titre: "⚠️ Facturation · Vente prête à facturer : échec", lien: { mission_id: "m1" } }),
+    t({ id: "b", titre: "🙋 Facturation : j'ai besoin de vous", lien: { mission_id: "m1" } }),
+    t({ id: "c", type: "prise_en_main", titre: "Miya vous passe la main", lien: { mission_id: "m1" } }),
+    t({ id: "d", titre: "Appeler la mutuelle", source: "opticien", lien: { mission_id: "m1" } }),
+    t({ id: "e", titre: "⚠️ Autre mission : échec", lien: { mission_id: "m2" } }),
+    t({ id: "f", titre: "Rappeler le client", type: "autre", lien: { mission_id: "m1" } }),
+    t({ id: "g", titre: "⚠️ X : échec", statut: "fait", lien: { mission_id: "m1" } }),
+  ], reglees).map((f) => f.id), ["a", "b", "c"]);
+  assert.equal(fermeturesMissionsReglees([t({ id: "a", titre: "⚠️ X : échec", lien: { mission_id: "m1" } })], reglees)[0].raison, "Facture n° 7781 enregistrée");
+});
+
+test("nettoyage de « À traiter » : même règle que la fiche, limité au magasin, idempotent", async () => {
+  const tables: Record<string, Ligne[]> = {
+    taches: [
+      { id: "a", owner_id: MOI, titre: "⚠️ Facturation · Vente prête à facturer : échec", type: "mission", source: "agent", statut: "a_faire", dossier_id: "d1", lien: { mission_id: "m1" }, created_at: "2026-12-22T09:05:00Z" },
+      { id: "b", owner_id: MOI, titre: "⚠️ Demande de PEC : échec", type: "mission", source: "agent", statut: "a_faire", dossier_id: "d2", lien: { mission_id: "m2" }, created_at: "2026-12-20T09:05:00Z" },
+      { id: "c", owner_id: MOI, titre: "⚠️ Demande de PEC : échec", type: "mission", source: "agent", statut: "a_faire", dossier_id: "d3", lien: { mission_id: "m3" }, created_at: "2026-12-20T09:05:00Z" },
+      { id: "d", owner_id: AUTRE, titre: "⚠️ Facturation : échec", type: "mission", source: "agent", statut: "a_faire", dossier_id: "d9", lien: { mission_id: "m9" }, created_at: "2026-12-22T09:05:00Z" },
+    ],
+    // Lectures à plat de `donnees` (savoir_faire_id), comme la requête les rend
+    missions: [
+      { id: "m1", owner_id: MOI, dossier_id: "d1", type: "executer_savoir_faire", titre: "Facturation · Vente prête à facturer", statut: "echec", savoir_faire_id: PARCOURS.facturer, created_at: "2026-12-22T09:00:00Z" },
+      { id: "m2", owner_id: MOI, dossier_id: "d2", type: "executer_savoir_faire", titre: "Demande de PEC", statut: "echec", savoir_faire_id: PARCOURS.vente_pec, created_at: "2026-12-20T09:00:00Z" },
+      { id: "m3", owner_id: MOI, dossier_id: "d3", type: "executer_savoir_faire", titre: "Demande de PEC", statut: "echec", savoir_faire_id: PARCOURS.vente_pec, created_at: "2026-12-20T09:00:00Z" },
+      { id: "m9", owner_id: AUTRE, dossier_id: "d9", type: "executer_savoir_faire", titre: "Facturation", statut: "echec", savoir_faire_id: PARCOURS.facturer, created_at: "2026-12-22T09:00:00Z" },
+    ],
+    dossiers: [
+      { id: "d1", owner_id: MOI, etape: "facture" }, { id: "d2", owner_id: MOI, etape: "commande" },
+      { id: "d3", owner_id: MOI, etape: "pec_a_faire" }, { id: "d9", owner_id: AUTRE, etape: "facture" },
+    ],
+    factures: [
+      { owner_id: MOI, dossier_id: "d1", numero: "7781", statut: "emise", created_at: "2026-12-22T10:00:00Z", details: { envoi_mutuelle: "envoyee", envoyee_le: "2026-12-22" } },
+      { owner_id: AUTRE, dossier_id: "d9", numero: "9001", statut: "emise", created_at: "2026-12-22T10:00:00Z", details: { envoi_mutuelle: "envoyee" } },
+    ],
+  };
+  const db = fausseBase(tables);
+  assert.equal(await fermerTachesMissionsReglees(db, MOI, QUAND), 2);
+  assert.deepEqual(tables.taches.map((t) => t.statut), ["fait", "fait", "a_faire", "a_faire"]);
+  assert.deepEqual(tables.taches.slice(0, 2).map((t) => (t.lien as Ligne).raison), ["Facture n° 7781 enregistrée", "Dossier passé à « Commandé »"]);
+  assert.equal((tables.taches[0].lien as Ligne).ferme_auto, true);
+  assert.equal(tables.missions[0].statut, "echec", "la mission garde son statut");
+  assert.equal(await fermerTachesMissionsReglees(db, MOI, QUAND), 0);
 });

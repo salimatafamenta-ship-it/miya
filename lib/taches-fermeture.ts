@@ -112,6 +112,23 @@ export function fermeturesAutomatiques(
 }
 
 /**
+ * Les tâches ouvertes de missions réglées (le dossier a avancé sans elles, ou l'opticien a dit « C'est réglé ») :
+ * leurs tâches d'état (échec, besoin de vous, document attendu…) et de prise en main sont fermées, avec la raison du
+ * réglage. Jamais une tâche de l'opticien, ni un résultat (envoi à vérifier, prise en charge refusée…).
+ * « reglees » : mission → raison, calculé par l'appelant avec la règle de la fiche du dossier (lib/fiche-dossier.ts,
+ * missionReglee) ; ce module reste sans dépendance.
+ */
+export function fermeturesMissionsReglees(taches: readonly TacheTri[], reglees: ReadonlyMap<string, string>): Fermeture[] {
+  return taches.flatMap((t) => {
+    const id = missionDeTache(t);
+    const raison = id ? reglees.get(id) : undefined;
+    if (!raison || intouchable(t) || !(TYPES_MISSION as readonly string[]).includes(t.type)) return [];
+    if (t.type === "mission" && genreTacheMission(t.titre) !== "etat") return [];
+    return [{ id: t.id, raison }];
+  });
+}
+
+/**
  * Les tâches d'une mission à fermer quand elle est relancée ou arrêtée par l'opticien (« tout » : ses tâches d'état
  * et de prise en main, jamais un résultat comme « envoi à vérifier » ou « prise en charge refusée »), quand
  * l'opticien a vérifié l'envoi incertain (« verifie » : les mêmes, plus « envoi à vérifier »), ou quand une nouvelle

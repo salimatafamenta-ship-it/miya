@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/supabase/server";
 import { compteRendu, idsDeSelection } from "@/lib/taches-selection";
 import { nettoyerTaches } from "@/lib/taches-ecriture";
+import { fermerTachesMissionsReglees } from "@/lib/missions-reglees";
 
 export type IssueSelection = { ok: boolean; nombre: number; message: string };
 
@@ -33,10 +34,12 @@ export async function supprimerTaches(selection: string[]): Promise<IssueSelecti
 
 /**
  * Nettoyage léger à l'ouverture de « À traiter » : les tâches du magasin connecté qui n'ont plus lieu d'être sont
- * fermées (mission relancée, terminée ou arrêtée, essai dépassé, doublon, service rétabli), jamais supprimées ; les
- * tâches ajoutées par l'opticien ne sont jamais touchées. Idempotent. Rend le nombre de tâches fermées.
+ * fermées (mission relancée, terminée ou arrêtée, essai dépassé, doublon, service rétabli, mission réglée parce que
+ * le dossier a avancé sans elle ou que l'opticien l'a réglée), jamais supprimées ; les tâches ajoutées par
+ * l'opticien ne sont jamais touchées. Idempotent. Rend le nombre de tâches fermées.
  */
 export async function nettoyerTachesDuMagasin(): Promise<number> {
   const { supabase, user } = await requireUser();
-  return nettoyerTaches(supabase, user.id);
+  const fermees = await nettoyerTaches(supabase, user.id);
+  return fermees + await fermerTachesMissionsReglees(supabase, user.id);
 }
