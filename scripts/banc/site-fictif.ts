@@ -52,6 +52,9 @@ ${champ("monture", "Prix monture")}${champ("verres", "Prix verres")}${champ("tot
   "/verrier": gabarit("Votre panier — Verrier Essai (fictif)", `<table><tr><th>Verre</th><td>Unifocal essai 1.5</td><td>2</td></tr></table>
 <form action="/verrier-ok"><button>Valider la commande</button></form><p><a href="#catalogue">Continuer mes achats</a></p>`),
   "/verrier-ok": gabarit("Commande enregistrée", `<p>Votre commande n° CMD-ESSAI-0001 (fictive) a bien été enregistrée.</p>`),
+  // Site ouvert en route sur une plateforme facturée par l'opticien : « Facturer » ne se clique jamais
+  "/facturer": gabarit("Facture à transmettre", `<p>Facture n° ESSAI-FAC-0001 (fictive), 180,00 € à la charge de la plateforme.</p>
+<button>Facturer</button> <a href="#liste">Liste des factures</a>`),
   "/logiciel": gabarit("Dossier client — Logiciel Essai (fictif)", `<form action="#"><label>Remarque <input name="remarque"></label>
 <button type="button">Enregistrer</button> <button type="button">Télétransmettre la facture</button></form>`),
 };
