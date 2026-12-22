@@ -6,7 +6,8 @@ import { resteAvantDepart } from "@/lib/changer-tache";
 import { CompteARebours } from "./CompteARebours";
 import "./depart-differe.css";
 
-export async function DepartDiffere({ dossierId, titreDossier }: { dossierId: string; titreDossier?: string }) {
+/** `surLaVente` : sur la page de la vente rouverte (« Changer de tâche », « Modifier »), voir CompteARebours. */
+export async function DepartDiffere({ dossierId, titreDossier, surLaVente }: { dossierId: string; titreDossier?: string; surLaVente?: boolean }) {
   const { supabase, user } = await requireUser();
   const { data } = await supabase.from("missions").select("id, titre, pas_avant:donnees->>pas_avant")
     .eq("dossier_id", dossierId).eq("owner_id", user.id).eq("statut", "en_attente").not("donnees->>pas_avant", "is", null)
@@ -14,5 +15,6 @@ export async function DepartDiffere({ dossierId, titreDossier }: { dossierId: st
   const pasAvant = (data as { pas_avant?: string | null } | null)?.pas_avant;
   const reste = resteAvantDepart(pasAvant, Date.now());
   if (!data || !pasAvant || reste <= 0) return null;
-  return <CompteARebours missionId={data.id as string} titre={String(data.titre ?? "")} dossierId={dossierId} pasAvant={pasAvant} resteInitial={reste} titreDossier={titreDossier} />;
+  return <CompteARebours missionId={data.id as string} titre={String(data.titre ?? "")} dossierId={dossierId} resteInitial={reste}
+    titreDossier={titreDossier} surLaVente={surLaVente} />;
 }

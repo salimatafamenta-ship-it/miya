@@ -6,7 +6,7 @@ import { chargerCatalogue } from "@/lib/mutuelles-serveur";
 import { habitudesVente, organismesVente } from "@/lib/vente-habitudes";
 import { venteRegleePubliee } from "@/lib/formulaire-vente-serveur";
 import { lireDossierAChanger } from "@/lib/changer-tache-serveur";
-import { MESSAGE_MIYA_AU_TRAVAIL, notesAvecDejaRealise } from "@/lib/changer-tache";
+import { MESSAGE_MIYA_AU_TRAVAIL, messageMissionsEnAttente, notesAvecDejaRealise } from "@/lib/changer-tache";
 import type { IdPage } from "@/lib/vente-formulaire";
 import { EcranVente } from "./EcranVente";
 import { RetourEnHaut } from "./RetourEnHaut";
@@ -55,7 +55,7 @@ export default async function NouvelleVente({ searchParams }: { searchParams: Pr
         id: aChanger.dossier.id, titre: aChanger.dossier.titre, tacheActuelle: aChanger.tacheActuelle, choixActuel: aChanger.choixActuel,
         // Ce qui a déjà été fait par les missions arrêtées ou terminées rejoint les notes pour Miya : elle ne le refait pas
         valeurs: { ...aChanger.valeurs, notes: notesAvecDejaRealise(String(aChanger.valeurs.notes ?? ""), aChanger.dejaRealise) },
-        pieces: aChanger.documents.map((x) => x.nom), typesPieces: aChanger.typesPieces,
+        pieces: aChanger.documents.map((x) => x.nom), typesPieces: aChanger.typesPieces, paires: aChanger.paires,
       },
       // Le point de départ proposé (ex. étape changée), sinon la tâche actuelle ; seulement un départ proposé au magasin
       choixInitial: [choixDemande, aChanger.choixActuel].find((c) => c && departs.some((x) => x.id === c && x.disponible)) ?? "",
@@ -79,7 +79,14 @@ export default async function NouvelleVente({ searchParams }: { searchParams: Pr
           <span className="notice-texte">{MESSAGE_MIYA_AU_TRAVAIL}</span>
           <Link href={`/espace/missions/${travail.id}`} className="btn secondaire">Voir Miya en direct</Link>
         </p>}
-        {aChanger && <EcranVente key={donnees.idVente} donnees={donnees} />}
+        {!travail && !!aChanger?.enAttente.length && <p className="notice attention vente-changer-travail" role="alert">
+          <span className="notice-texte">{messageMissionsEnAttente(aChanger.enAttente.map((m) => m.titre))}</span>
+          <Link href="/espace/missions" className="btn secondaire">Voir les missions</Link>
+        </p>}
+        {/* Une mission confiée attend encore son délai : le temps qui reste, et « Reprendre l'envoi » */}
+        {aChanger && <DepartDiffere dossierId={aChanger.dossier.id} surLaVente />}
+        {/* Clé stable : un rafraîchissement de la page (fin du compte à rebours) ne vide pas la saisie */}
+        {aChanger && <EcranVente key={`changer-${aChanger.dossier.id}`} donnees={donnees} />}
       </div>
     );
   }
@@ -99,7 +106,9 @@ export default async function NouvelleVente({ searchParams }: { searchParams: Pr
       </p>}
       {/* « Confier à Miya et créer le dossier suivant » : le délai avant que Miya commence, pour le dossier précédent */}
       {precedent && <DepartDiffere dossierId={String(precedent.id)} titreDossier={String(precedent.titre)} />}
-      <EcranVente key={donnees.idVente} donnees={donnees} />
+      {/* Clé stable entre deux rafraîchissements (fin du compte à rebours du dossier précédent) : la saisie reste ;
+          un nouveau dossier suivant remonte un formulaire vierge */}
+      <EcranVente key={`vente-${precedent?.id ?? "vierge"}`} donnees={donnees} />
     </div>
   );
 }
