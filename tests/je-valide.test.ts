@@ -4,8 +4,8 @@ import Module from "node:module";
 import path from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  confirmationAuDemarrage, confirmationDe, confirmationEnFin, confirmationUtilisee, decisionSiteAApprendre, donneesAvecReponse, estClicDEnvoi, instructionsAvecSitesAApprendre,
-  lignesDeLaFiche, methodesSansSitesAApprendre, nouvelleConfirmation, reponsePossible, sitesAApprendreDe, type SiteAApprendre,
+  confirmationAuDemarrage, confirmationDe, confirmationEnFin, confirmationUtilisee, donneesAvecReponse, estClicDEnvoi, instructionsAvecSitesAApprendre,
+  lignesDeLaFiche, methodesSansSitesAApprendre, nouvelleConfirmation, reponsePossible, sitesAApprendreDe, valideeAncienne, type SiteAApprendre,
 } from "../lib/robot-confirmation";
 import { sitesNonAppris } from "../lib/sites-dossier";
 import { BLOC_REPRISE, ENTETE_REPRISE } from "../lib/reprise-mission";
@@ -176,52 +176,44 @@ test("relecture : « Finaliser la facture », « Demander la prise en charge »,
   for (const l of ["Nouvelle demande", "Demandes en cours", "Suivi des demandes"]) assert.equal(estClicDEnvoi(l), false, l);
 });
 
+// Ancienne mission : un « Valider » déjà donné sert au premier clic qui envoie sur le site de la question (jamais à une connexion)
+const PORTAIL_SP = { nom: "SP Santé", url: "https://www.spsante.fr/opticiens", type: "portail_mutuelle" };
+const VALIDEE_SP = { ...nouvelleConfirmation("Facture 180 €", "SP Santé", "2026-12-22T10:00:00.000Z"), etat: "validee" as const };
+const sertAuClic = (cible: { libelle: string; ecran?: string; connexion?: boolean }, o: { apresMotDePasse?: boolean; engage?: boolean } = {}) =>
+  valideeAncienne({ confirmation: VALIDEE_SP, site: PORTAIL_SP, cible, ...o });
+
 test("relecture : un champ mot de passe ne suffit pas à rendre un clic « de connexion »", () => {
-  const portail = { nom: "SP Santé", url: "https://www.spsante.fr/opticiens", type: "portail_mutuelle" };
-  const base = { sites: [SP], site: portail, pageUrl: "https://www.spsante.fr/facturation", confirmation: null };
-  // Page de facturation avec « Mot de passe de signature » : l'envoi attend « Valider »
-  assert.equal(decisionSiteAApprendre({ ...base, cible: { libelle: "Valider et envoyer la facture", ecran: "Facturation — Mot de passe de signature", connexion: true } }).action, "confirmer");
-  assert.equal(decisionSiteAApprendre({ ...base, apresMotDePasse: true, cible: { libelle: "Valider", ecran: "Signature de la facture" } }).action, "confirmer");
+  // Page de facturation avec « Mot de passe de signature » : c'est un envoi
+  assert.equal(sertAuClic({ libelle: "Valider et envoyer la facture", ecran: "Facturation — Mot de passe de signature", connexion: true }), true);
+  assert.equal(sertAuClic({ libelle: "Valider", ecran: "Signature de la facture" }, { apresMotDePasse: true }), true);
   // Même sous un écran qui parle de connexion, un bouton qui nomme l'envoi n'est pas une connexion
-  assert.equal(decisionSiteAApprendre({ ...base, cible: { libelle: "Envoyer la facture", ecran: "Dernière connexion le 21/12", connexion: true } }).action, "confirmer");
+  assert.equal(sertAuClic({ libelle: "Envoyer la facture", ecran: "Dernière connexion le 21/12", connexion: true }), true);
   // « Déconnexion » en haut de page ne fait pas une page de connexion
-  assert.equal(decisionSiteAApprendre({ ...base, cible: { libelle: "Valider", ecran: "Déconnexion Facturation", connexion: true } }).action, "confirmer");
+  assert.equal(sertAuClic({ libelle: "Valider", ecran: "Déconnexion Facturation", connexion: true }), true);
   // Vraie connexion : le bouton ou l'écran le dit
-  assert.equal(decisionSiteAApprendre({ ...base, cible: { libelle: "Valider", ecran: "Connexion à votre espace", connexion: true } }).action, "continuer");
-  assert.equal(decisionSiteAApprendre({ ...base, apresMotDePasse: true, cible: { libelle: "Se connecter", ecran: "" } }).action, "continuer");
-  assert.equal(decisionSiteAApprendre({ ...base, cible: { libelle: "Valider", ecran: "Identifiant Mot de passe oublié ?", connexion: true } }).action, "continuer");
+  assert.equal(sertAuClic({ libelle: "Valider", ecran: "Connexion à votre espace", connexion: true }), false);
+  assert.equal(sertAuClic({ libelle: "Se connecter", ecran: "" }, { apresMotDePasse: true }), false);
+  assert.equal(sertAuClic({ libelle: "Valider", ecran: "Identifiant Mot de passe oublié ?", connexion: true }), false);
 });
 
 test("second contrôle : une fenêtre d'identification pour signer ou envoyer n'est pas une connexion", () => {
-  const portail = { nom: "SP Santé", url: "https://www.spsante.fr/opticiens", type: "portail_mutuelle" };
-  const base = { sites: [SP], site: portail, pageUrl: "https://www.spsante.fr/facturation", confirmation: null };
-  // « Valider » sous « Veuillez vous identifier pour signer la facture », champ « Mot de passe de signature » visible
-  assert.equal(decisionSiteAApprendre({ ...base, cible: { libelle: "Valider", ecran: "Veuillez vous identifier pour signer la facture Mot de passe de signature", connexion: true } }).action, "confirmer");
-  assert.equal(decisionSiteAApprendre({ ...base, apresMotDePasse: true, cible: { libelle: "Valider", ecran: "Veuillez vous identifier pour signer la facture" } }).action, "confirmer");
+  assert.equal(sertAuClic({ libelle: "Valider", ecran: "Veuillez vous identifier pour signer la facture Mot de passe de signature", connexion: true }), true);
+  assert.equal(sertAuClic({ libelle: "Valider", ecran: "Veuillez vous identifier pour signer la facture" }, { apresMotDePasse: true }), true);
   for (const [libelle, ecran] of [["Valider", "Authentification forte requise pour signer"], ["OK", "Identification : confirmez la transmission"], ["Confirmer", "Authentification avant envoi de la demande"], ["Valider", "Identifiez-vous pour valider le paiement"]]) {
-    assert.equal(decisionSiteAApprendre({ ...base, cible: { libelle, ecran, connexion: true } }).action, "confirmer", `${libelle} / ${ecran}`);
+    assert.equal(sertAuClic({ libelle, ecran, connexion: true }), true, `${libelle} / ${ecran}`);
   }
   // Le bouton lui-même nomme la connexion ET l'envoi
-  assert.equal(decisionSiteAApprendre({ ...base, cible: { libelle: "S'identifier et signer", ecran: "", connexion: true } }).action, "confirmer");
-  // Une vraie connexion reste permise
-  assert.equal(decisionSiteAApprendre({ ...base, cible: { libelle: "Valider", ecran: "Authentification Espace opticien", connexion: true } }).action, "continuer");
-  assert.equal(decisionSiteAApprendre({ ...base, cible: { libelle: "Se connecter", ecran: "Portail de facturation", connexion: true } }).action, "continuer");
+  assert.equal(sertAuClic({ libelle: "S'identifier et signer", ecran: "", connexion: true }), true);
+  // Une vraie connexion reste une connexion
+  assert.equal(sertAuClic({ libelle: "Valider", ecran: "Authentification Espace opticien", connexion: true }), false);
+  assert.equal(sertAuClic({ libelle: "Se connecter", ecran: "Portail de facturation", connexion: true }), false);
 });
 
-test("relecture : « engage » (garde-fou du magasin sûr d'un envoi) et tâche « à former » (tous les sites)", () => {
-  const portail = { nom: "SP Santé", url: "https://www.spsante.fr/opticiens", type: "portail_mutuelle" };
-  const logiciel = { nom: "MyEasy", url: "https://login.myeasyoptic.com", type: "logiciel" };
+test("ancienne mission : « engage » (garde-fou du magasin sûr d'un envoi) utilise aussi le « Valider »", () => {
   // Un libellé que estClicDEnvoi ne connaît pas, mais que le garde-fou du magasin reconnaît sûrement comme un envoi
-  assert.equal(decisionSiteAApprendre({ sites: [SP], site: portail, pageUrl: "https://www.spsante.fr/x", cible: { libelle: "Émettre le bordereau" }, confirmation: null, engage: true }).action, "confirmer");
-  assert.equal(decisionSiteAApprendre({ sites: [SP], site: portail, pageUrl: "https://www.spsante.fr/x", cible: { libelle: "Émettre le bordereau" }, confirmation: null }).action, "continuer");
-  // Tâche à former : même dans le logiciel du magasin, et sans site à apprendre
-  const envoi = { libelle: "Envoyer la facture", ecran: "" };
-  const r = decisionSiteAApprendre({ sites: [], site: logiciel, pageUrl: "https://login.myeasyoptic.com/f", cible: envoi, confirmation: null, aFormer: true });
-  assert.deepEqual(r, { action: "confirmer", site: { plateforme: "MyEasy", noms: ["MyEasy"] } });
-  assert.equal(decisionSiteAApprendre({ sites: [], site: logiciel, pageUrl: "https://login.myeasyoptic.com/f", cible: envoi, confirmation: null }).action, "continuer");
-  assert.equal(decisionSiteAApprendre({ sites: [], site: logiciel, pageUrl: "https://login.myeasyoptic.com/f", cible: { libelle: "Rechercher" }, confirmation: null, aFormer: true }).action, "continuer");
-  const validee = { ...nouvelleConfirmation("Facture 180 €", "MyEasy", "2026-12-22T10:00:00.000Z"), etat: "validee" as const };
-  assert.deepEqual(decisionSiteAApprendre({ sites: [], site: logiciel, pageUrl: "https://login.myeasyoptic.com/f", cible: envoi, confirmation: validee, aFormer: true }), { action: "continuer", confirme: true });
+  assert.equal(sertAuClic({ libelle: "Émettre le bordereau" }, { engage: true }), true);
+  assert.equal(sertAuClic({ libelle: "Émettre le bordereau" }), false);
+  assert.equal(sertAuClic({ libelle: "Rechercher" }), false);
 });
 
 test("relecture : une mission arrêtée, finie ou en échec ne demande plus « Je valide ? »", () => {
@@ -248,25 +240,24 @@ test("relecture : un « Valider » ne vaut que pour une exécution du robot", ()
   assert.deepEqual(confirmationAuDemarrage(null, "x"), { confirmation: null, change: false });
 });
 
-test("garde-fou « Je valide ? » : sur SP Santé, l'envoi attend « Valider » ; le logiciel et la connexion ne sont pas concernés", () => {
-  const portail = { nom: "SP Santé", url: "https://www.spsante.fr/opticiens", type: "portail_mutuelle" };
+test("ancienne mission : seul un « Valider » donné, pas encore utilisé, sert au clic, et sur le site de la question", () => {
   const envoi = { libelle: "Valider la facture", ecran: "", connexion: false };
-  const base = { sites: [SP], site: portail, pageUrl: "https://www.spsante.fr/facturation", cible: envoi };
-  assert.deepEqual(decisionSiteAApprendre({ ...base, confirmation: null }), { action: "confirmer", site: SP });
+  const base = { site: PORTAIL_SP, cible: envoi };
+  // Mission sans question (toute nouvelle mission) : rien en réserve
+  assert.equal(valideeAncienne({ ...base, confirmation: null }), false);
   const attente = nouvelleConfirmation("Facture n° 5438, 180 €", "SP Santé", "2026-12-22T10:00:00.000Z");
-  assert.equal(decisionSiteAApprendre({ ...base, confirmation: attente }).action, "confirmer");
+  assert.equal(valideeAncienne({ ...base, confirmation: attente }), false);
   const r = donneesAvecReponse({ confirmation: attente }, true, "", "2026-12-22T10:01:00.000Z");
   assert.ok(!("erreur" in r));
   const validee = confirmationDe((r as { donnees: unknown }).donnees)!;
-  assert.deepEqual(decisionSiteAApprendre({ ...base, confirmation: validee }), { action: "continuer", confirme: true });
+  assert.equal(valideeAncienne({ ...base, confirmation: validee }), true);
   // Une fois utilisée, la validation ne vaut plus pour un second envoi
-  assert.equal(decisionSiteAApprendre({ ...base, confirmation: confirmationUtilisee(validee, "2026-12-22T10:02:00.000Z") }).action, "confirmer");
-  // Logiciel du magasin, connexion, consultation, mission sans site à apprendre : rien ne change
-  assert.equal(decisionSiteAApprendre({ ...base, site: { nom: "MyEasy", url: "https://login.myeasyoptic.com", type: "logiciel" }, pageUrl: "https://login.myeasyoptic.com/facture", confirmation: null }).action, "continuer");
-  assert.equal(decisionSiteAApprendre({ ...base, cible: { libelle: "Valider", ecran: "Connexion", connexion: true }, confirmation: null }).action, "continuer");
-  assert.equal(decisionSiteAApprendre({ ...base, apresMotDePasse: true, cible: { libelle: "Valider", ecran: "Se connecter à votre espace" }, confirmation: null }).action, "continuer");
-  assert.equal(decisionSiteAApprendre({ ...base, cible: { libelle: "Rechercher" }, confirmation: null }).action, "continuer");
-  assert.equal(decisionSiteAApprendre({ ...base, sites: [], confirmation: null }).action, "continuer");
+  assert.equal(valideeAncienne({ ...base, confirmation: confirmationUtilisee(validee, "2026-12-22T10:02:00.000Z") }), false);
+  // « Ne pas valider » : rien en réserve
+  const non = donneesAvecReponse({ confirmation: attente }, false, "", "2026-12-22T10:01:00.000Z");
+  assert.equal(valideeAncienne({ ...base, confirmation: confirmationDe((non as { donnees: unknown }).donnees) }), false);
+  // Un autre site que celui de la question : pas pour lui
+  assert.equal(valideeAncienne({ ...base, site: { nom: "MyEasy" }, confirmation: validee }), false);
 });
 
 test("« Valider » / « Ne pas valider » : seule une demande en attente reçoit une réponse, le reste des données est gardé", () => {

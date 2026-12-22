@@ -1,12 +1,12 @@
 // Un site du magasin ouvert en route par ouvrir_site (22/12 : « il faut qu'il soit autonome au maximum, je ne peux pas
 // passer ma vie à lui donner des autorisations »). Miya l'ouvre tout de suite, sans rien demander à l'opticien ; au même
 // moment le site rejoint la mission (missions.autres_acces_ids) et ce que Miya sait de lui arrive avec, comme au départ.
-// Les garde-fous restent ceux d'un site présent dès le départ : règle du portail (lib/facturation-portail.ts),
-// « Je valide ? » sur un site pas encore appris (lib/robot-confirmation.ts), réglages du magasin (lib/robot-garde.ts),
-// messagerie fermée seulement pour une facturation dont l'envoi de la facture n'est pas permis.
+// Les garde-fous restent ceux d'un site présent dès le départ : règle du portail (lib/facturation-portail.ts), réglages
+// du magasin (lib/robot-garde.ts), messagerie fermée seulement pour une facturation dont l'envoi de la facture n'est pas
+// permis. Un site pas encore appris ne retient aucun clic : ce que Miya y fait devient une proposition d'étapes.
 // Fonctions pures : aucune lecture de base ici (utilisées par worker/robot.ts et le banc du robot).
 import type { DocumentationMission } from "./catalogue-mission";
-import { decisionSiteAApprendre, siteAApprendreSous, type Confirmation, type SiteAApprendre } from "./robot-confirmation";
+import { siteAApprendreSous, type SiteAApprendre } from "./robot-confirmation";
 import { estBoutonFacturationPortail, surSiteDeLaPlateforme, type ReglePortail } from "./facturation-portail";
 import { memeSite, type VersionAction } from "./versions-action";
 import { versionDeSite } from "./sites-dossier";
@@ -196,8 +196,8 @@ export function actionsDeLaMission(tacheId: string | null | undefined, tache: Ta
  * Un site de plateforme ou de mutuelle ouvert en route est-il « pas encore appris », comme le site l'aurait déclaré au
  * départ (sitesNonAppris, lib/sites-dossier.ts) ? Le jugement se fait action par action : pour chaque action de la
  * mission qui a des versions par plateforme ou mutuelle, la version de CE site doit exister et avoir ses étapes ; sinon
- * le site est à apprendre pour cette action (le clic qui envoie y attend « Je valide ? », et ce que Miya y fait devient
- * une proposition sur la page de l'action). Une procédure écrite pour une autre action ne suffit pas. Sans aucune
+ * le site est à apprendre pour cette action (Miya y fait l'opération elle-même, selon les réglages du magasin, et ce
+ * qu'elle y fait devient une proposition sur la page de l'action). Une procédure écrite pour une autre action ne suffit pas. Sans aucune
  * action à versions par site (ou sans les lire) : à apprendre seulement si Miya n'a aucune procédure sur ce site.
  * Déjà couvert par un site pas encore appris de la mission (même nom ou même adresse) : rien de plus.
  */
@@ -241,21 +241,21 @@ export const consigneSiteAApprendreEnRoute = (nom: string) =>
   "envoie, valide, signe ou facture sur ce site : appelle demander_confirmation en disant, en une ou deux lignes, ce qui va " +
   "être envoyé, puis attends la réponse. Sans réponse, tu n'envoies jamais seule.";
 
-export type DecisionDuSite = { action: "refuser_portail"; regle: ReglePortail } | { action: "confirmer"; site: SiteAApprendre } | { action: "continuer"; confirme: boolean };
+export type DecisionDuSite = { action: "refuser_portail"; regle: ReglePortail } | { action: "continuer" };
 
 /**
- * Les deux premiers garde-fous du clic, dans l'ordre du robot (garde, worker/robot.ts), pour le site où il se trouve,
- * qu'il soit là dès le départ ou ouvert en route : 1. plateforme facturée par l'opticien → aucun clic de facturation sur
- * son portail ; 2. site pas encore appris → « Je valide ? » avant le clic qui envoie. Ensuite viennent les réglages du
- * magasin (deciderGeste, lib/robot-garde.ts).
+ * Le premier garde-fou du clic, dans l'ordre du robot (garde, worker/robot.ts), pour le site où il se trouve, qu'il soit
+ * là dès le départ ou ouvert en route : plateforme facturée par l'opticien → aucun clic de facturation sur son portail.
+ * Ensuite viennent les réglages du magasin (deciderGeste, lib/robot-garde.ts). Un site pas encore appris n'ajoute rien :
+ * aucun clic n'est retenu, aucune question n'est posée pour cela.
  */
 export function gardeDuSite(o: {
-  reglePortail: ReglePortail | null; sitesAApprendre: readonly SiteAApprendre[];
+  reglePortail: ReglePortail | null;
   site: { nom?: string | null; url?: string | null; type?: string | null }; pageUrl: string | null | undefined;
-  cible: { libelle: string; ecran?: string | null; connexion?: boolean }; apresMotDePasse?: boolean; confirmation: Confirmation | null;
+  cible: { libelle: string; ecran?: string | null };
 }): DecisionDuSite {
   if (o.reglePortail && surSiteDeLaPlateforme(o.site, o.pageUrl, o.reglePortail) && estBoutonFacturationPortail(o.cible.libelle, o.cible.ecran)) {
     return { action: "refuser_portail", regle: o.reglePortail };
   }
-  return decisionSiteAApprendre({ sites: o.sitesAApprendre, site: o.site, pageUrl: o.pageUrl, cible: o.cible, apresMotDePasse: o.apresMotDePasse, confirmation: o.confirmation });
+  return { action: "continuer" };
 }

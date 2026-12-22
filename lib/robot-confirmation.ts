@@ -1,10 +1,13 @@
-// Site pas encore appris et « Je valide ? » (22/12 : la version SP Santé de « Envoyer la facture à la mutuelle » n'avait
-// pas d'étapes ; Miya disait ne pas pouvoir y aller, alors que l'accès SP Santé était enregistré).
+// Site pas encore appris (22/12 : la version SP Santé de « Envoyer la facture à la mutuelle » n'avait pas d'étapes ;
+// Miya disait ne pas pouvoir y aller, alors que l'accès SP Santé était enregistré).
 // 1. La mission d'un dossier dont la plateforme (ou la mutuelle en direct) n'a aucune version utilisable porte en tête
 //    « Sur <plateforme>, aucune étape apprise : suivez sa fiche », avec les réponses utiles de sa fiche, et la règle
-//    dans missions.donnees.sites_a_apprendre.
-// 2. Sur ce site, le clic qui envoie, valide, signe ou facture est refusé par le robot lui-même tant que l'opticien n'a
-//    pas répondu « Valider » à « Je valide ? » (outil demander_confirmation, réponse gardée dans missions.donnees.confirmation).
+//    dans missions.donnees.sites_a_apprendre (ce que Miya y fait devient une proposition d'étapes, lib/apprentissage-site.ts).
+// 2. Sur ce site, Miya fait l'opération elle-même jusqu'au bout (22/12, décision de la créatrice : « totalement
+//    autonome ») : un site pas encore appris ne retient aucun clic et ne pose aucune question. Seuls jugent la règle du
+//    portail (lib/facturation-portail.ts) et les réglages du magasin (lib/robot-garde.ts), comme sur un site appris.
+// 3. « Je valide ? » n'est plus jamais posé. Une ancienne mission qui porte encore la question (missions.donnees.confirmation)
+//    garde ses boutons « Valider » / « Ne pas valider », et un « Valider » déjà donné sert une fois (valideeAncienne).
 // Fonctions pures : aucune lecture de base ici. Utilisées par le site, par le robot et par le banc du robot.
 import { ENTETE_REPRISE } from "./reprise-mission";
 import { memePlateforme, surSiteDeLaPlateforme } from "./facturation-portail";
@@ -182,7 +185,7 @@ const ECRAN_OBJET_ENVOI = /\b(sign|factur|transm|teletransm|envo|soum|depos|vali
  * Un clic de connexion : un champ mot de passe est visible (ou vient d'être rempli) ET le bouton ou l'écran parle de se
  * connecter. Un bouton qui nomme un envoi (« Valider et envoyer la facture » sous « Mot de passe de signature ») n'en
  * est jamais un. Un bouton général (« Valider », « OK ») non plus quand l'écran parle aussi d'envoyer, de signer ou de
- * facturer (« Veuillez vous identifier pour signer la facture ») : dans le doute, « Je valide ? » d'abord.
+ * facturer (« Veuillez vous identifier pour signer la facture ») : dans le doute, c'est un envoi.
  */
 export function estClicDeConnexion(libelle: string | null | undefined, ecran?: string | null): boolean {
   const t = (s: string | null | undefined) => sansAccent(texte(s)).replace(/[’'`]/g, " ").replace(/\s+/g, " ");
@@ -194,7 +197,8 @@ export function estClicDeConnexion(libelle: string | null | undefined, ecran?: s
 }
 
 // ---------------------------------------------------------------------------
-// « Je valide ? » : la réponse de l'opticien, gardée dans missions.donnees.confirmation
+// « Je valide ? » des anciennes missions : la réponse de l'opticien, gardée dans missions.donnees.confirmation.
+// Miya ne pose plus la question ; ces fonctions servent aux missions qui la portent encore.
 // ---------------------------------------------------------------------------
 export type EtatConfirmation = "attente" | "validee" | "refusee" | "utilisee";
 export type Confirmation = {
@@ -258,7 +262,7 @@ export const confirmationUtilisee = (c: Confirmation, le: string): Confirmation 
 /**
  * Au démarrage d'une exécution du robot : un « Valider » ne vaut que pour UNE exécution. Pas encore pris : il est pris
  * par celle-ci (prise_le, à écrire en base avant d'agir). Déjà pris par une exécution précédente qui ne l'a pas utilisé
- * (échec, plantage) : il ne vaut plus, Miya redemandera « Je valide ? ».
+ * (échec, plantage) : il ne vaut plus ; les réglages du magasin jugent seuls l'envoi.
  */
 export function confirmationAuDemarrage(c: Confirmation | null, le: string): { confirmation: Confirmation | null; change: boolean } {
   if (!c || c.etat !== "validee") return { confirmation: c, change: false };
@@ -271,53 +275,22 @@ export const confirmationEnFin = (c: Confirmation | null, le: string): Confirmat
   c && c.etat === "validee" ? confirmationUtilisee(c, le) : c;
 
 /**
- * Le garde-fou, pour un clic ou une touche Entrée : sur un site pas encore appris, un clic qui envoie, valide, signe
- * ou facture n'est permis qu'après « Valider ». « confirme » : ce clic utilise la validation (à marquer utilisée).
- * - aFormer : tâche « à former » lancée par la créatrice (donnees.a_former) : la règle vaut sur TOUS les sites ;
- * - engage : le garde-fou du magasin (gesteEngageant) reconnaît sûrement un envoi (« Finaliser la facture »…) ;
- * - un clic de connexion (mot de passe visible ou tout juste saisi, ET bouton ou écran de connexion) reste permis.
+ * Ancienne mission seulement : Miya ne pose plus « Je valide ? », mais une mission qui portait déjà la question a pu
+ * recevoir « Valider ». Ce « Valider » sert au premier clic qui envoie, valide, signe ou facture sur le site où la
+ * question a été posée (il vaut validation de l'opération, jamais contre « Jamais Miya » ni « Préparer sans envoyer »),
+ * puis il est marqué utilisé. Une connexion ne l'utilise pas. Sans « Valider » en réserve : toujours faux.
  */
-export function decisionSiteAApprendre(o: {
-  sites: readonly SiteAApprendre[]; site: { nom?: string | null; url?: string | null; type?: string | null }; pageUrl: string | null | undefined;
-  cible: { libelle: string; ecran?: string | null; connexion?: boolean }; apresMotDePasse?: boolean; confirmation: Confirmation | null;
-  aFormer?: boolean; engage?: boolean;
-}): { action: "continuer"; confirme: boolean } | { action: "confirmer"; site: SiteAApprendre } {
-  const continuer = { action: "continuer", confirme: false } as const;
-  if (!o.sites.length && !o.aFormer) return continuer;
-  if ((o.cible.connexion || o.apresMotDePasse) && estClicDeConnexion(o.cible.libelle, o.cible.ecran)) return continuer;
-  if (!estClicDEnvoi(o.cible.libelle, o.cible.ecran) && !o.engage) return continuer;
-  const nom = texte(o.site.nom) || "ce site";
-  const site = siteAApprendreSous(o.sites, o.site, o.pageUrl) ?? (o.aFormer ? { plateforme: nom, noms: [nom] } : null);
-  if (!site) return continuer;
-  if (o.confirmation?.etat === "validee") return { action: "continuer", confirme: true };
-  return { action: "confirmer", site };
+export function valideeAncienne(o: {
+  confirmation: Confirmation | null; site: { nom?: string | null };
+  cible: { libelle: string; ecran?: string | null; connexion?: boolean }; apresMotDePasse?: boolean; engage?: boolean;
+}): boolean {
+  const c = o.confirmation;
+  if (c?.etat !== "validee") return false;
+  if (c.site && texte(o.site.nom) && plat(c.site) !== plat(texte(o.site.nom))) return false;
+  if ((o.cible.connexion || o.apresMotDePasse) && estClicDeConnexion(o.cible.libelle, o.cible.ecran)) return false;
+  return estClicDEnvoi(o.cible.libelle, o.cible.ecran) || !!o.engage;
 }
 
-/** Ce que le robot répond à l'IA quand il refuse le clic faute de « Valider ». */
-export function messageConfirmerDabord(s: SiteAApprendre, libelle: string, aFormer = false): string {
-  return `Geste refusé : « ${texte(libelle).slice(0, 60)} » sur ${s.plateforme}, ${aFormer ? "tâche en apprentissage" : "site pas encore appris"}. Appelle d'abord demander_confirmation ` +
-    "en disant en une ou deux lignes ce qui va être envoyé, puis attends la réponse de l'opticien. Ne cherche aucun autre chemin " +
-    "(autre bouton, touche Entrée) pour envoyer.";
-}
-/** Ce que l'opticien lit dans le journal quand le clic attend son « Valider ». */
-export const journalConfirmerDabord = (s: SiteAApprendre, libelle: string) =>
-  `« ${texte(libelle).slice(0, 60)} » non cliqué : sur ${s.plateforme}, Miya vous demande d'abord « Je valide ? ».`;
-/** Journal de la mission quand Miya pose la question. */
-export const journalDemande = (c: Confirmation) => `Je valide ? ${c.envoi}`;
-/** La phrase écrite dans la conversation du dossier. */
-export const noteDemande = (c: Confirmation, titre: string) =>
-  `Miya vous demande « Je valide ? » pour « ${titre} »${c.site ? ` (${c.site})` : ""} : ${c.envoi} ` +
-  "Répondez « Valider » ou « Ne pas valider » dans l'écran de Miya. Sans votre réponse, rien ne part.";
-/** Pourquoi la mission s'est arrêtée après « Ne pas valider ». */
+/** Pourquoi une ancienne mission s'est arrêtée après « Ne pas valider » (réponse donnée depuis la page de la mission). */
 export const raisonNonValidee = (c: Confirmation) =>
   `Vous n'avez pas validé l'envoi : rien n'est parti, Miya s'est arrêtée.${c.commentaire ? ` Votre commentaire : « ${c.commentaire} ».` : ""}`;
-/** Pourquoi la mission attend, quand l'opticien n'a pas encore répondu (le robot passe aux autres dossiers). */
-export const raisonAttenteConfirmation = (c: Confirmation) =>
-  `Miya attend votre réponse à « Je valide ? » : ${c.envoi} Rien n'est parti. Répondez « Valider » ou « Ne pas valider » dans la page de la mission.`;
-/** Ce que le robot dit à l'IA après la réponse. */
-export function messageReponsePourIA(c: Confirmation): string {
-  const mot = c.commentaire ? ` Son commentaire : « ${c.commentaire} ».` : "";
-  return c.etat === "validee"
-    ? `L'opticien a validé.${mot} Vérifie d'abord à l'écran que rien n'a changé, puis fais ce clic une seule fois et continue la mission.`
-    : `L'opticien n'a pas validé.${mot} N'envoie rien. La mission s'arrête ici : n'agis plus.`;
-}

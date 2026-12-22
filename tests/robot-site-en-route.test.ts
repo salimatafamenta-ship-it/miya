@@ -5,7 +5,6 @@ import {
   siteAApprendreEnRoute, sitesOuvrables, trouverSite, type DejaRecu,
 } from "../lib/robot-site-en-route";
 import { accesDuMagasinMarques } from "../lib/robot-sites-magasin";
-import { nouvelleConfirmation } from "../lib/robot-confirmation";
 
 // Le cas du 22/12 : la mission n'a que MyEasy ; le magasin a aussi SP Santé, la messagerie, Almerys (« Je ne l'utilise
 // pas ») ; un autre magasin a un accès Kalixia
@@ -91,20 +90,17 @@ test("site pas encore appris ouvert en route : plateforme sans aucune procédure
   assert.match(consigneSiteAApprendreEnRoute("SP Santé"), /demander_confirmation/);
 });
 
-test("garde-fous du site : règle du portail puis « Je valide ? », pour un site ouvert en route comme au départ", () => {
+test("garde-fous du site : seule la règle du portail, pour un site ouvert en route comme au départ ; un site pas encore appris ne retient rien", () => {
   const site = { nom: "SP Santé", url: "https://www.spsante.fr/opticiens", type: "portail_mutuelle" };
   const regle = { par: "opticien" as const, plateforme: "SP Santé", noms: ["SP Santé"] };
   const envoyer = { libelle: "Envoyer la facture", ecran: "Récapitulatif" };
   // Plateforme facturée par l'opticien : « Facturer » refusé, quoi qu'il arrive
-  assert.equal(gardeDuSite({ reglePortail: regle, sitesAApprendre: [], site, pageUrl: site.url, cible: { libelle: "Facturer" }, confirmation: null }).action, "refuser_portail");
-  // Site pas encore appris ajouté en route : « Je valide ? » avant l'envoi
-  const appris = siteAApprendreEnRoute({ cible: site, connus: [], procedures: 0 })!;
-  assert.equal(gardeDuSite({ reglePortail: null, sitesAApprendre: [appris], site, pageUrl: site.url, cible: envoyer, confirmation: null }).action, "confirmer");
-  const validee = { ...nouvelleConfirmation("Facture 5438", "SP Santé", "2026-12-22T10:00:00Z"), etat: "validee" as const };
-  assert.deepEqual(gardeDuSite({ reglePortail: null, sitesAApprendre: [appris], site, pageUrl: site.url, cible: envoyer, confirmation: validee }), { action: "continuer", confirme: true });
-  // Le logiciel du magasin n'est pas concerné
-  assert.deepEqual(gardeDuSite({ reglePortail: regle, sitesAApprendre: [appris], site: { nom: "MyEasy", url: "https://login.myeasyoptic.com", type: "logiciel" },
-    pageUrl: "https://login.myeasyoptic.com/facture", cible: { libelle: "Facturer" }, confirmation: null }), { action: "continuer", confirme: false });
+  assert.equal(gardeDuSite({ reglePortail: regle, site, pageUrl: site.url, cible: { libelle: "Facturer" } }).action, "refuser_portail");
+  // Site pas encore appris ajouté en route : l'envoi passe aux réglages du magasin, sans question
+  assert.deepEqual(gardeDuSite({ reglePortail: null, site, pageUrl: site.url, cible: envoyer }), { action: "continuer" });
+  // Le logiciel du magasin n'est pas concerné par la règle du portail
+  assert.deepEqual(gardeDuSite({ reglePortail: regle, site: { nom: "MyEasy", url: "https://login.myeasyoptic.com", type: "logiciel" },
+    pageUrl: "https://login.myeasyoptic.com/facture", cible: { libelle: "Facturer" } }), { action: "continuer" });
 });
 
 test("messagerie du magasin : ouverte hors facturation (code, ordonnance, accord reçus par e-mail), fermée seulement pour une facturation sans envoi permis", () => {
