@@ -58,6 +58,7 @@ import {
 import { ajouterEtape, apprentissagesDeMission, motsDuClient, type EtapeApprise } from "../lib/apprentissage-site";
 import { etapeDeLaQuestion, rappelQuestion, suiteAttente, textesQuestion, type Question } from "../lib/robot-question";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
+import { CONSIGNE_CONSULTER_FICHE, consulterFiche } from "../lib/robot-consulter-fiche";
 import { accesDuMagasinMarques, autresSitesDuMagasin, texteAutresSites } from "../lib/robot-sites-magasin";
 import {
   autresAccesApresAjout, consigneSiteAApprendreEnRoute, decisionOuvrirSite, gardeDuSite, journalSiteAjoute, savoirsNouveaux, siteAApprendreEnRoute,
@@ -421,6 +422,14 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
     description: "Ouvre un document de la documentation de la plateforme (liste « Documentation de la plateforme », identifiant entre crochets). " +
       "Un PDF t'est joint en entier ; une page web t'est renvoyée en texte. N'ouvre que celui qui t'aide pour l'étape en cours.",
     input_schema: { type: "object", properties: { id: { type: "string", description: "Identifiant du document, entre crochets dans la liste" } }, required: ["id"], additionalProperties: false },
+  },
+  {
+    name: "consulter_fiche",
+    description: "Lis ce que Miya sait d'une plateforme, d'une mutuelle ou d'un verrier, par son nom, même si la mission n'a pas " +
+      "son accès : consignes de l'équipe Miya, réponses de « La norme » (chemin, pièces, données à saisir, signature, facturation…), " +
+      "leçons validées et documentation (lisible ensuite avec lire_documentation). Lecture seule, rien n'est ouvert ni envoyé. " +
+      "À appeler avant de dire « je ne sais pas faire » ou de t'arrêter sur un site. Nom inconnu : tu reçois les fiches proches.",
+    input_schema: { type: "object", properties: { nom: { type: "string", description: "Nom de la plateforme, de la mutuelle ou du verrier" } }, required: ["nom"], additionalProperties: false },
   },
   {
     name: "signaler_blocage_technique",
@@ -1939,6 +1948,7 @@ Tu t'appelles Miya. Écris toujours en français, y compris tes courtes phrases 
 
 Règles :
 - Fais exactement la mission, rien d'autre. N'invente aucune donnée.
+${CONSIGNE_CONSULTER_FICHE}
 ${createur ? `- Dès que tu ne sais pas où cliquer, qu'une information manque ou que tu as un doute avant une validation,
   appelle demander_prise_en_main : l'opticien te montre en direct et tu apprends pour la prochaine fois.
   N'utilise besoin_humain que s'il est impossible de continuer même avec son aide.` : `- L'opticien n'est PAS là pour te former à naviguer sur les sites. Deux cas seulement :
@@ -2391,6 +2401,18 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
               finally { await onglet.close().catch(() => {}); }
             } else { texte = "Ce document n'a ni PDF ni adresse lisible."; erreur = true; }
             journal.push({ t: new Date().toISOString(), texte: `Consulte la documentation « ${doc.titre} »` });
+            break;
+          }
+          case "consulter_fiche": {
+            // Lecture seule du catalogue commun (lib/robot-consulter-fiche.ts) : aucune donnée d'accès, rien d'un autre magasin
+            const nomFiche = String(a.input.nom ?? "").trim().slice(0, 120);
+            if (!nomFiche) { texte = "Donne le nom de la plateforme, de la mutuelle ou du verrier."; erreur = true; break; }
+            const lue = await consulterFiche(db, { ownerId: m.owner_id, nom: nomFiche })
+              .catch(() => ({ texte: "La fiche n'a pas pu être lue : continue avec ce que tu as.", documents: [], fiche: null }));
+            // Sa documentation rejoint la liste de lire_documentation (sans doublon)
+            for (const d of lue.documents) if (!catalogue.documents.some((x) => x.id === d.id)) catalogue.documents.push(d);
+            texte = lue.texte;
+            journal.push({ t: new Date().toISOString(), texte: lue.fiche ? `Consulte la fiche « ${lue.fiche.nom} »` : `Cherche la fiche « ${nomFiche} »` });
             break;
           }
           case "signaler_blocage_technique": {
