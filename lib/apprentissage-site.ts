@@ -1,17 +1,19 @@
-// Apprendre en faisant : sur un site pas encore appris (lib/robot-confirmation.ts), les gestes que Miya y fait pendant
-// une mission réussie deviennent une proposition d'étapes pour la version de ce site, gardée dans
-// missions.resultat.apprentissage_site. La créatrice la relit sur la page de la version (« Ce que Miya a retenu en faisant
+// Apprendre en faisant : sur un site pas encore appris (lib/robot-confirmation.ts), Miya fait l'opération elle-même,
+// envoi compris quand les réglages du magasin le permettent, et les gestes qu'elle y fait pendant une mission réussie
+// deviennent une proposition d'étapes pour la version de ce site, gardée dans missions.resultat.apprentissage_site. La créatrice la relit sur la page de la version (« Ce que Miya a retenu en faisant
 // le dossier … ») et la valide (« Valider l'apprentissage ») : rien n'est jamais publié ni écrit tout seul.
 // Aucune donnée du client : les valeurs saisies ne sont jamais notées (« l'information du dossier »), le nom du client,
 // les numéros, les dates et les montants sont masqués. Fonctions pures, utilisées par le robot et par le site.
 import { memePlateforme } from "./facturation-portail";
-import type { SiteAApprendre } from "./robot-confirmation";
+import { siteAApprendreSous, type SiteAApprendre } from "./robot-confirmation";
 
 export type EtapeApprise = { plateforme: string; texte: string };
 export type ApprentissageSite = {
   plateforme: string; action_id: string | null; action: string | null; version_id: string | null; fiche: string | null;
   etapes: string[]; le: string;
-  /** Un « Je valide ? » a réellement servi pendant cette mission (« Valider », puis le dernier clic fait). */
+  /** Miya a fait elle-même l'envoi (clic qui engage, permis par les réglages du magasin) sur ce site pendant la mission. */
+  envoi_fait?: boolean;
+  /** Anciennes missions : un « Je valide ? » avait servi (« Valider », puis le dernier clic fait). Lu, plus jamais écrit. */
   envoi_valide?: boolean;
   /** Validée par la créatrice : la proposition est devenue les étapes de la version. */
   valide_le?: string;
@@ -30,7 +32,7 @@ export function ajouterEtape(liste: EtapeApprise[], e: EtapeApprise): void {
   liste.push({ plateforme: e.plateforme, texte: t });
 }
 
-/** Les gestes gardés le temps d'une attente de « Je valide ? » (missions.donnees.etapes_apprises), relus à la reprise. */
+/** Les gestes gardés le temps d'une pause de la mission (missions.donnees.etapes_apprises), relus à la reprise. */
 export function etapesApprisesDe(brut: unknown): EtapeApprise[] {
   const liste: EtapeApprise[] = [];
   for (const x of Array.isArray(brut) ? brut : []) {
@@ -95,7 +97,7 @@ export function masquer(t: string, mots: readonly string[]): string {
  * (sinon une version recevrait les gestes d'une autre action).
  */
 export function apprentissagesDeMission(sites: readonly SiteAApprendre[], etapes: readonly EtapeApprise[], mots: readonly string[], le: string,
-  o: { envoiValide?: boolean } = {}): ApprentissageSite[] {
+  o: { /** Les sites (noms) où Miya a fait un envoi qui engage pendant la mission. */ envoisSur?: readonly string[] } = {}): ApprentissageSite[] {
   const vus = new Set<string>();
   const r: ApprentissageSite[] = [];
   for (const s of sites) {
@@ -105,10 +107,29 @@ export function apprentissagesDeMission(sites: readonly SiteAApprendre[], etapes
     if (actions.size > 1) continue;
     const liste = etapes.filter((e) => e.plateforme === s.plateforme).map((e) => masquer(e.texte, mots)).filter((x) => x.replace(/[…\s]/g, ""));
     if (!liste.length) continue;
+    const envoi = (o.envoisSur ?? []).some((nom) => !!siteAApprendreSous([s], { nom }, null));
     r.push({ plateforme: s.plateforme, action_id: s.action_id ?? null, action: s.action ?? null, version_id: s.version_id ?? null, fiche: s.fiche ?? null,
-      etapes: liste, le, ...(o.envoiValide ? { envoi_valide: true } : {}) });
+      etapes: liste, le, ...(envoi ? { envoi_fait: true } : {}) });
   }
   return r;
+}
+
+/** Les genres de sites dont une proposition devient la version d'une fiche de La norme : plateformes et mutuelles. */
+const GENRES_FICHE = new Set(["portail_mutuelle", "plateforme", "mutuelle"]);
+
+/**
+ * Tâche « à former » (donnees.a_former, lancée par la créatrice sur son dossier) : Miya la fait seule, et son site
+ * principal, quand c'est une plateforme ou une mutuelle pas déjà « à apprendre », l'est aussi pour cette tâche : les
+ * gestes qu'elle y fait deviennent une proposition d'étapes sur la page de la tâche. null : rien à ajouter.
+ */
+export function siteAFormer(o: {
+  aFormer: boolean; connus: readonly SiteAApprendre[];
+  site: { nom?: string | null; url?: string | null; type?: string | null }; tache: { id: string | null; titre?: string | null };
+}): SiteAApprendre | null {
+  const nom = texte(o.site.nom);
+  if (!o.aFormer || !nom || !GENRES_FICHE.has(texte(o.site.type))) return null;
+  if (siteAApprendreSous(o.connus, o.site, o.site.url)) return null;
+  return { plateforme: nom, noms: [nom], action_id: o.tache.id, action: texte(o.tache.titre) || null };
 }
 
 /** Les propositions gardées dans le résultat d'une mission (missions.resultat.apprentissage_site). */
@@ -121,6 +142,7 @@ export function apprentissagesDe(resultat: unknown): ApprentissageSite[] {
     return [{
       plateforme: texte(o.plateforme), action_id: texte(o.action_id) || null, action: texte(o.action) || null,
       version_id: texte(o.version_id) || null, fiche: texte(o.fiche) || null, etapes, le: texte(o.le),
+      ...(o.envoi_fait === true ? { envoi_fait: true } : {}),
       ...(o.envoi_valide === true ? { envoi_valide: true } : {}),
       ...(texte(o.valide_le) ? { valide_le: texte(o.valide_le) } : {}),
     }];

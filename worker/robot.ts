@@ -54,7 +54,7 @@ import {
   confirmationAuDemarrage, confirmationDe, confirmationEnFin, confirmationUtilisee, siteAApprendreSous, sitesAApprendreDe, valideeAncienne,
   type Confirmation,
 } from "../lib/robot-confirmation";
-import { ajouterEtape, apprentissagesDeMission, etapesApprisesDe, motsDuClient, nomsDesChamps, texteDuClic, type EtapeApprise } from "../lib/apprentissage-site";
+import { ajouterEtape, apprentissagesDeMission, etapesApprisesDe, motsDuClient, nomsDesChamps, siteAFormer, texteDuClic, type EtapeApprise } from "../lib/apprentissage-site";
 import { etapeDeLaQuestion, rappelQuestion, suiteAttente, textesQuestion, type Question } from "../lib/robot-question";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
 import { CONSIGNE_CONSULTER_FICHE, consulterFiche } from "../lib/robot-consulter-fiche";
@@ -685,6 +685,10 @@ async function executerMission(m: MissionAvecBail) {
   const etapesApprises: EtapeApprise[] = demo ? [] : etapesApprisesDe(donnees.etapes_apprises);
   delete donnees.etapes_apprises;
   const parcours = typeof donnees.savoir_faire_id === "string" ? donnees.savoir_faire_id : null;
+  // Tâche « à former » lancée par la créatrice : Miya la fait seule, et ses gestes sur son site principal (plateforme ou
+  // mutuelle) deviennent eux aussi une proposition d'étapes pour cette tâche
+  const aFormer = demo ? null : siteAFormer({ aFormer: donnees.a_former === true, connus: sitesAApprendre, site: acces, tache: { id: parcours, titre: m.titre } });
+  if (aFormer) sitesAApprendre.push(aFormer);
   const validationReprise = validationALaReprise(donnees.validation_geste, new Date().toISOString());
   if (validationReprise.change && !demo) {
     // L'opticien a relancé lui-même la mission arrêtée pour validation : noté avant tout, pour cette opération seulement
@@ -2626,15 +2630,16 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       prepare: rienParti, tente: !rienParti && (gestesEngages.length > 0 || annonceEnvoi),
       preuve: statut === "terminee" ? preuve : null,
     });
-    // Apprendre en faisant : mission réussie, les gestes faits sur le site pas encore appris deviennent une proposition
-    // d'étapes pour sa version (relue puis validée par la créatrice ; rien n'est publié ni écrit dans une action)
+    // Apprendre en faisant : mission réussie, les gestes faits sur le site pas encore appris (envoi compris, fait par Miya
+    // elle-même) deviennent une proposition d'étapes pour sa version (relue puis validée par la créatrice ; rien n'est
+    // publié ni écrit dans une action)
     let apprises: ReturnType<typeof apprentissagesDeMission> = [];
     if (statut === "terminee" && etapesApprises.length) {
       const { data: d } = m.dossier_id
         ? await db.from("dossiers").select("titre, champs").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle()
         : { data: null };
       apprises = apprentissagesDeMission(sitesAApprendre, etapesApprises,
-        motsDuClient(d?.titre as string | undefined, ...nomsDesChamps(d?.champs)), maintenant, { envoiValide: confirmation?.etat === "utilisee" });
+        motsDuClient(d?.titre as string | undefined, ...nomsDesChamps(d?.champs)), maintenant, { envoisSur: gestesEngages.filter((g) => g.sur).map((g) => g.site) });
     }
     const repriseFin = statut !== "terminee"
       ? memoriserReprise(finRetenue?.resume ?? humain ?? "Arrêt ou échec en cours de mission", { journal, telecharges, consignes, sensibles, tours: toursFaits, gestes: gestesReprise, du_logiciel: duLogiciel })

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   ajouterEtape, apprentissagesDe, apprentissagesDeMission, etapesAEcrire, etapesApprisesDe, masquer, motsDuClient, nomsDesChamps, pourLaPage,
-  resultatValide, texteDuClic, type EtapeApprise,
+  resultatValide, siteAFormer, texteDuClic, type EtapeApprise,
 } from "../lib/apprentissage-site";
 import type { SiteAApprendre } from "../lib/robot-confirmation";
 
@@ -85,15 +85,40 @@ test("relecture : plusieurs actions sans étapes sur le même site : aucune prop
   const a16: SiteAApprendre = { ...a15, action_id: "a16", action: "Suivre la demande" };
   const etapes: EtapeApprise[] = [{ plateforme: "SP Santé", texte: "Cliquer sur « Envoyer la demande »" }, { plateforme: "SP Santé", texte: "Cliquer sur « Suivi des demandes »" }];
   assert.deepEqual(apprentissagesDeMission([a15, a16], etapes, [], LE), []);
-  // Une seule action : la proposition, avec « envoi validé » seulement si un « Je valide ? » a servi
+  // Une seule action : la proposition, avec « envoi fait » seulement si Miya a fait un envoi sur ce site
   const [p] = apprentissagesDeMission([a15], etapes, [], LE);
-  assert.equal(p.envoi_valide, undefined);
-  const [q] = apprentissagesDeMission([a15], etapes, [], LE, { envoiValide: true });
-  assert.equal(q.envoi_valide, true);
-  assert.equal(apprentissagesDe({ apprentissage_site: [q] })[0].envoi_valide, true);
+  assert.equal(p.envoi_fait, undefined);
+  assert.equal(apprentissagesDeMission([a15], etapes, [], LE, { envoisSur: ["MyEasy"] })[0].envoi_fait, undefined);
+  const [q] = apprentissagesDeMission([a15], etapes, [], LE, { envoisSur: [a15.plateforme] });
+  assert.equal(q.envoi_fait, true);
+  assert.equal(apprentissagesDe({ apprentissage_site: [q] })[0].envoi_fait, true);
 });
 
-test("relecture : les gestes d'avant l'attente de « Je valide ? » sont repris", () => {
+test("ancienne mission : « envoi validé » d'une proposition déjà écrite reste lu", () => {
+  const ancienne = { plateforme: "SP Santé", action_id: "a15", action: null, version_id: null, fiche: null, etapes: ["Cliquer sur « Envoyer »"], le: LE, envoi_valide: true };
+  assert.equal(apprentissagesDe({ apprentissage_site: [ancienne] })[0].envoi_valide, true);
+});
+
+test("tâche « à former » : son site principal (plateforme ou mutuelle) est appris en faisant, pour cette tâche", () => {
+  const sp = { nom: "SP Santé", url: "https://www.spsante.fr/opticiens", type: "portail_mutuelle" };
+  const tache = { id: "t1", titre: "Envoyer la facture" };
+  assert.deepEqual(siteAFormer({ aFormer: true, connus: [], site: sp, tache }),
+    { plateforme: "SP Santé", noms: ["SP Santé"], action_id: "t1", action: "Envoyer la facture" });
+  // Pas une tâche à former, ou déjà à apprendre (règle écrite par le site) : rien de plus
+  assert.equal(siteAFormer({ aFormer: false, connus: [], site: sp, tache }), null);
+  assert.equal(siteAFormer({ aFormer: true, connus: [{ plateforme: "SP Santé", noms: ["SP Santé"] }], site: sp, tache }), null);
+  // Logiciel ou messagerie du magasin : aucune fiche où écrire la proposition
+  assert.equal(siteAFormer({ aFormer: true, connus: [], site: { nom: "MyEasy", url: "https://login.myeasyoptic.com", type: "logiciel" }, tache }), null);
+  assert.equal(siteAFormer({ aFormer: true, connus: [], site: { nom: "Messagerie", url: "https://mail.example", type: "email" }, tache }), null);
+  // Les gestes faits sur ce site deviennent la proposition de la tâche, envoi compris
+  const etapes: EtapeApprise[] = [{ plateforme: "SP Santé", texte: "Cliquer sur « Facturation »" }, { plateforme: "SP Santé", texte: "Cliquer sur « Transmettre »" }];
+  const [p] = apprentissagesDeMission([siteAFormer({ aFormer: true, connus: [], site: sp, tache })!], etapes, [], LE, { envoisSur: ["SP Santé"] });
+  assert.equal(p.action_id, "t1");
+  assert.equal(p.envoi_fait, true);
+  assert.deepEqual(p.etapes, ["Cliquer sur « Facturation »", "Cliquer sur « Transmettre »"]);
+});
+
+test("relecture : les gestes d'avant une pause de la mission sont repris", () => {
   assert.deepEqual(etapesApprisesDe([{ plateforme: "SP Santé", texte: "Ouvrir le site SP Santé" }, { plateforme: "", texte: "x" }, "n'importe quoi"]),
     [{ plateforme: "SP Santé", texte: "Ouvrir le site SP Santé" }]);
   assert.deepEqual(etapesApprisesDe(undefined), []);

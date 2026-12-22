@@ -11,8 +11,8 @@ const date = (iso: string) => {
 };
 
 /**
- * Apprendre en faisant : ce que Miya a retenu en faisant un vrai dossier sur un site pas encore appris
- * (lib/apprentissage-site.ts), avec le même « Valider l'apprentissage » que la démonstration. Rien n'est publié.
+ * Apprendre en faisant : ce que Miya a retenu en faisant elle-même, jusqu'à l'envoi, un vrai dossier sur un site pas
+ * encore appris (lib/apprentissage-site.ts), avec le même « Valider l'apprentissage » que la démonstration. Rien n'est publié.
  */
 export function ApprentissageEnFaisant({ pageId, propositions, note = false }: { pageId: string; propositions: PropositionFaite[]; note?: boolean }) {
   if (!propositions.length && !note) return null;
@@ -21,15 +21,15 @@ export function ApprentissageEnFaisant({ pageId, propositions, note = false }: {
       {/* Séparation des magasins : ce que Miya fait sur les dossiers d'un autre magasin n'est montré nulle part */}
       <p className="muted">
         Seules les missions faites sur vos propres dossiers apparaissent ici : ce que Miya fait sur les dossiers des autres
-        magasins ne vous est jamais proposé. Pour eux, elle redemande « Je valide ? » avant chaque envoi tant que ce site
-        n’est pas appris.
+        magasins ne vous est jamais proposé. Sur un site pas encore appris, Miya fait l’opération seule, envoi compris quand
+        les réglages du magasin le permettent, et vous propose ses étapes ici.
       </p>
       {propositions.map((p) => (
         <div key={`${p.missionId}-${p.a.plateforme}`} className="stack apprise-en-faisant">
           <h3>Ce que Miya a retenu en faisant le dossier {p.client}</h3>
           <p className="muted">
             Sur {p.a.plateforme}{p.a.action ? `, pour « ${p.a.action} »` : ""}{date(p.a.le)}.{" "}
-            {p.a.envoi_valide ? "L’envoi a été validé (« Je valide ? »), puis Miya l’a fait." : "Aucun envoi validé pendant cette mission : relisez ces étapes, elles s’arrêtent peut-être avant l’envoi."}
+            {p.a.envoi_fait || p.a.envoi_valide ? "Miya a fait l’envoi elle-même pendant cette mission." : "Aucun envoi fait pendant cette mission : relisez ces étapes, elles s’arrêtent peut-être avant l’envoi."}
             {" "}Les valeurs saisies, les choix dans les listes, les noms, les numéros, les dates et les montants sont masqués : relisez quand même chaque ligne avant de valider.
           </p>
           <ol>{p.a.etapes.map((e, i) => <li key={i}>{e}</li>)}</ol>
