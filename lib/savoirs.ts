@@ -236,7 +236,7 @@ export async function missionDepuisSavoir(
      */ pointDeDepart?: { actionsFaites: number; consigne: string };
     /**
      * Tâche non publiée lancée par la créatrice sur son dossier (« à former ») : la consigne d'apprentissage EN TÊTE
-     * des instructions et donnees.a_former (le robot demande « Je valide ? » avant chaque envoi, sur tous les sites).
+     * des instructions et donnees.a_former (Miya la fait seule, selon les autorisations du magasin ; ses gestes deviennent une proposition).
      */ aFormer?: boolean;
   } = {},
 ) {
@@ -297,7 +297,7 @@ export async function missionDepuisSavoir(
     : null;
   for (const id of sitesDossier?.ids ?? []) autresSet.add(id);
   // Site du dossier qu'aucune version n'a appris, dont le magasin a l'accès : « suivez sa fiche » en tête des instructions,
-  // et la règle dans donnees pour le garde-fou du robot (« Je valide ? » avant le clic qui envoie)
+  // et la règle dans donnees (ce que Miya y fait devient une proposition d'étapes ; aucune question en plus)
   const apprendre = sitesDossier ? await sitesAApprendrePourMission(db, complete?.nonAppris, sitesDossier.trouves, reponses) : null;
   // Mission de facturation : la messagerie du magasin, pour envoyer la facture (sauf « Je m'en occupe » pour cet envoi)
   const autres = await autresAvecMessagerie(db, ownerId, {

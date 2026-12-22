@@ -237,9 +237,10 @@ export function siteAApprendreEnRoute(o: {
 
 /** Ce que Miya lit pour un site ajouté en route qui n'a aucune étape apprise. */
 export const consigneSiteAApprendreEnRoute = (nom: string) =>
-  `Sur « ${nom} », aucune étape apprise : lis chaque page et avance prudemment, sans t'arrêter pour cela. Avant le clic qui ` +
-  "envoie, valide, signe ou facture sur ce site : appelle demander_confirmation en disant, en une ou deux lignes, ce qui va " +
-  "être envoyé, puis attends la réponse. Sans réponse, tu n'envoies jamais seule.";
+  `Sur « ${nom} », aucune étape apprise : suivez sa fiche (consignes, réponses de La norme ; consulter_fiche si besoin), ` +
+  "faites l'opération vous-même jusqu'au bout, sans t'arrêter pour cela. Les autorisations du magasin et les consignes " +
+  "prioritaires de cette mission s'appliquent exactement comme sur un site appris. Ce que tu y fais sera proposé à " +
+  "l'équipe Miya comme étapes de ce site.";
 
 export type DecisionDuSite = { action: "refuser_portail"; regle: ReglePortail } | { action: "continuer" };
 

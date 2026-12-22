@@ -414,17 +414,15 @@ export function blocDemande(o: {
 }
 
 /**
- * Tâche non publiée lancée par la créatrice sur un dossier de son magasin : écrite EN TÊTE des instructions. Le robot
- * en service n'a pas d'autre moyen sûr de s'arrêter avant l'envoi que demander_prise_en_main (une attente de
- * validation se termine seule au bout de quelques minutes) : c'est donc lui qui est demandé.
+ * Tâche non publiée lancée par la créatrice sur un dossier de son magasin : écrite EN TÊTE des instructions. Miya la
+ * fait seule, jusqu'au bout (22/12, « totalement autonome ») : les autorisations du magasin jugent chaque envoi comme
+ * pour une tâche publiée, et ses gestes deviennent une proposition d'étapes que la créatrice valide.
  */
 export const CONSIGNE_A_FORMER =
-  "TÂCHE EN APPRENTISSAGE — consigne prioritaire, plus forte que la procédure et les autorisations ci-dessous : cette tâche n'est pas encore publiée, " +
-  "la créatrice de Miya la lance sur ce dossier pour que tu l'apprennes. Avant chaque clic qui envoie, valide, signe, transmet, commande ou facture, " +
-  "arrête-toi sur le dernier écran sans cliquer, prends une capture, puis appelle demander_confirmation en disant en une ou deux lignes ce qui va partir, " +
-  "et attends la réponse : « Valider » : fais ce clic une seule fois ; « Ne pas valider » : n'envoie rien. Si l'outil demander_confirmation n'existe pas, " +
-  "appelle demander_prise_en_main avec ce qui va partir et laisse la créatrice faire ce dernier clic elle-même ; si elle te rend la main sans l'avoir fait, " +
-  "ne clique pas : appelle besoin_humain. Sans réponse, tu attends : tu n'envoies jamais seule. Ce que le magasin a réglé sur « Je m'en occupe » reste interdit.";
+  "TÂCHE À FORMER — cette tâche n'est pas encore publiée : la créatrice de Miya la lance sur ce dossier pour que tu l'apprennes en la faisant. " +
+  "Aucune étape apprise : suivez sa fiche (consignes, réponses de La norme), faites l'opération vous-même jusqu'au bout, avec la procédure " +
+  "ci-dessous et ce que tu lis à l'écran. Les autorisations du magasin et les consignes prioritaires de cette mission s'appliquent comme pour " +
+  "une tâche publiée : ce que le magasin a réglé sur « Je m'en occupe » reste interdit. Tes gestes deviendront une proposition d'étapes que la créatrice validera.";
 
 /** Les consignes prioritaires écrites EN TÊTE des instructions (« Préparer sans envoyer », date de départ). */
 export function enTete(o: { sansEnvoi: boolean; lancement?: string | null }): string {

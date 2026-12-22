@@ -70,18 +70,18 @@ export function consigneSitesAApprendre(sites: readonly SiteAApprendre[], fiches
   const parties: string[] = [`${DEBUT} ${liste} (règle de Miya : elle passe avant les étapes de la procédure ci-dessous).`];
   for (const nom of noms) {
     const actions = [...new Set(sites.filter((s) => s.plateforme === nom).map((s) => texte(s.action)).filter(Boolean))];
-    parties.push(`Sur ${nom}, aucune étape apprise : suivez sa fiche${actions.length ? ` (pour ${actions.map((a) => `« ${a} »`).join(", ")})` : ""}.`);
+    parties.push(`Sur ${nom}, aucune étape apprise : suivez sa fiche (consignes, réponses de La norme), faites l'opération vous-même jusqu'au bout` +
+      `${actions.length ? ` (pour ${actions.map((a) => `« ${a} »`).join(", ")})` : ""}.`);
     const lignes = fiches[nom] ?? [];
     parties.push(lignes.length ? `Ce que dit la fiche de ${nom} :\n${lignes.join("\n")}` : `La fiche de ${nom} ne dit rien de plus : suis la procédure ci-dessous et ce que tu lis à l'écran.`);
   }
   parties.push(
     `L'accès à ${liste} est dans les sites de cette mission : ne t'arrête pas parce qu'aucune étape n'est écrite pour ce site. ` +
-      "Ouvre-le avec ouvrir_site, lis chaque page et avance prudemment.",
-    `Avant le clic qui envoie, valide, signe ou facture sur ${liste} : appelle demander_confirmation en disant, en une ou deux lignes, ` +
-      "ce qui va être envoyé, puis attends la réponse. « Valider » : fais ce clic une seule fois, puis continue. « Ne pas valider » : " +
-      "n'envoie rien. Sans réponse, tu n'envoies jamais seule. Si l'outil demander_confirmation n'existe pas, appelle " +
-      "demander_prise_en_main avec ce qui va être envoyé et laisse l'opticien faire ce dernier clic ; s'il te rend la main sans " +
-      "l'avoir fait (ou si le délai passe), ne clique pas : appelle besoin_humain.",
+      "Ouvre-le avec ouvrir_site, lis chaque page et fais l'opération toi-même jusqu'au bout, avec la fiche, la procédure ci-dessous " +
+      "et ce que tu lis à l'écran.",
+    `Sur ${liste}, les autorisations du magasin et les consignes prioritaires de cette mission s'appliquent exactement comme sur ` +
+      "un site appris : aucune autre attente avant d'envoyer, de valider, de signer ou de facturer. Ce que tu y fais sera proposé " +
+      "à l'équipe Miya comme étapes de ce site.",
     FIN,
   );
   return parties.join("\n");

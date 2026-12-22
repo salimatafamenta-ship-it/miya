@@ -81,13 +81,14 @@ test("ce que Miya sait du site ouvert en route : chargé comme au départ, sans 
   assert.ok(savoirsNouveaux("Y", { procedures: longues, lecons: [], consignes: [], documents: [] }, deja).texte.length < 9_000);
 });
 
-test("site pas encore appris ouvert en route : plateforme sans aucune procédure → « Je valide ? » comme au départ", () => {
+test("site pas encore appris ouvert en route : plateforme sans aucune procédure → suivre sa fiche et faire l'opération seule, comme au départ", () => {
   const sp = { nom: "SP Santé", url: "https://www.spsante.fr/opticiens", type: "portail_mutuelle" };
   assert.deepEqual(siteAApprendreEnRoute({ cible: sp, connus: [], procedures: 0 }), { plateforme: "SP Santé", noms: ["SP Santé"] });
   assert.equal(siteAApprendreEnRoute({ cible: sp, connus: [], procedures: 2 }), null, "procédure apprise : les réglages du magasin seuls");
   assert.equal(siteAApprendreEnRoute({ cible: sp, connus: [{ plateforme: "SP Santé", noms: ["SP Santé"] }], procedures: 0 }), null, "déjà déclaré par le site");
   assert.equal(siteAApprendreEnRoute({ cible: { nom: "Essilor", url: "https://e.example", type: "verrier" }, connus: [], procedures: 0 }), null);
-  assert.match(consigneSiteAApprendreEnRoute("SP Santé"), /demander_confirmation/);
+  assert.match(consigneSiteAApprendreEnRoute("SP Santé"), /aucune étape apprise : suivez sa fiche \(consignes, réponses de La norme ; consulter_fiche si besoin\), faites l'opération vous-même jusqu'au bout/);
+  assert.doesNotMatch(consigneSiteAApprendreEnRoute("SP Santé"), /demander_confirmation|demander_prise_en_main|Je valide|n'envoies jamais seule/);
 });
 
 test("garde-fous du site : seule la règle du portail, pour un site ouvert en route comme au départ ; un site pas encore appris ne retient rien", () => {

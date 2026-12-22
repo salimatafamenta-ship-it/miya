@@ -56,8 +56,11 @@ test("chercher une tâche : sans accents ni majuscules, chaque mot compte", () =
   assert.ok(tacheCorrespond("Commander les verres", "  "));
 });
 
-test("à former : la consigne d'apprentissage demande avant chaque envoi, sans jamais envoyer seule", () => {
-  assert.match(CONSIGNE_A_FORMER, /demander_prise_en_main/);
-  assert.match(CONSIGNE_A_FORMER, /n'envoies jamais seule/);
+test("à former : Miya fait la tâche seule jusqu'au bout, selon les autorisations du magasin, et ses gestes deviennent une proposition", () => {
+  assert.match(CONSIGNE_A_FORMER, /faites l'opération vous-même jusqu'au bout/);
+  assert.match(CONSIGNE_A_FORMER, /suivez sa fiche \(consignes, réponses de La norme\)/);
+  assert.match(CONSIGNE_A_FORMER, /Les autorisations du magasin et les consignes prioritaires de cette mission s'appliquent/);
   assert.match(CONSIGNE_A_FORMER, /Je m'en occupe/);
+  assert.match(CONSIGNE_A_FORMER, /proposition d'étapes/);
+  assert.doesNotMatch(CONSIGNE_A_FORMER, /TÂCHE EN APPRENTISSAGE|demander_confirmation|demander_prise_en_main|Je valide|n'envoies jamais seule|plus forte que/);
 });

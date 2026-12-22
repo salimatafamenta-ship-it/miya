@@ -95,7 +95,7 @@ test("relecture : action lancée seule (« Autres tâches ») : suivie dans la v
   assert.deepEqual(apprise?.versions, ["Envoyer la facture à la mutuelle → SP Santé"]);
   assert.deepEqual(apprise?.nonAppris, []);
   assert.ok(apprise?.sites.includes("SP Santé"));
-  // Version vide : les étapes de l'action, et SP Santé à apprendre (« Je valide ? »)
+  // Version vide : les étapes de l'action, et SP Santé à apprendre (sa fiche, et une proposition d'étapes)
   const vide = await procedureComplete(parcours([]), "a28", CHOIX);
   assert.match(vide?.procedure ?? "", /Envoyer la facture/);
   assert.deepEqual(vide?.nonAppris.map((x) => x.plateforme), ["SP Santé"]);
@@ -127,11 +127,12 @@ test("instructions : « Sur SP Santé, aucune étape apprise : suivez sa fiche �
   const fiches = { "SP Santé": ["- Pièces à joindre : Facture, accord"] };
   const t = instructionsAvecSitesAApprendre("Procédure : envoyer la facture.", [SP], fiches);
   assert.match(t.split("\n")[0], /^CONSIGNE PRIORITAIRE — site pas encore appris « SP Santé »/);
-  assert.match(t, /Sur SP Santé, aucune étape apprise : suivez sa fiche \(pour « Envoyer la facture à la mutuelle »\)\./);
+  assert.match(t, /Sur SP Santé, aucune étape apprise : suivez sa fiche \(consignes, réponses de La norme\), faites l'opération vous-même jusqu'au bout \(pour « Envoyer la facture à la mutuelle »\)\./);
   assert.match(t, /Ce que dit la fiche de SP Santé :\n- Pièces à joindre : Facture, accord/);
   assert.match(t, /ne t'arrête pas parce qu'aucune étape n'est écrite/);
-  assert.match(t, /demander_confirmation/);
-  assert.match(t, /Si l'outil demander_confirmation n'existe pas, appelle demander_prise_en_main/);
+  // Miya fait l'envoi seule, selon les autorisations du magasin : aucune question, aucune prise en main pour cela
+  assert.match(t, /les autorisations du magasin et les consignes prioritaires de cette mission s'appliquent exactement comme sur un site appris/);
+  assert.doesNotMatch(t, /demander_confirmation|demander_prise_en_main|Je valide|Valider|n'envoies jamais seule/);
   assert.ok(t.endsWith("Procédure : envoyer la facture."));
   // Rejouable : le bloc n'est jamais en double ; liste vide = bloc retiré
   assert.equal(instructionsAvecSitesAApprendre(t, [SP], fiches), t);

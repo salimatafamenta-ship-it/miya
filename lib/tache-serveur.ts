@@ -147,7 +147,7 @@ export async function creerMissionTache(
     suite?: boolean; maintenant?: Date;
     /**
      * Compte de la créatrice (rôle vérifié par l'appelant) : une de SES tâches non publiées peut être lancée sur un
-     * dossier de son magasin, « à former » (elle demande avant chaque envoi). Jamais pour une tâche du magasin.
+     * dossier de son magasin, « à former » (Miya la fait seule, ses gestes deviennent une proposition). Jamais pour une tâche du magasin.
      */
     createur?: boolean;
   } = {},
@@ -234,7 +234,7 @@ export async function creerMissionTache(
     ? await sitesDuDossierPourMission(db, ownerId, { noms: duDossier.noms, parametres, dejaPris: [choix.acces.id, ...autres] })
     : null;
   for (const id of sitesDossier?.ids ?? []) autres.add(id);
-  // Site du dossier qu'aucune version n'a appris, dont le magasin a l'accès : « suivez sa fiche » et « Je valide ? »
+  // Site du dossier qu'aucune version n'a appris, dont le magasin a l'accès : « suivez sa fiche », Miya fait l'opération elle-même
   const apprendre = sitesDossier ? await sitesAApprendrePourMission(db, complete?.nonAppris, sitesDossier.trouves, reponsesFiches) : null;
   const instant = (o.maintenant ?? new Date()).toISOString();
   const { ligne, prevue, lancement: lancementEcrit } = ligneMissionTache({

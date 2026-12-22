@@ -78,7 +78,7 @@ function etat(o: Partial<EtatEnRoute> = {}): EtatEnRoute {
 }
 const sp = { id: "sp", nom: "SP Santé", url: "https://www.spsante.fr/opticiens", type: "portail_mutuelle" };
 
-test("site ouvert en route : une procédure d'une autre action ne suffit pas, « Je valide ? » pour la facture, comme au départ", async () => {
+test("site ouvert en route : une procédure d'une autre action ne suffit pas, site pas encore appris pour la facture, comme au départ", async () => {
   const { db, appels } = fauxClient(base());
   const e = etat();
   const texte = await ajouterSiteEnRoute(db, e, sp);
@@ -89,7 +89,8 @@ test("site ouvert en route : une procédure d'une autre action ne suffit pas, «
   });
   assert.deepEqual(e.donnees.sites_a_apprendre, e.sitesAApprendre);
   assert.match(texte, /Procédures apprises sur ce site/);
-  assert.match(texte, /demander_confirmation/);
+  assert.match(texte, /aucune étape apprise : suivez sa fiche/);
+  assert.doesNotMatch(texte, /demander_confirmation|Je valide/);
   // La mission garde le site et la liste des sites à apprendre
   const maj = appels.find((a) => a.table === "missions" && a.op === "update");
   assert.deepEqual((maj?.valeur as { autres_acces_ids: string[] }).autres_acces_ids, ["sp"]);
@@ -106,13 +107,13 @@ test("site ouvert en route : une procédure d'une autre action ne suffit pas, «
   assert.deepEqual(auDepart.map((s) => [s.action_id, s.version_id]), [[FACT, "v-fact-sp"]]);
 });
 
-test("site ouvert en route : toutes les versions des actions de la mission ont leurs étapes → rien à confirmer en plus", async () => {
+test("site ouvert en route : toutes les versions des actions de la mission ont leurs étapes → pas de consigne de site à apprendre", async () => {
   const appris = versions.map((v) => (v.methode_id === "v-fact-sp" ? { ...v, methode_id: "v-pec-sp" } : v));
   const { db } = fauxClient(base({ liens: appris }));
   const e = etat();
   const texte = await ajouterSiteEnRoute(db, e, sp);
   assert.equal(e.sitesAApprendre.length, 0);
-  assert.doesNotMatch(texte, /demander_confirmation/);
+  assert.doesNotMatch(texte, /aucune étape apprise/);
 });
 
 test("site ouvert en route : versions illisibles → jugement par les procédures (aucune : à apprendre, avec l'action de la mission si connue)", async () => {
