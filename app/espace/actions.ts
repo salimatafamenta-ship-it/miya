@@ -51,6 +51,8 @@ import { creerTache, fermerTachesDeMission } from "@/lib/taches-ecriture";
 import { regleeDite } from "@/lib/fiche-dossier";
 import { champsAvecEtapeChangee, completerFormulaire, lireDelaiDepart, MESSAGE_MIYA_AU_TRAVAIL, messageMissionsEnAttente, pasAvantDe, MISSIONS_NON_COMMENCEES, noteChangement, pieceDejaLa, raisonRemplacement, repartirMissions, tacheAConfirmer, MESSAGE_TACHE_A_CONFIRMER, titreApresChangement } from "@/lib/changer-tache";
 import { lireDossierAChanger, refusOperationSurDossier, type DossierLu } from "@/lib/changer-tache-serveur";
+import { champsAvecFaitsDuMoment } from "@/lib/etape-manuelle";
+import { faitsPourEtapeManuelle } from "@/lib/etape-manuelle-serveur";
 import { pagesVisibles } from "@/lib/vente-formulaire";
 import { appliquerSaisies, valeurAffichee } from "@/lib/champs-dossier";
 import { lireChampsDossier } from "@/lib/champs-dossier-serveur";
@@ -749,7 +751,11 @@ export async function changerEtape(form: FormData) {
   const { data: d } = await supabase.from("dossiers").select("etape, champs").eq("id", id).maybeSingle();
   if (!d || d.etape === etape) return;
   // Dossier avec une vente : le changement est noté, la fiche propose alors la tâche qui entre à cette étape
-  const champs = champsAvecEtapeChangee(d.champs, d.etape, etape, "opticien", new Date());
+  const venteNotee = champsAvecEtapeChangee(d.champs, d.etape, etape, "opticien", new Date());
+  // Les faits du moment (demandes, commande, factures, paiements) sont comptés comme vus : le suivi de l'étape ne
+  // revient pas sur ce choix avec un fait qu'il connaissait déjà. Une lecture en échec : rien n'est ajouté.
+  const faits = await faitsPourEtapeManuelle(supabase, user.id, id);
+  const champs = faits ? champsAvecFaitsDuMoment(venteNotee ?? d.champs, faits, new Date()) : venteNotee;
   await supabase.from("dossiers").update({ etape, ...(champs ? { champs } : {}), updated_at: new Date().toISOString() }).eq("id", id);
   await corrigerMiya(supabase, user.id, id, "Étape", ETAPE_LIBELLE[d.etape] ?? d.etape, ETAPE_LIBELLE[etape] ?? etape);
   revalidatePath("/espace/dossiers", "layout");
