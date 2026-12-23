@@ -48,7 +48,7 @@ export type MiseDeCote = { statut: string; donnees: Record<string, unknown>; res
 
 /** Retire la marque d'une pause précédente (donnees.pause_par, donnees.pause_le) ; tout le reste est gardé. */
 export function donneesSansPause(donnees: unknown): Record<string, unknown> {
-  const { pause_par: _par, pause_le: _le, ...reste } = (donnees && typeof donnees === "object" ? donnees : {}) as Record<string, unknown>;
+  const { pause_par: _par, pause_le: _le, pause_poste: _poste, ...reste } = (donnees && typeof donnees === "object" ? donnees : {}) as Record<string, unknown>;
   return reste;
 }
 
@@ -57,7 +57,9 @@ export function donneesSansPause(donnees: unknown): Record<string, unknown> {
  * d'elle-même au prochain démarrage. Pause : « en_pause », notée « par le poste » ou « par la page » (donnees.pause_par,
  * resultat.pause) ; seule une pause du poste repart d'elle-même quand le poste reprend.
  */
-export function miseDeCote(motif: MotifArret, donnees: unknown, reprise: Reprise, maintenant: string, mesures?: unknown): MiseDeCote {
+export function miseDeCote(
+  motif: MotifArret, donnees: unknown, reprise: Reprise, maintenant: string, mesures?: unknown, poste?: string,
+): MiseDeCote {
   const reste = donneesSansPause(donnees);
   const avecMesures = mesures ? { mesures } : {};
   // Un geste qui engage vient peut-être d'aboutir (arrêt fait depuis l'extérieur) : la base refuse le retour dans la file
@@ -69,9 +71,11 @@ export function miseDeCote(motif: MotifArret, donnees: unknown, reprise: Reprise
     return { statut: "en_attente", donnees: { ...reste, reprise }, resultat: { raison: JOURNAL_ARRET.redemarrage, ...avecMesures } };
   }
   const par = motif === "pause_poste" ? "poste" : "page";
+  // Pause du poste : le poste qui l'a mise est noté, seul lui la relance (un autre poste du magasin n'y touche pas)
+  const lePoste = par === "poste" && poste ? { pause_poste: poste } : {};
   return {
     statut: STATUT_EN_PAUSE,
-    donnees: { ...reste, reprise, pause_par: par, pause_le: maintenant },
+    donnees: { ...reste, reprise, pause_par: par, pause_le: maintenant, ...lePoste },
     resultat: { raison: JOURNAL_ARRET[motif], pause: par, ...avecMesures },
   };
 }
@@ -94,9 +98,11 @@ export function estRefusDuStatut(e: { code?: string | null; message?: string | n
  * Mission mise en pause par le poste, qui repart d'elle-même quand le poste reprend : « en_pause », ou son repli
  * « besoin_humain » tant que la marque de pause du poste est encore son dernier résultat.
  */
-export function aRelancerParLePoste(m: { statut: unknown; donnees: unknown; resultat: unknown }): boolean {
+export function aRelancerParLePoste(m: { statut: unknown; donnees: unknown; resultat: unknown }, poste?: string): boolean {
   const d = (m.donnees && typeof m.donnees === "object" ? m.donnees : {}) as Record<string, unknown>;
   if (d.pause_par !== "poste") return false;
+  // Mise en pause par un autre poste du magasin : seul celui-là la relance
+  if (typeof d.pause_poste === "string" && poste && d.pause_poste !== poste) return false;
   // « C'est réglé » : l'opticien l'a faite lui-même, elle ne repart jamais d'elle-même (sinon double envoi)
   if (d.reglee) return false;
   if (m.statut === STATUT_EN_PAUSE) return true;
@@ -160,11 +166,11 @@ export async function ecrireMiseDeCote(
  * pause retournent dans la file avec ce qui est déjà fait (la marque de pause est retirée, la reprise gardée). Rend les
  * missions relancées.
  */
-export async function relancerPausesDuPoste(db: SupabaseClient, ownerId: string, maintenant: string): Promise<string[]> {
+export async function relancerPausesDuPoste(db: SupabaseClient, ownerId: string, maintenant: string, poste?: string): Promise<string[]> {
   const { data, error } = await db.from("missions").select("id, type, titre, statut, dossier_id, created_at, updated_at, donnees, resultat")
     .eq("owner_id", ownerId).in("statut", [STATUT_EN_PAUSE, "besoin_humain"]).eq("donnees->>pause_par", "poste").limit(50);
   if (error) throw new Error(error.message);
-  const missions = ((data ?? []) as (MissionDeListe & { donnees: unknown; resultat: unknown })[]).filter(aRelancerParLePoste);
+  const missions = ((data ?? []) as (MissionDeListe & { donnees: unknown; resultat: unknown })[]).filter((m) => aRelancerParLePoste(m, poste));
   if (!missions.length) return [];
   // Réglée entre-temps (dossier allé plus loin, facture faite) : même règle que la fiche du dossier. Lecture impossible :
   // rien ne repart d'office, « Reprendre » reste possible sur le site.

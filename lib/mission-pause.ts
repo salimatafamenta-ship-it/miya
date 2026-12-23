@@ -53,12 +53,12 @@ export function phrasePause(p: PauseLue | null): string {
   return "Mise en pause par vous : cliquez sur « Reprendre » pour que Miya continue d'où elle s'est arrêtée.";
 }
 
-/** Retire la marque de pause (donnees.pause_par, donnees.pause_le) quand la mission repart ; tout le reste est gardé. */
+/** Retire la marque de pause (donnees.pause_par, pause_le, pause_poste) quand la mission repart ; tout le reste est gardé. */
 export function donneesSansMarquePause<T>(donnees: T): T {
   if (!donnees || typeof donnees !== "object" || Array.isArray(donnees)) return donnees;
   const d = donnees as Record<string, unknown>;
-  if (!("pause_par" in d) && !("pause_le" in d)) return donnees;
-  const { pause_par: _par, pause_le: _le, ...reste } = d;
+  if (!("pause_par" in d) && !("pause_le" in d) && !("pause_poste" in d)) return donnees;
+  const { pause_par: _par, pause_le: _le, pause_poste: _poste, ...reste } = d;
   return reste as T;
 }
 

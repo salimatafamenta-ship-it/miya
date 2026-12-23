@@ -77,6 +77,19 @@ test("seules les missions mises en pause par le poste repartent quand le poste r
   assert.deepEqual(donneesSansPause({ pause_par: "poste", pause_le: "x", reprise }), { reprise });
 });
 
+test("deux postes dans le magasin : seul le poste qui a mis la mission en pause la relance", () => {
+  const maj = miseDeCote("pause_poste", { vente: 1 }, reprise, "t", undefined, "poste-1");
+  assert.equal(maj.donnees.pause_poste, "poste-1");
+  const mission = { statut: STATUT_EN_PAUSE, donnees: maj.donnees, resultat: maj.resultat };
+  assert.equal(aRelancerParLePoste(mission, "poste-1"), true);
+  assert.equal(aRelancerParLePoste(mission, "poste-2"), false);
+  // Mise en pause avant cette règle (aucun poste noté) : relancée comme avant
+  assert.equal(aRelancerParLePoste({ ...mission, donnees: { pause_par: "poste" } }, "poste-2"), true);
+  // Pause de la page : aucun poste noté ; la marque entière est retirée à la relance
+  assert.equal(miseDeCote("pause", {}, reprise, "t", undefined, "poste-1").donnees.pause_poste, undefined);
+  assert.deepEqual(donneesSansPause(maj.donnees), { vente: 1, reprise });
+});
+
 test("arrêt juste après un geste qui engage : la mission attend la vérification, elle ne retourne pas dans la file", () => {
   const aVerifier = { ...reprise, attente_verification: true };
   const maj = miseDeCote("redemarrage", { vente: 1, pause_par: "poste" }, aVerifier, "t");

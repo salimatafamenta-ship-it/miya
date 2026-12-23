@@ -20,9 +20,9 @@ import { creerControleDesktop } from "./controle-desktop";
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { homedir, tmpdir } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { chromium, type BrowserContext, type Download, type FileChooser, type Page, type Response } from "playwright";
@@ -187,6 +187,9 @@ const controleDesktop = creerControleDesktop({
   // Redémarrage automatique d'un robot en pause (Miya Desktop) : la pause du poste est gardée
   enPause: process.env.MIYA_DESKTOP_EN_PAUSE === "1",
 });
+// Ce poste, pour les missions qu'il met en pause (empreinte du nom de l'ordinateur, le nom lui-même n'est pas écrit) :
+// au redémarrage ou à « Reprendre », il ne relance que les siennes, jamais celles d'un autre poste du magasin
+const EMPREINTE_POSTE = MODE === "local" ? createHash("sha256").update(`miya-poste:${hostname()}`).digest("hex").slice(0, 16) : undefined;
 // Arrêt du robot fait depuis l'extérieur de la mission (aucun geste sûr atteint à temps) : plus rien de la mission en
 // cours ne s'exécute ni ne s'écrit, le robot s'arrête dès qu'elle est mise de côté.
 let sortieForcee = false;
@@ -2869,7 +2872,7 @@ async function mettreDeCote(
   journal: { t: string; texte: string }[], capture: string | null, mesures?: MesuresRobot,
 ) {
   const maintenant = new Date().toISOString();
-  const statut = await ecrireMiseDeCote(db, m, miseDeCote(motif, donnees, reprise, maintenant, mesures), journal, capture, maintenant);
+  const statut = await ecrireMiseDeCote(db, m, miseDeCote(motif, donnees, reprise, maintenant, mesures, EMPREINTE_POSTE), journal, capture, maintenant);
   if (!statut) return;
   console.log(`Mission ${m.id} mise de côté (${statut}).`);
   if (motif !== "redemarrage") await noter(m, `Mission « ${m.titre} » mise en pause par vous : Miya reprendra d'ici.`);
@@ -3458,7 +3461,7 @@ async function boucle() {
     else if (posteEnPause && desktop.actif) {
       posteEnPause = false;
       const owner = magasinCible();
-      if (owner) await relancerPausesDuPoste(db, owner, new Date().toISOString()).catch((e) => console.error("Missions mises en pause par le poste :", e));
+      if (owner) await relancerPausesDuPoste(db, owner, new Date().toISOString(), EMPREINTE_POSTE).catch((e) => console.error("Missions mises en pause par le poste :", e));
     }
     if (pausePoste || etatDesktop === "pause") { await new Promise((r) => setTimeout(r, PAUSE_MS)); continue; }
     await declencherCron();
