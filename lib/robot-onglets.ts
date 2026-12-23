@@ -168,6 +168,35 @@ function domaineDeLAdresse(url: string): string {
   } catch { return ""; }
 }
 
+/** Adresse chez Google (google.fr, www.google.com, mail.google.com, www.google.co.uk…). */
+function estAdresseGoogle(url: string): boolean {
+  return /^google\.[a-z]+$/.test(domaineDeLAdresse(url)) || /(^|\.)google\.[a-z]+\.[a-z]+$/.test(hoteDeLAdresse(url));
+}
+
+/** Le moteur de recherche Google lui-même (www.google.fr…) : l'adresse d'un site « à trouver ». */
+function estMoteurGoogle(url: string): boolean {
+  return /^(www\.)?google\.[a-z]+(\.[a-z]+)?$/.test(hoteDeLAdresse(url));
+}
+
+/**
+ * Un onglet est-il sur ce site ? Même domaine (« login.exemple.com » et « app.exemple.com »). Pour un service Google
+ * (messagerie), même hôte seulement. Pour un site « à trouver » (adresse = recherche Google), jamais : un onglet Google
+ * déjà ouvert (messagerie, compte, ancienne recherche d'une autre mission) n'est jamais pris pour ce site.
+ */
+function ongletSurLeSite(adresseSite: string, adresseOnglet: string): boolean {
+  const domaine = domaineDeLAdresse(adresseSite);
+  if (!domaine || estMoteurGoogle(adresseSite)) return false;
+  if (estAdresseGoogle(adresseSite)) return hoteDeLAdresse(adresseOnglet) === hoteDeLAdresse(adresseSite);
+  return domaineDeLAdresse(adresseOnglet) === domaine;
+}
+
+/** L'onglet actuel s'il convient, sinon le premier onglet ouvert qui convient ; null s'il n'y en a aucun. */
+function actuelSinonPremier<T>(e: { actuel: T | null; ouverts: readonly T[]; adresseDe: (onglet: T) => string }, convient: (adresse: string) => boolean): T | null {
+  const ok = (o: T) => convient(e.adresseDe(o));
+  if (e.actuel !== null && e.ouverts.includes(e.actuel) && ok(e.actuel)) return e.actuel;
+  return e.ouverts.find(ok) ?? null;
+}
+
 /**
  * Début d'une mission, Chrome du magasin gardé ouvert : l'onglet déjà ouvert sur le site principal de la mission
  * (ex. MyEasy connecté) est repris tel quel, sans recharger ni rouvrir l'adresse de connexion (qui déconnecte MyEasy).
@@ -176,10 +205,78 @@ function domaineDeLAdresse(url: string): string {
 export function ongletDuSitePrincipal<T>(e: { adresseSite: string; actuel: T | null; ouverts: readonly T[]; adresseDe: (onglet: T) => string }): T | null {
   const domaine = domaineDeLAdresse(e.adresseSite);
   // Site « à trouver » : son adresse est une recherche Google, jamais un onglet Google déjà ouvert (Gmail, compte…)
-  if (!domaine || /^google\.[a-z]+$/.test(domaine) || /(^|\.)google\.[a-z]+\.[a-z]+$/.test(hoteDeLAdresse(e.adresseSite))) return null;
-  const surLeSite = (o: T) => domaineDeLAdresse(e.adresseDe(o)) === domaine;
-  if (e.actuel !== null && e.ouverts.includes(e.actuel) && surLeSite(e.actuel)) return e.actuel;
-  return e.ouverts.find(surLeSite) ?? null;
+  if (!domaine || estAdresseGoogle(e.adresseSite)) return null;
+  return actuelSinonPremier(e, (adresse) => domaineDeLAdresse(adresse) === domaine);
+}
+
+/**
+ * La mission reprend son propre travail : pause (donnees.reprise), validation de l'opticien (« Valider » d'une ancienne
+ * mission, geste validé avant la reprise) ou « C'est bon, envoyer » après « Préparer sans envoyer » (donnees.envoi_accorde,
+ * lib/envoi-apres-preparation.ts). L'écran resté ouvert est alors le sien : jamais l'avertissement PHRASE_ONGLET_REPRIS,
+ * qui lui dirait de n'y rien valider alors que l'opticien vient justement de valider ce geste.
+ */
+export function repriseDeLaMemeMission(e: { reprise?: unknown; envoiAccorde?: unknown; confirmationValidee?: boolean; gestesValides?: number }): boolean {
+  const rempli = (v: unknown) => !!v && typeof v === "object" && Object.keys(v).length > 0;
+  return rempli(e.reprise) || rempli(e.envoiAccorde) || e.confirmationValidee === true || (e.gestesValides ?? 0) > 0;
+}
+
+/**
+ * Reprise de la même mission : l'onglet où elle travaillait, cherché parmi TOUS les onglets ouverts (la plateforme a pu
+ * s'ouvrir dans un 2e onglet, à côté de MyEasy). L'onglet actuel s'il est sur un site de la mission, sinon le premier
+ * onglet ouvert sur l'un d'eux ; null s'il n'y en a aucun (le robot ouvre alors le site).
+ */
+export function ongletDeLaMission<T>(e: { adressesSites: readonly string[]; actuel: T | null; ouverts: readonly T[]; adresseDe: (onglet: T) => string }): T | null {
+  return actuelSinonPremier(e, (adresse) => e.adressesSites.some((s) => ongletSurLeSite(s, adresse)));
+}
+
+/** Où ouvrir un site : onglet déjà sur le site (« garder » l'actuel, « aller » sur un autre), onglet neuf, ou onglet actuel vide. */
+export type ChoixOnglet<T> =
+  | { action: "garder" | "aller"; onglet: T }
+  | { action: "nouvel_onglet" | "ici" };
+
+const estVide = (adresse: string) => !adresse || adresse === "about:blank";
+
+/**
+ * ouvrir_site : l'onglet actuel d'abord s'il est déjà sur le site (rien n'est rechargé), sinon un onglet déjà ouvert sur
+ * ce site, sinon un onglet neuf (jamais à la place d'un onglet qui affiche un autre site, ex. MyEasy connecté).
+ * Site « à trouver » (recherche Google) : jamais un onglet Google déjà ouvert (Gmail…) ; la recherche s'ouvre dans
+ * l'onglet actuel s'il est vide ou s'il est lui-même une recherche Google, sinon dans un onglet neuf.
+ */
+export function ouvertureDuSite<T>(e: { adresseSite: string; actuel: T; ouverts: readonly T[]; adresseDe: (onglet: T) => string }): ChoixOnglet<T> {
+  const existant = actuelSinonPremier(e, (adresse) => ongletSurLeSite(e.adresseSite, adresse));
+  if (existant !== null) return { action: existant === e.actuel ? "garder" : "aller", onglet: existant };
+  const adresse = e.adresseDe(e.actuel);
+  if (estVide(adresse)) return { action: "ici" };
+  if (estMoteurGoogle(e.adresseSite) && estMoteurGoogle(adresse)) return { action: "ici" };
+  return { action: "nouvel_onglet" };
+}
+
+/** Même adresse de page (origine et chemin, sans la suite « ?… » ni « #… »). */
+function memePage(a: string, b: string): boolean {
+  try {
+    const x = new URL(a); const y = new URL(b);
+    return x.origin === y.origin && x.pathname === y.pathname;
+  } catch { return false; }
+}
+
+/**
+ * Parcours d'entraînement dans le Chrome du magasin (démonstration surveillée « Montrez-moi », essai sur un chemin
+ * appris) : le site visé ne remplace jamais l'onglet d'un autre site (ex. MyEasy connecté).
+ * - « garder » : l'onglet actuel est déjà sur le site visé ;
+ * - « aller » : le site visé est le logiciel du magasin et un autre onglet y est déjà (jamais un 2e onglet du logiciel) ;
+ * - « nouvel_onglet » : l'onglet actuel affiche un autre site ; « ici » : l'onglet actuel est vide.
+ * `charger` : l'adresse visée est à ouvrir dans l'onglet retenu. Toujours pour un onglet neuf ou vide ; pour un onglet
+ * déjà sur le site, seulement quand le chemin appris exige une page précise et que l'onglet n'y est pas déjà.
+ */
+export function ongletDEntrainement<T>(e: {
+  adresseVisee: string; logiciel: boolean; cheminExige: boolean; actuel: T; ouverts: readonly T[]; adresseDe: (onglet: T) => string;
+}): ChoixOnglet<T> & { charger: boolean } {
+  const surLeSite = (adresse: string) => ongletSurLeSite(e.adresseVisee, adresse);
+  const existant = e.logiciel ? actuelSinonPremier(e, surLeSite) : actuelSinonPremier({ ...e, ouverts: e.ouverts.filter((o) => o === e.actuel) }, surLeSite);
+  if (existant !== null) {
+    return { action: existant === e.actuel ? "garder" : "aller", onglet: existant, charger: e.cheminExige && !memePage(e.adresseDe(existant), e.adresseVisee) };
+  }
+  return { action: estVide(e.adresseDe(e.actuel)) ? "ici" : "nouvel_onglet", charger: true };
 }
 
 // Actions qui agissent sur la page (clic, saisie, touche, défilement, navigation) : choisies en regardant l'onglet

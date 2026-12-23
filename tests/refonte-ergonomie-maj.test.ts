@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cleSiteNormalisee, dedoublonnerSites } from "../components/SelecteurSite";
 import { sitesComplementairesDe } from "../lib/taches-miya";
@@ -36,37 +37,51 @@ test("dedoublonnerSites masque les doublons en privilégiant le nom lisible ou l
   assert.equal(avecSelection.find((s) => s.id === "1")?.nom, "login.cosium.com");
 });
 
-test("build:robot génère un manifeste public/robot/robot.json cohérent et vérifié en SHA-256", () => {
-  const cheminScript = join(RACINE, "public", "robot", "robot.mjs");
-  const cheminManifeste = join(RACINE, "public", "robot", "robot.json");
-  if (!existsSync(cheminScript) || !existsSync(cheminManifeste)) {
-    execFileSync(process.execPath, [join(RACINE, "scripts", "build-robot.mjs")], { cwd: RACINE });
+test("build:robot génère un manifeste robot.json cohérent et vérifié en SHA-256 ; version = empreinte du code, pas le commit", () => {
+  // Construit dans un dossier temporaire (public/robot du dépôt n'est jamais touché), deux fois, avec deux commits
+  // différents : même robot.mjs, même version, et cette version n'est pas le commit. Une mise en ligne du site qui ne
+  // change pas le robot ne le fait donc pas redémarrer (le Chrome du magasin reste ouvert, MyEasy reste connecté).
+  const dossier = mkdtempSync(join(tmpdir(), "miya-robot-"));
+  const lien = join(dossier, "worker");
+  type Manifeste = { version: string; commit: string; sha256: string; taille: number; url: string };
+  const constructions: { commit: string; octets: Buffer; manifeste: Manifeste }[] = [];
+  try {
+    symlinkSync(join(RACINE, "worker"), lien, "junction");
+    for (const commit of ["a".repeat(40), "0123456789abcdef0123456789abcdef01234567"]) {
+      execFileSync(process.execPath, [join(RACINE, "scripts", "build-robot.mjs")], {
+        cwd: dossier, env: { ...process.env, VERCEL_GIT_COMMIT_SHA: commit }, stdio: "pipe",
+      });
+      constructions.push({
+        commit,
+        octets: readFileSync(join(dossier, "public", "robot", "robot.mjs")),
+        manifeste: JSON.parse(readFileSync(join(dossier, "public", "robot", "robot.json"), "utf8")) as Manifeste,
+      });
+    }
+  } finally {
+    // Le lien d'abord (jamais le dossier worker du dépôt), puis le dossier temporaire
+    try { unlinkSync(lien); } catch { /* déjà retiré */ }
+    rmSync(dossier, { recursive: true, force: true });
   }
-  assert.equal(existsSync(cheminScript), true, "public/robot/robot.mjs doit exister");
-  assert.equal(existsSync(cheminManifeste), true, "public/robot/robot.json doit exister");
+  assert.equal(constructions.length, 2);
 
-  const octets = readFileSync(cheminScript);
-  const shaReel = createHash("sha256").update(octets).digest("hex");
-  const manifeste = JSON.parse(readFileSync(cheminManifeste, "utf8")) as {
-    version: string;
-    sha256: string;
-    taille: number;
-    url: string;
-  };
-
-  assert.match(manifeste.sha256, /^[0-9a-f]{64}$/);
-  assert.equal(manifeste.sha256, shaReel);
-  assert.equal(manifeste.taille, octets.length);
-  assert.equal(manifeste.url, "/robot/robot.mjs");
-  assert.ok(manifeste.version.length >= 7);
-  // Version = empreinte du code du robot (ni commit ni heure) : le robot ne redémarre que s'il change vraiment
-  assert.match(manifeste.version, /^[0-9a-f]{40}$/);
-  const texte = octets.toString("utf8");
-  assert.ok(texte.includes(manifeste.version), "robot.mjs annonce sa propre version");
-  assert.ok(!texte.includes("__MIYA_VERSION_ROBOT_A_REMPLACER__"), "plus aucune marque de version dans robot.mjs");
-  const script = readFileSync(join(RACINE, "scripts", "build-robot.mjs"), "utf8");
-  assert.match(script, /__CONSTRUIT_LE__: "null"/);
-  assert.doesNotMatch(script, /__VERSION_ROBOT__: JSON\.stringify\(commit\)/);
+  for (const { commit, octets, manifeste } of constructions) {
+    assert.match(manifeste.sha256, /^[0-9a-f]{64}$/);
+    assert.equal(manifeste.sha256, createHash("sha256").update(octets).digest("hex"));
+    assert.equal(manifeste.taille, octets.length);
+    assert.equal(manifeste.url, "/robot/robot.mjs");
+    // Version = empreinte du code du robot (ni commit ni heure) : le robot ne redémarre que s'il change vraiment
+    assert.match(manifeste.version, /^[0-9a-f]{40}$/);
+    assert.equal(manifeste.commit, commit, "le commit reste noté dans le manifeste, pour s'y retrouver");
+    assert.notEqual(manifeste.version, commit, "la version n'est pas le commit");
+    const texte = octets.toString("utf8");
+    assert.ok(texte.includes(manifeste.version), "robot.mjs annonce sa propre version");
+    assert.ok(!texte.includes(commit), "aucun commit dans le code du robot");
+    assert.ok(!texte.includes("__MIYA_VERSION_ROBOT_A_REMPLACER__"), "plus aucune marque de version dans robot.mjs");
+  }
+  const [premiere, seconde] = constructions;
+  assert.ok(premiere.octets.equals(seconde.octets), "deux commits, même code : même robot.mjs");
+  assert.equal(premiere.manifeste.version, seconde.manifeste.version);
+  assert.equal(premiere.manifeste.sha256, seconde.manifeste.sha256);
 });
 
 test("Miya Desktop (Windows) impose SHA-256, même origine et redémarrage uniquement entre deux missions", () => {

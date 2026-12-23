@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   agitSurLaPage, choisirOnglet, domaineAffiche, envoiFacturePossible, estMissionDeFacturation, fichiersAJoindre, trouverPieces, listeOnglets, messageEnvoyeVisible,
-  messageriesAAjouter, nomDuFichier, ongletDuRaccourci, ongletDuSitePrincipal, PHRASE_ONGLET_REPRIS, phraseBascule, phraseMessagerie, raccourciEnvoi, refusFermeture, siteDeLAdresse,
+  messageriesAAjouter, nomDuFichier, ongletDEntrainement, ongletDeLaMission, ongletDuRaccourci, ongletDuSitePrincipal, ouvertureDuSite, PHRASE_ONGLET_REPRIS,
+  phraseBascule, repriseDeLaMemeMission, phraseMessagerie, raccourciEnvoi, refusFermeture, siteDeLAdresse,
 } from "../lib/robot-onglets";
 import { autorisationsDuChoix, PARCOURS, type ChoixDepart } from "../lib/departs";
 
@@ -289,15 +290,121 @@ test("début de mission : l'onglet déjà ouvert sur le logiciel est repris tel 
   assert.match(PHRASE_ONGLET_REPRIS, /sans recharger/);
 });
 
+test("reprise de la même mission : son onglet est retrouvé parmi tous les onglets, sans l'avertissement d'une autre mission", () => {
+  // Ce qui fait une reprise de la même mission
+  assert.equal(repriseDeLaMemeMission({ reprise: { le: "2026-12-23T10:00:00.000Z", raison: "à valider" } }), true);
+  assert.equal(repriseDeLaMemeMission({ envoiAccorde: { le: "2026-12-23T10:00:00.000Z", par: "u1" } }), true);
+  assert.equal(repriseDeLaMemeMission({ confirmationValidee: true }), true);
+  assert.equal(repriseDeLaMemeMission({ gestesValides: 1 }), true);
+  // Nouvelle mission (ou objets vides) : ce n'est pas une reprise
+  assert.equal(repriseDeLaMemeMission({}), false);
+  assert.equal(repriseDeLaMemeMission({ reprise: null, envoiAccorde: {}, confirmationValidee: false, gestesValides: 0 }), false);
+
+  const adresseDe = (o: { url: string }) => o.url;
+  const logiciel = { url: "https://app.logiciel-exemple.com/ventes/123" };
+  const plateforme = { url: "https://portail.plateforme-exemple.fr/demande/42" };
+  const gmail = { url: "https://mail.google.com/mail/u/0/" };
+  const compte = { url: "https://accounts.google.com/" };
+  const vide = { url: "about:blank" };
+  const siteLogiciel = "https://login.logiciel-exemple.com/";
+  const sitePlateforme = "https://www.plateforme-exemple.fr/connexion";
+  // Le cas relevé : logiciel dans l'onglet 1 (actuel), la plateforme de la mission dans l'onglet 2 → l'onglet 2
+  assert.equal(ongletDeLaMission({ adressesSites: [sitePlateforme], actuel: logiciel, ouverts: [logiciel, plateforme], adresseDe }), plateforme);
+  // L'onglet actuel d'abord s'il est sur un site de la mission
+  assert.equal(ongletDeLaMission({ adressesSites: [siteLogiciel, sitePlateforme], actuel: logiciel, ouverts: [plateforme, logiciel], adresseDe }), logiciel);
+  assert.equal(ongletDeLaMission({ adressesSites: [siteLogiciel, sitePlateforme], actuel: vide, ouverts: [vide, plateforme, logiciel], adresseDe }), plateforme);
+  // Aucun onglet sur un site de la mission : null, le robot ouvre le site
+  assert.equal(ongletDeLaMission({ adressesSites: [sitePlateforme], actuel: logiciel, ouverts: [logiciel, gmail], adresseDe }), null);
+  // Site « à trouver » (recherche Google) : jamais un onglet Google déjà ouvert ; messagerie Gmail : son propre onglet seulement
+  assert.equal(ongletDeLaMission({ adressesSites: ["https://www.google.com/search?q=portail"], actuel: gmail, ouverts: [gmail, compte], adresseDe }), null);
+  assert.equal(ongletDeLaMission({ adressesSites: ["https://mail.google.com/"], actuel: compte, ouverts: [compte, gmail], adresseDe }), gmail);
+});
+
+test("ouvrir_site : l'onglet actuel d'abord, jamais Gmail pour une recherche Google, jamais à la place de MyEasy", () => {
+  const adresseDe = (o: { url: string }) => o.url;
+  const logiciel = { url: "https://app.logiciel-exemple.com/ventes/123" };
+  const gmail = { url: "https://mail.google.com/mail/u/0/#inbox" };
+  const compte = { url: "https://accounts.google.com/" };
+  const ancienneRecherche = { url: "https://www.google.fr/search?q=autre+portail" };
+  const vide = { url: "about:blank" };
+  const recherche = "https://www.google.com/search?q=portail%20connexion%20espace%20professionnel%20opticien";
+  // Le cas relevé : MyEasy, puis Gmail laissé par une facturation ; la plateforme « à trouver » n'est jamais Gmail
+  assert.deepEqual(ouvertureDuSite({ adresseSite: recherche, actuel: logiciel, ouverts: [logiciel, gmail], adresseDe }), { action: "nouvel_onglet" });
+  assert.deepEqual(ouvertureDuSite({ adresseSite: recherche, actuel: gmail, ouverts: [logiciel, gmail], adresseDe }), { action: "nouvel_onglet" });
+  assert.deepEqual(ouvertureDuSite({ adresseSite: recherche, actuel: compte, ouverts: [compte], adresseDe }), { action: "nouvel_onglet" });
+  // Ni une ancienne recherche laissée dans un autre onglet ; la recherche s'ouvre ici si l'onglet actuel est vide ou déjà une recherche
+  assert.deepEqual(ouvertureDuSite({ adresseSite: recherche, actuel: logiciel, ouverts: [ancienneRecherche, logiciel], adresseDe }), { action: "nouvel_onglet" });
+  assert.deepEqual(ouvertureDuSite({ adresseSite: recherche, actuel: ancienneRecherche, ouverts: [logiciel, ancienneRecherche], adresseDe }), { action: "ici" });
+  assert.deepEqual(ouvertureDuSite({ adresseSite: recherche, actuel: vide, ouverts: [gmail, vide], adresseDe }), { action: "ici" });
+  // Plateforme : l'onglet actuel s'il y est déjà (même si un onglet plus ancien y est aussi), sinon l'onglet existant
+  const plateformeAncienne = { url: "https://portail.plateforme-exemple.fr/accueil" };
+  const plateformeActuelle = { url: "https://www.plateforme-exemple.fr/demande/42" };
+  const sitePlateforme = "https://www.plateforme-exemple.fr/connexion";
+  assert.deepEqual(ouvertureDuSite({ adresseSite: sitePlateforme, actuel: plateformeActuelle, ouverts: [plateformeAncienne, logiciel, plateformeActuelle], adresseDe }),
+    { action: "garder", onglet: plateformeActuelle });
+  assert.deepEqual(ouvertureDuSite({ adresseSite: sitePlateforme, actuel: logiciel, ouverts: [logiciel, plateformeAncienne], adresseDe }),
+    { action: "aller", onglet: plateformeAncienne });
+  // Aucun onglet sur la plateforme : un onglet neuf, MyEasy n'est jamais remplacé
+  assert.deepEqual(ouvertureDuSite({ adresseSite: sitePlateforme, actuel: logiciel, ouverts: [logiciel], adresseDe }), { action: "nouvel_onglet" });
+  // Messagerie Gmail : l'onglet Gmail déjà ouvert est repris (même hôte), jamais l'onglet du compte Google
+  assert.deepEqual(ouvertureDuSite({ adresseSite: "https://mail.google.com/", actuel: logiciel, ouverts: [logiciel, compte, gmail], adresseDe }),
+    { action: "aller", onglet: gmail });
+  assert.deepEqual(ouvertureDuSite({ adresseSite: "https://mail.google.com/", actuel: compte, ouverts: [logiciel, compte], adresseDe }), { action: "nouvel_onglet" });
+});
+
+test("entraînement : l'onglet MyEasy n'est jamais remplacé ni doublé ; rechargé seulement si le chemin appris l'exige", () => {
+  const adresseDe = (o: { url: string }) => o.url;
+  const logiciel = { url: "https://app.logiciel-exemple.com/ventes/123" };
+  const plateforme = { url: "https://www.plateforme-exemple.fr/accueil" };
+  const vide = { url: "about:blank" };
+  const siteLogiciel = "https://login.logiciel-exemple.com/";
+  const cheminAppris = "https://app.logiciel-exemple.com/clients/recherche";
+  // Démonstration « Montrez-moi » sur le logiciel déjà ouvert : son onglet est repris, sans recharger
+  assert.deepEqual(ongletDEntrainement({ adresseVisee: siteLogiciel, logiciel: true, cheminExige: false, actuel: logiciel, ouverts: [logiciel], adresseDe }),
+    { action: "garder", onglet: logiciel, charger: false });
+  assert.deepEqual(ongletDEntrainement({ adresseVisee: siteLogiciel, logiciel: true, cheminExige: false, actuel: vide, ouverts: [vide, logiciel], adresseDe }),
+    { action: "aller", onglet: logiciel, charger: false });
+  // Essai sur un chemin appris du logiciel : même onglet ; la page apprise n'est ouverte que si l'onglet n'y est pas déjà
+  assert.deepEqual(ongletDEntrainement({ adresseVisee: cheminAppris, logiciel: true, cheminExige: true, actuel: plateforme, ouverts: [plateforme, logiciel], adresseDe }),
+    { action: "aller", onglet: logiciel, charger: true });
+  const dejaSurLaPage = { url: `${cheminAppris}?onglet=client#haut` };
+  assert.deepEqual(ongletDEntrainement({ adresseVisee: cheminAppris, logiciel: true, cheminExige: true, actuel: dejaSurLaPage, ouverts: [dejaSurLaPage], adresseDe }),
+    { action: "garder", onglet: dejaSurLaPage, charger: false });
+  // Site visé qui n'est pas le logiciel : un onglet neuf quand l'onglet actuel affiche un autre site (MyEasy reste tel quel)
+  const sitePlateforme = "https://www.plateforme-exemple.fr/connexion";
+  assert.deepEqual(ongletDEntrainement({ adresseVisee: sitePlateforme, logiciel: false, cheminExige: false, actuel: logiciel, ouverts: [logiciel, plateforme], adresseDe }),
+    { action: "nouvel_onglet", charger: true });
+  assert.deepEqual(ongletDEntrainement({ adresseVisee: sitePlateforme, logiciel: false, cheminExige: false, actuel: plateforme, ouverts: [logiciel, plateforme], adresseDe }),
+    { action: "garder", onglet: plateforme, charger: false });
+  // Onglet actuel vide : le site s'y ouvre
+  assert.deepEqual(ongletDEntrainement({ adresseVisee: sitePlateforme, logiciel: false, cheminExige: false, actuel: vide, ouverts: [vide], adresseDe }),
+    { action: "ici", charger: true });
+  assert.deepEqual(ongletDEntrainement({ adresseVisee: siteLogiciel, logiciel: true, cheminExige: false, actuel: vide, ouverts: [vide, plateforme], adresseDe }),
+    { action: "ici", charger: true });
+});
+
 test("code du robot : au début d'une mission, l'onglet du logiciel n'est jamais rechargé ni remplacé", () => {
   const code = readFileSync(new URL("../worker/robot.ts", import.meta.url), "utf8");
-  // Début d'une mission IA : onglet repris hors démonstration surveillée et hors reprise ; sinon onglet neuf avant d'ouvrir le site
-  assert.match(code, /const ongletRepris = !dejaSurSite && !cibleOuverture\s*\?\s*ongletDuSitePrincipal\(\{ adresseSite: acces\.url/);
-  assert.match(code, /ongletReprisAuDebut = true;/);
-  assert.match(code, /if \(!cibleOuverture\) await ongletNeufSiOccupe\(\);\s*await page\.goto\(sessionMontree/);
-  // Essai sans chemin appris : même règle ; avec un chemin appris (entraînement), le chemin est ouvert
-  assert.match(code, /const ongletLogiciel = planExistant \? null\s*: ongletDuSitePrincipal\(/);
-  assert.match(code, /if \(!planExistant\) await ongletNeufSiOccupe\(\);/);
+  const debut = code.slice(code.indexOf("const ouvertsAuDebut = "), code.indexOf("await attendreStabilisationPage(page, 15_000);", code.indexOf("const ouvertsAuDebut = ")));
+  assert.ok(debut.length > 0, "bloc du début de mission introuvable");
+  // Reprise de la même mission : décidée avec la pause, l'envoi accordé et les validations de l'opticien
+  assert.match(debut, /repriseDeLaMemeMission\(\{\s*reprise, envoiAccorde: donnees\.envoi_accorde, confirmationValidee: confirmation\?\.etat === "validee", gestesValides: validees\.size/);
+  // Démonstration surveillée : ni onglet remplacé ni rechargement (aucun chemin exigé)
+  assert.match(debut, /if \(cibleOuverture\) \{[\s\S]*?ouvrirPourEntrainement\(ongletDEntrainement\(\{[\s\S]*?cheminExige: false/);
+  // Reprise : son onglet parmi tous les onglets ouverts, jamais l'avertissement d'une autre mission
+  const reprise = debut.slice(debut.indexOf("} else if (repriseDeSaMission) {"), debut.indexOf("ongletDuSitePrincipal("));
+  assert.match(reprise, /ongletDeLaMission\(\{ adressesSites: sites\.map\(\(s\) => s\.url\), actuel: page, ouverts: ouvertsAuDebut/);
+  assert.doesNotMatch(reprise, /ongletReprisAuDebut/);
+  // Nouvelle mission : l'onglet du site principal repris (et l'IA prévenue), sinon un onglet neuf avant d'ouvrir le site
+  assert.equal(code.split("ongletReprisAuDebut = true;").length - 1, 1);
+  assert.ok(debut.indexOf("ongletReprisAuDebut = true;") > debut.indexOf("ongletDuSitePrincipal("));
+  assert.doesNotMatch(code, /page\.goto\(sessionMontree/);
+  assert.doesNotMatch(code, /page\.goto\(planExistant/);
+  // Essai sur un chemin appris : le même choix d'onglet, avec le chemin exigé
+  assert.match(code, /await ouvrirPourEntrainement\(ongletDEntrainement\(\{\s*adresseVisee: adresseApprise, logiciel: estLogicielDuMagasin\(adresseApprise\), cheminExige: true/);
+  // ouvrir_site : le choix d'onglet de lib/robot-onglets.ts (plus de recherche d'onglet par domaine dans le robot)
+  assert.match(code, /const choixOnglet = ouvertureDuSite\(\{ adresseSite: cible\.url, actuel: page/);
+  assert.doesNotMatch(code, /domaineDe\(p\.url\(\)\) === cibleDomaine/);
   // Premier message à l'IA
   assert.match(code, /\(ongletReprisAuDebut \? PHRASE_ONGLET_REPRIS : ""\) \+\s*"Commence par une capture d'écran/);
 });
