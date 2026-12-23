@@ -1938,13 +1938,15 @@ export async function annulerMission(id: string) {
   const { supabase, user } = await requireUser();
   const { data: m } = await supabase.from("missions").select("statut").eq("id", id).maybeSingle();
   if (!m) return;
-  if (m.statut === "en_cours" || m.statut === "prise_en_main") {
-    await supabase.from("commandes_mission").insert({ mission_id: id, type: "arreter" });
+  // Une mission en pause a déjà avancé : elle est arrêtée (son journal reste lisible), pas supprimée
+  const { STATUT_EN_PAUSE } = await import("@/lib/mission-pause");
+  if (m.statut === "en_cours" || m.statut === "prise_en_main" || m.statut === STATUT_EN_PAUSE) {
+    if (m.statut !== STATUT_EN_PAUSE) await supabase.from("commandes_mission").insert({ mission_id: id, type: "arreter" });
     await supabase.from("missions").update({
       statut: "annulee",
       resultat: { raison: "Arrêtée par l’opticien." },
       updated_at: new Date().toISOString(),
-    }).eq("id", id).in("statut", ["en_attente", "en_cours", "prise_en_main"]);
+    }).eq("id", id).in("statut", ["en_attente", "en_cours", "prise_en_main", STATUT_EN_PAUSE]);
     // Les tâches de la mission (échec, aide, prise en main) n'ont plus lieu d'être : fermées, pas supprimées
     await fermerTachesDeMission(supabase, user.id, id, "La mission a été arrêtée.");
   } else {
