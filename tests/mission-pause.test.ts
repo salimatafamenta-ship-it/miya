@@ -8,6 +8,11 @@ import { miseDeCote, repliSansEnPause, STATUT_EN_PAUSE as STATUT_DU_ROBOT } from
 import { memoriserReprise } from "../lib/ia/reprise";
 import { blocageMission, etatParcours, prochaineAction, regleeDite, STATUTS_ARRETES } from "../lib/fiche-dossier";
 import { etatDuDossier, fileDuDossier } from "../lib/etat-dossier";
+import { etatEnvoi } from "../lib/statut-demande";
+import { MISSIONS_EN_PAUSE, repartirMissions } from "../lib/changer-tache";
+import { STATUTS_EN_COURS } from "../lib/garde-mission";
+import { MISSION_ACTIVE } from "../lib/lancement-etape";
+import { MISSIONS_A_REPRENDRE, repriseAutorisee } from "../lib/vente-conversation";
 
 const reprise = memoriserReprise("Pause", { journal: [], telecharges: [], consignes: [], sensibles: [], tours: 2 });
 
@@ -116,4 +121,27 @@ test("une mission en pause peut être dite réglée (« C'est réglé »)", () =
   assert.ok((STATUTS_ARRETES as readonly string[]).includes("en_pause"));
   const dite = regleeDite({ statut: "en_pause", donnees: { reglee: { par: "opticien", le: "2027-01-19T10:00:00.000Z" } }, updated_at: "2027-01-19T10:00:00.000Z" });
   assert.ok(dite);
+});
+
+test("une mission en pause n'est pas finie : pas de doublon, pas de changement de tâche, pas d'étape lancée à côté", () => {
+  assert.ok((STATUTS_EN_COURS as readonly string[]).includes("en_pause"));
+  assert.ok((MISSIONS_EN_PAUSE as readonly string[]).includes("en_pause"));
+  assert.ok(MISSION_ACTIVE.includes("en_pause"));
+  const r = repartirMissions([{ id: "p", statut: "en_pause" }, { id: "n", statut: "en_attente" }]);
+  assert.deepEqual(r.enAttente.map((m) => m.id), ["p"]);
+  assert.deepEqual(r.aAnnuler.map((m) => m.id), ["n"]);
+});
+
+test("envoi d'une demande liée à une mission en pause : jamais « Envoyé », et la phrase dit « Reprendre »", () => {
+  const b = etatEnvoi({ statut: "a_envoyer" }, { statut: "en_pause" });
+  assert.equal(b.etat, "attente_verification");
+  assert.match(b.explication, /en pause/);
+  assert.match(b.explication, /« Reprendre »/);
+});
+
+test("la conversation sait reprendre une mission en pause, avec les mêmes gardes", () => {
+  assert.ok((MISSIONS_A_REPRENDRE as readonly string[]).includes("en_pause"));
+  assert.deepEqual(repriseAutorisee({ id: "p", type: "executer_savoir_faire", statut: "en_pause", donnees: {} }), { ok: true });
+  // Reprise qui attend la vérification de l'opticien : jamais d'ici
+  assert.equal(repriseAutorisee({ id: "p", type: "executer_savoir_faire", statut: "en_pause", donnees: { reprise: { attente_verification: true } } }).ok, false);
 });

@@ -178,18 +178,19 @@ export const MISSIONS_NON_COMMENCEES = ["a_valider", "en_attente"] as const;
 /** Miya y travaille : le changement est refusé tant qu'elle n'est pas arrêtée. */
 export const MISSIONS_AU_TRAVAIL = ["en_cours", "prise_en_main"] as const;
 /**
- * Miya attend une réponse, un document ou du budget : la mission n'est pas finie et peut reprendre avec l'ancienne
- * tâche (et une nouvelle mission de la même opération ne serait pas créée). Le changement est refusé tant qu'elle existe.
+ * Miya attend une réponse, un document ou du budget, ou la mission est en pause : elle n'est pas finie et peut reprendre
+ * avec l'ancienne tâche (et une nouvelle mission de la même opération ne serait pas créée). Le changement est refusé
+ * tant qu'elle existe.
  */
-export const MISSIONS_EN_PAUSE = ["besoin_humain", "attente_document", "pause_budget"] as const;
+export const MISSIONS_EN_PAUSE = ["besoin_humain", "attente_document", "pause_budget", "en_pause"] as const;
 export const MESSAGE_MIYA_AU_TRAVAIL =
   "Miya travaille sur ce dossier. Arrêtez-la d’abord (« Arrêter » dans la vue en direct), puis changez de tâche.";
 
 /** Le refus quand une mission attend encore (réponse, document, validation, budget) : comment la clore d'abord. */
 export function messageMissionsEnAttente(titres: readonly string[]): string {
   const noms = titres.map((t) => `« ${t || "Mission"} »`).join(", ");
-  return `Miya n’a pas fini ${noms} : elle attend votre réponse, un document, une validation ou du budget, et a peut-être déjà commencé. `
-    + "Terminez cette mission (répondez-lui ou validez-la) ou supprimez-la depuis « Missions », puis changez de tâche.";
+  return `Miya n’a pas fini ${noms} : elle attend votre réponse, un document, une validation ou du budget, ou elle est en pause, et a peut-être déjà commencé. `
+    + "Terminez cette mission (répondez-lui, validez-la ou reprenez-la) ou supprimez-la depuis « Missions », puis changez de tâche.";
 }
 
 export type MissionDuDossier = {

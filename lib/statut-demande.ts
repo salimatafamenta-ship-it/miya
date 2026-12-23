@@ -105,6 +105,10 @@ export function etatEnvoi(demande: DemandeEnvoi, mission?: MissionEnvoi | null):
   if (mission && MISSION_ARRETEE.includes(mission.statut)) {
     return rendre("envoi_a_verifier", "La mission de Miya s’est arrêtée sans preuve de dépôt. Vérifiez sur la plateforme avant tout nouvel envoi.");
   }
+  // Mission en pause (lib/mission-pause.ts) : elle a peut-être commencé, rien n'est noté comme envoyé
+  if (mission?.statut === "en_pause") {
+    return rendre("attente_verification", "La mission de Miya est en pause. Rien n’est noté comme envoyé : cliquez sur « Reprendre » pour qu’elle continue.");
+  }
   if (mission && MISSION_ATTEND.includes(mission.statut)) {
     return rendre("attente_verification", mission.statut === "a_valider"
       ? "La mission attend votre validation avant de partir."
