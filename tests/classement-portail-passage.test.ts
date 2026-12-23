@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CONDITION_LISTE, dansLaListe, infosLignes, passageClassement } from "../lib/classement-portail-passage";
 import { blocageMission, missionReglee, prochaineAction } from "../lib/fiche-dossier";
+import { marquerMissionReglee } from "../lib/missions-reglees";
 import { FausseBase } from "./faux-db-classement";
 
 const OPTICIEN = "L'opticien facture lui-même sur le portail";
@@ -129,7 +130,7 @@ test("pas de double dépôt : une facturation en route sans la règle bloque ; a
   assert.equal((await passageClassement(db.client, "o1")).classees.length, 1);
 });
 
-test("« via » effacé, liens du catalogue présents : la facture d'un dossier qui ne nomme que la mutuelle est classée", async () => {
+test("« via » jamais répondue, liens du catalogue présents : la facture d'un dossier qui ne nomme que la mutuelle est classée", async () => {
   const db = base({ pecs: [] });
   (db.lignes("cartes_catalogue")[2] as { reponses: unknown }).reponses = {};
   db.lignes("mutuelle_plateformes").push({ mutuelle_id: "ma", plateforme_id: "pa" });
@@ -140,6 +141,56 @@ test("« via » effacé, liens du catalogue présents : la facture d'un dossier 
   (db2.lignes("cartes_catalogue")[2] as { reponses: unknown }).reponses = {};
   db2.lignes("mutuelle_plateformes").push({ mutuelle_id: "ma", plateforme_id: "pa" });
   assert.equal((await passageClassement(db2.client, "o1")).classees.length, 0);
+  // « via » perdue (confirmée puis effacée) : les liens ne la remplacent pas avant validation, la facture reste à Miya
+  const db3 = base({ pecs: [] });
+  Object.assign(db3.lignes("cartes_catalogue")[2], { reponses: {}, confirmes: ["via"] });
+  db3.lignes("mutuelle_plateformes").push({ mutuelle_id: "ma", plateforme_id: "pa" });
+  const r3 = await passageClassement(db3.client, "o1");
+  assert.equal(r3.classees.length, 0);
+  assert.match(r3.laissees[0].motif, /aucune règle ne laisse ce portail à l'opticien/);
+});
+
+test("mission arrêtée sans la règle (aide, document, budget, pause) : bloque ; « C'est réglé » débloque au passage suivant", async () => {
+  for (const statut of ["besoin_humain", "attente_document", "pause_budget", "en_pause"]) {
+    const db = base({ mission: { statut, type: "facturer_logiciel", titre: "Facturer", donnees: {}, instructions: "Facturer la vente.",
+      created_at: "2026-12-19T10:00:00Z", updated_at: "2026-12-20T11:00:00Z" } });
+    db.lignes("taches").push({ id: "t1", owner_id: "o1", dossier_id: "d1", statut: "a_faire", type: "mission", source: "agent", titre: "Facturer : Miya a besoin de vous", lien: { mission_id: "m1" } });
+    const r = await passageClassement(db.client, "o1");
+    assert.equal(r.classees.length, 0, statut);
+    assert.match(r.laissees[0].motif, /pas de double dépôt/);
+    // L'opticien clique « C'est réglé » : statut inchangé, la mission ne repart plus seule
+    const ok = await marquerMissionReglee(db.client, "o1", "d1", "m1", new Date("2026-12-21T09:00:00Z"));
+    assert.equal(ok.ok, true, statut);
+    assert.equal((db.lignes("missions")[0] as { statut: string }).statut, statut);
+    const r2 = await passageClassement(db.client, "o1");
+    assert.equal(r2.ecrites, 1, statut);
+    const f = db.lignes("factures")[0] as { echeance: unknown; details: Record<string, unknown> };
+    assert.equal(f.details.transmission, "portail_opticien");
+    assert.equal(f.echeance, null);
+    assert.deepEqual([...(await dansLaListe(db.client, "o1", ["f01"]) ?? [])], ["f01"]);
+    assert.equal(prochaineAction({ blocage: null, etape: "facture", factures: [f as never] }).texte, "Facturer la facture n° 7701 sur Plateforme Alpha.");
+  }
+});
+
+test("la mission de Miya dit avoir déposé la facture sans la règle : jamais dans la liste de l'opticien (pas de double dépôt)", async () => {
+  for (const [statut, etat] of [["terminee", "envoye"], ["echec", "envoi_a_verifier"], ["terminee", "attente_verification"]]) {
+    const db = base({ mission: { statut, resultat: { succes: statut === "terminee", etat_envoi: etat } } });
+    const r = await passageClassement(db.client, "o1");
+    assert.equal(r.ecrites, 0, etat);
+    assert.match(r.laissees[0].motif, /Miya dit l'avoir déposée sur Plateforme Alpha/);
+    assert.equal((db.lignes("factures")[0] as { details: Record<string, unknown> }).details.transmission, undefined);
+    assert.equal(db.lignes("observations").length, 0);
+  }
+});
+
+test("classée « préparée » sur un portail toujours réglé « l'opticien facture lui-même » : elle reste dans la liste, sans note", async () => {
+  const ancienne = facture("f02", {}, { transmission: "portail_opticien", portail: { plateforme: "Plateforme Alpha" }, classement: { raison: "preparee", par: "miya", note: true } });
+  const db = base({ factures: [ancienne] });
+  const r = await passageClassement(db.client, "o1");
+  assert.equal(r.remises.length, 0);
+  assert.equal((db.lignes("factures")[0] as { details: Record<string, unknown> }).details.transmission, "portail_opticien");
+  assert.deepEqual([...(await dansLaListe(db.client, "o1", ["f02"]) ?? [])], ["f02"]);
+  assert.equal(db.lignes("observations").length, 0);
 });
 
 test("classée : la mission de facturation arrêtée est réglée, la prochaine action est le dépôt", async () => {
@@ -228,4 +279,8 @@ test("la vérification relit la liste avec la même condition que la page (lireA
   assert.ok(source.includes(`.not("statut", "in", "${CONDITION_LISTE.statutsExclus}")`));
   assert.equal(CONDITION_LISTE.transmission, "portail_opticien");
   assert.equal(CONDITION_LISTE.envoi, "a_faire");
+  // Le tableau de bord compte « À déposer sur les plateformes » avec la même lecture (même nombre que la liste)
+  const tableau = readFileSync(new URL("../app/espace/tableau/page.tsx", import.meta.url), "utf8");
+  assert.ok(tableau.includes(`.eq("details->>transmission", CONDITION_LISTE.transmission).eq("details->>envoi_mutuelle", CONDITION_LISTE.envoi)`));
+  assert.ok(tableau.includes(`.not("statut", "in", CONDITION_LISTE.statutsExclus)`));
 });

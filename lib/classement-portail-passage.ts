@@ -56,29 +56,31 @@ const enTexte = (v: unknown): string | null | undefined =>
 
 /**
  * Les fiches du catalogue commun (plateformes et mutuelles) avec leurs réponses. « Par quelle plateforme passe cette
- * mutuelle ? » vide : les plateformes reliées dans le catalogue (lib/via-mutuelle.ts), comme La norme et l'inscription.
+ * mutuelle ? » jamais répondue : les plateformes reliées dans le catalogue (lib/via-mutuelle.ts) ; réponse perdue
+ * (confirmée sans valeur) : rien, tant qu'elle n'est pas validée dans La norme.
  * null : lecture impossible.
  */
 export async function chargerFichesCatalogue(db: Db): Promise<FicheCatalogue[] | null> {
   try {
     const [c, p, m, l] = await Promise.all([
-      db.from("cartes_catalogue").select("plateforme_id, mutuelle_id, reponses"),
+      db.from("cartes_catalogue").select("plateforme_id, mutuelle_id, reponses, confirmes"),
       db.from("plateformes_tp").select("id, nom").is("owner_id", null),
       db.from("mutuelles").select("id, nom, url, domaines").is("owner_id", null),
       db.from("mutuelle_plateformes").select("mutuelle_id, plateforme_id"),
     ]);
     if (c.error || p.error || m.error || l.error) return null;
     const reponses = new Map<string, Record<string, unknown>>();
-    for (const x of (c.data ?? []) as { plateforme_id: string | null; mutuelle_id: string | null; reponses: unknown }[]) {
+    const confirmes = new Map<string, string[]>();
+    for (const x of (c.data ?? []) as { plateforme_id: string | null; mutuelle_id: string | null; reponses: unknown; confirmes?: string[] | null }[]) {
       const id = x.plateforme_id ?? x.mutuelle_id;
-      if (id) reponses.set(id, objet(x.reponses));
+      if (id) { reponses.set(id, objet(x.reponses)); confirmes.set(id, Array.isArray(x.confirmes) ? x.confirmes : []); }
     }
     const plateformes = (p.data ?? []) as { id: string; nom: string }[];
     const nomPlateforme = new Map(plateformes.map((x) => [x.id, String(x.nom ?? "")]));
     const liens = (l.data ?? []) as LienMutuellePlateforme[];
     const avecVia = (id: string) => {
       const r = reponses.get(id) ?? {};
-      const via = viaDeLaMutuelle(r, id, liens, nomPlateforme);
+      const via = viaDeLaMutuelle(r, id, liens, nomPlateforme, confirmes.get(id));
       return via ? { ...r, via } : r;
     };
     return [
@@ -100,10 +102,14 @@ type Contexte = {
   complet: boolean;
 };
 
-/** Colonnes lues d'une mission : son statut, sa règle de portail, ce qu'elle dit de l'envoi, « Préparer sans envoyer ». */
+/**
+ * Colonnes lues d'une mission : son statut, sa règle de portail, ce qu'elle dit de l'envoi, « Préparer sans envoyer »,
+ * et « C'est réglé » (`donnees.reglee`).
+ */
 const COLONNES_MISSION = "id, owner_id, dossier_id, statut, type, titre, created_at, updated_at, sans_envoi:donnees->sans_envoi, "
   + "vente_mode:donnees->vente->>mode, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, "
-  + "vente_point:donnees->vente->point->>id, regle_portail:donnees->facturation_portail, etat_envoi:resultat->>etat_envoi";
+  + "vente_point:donnees->vente->point->>id, regle_portail:donnees->facturation_portail, etat_envoi:resultat->>etat_envoi, "
+  + "reglee:donnees->reglee";
 
 async function lireContexte(db: Db, ownerId: string | null, factures: readonly FactureAClasser[]): Promise<Contexte | null> {
   const ids = [...new Set(factures.map((f) => f.dossier_id).filter((x): x is string => !!x))];

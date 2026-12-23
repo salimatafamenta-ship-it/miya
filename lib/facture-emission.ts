@@ -59,19 +59,19 @@ const decaler = (date: string, jours: number) => new Date(new Date(`${date}T00:0
 
 /**
  * La mise à jour qui émet une facture brouillon. Le numéro du logiciel et la date sont ajoutés à `details` (rien n'est
- * retiré). Pas de suivi du paiement avant l'envoi (demande du 23/12) : une facture dont rien ne dit l'envoi à la
- * mutuelle (`details.envoi_mutuelle` absent) devient « pas encore envoyée » (`envoi_mutuelle = "a_faire"`), sans
- * échéance, comme une facture faite dans le logiciel (ligneFactureLogiciel) ; le délai et les relances partiront de
- * « Envoyée à la mutuelle », de « Facturé sur … », ou de l'envoi prouvé par la mission (envoisParMiya). Une facture
- * dont l'envoi était déjà noté garde l'échéance d'avant, avec le même délai compté à partir du jour de l'émission.
+ * retiré). Pas de suivi du paiement avant l'envoi (demande du 23/12) : une facture dont l'envoi à la mutuelle est noté
+ * « à faire » (`details.envoi_mutuelle = "a_faire"`, plateforme où l'opticien facture lui-même) n'a pas d'échéance ; le
+ * délai et les relances partiront de « Facturé sur … » ou de « Envoyée à la mutuelle ». Une facture préparée par Miya
+ * dont rien ne dit l'envoi (« Facturer et télétransmettre » : la mission la crée et la télétransmet dans le logiciel)
+ * garde l'échéance d'avant, avec le même délai compté à partir du jour de l'émission, comme avant ce réglage.
  */
 export function emissionDe(f: FactureBrouillon, numeroLogiciel: string, aujourdhui: string, missionId: string | null): Emission {
   const delai = f.date_emission && f.echeance
     ? Math.round((new Date(`${f.echeance}T00:00:00Z`).getTime() - new Date(`${f.date_emission}T00:00:00Z`).getTime()) / JOUR)
     : null;
   const d = objet(f.details);
-  // Envoi à la mutuelle encore à faire (déjà noté, ou rien ne le dit) : ni échéance, ni retard, ni relance
-  const nonEnvoyee = d.envoi_mutuelle === "a_faire" || !("envoi_mutuelle" in d);
+  // Envoi à la mutuelle noté « à faire » : ni échéance, ni retard, ni relance avant l'envoi
+  const nonEnvoyee = d.envoi_mutuelle === "a_faire";
   // Plateforme où l'opticien facture lui-même : la date de délivrance est celle de la facture quand rien d'autre n'a été relevé
   const portail = d.transmission === TRANSMISSION_PORTAIL_OPTICIEN && d.envoi_mutuelle === "a_faire";
   const delivrance = portail && !(typeof objet(d.portail).date_delivrance === "string" && (objet(d.portail).date_delivrance as string).trim());
@@ -80,7 +80,7 @@ export function emissionDe(f: FactureBrouillon, numeroLogiciel: string, aujourdh
     maj: {
       statut: "emise", date_emission: aujourdhui,
       echeance: nonEnvoyee ? null : delai != null && Number.isFinite(delai) ? decaler(aujourdhui, Math.max(0, delai)) : f.echeance ?? null,
-      details: { ...d, ...(nonEnvoyee ? { envoi_mutuelle: "a_faire" } : {}), numero_logiciel: numeroLogiciel, emise_le: aujourdhui,
+      details: { ...d, numero_logiciel: numeroLogiciel, emise_le: aujourdhui,
         ...(missionId ? { mission_facturation: missionId } : { confirmee_par: "opticien" }),
         ...(delivrance ? { portail: { ...objet(d.portail), date_delivrance: aujourdhui } } : {}) },
     },

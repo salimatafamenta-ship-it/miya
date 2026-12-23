@@ -32,6 +32,11 @@ export type FicheNorme = {
    * (« Par quelle plateforme » d'après les plateformes reliées dans le catalogue) : « Réponse perdue », à valider.
    */
   perdues?: string[];
+  /**
+   * Réponses montrées sans être écrites dans la fiche (« Par quelle plateforme » d'après les plateformes reliées dans le
+   * catalogue), perdues ou jamais répondues : « C'est bon, tout est juste » les écrit en les confirmant.
+   */
+  proposees?: string[];
 };
 export type OuAction = "logiciel" | "plateforme" | "verrier" | "dossier";
 export type ActionNorme = {

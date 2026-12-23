@@ -11,7 +11,10 @@
 //     ou de la seule plateforme par laquelle passe la mutuelle du dossier) dit « L'opticien facture lui-même sur le
 //     portail », ou ce portail n'accepte pas les robots (règle regleFacturationPortail, la même que celle des missions) ;
 //   - ET aucune mission de Miya en route pour cette facture ne risque de la déposer : une mission en route qui ne porte
-//     pas déjà cette règle (créée ou reprise avant le réglage) bloque le classement jusqu'à sa fin (pas de double dépôt).
+//     pas déjà cette règle (créée ou reprise avant le réglage) bloque le classement jusqu'à sa fin (pas de double dépôt) ;
+//     une mission arrêtée que l'opticien a dite réglée (« C'est réglé ») ne repart pas seule et ne bloque plus ;
+//   - ET la dernière mission de facturation de Miya ne dit pas l'avoir déjà déposée (envoyé, envoi à vérifier, en
+//     attente de vérification) sans connaître la règle : jamais de double dépôt.
 // Rien d'autre n'y fait entrer une facture : une mission arrêtée, échouée, annulée ou en pause, une facture « préparée
 // sans envoyer », un accès absent laissent la facture à Miya (le motif le dit, pour le rapport du rattrapage).
 // Toutes les plateformes et mutuelles : aucun nom n'est écrit ici, tout vient des fiches de « La norme » et du dossier.
@@ -19,6 +22,7 @@
 import { estMissionFacturation, TRANSMISSION_PORTAIL_OPTICIEN, type MissionAFacturer } from "./facture-logiciel";
 import { memePlateforme, portailSansRobot, regleDeMission, valeurFactureParOpticien, CLE_FACTURATION_PORTAIL, type CarteFacturationPortail, type ReglePortail } from "./facturation-portail";
 import { estSansEnvoi } from "./robot-garde";
+import { regleeEnregistree, STATUTS_ARRETES } from "./fiche-dossier";
 import { plateformesVia, plateformeUniqueVia } from "./via-mutuelle";
 import type { MentionAccord } from "./accord-facture";
 
@@ -54,6 +58,8 @@ export type MissionDuDossier = MissionAFacturer & {
   instructions?: string | null;
   /** `resultat.etat_envoi` : ce que la mission dit de l'envoi. */
   etat_envoi?: string | null;
+  /** `donnees.reglee` : « C'est réglé » (lib/missions-reglees.ts), compté tant que la mission n'est pas repartie. */
+  reglee?: unknown;
   created_at?: string | null; updated_at?: string | null;
 };
 
@@ -140,11 +146,22 @@ export function missionDeLaFacture(f: FactureAClasser, missions: readonly Missio
   return id ? missions.find((m) => m.id === id && memeMagasin(m, f)) ?? null : null;
 }
 
-/** Les missions de Miya pas finies qui peuvent faire ou déposer cette facture (sa mission, ou une facturation du dossier). */
+/**
+ * Une mission arrêtée que l'opticien (ou une facture) a dite réglée (`donnees.reglee`, encore valable : elle n'est pas
+ * repartie depuis) : elle ne repart pas d'elle-même (lib/attente.ts, lib/robot-arret.ts), elle ne bloque plus rien.
+ */
+export const missionArreteeReglee = (m: MissionDuDossier) =>
+  (STATUTS_ARRETES as readonly string[]).includes(m.statut) && !!regleeEnregistree(m.reglee, m.updated_at ?? null);
+
+/**
+ * Les missions de Miya pas finies qui peuvent faire ou déposer cette facture (sa mission, ou une facturation du
+ * dossier). Une mission arrêtée dite réglée n'en est plus une (sinon « C'est réglé » bloquerait le classement pour
+ * toujours).
+ */
 export function missionsEnRoute(f: FactureAClasser, missions: readonly MissionDuDossier[]): MissionDuDossier[] {
   const sienne = missionDeLaFacture(f, missions);
   return missions.filter((m) => m.dossier_id === f.dossier_id && memeMagasin(m, f)
-    && MISSION_EN_ROUTE.includes(m.statut) && (m.id === sienne?.id || estMissionFacturation(m)));
+    && MISSION_EN_ROUTE.includes(m.statut) && !missionArreteeReglee(m) && (m.id === sienne?.id || estMissionFacturation(m)));
 }
 
 /** Une mission de Miya est-elle en route pour faire ou déposer cette facture ? */
@@ -173,7 +190,7 @@ function motifMiya(f: FactureAClasser, missions: readonly MissionDuDossier[], or
   const sur = organisme ? ` sur ${organisme.nom}` : "";
   if (missionEnRoute(f, missions)) return `à Miya${sur} : une de ses missions est en route ou attend une réponse pour cette facture`;
   const m = derniereFacturation(f, missions);
-  if (m && missionSansEnvoi(m)) return `à envoyer par Miya${sur} : préparée sans envoyer, l'envoi se confie à Miya (« Envoyer » dans le dossier)`;
+  if (m && missionSansEnvoi(m)) return `à envoyer par Miya${sur} : préparée sans envoyer (jamais à déposer par vous)`;
   if (m && m.statut === "terminee" && ENVOI_DIT.includes(texte(m.etat_envoi))) return `Miya dit l'avoir envoyée${sur} : envoi à vérifier, pas à déposer par vous`;
   if (m && ["echec", "annulee"].includes(m.statut)) return `à envoyer par Miya${sur} : sa mission s'est arrêtée, elle est à relancer (jamais à déposer par vous)`;
   return `à envoyer par Miya${sur} : aucune règle ne laisse ce portail à l'opticien`;
@@ -193,6 +210,11 @@ export function decisionClassement(f: FactureAClasser, c: {
   // Une mission en route qui ne connaît pas la règle pourrait encore déposer la facture : rien tant qu'elle n'est pas finie
   if (missionsEnRoute(f, c.missions).some((m) => !missionPorteLaRegle(m, c.regle as ReglePortail))) {
     return { classer: false, motif: `une mission de Miya est en route pour cette facture sans connaître la règle de ${c.regle.plateforme} : rien n'est classé avant sa fin (pas de double dépôt)` };
+  }
+  // La dernière mission de facturation (sans la règle) dit avoir déposé la facture : à vérifier, jamais à redéposer
+  const derniere = derniereFacturation(f, c.missions);
+  if (derniere && ENVOI_DIT.includes(texte(derniere.etat_envoi)) && !missionPorteLaRegle(derniere, c.regle)) {
+    return { classer: false, motif: `Miya dit l'avoir déposée sur ${c.regle.plateforme} : envoi à vérifier, pas à déposer par vous (pas de double dépôt)` };
   }
   return { classer: true, plateforme: c.regle.plateforme, fiche: c.ficheRegle ?? null, raison: portailSansRobot(c.regle) ? "sans_robot" : "opticien" };
 }
@@ -230,8 +252,9 @@ export function noteClassement(numero: string, d: Extract<DecisionClassement, { 
 
 /**
  * Une facture classée par ce classement (`details.classement.par = "miya"`) qui n'a plus de raison d'être dans la liste
- * de l'opticien : classée « préparée sans envoyer » (raison retirée le 23/12), ou dont le portail n'est plus réglé
- * « l'opticien facture lui-même » (`regleActuelle` nulle). Elle est remise à Miya : `details` sans `transmission` ni
+ * de l'opticien : son portail n'est plus réglé « l'opticien facture lui-même » ni sans robots (`regleActuelle` nulle).
+ * Tant qu'il l'est, elle reste dans la liste, quelle que soit la raison notée à son classement (même « préparée sans
+ * envoyer », raison retirée le 23/12). Elle est remise à Miya : `details` sans `transmission` ni
  * `portail`, la trace du classement gardée. Jamais une facture classée autrement (fin de mission avec la règle,
  * bouton de l'opticien) ni déjà déposée. null : rien à changer. L'appelant ne l'applique que si toutes les fiches ont
  * été lues (une lecture en échec ne retire jamais une règle).
@@ -240,7 +263,7 @@ export function declassement(f: FactureAClasser, regleActuelle: ReglePortail | n
   const d = objet(f.details);
   const cl = objet(d.classement);
   if (cl.par !== "miya" || d.transmission !== TRANSMISSION_PORTAIL_OPTICIEN || d.envoi_mutuelle !== "a_faire" || !STATUTS_A_DEPOSER.includes(f.statut)) return null;
-  if (cl.raison !== "preparee" && regleActuelle) return null;
+  if (regleActuelle) return null;
   const { transmission: _t, portail: _p, ...reste } = d;
   return { ...reste, classement: { ...cl, retiree_le: quand, retiree_car: cl.raison === "preparee" ? "préparée sans envoyer : à envoyer par Miya" : "plus réglée « l'opticien facture lui-même » : à envoyer par Miya" } };
 }

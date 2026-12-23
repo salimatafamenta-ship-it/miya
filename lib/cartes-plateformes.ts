@@ -139,7 +139,8 @@ const sansException = (lire: () => PromiseLike<{ data?: unknown; error?: unknown
  * avec le nom de la plateforme, puis celles des mutuelles du catalogue qui ont leur propre portail (Ociane Matmut), avec
  * le nom de la mutuelle et ses adresses au catalogue. Règle générale de la créatrice : la réponse d'un magasin ne compte pas ici.
  * Enfin, pour chaque mutuelle du catalogue qui passe par UNE seule plateforme (réponse « Par quelle plateforme », ou à
- * défaut les plateformes reliées dans le catalogue : lib/via-mutuelle.ts), une entrée sans réglage qui porte ce nom
+ * défaut, si elle n'a jamais été répondue, les plateformes reliées dans le catalogue : lib/via-mutuelle.ts ; une réponse
+ * perdue ne compte pas avant d'être validée dans La norme), une entrée sans réglage qui porte ce nom
  * (`passe_par`) : regleFacturationPortail s'en sert quand le dossier ne nomme que la mutuelle.
  * null si la lecture des plateformes échoue (l'appelant ne change alors rien à ce qui existe) ; [] si rien n'est réglé.
  * Lecture des mutuelles en échec : les cartes des plateformes seules, comme avant (cartesSansMutuelles le dit).
@@ -149,7 +150,7 @@ export async function chargerFacturationPortail(db: Db): Promise<CarteFacturatio
     const [c, pl, cm, mu, li] = await Promise.all([
       db.from("cartes_catalogue").select("plateforme_id, reponses").not("plateforme_id", "is", null),
       db.from("plateformes_tp").select("id, nom").is("owner_id", null),
-      sansException(() => db.from("cartes_catalogue").select("mutuelle_id, reponses").not("mutuelle_id", "is", null)),
+      sansException(() => db.from("cartes_catalogue").select("mutuelle_id, reponses, confirmes").not("mutuelle_id", "is", null)),
       sansException(() => db.from("mutuelles").select("id, nom, url, domaines").is("owner_id", null)),
       sansException(() => db.from("mutuelle_plateformes").select("mutuelle_id, plateforme_id")),
     ]);
@@ -171,9 +172,9 @@ export async function chargerFacturationPortail(db: Db): Promise<CarteFacturatio
     });
     // La seule plateforme par laquelle passe chaque mutuelle du catalogue (liens illisibles : la réponse de la fiche seule)
     const liens = (Array.isArray(li.data) && !li.error ? li.data : []) as LienMutuellePlateforme[];
-    const lues = cm.data as { mutuelle_id: string | null; reponses: unknown }[];
-    const reponsesDe = (id: string) => objet(lues.find((x) => x.mutuelle_id === id)?.reponses);
-    const passePar = (id: string) => plateformeUniqueVia({ via: viaDeLaMutuelle(reponsesDe(id), id, liens, nomsP) });
+    const lues = cm.data as { mutuelle_id: string | null; reponses: unknown; confirmes?: string[] | null }[];
+    const carteDe = (id: string) => lues.find((x) => x.mutuelle_id === id);
+    const passePar = (id: string) => plateformeUniqueVia({ via: viaDeLaMutuelle(objet(carteDe(id)?.reponses), id, liens, nomsP, carteDe(id)?.confirmes) });
     const mutuelles: CarteFacturationPortail[] = lues
       .filter((x) => x.mutuelle_id && regle(x))
       .map((x) => {

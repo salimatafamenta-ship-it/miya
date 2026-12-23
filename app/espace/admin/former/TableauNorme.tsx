@@ -448,8 +448,9 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
           <button className="nm-btn nm-dark" disabled={enCours} style={{ flex: "none", alignSelf: "flex-start", marginTop: 12, minHeight: 50, padding: "11px 26px", fontSize: 15.5 }}
             onClick={() => agir(async () => {
               const aConfirmer = pre.filter((c) => c.qui !== "opticien" && valeur(f, c));
-              // Une proposition pour une réponse perdue est écrite dans la fiche en la confirmant
-              await confirmerReponses(fid, aConfirmer.map((c) => c.cle), Object.fromEntries(aConfirmer.filter((c) => f.perdues?.includes(c.cle)).map((c) => [c.cle, valeur(f, c)])));
+              // Une proposition (d'après le catalogue, réponse perdue ou jamais répondue) est écrite dans la fiche en la confirmant
+              await confirmerReponses(fid, aConfirmer.map((c) => c.cle), Object.fromEntries(aConfirmer
+                .filter((c) => f.proposees?.includes(c.cle) || f.perdues?.includes(c.cle)).map((c) => [c.cle, valeur(f, c)])));
               return { revoir: false };
             })}>C’est bon, tout est juste</button>
         </div>

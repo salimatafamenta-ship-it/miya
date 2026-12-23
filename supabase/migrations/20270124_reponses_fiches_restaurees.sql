@@ -1,24 +1,24 @@
 -- Réponses de « La norme » effacées par l'ancien enregistrement des « Habitudes de base » (23/12 : il réécrivait les
 -- huit réponses de son formulaire et effaçait toutes les autres réponses de la carte, sans toucher aux confirmations).
--- Le code corrigé (lib/reponses-fiche.ts) n'efface plus rien ; ce fichier remet les valeurs PROBABLES qui peuvent l'être.
+-- Le code corrigé (lib/reponses-fiche.ts) n'efface plus rien ; ce fichier remet seulement les valeurs CERTAINES.
 --
 -- Règle : une valeur n'est remise que dans une clé aujourd'hui VIDE et encore CONFIRMÉE (« confirmée sans réponse » :
 -- la trace de cet effacement ; une réponse retirée exprès dans La norme n'est plus confirmée). Une valeur présente
--- n'est jamais remplacée. La valeur remise n'est PAS confirmée (la clé est retirée des confirmations dans la même
--- écriture) : rien dans la base ne dit si la dernière réponse, avant l'effacement, était encore celle-là ; La norme
--- l'affiche « à confirmer » et la créatrice la valide d'un clic (ou la corrige). Sources retenues, dans cet ordre :
+-- n'est jamais remplacée. La clé est retirée des confirmations dans la même écriture : La norme l'affiche « à
+-- confirmer » et la créatrice la valide d'un clic (ou la corrige). Sources retenues, dans cet ordre :
 --   1. les décisions de l'opticienne déjà posées par 20270112_facturation_portail.sql (22/12) et
 --      20270120_facturation_portail_mutuelles.sql (23/12) : « Qui facture sur le portail » = l'opticien ;
---   2. la règle relevée par Miya dans une mission (missions.donnees.facturation_portail, écrite d'après la carte au
---      moment de la mission) : « Qui facture sur le portail » de la plateforme ou de la mutuelle qui porte exactement ce
---      nom au catalogue ;
---   3. ce que la fiche d'une mutuelle demandait pour facturer sur son portail (« À saisir pour facturer »,
+--   2. ce que la fiche d'une mutuelle demandait pour facturer sur son portail (« À saisir pour facturer »,
 --      donnees_facture), recopié dans la règle d'une mission (missions.donnees.facturation_portail.pieces), s'il n'a
 --      pas été coupé : la copie ôte les espaces doubles puis coupe à 300 caractères et retire l'espace de fin, donc une
---      valeur coupée fait 299 ou 300 caractères ; seules les valeurs de 298 caractères au plus, sur une ligne, sont prises ;
---   4. « Par quelle plateforme passe cette mutuelle ? » (via) : les plateformes reliées à la mutuelle dans le catalogue
---      (mutuelle_plateformes, écrites d'après cette même réponse), séparées par « ; ». « Son propre portail » et « Ça
---      dépend de la carte » n'y figurent pas : à vérifier en la confirmant.
+--      valeur coupée fait 299 ou 300 caractères ; seules les valeurs de 298 caractères au plus, sur une ligne, sont
+--      prises. Ce texte ne décide pas qui dépose la facture.
+-- Volontairement PAS remis, car le site les appliquerait aussitôt sans être sûr de la réponse d'origine :
+--   - « Qui facture sur le portail » d'après la règle relevée dans une mission : une mission plus récente a pu ne plus la
+--     porter (réglage changé), et une valeur « l'opticien » ferait entrer les factures dans la liste de l'opticien ;
+--   - « Par quelle plateforme passe cette mutuelle ? » (via) d'après les plateformes reliées dans le catalogue : ces
+--     liens perdent « Son propre portail » et « Ça dépend de la carte ». La norme montre cette proposition « Réponse
+--     perdue : proposée d'après le catalogue, à valider » ; rien n'en est tiré avant (lib/via-mutuelle.ts).
 -- Toute autre réponse perdue (canal, facturation, règlement, pièces…) n'a pas de copie : elle reste vide et s'affiche
 -- « Réponse perdue : à ressaisir » dans La norme (sauf si un process partagé la donne déjà).
 -- Chaque valeur remise est notée dans public.reponses_fiches_restaurees : le retour arrière retire exactement celles-là,
@@ -51,18 +51,9 @@ candidates as (
     'décision du 23/12 (20270120_facturation_portail_mutuelles.sql)', 1, now()
   from public.cartes_catalogue c where c.mutuelle_id = '6930eaed-e76e-47ce-970b-f1c0705d4f77'
   union all
-  -- 2. Règle « l'opticien facture lui-même » relevée par Miya pour cette plateforme (ou ce portail de mutuelle)
-  select c.id, 'facturation_portail', 'L''opticien facture lui-même sur le portail',
-    'règle relevée dans la mission ' || m.id::text, 2, m.created_at
-  from public.missions m
-  join catalogue e on lower(btrim(e.nom)) = lower(btrim(m.donnees->'facturation_portail'->>'plateforme'))
-  join public.cartes_catalogue c on (e.genre = 'p' and c.plateforme_id = e.id and coalesce(m.donnees->'facturation_portail'->>'sans_portail', '') <> 'true')
-    or (e.genre = 'm' and c.mutuelle_id = e.id and m.donnees->'facturation_portail'->>'sans_portail' = 'true')
-  where m.donnees->'facturation_portail'->>'par' = 'opticien'
-  union all
-  -- 3. « À saisir pour facturer » d'une mutuelle qui a son propre portail, recopié entier dans la règle d'une mission
+  -- 2. « À saisir pour facturer » d'une mutuelle qui a son propre portail, recopié entier dans la règle d'une mission
   select c.id, 'donnees_facture', btrim(m.donnees->'facturation_portail'->>'pieces'),
-    'pièces relevées dans la mission ' || m.id::text, 3, m.created_at
+    'pièces relevées dans la mission ' || m.id::text, 2, m.created_at
   from public.missions m
   join catalogue e on e.genre = 'm' and lower(btrim(e.nom)) = lower(btrim(m.donnees->'facturation_portail'->>'plateforme'))
   join public.cartes_catalogue c on c.mutuelle_id = e.id
@@ -70,14 +61,6 @@ candidates as (
     and m.donnees->'facturation_portail'->>'sans_portail' = 'true'
     and length(btrim(coalesce(m.donnees->'facturation_portail'->>'pieces', ''))) between 2 and 298
     and m.donnees->'facturation_portail'->>'pieces' !~ '[\r\n]'
-  union all
-  -- 4. « Par quelle plateforme » : les plateformes reliées à la mutuelle dans le catalogue
-  select c.id, 'via', string_agg(distinct p.nom, ' ; ' order by p.nom), 'plateformes reliées dans le catalogue', 4, now()
-  from public.cartes_catalogue c
-  join public.mutuelle_plateformes l on l.mutuelle_id = c.mutuelle_id
-  join public.plateformes_tp p on p.id = l.plateforme_id and p.owner_id is null and btrim(coalesce(p.nom, '')) <> ''
-  where c.mutuelle_id is not null
-  group by c.id
 ),
 retenues as (
   select distinct on (k.carte_id, k.cle) k.carte_id, k.cle, k.valeur, k.source
@@ -91,7 +74,7 @@ select carte_id, cle, valeur, source from retenues
 on conflict (carte_id, cle) do nothing;
 
 -- Remise des valeurs notées, seulement dans les clés encore vides et confirmées (aucune valeur présente n'est remplacée),
--- et retrait de ces clés des confirmations : valeurs probables, « à confirmer » dans La norme
+-- et retrait de ces clés des confirmations : « à confirmer » dans La norme, validées d'un clic par la créatrice
 update public.cartes_catalogue c
 set reponses = coalesce(c.reponses, '{}'::jsonb) || r.ajout,
   confirmes = array(select x from unnest(c.confirmes) as x where x <> all(r.cles)),

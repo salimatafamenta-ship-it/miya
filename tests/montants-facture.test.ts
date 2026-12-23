@@ -477,6 +477,6 @@ test("tableau de bord : « En attente de paiement » garde sa formule et déclen
   const lecture = page.indexOf('supabase.from("factures").select("montant_ttc, montant_paye, statut, part_mutuelle, details").in("statut", ["emise", "payee_partiel", "en_retard"])');
   assert.ok(passage > 0 && lecture > passage);
   // Même formule, sur les factures déposées ou envoyées seulement (aucun paiement attendu avant le dépôt, 23/12)
-  assert.match(page, /const \{ attente, aDeposer \} = facturesDuTableau\(impayes \?\? \[\]\);/);
+  assert.match(page, /const \{ attente, aDeposer, nonEnvoyees \} = facturesDuTableau\(impayes \?\? \[\], aDeposerLues\);/);
   assert.match(page, /const du = attente\.reduce\(\(s, f\) => s \+ Number\(f\.montant_ttc\) - Number\(f\.montant_paye\), 0\);/);
 });

@@ -79,17 +79,20 @@ export default async function LaNorme({ searchParams }: { searchParams: Promise<
     const reponses: Record<string, string> = carte ? { ...(reponsesDeBase(carte, process) as Record<string, string>) } : {};
     if (carte?.consignes?.trim()) reponses.consignes = carte.consignes;
     const confirmes = carte?.confirmes ?? [];
-    const perdues: string[] = [];
-    // « Par quelle plateforme » vide : les plateformes reliées dans le catalogue (lib/via-mutuelle.ts, comme le classement
-    // et les missions). Réponse confirmée puis effacée : c'est une proposition, signalée « Réponse perdue », à valider
+    const perdues: string[] = [], proposees: string[] = [];
+    // « Par quelle plateforme » vide : les plateformes reliées dans le catalogue, montrées comme une proposition (pas
+    // écrite dans la fiche : « C'est bon, tout est juste » l'écrit en la confirmant). Réponse confirmée puis effacée :
+    // signalée « Réponse perdue », à valider (les missions et le classement n'en tirent rien avant : lib/via-mutuelle.ts)
     if (genre === "mutuelle" && !reponses.via?.trim()) {
       const via = viaDesLiens(x.id, (l.data ?? []) as LienMutuellePlateforme[], nomPlateforme);
       if (via) {
         reponses.via = via;
+        proposees.push("via");
         if (confirmes.includes("via")) perdues.push("via");
       }
     }
-    return { id, nom: x.nom, genre, reponses, confirmes, acces: resumeAcces(id), supprimable: false, ...(perdues.length ? { perdues } : {}) };
+    return { id, nom: x.nom, genre, reponses, confirmes, acces: resumeAcces(id), supprimable: false,
+      ...(perdues.length ? { perdues } : {}), ...(proposees.length ? { proposees } : {}) };
   };
   const fiches: FicheNorme[] = [
     ...propres.filter((x) => x.genre === "logiciel").map((x): FicheNorme => ({ id: `f:${x.id}`, nom: x.nom, genre: "logiciel", reponses: x.reponses ?? {}, confirmes: x.confirmes ?? [], acces: resumeAcces(`f:${x.id}`), supprimable: true })),
