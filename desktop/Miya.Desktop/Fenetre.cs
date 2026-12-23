@@ -202,8 +202,8 @@ internal sealed class Fenetre : Form
                 case "deconnecter": await Executer(Deconnecter); break;
                 case "demarrer": await Executer(Demarrer); break;
                 case "pause":
-                case "resume":
-                case "stop": await Executer(() => Commander(commande)); break;
+                case "resume": await Executer(() => Commander(commande)); break;
+                case "stop": await Executer(Arreter); break;
                 case "restart": await Executer(Redemarrer); break;
                 case "tester": await Executer(Tester); break;
                 case "mise-a-jour": await Executer(MettreAJour); break;
@@ -455,8 +455,10 @@ internal sealed class Fenetre : Form
 
     private async Task Deconnecter()
     {
-        if (poste is null || !Confirmer("Révoquer uniquement cet ordinateur ? Le robot s’arrêtera d’abord sans interrompre une mission.")) return;
-        await Commander("stop", confirmer: false);
+        if (poste is null) return;
+        if (MissionEnCours) throw new InvalidOperationException("Une mission est en cours. Déconnectez cet ordinateur quand elle sera terminée.");
+        if (!Confirmer("Déconnecter uniquement cet ordinateur ? Le robot s’arrêtera d’abord.")) return;
+        await ArreterRobot();
         await Jumelage.EtatAsync(poste, revoquer: true);
         Jumelage.Effacer();
         poste = null;
@@ -478,20 +480,47 @@ internal sealed class Fenetre : Form
         if (!robot.Actif) return;
         if (confirmer && robot.Lire()?.Etat == "occupe" &&
             !Confirmer("Une mission est en cours. Miya appliquera votre demande après cette mission.")) return;
-        using var delai = new CancellationTokenSource(robot.Lire()?.Etat == "occupe" ? TimeSpan.FromMinutes(30) : TimeSpan.FromSeconds(75));
-        await robot.CommanderAsync(commande, delai.Token);
+        if (!await robot.CommanderAsync(commande, robot.Lire()?.Etat == "occupe" ? TimeSpan.FromMinutes(30) : TimeSpan.FromSeconds(75)))
+            throw new OperationCanceledException();
     }
 
+    private bool MissionEnCours => robot.Actif && robot.Lire()?.Etat == "occupe";
+
+    /// <summary>
+    /// Arrête le robot : il met la mission en cours de côté (elle reprendra au prochain démarrage) ; sans réponse en 45 s,
+    /// il est arrêté de force (Robot.ArreterAsync).
+    /// </summary>
+    private async Task ArreterRobot()
+    {
+        if (!robot.Actif) return;
+        retour = MissionEnCours ? "Miya met la mission en cours de côté, puis le robot s’arrête…" : "Le robot s’arrête…";
+        Rafraichir();
+        try { await robot.ArreterAsync(); }
+        finally { retour = null; }
+    }
+
+    /// <summary>Bouton « Arrêter » de la fenêtre.</summary>
+    private async Task Arreter()
+    {
+        if (MissionEnCours && !Confirmer("Une mission est en cours. Miya la met de côté et la reprendra au prochain démarrage. Arrêter le robot ?")) return;
+        await ArreterRobot();
+        retour = "Robot arrêté.";
+    }
+
+    /// <summary>« Redémarrer le robot » : arrêt (forcé s’il le faut), puis démarrage, sans question puisque c’est Miya qui l’a arrêté.</summary>
     private async Task Redemarrer()
     {
-        await Commander("stop");
-        if (!robot.Actif) await Demarrer();
+        if (poste is null) throw new InvalidOperationException("Connectez ce poste à votre magasin.");
+        await ArreterRobot();
+        await robot.SynchroniserMoteurAsync();
+        moteurMajEnAttente = false;
+        robot.Demarrer(poste);
+        retour = "Robot redémarré.";
     }
 
     private async Task Quitter()
     {
-        await Commander("stop");
-        if (robot.Actif) return;
+        await ArreterRobot();
         sortie = true;
         Close();
     }
@@ -514,13 +543,16 @@ internal sealed class Fenetre : Form
             if (!moteurMajEnAttente || !robot.Actif) return;
             // Ne jamais couper une mission en cours : on redémarre uniquement entre deux missions.
             if (robot.Lire()?.Etat == "occupe") return;
+            if (action) return;
             moteurMajEnAttente = false;
-            await Commander("stop", confirmer: false);
-            if (!robot.Actif)
+            action = true;
+            try
             {
+                await ArreterRobot();
                 robot.Demarrer(poste);
                 retour = "Miya s’est mise à jour automatiquement.";
             }
+            finally { action = false; }
         }
         catch { /* Une synchronisation silencieuse ne perturbe jamais l’utilisation. */ }
         finally { syncMoteurEnCours = false; }
@@ -531,10 +563,9 @@ internal sealed class Fenetre : Form
         var disponible = await MisesAJour.Verifier();
         versionDisponible = disponible;
         if (disponible is null) { Alerter("Cette installation est à jour."); return; }
-        if (!Confirmer("Installer Miya Desktop " + disponible.Version + " après l’arrêt normal du robot ?")) return;
+        if (!Confirmer("Installer Miya Desktop " + disponible.Version + " ? Miya va se fermer le temps de la mise à jour. Une mission en cours reprendra ensuite.")) return;
         var fichier = await MisesAJour.Telecharger(disponible);
-        await Commander("stop", confirmer: false);
-        if (robot.Actif) return;
+        await ArreterRobot();
         Program.InstallateurEnAttente = fichier;
         sortie = true;
         Close();
