@@ -25,8 +25,12 @@ export type LigneAFacturer = {
   /** AAAA-MM-JJ */ delivrance: string; numero: string; montant: number | null;
   /** Le n° donné par le logiciel du magasin, quand il diffère du n° de Miya (sert à reconnaître le PDF de la facture). */
   numeroLogiciel?: string;
+  /** Bloc « Dépôt » du PDF : l'équipement facturé et chaque pièce à déposer, dans Miya ou manquante. */
+  /** `aVerifier` : pièce que Miya ne sait pas relier (imprimée « à vérifier », pas « manque »). */
+  depot?: { equipement: string; pieces: { libelle: string; ok: boolean; aVerifier?: boolean }[] };
 };
-export type GroupeAFacturer = { plateforme: string; lignes: LigneAFacturer[] };
+/** `depot` : bloc d'un portail où l'opticien dépose des pièces (colonnes Client, Équipement, Pièces, Fait). */
+export type GroupeAFacturer = { plateforme: string; lignes: LigneAFacturer[]; depot?: boolean };
 
 const nombre = (v: unknown): number | null => {
   const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : Number.NaN;
@@ -116,8 +120,15 @@ export function adressePlateforme(plateforme: string, acces: readonly AccesSite[
 export const DOCUMENTS_A_FACTURER = ["Accord PEC", "Facture", "Ordonnance"] as const;
 export type GenreAFacturer = (typeof DOCUMENTS_A_FACTURER)[number];
 
-/** Un document lu en base (table `documents`) : son nom et son chemin dans le stockage privé, jamais son contenu. */
-export type DocumentLu = { id: string; dossier_id: string | null; nom: string; chemin: string; source?: string | null; created_at: string };
+/**
+ * Un document lu en base (table `documents`) : son nom et son chemin dans le stockage privé, jamais son contenu. `genre`
+ * (genre enregistré, il l'emporte sur le nom comme dans la fiche du dossier) et `nom_origine` (nom du fichier déposé)
+ * quand la base les a (migration du 23/12).
+ */
+export type DocumentLu = {
+  id: string; dossier_id: string | null; nom: string; chemin: string; source?: string | null; created_at: string;
+  genre?: string | null; nom_origine?: string | null;
+};
 /**
  * Le document retenu pour un genre. `autres` : les noms des autres documents du même genre dans le dossier ;
  * `parNumero` : le n° (de la facture ou de l'accord de la ligne) que porte son nom ; `aVerifier` : pourquoi le choix
@@ -153,9 +164,12 @@ export function reperesDesLignes(lignes: readonly LigneAFacturer[]): Map<string,
   }));
 }
 
-/** Le genre d'un document d'après son nom, comme la fiche du dossier (« Facture_5409.pdf » : le tiret bas vaut une espace). */
-export const genreDuDocument = (d: { nom: string; source?: string | null }) =>
-  classerDocument({ nom: d.nom.replace(/_+/g, " "), source: d.source }).genre;
+/**
+ * Le genre d'un document comme la fiche du dossier : son genre enregistré, sinon son nom (« Facture_5409.pdf » : le
+ * tiret bas vaut une espace).
+ */
+export const genreDuDocument = (d: { nom: string; source?: string | null; genre?: string | null }) =>
+  classerDocument({ nom: d.nom.replace(/_+/g, " "), source: d.source, genre: d.genre }).genre;
 
 /** Les documents de chaque dossier, du plus récent au plus ancien. Un document sans dossier est ignoré. */
 export function documentsParDossier(docs: readonly DocumentLu[]): Map<string, DocumentLu[]> {
@@ -179,13 +193,17 @@ const DATES = /\d{4}[-_./ ]\d{1,2}[-_./ ]\d{1,2}|\d{1,2}[-_./ ]\d{1,2}[-_./ ]\d{
 /** Les suites d'au moins trois chiffres, sans zéros de tête (« F-2026-0012 » : 2026 et 12). */
 const chiffres = (s: string) => (s.match(/\d{3,}/g) ?? []).map((r) => r.replace(/^0+(?=\d)/, ""));
 
+/** L'année que Miya met à la fin des noms qu'elle donne (« TEST CLIENT ACCORD PEC 2026.pdf », « … 2026 (2).pdf ») : pas un numéro. */
+const ANNEE_EN_FIN = /(^|[\s_-])(?:19|20)\d{2}(?:\s\(\d+\))?$/;
+
 /**
  * Le nom porte-t-il un autre numéro que ceux donnés ? Une suite d'au moins trois chiffres qui n'est ni dans l'un de ces
- * numéros ni dans une date (« Facture 5409.pdf » pour la facture 5410 : oui ; « Facture client.pdf » : non).
+ * numéros, ni dans une date, ni l'année que Miya met à la fin des noms des documents rangés (« Facture 5409.pdf » pour
+ * la facture 5410 : oui ; « Facture client.pdf », « TEST CLIENT ACCORD PEC 2026.pdf » : non).
  */
 export function porteUnAutreNumero(nom: string, numeros: readonly string[]): boolean {
   const connus = new Set(numeros.flatMap(chiffres));
-  return chiffres(nom.replace(/\.[a-z0-9]{2,5}$/i, "").replace(DATES, " ")).some((r) => !connus.has(r));
+  return chiffres(nom.replace(/\.[a-z0-9]{2,5}$/i, "").trim().replace(ANNEE_EN_FIN, " ").replace(DATES, " ")).some((r) => !connus.has(r));
 }
 
 /** Ce qui est classé « Accord PEC » sans être un accord : une demande, un accusé, un refus, un rejet, une annulation. */
@@ -352,9 +370,15 @@ export function lignesCellule(t: string, police: PDFFont, taille: number, largeu
   return { taille: 7, lignes };
 }
 
+/** Les colonnes d'un bloc « Dépôt » (somme = largeur utile, comme COLONNES_PDF). */
+export const COLONNES_DEPOT_PDF = [
+  { titre: "Client", largeur: 150 }, { titre: "Équipement", largeur: 95 }, { titre: "Pièces", largeur: 241 }, { titre: "Fait", largeur: 37.28 },
+] as const;
+
 /**
  * Le PDF de la liste : nom du magasin, date, un bloc par plateforme avec les colonnes de l'écran et une case
- * « Fait » vide, plusieurs pages si besoin (l'en-tête du tableau est répété), « Page x / n » en bas.
+ * « Fait » vide, plusieurs pages si besoin (l'en-tête du tableau est répété), « Page x / n » en bas. Bloc « Dépôt »
+ * (groupe.depot) : Client, Équipement, chaque pièce cochée (dans Miya) ou « manque », Fait. Jamais de n° de sécurité sociale.
  */
 export async function pdfAFacturer(o: { magasin: string; date: string; groupes: readonly GroupeAFacturer[] }): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
@@ -377,12 +401,18 @@ export async function pdfAFacturer(o: { magasin: string; date: string; groupes: 
   ecrire(`Liste du ${dateFr(o.date)} · ${total} facture${total > 1 ? "s" : ""} à facturer par vous sur le site de la plateforme. Cochez « Fait » au fur et à mesure.`, MARGE, 9, normal, GRIS);
   y -= 22;
 
-  const HAUT_LIGNE = 20, INTERLIGNE = 8.5;
+  const HAUT_LIGNE = 20, INTERLIGNE = 8.5, INTERLIGNE_PIECE = 11;
+  let colonnes: readonly { titre: string; largeur: number }[] = COLONNES_PDF;
   const entete = () => {
     page.drawRectangle({ x: MARGE, y: y - 6, width: LARGEUR - 2 * MARGE, height: HAUT_LIGNE, color: FOND });
     let x = MARGE;
-    for (const c of COLONNES_PDF) { ecrire(c.titre, x + 4, 8.5, gras); x += c.largeur; }
+    for (const c of colonnes) { ecrire(c.titre, x + 4, 8.5, gras); x += c.largeur; }
     y -= HAUT_LIGNE;
+  };
+  // Une coche dessinée (les polices standard n'ont pas le signe ✓)
+  const coche = (x: number, yy: number) => {
+    page.drawLine({ start: { x, y: yy + 3 }, end: { x: x + 2.5, y: yy }, thickness: 1, color: NOIR });
+    page.drawLine({ start: { x: x + 2.5, y: yy }, end: { x: x + 7, y: yy + 7 }, thickness: 1, color: NOIR });
   };
 
   if (!o.groupes.length) ecrire("Aucune facture à facturer sur une plateforme.", MARGE, 11);
@@ -392,8 +422,34 @@ export async function pdfAFacturer(o: { magasin: string; date: string; groupes: 
     y -= 6;
     ecrire(`${g.plateforme} · ${g.lignes.length} facture${g.lignes.length > 1 ? "s" : ""}`, MARGE, 12, gras);
     y -= 18;
+    colonnes = g.depot ? COLONNES_DEPOT_PDF : COLONNES_PDF;
     entete();
     for (const l of g.lignes) {
+      if (g.depot) {
+        const pieces = l.depot?.pieces ?? [];
+        const cellules = [l.client, l.depot?.equipement ?? ""].map((v, i) => lignesCellule(v || "-", i === 0 ? gras : normal, 9, COLONNES_DEPOT_PDF[i].largeur - 8));
+        const textes = pieces.map((p) => lignesCellule(p.ok ? p.libelle : `${p.libelle} : ${p.aVerifier ? "à vérifier" : "manque"}`, p.ok ? normal : gras, 8.5, COLONNES_DEPOT_PDF[2].largeur - 20));
+        const hauteurPieces = textes.reduce((h, t) => h + t.lignes.length * INTERLIGNE + (INTERLIGNE_PIECE - INTERLIGNE), 0) - (INTERLIGNE_PIECE - INTERLIGNE);
+        const enPlus = Math.max(0, (Math.max(...cellules.map((c) => c.lignes.length)) - 1) * INTERLIGNE, hauteurPieces - INTERLIGNE);
+        if (y - enPlus < MARGE + 30) { nouvellePage(); ecrire(`${g.plateforme} (suite)`, MARGE, 10, gras); y -= 16; entete(); }
+        let x = MARGE;
+        cellules.forEach((c, i) => {
+          c.lignes.forEach((t, k) => page.drawText(t, { x: x + 4, y: y - k * INTERLIGNE, size: c.taille, font: i === 0 ? gras : normal, color: NOIR }));
+          x += COLONNES_DEPOT_PDF[i].largeur;
+        });
+        let yp = y;
+        if (!pieces.length) page.drawText("-", { x: x + 4, y, size: 9, font: normal, color: GRIS });
+        pieces.forEach((p, k) => {
+          if (p.ok) coche(x + 4, yp - 1);
+          textes[k].lignes.forEach((t, j) => page.drawText(t, { x: x + 16, y: yp - j * INTERLIGNE, size: textes[k].taille, font: p.ok ? normal : gras, color: NOIR }));
+          yp -= textes[k].lignes.length * INTERLIGNE + (INTERLIGNE_PIECE - INTERLIGNE);
+        });
+        x += COLONNES_DEPOT_PDF[2].largeur;
+        page.drawRectangle({ x: x + 12, y: y - 2, width: 11, height: 11, borderColor: NOIR, borderWidth: 0.8 });
+        page.drawLine({ start: { x: MARGE, y: y - 7 - enPlus }, end: { x: LARGEUR - MARGE, y: y - 7 - enPlus }, thickness: 0.5, color: TRAIT });
+        y -= HAUT_LIGNE + enPlus;
+        continue;
+      }
       const valeurs = [l.client, dateFr(l.naissance), l.accord, dateFr(l.delivrance), l.numero, montantFr(l.montant)];
       const cellules = valeurs.map((v, i) => lignesCellule(v || "-", i === 0 ? gras : normal, 9, COLONNES_PDF[i].largeur - 8));
       const enPlus = (Math.max(...cellules.map((c) => c.lignes.length)) - 1) * INTERLIGNE;

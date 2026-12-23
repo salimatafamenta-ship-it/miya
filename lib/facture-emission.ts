@@ -11,7 +11,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { numeroValable } from "./robot-resultat";
 import { numeroDuResultat } from "./numero-resultat";
 import { completerMontantsFactures, controlerFacturesSaisies, ETAPES_AVANT_FACTURE, plateformeAFacturer, retrouverFacturesLogiciel, TRANSMISSION_PORTAIL_OPTICIEN } from "./facture-logiciel";
-import { accordPropose, donneesAvecReglePortail, idsHorsPortail, instructionsAvecFacturationPortail, portailSansRobot, regleFacturationPortail, type ReglePortail } from "./facturation-portail";
+import { accordPropose, donneesAvecReglePortail, ficheIdDeRegle, idsHorsPortail, instructionsAvecFacturationPortail, portailSansRobot, regleFacturationPortail, type ReglePortail } from "./facturation-portail";
 import { chargerFacturationPortail } from "./cartes-plateformes";
 import { nomsDuDossier, type PecMission } from "./contexte-dossier";
 import { classerFacturesPortail } from "./classement-portail-passage";
@@ -93,11 +93,13 @@ export function emissionDe(f: FactureBrouillon, numeroLogiciel: string, aujourdh
  * « À facturer sur les plateformes ». N° d'accord : celui de la demande du dossier ; montant : la part mutuelle prévue ;
  * date de délivrance : celle de l'émission (vide tant que la facture n'est pas émise). Sans règle : inchangés.
  */
-export function detailsAvecPortail(details: Record<string, unknown>, regle: ReglePortail | null, accord: string, emiseLe: string | null): Record<string, unknown> {
+export function detailsAvecPortail(details: Record<string, unknown>, regle: ReglePortail | null, accord: string, emiseLe: string | null,
+  /** La fiche de La norme qui a donné la règle (ficheIdDeRegle) : la liste rattache la facture à cette fiche. */ ficheId: string | null = null): Record<string, unknown> {
   if (!regle) return details;
   const part = Number(details.part_mutuelle);
   return { ...details, envoi_mutuelle: "a_faire", transmission: TRANSMISSION_PORTAIL_OPTICIEN,
-    portail: { plateforme: regle.plateforme, accord, date_delivrance: emiseLe ?? "", montant: Number.isFinite(part) && part > 0 ? part : null } };
+    portail: { plateforme: regle.plateforme, accord, date_delivrance: emiseLe ?? "", montant: Number.isFinite(part) && part > 0 ? part : null,
+      ...(ficheId ? { fiche_id: ficheId } : {}) } };
 }
 
 /**
@@ -238,6 +240,12 @@ export function factureEnAttente(
   return null;
 }
 
+/**
+ * Refus d'une nouvelle facture pour un dossier qui a déjà une facture émise (ni brouillon, ni annulée), avec ou sans
+ * tiers payant. Une facture refaite dans le logiciel s'enregistre par « Facture déjà faite dans le logiciel ».
+ */
+export const MESSAGE_FACTURE_EMISE = "Une facture a déjà été émise pour ce dossier. Vérifiez son état dans Miya Finance.";
+
 /** Ce que Miya écrit dans le dossier quand une facture préparée attend encore et qu'aucune autre n'est créée. */
 export function messageFactureEnAttente(numero: string, statutMission: string): string {
   const debut = `${FACTURE_PREPAREE} : la facture ${numero} n'a pas encore le numéro du logiciel, aucune nouvelle facture n'a été créée.`;
@@ -275,14 +283,16 @@ export async function preparerFacture(db: SupabaseClient, ownerId: string, p: {
   // Plateforme du dossier réglée « L'opticien facture lui-même sur le portail » (La norme) : règle et n° d'accord
   let portail: ReglePortail | null = null;
   let accord = "";
+  let ficheId: string | null = null;
   if (dossierId) {
-    const [{ data: brouillons }, { data: missions }, { data: dossier }, { data: pecs }] = await Promise.all([
+    const [{ data: brouillons }, { data: missions }, { data: dossier }, { data: pecs }, emises] = await Promise.all([
       db.from("factures").select("numero").eq("owner_id", ownerId).eq("dossier_id", dossierId).eq("statut", "brouillon"),
       db.from("missions").select("statut, numero:donnees->>numero").eq("owner_id", ownerId).eq("dossier_id", dossierId)
         .eq("type", "facturer_logiciel").neq("statut", "annulee"),
       db.from("dossiers").select("champs").eq("owner_id", ownerId).eq("id", dossierId).maybeSingle(),
       db.from("prises_en_charge").select("organisme, plateforme, numero_pec, statut, created_at").eq("owner_id", ownerId).eq("dossier_id", dossierId)
         .order("created_at", { ascending: false }).limit(20),
+      db.from("factures").select("numero, statut").eq("owner_id", ownerId).eq("dossier_id", dossierId).not("statut", "in", "(brouillon,annulee)"),
     ]);
     const attente = factureEnAttente((brouillons ?? []) as { numero: string }[], (missions ?? []) as { statut: string; numero: string | null }[]);
     if (attente) {
@@ -290,11 +300,21 @@ export async function preparerFacture(db: SupabaseClient, ownerId: string, p: {
         texte: messageFactureEnAttente(attente.numero, attente.statutMission) });
       return null;
     }
+    // Une facture déjà émise : ni seconde facture ni seconde mission « Facturer et télétransmettre » (lecture en échec :
+    // rien n'est créé non plus, jamais de facture à l'aveugle)
+    const dejaEmise = ((emises.data ?? []) as { numero?: string | null }[])[0];
+    if (emises.error || dejaEmise) {
+      await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot",
+        texte: emises.error ? "Je n'ai pas pu vérifier si ce dossier a déjà une facture : aucune nouvelle facture n'a été préparée. Réessayez dans un instant."
+          : `${MESSAGE_FACTURE_EMISE.replace("pour ce dossier", `pour ce dossier${dejaEmise?.numero ? ` (n° ${dejaEmise.numero})` : ""}`)} Aucune nouvelle facture n'a été préparée.` });
+      return null;
+    }
     garanties = venteAvecGaranties(dossier?.champs);
     if (dossier) {
       const cartes = await chargerFacturationPortail(db);
       portail = regleFacturationPortail(nomsDuDossier(dossier.champs, ((pecs ?? [])[0] as PecMission | undefined) ?? null), cartes ?? []);
       if (portail) accord = accordPropose((pecs ?? []) as Parameters<typeof accordPropose>[0], portail.plateforme);
+      ficheId = ficheIdDeRegle(portail, cartes ?? []);
     }
   }
   const annee = new Date().getFullYear();
@@ -306,7 +326,7 @@ export async function preparerFacture(db: SupabaseClient, ownerId: string, p: {
     owner_id: ownerId, dossier_id: dossierId, numero, client_nom: String(o.client_nom ?? p.client),
     montant_ttc: o.total_ttc, part_secu: o.part_secu, part_mutuelle: o.part_mutuelle,
     reste_a_charge: o.reste_a_charge, echeance: portail ? null : echeance,
-    details: detailsAvecPortail(o, portail, accord, garanties ? new Date().toISOString().slice(0, 10) : null),
+    details: detailsAvecPortail(o, portail, accord, garanties ? new Date().toISOString().slice(0, 10) : null, ficheId),
     statut: garanties ? "emise" : "brouillon",
   }).select("id").single();
   if (!facture) return null;

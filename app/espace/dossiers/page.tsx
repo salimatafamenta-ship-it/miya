@@ -9,7 +9,8 @@ import {
   lignesDossiers, plateformeDuDossier, positionsDansLaFile, type EtatDossier, type FileDossier,
 } from "@/lib/etat-dossier";
 import { Tableau, type CarteDossier } from "./Tableau";
-import { LIMITE_DOSSIERS, lireDossiers, lireFile } from "./lecture";
+import { compterClosCaches, LIMITE_DOSSIERS, lireDossiers, lireFile } from "./lecture";
+import { phraseClosCaches } from "@/lib/dossier-clos-garde";
 import { prevueLe } from "@/lib/mission-prevue";
 import { maintenantParis } from "@/lib/tache-lancement";
 import { LIBELLE_EN_PAUSE } from "@/lib/mission-pause";
@@ -82,8 +83,10 @@ export default async function DossiersPage({ searchParams }: {
   // reste affichée telle quelle, sans état ni file.
   const filtres = { nom, q, etape, clos };
   // Les missions prévues à une date (« à valider » jusqu'à leur jour) : seule leur date de départ est lue
-  const [avecSuivi, enAttente, { data: lancements }] = await Promise.all([lireDossiers(supabase, user.id, filtres, true), lireFile(supabase),
-    supabase.from("missions").select("id, lancement:donnees->lancement").eq("statut", "a_valider").not("donnees->lancement", "is", null).limit(LIMITE)]);
+  // Une recherche par nom ou par mot : les dossiers clos ou sans suite qui y répondent sont comptés (la liste les cache)
+  const [avecSuivi, enAttente, { data: lancements }, closCaches] = await Promise.all([lireDossiers(supabase, user.id, filtres, true), lireFile(supabase),
+    supabase.from("missions").select("id, lancement:donnees->lancement").eq("statut", "a_valider").not("donnees->lancement", "is", null).limit(LIMITE),
+    compterClosCaches(supabase, user.id, filtres)]);
   const suiviCharge = !avecSuivi.error;
   const { data, error } = suiviCharge ? avecSuivi : await lireDossiers(supabase, user.id, filtres, false);
   const positions = positionsDansLaFile(enAttente);
@@ -244,6 +247,10 @@ export default async function DossiersPage({ searchParams }: {
         <Link href={lien({ vue: "liste" })} aria-current={vue === "liste" ? "true" : undefined}>Liste</Link>
         <Link href={lien({ vue: "tableau" })} aria-current={vue === "tableau" ? "true" : undefined}>Kanban</Link>
       </div><span className="dossiers-compteur">{error ? "Chargement impossible" : nombre}</span></div>
+      {!error && lignes.length > 0 && closCaches > 0 && (
+        <p className="notice" role="status"><Info size={20} strokeWidth={1.75} aria-hidden />
+          <span className="notice-texte">{phraseClosCaches(closCaches, false)} <Link href={lien({ clos: "1" })}>Afficher les clos et sans suite</Link></span></p>
+      )}
 
       {error ? (
         <div className="etat erreur" role="alert">
@@ -254,7 +261,9 @@ export default async function DossiersPage({ searchParams }: {
       ) : !lignes.length ? (
         <div className="etat">
           <FolderOpen size={28} strokeWidth={1.75} aria-hidden />
-          <h3>{filtre ? "Aucun dossier ne correspond à ces filtres." : "Aucun dossier en cours."}</h3>
+          <h3>{closCaches ? "Aucun dossier en cours ne correspond à cette recherche." : filtre ? "Aucun dossier ne correspond à ces filtres." : "Aucun dossier en cours."}</h3>
+          {closCaches > 0 && <p>{phraseClosCaches(closCaches, true)}</p>}
+          {closCaches > 0 && <Link href={lien({ clos: "1" })} className="btn primaire">Afficher les clos et sans suite</Link>}
           {filtre
             ? <Link href={`/espace/dossiers?vue=${vue}`} className="btn secondaire">Réinitialiser les filtres</Link>
             : <Link href="/espace/vente" className="btn primaire"><Plus size={20} strokeWidth={1.75} aria-hidden />Nouvelle vente</Link>}

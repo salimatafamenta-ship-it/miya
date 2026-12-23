@@ -17,7 +17,7 @@ import { AGENT_CONFIRMATION, confirmationValide, messageConfirmation, questionSu
 import { estUneReprise, instructionsDeReprise } from "@/lib/reprise-mission";
 import { messagePecDejaEnvoyee, pecDejaEnvoyee } from "@/lib/garde-mission";
 import { alerteOutilsAbsents, blocMoyensMissions, CONSIGNE_MOYENS, outilsAbsents, reponseSansPromesse, texteCommentaire, type AccesNomme, type MissionMoyens, type PieceNommee } from "@/lib/conversation-moyens";
-import { libelleEtapeDossier } from "@/lib/facture-logiciel";
+import { jourParis, libelleEtapeDossier } from "@/lib/facture-logiciel";
 import { creerTache, fermerTachesDeMission } from "@/lib/taches-ecriture";
 import { tacheDeConversation } from "@/lib/taches-conversation";
 import { STATUTS_ARRETES } from "@/lib/fiche-dossier";
@@ -26,6 +26,10 @@ import { relanceRetenue } from "@/lib/relance-reglee";
 import { donneesSansMarquePause, estEnPause, resultatSansMarquePause, STATUT_EN_PAUSE } from "@/lib/mission-pause";
 import { champsAvecEtapeChangee, phraseProposition, propositionTache } from "@/lib/changer-tache";
 import { departsDuMagasin } from "@/lib/departs-serveur";
+import { ETAPES_FERMEES, factureAFacturerSurPortail, facturesEnTexte, refusFermeture, type FactureDuDossier } from "@/lib/dossier-clos-garde";
+import { AGENT_DEPOT_PORTAIL, questionDepot, regleSoiMeme, reponseApresDepot, reponseDepot } from "@/lib/depot-portail";
+import { enregistrerEnvoiFacture } from "@/lib/facturer-chaine-serveur";
+import { messagePause, mettreEnPauseMission, PAUSABLES } from "@/lib/mission-pause-serveur";
 import { nomsDuDossier, type PecMission } from "@/lib/contexte-dossier";
 import { ligneSitesDuDossier } from "@/lib/sites-dossier";
 import { autresTachesDuCatalogue } from "@/lib/tache-serveur";
@@ -52,7 +56,15 @@ Ce que tu peux faire (une seule action principale) :
   (statut échec, besoin_humain, attente_document, pause_budget ou en_pause ; ex. « je l'ai facturé sur Mercer », « la PEC
   est faite ») → donne son id. La mission n'est pas relancée, sa carte disparaît de la fiche ; dis-le dans ta
   réponse. Si tu n'es pas sûr de quelle mission il s'agit, choisis "aucune", ne marque rien et demande-lui laquelle.
+- "pause_mission" : l'opticien demande d'arrêter, de stopper ou de mettre en pause une mission du robot qui est en cours
+  ou en attente sur ce dossier (« arrête la mission du robot », « stoppe Miya ») → donne son id. Miya s'arrête au
+  prochain geste, garde ce qui est fait, et la mission pourra reprendre (« Reprendre » sur sa page).
 - "aucune" : simple note pour l'équipe, question à laquelle tu réponds, ou demande impossible.
+
+Arrêter une mission ne change JAMAIS l'étape du dossier : l'étape « Clos » n'arrête pas le robot. Ne change l'étape que
+si l'opticien demande clairement de changer l'étape elle-même (« passe le dossier en Clos », « dossier terminé, classe-le »).
+Jamais « Clos » ni « Sans suite » pour un dossier dont une facture est encore « à facturer sur » une plateforme (voir
+« Factures ») : la facture n'est pas finie, laisse l'étape et dis-le.
 
 En plus, si le commentaire le dit clairement : mets à jour les champs du dossier (liste vide = rien à changer),
 change l'étape, ajoute une tâche « À faire » pour l'opticien (au plus une : plusieurs étapes vont dans la même
@@ -73,7 +85,7 @@ ${CONSIGNE_MOYENS}
 const SCHEMA = z.object({
   repondre: z.boolean(),
   reponse: z.string(),
-  action: z.enum(["aucune", "relancer_mission", "consigne_mission", "agent", "tache_miya", "mission_reglee"]),
+  action: z.enum(["aucune", "relancer_mission", "consigne_mission", "agent", "tache_miya", "mission_reglee", "pause_mission"]),
   mission_id: z.string().nullable(),
   consigne: z.string().nullable(),
   agent_id: z.string().nullable(),
@@ -94,7 +106,7 @@ const sitesEnPlus = (v: unknown) => {
   return noms.length ? ` · sites complémentaires : ${noms.join(", ")}` : "";
 };
 const ACTIVES = ["en_cours", "prise_en_main", "en_attente", "besoin_humain"];
-const LISIBLES = ["image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf"];
+export const LISIBLES = ["image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf"];
 
 export type Reaction = { missionId?: string | null; erreur?: string };
 
@@ -153,11 +165,14 @@ export async function reagirAuCommentaire(
   const [{ data: accesMagasin }, { data: piecesMissions }, { data: facturesDossier }] = await Promise.all([
     db.from("acces").select("id, nom, type").eq("owner_id", ownerId).order("nom"),
     idsPieces.length ? db.from("documents").select("id, nom").eq("owner_id", ownerId).in("id", idsPieces) : Promise.resolve({ data: [] as PieceNommee[] }),
-    // Étape « Facturé » : la facture est-elle envoyée ? (« Facturé · pas encore envoyé » sinon)
-    d.etape === "facture"
-      ? db.from("factures").select("statut, details").eq("dossier_id", dossierId).eq("owner_id", ownerId)
-      : Promise.resolve({ data: [] as { statut: string; details: unknown }[] }),
+    // Étape « Facturé » : la facture est-elle envoyée ? (« Facturé · pas encore envoyé » sinon). Toute étape : une
+    // facture encore à facturer sur une plateforme (ligne « Factures », et jamais « Clos » tant qu'elle n'est pas faite)
+    db.from("factures").select("numero, statut, details, created_at").eq("dossier_id", dossierId).eq("owner_id", ownerId),
   ]);
+  // « Je l'ai réglé moi-même » sur un dossier dont une facture est encore à facturer sur un portail : UNE question
+  // (« Déposé sur X ? »), puis « Facturé sur X » à la date donnée, ou « Pas encore » noté (lib/depot-portail.ts). Réponse
+  // pas comprise : le message suit le chemin habituel.
+  if (await depotSurPortail()) return {};
   // Pour une mission arrêtée (qui peut être relancée) : les sites que sa tâche lui donnera en repartant (site
   // complémentaire ajouté depuis sa création), des accès de ce magasin seulement. Trois missions au plus.
   const enPlus = new Map<string, string[]>();
@@ -175,6 +190,7 @@ export async function reagirAuCommentaire(
   const contexte = [
     `Dossier : ${d.titre} (${d.type ?? "Lunettes"}), étape « ${libelleEtapeDossier(d.etape, ETAPE_LIBELLE, (facturesDossier ?? []) as { statut: string; details: unknown }[])} ».`,
     `Résumé : ${d.resume || "—"}`,
+    `Factures : ${facturesEnTexte((facturesDossier ?? []) as FactureDuDossier[])}`,
     `Champs : ${JSON.stringify(champsPourAssistant(d.champs))}`,
     `Champs de la fiche (clés possibles de « champs_a_modifier », avec ce que chacun attend) :\n${clesPourAssistant(listeChamps, (d.type as string | null) ?? null) || "—"}`,
     `Fil (du plus récent au plus ancien) :\n${(obs ?? []).map((o) => `- ${o.created_at.slice(0, 16)} ${o.auteur === "ia" ? `Miya (${o.agent_id ?? ""})` : "Opticien"} : ${o.texte}`).join("\n") || "—"}`,
@@ -209,8 +225,9 @@ export async function reagirAuCommentaire(
   }
 
   // Annuler une PEC, annuler une commande, modifier une facture déjà émise : rien n'est fait sans « Je confirme ».
-  // « mission_reglee » ne fait rien partir : « j'ai annulé la PEC moi-même » marque la mission, sans confirmation
-  const sensible = r.action === "mission_reglee" ? null : sensibleDeLaDecision(commentaire, {
+  // « mission_reglee » ne fait rien partir : « j'ai annulé la PEC moi-même » marque la mission, sans confirmation ;
+  // « pause_mission » n'annule rien (la mission reprend où elle s'est arrêtée) : pas de confirmation non plus
+  const sensible = r.action === "mission_reglee" || r.action === "pause_mission" ? null : sensibleDeLaDecision(commentaire, {
     action: r.action, agentId: r.agent_id, consigne: r.consigne,
     entrees: Object.fromEntries(r.agent_entrees.map((e) => [e.cle, e.valeur])),
     tacheTitre: r.action === "tache_miya" ? (savoirs ?? []).find((x) => x.id === r.tache_miya_id)?.titre ?? null : null,
@@ -222,7 +239,11 @@ export async function reagirAuCommentaire(
   }
 
   // Champs, étape, tâches : ce que le commentaire dit clairement
-  const nouvelleEtape = r.nouvelle_etape && r.nouvelle_etape !== d.etape ? r.nouvelle_etape : null;
+  const etapeDemandee = r.nouvelle_etape && r.nouvelle_etape !== d.etape ? r.nouvelle_etape : null;
+  // Jamais « Clos » ni « Sans suite » tant qu'une facture du dossier reste à facturer sur une plateforme : factures
+  // relues juste avant d'écrire (lecture impossible : le dossier reste ouvert aussi). Le reste de la réponse s'applique.
+  const refusEtape = etapeDemandee && ETAPES_FERMEES.includes(etapeDemandee) ? await refusDeFermer(etapeDemandee) : null;
+  const nouvelleEtape = refusEtape ? null : etapeDemandee;
   let proposition = "";
   if (r.champs_a_modifier.some((c) => c.valeur.trim()) || nouvelleEtape) {
     // Les champs sont relus juste avant d'écrire (la réponse de l'IA prend plusieurs secondes, pendant lesquelles
@@ -265,9 +286,41 @@ export async function reagirAuCommentaire(
   // La réponse va dans la conversation, avec le lien pour suivre la mission en direct
   const lien = res.missionId ? `\n/espace/missions/${res.missionId}` : "";
   const base = (r.repondre && r.reponse.trim()) || lien ? reponseSansPromesse(r.reponse.trim(), transmise) || "C'est parti." : "";
-  if (!retenue && (base || proposition)) await dire(`${[base, proposition].filter(Boolean).join(" ")}${lien}`);
+  // Étape refusée : la réponse prévue (« Je passe le dossier en Clos ») n'est pas écrite, le refus la remplace
+  if (refusEtape) await dire(`${refusEtape}${retenue ? "" : lien}`);
+  else if (!retenue && (base || proposition)) await dire(`${[base, proposition].filter(Boolean).join(" ")}${lien}`);
   else if (retenue && proposition) await dire(proposition);
   return res;
+
+  /** La question « Déposé sur X ? », ou l'enregistrement de sa réponse : true quand Miya a répondu ici. */
+  async function depotSurPortail(): Promise<boolean> {
+    const aFacturer = factureAFacturerSurPortail((facturesDossier ?? []) as FactureDuDossier[]);
+    const fil = obs ?? [];
+    if (!aFacturer || fil[0]?.auteur !== "opticien") return false;
+    const precedent = fil[1];
+    if (precedent?.auteur === "ia" && precedent.agent_id === AGENT_DEPOT_PORTAIL) {
+      const r = String(precedent.texte ?? "").includes(`n° ${aFacturer.numero} `) ? reponseDepot(commentaire, jourParis(new Date())) : null;
+      if (!r) return false;
+      if (r.genre === "pas_encore") { await dire(reponseApresDepot(aFacturer.plateforme, aFacturer.numero, r)); return true; }
+      const { data: lignes } = await db.from("factures").select("id").eq("owner_id", ownerId).eq("dossier_id", dossierId)
+        .eq("numero", aFacturer.numero).not("statut", "in", "(brouillon,annulee)").limit(2);
+      const fait = lignes?.length === 1
+        ? await enregistrerEnvoiFacture(db, ownerId, { dossierId, factureId: lignes[0].id as string, date: r.date, attendu: "portail" })
+        : { ok: false, message: `Je n'ai pas retrouvé la facture n° ${aFacturer.numero} : utilisez « Facturé sur ${aFacturer.plateforme} » dans la fiche du dossier.` };
+      await dire(fait.ok ? reponseApresDepot(aFacturer.plateforme, aFacturer.numero, r) : fait.message);
+      return true;
+    }
+    if (commentaire.length > 200 || !regleSoiMeme(commentaire, aFacturer.plateforme)) return false;
+    await dire(questionDepot(aFacturer.plateforme, aFacturer.numero), AGENT_DEPOT_PORTAIL);
+    return true;
+  }
+
+  /** Le refus de fermer le dossier (facture encore à facturer sur une plateforme, ou factures illisibles), ou null. */
+  async function refusDeFermer(etape: string): Promise<string | null> {
+    const { data, error } = await db.from("factures").select("numero, statut, details, created_at").eq("dossier_id", dossierId).eq("owner_id", ownerId);
+    if (error) return "Je n'ai pas pu vérifier les factures de ce dossier : je le laisse ouvert. Réessayez dans un instant.";
+    return refusFermeture(etape, (data ?? []) as FactureDuDossier[]);
+  }
 
   async function agir(r: z.infer<typeof SCHEMA>): Promise<Reaction> {
     const mission = (missions ?? []).find((m) => m.id === r.mission_id);
@@ -308,6 +361,23 @@ export async function reagirAuCommentaire(
         const res = await executerAgent(db, ownerId, agent.id, { client: titreDossier, ...entrees }, lus.fichiers, { dossierId, conserver: false, documentsLus: lus.ids });
         if (!res.ok) { await dire(`${agent.titre} : ${res.error}`); return { erreur: res.error }; }
         return { missionId: res.missionId ?? null };
+      }
+      case "pause_mission": {
+        // La mission nommée si elle est en cours ou en attente ; sinon la seule mission du dossier dans ce cas. Jamais une
+        // autre au hasard : plusieurs, ou aucune, et Miya le dit sans rien arrêter. L'étape du dossier ne change pas ici.
+        const pausables = (missions ?? []).filter((m) => PAUSABLES.includes(m.statut as string) && !m.reglee);
+        const cible = mission && PAUSABLES.includes(mission.statut as string) ? mission : pausables.length === 1 ? pausables[0] : null;
+        if (!cible) {
+          await dire(pausables.length
+            ? "Je n'ai rien mis en pause : plusieurs missions du robot travaillent sur ce dossier. Dites-moi laquelle arrêter, ou utilisez « Mettre en pause » sur sa page."
+            : "Je n'ai rien mis en pause : aucune mission du robot n'est en cours ni en attente sur ce dossier.");
+          retenue = true;
+          return {};
+        }
+        const issue = await mettreEnPauseMission(db, ownerId, { id: cible.id as string, statut: cible.statut as string });
+        await dire(`${messagePause(String(cible.titre ?? ""), issue)}\n/espace/missions/${cible.id}`);
+        retenue = true;
+        return {};
       }
       case "mission_reglee": {
         // Seulement une mission arrêtée de CE dossier et de CE magasin ; sinon rien n'est marqué et Miya demande laquelle
@@ -401,7 +471,7 @@ async function estCreatrice(db: SupabaseClient, ownerId: string): Promise<boolea
  * garde sa date d'arrivée dans le dossier : une relecture de documents déjà là n'est pas un fait nouveau pour un état que
  * l'opticien a corrigé.
  */
-async function documentsDuDossier(db: SupabaseClient, docs: { id?: string; nom: string; type: string; chemin: string; created_at?: string | null }[]): Promise<{ fichiers: Fichier[]; ids: string[] }> {
+export async function documentsDuDossier(db: SupabaseClient, docs: { id?: string; nom: string; type: string; chemin: string; created_at?: string | null }[]): Promise<{ fichiers: Fichier[]; ids: string[] }> {
   const fichiers: Fichier[] = [], ids: string[] = [];
   for (const doc of docs.filter((x) => LISIBLES.includes(x.type)).slice(0, 4)) {
     const { data } = await db.storage.from("documents").download(doc.chemin);

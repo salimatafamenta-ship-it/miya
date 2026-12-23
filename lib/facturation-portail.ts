@@ -183,6 +183,17 @@ function plateformeDeLaMutuelle(nom: string, cartes: readonly CarteFacturationPo
   return c ? texte(c.passe_par) : null;
 }
 
+/**
+ * L'identifiant de la fiche (La norme) qui a donné la règle : « p:<id> » pour une plateforme, « m:<id> » pour une
+ * mutuelle, ou null. Enregistré avec la facture (details.portail.fiche_id) pour la rattacher à sa fiche même si le
+ * nom écrit diffère ; la liste « À facturer sur les plateformes » garde la comparaison des noms pour les autres.
+ */
+export function ficheIdDeRegle(regle: ReglePortail | null | undefined, cartes: readonly CarteFacturationPortail[]): string | null {
+  if (!regle) return null;
+  const c = carteDe({ nom: regle.plateforme }, cartes);
+  return c?.plateforme_id ? `p:${c.plateforme_id}` : c?.mutuelle_id ? `m:${c.mutuelle_id}` : null;
+}
+
 /** La règle interdit-elle d'ouvrir le portail (mutuelle qui n'accepte pas les robots) ? */
 export const portailSansRobot = (r: ReglePortail | null | undefined): boolean => r?.sans_portail === true;
 
