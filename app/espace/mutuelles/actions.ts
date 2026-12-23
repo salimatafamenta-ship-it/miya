@@ -12,6 +12,8 @@ import { CATEGORIES_REGLE, suggererLiens, type CategorieRegle } from "@/lib/mutu
 import { MUTUELLES_PREREMPLIES, PLATEFORMES_PREREMPLIES } from "@/lib/mutuelles-preremplissage";
 import { chargerCatalogue } from "@/lib/mutuelles-serveur";
 import { entreesAReprendre } from "@/lib/catalogue-pilote";
+import { CHAMPS_CARTE } from "@/lib/cartes-plateformes";
+import { ecrireFiche, fusionnerReponses, LONGUEUR_REPONSE } from "@/lib/reponses-fiche";
 
 const txt = (f: FormData, k: string, max = 4000) => String(f.get(k) ?? "").trim().slice(0, max);
 const ids = (f: FormData, k: string) => [...new Set(f.getAll(k).map(String).filter((x) => /^[0-9a-f-]{36}$/i.test(x)))];
@@ -357,18 +359,35 @@ export async function supprimerProcess(id: string) {
   revalidatePath(PAGE_CREATEUR, "layout");
 }
 
-/** Habitudes de base d'une carte (mêmes questions que la carte « Première fois avec … » du magasin). */
+/**
+ * Habitudes de base d'une carte (mêmes questions que la carte « Première fois avec … » du magasin). Seules les
+ * réponses que la créatrice a changées dans ce formulaire sont écrites (fusionnerReponses) : toutes les autres réponses
+ * de la fiche (« Par quelle plateforme », « Qui facture sur le portail », « À saisir pour facturer »…) restent.
+ */
 export async function enregistrerCarte(genre: string, id: string, form: FormData) {
   const db = await createur();
   const cible = cibleCarte(genre, id);
   if (!cible) return;
-  const reponses: Record<string, string> = {};
-  for (const k of ["canal", "email_pec", "simulation", "verriers_imposes", "reglement", "pieces", "facturation", "habitudes"]) {
-    const v = txt(form, k, 2000);
-    if (v) reponses[k] = v;
+  // Ce que le formulaire envoie, et ce qu'il montrait à son ouverture (champs cachés « avant_<clé> ») : jusqu'à 8000
+  // caractères, comme La norme (une réponse plus longue serait coupée, ou une case vidée resterait remplie)
+  const envoyees: Record<string, string> = {}, affichees: Record<string, string> = {};
+  for (const k of CHAMPS_CARTE) {
+    if (form.has(k)) envoyees[k] = txt(form, k, LONGUEUR_REPONSE);
+    if (form.has(`avant_${k}`)) affichees[k] = txt(form, `avant_${k}`, LONGUEUR_REPONSE);
   }
+  // Process partagés : écrits seulement s'ils ont été changés dans le formulaire
   const process = (k: string) => (UUID_RE.test(txt(form, k)) ? txt(form, k) : null);
-  await ecrireCarte(db, cible, { reponses, process_pec_id: process("process_pec_id"), process_facturation_id: process("process_facturation_id") });
+  const colonnes: Record<string, string | null> = {};
+  for (const k of ["process_pec_id", "process_facturation_id"]) {
+    if (!form.has(k)) continue;
+    if (form.has(`avant_${k}`) && txt(form, `avant_${k}`) === (process(k) ?? "")) continue;
+    colonnes[k] = process(k);
+  }
+  await ecrireFiche(db, { table: "cartes_catalogue", colonne: cible.plateforme_id ? "plateforme_id" : "mutuelle_id", valeur: id, creer: true }, (lue) => {
+    const f = fusionnerReponses(lue, envoyees, affichees);
+    if (!f.changees.length && !Object.keys(colonnes).length) return null;
+    return { reponses: f.reponses, confirmes: f.confirmes, autres: colonnes };
+  });
   revalidatePath(PAGE_CREATEUR);
   revalidatePath(pageCarte(genre, id));
   revalidatePath(PAGE_NORME);

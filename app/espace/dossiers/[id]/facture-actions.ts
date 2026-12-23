@@ -5,6 +5,7 @@ import { z } from "zod";
 import { requireUser } from "@/lib/supabase/server";
 import { appliquerEmission, emissionParOpticien, MISSIONS_ARRETEES, type FactureBrouillon } from "@/lib/facture-emission";
 import type { RetourActionProtegee } from "@/components/FormulaireActionProtegee";
+import { classerFacturesPortail } from "@/lib/classement-portail-passage";
 import { enregistrerFactureLogiciel, envoiEnregistre, factureParPortailOpticien, jourParis, montantSaisi, noteEnvoi, passageSurPlateforme } from "@/lib/facture-logiciel";
 import { portailSaisi } from "@/lib/facturation-portail";
 import { reglerMissionsFacturation, reglerMissionsFacturationSurPlateforme } from "@/lib/missions-reglees";
@@ -56,6 +57,7 @@ export async function confirmerFactureDansLogiciel(dossierId: string, factureId:
   const e = emissionParOpticien(f as FactureBrouillon, String(form.get("numero_logiciel") ?? ""), new Date().toISOString().slice(0, 10));
   if ("erreur" in e) return { ok: false, message: e.erreur };
   if (!(await appliquerEmission(supabase, e, user.id))) return { ok: false, message: "La facture n’a pas pu être confirmée : rechargez la page pour voir son état." };
+  await classerFacturesPortail(supabase, user.id, dossierId);
   // La facture existe dans le logiciel, mais rien ne dit qu'elle est télétransmise ou envoyée : la mission de
   // facturation arrêtée reste à traiter (sa carte et « Reprendre » restent)
   revalidatePath(`/espace/dossiers/${dossierId}`);
@@ -89,8 +91,12 @@ export async function enregistrerFactureDejaFaite(dossierId: string, form: FormD
   });
   if (!r.ok) return r;
   await reglerFacturation(supabase, user.id, dossierId);
+  // À déposer par vous sur un portail (règle de la fiche, portail sans robots) : classée tout de suite dans « À facturer
+  // sur les plateformes », puis vérifiée dans la liste (lib/classement-portail-passage.ts)
+  await classerFacturesPortail(supabase, user.id, dossierId);
   revalidatePath(`/espace/dossiers/${dossierId}`);
   revalidatePath("/espace/factures");
+  revalidatePath("/espace/facturer-plateformes");
   return { ok: true, message: "Facture enregistrée dans Miya." };
 }
 

@@ -5,6 +5,7 @@
 // Pas d'import serveur : utilisé aussi par le robot.
 import { OPTIONS_PLATEFORME, slug } from "./connaissances";
 import { CLE_FACTURATION_PORTAIL, type CarteFacturationPortail } from "./facturation-portail";
+import { plateformeUniqueVia, viaDeLaMutuelle, type LienMutuellePlateforme } from "./via-mutuelle";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = { from: (t: string) => any };
@@ -40,6 +41,7 @@ export type Carte = {
 };
 
 const vide = (v: unknown) => v == null || String(v).trim() === "";
+const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 
 /** Phrase lisible d'un process (pour la carte et pour Miya). */
 export function processEnTexte(p: Process) {
@@ -118,6 +120,16 @@ const SANS_MUTUELLES = new WeakSet<object>();
  */
 export const cartesSansMutuelles = (cartes: readonly CarteFacturationPortail[] | null | undefined): boolean => !!cartes && SANS_MUTUELLES.has(cartes);
 
+/** Listes de cartes rendues sans les liens mutuelle → plateforme du catalogue (leur lecture a échoué). */
+const SANS_LIENS = new WeakSet<object>();
+
+/**
+ * Les cartes ont-elles toutes été lues (plateformes, mutuelles et liens du catalogue) ? Sert à ne retirer une facture de
+ * « À facturer sur les plateformes » que sur une lecture complète : une lecture en échec ne retire jamais une règle.
+ */
+export const cartesCompletes = (cartes: readonly CarteFacturationPortail[] | null | undefined): boolean =>
+  !!cartes && !SANS_MUTUELLES.has(cartes) && !SANS_LIENS.has(cartes);
+
 /** Une lecture qui ne lève jamais : une erreur (ou une exception) devient { error }. */
 const sansException = (lire: () => PromiseLike<{ data?: unknown; error?: unknown }>) =>
   Promise.resolve().then(lire).then((r) => r ?? { data: null, error: "vide" }, (error: unknown) => ({ data: null, error: error ?? "erreur" }));
@@ -126,16 +138,21 @@ const sansException = (lire: () => PromiseLike<{ data?: unknown; error?: unknown
  * Les cartes des plateformes du catalogue commun dont « Qui facture sur le portail » est réglé (lib/facturation-portail.ts),
  * avec le nom de la plateforme, puis celles des mutuelles du catalogue qui ont leur propre portail (Ociane Matmut), avec
  * le nom de la mutuelle et ses adresses au catalogue. Règle générale de la créatrice : la réponse d'un magasin ne compte pas ici.
+ * Enfin, pour chaque mutuelle du catalogue qui passe par UNE seule plateforme (réponse « Par quelle plateforme », ou à
+ * défaut, si elle n'a jamais été répondue, les plateformes reliées dans le catalogue : lib/via-mutuelle.ts ; une réponse
+ * perdue ne compte pas avant d'être validée dans La norme), une entrée sans réglage qui porte ce nom
+ * (`passe_par`) : regleFacturationPortail s'en sert quand le dossier ne nomme que la mutuelle.
  * null si la lecture des plateformes échoue (l'appelant ne change alors rien à ce qui existe) ; [] si rien n'est réglé.
  * Lecture des mutuelles en échec : les cartes des plateformes seules, comme avant (cartesSansMutuelles le dit).
  */
 export async function chargerFacturationPortail(db: Db): Promise<CarteFacturationPortail[] | null> {
   try {
-    const [c, pl, cm, mu] = await Promise.all([
+    const [c, pl, cm, mu, li] = await Promise.all([
       db.from("cartes_catalogue").select("plateforme_id, reponses").not("plateforme_id", "is", null),
       db.from("plateformes_tp").select("id, nom").is("owner_id", null),
-      sansException(() => db.from("cartes_catalogue").select("mutuelle_id, reponses").not("mutuelle_id", "is", null)),
+      sansException(() => db.from("cartes_catalogue").select("mutuelle_id, reponses, confirmes").not("mutuelle_id", "is", null)),
       sansException(() => db.from("mutuelles").select("id, nom, url, domaines").is("owner_id", null)),
+      sansException(() => db.from("mutuelle_plateformes").select("mutuelle_id, plateforme_id")),
     ]);
     if (c.error || pl.error) return null;
     const regle = (x: { reponses: unknown }) => !vide((x.reponses as Record<string, unknown> | null)?.[CLE_FACTURATION_PORTAIL]);
@@ -153,11 +170,25 @@ export async function chargerFacturationPortail(db: Db): Promise<CarteFacturatio
     const adresses = (m: MutuelleLue | undefined) => ({
       ...(m?.url ? { url: m.url } : {}), ...(Array.isArray(m?.domaines) && m.domaines.length ? { domaines: m.domaines } : {}),
     });
-    const mutuelles: CarteFacturationPortail[] = (cm.data as { mutuelle_id: string | null; reponses: unknown }[])
+    // La seule plateforme par laquelle passe chaque mutuelle du catalogue (liens illisibles : la réponse de la fiche seule)
+    const liens = (Array.isArray(li.data) && !li.error ? li.data : []) as LienMutuellePlateforme[];
+    const lues = cm.data as { mutuelle_id: string | null; reponses: unknown; confirmes?: string[] | null }[];
+    const carteDe = (id: string) => lues.find((x) => x.mutuelle_id === id);
+    const passePar = (id: string) => plateformeUniqueVia({ via: viaDeLaMutuelle(objet(carteDe(id)?.reponses), id, liens, nomsP, carteDe(id)?.confirmes) });
+    const mutuelles: CarteFacturationPortail[] = lues
       .filter((x) => x.mutuelle_id && regle(x))
-      .map((x) => ({ mutuelle_id: x.mutuelle_id, nom: catalogue.get(x.mutuelle_id as string)?.nom ?? null, reponses: x.reponses,
-        ...adresses(catalogue.get(x.mutuelle_id as string)) }));
-    return [...plateformes, ...mutuelles];
+      .map((x) => {
+        const p = passePar(x.mutuelle_id as string);
+        return { mutuelle_id: x.mutuelle_id, nom: catalogue.get(x.mutuelle_id as string)?.nom ?? null, reponses: x.reponses,
+          ...adresses(catalogue.get(x.mutuelle_id as string)), ...(p ? { passe_par: p } : {}) };
+      });
+    const reglees = new Set(mutuelles.map((x) => x.mutuelle_id));
+    const via: CarteFacturationPortail[] = [...catalogue.values()].filter((m) => !reglees.has(m.id))
+      .map((m) => ({ m, p: passePar(m.id) })).filter((x) => !!x.p)
+      .map(({ m, p }) => ({ mutuelle_id: m.id, nom: m.nom, reponses: {}, passe_par: p as string }));
+    const toutes = [...plateformes, ...mutuelles, ...via];
+    if (li.error || !Array.isArray(li.data)) SANS_LIENS.add(toutes);
+    return toutes;
   } catch { return null; }
 }
 

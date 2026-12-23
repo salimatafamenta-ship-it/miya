@@ -31,10 +31,21 @@ test("facture : brouillon → émise seulement avec une mission terminée qui do
   const [e] = facturesAEmettre([brouillon], [mission("terminee", { succes: true, numero: "FAC 004512", resume: "Facture créée, FSE 88" })], "2026-12-21");
   assert.equal(e.maj.statut, "emise");
   assert.equal(e.maj.date_emission, "2026-12-21");
-  // Même délai de paiement (30 jours), compté depuis l'émission réelle
+  // Facture créée et télétransmise par la mission « Facturer et télétransmettre » : même délai de paiement (30 jours),
+  // compté depuis l'émission réelle ; jamais « pas encore envoyée » (rien n'est ajouté à l'envoi) ; rien n'est retiré des
+  // détails, le numéro est ajouté
   assert.equal(e.maj.echeance, "2027-01-20");
-  // Rien n'est retiré des détails ; le numéro du logiciel est ajouté
   assert.deepEqual(e.maj.details, { total_ttc: 420, teletransmission: true, numero_logiciel: "FAC 004512", emise_le: "2026-12-21", mission_facturation: "m1" });
+  // Envoi noté « à faire » (plateforme où l'opticien facture lui-même) : pas d'échéance avant l'envoi
+  const aFaire = { ...brouillon, details: { ...brouillon.details, envoi_mutuelle: "a_faire" } };
+  const [e2] = facturesAEmettre([aFaire], [mission("terminee", { succes: true, numero: "FAC 004512" })], "2026-12-21");
+  assert.equal(e2.maj.echeance, null);
+  assert.equal(e2.maj.details.envoi_mutuelle, "a_faire");
+  // Envoi déjà noté : même délai de paiement, compté depuis l'émission réelle
+  const envoyee = { ...brouillon, details: { ...brouillon.details, envoi_mutuelle: "envoyee" } };
+  const [e3] = facturesAEmettre([envoyee], [mission("terminee", { succes: true, numero: "FAC 004512" })], "2026-12-21");
+  assert.equal(e3.maj.echeance, "2027-01-20");
+  assert.equal(e3.maj.details.envoi_mutuelle, "envoyee");
   assert.equal(e.numeroLogiciel, "FAC 004512");
   // Le dossier ne passe « Facturé » que depuis une étape antérieure
   assert.ok(ETAPES_AVANT_FACTURE.includes("commande") && !ETAPES_AVANT_FACTURE.includes("paye") && !ETAPES_AVANT_FACTURE.includes("attente_document"));

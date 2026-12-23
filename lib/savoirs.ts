@@ -13,7 +13,7 @@ import { chargerCatalogueSites } from "@/lib/catalogue-sites";
 import { instructionsAvecSitesAApprendre, lignesDeLaFiche, methodesSansSitesAApprendre, type SiteAApprendre } from "@/lib/robot-confirmation";
 import { memePlateforme } from "@/lib/facturation-portail";
 import { avecReglagesDeBase, demanderSiNouveau, type Connaissances } from "@/lib/connaissances-serveur";
-import { cartesSansMutuelles, chargerDefautsPlateformes, chargerFacturationPortail } from "@/lib/cartes-plateformes";
+import { cartesCompletes, chargerDefautsPlateformes, chargerFacturationPortail } from "@/lib/cartes-plateformes";
 import { donneesAvecReglePortail, idsHorsPortail, instructionsAvecFacturationPortail, nommeLePortail, portailSansRobot, regleDeMission, regleFacturationPortail, siteAApprendreDuPortail, type ReglePortail } from "@/lib/facturation-portail";
 import { estMissionFacturation, portailALaReprise } from "@/lib/facture-logiciel";
 import { contexteDossier, MAX_PIECES_MISSION, nomsDuDossier, venteDuDossier, type PecMission } from "@/lib/contexte-dossier";
@@ -417,8 +417,9 @@ export async function facturationPortailALaRelance(db: SupabaseClient, ownerId: 
   const cartes = await chargerFacturationPortail(db);
   if (!cartes) return null;
   const regle = regleFacturationPortail(nomsDuDossier(dossier.champs, ((pecs ?? [])[0] as PecMission | undefined) ?? null), cartes);
-  // Cartes des mutuelles illisibles aujourd'hui : une règle déjà posée (pour Ociane Matmut…) n'est pas retirée pour autant
-  if (!regle && cartesSansMutuelles(cartes) && regleDeMission(m.donnees, m.instructions)) return null;
+  // Lecture incomplète aujourd'hui (cartes des mutuelles ou liens mutuelle → plateforme illisibles) : une règle déjà
+  // posée (pour Ociane Matmut, ou la seule plateforme d'une mutuelle…) n'est pas retirée pour autant, comme le classement
+  if (!regle && !cartesCompletes(cartes) && regleDeMission(m.donnees, m.instructions)) return null;
   return { regle };
 }
 

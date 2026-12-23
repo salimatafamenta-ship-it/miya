@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ArrowRight, ShieldCheck, Wallet, ListChecks, PackagePlus, Clock, ChevronRight } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { Depot } from "@/components/Depot";
+import { facturesDuTableau } from "@/lib/tableau-factures";
 
 const I = { size: 20, strokeWidth: 1.75, "aria-hidden": true } as const;
 
@@ -10,11 +11,15 @@ export default async function AssistantOpticien() {
   // Même contexte authentifié, mêmes sources et RLS que le tableau de bord.
   const [aFaire, factures, missions] = await Promise.all([
     supabase.from("taches").select("id", { count: "exact", head: true }).eq("statut", "a_faire"),
-    supabase.from("factures").select("montant_ttc, montant_paye", { count: "exact" }).in("statut", ["emise", "payee_partiel", "en_retard"]).limit(1000),
+    supabase.from("factures").select("statut, montant_ttc, montant_paye, part_mutuelle, details", { count: "exact" }).in("statut", ["emise", "payee_partiel", "en_retard"]).limit(1000),
     supabase.from("missions").select("id, titre, statut, created_at", { count: "exact" }).in("statut", ["prise_en_main", "en_cours", "en_attente"]).order("created_at", { ascending: false }).limit(5),
   ]);
   const montantComplet = !factures.error && factures.data !== null && factures.count !== null && factures.count === factures.data.length;
-  const montant = montantComplet ? (factures.data ?? []).reduce((s, f) => s + Number(f.montant_ttc) - Number(f.montant_paye), 0) : null;
+  // Comme le tableau de bord : pas de paiement attendu avant l'envoi (facture pas encore envoyée ou déposée) ; celles-là
+  // sont comptées à part dans la ligne du dessous
+  const tableau = facturesDuTableau(factures.data ?? []);
+  const montant = montantComplet ? tableau.attente.reduce((s, f) => s + Number(f.montant_ttc) - Number(f.montant_paye), 0) : null;
+  const pasEnvoyees = tableau.aDeposer.nombre + tableau.nonEnvoyees.nombre;
   const euros = montant !== null && Number.isFinite(montant) ? montant.toLocaleString("fr-FR", { style: "currency", currency: "EUR" }) : "Non disponible";
   const nombre = (v: number | null, erreur: unknown) => erreur || v === null ? "Non disponible" : v.toLocaleString("fr-FR");
   const suggestions = [
@@ -30,7 +35,7 @@ export default async function AssistantOpticien() {
         <span>À traiter</span><strong>{nombre(aFaire.count, aFaire.error)}</strong><small>Tâches à faire</small>
       </Link>
       <Link href="/espace/factures" className="accueil-indicateur">
-        <span>En attente de paiement</span><strong>{euros}</strong><small>{montantComplet ? "Factures non soldées" : "Consulter les factures"}</small>
+        <span>En attente de paiement</span><strong>{euros}</strong><small>{montantComplet ? `Factures envoyées non soldées${pasEnvoyees ? ` · ${pasEnvoyees} pas encore envoyée${pasEnvoyees > 1 ? "s" : ""}` : ""}` : "Consulter les factures"}</small>
       </Link>
       <Link href="/espace/missions" className="accueil-indicateur accueil-missions">
         <div><span>Missions en cours et en attente</span><small>Travail du robot</small></div><strong>{nombre(missions.count, missions.error)}</strong>

@@ -14,6 +14,7 @@ import { completerMontantsFactures, controlerFacturesSaisies, ETAPES_AVANT_FACTU
 import { accordPropose, donneesAvecReglePortail, idsHorsPortail, instructionsAvecFacturationPortail, portailSansRobot, regleFacturationPortail, type ReglePortail } from "./facturation-portail";
 import { chargerFacturationPortail } from "./cartes-plateformes";
 import { nomsDuDossier, type PecMission } from "./contexte-dossier";
+import { classerFacturesPortail } from "./classement-portail-passage";
 
 /** Étapes du dossier qui précèdent la facture : seules celles-ci passent à « Facturé · attente paiement ». */
 export { ETAPES_AVANT_FACTURE };
@@ -57,23 +58,28 @@ const JOUR = 86_400_000;
 const decaler = (date: string, jours: number) => new Date(new Date(`${date}T00:00:00Z`).getTime() + jours * JOUR).toISOString().slice(0, 10);
 
 /**
- * La mise à jour qui émet une facture brouillon. L'échéance garde le même délai qu'à la préparation, compté à partir
- * du jour de l'émission. Le numéro du logiciel et la date sont ajoutés à `details` (rien n'est retiré).
+ * La mise à jour qui émet une facture brouillon. Le numéro du logiciel et la date sont ajoutés à `details` (rien n'est
+ * retiré). Pas de suivi du paiement avant l'envoi (demande du 23/12) : une facture dont l'envoi à la mutuelle est noté
+ * « à faire » (`details.envoi_mutuelle = "a_faire"`, plateforme où l'opticien facture lui-même) n'a pas d'échéance ; le
+ * délai et les relances partiront de « Facturé sur … » ou de « Envoyée à la mutuelle ». Une facture préparée par Miya
+ * dont rien ne dit l'envoi (« Facturer et télétransmettre » : la mission la crée et la télétransmet dans le logiciel)
+ * garde l'échéance d'avant, avec le même délai compté à partir du jour de l'émission, comme avant ce réglage.
  */
 export function emissionDe(f: FactureBrouillon, numeroLogiciel: string, aujourdhui: string, missionId: string | null): Emission {
   const delai = f.date_emission && f.echeance
     ? Math.round((new Date(`${f.echeance}T00:00:00Z`).getTime() - new Date(`${f.date_emission}T00:00:00Z`).getTime()) / JOUR)
     : null;
   const d = objet(f.details);
-  // Plateforme où l'opticien facture lui-même : pas d'échéance avant qu'il ait facturé sur le portail (étape 2), et la
-  // date de délivrance est celle de la facture quand rien d'autre n'a été relevé
+  // Envoi à la mutuelle noté « à faire » : ni échéance, ni retard, ni relance avant l'envoi
+  const nonEnvoyee = d.envoi_mutuelle === "a_faire";
+  // Plateforme où l'opticien facture lui-même : la date de délivrance est celle de la facture quand rien d'autre n'a été relevé
   const portail = d.transmission === TRANSMISSION_PORTAIL_OPTICIEN && d.envoi_mutuelle === "a_faire";
   const delivrance = portail && !(typeof objet(d.portail).date_delivrance === "string" && (objet(d.portail).date_delivrance as string).trim());
   return {
     id: f.id, owner_id: f.owner_id ?? null, dossier_id: f.dossier_id, numero: f.numero, numeroLogiciel, missionId,
     maj: {
       statut: "emise", date_emission: aujourdhui,
-      echeance: portail ? null : delai != null && Number.isFinite(delai) ? decaler(aujourdhui, Math.max(0, delai)) : f.echeance ?? null,
+      echeance: nonEnvoyee ? null : delai != null && Number.isFinite(delai) ? decaler(aujourdhui, Math.max(0, delai)) : f.echeance ?? null,
       details: { ...d, numero_logiciel: numeroLogiciel, emise_le: aujourdhui,
         ...(missionId ? { mission_facturation: missionId } : { confirmee_par: "opticien" }),
         ...(delivrance ? { portail: { ...objet(d.portail), date_delivrance: aujourdhui } } : {}) },
@@ -145,7 +151,8 @@ export async function appliquerEmission(db: SupabaseClient, e: Emission, proprie
  * Passe « émise » les factures brouillon dont la mission de facturation est terminée avec un numéro du logiciel, puis
  * enregistre les factures que le robot a faites dans le logiciel sans facture préparée (retrouverFacturesLogiciel), puis
  * complète les factures « Montant à compléter » dont les montants sont maintenant connus (completerMontantsFactures), et
- * contrôle les factures enregistrées par l'opticien avec leur montant (controlerFacturesSaisies).
+ * contrôle les factures enregistrées par l'opticien avec leur montant (controlerFacturesSaisies), et classe dans « À
+ * facturer sur les plateformes » celles que l'opticien doit déposer lui-même (classerFacturesPortail).
  * Une seule fois par facture : la mise à jour ne vise que les factures encore en brouillon (ou encore à compléter).
  * `ownerId` nul : tous les magasins (client administrateur du passage quotidien) ; chaque écriture reste limitée au
  * magasin de la facture. Les brouillons les plus récents passent d'abord (200 au plus par passage).
@@ -160,7 +167,12 @@ export async function confirmerFacturesEmises(db: SupabaseClient, ownerId: strin
   // Factures enregistrées par l'opticien avec leur montant : part Sécu et reste à charge restés à 0 repris de la fiche
   // quand elle dit le même total et la même part mutuelle, sinon un écart à vérifier (jamais le total ni la part saisis)
   const controlees = await controlerFacturesSaisies(db, ownerId, dossierId).catch(() => 0);
-  return emises + retrouvees + completees + controlees;
+  // Classement « À facturer sur les plateformes » de toute facture du logiciel que l'opticien doit déposer lui-même
+  // (seulement : fiche « L'opticien facture lui-même sur le portail », ou portail sans robots), échéance retirée avant
+  // l'envoi, puis vérification que la facture est réellement dans la liste (lib/classement-portail-passage.ts). Jamais
+  // pour un arrêt de mission ni une facture « préparée sans envoyer » : celles-là restent à Miya (précision du 23/12).
+  const classees = await classerFacturesPortail(db, ownerId, dossierId).catch(() => 0);
+  return emises + retrouvees + completees + controlees + classees;
 }
 
 async function emettreBrouillons(db: SupabaseClient, ownerId: string | null, dossierId?: string | null): Promise<number> {

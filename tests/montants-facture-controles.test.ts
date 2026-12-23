@@ -355,7 +355,8 @@ test("relances : une facture à 0,00 € n'est jamais passée en retard ni relan
   const jobs = lire("lib/jobs.ts");
   const relances = jobs.slice(jobs.indexOf("export async function jobRelances"), jobs.indexOf("export async function jobSynthese"));
   assert.match(relances, /update\(\{ statut: "en_retard" \}\)[\s\S]*?\.gt\("montant_ttc", 0\)[\s\S]*?\.or\(/);
-  assert.match(relances, /\.eq\("statut", "en_retard"\)\.gt\("montant_ttc", 0\)\.limit\(10\)/);
+  // … ni une facture pas encore déposée ou envoyée (« envoi à faire » : aucun paiement attendu avant le dépôt)
+  assert.match(relances, /\.eq\("statut", "en_retard"\)\.gt\("montant_ttc", 0\)\s*\.or\("details->>envoi_mutuelle\.is\.null,details->>envoi_mutuelle\.neq\.a_faire"\)\.limit\(10\)/);
 });
 
 // ---------------------------------------------------------------- Lecture des montants de la fiche

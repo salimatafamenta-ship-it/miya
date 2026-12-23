@@ -108,6 +108,8 @@ function base(o: { echecMutuelles?: "erreur" | "exception"; echecPlateformes?: b
         if (table === "mutuelles") return { data: [{ id: OCIANE, nom: "Ociane Matmut" }, { id: "m-mgen", nom: "MGEN" }], error: null };
         if (table === "dossiers") return { data: o.dossier ?? null, error: null };
         if (table === "prises_en_charge") return { data: o.pec ? [o.pec] : [], error: null };
+        // Liens mutuelle → plateforme du catalogue (lus depuis le 23/12) : aucun ici
+        if (table === "mutuelle_plateformes") return { data: [], error: null };
         return { data: null, error: { message: "table inconnue" } };
       };
       const q = {

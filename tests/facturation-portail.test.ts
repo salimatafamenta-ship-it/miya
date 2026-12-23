@@ -85,7 +85,7 @@ test("lecture des cartes : seulement celles qui ont le réglage, avec le nom ; e
 // Point 2 : la mission de facturation d'une plateforme réglée « opticien »
 // ---------------------------------------------------------------------------------------------------------------
 const REGLE: ReglePortail = { par: "opticien", plateforme: "Mercer Pro Santé", noms: ["Mercer Pro Santé", "Mercer"] };
-const BASE = instructionsSavoir({ titre: "Facturation · Vente prête à facturer", procedure: "1. Facturer dans MyEasy\n2. Facturer sur le portail Mercer", contexte: "Client : MAKA SACKO", source: "dossier" });
+const BASE = instructionsSavoir({ titre: "Facturation · Vente prête à facturer", procedure: "1. Facturer dans MyEasy\n2. Facturer sur le portail Mercer", contexte: "Client : CLIENT FICTIF", source: "dossier" });
 
 test("consigne : faire la facture dans le logiciel, relever les valeurs, ne pas facturer sur le portail, terminer", () => {
   const c = consigneFacturationPortail(REGLE);
@@ -180,15 +180,15 @@ test("messages : clairs pour l'IA et pour l'opticien, sans identifiant", () => {
 });
 
 test("valeurs relevées : n° d'accord, date de délivrance, montant ; jamais inventées", () => {
-  const resume = "Facture n°5438 émise le 22/12/2026 dans le logiciel, non facturée sur Mercer Pro Santé (à facturer par l'opticien). " +
+  const resume = "Facture n°7738 émise le 22/12/2026 dans le logiciel, non facturée sur Mercer Pro Santé (à facturer par l'opticien). " +
     "Accord de prise en charge n° 2026-77812. Date de délivrance 22/12/2026. Montant pris en charge 245,50 €";
-  assert.deepEqual(valeursPortail({ succes: true, numero: "5438", resume, montant_accorde: null }, REGLE),
+  assert.deepEqual(valeursPortail({ succes: true, numero: "7738", resume, montant_accorde: null }, REGLE),
     { plateforme: "Mercer Pro Santé", accord: "2026-77812", date_delivrance: "2026-12-22", montant: 245.5 });
   // montant_accorde rendu par terminer_mission
   assert.equal(valeursPortail({ resume, montant_accorde: 300 }, REGLE).montant, 300);
   // Date de délivrance non dite : celle de la facture (règle de l'opticienne) ; rien du tout : vide
-  assert.equal(valeursPortail({ resume: "Facture n°5438 émise le 21/12/2026." }, REGLE).date_delivrance, "2026-12-21");
-  assert.deepEqual(valeursPortail({ resume: "Facture n°5438 faite. Accord de prise en charge n° non relevé. Date de délivrance non relevé. Montant pris en charge non relevé." }, REGLE),
+  assert.equal(valeursPortail({ resume: "Facture n°7738 émise le 21/12/2026." }, REGLE).date_delivrance, "2026-12-21");
+  assert.deepEqual(valeursPortail({ resume: "Facture n°7738 faite. Accord de prise en charge n° non relevé. Date de délivrance non relevé. Montant pris en charge non relevé." }, REGLE),
     { plateforme: "Mercer Pro Santé", accord: "", date_delivrance: "", montant: null });
   assert.deepEqual(valeursPortail(null, REGLE), { plateforme: "Mercer Pro Santé", accord: "", date_delivrance: "", montant: null });
   assert.equal(valeursPortail({ resume: "Montant pris en charge 1 200,00 €." }, REGLE).montant, 1200);
@@ -199,25 +199,25 @@ test("valeurs relevées : n° d'accord, date de délivrance, montant ; jamais in
   assert.equal(valeursPortail({ resume: "Accord de prise en charge n° 2026 123456. Date de délivrance 22/12/2026." }, REGLE).accord, "2026 123456");
   assert.equal(valeursPortail({ resume: "Accord n° 778899 22/12/2026" }, REGLE).accord, "778899");
   // Jamais le n° de facture ni une date prise pour un accord ou un montant
-  assert.equal(valeursPortail({ resume: "PEC accordée : facture n°5438 émise le 22/12/2026" }, REGLE).accord, "");
+  assert.equal(valeursPortail({ resume: "PEC accordée : facture n°7738 émise le 22/12/2026" }, REGLE).accord, "");
   assert.equal(valeursPortail({ resume: "Montant pris en charge non lu, date 22/12/2026" }, REGLE).montant, null);
   assert.equal(valeursPortail({ resume: "Montant pris en charge : 300,00 €" }, REGLE).montant, 300);
 });
 
 test("fin de mission : la facture est retrouvée et enregistrée « à facturer par l'opticien », avec les valeurs du portail", () => {
-  const resume = "Facture n°5438 émise le 22/12/2026 dans le logiciel, non facturée sur Mercer Pro Santé (à facturer par l'opticien). " +
+  const resume = "Facture n°7738 émise le 22/12/2026 dans le logiciel, non facturée sur Mercer Pro Santé (à facturer par l'opticien). " +
     "Accord de prise en charge n° 77812. Date de délivrance 22/12/2026. Montant pris en charge 245,50 €";
   const m: MissionLueFacture = {
     id: "m1", owner_id: "o1", dossier_id: "d1", statut: "terminee", type: "executer_savoir_faire", titre: "Facturation · Vente prête à facturer",
-    savoir_faire_id: PARCOURS.facturer, resultat: { succes: true, numero: "5438", resume, montant_accorde: null, statut_pec: null },
+    savoir_faire_id: PARCOURS.facturer, resultat: { succes: true, numero: "7738", resume, montant_accorde: null, statut_pec: null },
     facturation_portail: REGLE, updated_at: "2026-12-22T15:00:00Z",
   };
   // Le compte rendu demandé par la consigne fait reconnaître le numéro de facture et sa date
-  assert.equal(numeroFactureDeMission(m), "5438");
+  assert.equal(numeroFactureDeMission(m), "7738");
   assert.equal(dateEmissionDeMission(m), "2026-12-22");
   const [r] = facturesRetrouvees([m], []);
   assert.deepEqual(r.portail, { plateforme: "Mercer Pro Santé", accord: "77812", date_delivrance: "2026-12-22", montant: 245.5 });
-  const ligne = ligneFactureLogiciel("o1", { dossierId: "d1", numero: r.numero, date: r.date, missionId: r.missionId, par: "robot", portail: r.portail }, "SACKO Maka");
+  const ligne = ligneFactureLogiciel("o1", { dossierId: "d1", numero: r.numero, date: r.date, missionId: r.missionId, par: "robot", portail: r.portail }, "CLIENT FICTIF");
   assert.equal(ligne.details.envoi_mutuelle, "a_faire");
   assert.equal(ligne.details.transmission, "portail_opticien");
   assert.deepEqual(ligne.details.portail, r.portail);
@@ -225,7 +225,7 @@ test("fin de mission : la facture est retrouvée et enregistrée « à facturer 
   // Une mission sans la règle : enregistrement d'avant, sans rien de plus
   const [avant] = facturesRetrouvees([{ ...m, facturation_portail: null }], []);
   assert.equal(avant.portail, undefined);
-  assert.equal("transmission" in ligneFactureLogiciel("o1", { dossierId: "d1", numero: "5438", date: "2026-12-22", par: "robot" }, "X").details, false);
+  assert.equal("transmission" in ligneFactureLogiciel("o1", { dossierId: "d1", numero: "7738", date: "2026-12-22", par: "robot" }, "X").details, false);
   // La règle lue dans donnees complètes (lecture sans colonne à plat)
   const [complet] = facturesRetrouvees([{ ...m, facturation_portail: undefined, donnees: { facturation_portail: REGLE } }], []);
   assert.equal(complet.portail?.plateforme, "Mercer Pro Santé");

@@ -43,6 +43,11 @@ export type CarteFacturationPortail = {
   plateforme_id?: string | null; mutuelle_id?: string | null; nom?: string | null; reponses?: unknown;
   /** Adresses du portail au catalogue (mutuelles.url, mutuelles.domaines) : pour le reconnaître sous un autre nom. */
   url?: string | null; domaines?: readonly string[] | null;
+  /**
+   * Carte d'une mutuelle : la seule plateforme par laquelle elle passe (« Par quelle plateforme passe cette mutuelle ? »,
+   * ou les plateformes reliées dans le catalogue : lib/via-mutuelle.ts). Absent : aucune, plusieurs, ou inconnue.
+   */
+  passe_par?: string | null;
 };
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
@@ -149,6 +154,9 @@ function regleDeLaCarte(carte: CarteFacturationPortail, nom: string): ReglePorta
  * sur Almerys pour la mutuelle « Mercer » (ou « Ociane Matmut ») se facture sur Almerys, comme avant. Une mutuelle qui
  * a son propre portail et réglée « opticien » (Ociane Matmut) vaut aussi quand la plateforme nommée est ce portail,
  * même sous un autre nom (portailDeLaMutuelle).
+ * Dossier qui ne nomme que la mutuelle, sans règle à son nom : la règle de la seule plateforme par laquelle elle passe
+ * (`passe_par` de sa carte, « Par quelle plateforme passe cette mutuelle ? »). La même règle vaut ainsi pour les
+ * missions, l'enregistrement de la facture et le classement « À facturer sur les plateformes ».
  */
 export function regleFacturationPortail(
   noms: { plateformes: readonly string[]; mutuelles?: readonly string[] }, cartes: readonly CarteFacturationPortail[],
@@ -159,7 +167,20 @@ export function regleFacturationPortail(
     const carte = carteDe({ nom }, cartes) ?? (plateformes.length ? portailDeLaMutuelle(nom, mutuelles, cartes) : undefined);
     if (carte) return regleDeLaCarte(carte, nom);
   }
+  if (plateformes.length) return null;
+  for (const nom of mutuelles) {
+    const via = plateformeDeLaMutuelle(nom, cartes);
+    const carte = via ? cartesOpticien(cartes).find((c) => !!c.plateforme_id && memePlateforme(c.nom, via)) : undefined;
+    if (carte && via) return regleDeLaCarte(carte, via);
+  }
   return null;
+}
+
+/** La seule plateforme par laquelle passe la mutuelle `nom` (`passe_par` de sa carte), d'abord par le nom exact. */
+function plateformeDeLaMutuelle(nom: string, cartes: readonly CarteFacturationPortail[]): string | null {
+  const siennes = cartes.filter((c) => !!c.mutuelle_id && !c.plateforme_id && texte(c.passe_par));
+  const c = siennes.find((x) => sansAccent(texte(x.nom)) === sansAccent(nom.trim())) ?? siennes.find((x) => memePlateforme(x.nom, nom));
+  return c ? texte(c.passe_par) : null;
 }
 
 /** La règle interdit-elle d'ouvrir le portail (mutuelle qui n'accepte pas les robots) ? */
