@@ -53,6 +53,7 @@ import { champsAvecEtapeChangee, completerFormulaire, lireDelaiDepart, MESSAGE_M
 import { lireDossierAChanger, refusOperationSurDossier, type DossierLu } from "@/lib/changer-tache-serveur";
 import { champsAvecFaitsDuMoment } from "@/lib/etape-manuelle";
 import { faitsPourEtapeManuelle } from "@/lib/etape-manuelle-serveur";
+import { champsPourDuplicata, texteDossierDuplique } from "@/lib/dossier-duplique";
 import { pagesVisibles } from "@/lib/vente-formulaire";
 import { appliquerSaisies, valeurAffichee } from "@/lib/champs-dossier";
 import { lireChampsDossier } from "@/lib/champs-dossier-serveur";
@@ -705,12 +706,13 @@ export async function dupliquerDossier(id: string) {
   const { supabase } = await requireUser();
   const { data: d } = await supabase.from("dossiers").select("titre, type, etape, champs, parent_id").eq("id", id).maybeSingle();
   if (!d) return;
-  const { numero_pec: _pec, ...champs } = (d.champs ?? {}) as Record<string, string>;
+  // Ni la prise en charge, ni la vente, la commande, la facture ou l'accord de l'ancien dossier
+  const champs = champsPourDuplicata(d.champs);
   const { data } = await supabase.from("dossiers").insert({
     titre: d.titre, type: d.type, etape: "pec_a_faire", parent_id: d.parent_id, champs,
   }).select("id").single();
   if (!data) return;
-  await supabase.from("observations").insert({ dossier_id: data.id, auteur: "opticien", texte: `Dossier dupliqué (${d.type}) : champs repris, sans le n° de PEC, l'historique ni les documents.` });
+  await supabase.from("observations").insert({ dossier_id: data.id, auteur: "opticien", texte: texteDossierDuplique(d.type) });
   redirect(`/espace/dossiers/${data.id}`);
 }
 
