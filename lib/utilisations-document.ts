@@ -59,17 +59,49 @@ export function avecUtilisation(actuelles: unknown, u: Utilisation): Utilisation
   return [...liste, u].slice(-MAX_UTILISATIONS);
 }
 
+/** Texte comparable d'un nom de fichier affiché par un site : minuscules, tirets bas et espaces multiples lus comme une espace. */
+const pourComparer = (t: string) => t.toLowerCase().replace(/[_\s]+/g, " ").trim();
+
+/**
+ * Le nom de ce fichier joint est-il affiché à l'écran (liste des pièces d'un formulaire, pièces d'un e-mail) ? Le nom
+ * avec ou sans son extension ; un nom trop court pour être sûr (moins de 8 caractères) ne compte pas.
+ */
+export function nomVisible(cheminOuNom: string, texteEcran: string): boolean {
+  const nom = pourComparer(String(cheminOuNom ?? "").split(/[\\/]/).pop() ?? "");
+  const sansExt = nom.replace(/\.[a-z0-9]{1,5}$/, "");
+  if (sansExt.length < 8) return false;
+  const ecran = pourComparer(String(texteEcran ?? ""));
+  return ecran.includes(nom) || ecran.includes(sansExt);
+}
+
+/** Une pièce jointe sur un site pendant la mission : son document, son fichier, et si l'IA l'a choisie (choisir_pieces). */
+export type PieceJointe = { id: string; fichier: string; choisie: boolean };
+
+/**
+ * Au moment d'un geste d'envoi sur un site : les pièces jointes qui partent vraiment. Une pièce choisie par l'IA
+ * (choisir_pieces) part ; une pièce jointe par défaut (un champ à plusieurs fichiers reçoit toutes les pièces de la
+ * mission, l'IA retire celles en trop) ne part que si son nom est encore affiché à l'écran. Sinon elle reste « Joint
+ * … — envoi non confirmé » : jamais un envoi affirmé sans indice.
+ */
+export function piecesEnvoyees(joints: readonly PieceJointe[], texteEcran: string): string[] {
+  return [...new Set(joints.filter((j) => j.choisie || nomVisible(j.fichier, texteEcran)).map((j) => j.id))];
+}
+
 /**
  * Fin d'une mission dont l'envoi est confirmé : les pièces jointes pendant cette mission sur un des sites d'envoi
- * deviennent « envoyées ». Rend, pour chaque document, les sites à inscrire (sans ceux déjà inscrits).
+ * deviennent « envoyées ». Rend, pour chaque document, les sites à inscrire (sans ceux déjà inscrits). « retenues » :
+ * par site, les documents qui partaient au moment du geste d'envoi (piecesEnvoyees) ; une pièce jointe puis retirée,
+ * ou jointe dans un brouillon abandonné, n'y est pas et n'est pas inscrite « envoyée ».
  */
-export function envoisAInscrire(docs: readonly { id: string; utilisations?: unknown }[], missionId: string, sites: readonly string[]): { id: string; site: string }[] {
+export function envoisAInscrire(docs: readonly { id: string; utilisations?: unknown }[], missionId: string, sites: readonly string[],
+  retenues?: ReadonlyMap<string, ReadonlySet<string>>): { id: string; site: string }[] {
   const cles = new Set(sites.map((s) => siteDUtilisation({ nom: s })).filter((s): s is string => !!s));
   const r: { id: string; site: string }[] = [];
   for (const d of docs) {
     const liste = lireUtilisations(d.utilisations).filter((u) => u.mission_id === missionId);
     const joints = new Set(liste.filter((u) => u.quoi === "joint" && u.site && cles.has(u.site)).map((u) => u.site as string));
     for (const site of joints) {
+      if (retenues && !retenues.get(site)?.has(d.id)) continue;
       if (!liste.some((u) => u.quoi === "envoye" && u.site === site)) r.push({ id: d.id, site });
     }
   }

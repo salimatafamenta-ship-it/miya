@@ -51,8 +51,8 @@ import {
 } from "../lib/robot-onglets";
 import { estFacture, factureDejaJointe, factureFournie, idsDuLogiciel, ouvreNouveauMessage, refusAbandonSansFacture, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
 import { colonneAbsente, empreinteDe, GENRES_NOMMABLES, inscrireUtilisation, lireContexteNom, rangerDocumentNomme, renommerDocument, sujetNomme, type DocumentRange } from "../lib/documents-rangement";
-import { genreDuNom, numeroPourNom, type ContexteNom, type SujetNom } from "../lib/nom-document";
-import { envoisAInscrire, siteDUtilisation, utilisation, type QuoiUtilisation } from "../lib/utilisations-document";
+import { genreAffirmeParLeNom, numeroPourNom, type ContexteNom, type SujetNom } from "../lib/nom-document";
+import { envoisAInscrire, piecesEnvoyees, siteDUtilisation, utilisation, type PieceJointe, type QuoiUtilisation } from "../lib/utilisations-document";
 import { piecesALaReprise } from "../lib/pieces-reprise";
 import { departPasEncore } from "../lib/pas-avant";
 import { journalRefusFacturationPortail, messageRefusFacturationPortail, regleDeMission } from "../lib/facturation-portail";
@@ -1022,7 +1022,7 @@ async function executerMission(m: MissionAvecBail) {
   const garder = async (nomOrigine: string, contenu: Buffer, type: string, logiciel = false): Promise<DocumentRange | null> => {
     const empreinte = empreinteDe(contenu);
     const connu = parEmpreinte.get(empreinte);
-    const sujet: SujetNom = logiciel && facturation && type === "application/pdf" ? { genre: "facture" } : { genre: genreDuNom(nomOrigine) ?? "autre" };
+    const sujet: SujetNom = logiciel && facturation && type === "application/pdf" ? { genre: "facture" } : { genre: genreAffirmeParLeNom(nomOrigine) ?? "autre" };
     const doc: DocumentRange | null = connu ? { ...connu, existant: true, empreinte }
       : await rangerDocumentNomme(db, { ownerId: m.owner_id, dossierId: m.dossier_id, contenu, mime: type, nomOrigine, source: "portail", sujet, contexte: await contexteDuNom() });
     if (type === "application/pdf") dernierPdf = { nom: doc?.nom ?? nomOrigine, contenu, ...(doc ? { id: doc.id } : {}) };
@@ -1047,15 +1047,33 @@ async function executerMission(m: MissionAvecBail) {
   /** Inscription sous un document (lib/utilisations-document.ts) ; sans effet avant la migration. */
   const inscrire = (id: string, quoi: QuoiUtilisation, siteUtilise?: string | null) =>
     inscrireUtilisation(db, m.owner_id, id, utilisation(quoi, { site: siteUtilise ?? null, missionId: m.id, missionTitre: m.titre })).catch(() => false);
-  /** Fin d'une mission dont l'envoi est confirmé : les pièces jointes sur ces sites (cette mission) deviennent « envoyées ». */
+  // Par site (nom écrit dans l'inscription) : les pièces jointes depuis le dernier « Nouveau message », puis celles qui
+  // partaient au moment d'un geste d'envoi (choisies par l'IA, ou encore affichées à l'écran). Seules ces dernières
+  // deviennent « Envoyé à … » : une pièce jointe par défaut puis retirée, ou d'un brouillon abandonné, reste « Joint ».
+  const jointesEnCours = new Map<string, Map<string, PieceJointe>>();
+  const retenuesPourEnvoi = new Map<string, Set<string>>();
+  /** Geste d'envoi sur le site en cours : retient les pièces qui partent (lecture de l'écran, 2 s au plus par cadre). */
+  const retenirPiecesEnvoyees = async () => {
+    const cle = siteDUtilisation(site);
+    const jointes = cle ? jointesEnCours.get(cle) : undefined;
+    if (!cle || !jointes?.size) return;
+    const textes = await Promise.all(page.frames().map((f) => Promise.race([
+      f.evaluate(() => document.body?.innerText ?? "").catch(() => ""),
+      new Promise<string>((ok) => setTimeout(() => ok(""), 2000)),
+    ])));
+    const retenues = retenuesPourEnvoi.get(cle) ?? new Set<string>();
+    for (const id of piecesEnvoyees([...jointes.values()], textes.join("\n"))) retenues.add(id);
+    retenuesPourEnvoi.set(cle, retenues);
+  };
+  /** Fin d'une mission dont l'envoi est confirmé : les pièces qui partaient au geste d'envoi deviennent « envoyées ». */
   const inscrireEnvois = async (nomsSites: readonly string[]) => {
     const connus = [...sites, ...(tous ?? [])];
     const sitesEnvoi = nomsSites.map((nom) => siteDUtilisation(connus.find((c) => c.nom === nom) ?? { nom })).filter((x): x is string => !!x);
-    const ids = [...new Set(idDuFichier.values())];
+    const ids = [...new Set([...retenuesPourEnvoi.values()].flatMap((r) => [...r]))];
     if (!sitesEnvoi.length || !ids.length) return;
     const { data, error } = await db.from("documents").select("id, utilisations").in("id", ids).eq("owner_id", m.owner_id);
     if (error || !data) return;
-    for (const e of envoisAInscrire(data as { id: string; utilisations?: unknown }[], m.id, sitesEnvoi)) await inscrire(e.id, "envoye", e.site);
+    for (const e of envoisAInscrire(data as { id: string; utilisations?: unknown }[], m.id, sitesEnvoi, retenuesPourEnvoi)) await inscrire(e.id, "envoye", e.site);
   };
   /** Les factures rangées par cette exécution sans numéro prennent celui rendu par la mission (ou noté dans le dossier). */
   const numeroterFactures = async (numeroRendu: string | null) => {
@@ -1121,8 +1139,11 @@ async function executerMission(m: MissionAvecBail) {
     // Sélecteur de fichier : le robot fournit les documents de la mission et ceux récupérés depuis (le plus récent
     // seulement si le champ n'en accepte qu'un) ; l'IA apprend lesquels dans le résultat de son action suivante
     const surFichier = (fc: FileChooser) => {
-      const choix = fichiersAJoindre(fichiers, fc.isMultiple(), piecesChoisies);
+      const choisies = piecesChoisies;
+      const choix = fichiersAJoindre(fichiers, fc.isMultiple(), choisies);
       piecesChoisies = null;
+      // Pièces choisies par l'IA (choisir_pieces) : elles partent au geste d'envoi ; les autres seulement si encore affichées
+      const choisie = !!choisies?.length && choix.fichiers.every((f) => choisies.includes(f));
       const messagerie = site.type === "email";
       // Le site où la pièce est jointe, au moment du choix (une messagerie : « e-mail », jamais son adresse)
       const siteJoint = siteDUtilisation(site);
@@ -1130,7 +1151,16 @@ async function executerMission(m: MissionAvecBail) {
         if (messagerie && facturation && factureFournie(choix.fichiers, facturesFichiers)) noterFactureJointe(true);
         avis.push(choix.message);
         if (choix.fichiers.length) journal.push({ t: new Date().toISOString(), texte: `Pièces jointes : ${choix.fichiers.map(nomDuFichier).join(", ")}` });
-        // Inscription « Joint sur … » sous chaque document joint ; devient « Envoyé à … » si l'envoi est confirmé
+        // Inscription « Joint sur … » sous chaque document joint ; devient « Envoyé à … » si elle part au geste d'envoi
+        // et que l'envoi est confirmé
+        if (siteJoint) {
+          const jointes = jointesEnCours.get(siteJoint) ?? new Map<string, PieceJointe>();
+          for (const f of choix.fichiers) {
+            const id = idDuFichier.get(f);
+            if (id) jointes.set(id, { id, fichier: f, choisie: choisie || !!jointes.get(id)?.choisie });
+          }
+          jointesEnCours.set(siteJoint, jointes);
+        }
         for (const id of new Set(choix.fichiers.map((f) => idDuFichier.get(f)).filter((x): x is string => !!x))) await inscrire(id, "joint", siteJoint);
       }).catch(() => { avis.push("Le sélecteur de fichiers n'a pas pu être rempli : aucune pièce n'a été jointe."); });
     };
@@ -1317,8 +1347,10 @@ async function executerMission(m: MissionAvecBail) {
       await diffuser();
       return messageRefusFacturationPortail(portail.regle, cible.libelle);
     }
-    // Nouveau message dans la messagerie : il n'a pas encore la facture, il faudra la joindre avant « Envoyer »
+    // Nouveau message dans la messagerie : il n'a pas encore la facture, il faudra la joindre avant « Envoyer » ; les
+    // pièces du brouillon précédent ne partiront pas avec lui
     if (factureJointe && site.type === "email" && ouvreNouveauMessage(cible.libelle)) noterFactureJointe(false);
+    if (site.type === "email" && ouvreNouveauMessage(cible.libelle)) jointesEnCours.delete(siteDUtilisation(site) ?? "");
     const geste = gesteEngageant({
       libelle: cible.libelle, ecran: cible.ecran, connexion: cible.connexion, apresMotDePasse,
       typeSite: site.type, typeMission: m.type, parcours, titreMission: m.titre, modification, facturation,
@@ -1359,6 +1391,8 @@ async function executerMission(m: MissionAvecBail) {
         const fait: GesteFait = { t, operations: geste.operations, libelle: cible.libelle, site: site.nom, sur: geste.sur };
         gestesEngages.push(fait); gestesReprise.push(fait);
         donnees.gestes_faits = gestesEngages.slice(-30);
+        // Les pièces qui partent avec ce geste (inscrites « Envoyé à … » si l'envoi est confirmé à la fin)
+        await retenirPiecesEnvoyees().catch(() => {});
         // La validation de l'opticien vaut pour cette exécution seulement : dès qu'elle sert, elle est marquée utilisée
         const v = donnees.validation_geste as ValidationGeste | undefined;
         if (v && v.etat !== "utilisee" && geste.operations.some((o) => validees.has(o))) donnees.validation_geste = { ...v, etat: "utilisee", utilisee_le: t };
