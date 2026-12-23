@@ -3,7 +3,7 @@
 // La même règle que le robot (lib/robot-champs.ts) : une valeur saisie ou corrigée par l'opticien n'est jamais écrasée ;
 // si l'assistant a lu autre chose, une phrase le dit (« J'ai lu …, vous aviez mis … : je garde la vôtre. »).
 // Fonction pure, testée dans tests/champs-appris.test.ts.
-import { CHAMPS_ORIGINE, CLE_SAISIES, cleReservee, ecritureMiya, lireSaisie, type ChampDossier } from "./champs-dossier";
+import { CHAMPS_ORIGINE, CLE_SAISIES, champPourDossier, cleReservee, ecritureMiya, lireSaisie, saisieEnPlace, type ChampDossier, type TypeChampDossier } from "./champs-dossier";
 import { CLE_HISTORIQUE, ressembleSecret } from "./robot-champs";
 import { CLE_ETAPE_SUIVIE } from "./etape-suivie";
 
@@ -11,24 +11,61 @@ export type ChampAppris = { champ: string; valeur: string };
 export type IssueAppris = {
   /** Les valeurs à fusionner dans `dossiers.champs` (seulement celles qui peuvent s'écrire). */
   ecrire: Record<string, string>;
-  /** Phrases pour la conversation : valeur de l'opticien gardée. */
+  /** Phrases pour la conversation : valeur de l'opticien gardée, ou valeur lue qui n'a pas pu être notée. */
   notes: string[];
 };
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
+// Comparaison d'un choix : sans casse, accents ni espaces (« a (100 % santé) » = « A (100% Santé) »)
+const plat = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+const serre = (s: string) => plat(s).replace(/ /g, "");
+
+/**
+ * La valeur lue par l'assistant rapprochée de ce que le champ attend, avant la vérification (lireSaisie) :
+ * - un choix écrit sans la casse, les accents ou les espaces exacts prend le libellé de la liste ; le début seul d'un
+ *   libellé suffit quand il n'en désigne qu'un (« B » = « B (libre) », jamais « C » pour « Commandée ») ;
+ * - un montant suivi de « EUR » ou « euros » perd ce mot (« 350 EUR » = 350).
+ */
+export function rapprocher(c: Pick<ChampDossier, "type" | "options">, brut: string): string {
+  if (c.type === "choix") {
+    const exact = c.options.find((o) => serre(o) === serre(brut));
+    if (exact) return exact;
+    const debut = plat(brut);
+    const candidats = debut ? c.options.filter((o) => plat(o).startsWith(debut) && !/[a-z0-9]/.test(plat(o).charAt(debut.length))) : [];
+    return candidats.length === 1 ? candidats[0] : brut;
+  }
+  if (c.type === "montant") return brut.replace(/^(€|eur)\s*/i, "").replace(/\s*(€|eur|euros?)\.?$/i, "").trim();
+  return brut;
+}
+
+const RAISON_REFUS: Record<TypeChampDossier, (c: Pick<ChampDossier, "options">) => string> = {
+  montant: () => "ce n'est pas un montant en euros valable", nombre: () => "ce n'est pas un nombre valable",
+  date: () => "ce n'est pas une date valable", oui_non: () => "la réponse attendue est Oui ou Non",
+  choix: (c) => `les choix possibles sont : ${c.options.join(" / ")}`, texte: () => "le texte dépasse 500 caractères",
+};
+
+/** La phrase quand une valeur lue n'a pas pu être notée (jamais pour une valeur qui ressemble à un secret). */
+export function noteRefus(c: Pick<ChampDossier, "nom" | "type" | "options">, brut: string, ou: string): string {
+  const vue = brut.length > 80 ? `${brut.slice(0, 80)}…` : brut;
+  return `Je n'ai pas noté « ${vue} » (${c.nom}), lu ${ou} : ${RAISON_REFUS[c.type](c)}. Vous pouvez saisir la valeur dans la fiche.`;
+}
 
 /**
  * Trie ce que l'assistant a appris :
- * - les 12 champs d'origine restent acceptés comme avant ; les clés de la liste active (`champsActifs`) aussi, avec une
- *   valeur vérifiée selon le type du champ (lireSaisie) ; jamais une clé réservée (vente, historique…) ni un secret ;
+ * - les 12 champs d'origine restent acceptés ; les clés de la liste active (`champsActifs`) aussi, avec une valeur
+ *   rapprochée (rapprocher) puis vérifiée selon le type du champ (lireSaisie) ; jamais une clé réservée (vente,
+ *   historique…) ni un secret ;
+ * - une valeur refusée est dite dans la conversation (noteRefus), sauf un secret, qui n'est jamais répété ;
  * - une valeur vide n'efface rien ;
- * - un champ dont l'opticien a saisi la valeur (saisieEnPlace) garde la sienne : la phrase d'ecritureMiya est rendue.
+ * - un champ dont l'opticien a saisi la valeur (saisieEnPlace) garde la sienne : la phrase d'ecritureMiya est rendue,
+ *   suivie de ce qu'il faut faire pour la changer.
  * `ou` : où l'assistant l'a lue (« dans le document », « dans votre message »).
  */
 export function champsAppris(avant: unknown, liste: readonly ChampDossier[], appris: readonly ChampAppris[] | null | undefined,
   ou = "dans le document"): IssueAppris {
   const actuels = objet(avant);
   const r: IssueAppris = { ecrire: {}, notes: [] };
+  const noter = (n: string) => { if (!r.notes.includes(n)) r.notes.push(n); };
   for (const a of appris ?? []) {
     const cle = typeof a?.champ === "string" ? a.champ.trim() : "";
     const brut = typeof a?.valeur === "string" ? a.valeur.trim() : "";
@@ -37,16 +74,22 @@ export function champsAppris(avant: unknown, liste: readonly ChampDossier[], app
     const origine = CHAMPS_ORIGINE.find((c) => c.cle === cle);
     const c = actif ?? origine;
     if (!c) continue;
+    if (ressembleSecret(cle, brut)) continue;
     let valeur = brut;
     if (actif) {
-      const lue = lireSaisie(actif, brut, typeof actuels[cle] === "string" ? actuels[cle] as string : "");
-      if (!lue.ok || !lue.valeur) continue;
+      const actuelle = typeof actuels[cle] === "string" ? actuels[cle] as string : "";
+      const lue = lireSaisie(actif, rapprocher(actif, brut), actuelle);
+      if (!lue.ok) { noter(noteRefus(actif, brut, ou)); continue; }
+      if (!lue.valeur) continue;
       valeur = lue.valeur;
     }
     if (ressembleSecret(cle, valeur)) continue;
     const decision = ecritureMiya(actuels, c, valeur, ou);
     if (!decision.ecrire) {
-      if (decision.note && !r.notes.includes(decision.note)) r.notes.push(decision.note);
+      if (decision.note) {
+        const rempli = typeof actuels[cle] === "string" && (actuels[cle] as string).trim() !== "";
+        noter(`${decision.note} ${rempli ? "Pour la changer, corrigez-la dans la fiche." : "Pour le remplir, saisissez-le dans la fiche."}`);
+      }
       continue;
     }
     r.ecrire[cle] = valeur;
@@ -54,9 +97,25 @@ export function champsAppris(avant: unknown, liste: readonly ChampDossier[], app
   return r;
 }
 
-/** La liste des clés que l'assistant peut remplir, pour sa consigne : « cle (Nom), … ». */
-export function clesPourAssistant(liste: readonly ChampDossier[]): string {
-  return liste.filter((c) => c.actif && !cleReservee(c.cle)).map((c) => `${c.cle} (${c.nom})`).join(", ");
+// Même description que la consigne du robot (lib/robot-champs.ts, DESCRIPTION_TYPE)
+const DESCRIPTION_TYPE: Record<TypeChampDossier, (c: ChampDossier) => string> = {
+  texte: () => "texte", nombre: () => "nombre", montant: () => "montant en euros (ex. 300,50)", date: () => "date JJ/MM/AAAA",
+  choix: (c) => `un choix parmi : ${c.options.join(" / ")}`, oui_non: () => "Oui ou Non",
+};
+
+/**
+ * Les champs que l'assistant peut remplir, pour sa consigne, un par ligne : « - cle · Nom · type · consigne de la
+ * créatrice ». Avec `typeDossier`, seulement ceux qui concernent ce dossier (comme le robot).
+ */
+export function clesPourAssistant(liste: readonly ChampDossier[], typeDossier?: string | null): string {
+  return liste.filter((c) => c.actif && !cleReservee(c.cle) && (typeDossier === undefined || champPourDossier(c, typeDossier)))
+    .map((c) => `- ${c.cle} · ${c.nom} · ${DESCRIPTION_TYPE[c.type](c)}${c.consigne ? ` · ${c.consigne}` : ""}`).join("\n");
+}
+
+/** Les champs dont l'opticien a saisi la valeur (toujours en place) : la conversation ne peut pas les changer. « Nom (cle), … » */
+export function champsProteges(champs: unknown, liste: readonly ChampDossier[]): string {
+  const cles = Object.keys(objet(objet(champs)[CLE_SAISIES])).filter((cle) => saisieEnPlace(champs, cle));
+  return cles.map((cle) => { const c = liste.find((x) => x.cle === cle) ?? CHAMPS_ORIGINE.find((x) => x.cle === cle); return c ? `${c.nom} (${cle})` : cle; }).join(", ");
 }
 
 /** Les champs du dossier tels que l'assistant de la conversation les lit : sans les marques internes (historique des

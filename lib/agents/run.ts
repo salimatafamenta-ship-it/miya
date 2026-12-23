@@ -281,7 +281,7 @@ export async function executerAgent(
     // Les champs de la fiche du dossier (liste réglée par la créatrice) : les clés possibles de « champs_dossier »
     const listeChamps = await champsActifs(db);
     const clesFiche = clesPourAssistant(listeChamps);
-    const texte = `Règles du magasin (questionnaire d'accueil) : ${JSON.stringify(sansConnaissances(regles))}\n${connaissancesEnTexte(regles, await chargerDefautsPlateformes(db))}${reglesMutuelles ? `\n\n${reglesMutuelles}` : ""}\n\n${agent.prompt(input, ctx)}${contraintes}${clesFiche ? `\n\nChamps de la fiche du dossier (clés possibles de « champs_dossier ») : ${clesFiche}.` : ""}`;
+    const texte = `Règles du magasin (questionnaire d'accueil) : ${JSON.stringify(sansConnaissances(regles))}\n${connaissancesEnTexte(regles, await chargerDefautsPlateformes(db))}${reglesMutuelles ? `\n\n${reglesMutuelles}` : ""}\n\n${agent.prompt(input, ctx)}${contraintes}${clesFiche ? `\n\nChamps de la fiche du dossier (clés possibles de « champs_dossier », avec ce que chacun attend ; une valeur s'écrit comme le champ l'attend) :\n${clesFiche}` : ""}`;
     const infos: { niveau?: Niveau } = {};
     const produire = async (aPartirDe?: Niveau, rang = 0) => (await appelerClaude({
       // Actions directes : préparation rapide, le robot vérifie de toute façon sur la plateforme

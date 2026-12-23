@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CHAMPS_DEPART, CHAMPS_SANS_TABLE, type ChampDossier } from "../lib/champs-dossier";
-import { champsAppris, champsPourAssistant, clesPourAssistant } from "../lib/champs-appris";
+import { champsAppris, champsPourAssistant, champsProteges, clesPourAssistant, rapprocher } from "../lib/champs-appris";
 
 const liste: ChampDossier[] = CHAMPS_DEPART;
 
@@ -13,7 +13,7 @@ test("assistant : une valeur saisie par l'opticien est gardée, la note le dit",
   const avant = { numero_pec: "14256", mutuelle: "MUTUELLE FICTIVE", saisies_opticien: { numero_pec: { le: "2027-01-02T10:00:00Z", valeur: "14256" } } };
   const r = champsAppris(avant, liste, [{ champ: "numero_pec", valeur: "14265" }, { champ: "mutuelle", valeur: "AUTRE MUTUELLE" }]);
   assert.deepEqual(r.ecrire, { mutuelle: "AUTRE MUTUELLE" });
-  assert.deepEqual(r.notes, ["J'ai lu 14265 dans le document, vous aviez mis 14256 : je garde la vôtre."]);
+  assert.deepEqual(r.notes, ["J'ai lu 14265 dans le document, vous aviez mis 14256 : je garde la vôtre. Pour la changer, corrigez-la dans la fiche."]);
   // Même valeur que la sienne : rien à écrire, rien à dire
   const meme = champsAppris(avant, liste, [{ champ: "numero_pec", valeur: "14256" }]);
   assert.deepEqual(meme, { ecrire: {}, notes: [] });
@@ -23,7 +23,7 @@ test("assistant : un champ vidé par l'opticien reste vide", () => {
   const avant = { saisies_opticien: { couleur: { le: "2027-01-02T10:00:00Z", valeur: "" } } };
   const r = champsAppris(avant, liste, [{ champ: "couleur", valeur: "Gris" }], "dans votre message");
   assert.deepEqual(r.ecrire, {});
-  assert.deepEqual(r.notes, ["J'ai lu Gris dans votre message, vous aviez effacé ce champ : je le laisse vide."]);
+  assert.deepEqual(r.notes, ["J'ai lu Gris dans votre message, vous aviez effacé ce champ : je le laisse vide. Pour le remplir, saisissez-le dans la fiche."]);
 });
 
 test("assistant : une valeur réécrite depuis la saisie n'est plus protégée", () => {
@@ -43,6 +43,8 @@ test("assistant : champs ajoutés par la créatrice acceptés, valeur vérifiée
     { champ: "numero_vente", valeur: "   " },
   ]);
   assert.deepEqual(r.ecrire, { date_facture: "2027-01-05", montant_accorde: "1250,50", statut_commande: "Commandée" });
+  // La date illisible n'est pas notée, et la conversation le dit
+  assert.deepEqual(r.notes, ["Je n'ai pas noté « demain » (Date de livraison prévue), lu dans le document : ce n'est pas une date valable. Vous pouvez saisir la valeur dans la fiche."]);
 });
 
 test("assistant : un champ masqué par la créatrice n'est plus rempli, sauf les 12 d'origine (comme avant)", () => {
@@ -54,15 +56,60 @@ test("assistant : un champ masqué par la créatrice n'est plus rempli, sauf les
 });
 
 test("assistant : rien de secret n'entre dans le dossier", () => {
-  const r = champsAppris({}, liste, [{ champ: "couleur", valeur: "mot de passe : abc" }]);
-  assert.deepEqual(r.ecrire, {});
+  const r = champsAppris({}, liste, [{ champ: "couleur", valeur: "mot de passe : abc" }, { champ: "montant_total", valeur: "mot de passe : abc" }]);
+  assert.deepEqual(r, { ecrire: {}, notes: [] });
 });
 
 test("conversation : les marques internes ne partent pas à l'assistant", () => {
   const vu = champsPourAssistant({ mutuelle: "M", historique_champs: [], saisies_opticien: {}, etape_suivie: { vus: [] }, vente: { choix: "pec" } });
   assert.deepEqual(vu, { mutuelle: "M", vente: { choix: "pec" } });
   assert.deepEqual(champsPourAssistant(null), {});
-  assert.match(clesPourAssistant(liste), /^mutuelle \(Mutuelle\), /);
+  // Une ligne par champ : clé, nom, ce que le champ attend, consigne de la créatrice
+  const cles = clesPourAssistant(liste);
+  assert.match(cles, /^- mutuelle · Mutuelle · texte · Le nom de la mutuelle du client/);
+  assert.match(cles, /\n- offre · Offre · un choix parmi : A \(100% Santé\) \/ B \(libre\) · Offre A/);
+  assert.match(cles, /\n- numero_facture · N° de facture · texte · .*Jamais le numéro de vente ni celui de la prise en charge\./);
+  assert.match(cles, /\n- statut_commande · Statut de la commande · un choix parmi : À commander \/ Commandée \/ Reçue \/ Annulée/);
+  assert.match(cles, /\n- montant_total · Total TTC · montant en euros/);
+  // Pour un dossier lentilles : pas les champs des lunettes
+  assert.doesNotMatch(clesPourAssistant(liste, "Lentilles"), /- offre ·/);
+  assert.match(clesPourAssistant(liste, "Lentilles"), /- quantite_boites ·/);
+});
+
+test("assistant : un choix ou un montant écrit autrement est rapproché de ce que le champ attend", () => {
+  const r = champsAppris({}, liste, [
+    { champ: "offre", valeur: "B" },
+    { champ: "transition", valeur: "oui" },
+    { champ: "statut_commande", valeur: "commandée" },
+    { champ: "montant_total", valeur: "350 EUR" },
+    { champ: "part_mutuelle", valeur: "300 euros" },
+  ]);
+  assert.deepEqual(r.ecrire, { offre: "B (libre)", transition: "Oui", statut_commande: "Commandée", montant_total: "350", part_mutuelle: "300" });
+  assert.deepEqual(r.notes, []);
+  // L'écriture de la consigne du champ elle-même (« A (100 % Santé) ») et sans accent
+  assert.deepEqual(champsAppris({}, liste, [{ champ: "offre", valeur: "a (100 % sante)" }]).ecrire, { offre: "A (100% Santé)" });
+  // Le début d'un mot ne suffit pas : « C » ne vaut pas « Commandée »
+  assert.equal(rapprocher(liste.find((c) => c.cle === "statut_commande")!, "C"), "C");
+  assert.equal(rapprocher(liste.find((c) => c.cle === "statut_commande")!, "reçue"), "Reçue");
+});
+
+test("assistant : une valeur refusée est dite dans la conversation, avec les choix possibles", () => {
+  const r = champsAppris({}, liste, [{ champ: "statut_commande", valeur: "en route" }, { champ: "montant_total", valeur: "trois cents" }], "dans votre message");
+  assert.deepEqual(r.ecrire, {});
+  assert.deepEqual(r.notes, [
+    "Je n'ai pas noté « en route » (Statut de la commande), lu dans votre message : les choix possibles sont : À commander / Commandée / Reçue / Annulée. Vous pouvez saisir la valeur dans la fiche.",
+    "Je n'ai pas noté « trois cents » (Total TTC), lu dans votre message : ce n'est pas un montant en euros valable. Vous pouvez saisir la valeur dans la fiche.",
+  ]);
+});
+
+test("conversation : les champs saisis par l'opticien sont nommés à l'assistant", () => {
+  const champs = { reste_a_charge: "50,00", couleur: "Brun", saisies_opticien: { reste_a_charge: { le: "2027-01-02T10:00:00Z", valeur: "50,00" }, couleur: { le: "2027-01-02T10:00:00Z", valeur: "Gris" } } };
+  // « couleur » a été réécrite depuis : elle n'est plus protégée
+  assert.equal(champsProteges(champs, liste), "Reste à charge (reste_a_charge)");
+  assert.equal(champsProteges({}, liste), "");
+  const com = readFileSync(new URL("../lib/agents/commentaire.ts", import.meta.url), "utf8");
+  assert.match(com, /Champs saisis par l'opticien, que tu ne peux pas changer : \$\{champsProteges\(d\.champs, listeChamps\)/);
+  assert.match(com, /clesPourAssistant\(listeChamps, \(d\.type as string \| null\) \?\? null\)/);
 });
 
 test("branchements : la lecture d'un document et la conversation passent par champsAppris", () => {

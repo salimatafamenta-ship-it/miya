@@ -5,7 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
 import { champsActifs } from "@/lib/champs-dossier-serveur";
-import { champsAppris, champsPourAssistant, clesPourAssistant } from "@/lib/champs-appris";
+import { champsAppris, champsPourAssistant, champsProteges, clesPourAssistant } from "@/lib/champs-appris";
 import { accesDeLaTacheDuMoment, autresALaReprise, missionDepuisSavoir } from "@/lib/savoirs";
 import { chercherAcces } from "@/lib/missions";
 import { messageAccesManquant } from "@/lib/versions-action";
@@ -52,6 +52,11 @@ Ce que tu peux faire (une seule action principale) :
 En plus, si le commentaire le dit clairement : mets à jour les champs du dossier (liste vide = rien à changer),
 change l'étape, ajoute une tâche « À faire » pour l'opticien (au plus une : plusieurs étapes vont dans la même
 liste ; seulement pour CE dossier et CE client, jamais pour un autre client ; rien qui soit déjà dans « Tâches à faire »).
+Une valeur de champ s'écrit comme le champ l'attend (un choix de sa liste, un montant en chiffres, une date JJ/MM/AAAA).
+Un champ de « Champs saisis par l'opticien » ne change pas par la conversation : ne le mets pas dans la liste, ne dis
+pas que tu l'as noté, et dis à l'opticien de corriger lui-même la valeur dans la fiche.
+Une mission marquée « (déjà réglée par l'opticien) » : ne la relance jamais et ne lui envoie aucune consigne, sauf si
+l'opticien le demande clairement dans son commentaire.
 
 Champ « reponse » : ce que tu écris dans le fil, court, en t'adressant à l'opticien (« Je relance… »,
 « C'est noté… »). Si le commentaire est une simple note entre collègues qui ne te demande rien,
@@ -168,7 +173,8 @@ export async function reagirAuCommentaire(
     `Dossier : ${d.titre} (${d.type ?? "Lunettes"}), étape « ${libelleEtapeDossier(d.etape, ETAPE_LIBELLE, (facturesDossier ?? []) as { statut: string; details: unknown }[])} ».`,
     `Résumé : ${d.resume || "—"}`,
     `Champs : ${JSON.stringify(champsPourAssistant(d.champs))}`,
-    `Champs de la fiche (clés possibles de « champs_a_modifier ») : ${clesPourAssistant(listeChamps) || "—"}`,
+    `Champs de la fiche (clés possibles de « champs_a_modifier », avec ce que chacun attend) :\n${clesPourAssistant(listeChamps, (d.type as string | null) ?? null) || "—"}`,
+    `Champs saisis par l'opticien, que tu ne peux pas changer : ${champsProteges(d.champs, listeChamps) || "aucun"}`,
     `Fil (du plus récent au plus ancien) :\n${(obs ?? []).map((o) => `- ${o.created_at.slice(0, 16)} ${o.auteur === "ia" ? `Miya (${o.agent_id ?? ""})` : "Opticien"} : ${o.texte}`).join("\n") || "—"}`,
     `Missions du robot :\n${(missions ?? []).map((m) => `- id ${m.id} · ${m.titre} · statut ${m.statut}${m.reglee ? " (déjà réglée par l'opticien)" : ""} · maj ${String(m.updated_at ?? m.created_at).slice(0, 16)}`).join("\n") || "aucune"}`,
     blocMoyensMissions(moyens, accesNommes, (piecesMissions ?? []) as PieceNommee[]),
