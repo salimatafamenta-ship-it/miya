@@ -3,7 +3,9 @@ import { estBudgetAtteint } from "@/lib/ia/budget";
 import Anthropic from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
-import { CHAMPS_IDS, ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
+import { ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
+import { champsActifs } from "@/lib/champs-dossier-serveur";
+import { champsAppris, champsPourAssistant, clesPourAssistant } from "@/lib/champs-appris";
 import { accesDeLaTacheDuMoment, autresALaReprise, missionDepuisSavoir } from "@/lib/savoirs";
 import { chercherAcces } from "@/lib/missions";
 import { messageAccesManquant } from "@/lib/versions-action";
@@ -72,7 +74,8 @@ const SCHEMA = z.object({
   tache_miya_id: z.string().nullable(),
   nouvelle_etape: z.enum(ETAPES).nullable(),
   // Liste plutôt qu'objet à champs facultatifs : l'API limite le nombre de paramètres « nullable »
-  champs_a_modifier: z.array(z.object({ champ: z.enum(CHAMPS_IDS as [string, ...string[]]), valeur: z.string() })),
+  // Clé libre (champs d'origine et champs ajoutés par la créatrice), triée ensuite par lib/champs-appris.ts
+  champs_a_modifier: z.array(z.object({ champ: z.string(), valeur: z.string() })),
   taches_a_creer: z.array(z.string()),
 });
 
@@ -159,10 +162,13 @@ export async function reagirAuCommentaire(
   const moyens = (missions ?? []).map((m) => ({ ...m, a_la_relance: enPlus.get(m.id as string) ?? null })) as MissionMoyens[];
   const accesNommes = (accesMagasin ?? []) as AccesNomme[];
 
+  // La liste des champs de la fiche (réglée par la créatrice) : clés que Miya peut remplir
+  const listeChamps = await champsActifs(db);
   const contexte = [
     `Dossier : ${d.titre} (${d.type ?? "Lunettes"}), étape « ${libelleEtapeDossier(d.etape, ETAPE_LIBELLE, (facturesDossier ?? []) as { statut: string; details: unknown }[])} ».`,
     `Résumé : ${d.resume || "—"}`,
-    `Champs : ${JSON.stringify(d.champs ?? {})}`,
+    `Champs : ${JSON.stringify(champsPourAssistant(d.champs))}`,
+    `Champs de la fiche (clés possibles de « champs_a_modifier ») : ${clesPourAssistant(listeChamps) || "—"}`,
     `Fil (du plus récent au plus ancien) :\n${(obs ?? []).map((o) => `- ${o.created_at.slice(0, 16)} ${o.auteur === "ia" ? `Miya (${o.agent_id ?? ""})` : "Opticien"} : ${o.texte}`).join("\n") || "—"}`,
     `Missions du robot :\n${(missions ?? []).map((m) => `- id ${m.id} · ${m.titre} · statut ${m.statut}${m.reglee ? " (déjà réglée par l'opticien)" : ""} · maj ${String(m.updated_at ?? m.created_at).slice(0, 16)}`).join("\n") || "aucune"}`,
     blocMoyensMissions(moyens, accesNommes, (piecesMissions ?? []) as PieceNommee[]),
@@ -208,16 +214,17 @@ export async function reagirAuCommentaire(
   }
 
   // Champs, étape, tâches : ce que le commentaire dit clairement
-  const appris = Object.fromEntries(r.champs_a_modifier.filter((c) => c.valeur.trim()).map((c) => [c.champ, c.valeur.trim()]));
   const maj: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (r.nouvelle_etape && r.nouvelle_etape !== d.etape) maj.etape = r.nouvelle_etape;
   // Les champs sont relus juste avant d'écrire : la réponse de l'IA prend plusieurs secondes, pendant lesquelles
   // l'opticien a pu enregistrer des informations, le suivi de la vente ou changer de tâche
   let champsFrais: unknown = d.champs;
-  if (Object.keys(appris).length || typeof maj.etape === "string") {
+  if (r.champs_a_modifier.some((c) => c.valeur.trim()) || typeof maj.etape === "string") {
     const { data: relu } = await db.from("dossiers").select("champs").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
     if (relu) champsFrais = relu.champs;
   }
+  // Même règle que la lecture d'un document : une valeur saisie par l'opticien dans la fiche n'est pas écrasée
+  const { ecrire: appris, notes: gardees } = champsAppris(champsFrais, listeChamps, r.champs_a_modifier, "dans votre message");
   if (Object.keys(appris).length) maj.champs = { ...((champsFrais as Record<string, string>) ?? {}), ...appris };
   // Étape changée sur un dossier qui a une vente : noté (la fiche propose la tâche qui entre à cette étape), et la
   // réponse le propose en une phrase. Miya ne lance rien elle-même : l'opticien choisit « Changer de tâche ».
@@ -231,6 +238,7 @@ export async function reagirAuCommentaire(
     }
   }
   await db.from("dossiers").update(maj).eq("id", dossierId).eq("owner_id", ownerId);
+  if (gardees.length) await dire(gardees.join("\n"));
   // Au plus UNE tâche par réponse, rattachée à ce dossier, sans reprendre une tâche déjà ouverte du dossier ;
   // « Pour information » sauf si l'opticien a demandé un rappel (lib/taches-conversation.ts)
   // « C'est réglé » dit dans la conversation : pas de nouvelle tâche pour ça
