@@ -17,6 +17,8 @@ jobs:
   installateur:
     runs-on: windows-2025
     timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -95,3 +97,12 @@ jobs:
             desktop/dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30
+      - name: Publier l’installateur de recette
+        if: github.ref_name == 'developpement/miya-desktop-pause'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release create 'desktop-recette-2026-12-23' 'desktop/dist/Miya-Desktop-Recette.exe' 'desktop/dist/SHA256SUMS.txt' --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title 'Miya Desktop — recette Windows x64 (23/12)' --notes 'Installateur de recette non signé, Windows 10 ou 11 x64. Une mise à jour garde le profil Chrome du robot (Google et sites connectés), le jumelage du poste et les réglages. Le fichier SHA256SUMS.txt permet de contrôler le téléchargement.'
+          if ($LASTEXITCODE) { throw 'Publication impossible.' }
