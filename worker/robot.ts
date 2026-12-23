@@ -28,7 +28,6 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { chromium, type BrowserContext, type Download, type FileChooser, type Page, type Response } from "playwright";
 import { dechiffrer } from "../lib/crypto-core";
 import { GUIDE_MYEASY, estMyEasy } from "../lib/guides/myeasy";
-import { reglagesPourRobot } from "../lib/connaissances-serveur";
 import { texteReglesMutuelles } from "../lib/mutuelles-serveur";
 import { ouvrirTicketBlocage } from "../lib/tickets-robot";
 import { libelleOperation } from "../lib/autorisations";
@@ -68,6 +67,11 @@ import {
 } from "../lib/robot-site-en-route";
 import { ajouterSiteEnRoute, type EtatEnRoute } from "../lib/robot-site-en-route-chargement";
 import { nomsDuDossier } from "../lib/contexte-dossier";
+import { messageAccesDossierManquant, nomsDeLaMission, nomsPourLesSites } from "../lib/sites-dossier";
+import { chargerCatalogueSites } from "../lib/catalogue-sites";
+import { CONSIGNE_SITE_SANS_QUESTION, MAX_REFUS_QUESTION_SITE, reponseQuestionSite, siteSansAcces } from "../lib/robot-question-site";
+import { reponsesDesFiches } from "../lib/versions-action";
+import { avecReglagesDeBase, reglagesPourRobot, type Connaissances } from "../lib/connaissances-serveur";
 import { chargerDefautsPlateformes } from "../lib/cartes-plateformes";
 import { BUDGET_SORTIE_MINIMALE, BudgetAtteint, categorieMission, estBudgetAtteint, suivreAppel, type Suivi } from "../lib/ia/budget";
 import { compteurs } from "../lib/ia/modeles";
@@ -664,6 +668,14 @@ async function noter(m: Mission, texte: string) {
   await db.from("dossiers").update({ updated_at: new Date().toISOString() }).eq("id", m.dossier_id);
 }
 
+/** Comme noter, mais une seule fois par dossier pour ce texte (« Ajoutez l'accès … », comme prevenirAccesManquants). */
+async function noterUneFois(m: Mission, texte: string) {
+  if (!m.dossier_id) return;
+  const { data: deja, error } = await db.from("observations").select("id").eq("owner_id", m.owner_id).eq("dossier_id", m.dossier_id).eq("texte", texte).limit(1);
+  if (error || deja?.length) return;
+  await noter(m, texte);
+}
+
 /**
  * Tâche « À faire » d'une mission (lib/taches-ecriture.ts) : pas de doublon d'une tâche ouverte identique, et un
  * nouvel état de la mission (échec, aide, à valider…) ferme le précédent (une seule tâche d'état par mission).
@@ -831,19 +843,28 @@ async function executerMission(m: MissionAvecBail) {
   const messageriesAjoutees = messageriesAAjouter({ ownerId: m.owner_id, facturation, envoiPossible: envoiFacture, sites, tous: tous ?? [] });
   // (sans chercher d'autres comptes sur le même domaine : google.com porte aussi les sites « à trouver »)
   sites.push(...messageriesAjoutees);
-  // Plateforme et mutuelle du dossier (champs, vente, dernière demande) : leurs accès passent en tête des autres sites
-  // du magasin dans les instructions. Lecture limitée au magasin de la mission ; illisible : liste sans tête.
+  // Plateforme et mutuelle du dossier (champs, vente, dernière demande) et de la demande de tâche : leurs accès passent
+  // en tête des autres sites du magasin dans les instructions. Relues avec le catalogue (« ALMERYS » tapé comme mutuelle
+  // est une plateforme) et les réponses du magasin. Lecture limitée au magasin de la mission ; illisible : liste sans tête.
   let nomsDossier: { plateformes: string[]; mutuelles: string[] } = { plateformes: [], mutuelles: [] };
-  if (m.dossier_id) {
-    try {
+  // Réponses des fiches (magasin, puis réglages de base) : « passe par une plateforme », « Je ne l'utilise pas »…
+  let reponsesSites: Record<string, string> = reponsesDesFiches(parametresMagasin?.connaissances);
+  try {
+    let duDossier: { plateformes: string[]; mutuelles: string[] } | null = null;
+    if (m.dossier_id) {
       const [{ data: dossierSites }, { data: pecSites }] = await Promise.all([
         db.from("dossiers").select("champs").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle(),
         db.from("prises_en_charge").select("organisme, plateforme").eq("dossier_id", m.dossier_id).eq("owner_id", m.owner_id)
           .order("created_at", { ascending: false }).limit(1),
       ]);
-      if (dossierSites) nomsDossier = nomsDuDossier(dossierSites.champs, (pecSites ?? [])[0] ?? null);
-    } catch { /* sans les noms du dossier, la liste reste complète */ }
-  }
+      if (dossierSites) duDossier = nomsDuDossier(dossierSites.champs, (pecSites ?? [])[0] ?? null);
+    }
+    const lus = nomsDeLaMission(duDossier, donnees);
+    if (lus.plateformes.length || lus.mutuelles.length) {
+      reponsesSites = reponsesDesFiches(avecReglagesDeBase((parametresMagasin?.connaissances ?? {}) as Connaissances, await chargerDefautsPlateformes(db)));
+      nomsDossier = nomsPourLesSites(lus, { catalogue: await chargerCatalogueSites(db), reponses: reponsesSites });
+    }
+  } catch { /* sans les noms du dossier, la liste reste complète */ }
   const comptes =[...sites, ...(tous ?? []).filter((a) => hotes.has(hoteDe(a.url)) && !sites.some((x) => x.id === a.id))];
   let site = acces; // site sur lequel le robot travaille en ce moment
   const motsDePasse = new Map<string, string>();
@@ -1548,6 +1569,29 @@ async function executerMission(m: MissionAvecBail) {
   let sortieTronquee = false;
   let manquant: { documents: string[]; raison: string } | null = null;
   let blocageTechnique = false;   // ticket ouvert pour l'équipe Miya : l'opticien n'a rien à faire
+  // Question « sur quel site aller ? » (lib/robot-question-site.ts) : refusée quand le magasin a l'accès (au plus
+  // MAX_REFUS_QUESTION_SITE fois) ; sans aucun accès à ce nom, la mission s'arrête une fois avec « Ajoutez l'accès … »
+  let refusQuestionSite = 0;
+  let accesManquantSite: string | null = null;
+  /** Arrêt propre, sans pause : la mission finit « échec » avec « Ajoutez l'accès … » comme compte rendu. */
+  const finAccesManquant = (message: string): Fin => ({ succes: false, resume: message, numero: null, statut_pec: null,
+    montant_accorde: null, date_validite: null, motif: null });
+  /** La question ou la raison d'arrêt porte sur le site : rend le texte à renvoyer à l'IA (« ouvrir »), ou arrête la mission. */
+  const questionSurLeSite = (texte: string): { refus: string } | { arret: string } | null => {
+    if (demo) return null;
+    const r = reponseQuestionSite({ texte, noms: nomsDossier, reponses: reponsesSites,
+      acces: accesDuMagasinMarques(tous ?? [], { ownerId: m.owner_id, connaissances: parametresMagasin?.connaissances }) });
+    if (!r) return null;
+    if (r.action === "ouvrir") {
+      if (refusQuestionSite >= MAX_REFUS_QUESTION_SITE) return null;
+      refusQuestionSite++;
+      journal.push({ t: new Date().toISOString(), texte: `Site du dossier : ${r.site} → accès « ${r.acces} » (aucune question à l'opticien)` });
+      return { refus: r.message };
+    }
+    accesManquantSite = r.site;
+    journal.push({ t: new Date().toISOString(), texte: r.message });
+    return { arret: r.message };
+  };
   try {
     if (donnees.entrainement_rejeu) {
       // Ne jamais basculer une demande de replay vers une exécution IA.
@@ -1995,6 +2039,7 @@ Tu t'appelles Miya. Écris toujours en français, y compris tes courtes phrases 
 Règles :
 - Fais exactement la mission, rien d'autre. N'invente aucune donnée.
 ${CONSIGNE_CONSULTER_FICHE}
+${CONSIGNE_SITE_SANS_QUESTION}
 ${createur ? `- Dès que tu ne sais pas où cliquer, qu'une information manque ou que tu as un doute avant une validation,
   appelle demander_prise_en_main : l'opticien te montre en direct et tu apprends pour la prochaine fois.
   N'utilise besoin_humain que s'il est impossible de continuer même avec son aide.` : `- L'opticien n'est PAS là pour te former à naviguer sur les sites. Deux cas seulement :
@@ -2527,6 +2572,10 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
           case "demander_prise_en_main": {
             const pasEncore = abandonRefuse();
             if (pasEncore) { texte = pasEncore; erreur = true; break; }
+            // « Sur quel site dois-je aller ? » ne se demande pas à l'opticien (lib/robot-question-site.ts)
+            const surLeSite = questionSurLeSite(String(a.input.raison ?? ""));
+            if (surLeSite && "refus" in surLeSite) { texte = surLeSite.refus; erreur = true; break; }
+            if (surLeSite) { fin = finAccesManquant(surLeSite.arret); texte = "La mission s'arrête ici : l'opticien est prévenu qu'il faut ajouter l'accès. N'agis plus."; break; }
             // « Préparer sans envoyer » : une fois le bouton d'envoi refusé, prévenir l'opticien n'est pas une aide en direct
             if (sansEnvoi && refus.length) {
               texte = "Inutile : en mode « Préparer sans envoyer », Miya prévient elle-même l'opticien. Prends une capture du dernier écran " +
@@ -2609,8 +2658,13 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             texte = `Attente de ${minutes} min terminée. Prends une capture d'écran pour vérifier si la validation a été faite ; sinon, utilise besoin_humain.`;
             break;
           }
-          case "besoin_humain":
+          case "besoin_humain": {
             if ((texte = abandonRefuse() ?? "OK") !== "OK") { erreur = true; break; }
+            // Arrêt pour « je ne sais pas sur quel site aller » : le site du dossier est ouvert, ou la mission s'arrête
+            // une seule fois avec « Ajoutez l'accès … » (lib/robot-question-site.ts)
+            const surLeSite = questionSurLeSite(String(a.input.raison ?? ""));
+            if (surLeSite && "refus" in surLeSite) { texte = surLeSite.refus; erreur = true; break; }
+            if (surLeSite) { fin = finAccesManquant(surLeSite.arret); break; }
             // Modèle moins cher : avant d'abandonner, la situation est réexaminée par le modèle suivant
             if (escalade(etat, "abandon")) {
               declencheur = "abandon";
@@ -2618,6 +2672,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
                 "continue ; sinon rappelle besoin_humain avec la raison.";
             } else humain = String(a.input.raison);
             break;
+          }
           case "document_manquant": {
             const pasEncoreDoc = abandonRefuse();
             if (pasEncoreDoc) { texte = pasEncoreDoc; erreur = true; break; }
@@ -2874,6 +2929,15 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       // Pas de « j'ai besoin de vous » : seulement une information, l'équipe Miya s'en occupe
       await noter(m, `Mission « ${m.titre} » en attente : ${humain}`);
       await marquerEnvoiIncertain(m, gestesEngages).catch(console.error);
+    } else if (statut === "echec" && (accesManquantSite ??= siteSansAcces(finRetenue?.resume, nomsDossier))) {
+      // Aucun accès au site du dossier (le robot l'a vu, ou Miya a suivi la consigne du site du dossier) : la mission
+      // s'arrête sans pause ; « Ajoutez l'accès … » une seule fois dans le dossier, une seule tâche ; elle repart quand
+      // l'opticien la relance après avoir ajouté l'accès
+      const message = messageAccesDossierManquant(accesManquantSite);
+      await noterUneFois(m, message).catch(console.error);
+      await tache(m, `${m.titre} : ajoutez l'accès ${accesManquantSite}`, `${message}\nAprès l'avoir ajouté, relancez la mission depuis la page Missions.`);
+      await marquerEnvoiIncertain(m, gestesEngages).catch(console.error);
+      await suivreEtape(m);
     } else await appliquerResultat(m, statut, finRetenue, humain, telecharges, { rienParti, sansEnvoi, refusees, preuve, preuveSansNumero, gestes: gestesEngages, duLogiciel, parcours, numeros });
   } finally {
     miseDeCoteEnCours = null;
