@@ -27,13 +27,15 @@ export const JOURNAL_ARRET: Record<MotifArret, string> = {
 export const RAISON_PAUSE_REPLI = "Mise en pause par vous. Cliquez sur « Reprendre » pour que Miya continue d'où elle s'est arrêtée.";
 
 /**
- * Le motif retenu parmi les demandes reçues : l'arrêt du robot l'emporte (la mission reprendra d'elle-même au
- * prochain démarrage), puis la pause du poste, puis celle de la page de la mission.
+ * Le motif retenu parmi les demandes reçues. La pause demandée sur la page de la mission l'emporte : la mission attend
+ * « Reprendre », même si le robot s'arrête ensuite (l'arrêt est fait quand même, après la mise de côté). Puis l'arrêt du
+ * robot (la mission repart d'elle-même au prochain démarrage), puis la pause du poste (elle repart quand le poste reprend).
  */
 export function motifArret(desktop: "stop" | "pause" | null | undefined, pausePage: boolean): MotifArret | null {
+  if (pausePage) return "pause";
   if (desktop === "stop") return "redemarrage";
   if (desktop === "pause") return "pause_poste";
-  return pausePage ? "pause" : null;
+  return null;
 }
 
 export type MiseDeCote = { statut: string; donnees: Record<string, unknown>; resultat: Record<string, unknown> };

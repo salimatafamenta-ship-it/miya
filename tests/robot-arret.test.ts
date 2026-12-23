@@ -11,10 +11,12 @@ const reprise = memoriserReprise("Robot redémarré", {
   journal: [{ t: "2027-01-19T10:00:00.000Z", texte: "Ouvre Almerys" }], telecharges: [], consignes: [], sensibles: [], tours: 3,
 });
 
-test("motifArret : l'arrêt du robot l'emporte, puis la pause du poste, puis celle de la page", () => {
-  assert.equal(motifArret("stop", true), "redemarrage");
-  assert.equal(motifArret("pause", true), "pause_poste");
+test("motifArret : la pause demandée sur la page l'emporte, puis l'arrêt du robot, puis la pause du poste", () => {
+  assert.equal(motifArret("stop", true), "pause");
+  assert.equal(motifArret("pause", true), "pause");
   assert.equal(motifArret(null, true), "pause");
+  assert.equal(motifArret("stop", false), "redemarrage");
+  assert.equal(motifArret("pause", false), "pause_poste");
   assert.equal(motifArret(undefined, false), null);
 });
 

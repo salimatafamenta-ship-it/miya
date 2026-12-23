@@ -105,8 +105,8 @@ import { navigateurProcedure, observerGesteProcedure } from "../lib/procedures/p
 import { COMPTE_PILOTE_FICTIF, origineFictive, piloteFictif } from "../lib/procedures/pilote";
 import { controleReprise, dejaAppliquee, estActionSensible, memoriserReprise, type ActionSensible, type Reprise } from "../lib/ia/reprise";
 import {
-  arretAForcer, estRefusDuStatut, JOURNAL_ARRET, miseDeCote, repliSansEnPause,
-  repriseDepuisLaMission, STATUTS_EN_TRAVAIL, type MiseDeCote, type MotifArret,
+  aRelancerParLePoste, arretAForcer, donneesSansPause, estRefusDuStatut, JOURNAL_ARRET, miseDeCote, motifArret, repliSansEnPause,
+  repriseDepuisLaMission, STATUT_EN_PAUSE, STATUTS_EN_TRAVAIL, type MiseDeCote, type MotifArret,
 } from "../lib/robot-arret";
 
 const MODELE = "claude-opus-5-5";
@@ -1329,8 +1329,13 @@ async function executerMission(m: MissionAvecBail) {
     if (!action) demonstrationCompatible = false;
     else if (action !== "ignorer") gestesExecutables.push(action);
   };
-  /** Dans une attente (compte à rebours) : « Redémarrer », « Quitter ». */
-  const arretDansUneAttente = async (): Promise<MotifArret | null> => (controleDesktop.demande()?.action === "stop" ? "redemarrage" : null);
+  /** Dans une attente (compte à rebours) : « Mettre en pause » de la page ou de Miya Desktop, « Redémarrer », « Quitter ». */
+  const arretDansUneAttente = async (): Promise<MotifArret | null> => {
+    const { data: pauses } = await db.from("commandes_mission").select("id")
+      .eq("mission_id", m.id).eq("traite", false).eq("type", "pause").limit(20);
+    if (pauses?.length) await db.from("commandes_mission").update({ traite: true }).in("id", pauses.map((c) => c.id as string));
+    return motifArret(controleDesktop.demande()?.action, !!pauses?.length);
+  };
   const priseEnMain = async (raison: string, opts: { maxMin?: number; apprendreApres?: boolean; question?: boolean; etape?: unknown } = {}): Promise<string> => {
     await db.from("missions").update({ statut: "prise_en_main" }).eq("id", m.id);
     // Une seule demande de prise en main ouverte par mission : les précédentes sont fermées (lib/taches-ecriture.ts)
@@ -1356,7 +1361,7 @@ async function executerMission(m: MissionAvecBail) {
       // page de la mission garde son rôle pendant une prise en main (elle met la session en pause, plus bas).
       // Mission déjà mise de côté depuis l'extérieur : plus rien n'est fait ni écrit (le robot s'arrête)
       if (sortieForcee) throw new Error(ARRET_EXTERIEUR);
-      const motifPoste = ecouteArret && controleDesktop.demande()?.action === "stop" ? "redemarrage" as const : null;
+      const motifPoste = ecouteArret ? motifArret(controleDesktop.demande()?.action, false) : null;
       if (motifPoste) { arretPoint = motifPoste; break; }
       const { data: etatCourant } = await db.from("missions").select("statut").eq("id", m.id).maybeSingle();
       if (etatCourant?.statut === "annulee") { arrete = true; rendu = true; break; }
@@ -2089,11 +2094,13 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       const { data: etatMissionCourante } = await db.from("missions").select("statut").eq("id", m.id).maybeSingle();
       if (etatMissionCourante?.statut === "annulee") { arrete = true; break; }
       const { data: ordres } = await db.from("commandes_mission").select("id, type, donnees")
-        .eq("mission_id", m.id).eq("traite", false).in("type", ["consigne", "prendre", "arreter"]).order("created_at");
+        .eq("mission_id", m.id).eq("traite", false).in("type", ["consigne", "prendre", "arreter", "pause"]).order("created_at");
       let reprise = false;
+      let pausePage = false;
       for (const o of ordres ?? []) {
         await db.from("commandes_mission").update({ traite: true }).eq("id", o.id);
         if (o.type === "arreter") arrete = true;
+        else if (o.type === "pause") pausePage = true;
         else if (o.type === "prendre") reprise = true;
         else {
           const consigne = String((o.donnees as { texte?: string })?.texte ?? "").trim();
@@ -2107,7 +2114,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       }
       if (arrete) break;
       // « Mettre en pause » (page de la mission ou Miya Desktop), « Redémarrer » ou « Quitter » : geste sûr, on s'arrête ici
-      arretPoint = controleDesktop.demande()?.action === "stop" ? "redemarrage" : null;
+      arretPoint = motifArret(controleDesktop.demande()?.action, pausePage);
       if (arretPoint) break;
       if (reprise) {
         const recit = await priseEnMain("Vous avez repris la main de vous-même.");
@@ -2896,6 +2903,23 @@ async function arreterDepuisLExterieur(m: MissionAvecBail, debut: string) {
   } finally { process.exit(0); }
 }
 
+/**
+ * Le poste reprend (« Reprendre » de Miya Desktop, ou robot redémarré) : les missions qu'il avait mises en pause
+ * retournent dans la file avec ce qui est déjà fait. Seulement celles du magasin de ce robot, notées « par le poste ».
+ */
+async function relancerPausesDuPoste() {
+  const owner = magasinCible();
+  if (!owner) return;
+  const { data } = await db.from("missions").select("id, statut, donnees, resultat").eq("owner_id", owner)
+    .in("statut", [STATUT_EN_PAUSE, "besoin_humain"]).eq("donnees->>pause_par", "poste").limit(50);
+  for (const x of data ?? []) {
+    if (!aRelancerParLePoste(x)) continue;
+    const { error } = await db.from("missions").update({ statut: "en_attente", donnees: donneesSansPause(x.donnees), updated_at: new Date().toISOString() })
+      .eq("id", x.id).eq("owner_id", owner).eq("statut", x.statut);
+    if (error) console.error("Mission mise en pause par le poste non relancée :", x.id, error.message);
+  }
+}
+
 /** Plafond de dépense atteint : la mission s'arrête proprement, son état est gardé pour la reprendre plus tard. */
 async function mettreEnPauseBudget(
   m: Mission, donnees: Record<string, unknown>, e: BudgetAtteint,
@@ -3409,6 +3433,8 @@ async function boucle() {
   const versionDesktop = desktop.actif ? process.env.MIYA_DESKTOP_VERSION : undefined;
   // Arrêt accusé (« Redémarrer », « Quitter ») : Chrome est déjà fermé, le robot s'arrête
   const arreter = () => process.exit(0);
+  // Au démarrage comme après « Reprendre », les missions mises en pause par le poste retournent dans la file
+  let posteEnPause = true;
   for (;;) {
     if (sortieForcee) return; // mise de côté depuis l'extérieur en cours : le robot s'arrête dès qu'elle est faite
     let pausePoste = false;
@@ -3437,6 +3463,11 @@ async function boucle() {
     }
     const etatDesktop = await desktop.actualiser();
     if (etatDesktop === "arret") arreter();
+    if (etatDesktop === "pause") posteEnPause = true;
+    else if (posteEnPause && desktop.actif) {
+      posteEnPause = false;
+      await relancerPausesDuPoste().catch((e) => console.error("Missions mises en pause par le poste :", e));
+    }
     if (pausePoste || etatDesktop === "pause") { await new Promise((r) => setTimeout(r, PAUSE_MS)); continue; }
     await declencherCron();
     await surveillerDepots().catch((e) => console.error("Dossiers du bureau :", e));
