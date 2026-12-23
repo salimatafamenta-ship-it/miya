@@ -139,7 +139,7 @@ export async function reagirAuCommentaire(
     db.from("missions").select("id, titre, statut, type, created_at, updated_at, acces_id, autres_acces_ids, document_ids, reglee:donnees->reglee, savoir_faire_id:donnees->>savoir_faire_id, pause:resultat->>pause, pause_raison:resultat->>raison").eq("dossier_id", dossierId).eq("owner_id", ownerId)
       .order("created_at", { ascending: false }).limit(10),
     db.from("taches").select("titre, detail, type").eq("dossier_id", dossierId).eq("statut", "a_faire"),
-    db.from("documents").select("nom, type, chemin").eq("dossier_id", dossierId).order("created_at", { ascending: false }).limit(10),
+    db.from("documents").select("id, nom, type, chemin").eq("dossier_id", dossierId).order("created_at", { ascending: false }).limit(10),
     // Avec les noms de leurs sites complémentaires (première étape) : la conversation ne dit plus qu'une tâche « n'ouvre
     // que » son site principal quand elle en ouvre d'autres
     createur
@@ -301,8 +301,8 @@ export async function reagirAuCommentaire(
           const envoyee = pecDejaEnvoyee(pecs ?? []);
           if (envoyee) { await dire(messagePecDejaEnvoyee(envoyee), "robot"); retenue = true; return {}; }
         }
-        const fichiers = r.utiliser_documents || agent.fichier === "requis" ? await documentsDuDossier(db, docs ?? []) : [];
-        const res = await executerAgent(db, ownerId, agent.id, { client: titreDossier, ...entrees }, fichiers, { dossierId, conserver: false });
+        const lus = r.utiliser_documents || agent.fichier === "requis" ? await documentsDuDossier(db, docs ?? []) : { fichiers: [], ids: [] };
+        const res = await executerAgent(db, ownerId, agent.id, { client: titreDossier, ...entrees }, lus.fichiers, { dossierId, conserver: false, documentsLus: lus.ids });
         if (!res.ok) { await dire(`${agent.titre} : ${res.error}`); return { erreur: res.error }; }
         return { missionId: res.missionId ?? null };
       }
@@ -389,12 +389,15 @@ async function estCreatrice(db: SupabaseClient, ownerId: string): Promise<boolea
   }
 }
 
-/** Documents du dossier lisibles par Claude (photos, PDF), pour relancer un assistant. */
-async function documentsDuDossier(db: SupabaseClient, docs: { nom: string; type: string; chemin: string }[]): Promise<Fichier[]> {
-  const fichiers: Fichier[] = [];
+/** Documents du dossier lisibles par Claude (photos, PDF), pour relancer un assistant ; ids : ceux qui seront lus. */
+async function documentsDuDossier(db: SupabaseClient, docs: { id?: string; nom: string; type: string; chemin: string }[]): Promise<{ fichiers: Fichier[]; ids: string[] }> {
+  const fichiers: Fichier[] = [], ids: string[] = [];
   for (const doc of docs.filter((x) => LISIBLES.includes(x.type)).slice(0, 4)) {
     const { data } = await db.storage.from("documents").download(doc.chemin);
-    if (data && data.size < 8_000_000) fichiers.push({ nom: doc.nom, type: doc.type, base64: Buffer.from(await data.arrayBuffer()).toString("base64") });
+    if (data && data.size < 8_000_000) {
+      fichiers.push({ nom: doc.nom, type: doc.type, base64: Buffer.from(await data.arrayBuffer()).toString("base64") });
+      if (doc.id) ids.push(doc.id);
+    }
   }
-  return fichiers;
+  return { fichiers, ids };
 }

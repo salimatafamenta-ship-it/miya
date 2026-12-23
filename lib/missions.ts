@@ -1,6 +1,5 @@
 import "server-only";
 import { modeEnvoiPourPec } from "@/lib/mutuelles-serveur";
-import { randomUUID } from "node:crypto";
 import { demanderSiNouveau } from "@/lib/connaissances-serveur";
 import { sujetsDe } from "@/lib/connaissances";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -10,22 +9,38 @@ import type { Fichier } from "@/lib/agents/run";
 import { choisirAcces, marquerNonUtilises, reponsesDesFiches, siteNomme, type AccesChoisi, type AccesConnu } from "@/lib/versions-action";
 import { preparerFacture } from "@/lib/facture-emission";
 import { regleeEnregistree } from "@/lib/fiche-dossier";
+import { rangerDocumentNomme, type DocumentRange } from "@/lib/documents-rangement";
+import { genreDuNom, sujetDuTypePiece, type SujetNom } from "@/lib/nom-document";
+import { utilisation as entreeUtilisation, type Utilisation } from "@/lib/utilisations-document";
 import { blocAutorisations, gardeMission, messageDejaEnCours, messagePecDejaEnvoyee, missionMemeOperation, operationDuType, pecDejaEnvoyee, STATUTS_EN_COURS } from "@/lib/garde-mission";
 
 type TypeAcces = "logiciel" | "portail_mutuelle" | "verrier";
 
-/** Range un fichier (généré ou scanné) dans le stockage privé et le dossier client. */
+/** Ce qui nomme un document rangé : son genre (TYPE du nom), l'équipement s'il est dit, ce que Miya en a fait. */
+export type NommageDocument = { sujet?: SujetNom; equipement?: "LUNETTES" | "LENTILLES" | null; utilisation?: Utilisation | null };
+
+/**
+ * Range un fichier (généré ou scanné) dans le stockage privé et le dossier client, sous son nom clair
+ * (« MARTIN SOPHIE DEVIS LUNETTES 2026.pdf », lib/nom-document.ts). Un fichier identique déjà dans le dossier n'est
+ * pas recréé : son identifiant est rendu (`existant`). Sans genre donné, le genre est lu dans le nom d'origine
+ * (« Facture 1234.pdf »), sinon DOCUMENT.
+ */
+export async function rangerDocumentDetail(
+  db: SupabaseClient, ownerId: string, dossierId: string | null,
+  f: { nom: string; type: string; contenu: Buffer }, source: string, temporaire = false, nommage: NommageDocument = {},
+): Promise<DocumentRange | null> {
+  return rangerDocumentNomme(db, {
+    ownerId, dossierId, contenu: f.contenu, mime: f.type, nomOrigine: f.nom, source, temporaire,
+    sujet: nommage.sujet ?? { genre: genreDuNom(f.nom) ?? "autre" }, equipement: nommage.equipement ?? null, utilisation: nommage.utilisation ?? null,
+  });
+}
+
+/** Range un fichier (généré ou scanné) dans le stockage privé et le dossier client ; rend son identifiant. */
 export async function rangerDocument(
   db: SupabaseClient, ownerId: string, dossierId: string | null,
-  f: { nom: string; type: string; contenu: Buffer }, source: string, temporaire = false,
+  f: { nom: string; type: string; contenu: Buffer }, source: string, temporaire = false, nommage: NommageDocument = {},
 ): Promise<string | null> {
-  const chemin = `${ownerId}/${randomUUID()}-${f.nom.replace(/[^\w.\-]/g, "_")}`;
-  const { error } = await db.storage.from("documents").upload(chemin, f.contenu, { contentType: f.type });
-  if (error) return null;
-  const { data } = await db.from("documents").insert({
-    owner_id: ownerId, dossier_id: dossierId, nom: f.nom, type: f.type, chemin, source, temporaire,
-  }).select("id").single();
-  return (data?.id as string) ?? null;
+  return (await rangerDocumentDetail(db, ownerId, dossierId, f, source, temporaire, nommage))?.id ?? null;
 }
 
 type Parametres = Record<string, unknown> | null | undefined;
@@ -259,15 +274,17 @@ async function pdfEtArchive(
   autonomie: string, titre: string, nomFichier: string, donnees: Record<string, unknown>, client: string,
 ) {
   const pdf = await genererPdf({ titre, magasin, donnees });
-  const docId = await rangerDocument(db, ownerId, dossierId, { nom: nomFichier, type: "application/pdf", contenu: pdf }, "genere");
-  if (docId) {
+  // Nommé d'après ce qu'il est (« Devis normalisé » : DEVIS) ; identique à un PDF déjà rangé : pas de second archivage
+  const doc = await rangerDocumentDetail(db, ownerId, dossierId, { nom: nomFichier, type: "application/pdf", contenu: pdf }, "genere", false,
+    { sujet: sujetDuTypePiece(titre) });
+  if (doc && !doc.existant) {
     await creerMission(db, ownerId, {
       type: "archiver_document", titre: `Archiver « ${titre} » — ${client}`, acces: "logiciel", autonomie, dossierId,
-      documentIds: [docId],
-      instructions: `Dans le logiciel du magasin, ouvre la fiche du client « ${client} » et ajoute le document joint (${nomFichier}) dans ses documents / pièces jointes, avec le libellé « ${titre} ».`,
+      documentIds: [doc.id],
+      instructions: `Dans le logiciel du magasin, ouvre la fiche du client « ${client} » et ajoute le document joint (${doc.nom}) dans ses documents / pièces jointes, avec le libellé « ${titre} ».`,
     });
   }
-  return docId;
+  return doc?.id ?? null;
 }
 
 /** Mode démo : crée directement la mission d'une tâche directe, sans appeler Claude (aucun crédit). */
@@ -318,9 +335,11 @@ export async function missionsApresAgent(db: SupabaseClient, ownerId: string, ct
   if (ctx.contientOrdonnance && ctx.fichiers.length) {
     const ids: string[] = [];
     for (const f of ctx.fichiers) {
+      // Lue par l'assistant : nommée ORDOS et inscrite « Lu par Miya »
       const id = await rangerDocument(db, ownerId, dossierId,
-        { nom: f.nom, type: f.type, contenu: Buffer.from(f.base64, "base64") }, "scan", true);
-      if (id) ids.push(id);
+        { nom: f.nom, type: f.type, contenu: Buffer.from(f.base64, "base64") }, "scan", true,
+        { sujet: { genre: "ordonnance" }, utilisation: entreeUtilisation("lu") });
+      if (id && !ids.includes(id)) ids.push(id);
     }
     if (ids.length) {
       await creerMission(db, ownerId, {

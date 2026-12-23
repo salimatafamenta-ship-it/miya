@@ -7,6 +7,9 @@ import { z } from "zod";
 import { getAgent, ROUTEUR_SCHEMA, ROUTEUR_SYSTEM, SYSTEM_COMMUN } from "./definitions";
 import type { Contexte } from "./types";
 import { missionDemo, missionsApresAgent } from "@/lib/missions";
+import { inscrireUtilisation, rangerDocumentNomme } from "@/lib/documents-rangement";
+import { genreDuNom } from "@/lib/nom-document";
+import { utilisation } from "@/lib/utilisations-document";
 import { creerTache } from "@/lib/taches-ecriture";
 import { verifierOperationVente } from "@/lib/vente-garde";
 import { champsActifs } from "@/lib/champs-dossier-serveur";
@@ -201,18 +204,24 @@ async function dossierPour(db: SupabaseClient, ownerId: string, nom: string | nu
   return (cree?.id as string) ?? null;
 }
 
-/** Conserve scans, photos et pièces jointes dans le stockage privé + le dossier. */
+/**
+ * Conserve scans, photos et pièces jointes dans le stockage privé + le dossier, sous un nom clair (genre lu dans le nom
+ * d'origine, sinon DOCUMENT : jamais un type affirmé sans indice). Un fichier identique déjà dans le dossier n'est pas
+ * recréé. « lu » : le titre de l'assistant qui vient de lire ces fichiers (inscription « Lu par Miya »).
+ */
 export async function conserverFichiers(
   db: SupabaseClient, ownerId: string, dossierId: string | null, fichiers: Fichier[], source: "scan" | "email",
-) {
+  o: { lu?: string | null } = {},
+): Promise<string[]> {
+  const ids: string[] = [];
   for (const f of fichiers) {
-    const chemin = `${ownerId}/${randomUUID()}-${f.nom.replace(/[^\w.\-]/g, "_")}`;
-    const { error } = await db.storage.from("documents")
-      .upload(chemin, Buffer.from(f.base64, "base64"), { contentType: f.type || "application/octet-stream" });
-    if (!error) {
-      await db.from("documents").insert({ owner_id: ownerId, dossier_id: dossierId, nom: f.nom, type: f.type, chemin, source });
-    }
+    const doc = await rangerDocumentNomme(db, {
+      ownerId, dossierId, contenu: Buffer.from(f.base64, "base64"), mime: f.type || "application/octet-stream", nomOrigine: f.nom, source,
+      sujet: { genre: genreDuNom(f.nom) ?? "autre" }, utilisation: o.lu ? utilisation("lu", { missionTitre: o.lu }) : null,
+    });
+    if (doc && !ids.includes(doc.id)) ids.push(doc.id);
   }
+  return ids;
 }
 
 /**
@@ -226,7 +235,11 @@ export async function executerAgent(
   agentId: string,
   input: Record<string, string>,
   fichiers: Fichier[] = [],
-  opts: { dossierId?: string; source?: "scan" | "email"; conserver?: boolean; operationId?: string } = {},
+  opts: {
+    dossierId?: string; source?: "scan" | "email"; conserver?: boolean; operationId?: string;
+    /** Documents déjà rangés dont les fichiers sont lus ici : inscrits « Lu par Miya » une fois la lecture faite. */
+    documentsLus?: readonly string[];
+  } = {},
 ): Promise<Resultat> {
   // Un passage (routeur + assistant + superviseur) = une opération pour le plafond de dépense
   const operationId = opts.operationId ?? randomUUID();
@@ -344,7 +357,10 @@ export async function executerAgent(
     // Les ordonnances ne sont jamais stockées : lues par Claude puis oubliées
     const contientOrdonnance = agent.conserverDocuments === false || output.contient_ordonnance === true;
     if (opts.conserver !== false && !contientOrdonnance && fichiers.length) {
-      await conserverFichiers(db, ownerId, dossierId, fichiers, opts.source ?? "scan");
+      await conserverFichiers(db, ownerId, dossierId, fichiers, opts.source ?? "scan", { lu: agent.titre });
+    }
+    for (const id of new Set(opts.documentsLus ?? [])) {
+      await inscrireUtilisation(db, ownerId, id, utilisation("lu", { missionTitre: agent.titre })).catch(() => false);
     }
     // Ce que Claude fait ensuite lui-même sur le web : PEC, commandes, archivage dans le
     // logiciel (l'ordonnance y est déposée puis supprimée de la plateforme)
