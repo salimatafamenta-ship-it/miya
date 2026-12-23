@@ -407,4 +407,9 @@ test("Ociane (accord, ordonnance, facture) avec les noms que Miya donne : la lig
   const groupes = groupesPourPapier([{ ...bloc, badges: { saisie: true, depot: true } }]);
   assert.deepEqual(groupes.map((g) => [g.plateforme, !!g.depot]), [["Mutuelle Portail Test", false], [titrePiecesPapier("Mutuelle Portail Test"), true]]);
   assert.deepEqual(groupesPourPapier([{ ...bloc, badges: { saisie: false, depot: true } }]).map((g) => !!g.depot), [true]);
+  // Sur papier, une pièce que Miya ne sait pas relier est « à vérifier », pas « manque »
+  const inconnue = { ...bloc.lignes[0].pieces[0], libelle: "Bon de livraison", document: null, inconnue: true };
+  const manquante = { ...bloc.lignes[0].pieces[1], document: null };
+  const [papier] = groupesPourPapier([{ ...bloc, badges: { saisie: false, depot: true }, lignes: [{ ...bloc.lignes[0], pieces: [inconnue, manquante] }] }]);
+  assert.deepEqual(papier.lignes[0].depot?.pieces, [{ libelle: "Bon de livraison", ok: false, aVerifier: true }, { libelle: "Ordonnance lunettes", ok: false }]);
 });
