@@ -36,6 +36,9 @@ export function questionDepot(plateforme: string, numero: string): string {
 
 export type ReponseDepot = { genre: "oui"; date: string } | { genre: "pas_encore" } | null;
 
+/** Une date sans année lue à l'année d'avant (« le 28/12 » écrit le 5/01) n'est acceptée que si elle a au plus ce nombre de jours. */
+const ANNEE_AVANT_JOURS = 60;
+
 const isoDe = (a: number, m: number, j: number) => {
   const d = new Date(Date.UTC(a, m - 1, j));
   return d.getUTCFullYear() === a && d.getUTCMonth() === m - 1 && d.getUTCDate() === j ? d.toISOString().slice(0, 10) : null;
@@ -57,8 +60,13 @@ export function reponseDepot(texte: string, aujourdhui: string): ReponseDepot {
   if (d) {
     const jour = Number(d[1]), mois = Number(d[2]);
     let annee = d[3] ? Number(d[3].length === 2 ? `20${d[3]}` : d[3]) : a;
-    // « le 28/12 » écrit en janvier : l'année d'avant
-    if (!d[3] && (mois > m || (mois === m && jour > j))) annee -= 1;
+    // « le 28/12 » écrit en janvier : l'année d'avant, seulement si cette date est récente (60 jours au plus). Un
+    // jour à venir de cette année (« le 28/12 » écrit le 23/12) n'est pas compris : Miya ne devine rien.
+    if (!d[3] && (mois > m || (mois === m && jour > j))) {
+      annee -= 1;
+      const avant = isoDe(annee, mois, jour);
+      if (!avant || Date.parse(`${aujourdhui}T00:00:00Z`) - Date.parse(`${avant}T00:00:00Z`) > ANNEE_AVANT_JOURS * 86_400_000) return null;
+    }
     date = isoDe(annee, mois, jour);
   }
   if (!date || date > aujourdhui) return null;

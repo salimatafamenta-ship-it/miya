@@ -7,6 +7,7 @@ import {
   equipementsDeLaLigne, estReportee, estSecuriteSociale, etatDeLaLigne, ficheDuPortail, informationsDeLaLigne, joursDuDelai,
   libelleEquipement, montantACopier, phraseEtat, piecesAttendues, piecesDeLaLigne, refusDuPortail, regleDeLaLigne, relierInformation,
   reponsesListe, trierLignes, valeurInformation, verificationsDeLaLigne,
+  construireChaine, genreDeLOption, groupesPourPapier, mutuelleDuDossier, titrePiecesPapier, unSeulPdf,
   type ChampConnu, type EntreeEtat, type FichePortail, type InfoLigne, type PieceLigne, type SourcesLigne,
 } from "../lib/facturer-chaine";
 import type { DocumentLu } from "../lib/liste-facturer-plateformes";
@@ -232,10 +233,10 @@ test("état de la ligne : Prêt, Incomplet (ce qui manque est nommé), À vérif
   assert.equal(phraseEtat(inc.etat, inc.raisons), "Incomplet : il manque l’ordonnance lentilles");
   // Information à trouver par vous : incomplet
   assert.equal(etatDeLaLigne(entree({ infos: [info("Code", { inconnue: true, manque: true })] })).etat, "incomplet");
-  // Écart de montant : à vérifier, même s'il manque une pièce
+  // Écart de montant : à vérifier, même s'il manque une pièce ; la phrase dit les deux (la raison forte d'abord)
   const ecart = etatDeLaLigne(entree({ montant: controleMontant(200, 212.09), pieces: [piece("Facture", "Facture", { document: null, manque: "x" })] }));
   assert.equal(ecart.etat, "a_verifier");
-  assert.equal(phraseEtat(ecart.etat, ecart.raisons), "À vérifier : Écart de 12,09 € : la facture dépasse l’accord");
+  assert.equal(phraseEtat(ecart.etat, ecart.raisons), "À vérifier : Écart de 12,09 € : la facture dépasse l’accord ; il manque la facture");
   // Montant de l'accord inconnu : à vérifier
   const inconnu = etatDeLaLigne(entree({ montant: controleMontant(null, 200) }));
   assert.equal(phraseEtat(inconnu.etat, inconnu.raisons), "À vérifier : Montant de l’accord inconnu");
@@ -276,7 +277,9 @@ test("ce que Miya a vérifié, tri par date limite (reportées en bas), compteur
     ({ client, limite: validite ? dateLimite(validite, "2026-12-23") : null, reportee, etat });
   const lignes = [l("D", null), l("C", "2027-01-10"), l("B", "2026-12-28", true), l("A", "2026-12-26", false, "incomplet"), l("E", "2026-12-29", false, "a_verifier")];
   assert.deepEqual(trierLignes(lignes).map((x) => x.client), ["A", "E", "C", "D", "B"]);
-  assert.deepEqual(compteurs(lignes), { tous: 5, pret: 3, incomplet: 1, a_verifier: 1, avant: { date: "2026-12-26", nombre: 3 } });
+  // « À faire avant le 26/12 » : seulement les lignes de cette date (pas celles du 28 et du 29/12, urgentes elles aussi)
+  assert.deepEqual(compteurs(lignes), { tous: 5, pret: 3, incomplet: 1, a_verifier: 1, avant: { date: "2026-12-26", nombre: 1 } });
+  assert.equal(compteurs([...lignes, l("F", "2026-12-26")]).avant?.nombre, 2);
   assert.equal(compteurs([l("A", null)]).avant, null);
 });
 
@@ -289,4 +292,119 @@ test("réglages par ligne : reportée à demain, refus du portail, assuré diff�
   assert.equal(assureDuDossier({ vente: { fiche: { client: { assure: "TEST Parent" } } } }, "TEST Enfant"), "Assuré : TEST Parent · Bénéficiaire : TEST Enfant");
   assert.equal(assureDuDossier({ vente: { fiche: { client: { assure: "TEST Enfant" } } } }, "TEST Enfant"), null);
   assert.equal(assureDuDossier({}, "TEST Enfant"), null);
+});
+
+// ---------------------------------------------------------------- Corrections après relecture (23/12)
+
+test("pièce « signée » : jamais l'accord d'une autre ligne ou d'un ancien accord sans réserve ; « signé » lu aussi dans le nom d'origine", () => {
+  const [accordSigne] = piecesAttendues([{ libelle: "Accord de prise en charge signé par le client" }], []);
+  // Accord refait : l'ancien (signé, autre n°) et le nouveau (bon n°, pas dit signé) → le nouveau, signature à vérifier
+  const ancien = doc("old", "ACCORD PEC SIGNE AC-TEST-111 TEST CLIENT.pdf", 1), nouveau = doc("new", "ACCORD PEC AC-TEST-222 TEST CLIENT.pdf", 5);
+  const refait = piecesDeLaLigne([accordSigne], [ancien, nouveau], { numeros: ["F-100"], accord: "AC-TEST-222" })[0];
+  assert.equal(refait.document?.id, "new");
+  assert.match(refait.aVerifier ?? "", /signé par le client/);
+  // Seul l'ancien accord signé est là : proposé, mais à vérifier (son nom porte un autre numéro)
+  const seulAncien = piecesDeLaLigne([accordSigne], [ancien], { numeros: ["F-100"], accord: "AC-TEST-222" })[0];
+  assert.equal(seulAncien.document?.id, "old");
+  assert.match(seulAncien.aVerifier ?? "", /autre numéro que l’accord AC-TEST-222/);
+  // Le n° d'une autre ligne du même dossier : jamais retenu
+  const autreLigne = piecesDeLaLigne([accordSigne], [ancien], { numeros: ["F-100"], accord: "AC-TEST-222", autresAccords: ["AC-TEST-111"] })[0];
+  assert.equal(autreLigne.document, null);
+  // Renommé par Miya (le nom ne dit plus « signé ») : le nom d'origine le dit → retenu sans réserve
+  const range: DocumentLu = { ...doc("r", "TEST CLIENT ACCORD PEC 2026.pdf"), nom_origine: "accord pec signé client.pdf" };
+  const parOrigine = piecesDeLaLigne([accordSigne], [range], { numeros: ["F-100"], accord: "AC-TEST-222" })[0];
+  assert.equal(parOrigine.document?.id, "r");
+  assert.equal(parOrigine.aVerifier, undefined);
+  // Facture signée : jamais celle d'un autre n°
+  const [factureSignee] = piecesDeLaLigne(piecesAttendues([{ libelle: "Facture signée par le client" }], []),
+    [doc("f9", "TEST CLIENT FACTURE 5409 SIGNEE 2026.pdf"), doc("f0", "TEST CLIENT FACTURE 5410 2026.pdf")], { numeros: ["5410"] });
+  assert.equal(factureSignee.document?.id, "f0");
+  assert.match(factureSignee.aVerifier ?? "", /signée par le client/);
+});
+
+test("pièces reliées aux genres de documents de Miya (« sans code ») : Devis n'est pas Devis signé", () => {
+  assert.deepEqual(["Attestation Vitale", "Bon de commande", "Mandat signé par le client", "Devis", "Devis signé", "Carte ou attestation de mutuelle",
+    "Fiche atelier", "Photo de la monture"].map(genreDeLOption),
+  ["Attestation Vitale", "Bon de commande", "Mandat", "Devis", "Devis signé", "Carte mutuelle", "Fiche atelier", null]);
+  const attendues = piecesAttendues([{ libelle: "Devis" }, { libelle: "Devis signé" }, { libelle: "Attestation Vitale" }, { libelle: "Bon de commande" }], []);
+  const docs = [doc("dv", "TEST CLIENT DEVIS 2026.pdf", 2), { ...doc("av", "scan-001.pdf", 1), genre: "attestation_vitale" }];
+  const r = piecesDeLaLigne(attendues, docs);
+  assert.deepEqual(r.map((p) => [p.piece.libelle, p.document?.id ?? null, p.manque ?? null]), [
+    ["Devis", "dv", null],
+    ["Devis signé", null, "Pas de devis signé dans les documents du dossier."],
+    ["Attestation Vitale", "av", null],
+    ["Bon de commande", null, "Pas de bon de commande dans les documents du dossier."],
+  ]);
+  // Un devis signé convient aussi pour « Devis »
+  assert.equal(piecesDeLaLigne(attendues.slice(0, 1), [doc("ds", "TEST CLIENT DEVIS SIGNE 2026.pdf")])[0].document?.id, "ds");
+  // Libellé de l'état : « il manque l'attestation Vitale », « le bon de commande »
+  const etat = etatDeLaLigne(entree({ pieces: piecesDeLaLigne(attendues.slice(2), []) }));
+  assert.equal(phraseEtat(etat.etat, etat.raisons), "Incomplet : il manque l’attestation Vitale ; il manque le bon de commande");
+});
+
+test("montant ou fin de validité inconnus : jamais « Prêt », même sans accord attendu ni document", () => {
+  // Fiche sans accord (ni pièce ni n° PEC) : le montant inconnu reste écrit
+  const sansAccord = etatDeLaLigne(entree({ infos: [info("N° de facture", { cle: "numero_facture" })], pieces: [piece("Facture", "Facture")],
+    accord: { document: false, numero: false, validite: false, montant: false }, montant: controleMontant(null, 200), limite: null }));
+  assert.equal(sansAccord.etat, "a_verifier");
+  assert.match(phraseEtat(sansAccord.etat, sansAccord.raisons), /Montant de l’accord inconnu/);
+  // Accord connu (n° et montant), sans document ni date de fin : à vérifier
+  const sansFin = etatDeLaLigne(entree({ accord: { document: false, numero: true, validite: false, montant: true }, limite: null }));
+  assert.equal(sansFin.etat, "a_verifier");
+  assert.equal(phraseEtat(sansFin.etat, sansFin.raisons), "À vérifier : Date de fin de l’accord inconnue : vérifiez qu’il est encore valable");
+  // Le même accord avec sa date : Prêt
+  assert.equal(etatDeLaLigne(entree({ accord: { document: false, numero: true, validite: true, montant: true } })).etat, "pret");
+  // Incomplet : les points à vérifier sont dits aussi (et le bouton « Miya lit l'accord » a sa phrase)
+  const inc = etatDeLaLigne(entree({ accord: { document: true, numero: true, validite: false, montant: true }, limite: null,
+    pieces: [piece("Facture", "Facture"), piece("Devis signé", "Devis signé", { document: null, manque: "x" })] }));
+  assert.equal(phraseEtat(inc.etat, inc.raisons), "Incomplet : il manque le devis signé ; Miya n’a pas encore lu l’accord");
+});
+
+test("informations : sécurité sociale sous tous ses noms (pas la « Part Sécu »), synonymes, vente, date de facture du logiciel", () => {
+  for (const x of ["N° de sécu", "N° Sécu du client", "Numéro d'immatriculation", "N° SS", "numero_secu"]) assert.equal(estSecuriteSociale(x), true, x);
+  for (const x of ["Part Sécu", "part_secu", "Montant sécurité sociale", "Assuré"]) assert.equal(estSecuriteSociale(x), false, x);
+  // Le champ relié par sa clé est aussi filtré
+  const secu: ChampConnu[] = [...champs, { cle: "numero_secu", nom: "Identifiant santé", type: "texte" }];
+  assert.deepEqual(informationsDeLaLigne(["numero_secu", "N° PEC"], secu, sources({ champs: { numero_secu: "1 23" } })).map((i) => i.libelle), ["N° PEC"]);
+  // Noms courants reliés sans code ; n° d'adhérent et assuré de la Nouvelle vente
+  for (const [lib, cle] of [["Numéro de PEC", "numero_pec"], ["Montant pris en charge", "montant_accorde"], ["N° adhérent", "adherent"], ["Assuré", "assure"]]) {
+    assert.equal(relierInformation(lib, []).source, "champ", lib);
+    assert.equal(relierInformation(lib, []).source === "champ" && (relierInformation(lib, []) as { cle: string }).cle, cle, lib);
+  }
+  const vente = sources({ champs: { vente: { fiche: { client: { adherent: "ADH-TEST-7", assure: "TEST Parent" } } } } });
+  assert.equal(valeurInformation(relierInformation("N° adhérent", []), vente).copie, "ADH-TEST-7");
+  assert.equal(valeurInformation(relierInformation("Assuré", []), vente).copie, "TEST Parent");
+  // Date de facture : celle lue dans le logiciel d'abord (date_emission = jour de la confirmation)
+  assert.equal(valeurInformation(relierInformation("Date de facture", champs), sources({ champs: { date_facture: "2026-12-18" }, facture: { numero: "F-1", dateEmission: "2026-12-22" } })).copie, "18/12/2026");
+  assert.equal(valeurInformation(relierInformation("Date de facture", champs), sources({ champs: {}, facture: { numero: "F-1", dateEmission: "2026-12-22" } })).copie, "22/12/2026");
+});
+
+test("présentation : « un seul PDF » seulement s'il est dit sans négation", () => {
+  assert.equal(unSeulPdf("Toutes les pièces dans un seul PDF"), true);
+  assert.equal(unSeulPdf(["Un PDF unique"]), true);
+  assert.equal(unSeulPdf("Un seul fichier ZIP"), false);
+  assert.equal(unSeulPdf("Pas un seul PDF : un fichier par pièce"), false);
+  assert.equal(unSeulPdf("Un fichier par pièce"), false);
+  assert.equal(unSeulPdf(undefined), false);
+});
+
+test("Ociane (accord, ordonnance, facture) avec les noms que Miya donne : la ligne est Prête ; mutuelle du dossier ; papier Saisie + Dépôt", () => {
+  const ociane: FichePortail = { id: "m:9", genre: "mutuelle", nom: "Mutuelle Portail Test", reponses: { facturation_portail: OPTICIEN,
+    pieces_portail: "Accord de prise en charge ; Ordonnance de chaque équipement facturé ; Facture" } };
+  const facture = { id: "f1", dossier_id: "d1", numero: "5410", statut: "emise", date_emission: "2026-12-20", montant_ttc: 400, part_mutuelle: 259.91, client_nom: "TEST Client",
+    details: { envoi_mutuelle: "a_faire", transmission: "portail_opticien", portail: { plateforme: "Mutuelle Portail Test" } } };
+  const docs: DocumentLu[] = [doc("a", "TEST CLIENT ACCORD PEC LUNETTES 2026.pdf", 1), doc("o", "TEST CLIENT ORDOS LUNETTES 2026.jpg", 2), doc("f", "TEST CLIENT FACTURE 5410 LUNETTES 2026.pdf", 3)];
+  const [bloc] = construireChaine({
+    factures: [facture], dossiers: [{ id: "d1", titre: "TEST Client", champs: { numero_pec: "AC-TEST-9", montant_accorde: "259,91", date_validite: "2027-02-01" } }],
+    documents: docs, pecs: [], champs, fiches: [ociane], aujourdhui: "2026-12-23",
+  });
+  assert.equal(bloc.lignes[0].etat, "pret", bloc.lignes[0].phrase);
+  assert.deepEqual(bloc.lignes[0].pieces.map((p) => p.document?.id ?? null), ["a", "o", "f"]);
+  // Mutuelle du dossier : son champ, sinon l'organisme de sa prise en charge (accordée d'abord)
+  assert.equal(mutuelleDuDossier({ mutuelle: "Mutuelle M" }, []), "Mutuelle M");
+  assert.equal(mutuelleDuDossier({}, [{ statut: "refusee", organisme: "X", created_at: "2026-12-20" }, { statut: "accordee", organisme: "Mutuelle M", created_at: "2026-12-01" }]), "Mutuelle M");
+  // Bloc « Saisie » et « Dépôt » à la fois : deux tableaux sur papier, le second avec les pièces
+  const groupes = groupesPourPapier([{ ...bloc, badges: { saisie: true, depot: true } }]);
+  assert.deepEqual(groupes.map((g) => [g.plateforme, !!g.depot]), [["Mutuelle Portail Test", false], [titrePiecesPapier("Mutuelle Portail Test"), true]]);
+  assert.deepEqual(groupesPourPapier([{ ...bloc, badges: { saisie: false, depot: true } }]).map((g) => !!g.depot), [true]);
 });

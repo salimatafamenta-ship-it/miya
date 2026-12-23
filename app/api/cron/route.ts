@@ -34,10 +34,11 @@ export async function GET(req: NextRequest) {
   bilan.push(`savoir-faire planifies:${await executerPlanifications(admin)}`);
   // Missions prévues à une date (« Dossier existant », « Tâche du magasin ») : elles partent le jour venu
   bilan.push(`missions prevues:${await lancerMissionsPrevues(admin).catch(() => "erreur")}`);
-  bilan.push(await ordonnancesTemporaires(admin));
   // Factures confirmées par le logiciel (mission de facturation terminée avec son numéro) : brouillon → émise.
-  // À chaque passage (horaire) ; la fiche du dossier fait de même à chaque ouverture.
+  // À chaque passage (horaire) ; la fiche du dossier fait de même à chaque ouverture. AVANT les ordonnances : une
+  // facture « à facturer sur X » enregistrée à la fin de la mission garde l'ordonnance que le portail demande.
   bilan.push(`factures emises:${await confirmerFacturesEmises(admin, null)}`);
+  bilan.push(await ordonnancesTemporaires(admin));
   bilan.push(await fermerTicketsInactifs(admin));
   bilan.push(await suivreDocumentsManquants(admin));
   // Amélioration continue : une fois par jour, à partir de 3 h (UTC)

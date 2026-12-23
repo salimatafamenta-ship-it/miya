@@ -86,7 +86,7 @@ function ListePapier({ groupes }: { groupes: ReturnType<typeof groupesPourPapier
         </thead>
         <tbody>{g.lignes.map((l) => g.depot
           ? <tr key={l.factureId}><th scope="row">{l.client}</th><td>{l.depot?.equipement || "—"}</td>
-            <td>{(l.depot?.pieces ?? []).map((p, i) => p.ok ? <div key={i}>✓ {p.libelle}</div> : <div key={i}><strong>{p.libelle} : manque</strong></div>)}</td>
+            <td>{(l.depot?.pieces ?? []).map((p, i) => p.ok ? <div key={i}>✓ {p.libelle}</div> : <div key={i}><strong>{p.libelle} : {p.aVerifier ? "à vérifier" : "manque"}</strong></div>)}</td>
             <td className="fait"><span className="case-papier" aria-label="À cocher sur papier" /></td></tr>
           : <tr key={l.factureId}><th scope="row">{l.client}</th><td>{dateFr(l.naissance) || "—"}</td><td>{l.accord || "non relevé"}</td>
             <td>{dateFr(l.delivrance) || "—"}</td><td>{l.numero}</td><td className="montant">{l.montant == null ? "non relevé" : montantFr(l.montant)}</td>

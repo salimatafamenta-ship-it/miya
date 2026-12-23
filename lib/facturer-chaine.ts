@@ -8,11 +8,10 @@
 import { memePlateforme, motsCles, valeurFactureParOpticien, CLE_FACTURATION_PORTAIL } from "./facturation-portail";
 import { DELAI_PAIEMENT_JOURS, echeanceApresEnvoi } from "./facture-logiciel";
 import { lireDate, lireNombre } from "./champs-dossier";
-import { equipementDuDossier } from "./nom-document";
+import { equipementDuDossier, GENRES_DOCUMENT } from "./nom-document";
 import { lignes as lignesEtapes } from "./norme";
-import { CLE_PIECES_PORTAIL } from "./ordonnance-portail";
 import {
-  documentsDeLaLigne, genreDuDocument, groupesAFacturer, porteLeNumero, reperesDesLignes,
+  documentsDeLaLigne, genreDuDocument, groupesAFacturer, porteLeNumero, porteUnAutreNumero, reperesDesLignes,
   type DocumentChoisi, type DocumentLu, type DossierLu, type FactureLue, type GroupeAFacturer, type LigneAFacturer, type RepereLigne,
 } from "./liste-facturer-plateformes";
 
@@ -21,11 +20,11 @@ import {
 // ---------------------------------------------------------------------------
 /** « Informations à avoir sous les yeux » (choix, plusieurs réponses). */
 export const CLE_INFOS_PORTAIL = "infos_portail";
-/** « Pièces à déposer » (choix, plusieurs réponses) : la même clé que la garde des ordonnances (lib/ordonnance-portail.ts). */
-export { CLE_PIECES_PORTAIL };
+/** « Pièces à déposer » (choix, plusieurs réponses) : la même clé sert à la garde des ordonnances (lib/ordonnance-portail.ts). */
+export const CLE_PIECES_PORTAIL = "pieces_portail";
 /** « Présentation des pièces » (choix) : un fichier par pièce, ou toutes les pièces dans un seul PDF. */
 export const CLE_PRESENTATION_PIECES = "presentation_pieces";
-/** « Délai de paiement » (choix « 15 jours »…) : Miya lit le nombre écrit dans le choix. */
+/** « Délai de paiement après dépôt (jours) » (choix « 15 jours »…) : Miya lit le nombre écrit dans le choix. */
 export const CLE_DELAI_PAIEMENT_JOURS = "delai_paiement_jours";
 /** Les clés que Miya lit : protégées contre la suppression dans « La norme ». */
 export const CLES_FACTURER_PORTAIL = [CLE_INFOS_PORTAIL, CLE_PIECES_PORTAIL, CLE_PRESENTATION_PIECES, CLE_DELAI_PAIEMENT_JOURS] as const;
@@ -109,8 +108,8 @@ export type RegleLigne = {
 export const INFOS_HABITUELLES = ["N° PEC", "Date de naissance", "Date de délivrance", "N° de facture", "Part mutuelle"] as const;
 /**
  * Les pièces montrées quand la fiche n'en règle aucune (ni informations ni pièces), ou quand le portail est inconnu : celles
- * que la liste d'avant proposait sur chaque ligne (accord, ordonnance, facture). La garde des ordonnances fait de même
- * (lib/ordonnance-portail.ts : fiche sans « Pièces à déposer » = ordonnance gardée).
+ * que la liste d'avant proposait sur chaque ligne (accord, ordonnance, facture). La garde des ordonnances prend la même
+ * décision (lib/ordonnance-portail.ts appelle regleDeLaLigne) : une fiche qui ne règle que des informations ne garde rien.
  */
 export const PIECES_HABITUELLES = ["Accord de prise en charge", "Ordonnance de chaque équipement facturé", "Facture"] as const;
 
@@ -137,7 +136,7 @@ export function regleDeLaLigne(portail: { nom: string; ficheId?: string | null }
     fiche, mutuelle: mut,
     infos: nonReglee ? [...INFOS_HABITUELLES] : infos,
     pieces: nonReglee ? [...habituelles, ...enPlus] : [...propres, ...enPlus],
-    unSeulPdf: /seul pdf|un seul|unique/.test(comparable(texte(r[CLE_PRESENTATION_PIECES]))),
+    unSeulPdf: unSeulPdf(r[CLE_PRESENTATION_PIECES]),
     delaiJours: joursDuDelai(r[CLE_DELAI_PAIEMENT_JOURS]),
     commentFaire: {
       texte: (Array.isArray(donnees) ? donnees.map(texte).filter(Boolean).join(" ; ") : texte(donnees)).replace(/\s+/g, " "),
@@ -145,6 +144,15 @@ export function regleDeLaLigne(portail: { nom: string; ficheId?: string | null }
     },
     nonReglee,
   };
+}
+
+/**
+ * « Présentation des pièces » dit-elle « un seul PDF » ? Il faut « PDF » et « seul » ou « unique », sans négation
+ * (« Pas un seul PDF : un fichier par pièce », « Un seul fichier ZIP » : non). Toute autre réponse : un fichier par pièce.
+ */
+export function unSeulPdf(v: unknown): boolean {
+  const c = comparable(Array.isArray(v) ? v[0] : v);
+  return /\bpdf\b/.test(c) && /\b(seul|unique)\b/.test(c) && !/\b(pas|non|sans|ne|ni|jamais)\b/.test(c);
 }
 
 /** Badges du bloc d'un portail : « Saisie » si des informations sont réglées, « Dépôt » si des pièces le sont. */
@@ -186,8 +194,17 @@ export type LienInformation =
   | { libelle: string; source: "champ"; cle: string; type: string }
   | { libelle: string; source: "inconnu" };
 
-/** Le n° de sécurité sociale n'est jamais affiché ni copié par Miya, même si une option le demande. */
-export const estSecuriteSociale = (libelle: string) => /securite sociale|\bnir\b|\bn ss\b|\bnss\b/.test(comparable(libelle));
+/**
+ * Le n° de sécurité sociale n'est jamais affiché ni copié par Miya, même si une option le demande, sous ses noms
+ * courants : « N° de sécurité sociale », « N° de sécu », « NIR », « N° SS », « N° d'immatriculation », « N° d'assuré
+ * social ». Sert pour le libellé de l'option ET pour la clé du champ auquel elle est reliée (« numero_secu »).
+ */
+export const estSecuriteSociale = (libelle: string) => {
+  const c = comparable(String(libelle ?? "").replace(/_+/g, " "));
+  // « Part Sécu », « Montant sécurité sociale » : des montants (la part remboursée), pas le numéro
+  if (/\bpart\b|\bmontant\b/.test(c)) return false;
+  return /securite sociale|\bsecu\b|\bnir\b|\bn ss\b|\bnss\b|immatriculation|assure social/.test(c);
+};
 
 /**
  * Relie une option de « Informations à avoir sous les yeux » à ce que Miya sait : une valeur calculée (date de
@@ -205,16 +222,27 @@ export function relierInformation(libelle: string, champs: readonly ChampConnu[]
   return connue ? { libelle, source: "champ", cle: connue.cle, type: connue.type } : { libelle, source: "inconnu" };
 }
 
-/** Les informations que Miya lit sur la facture ou l'accord même quand la fiche du dossier n'a pas de champ à ce nom. */
+/**
+ * Les informations que Miya lit sur la facture, l'accord ou la vente même quand la fiche du dossier n'a pas de champ à
+ * ce nom, avec leurs noms courants (« Numéro de PEC », « Montant pris en charge », « N° adhérent »…).
+ */
 const CHAMPS_CONNUS: Record<string, { cle: string; type: string }> = {
-  "n pec": { cle: "numero_pec", type: "texte" }, "n d'accord": { cle: "numero_pec", type: "texte" }, "n accord": { cle: "numero_pec", type: "texte" },
-  "n de prise en charge": { cle: "numero_pec", type: "texte" },
+  "n pec": { cle: "numero_pec", type: "texte" }, "n de pec": { cle: "numero_pec", type: "texte" }, "n d'accord": { cle: "numero_pec", type: "texte" },
+  "n accord": { cle: "numero_pec", type: "texte" }, "n de l'accord": { cle: "numero_pec", type: "texte" }, "n de prise en charge": { cle: "numero_pec", type: "texte" },
   "n de facture": { cle: "numero_facture", type: "texte" }, "n facture": { cle: "numero_facture", type: "texte" },
   "date de facture": { cle: "date_facture", type: "date" }, "date de la facture": { cle: "date_facture", type: "date" },
-  "part mutuelle": { cle: "part_mutuelle", type: "montant" }, "montant total": { cle: "montant_total", type: "montant" },
-  "montant accorde": { cle: "montant_accorde", type: "montant" },
+  "part mutuelle": { cle: "part_mutuelle", type: "montant" }, "part de la mutuelle": { cle: "part_mutuelle", type: "montant" },
+  "montant total": { cle: "montant_total", type: "montant" }, "total ttc": { cle: "montant_total", type: "montant" },
+  "montant accorde": { cle: "montant_accorde", type: "montant" }, "montant pris en charge": { cle: "montant_accorde", type: "montant" },
+  "montant de l'accord": { cle: "montant_accorde", type: "montant" },
   "date de validite": { cle: "date_validite", type: "date" }, "fin de validite": { cle: "date_validite", type: "date" },
+  "date de fin de validite": { cle: "date_validite", type: "date" },
+  // Saisis dans la Nouvelle vente (champs.vente.fiche.client)
+  "n adherent": { cle: "adherent", type: "texte" }, "n d'adherent": { cle: "adherent", type: "texte" }, "n de adherent": { cle: "adherent", type: "texte" },
+  "adherent": { cle: "adherent", type: "texte" }, "assure": { cle: "assure", type: "texte" }, "nom de l'assure": { cle: "assure", type: "texte" },
 };
+/** Ce que la Nouvelle vente a noté du client (champs.vente.fiche.client). */
+const clientDeLaVente = (champs: unknown) => objet(objet(objet(objet(champs).vente).fiche).client);
 
 /** La date de naissance du client : celle de la vente, sinon un champ « date_naissance » du dossier. */
 export const naissanceDeLaLigne = (naissance: string | null | undefined, champs: unknown): string =>
@@ -268,14 +296,19 @@ function valeurDuChamp(cle: string, s: SourcesLigne): string | number | null {
   switch (cle) {
     case "numero_pec": return numeroAccord(s) || null;
     case "numero_facture": return texte(f.numeroLogiciel) || texte(f.numero) || texte(champs.numero_facture) || null;
-    case "date_facture": return lireDate(f.dateEmission) ?? lireDate(champs.date_facture);
+    // La date lue dans le logiciel d'abord : date_emission est le jour où Miya a confirmé le numéro, pas forcément
+    // la date écrite sur la facture
+    case "date_facture": return lireDate(champs.date_facture) ?? lireDate(f.dateEmission);
     case "part_mutuelle": return partMutuelleFacture(s) ?? nombrePositif(champs.part_mutuelle);
     case "montant_total": return nombrePositif(f.montantTtc) ?? nombrePositif(champs.montant_total);
     case "montant_accorde": return montantAccorde(s);
     case "date_validite": return finValidite(s) || null;
     default: {
       const v = champs[cle];
-      return typeof v === "number" ? v : texte(v) || null;
+      if (typeof v === "number") return v;
+      // Un champ « adhérent » ou « assuré » vide dans la fiche du dossier : ce que la Nouvelle vente a noté
+      const vente = /adherent/.test(cle) ? clientDeLaVente(champs).adherent : /assure/.test(cle) ? clientDeLaVente(champs).assure : "";
+      return texte(v) || texte(vente) || null;
     }
   }
 }
@@ -308,7 +341,9 @@ export function valeurInformation(lien: LienInformation, s: SourcesLigne): InfoL
  * Les informations d'une ligne, dans l'ordre de la fiche, le n° d'accord en premier. Jamais le n° de sécurité sociale.
  */
 export function informationsDeLaLigne(infos: readonly string[], champs: readonly ChampConnu[], s: SourcesLigne): InfoLigne[] {
-  const liees = infos.filter((x) => !estSecuriteSociale(x)).map((x) => valeurInformation(relierInformation(x, champs), s));
+  const liees = infos.filter((x) => !estSecuriteSociale(x)).map((x) => relierInformation(x, champs))
+    .filter((lien) => lien.source !== "champ" || !estSecuriteSociale(lien.cle))
+    .map((lien) => valeurInformation(lien, s));
   const accord = liees.filter((x) => x.cle === "numero_pec");
   return [...accord, ...liees.filter((x) => x.cle !== "numero_pec")];
 }
@@ -348,18 +383,51 @@ export function libelleEquipement(eqs: readonly Equipement[]): string {
 // ---------------------------------------------------------------------------
 // Pièces attendues et documents du dossier
 // ---------------------------------------------------------------------------
-/** Le genre de document que Miya sait relier à une pièce (libellé de la fiche du dossier, lib/fiche-dossier.ts). */
-export type GenrePiece = "Accord PEC" | "Ordonnance" | "Facture" | "Devis signé" | "Carte mutuelle";
+/**
+ * Le genre de document relié à une pièce : le libellé d'un genre de lib/nom-document.ts (GENRES_DOCUMENT : « Accord
+ * PEC », « Ordonnance », « Facture », « Devis », « Devis signé », « Carte mutuelle », « Attestation Vitale », « Bon de
+ * commande », « Mandat »…), le même que celui de la fiche du dossier (lib/fiche-dossier.ts, classerDocument).
+ */
+export type GenrePiece = string;
 export type PieceAttendue = {
   /** Ce que la ligne affiche (« Ordonnance lentilles » pour l'ordonnance de chaque équipement). */ libelle: string;
   /** L'option de la fiche. */ option: string;
   genre: GenrePiece | null; signee?: boolean; equipement?: Equipement; enPlus?: string;
 };
 
+/** Une option ou un genre réduits à leurs mots utiles : « Accord de prise en charge » → « accord pec ». */
+const motsUtiles = (t: string) => comparable(t).replace(/prise en charge/g, "pec").replace(/'/g, " ")
+  .replace(/\b(de|du|des|la|le|les|l|d|un|une|ou|et|par|pour|sur|au|aux|a)\b/g, " ").replace(/\s+/g, " ").trim();
 /**
- * Relie une option de « Pièces à déposer » à un genre de document par ses mots : accord / ordonnance / facture /
- * devis / carte ou attestation de mutuelle / signé. « Ordonnance de chaque équipement facturé » : l'ordonnance
- * lunettes, lentilles, ou les deux (mixte). Une option que Miya ne comprend pas : genre null (« à vérifier par vous »).
+ * Les genres de GENRES_DOCUMENT, chacun sous son libellé et sous le TYPE écrit dans les noms (« ORDOS », « BON DE
+ * COMMANDE »), les plus longs d'abord (« devis signe » avant « devis »). Un genre ajouté à cette table marche ici sans code.
+ */
+const FORMES_GENRES = Object.values(GENRES_DOCUMENT)
+  .flatMap((g) => (g.libelle ? [g.libelle, g.type].map((f) => ({ forme: motsUtiles(f), libelle: g.libelle as string })) : []))
+  .filter((x) => x.forme)
+  .sort((a, b) => b.forme.length - a.forme.length);
+
+/**
+ * Le genre de document d'une option de « Pièces à déposer » : un genre de GENRES_DOCUMENT dont le libellé ou le type
+ * est dans l'option (« Attestation Vitale », « Bon de commande », « Devis », « Devis signé »), sinon par ses mots
+ * (accord / prise en charge, facture, devis, carte ou attestation de mutuelle). null : Miya ne sait pas quel document c'est.
+ */
+export function genreDeLOption(option: string): GenrePiece | null {
+  const mots = ` ${motsUtiles(option)} `;
+  const trouve = FORMES_GENRES.find((g) => mots.includes(` ${g.forme} `));
+  if (trouve) return trouve.libelle;
+  const c = comparable(option);
+  return /\baccord\b|prise en charge|\bpec\b/.test(c) ? "Accord PEC"
+    : /\bfactures?\b/.test(c) ? "Facture"
+    : /\bdevis\b/.test(c) ? (/\bsign/.test(c) ? "Devis signé" : "Devis")
+    : /\b(carte|attestation)\b/.test(c) && /mutuelle|tiers payant|complementaire/.test(c) ? "Carte mutuelle"
+    : null;
+}
+
+/**
+ * Relie chaque option de « Pièces à déposer » à un genre de document (genreDeLOption), et note « signé(e) par le
+ * client ». « Ordonnance de chaque équipement facturé » : l'ordonnance lunettes, lentilles, ou les deux (mixte). Une
+ * option que Miya ne comprend pas : genre null (« à vérifier par vous »).
  */
 export function piecesAttendues(pieces: readonly { libelle: string; enPlus?: string }[], equipements: readonly Equipement[]): PieceAttendue[] {
   const sortie: PieceAttendue[] = [];
@@ -374,12 +442,8 @@ export function piecesAttendues(pieces: readonly { libelle: string; enPlus?: str
       for (const e of eqs) sortie.push({ libelle: `Ordonnance ${e === "LUNETTES" ? "lunettes" : "lentilles"}`, option: p.libelle, genre: "Ordonnance", equipement: e, ...plus });
       continue;
     }
-    const genre: GenrePiece | null = /\baccord\b|prise en charge|\bpec\b/.test(c) ? "Accord PEC"
-      : /\bfactures?\b/.test(c) ? "Facture"
-      : /\bdevis\b/.test(c) ? "Devis signé"
-      : /\b(carte|attestation)\b/.test(c) && /mutuelle|tiers payant|complementaire/.test(c) ? "Carte mutuelle"
-      : null;
-    sortie.push({ libelle: p.libelle, option: p.libelle, genre, ...(signee && genre !== "Devis signé" ? { signee: true } : {}), ...plus });
+    const genre = genreDeLOption(p.libelle);
+    sortie.push({ libelle: p.libelle, option: p.libelle, genre, ...(signee && genre && genre !== "Devis signé" ? { signee: true } : {}), ...plus });
   }
   return sortie;
 }
@@ -393,26 +457,39 @@ export type PieceLigne = {
   /** Miya ne sait pas quel document c'est (option de la fiche qu'elle ne comprend pas). */ inconnue?: boolean;
 };
 
-const signe = (nom: string) => /\bsign(e|ee|es|ees)?\b/.test(comparable(nom));
+/**
+ * Le document dit-il « signé » ? Son nom, ou son nom d'origine (documents.nom_origine) : un document rangé par Miya est
+ * renommé « NOM PRENOM ACCORD PEC 2026.pdf », le « signé » du fichier déposé n'est plus que dans le nom d'origine.
+ */
+const signe = (d: Pick<DocumentLu, "nom" | "nom_origine">) => [d.nom, d.nom_origine ?? ""].some((n) => /\bsign(e|ee|es|ees)?\b/.test(comparable(n)));
+/** Ce qui est classé « Accord PEC » sans être un accord (même règle que documentsDeLaLigne). */
+const pasUnAccord = (d: DocumentLu) => /\bdemande|\baccuse|\brefus|\brejet|\bannul/.test(comparable(d.nom.replace(/_+/g, " ")));
 const choisi = (d: DocumentLu, autres: readonly DocumentLu[], o: { parNumero?: string; aVerifier?: string } = {}): DocumentChoisi => ({
   id: d.id, nom: d.nom, chemin: d.chemin, autres: autres.filter((x) => x.id !== d.id).map((x) => x.nom),
   ...(o.parNumero ? { parNumero: o.parNumero } : {}), ...(o.aVerifier ? { aVerifier: o.aVerifier } : {}),
 });
+/** « Devis » : un devis ou un devis signé ; les autres genres : eux seuls. */
+const GENRES_ACCEPTES: Record<string, readonly string[]> = { Devis: ["Devis", "Devis signé"] };
+/** « la facture », « le devis signé », « l'attestation Vitale » */
+const FEMININS = ["Facture", "Carte mutuelle", "Ordonnance", "Attestation Vitale", "Fiche atelier", "Demande PEC"];
+const minusculeInitiale = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
 
 /**
  * Le document de chaque pièce attendue, parmi ceux du dossier (déjà limités au dossier et au magasin). Accord, facture
  * et ordonnance seule : le même choix que la liste d'avant (documentsDeLaLigne : n° de la facture ou de l'accord dans le
  * nom, jamais une facture d'un autre numéro, jamais une demande ou un refus pris pour l'accord). En plus :
- *  - accord ou facture « signé(e) par le client » : un document dont le nom dit « signé » ; sinon celui trouvé, « à vérifier » ;
+ *  - accord ou facture « signé(e) par le client » : un document dont le nom (ou le nom d'origine) dit « signé », avec
+ *    les mêmes précautions sur les numéros (jamais l'accord ou la facture d'une autre ligne ; « à vérifier » quand son
+ *    nom porte un autre numéro) ; sinon celui trouvé, « à vérifier » (signature) ;
  *  - ordonnance d'un équipement : celle dont le nom dit lunettes ou lentilles ; sans indice, la plus récente, « à
  *    vérifier » quand le dossier facture les deux équipements ;
- *  - devis signé, carte de mutuelle : le plus récent de ce genre.
+ *  - tout autre genre (devis, devis signé, carte de mutuelle, attestation Vitale, bon de commande…) : le plus récent de ce genre.
  */
 export function piecesDeLaLigne(attendues: readonly PieceAttendue[], docs: readonly DocumentLu[], repere: RepereLigne = { numeros: [] }): PieceLigne[] {
   const base = documentsDeLaLigne(docs, repere);
   const deBase = (g: "Accord PEC" | "Facture" | "Ordonnance") => base.find((x) => x.genre === g)!;
   const recents = [...docs].sort((a, b) => b.created_at.localeCompare(a.created_at) || a.nom.localeCompare(b.nom, "fr"));
-  const duGenre = (g: string) => recents.filter((d) => genreDuDocument(d) === g);
+  const duGenre = (g: string) => recents.filter((d) => (GENRES_ACCEPTES[g] ?? [g]).includes(genreDuDocument(d) ?? ""));
   const mixte = new Set(attendues.filter((p) => p.genre === "Ordonnance" && p.equipement).map((p) => p.equipement)).size > 1;
 
   return attendues.map((piece): PieceLigne => {
@@ -420,14 +497,31 @@ export function piecesDeLaLigne(attendues: readonly PieceAttendue[], docs: reado
     if (piece.genre === "Accord PEC" || piece.genre === "Facture") {
       const b = deBase(piece.genre);
       if (!piece.signee) return { piece, document: b.document, ...(b.document?.aVerifier ? { aVerifier: b.document.aVerifier } : {}), ...(b.manque ? { manque: b.manque.raison } : {}) };
-      // Signé(e) par le client : un document du même genre dont le nom dit « signé », celui du bon n° d'abord
-      const signes = duGenre(piece.genre).filter((d) => signe(d.nom));
-      const numero = piece.genre === "Facture" ? repere.numeros.find((n) => signes.some((d) => porteLeNumero(d.nom, n))) : repere.accord?.trim();
-      const bon = (numero ? signes.find((d) => porteLeNumero(d.nom, numero)) : undefined) ?? (signes.length === 1 || !b.document ? signes[0] : undefined)
-        ?? signes.find((d) => d.id === b.document?.id);
-      if (bon) return { piece, document: choisi(bon, signes, numero && porteLeNumero(bon.nom, numero) ? { parNumero: numero } : {}) };
+      // Signé(e) par le client : un document du même genre qui dit « signé », celui du bon n° d'abord. Les numéros de la
+      // ligne (n° d'accord, ou n° de la facture) et ceux des autres lignes du même dossier : jamais le document d'une
+      // autre ligne, et « à vérifier » quand son nom porte un autre numéro que celui de la ligne.
+      const facture = piece.genre === "Facture";
+      const miens = (facture ? repere.numeros : [repere.accord ?? ""]).map((n) => n.trim()).filter(Boolean);
+      const autres = (facture ? repere.autresNumeros ?? [] : repere.autresAccords ?? []).map((n) => n.trim()).filter((n) => n && !miens.includes(n));
+      const signes = duGenre(piece.genre).filter((d) => signe(d) && (facture || !pasUnAccord(d)) && !autres.some((n) => porteLeNumero(d.nom, n)));
+      const numero = miens.find((n) => signes.some((d) => porteLeNumero(d.nom, n)));
+      // Une facture qui porte un autre numéro n'est jamais proposée (comme documentsDeLaLigne)
+      const candidats = facture && miens.length ? signes.filter((d) => !porteUnAutreNumero(d.nom, miens)) : signes;
+      let bon = (numero ? signes.find((d) => porteLeNumero(d.nom, numero)) : undefined)
+        ?? (candidats.length === 1 || !b.document ? candidats[0] : undefined) ?? candidats.find((d) => d.id === b.document?.id);
+      const autreNumero = !!bon && !numero && miens.length > 0 && porteUnAutreNumero(bon.nom, miens);
+      // Accord refait : l'ancien accord signé porte un autre n°, le nouveau (bon n°) n'est pas dit signé → le nouveau, signature à vérifier
+      if (bon && autreNumero && b.document?.parNumero && b.document.id !== bon.id) bon = undefined;
+      if (bon) {
+        const aVerifier = numero ? undefined
+          : autreNumero ? `son nom porte un autre numéro que ${facture ? "la facture" : "l’accord"} ${miens[0]} : ouvrez-${facture ? "la" : "le"} avant de ${facture ? "la" : "le"} déposer.`
+          : autres.length ? `ce dossier a plusieurs ${facture ? "factures" : "accords"} à facturer et son nom ne porte pas ${miens[0] ? `le n° ${miens[0]}` : "le numéro de la ligne"} : ouvrez-${facture ? "la" : "le"} avant de ${facture ? "la" : "le"} déposer.`
+          : facture && miens.length ? `son nom ne porte pas le n° ${miens[0]} : ouvrez-la avant de la déposer.`
+          : undefined;
+        return { piece, document: choisi(bon, signes, numero ? { parNumero: numero, ...(aVerifier ? { aVerifier } : {}) } : aVerifier ? { aVerifier } : {}), ...(aVerifier ? { aVerifier } : {}) };
+      }
       if (b.document) {
-        const raison = `son nom ne dit pas qu’${piece.genre === "Facture" ? "elle est signée" : "il est signé"} par le client : vérifiez la signature avant de le déposer.`;
+        const raison = `son nom ne dit pas qu’${facture ? "elle est signée" : "il est signé"} par le client : vérifiez la signature avant de le déposer.`;
         return { piece, document: { ...b.document, aVerifier: raison }, aVerifier: raison };
       }
       return { piece, document: null, manque: b.manque?.raison ?? "Pas dans les documents du dossier." };
@@ -447,8 +541,16 @@ export function piecesDeLaLigne(attendues: readonly PieceAttendue[], docs: reado
       return { piece, document: null, manque: ordos.length ? `Les ordonnances du dossier sont pour un autre équipement.` : "Pas d’ordonnance dans les documents du dossier." };
     }
     const docsGenre = duGenre(piece.genre);
-    if (docsGenre.length) return { piece, document: choisi(docsGenre[0], docsGenre) };
-    return { piece, document: null, manque: `Pas de ${piece.genre === "Devis signé" ? "devis signé" : "carte de mutuelle"} dans les documents du dossier.` };
+    if (docsGenre.length) {
+      // « … signé par le client » (mandat signé…) : celui qui dit « signé » ; sinon le plus récent, signature à vérifier
+      if (!piece.signee) return { piece, document: choisi(docsGenre[0], docsGenre) };
+      const signes = docsGenre.filter((d) => signe(d));
+      if (signes.length) return { piece, document: choisi(signes[0], docsGenre) };
+      const raison = "son nom ne dit pas qu’il est signé par le client : vérifiez la signature avant de le déposer.";
+      return { piece, document: choisi(docsGenre[0], docsGenre, { aVerifier: raison }), aVerifier: raison };
+    }
+    const nom = piece.genre === "Carte mutuelle" ? "carte de mutuelle" : minusculeInitiale(piece.genre);
+    return { piece, document: null, manque: `Pas ${/^[aeiouyhéèê]/i.test(nom) ? "d’" : "de "}${nom} dans les documents du dossier.` };
   });
 }
 
@@ -507,8 +609,8 @@ export type EntreeEtat = {
 };
 
 const lePiece = (p: PieceAttendue) => {
-  const l = p.libelle.charAt(0).toLowerCase() + p.libelle.slice(1);
-  return /^[aeiouyhéèê]/i.test(l) ? `l’${l}` : `${p.genre === "Facture" || p.genre === "Carte mutuelle" || p.genre === "Ordonnance" ? "la" : "le"} ${l}`;
+  const l = minusculeInitiale(p.libelle);
+  return /^[aeiouyhéèê]/i.test(l) ? `l’${l}` : `${FEMININS.includes(p.genre ?? "") ? "la" : "le"} ${l}`;
 };
 
 /**
@@ -526,22 +628,31 @@ export function etatDeLaLigne(e: EntreeEtat): { etat: EtatLigne; raisons: Raison
   // L'accord : à scanner par vous s'il n'y en a aucun ; pas encore lu par Miya s'il manque son n°, sa date ou son montant
   const accordAttendu = e.pieces.some((p) => p.piece.genre === "Accord PEC") || e.infos.some((i) => i.cle === "numero_pec");
   const sansAccord = !e.accord.document && !e.accord.numero;
-  if (sansAccord && accordAttendu) raisons.push({ texte: "Accord à scanner par vous", poids: "manque" });
+  // « Accord à scanner par vous » remplace les raisons qui en découlent (n° manquant, montant de l'accord inconnu) ;
+  // seulement quand la fiche attend l'accord : sinon ces raisons restent écrites (jamais « Prêt » sans montant connu)
+  const aScanner = sansAccord && accordAttendu;
+  if (aScanner) raisons.push({ texte: "Accord à scanner par vous", poids: "manque" });
   const accordNonLu = e.accord.document && (!e.accord.numero || !e.accord.validite || !e.accord.montant);
   if (accordNonLu) raisons.push({ texte: "Miya n’a pas encore lu l’accord", poids: "faible", action: "lire_accord" });
+  // Fin de validité inconnue d'un accord connu ou attendu (avec ou sans document) : l'expiration n'a pas pu être
+  // vérifiée, jamais « Prêt » (sauf si l'information « Date de validité » manquante le dit déjà)
+  else if (!aScanner && (accordAttendu || !sansAccord) && !e.accord.validite && !e.limite
+    && !e.infos.some((i) => i.cle === "date_validite" && (i.manque || i.inconnue))) {
+    raisons.push({ texte: "Date de fin de l’accord inconnue : vérifiez qu’il est encore valable", poids: "faible" });
+  }
 
   for (const i of e.infos) {
     if (i.inconnue) raisons.push({ texte: `${i.libelle} : à trouver par vous`, poids: "manque" });
-    else if (i.manque && !(sansAccord && i.cle === "numero_pec") && !(accordNonLu && ["numero_pec", "montant_accorde", "date_validite"].includes(i.cle ?? ""))) {
+    else if (i.manque && !(aScanner && i.cle === "numero_pec") && !(accordNonLu && ["numero_pec", "montant_accorde", "date_validite"].includes(i.cle ?? ""))) {
       raisons.push({ texte: `il manque ${i.libelle}`, poids: "manque" });
     }
   }
   for (const p of e.pieces) {
     if (p.inconnue) raisons.push({ texte: `« ${p.piece.option} » : pièce à vérifier par vous`, poids: "faible" });
-    else if (!p.document) { if (!(sansAccord && p.piece.genre === "Accord PEC")) raisons.push({ texte: `il manque ${lePiece(p.piece)}`, poids: "manque" }); }
+    else if (!p.document) { if (!(aScanner && p.piece.genre === "Accord PEC")) raisons.push({ texte: `il manque ${lePiece(p.piece)}`, poids: "manque" }); }
     else if (p.aVerifier) raisons.push({ texte: `${p.piece.libelle} à vérifier`, poids: "faible" });
   }
-  if (!e.montant.ok && e.montant.ecart == null && !accordNonLu && !sansAccord) raisons.push({ texte: e.montant.raison.charAt(0).toUpperCase() + e.montant.raison.slice(1), poids: "faible" });
+  if (!e.montant.ok && e.montant.ecart == null && !accordNonLu && !aScanner) raisons.push({ texte: e.montant.raison.charAt(0).toUpperCase() + e.montant.raison.slice(1), poids: "faible" });
 
   const etat: EtatLigne = raisons.some((r) => r.poids === "forte") ? "a_verifier"
     : raisons.some((r) => r.poids === "manque") ? "incomplet"
@@ -549,11 +660,15 @@ export function etatDeLaLigne(e: EntreeEtat): { etat: EtatLigne; raisons: Raison
   return { etat, raisons };
 }
 
-/** La phrase de l'état : « Incomplet : il manque l'ordonnance lentilles, N° PEC ». */
+/**
+ * La phrase de l'état, avec TOUTES ses raisons : d'abord celles qui font l'état (les manques d'une ligne incomplète,
+ * les raisons fortes d'une ligne à vérifier), puis les autres (« Incomplet : il manque le devis signé ; Miya n'a pas
+ * encore lu l'accord »). Une ligne « Incomplet » montre aussi ce qui est à vérifier, et l'inverse.
+ */
 export function phraseEtat(etat: EtatLigne, raisons: readonly RaisonLigne[]): string {
   if (etat === "pret") return "Prêt";
-  const utiles = etat === "incomplet" ? raisons.filter((r) => r.poids === "manque") : raisons.filter((r) => r.poids !== "manque");
-  const t = utiles.map((r) => r.texte).join(" ; ");
+  const ordre: RaisonLigne["poids"][] = etat === "incomplet" ? ["manque", "forte", "faible"] : ["forte", "manque", "faible"];
+  const t = ordre.flatMap((p) => raisons.filter((r) => r.poids === p)).map((r) => r.texte).join(" ; ");
   return `${etat === "incomplet" ? "Incomplet" : "À vérifier"}${t ? ` : ${t}` : ""}`;
 }
 
@@ -588,18 +703,26 @@ export function trierLignes<T extends { limite: DateLimite | null; reportee: boo
     || a.client.localeCompare(b.client, "fr"));
 }
 
-/** Les compteurs du haut : Tous, Prêts, Incomplets, À vérifier, et « À faire avant le … » (la date urgente la plus proche). */
+/** La date du filtre « À faire avant le … » : la fin de validité urgente (7 jours ou moins, pas expirée) la plus proche, ou "". */
+export const dateAvant = (lignes: readonly { limite: DateLimite | null }[]): string =>
+  lignes.filter((l) => l.limite?.urgent && !l.limite.expire).map((l) => l.limite!.date).sort()[0] ?? "";
+/** La ligne est-elle comptée et montrée par « À faire avant le JJ/MM » ? Seulement si sa date limite est ce jour-là. */
+export const estAFaireAvant = (l: { limite: DateLimite | null }, date: string) => !!date && l.limite?.date === date && !l.limite.expire;
+
+/**
+ * Les compteurs du haut : Tous, Prêts, Incomplets, À vérifier, et « À faire avant le … » : la date urgente la plus
+ * proche et les lignes de CETTE date (une ligne du 29/12 n'est pas comptée sous « avant le 24/12 »).
+ */
 export function compteurs(lignes: readonly { etat: EtatLigne; limite: DateLimite | null }[]): {
   tous: number; pret: number; incomplet: number; a_verifier: number; avant: { date: string; nombre: number } | null;
 } {
-  const urgentes = lignes.filter((l) => l.limite?.urgent && !l.limite.expire);
-  const date = urgentes.map((l) => l.limite!.date).sort()[0];
+  const date = dateAvant(lignes);
   return {
     tous: lignes.length,
     pret: lignes.filter((l) => l.etat === "pret").length,
     incomplet: lignes.filter((l) => l.etat === "incomplet").length,
     a_verifier: lignes.filter((l) => l.etat === "a_verifier").length,
-    avant: date ? { date, nombre: urgentes.length } : null,
+    avant: date ? { date, nombre: lignes.filter((l) => estAFaireAvant(l, date)).length } : null,
   };
 }
 
@@ -647,11 +770,17 @@ const nombreLu = (v: unknown): number | null => {
   return n != null && Number.isFinite(n) && n > 0 ? n : null;
 };
 /** La prise en charge qui parle du dossier : accordée d'abord, puis la plus récente ; jamais une annulée ou refusée. */
-function pecDuDossier(pecs: readonly PecLue[]): PecLue | null {
+export function pecDuDossier<P extends Pick<PecLue, "statut" | "created_at">>(pecs: readonly P[]): P | null {
   const utiles = pecs.filter((p) => !["annulee", "refusee", "annulation_demandee"].includes(String(p.statut ?? "")));
   return [...utiles].sort((a, b) => Number(b.statut === "accordee") - Number(a.statut === "accordee")
     || String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))[0] ?? null;
 }
+/**
+ * La mutuelle du dossier (pour les pièces « en plus » de sa fiche) : le champ « Mutuelle » du dossier, sinon l'organisme
+ * de sa prise en charge. La page et la tâche de nuit des ordonnances (lib/ordonnance-portail.ts) lisent la même.
+ */
+export const mutuelleDuDossier = (champs: unknown, pecs: readonly Pick<PecLue, "statut" | "created_at" | "organisme">[]): string =>
+  texte(objet(champs).mutuelle) || texte(pecDuDossier(pecs)?.organisme);
 
 /**
  * Tous les blocs de la page. Groupes par portail comme la liste d'avant (groupesAFacturer : deux noms du même portail
@@ -702,8 +831,7 @@ export function construireChaine(o: {
       const dossier = dossiersParId.get(l.dossierId);
       const s = sources.get(l.factureId)!;
       const champsDossier = objet(dossier?.champs);
-      const pec = pecDuDossier(pecsParDossier.get(l.dossierId) ?? []);
-      const mutuelle = texte(champsDossier.mutuelle) || texte(pec?.organisme);
+      const mutuelle = mutuelleDuDossier(champsDossier, pecsParDossier.get(l.dossierId) ?? []);
       const regle = regleDeLaLigne({ nom: g.plateforme, ficheId }, mutuelle, o.fiches);
       regleBloc ??= regle;
       const docs = docsParDossier.get(l.dossierId) ?? [];
@@ -752,18 +880,25 @@ export const lignesPretes = (b: Pick<BlocChaine, "lignes">) => b.lignes.filter((
 
 /** Un bloc se présente en « Dépôt » sur papier quand sa fiche règle des pièces sans rien à saisir. */
 export const blocDepot = (b: Pick<BlocChaine, "badges">) => b.badges.depot && !b.badges.saisie;
+/** Titre du second tableau d'un bloc « Saisie » et « Dépôt » à la fois, sur papier. */
+export const titrePiecesPapier = (portail: string) => `${portail} · pièces à déposer`;
 
 /**
  * La liste imprimée (PDF et impression de la page) : les blocs « Saisie » avec les colonnes d'avant, les blocs
- * « Dépôt » avec Client, Équipement, Pièces (dans Miya ou « manque ») et Fait. Jamais de n° de sécurité sociale.
+ * « Dépôt » avec Client, Équipement, Pièces (dans Miya ou « manque ») et Fait. Un bloc qui a les deux (des informations
+ * à saisir ET des pièces à déposer) est imprimé deux fois : le tableau « Saisie », puis celui des pièces. Jamais de n° de
+ * sécurité sociale.
  */
 export function groupesPourPapier(blocs: readonly Pick<BlocChaine, "portail" | "badges" | "lignes">[]): GroupeAFacturer[] {
-  return blocs.map((b) => ({
-    plateforme: b.portail, ...(blocDepot(b) ? { depot: true } : {}),
-    lignes: b.lignes.map((l) => ({
-      factureId: l.factureId, dossierId: l.dossierId, client: l.client, naissance: l.naissance, numero: l.numero,
-      accord: l.papier.accord, delivrance: l.papier.delivrance, montant: l.papier.montant,
-      depot: { equipement: l.equipement, pieces: l.pieces.map((p) => ({ libelle: `${p.libelle}${p.enPlus ? " (en plus)" : ""}`, ok: !!p.document })) },
-    })),
+  const lignes = (b: Pick<BlocChaine, "lignes">) => b.lignes.map((l) => ({
+    factureId: l.factureId, dossierId: l.dossierId, client: l.client, naissance: l.naissance, numero: l.numero,
+    accord: l.papier.accord, delivrance: l.papier.delivrance, montant: l.papier.montant,
+    depot: { equipement: l.equipement, pieces: l.pieces.map((p) => ({ libelle: `${p.libelle}${p.enPlus ? " (en plus)" : ""}`, ok: !!p.document,
+      ...(p.inconnue && !p.document ? { aVerifier: true } : {}) })) },
   }));
+  return blocs.flatMap((b): GroupeAFacturer[] => {
+    if (blocDepot(b)) return [{ plateforme: b.portail, depot: true, lignes: lignes(b) }];
+    if (b.badges.saisie && b.badges.depot) return [{ plateforme: b.portail, lignes: lignes(b) }, { plateforme: titrePiecesPapier(b.portail), depot: true, lignes: lignes(b) }];
+    return [{ plateforme: b.portail, lignes: lignes(b) }];
+  });
 }

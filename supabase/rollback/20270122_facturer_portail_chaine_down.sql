@@ -12,4 +12,4 @@ where plateforme_id = 'c15f083f-e90b-4656-9105-000a731d8d09' and reponses->>'inf
 update public.cartes_catalogue
 set reponses = reponses - 'pieces_portail', confirmes = array_remove(confirmes, 'pieces_portail'), updated_at = now()
 where mutuelle_id = '6930eaed-e76e-47ce-970b-f1c0705d4f77'
-  and reponses->>'pieces_portail' = 'Accord de prise en charge signé par le client ; Ordonnance de chaque équipement facturé ; Facture';
+  and reponses->>'pieces_portail' = 'Accord de prise en charge ; Ordonnance de chaque équipement facturé ; Facture';

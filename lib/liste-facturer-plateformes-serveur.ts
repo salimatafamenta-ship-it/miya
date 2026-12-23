@@ -2,6 +2,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { plateformeAFacturer, TRANSMISSION_PORTAIL_OPTICIEN } from "./facture-logiciel";
+import { colonneAbsente } from "./documents-rangement";
 import {
   cheminsDesLignes, documentsDeLaLigne, documentsParDossier, groupesAFacturer, lienDeTelechargement, reperesDesLignes,
   type DocumentChoisi, type DocumentLu, type DocumentManquant, type DossierLu, type FactureLue, type GenreAFacturer, type GroupeAFacturer,
@@ -56,6 +57,8 @@ export type DocumentsAvecLiens = { genre: GenreAFacturer; document: (DocumentCho
  * paquet, la lecture est déclarée incomplète (l'écran le dit).
  */
 export const DOSSIERS_PAR_LECTURE = 50, DOCUMENTS_PAR_PAGE = 500, PAGES_DOCUMENTS = 20;
+/** Les colonnes des documents lues pour la liste (jamais leur contenu). */
+const COLONNES_DOCUMENTS = "id, dossier_id, nom, chemin, source, created_at";
 
 /**
  * Les documents de ces dossiers du magasin `ownerId`, par paquets de dossiers, page par page. null si la lecture
@@ -64,15 +67,22 @@ export const DOSSIERS_PAR_LECTURE = 50, DOCUMENTS_PAR_PAGE = 500, PAGES_DOCUMENT
 export async function documentsDesDossiers(db: SupabaseClient, ownerId: string, dossierIds: readonly string[]): Promise<DocumentLu[] | null> {
   const ids = [...new Set(dossierIds)];
   const docs: DocumentLu[] = [];
+  // Genre enregistré et nom d'origine (migration du 23/12) : relus sans eux si la base ne les a pas encore
+  let colonnes = `${COLONNES_DOCUMENTS}, genre, nom_origine`;
   for (let i = 0; i < ids.length; i += DOSSIERS_PAR_LECTURE) {
     for (let page = 0; ; page++) {
       if (page >= PAGES_DOCUMENTS) return null;
-      const { data, error } = await db.from("documents").select("id, dossier_id, nom, chemin, source, created_at")
+      const lire = () => db.from("documents").select(colonnes)
         .eq("owner_id", ownerId).in("dossier_id", ids.slice(i, i + DOSSIERS_PAR_LECTURE))
         .order("created_at", { ascending: false }).order("id", { ascending: true })
         .range(page * DOCUMENTS_PAR_PAGE, (page + 1) * DOCUMENTS_PAR_PAGE - 1);
+      let { data, error } = await lire();
+      if (error && colonneAbsente(error) && colonnes !== COLONNES_DOCUMENTS) {
+        colonnes = COLONNES_DOCUMENTS;
+        ({ data, error } = await lire());
+      }
       if (error) return null;
-      const lus = (data ?? []) as DocumentLu[];
+      const lus = (data ?? []) as unknown as DocumentLu[];
       docs.push(...lus);
       if (lus.length < DOCUMENTS_PAR_PAGE) break;
     }

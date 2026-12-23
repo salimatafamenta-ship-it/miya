@@ -34,7 +34,8 @@
 .facturer-plateformes .fp-point { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 .facturer-plateformes .fp-point.ok { background: var(--ok); } .facturer-plateformes .fp-point.warn { background: var(--warn); } .facturer-plateformes .fp-point.err { background: var(--err); }
 
-.facturer-plateformes .fp-bloc { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); min-width: 0; overflow: hidden; }
+/* Pas d'overflow: hidden : le menu ⋯ de la dernière ligne déborde du bloc au lieu d'être coupé */
+.facturer-plateformes .fp-bloc { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); min-width: 0; }
 .facturer-plateformes .fp-vide { padding: 24px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 .facturer-plateformes .fp-vide h2 { margin: 0; font-size: 18px; }
 .facturer-plateformes .fp-bloc-tete { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; padding: 18px 20px 14px; border-bottom: 1px solid var(--border); }
@@ -58,12 +59,13 @@
 .facturer-plateformes .fp-ligne { display: grid; grid-template-columns: minmax(150px, 180px) minmax(0, 1fr) auto; gap: 10px 16px; padding: 16px 20px; border-top: 1px solid var(--border); align-items: start; }
 .facturer-plateformes .fp-numero { white-space: nowrap; }
 .facturer-plateformes .fp-ligne:first-child { border-top: 0; }
+.facturer-plateformes .fp-ligne:last-child { border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px); }
 .facturer-plateformes .fp-ligne.reportee { background: color-mix(in srgb, var(--hover) 45%, transparent); }
 .facturer-plateformes .fp-client { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 13px; }
 .facturer-plateformes .fp-nom { font-size: 15px; font-weight: 650; color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
 .facturer-plateformes .fp-nom:hover { text-decoration: underline; }
 .facturer-plateformes .fp-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
-.facturer-plateformes .fp-tag { padding: 1px 7px; border-radius: 6px; background: var(--hover); font-size: 12px; font-weight: 600; color: var(--text); }
+.facturer-plateformes .fp-tag { padding: 1px 7px; border-radius: 999px; background: var(--hover); font-size: 12px; font-weight: 600; color: var(--text); }
 .facturer-plateformes .fp-milieu { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .facturer-plateformes .fp-infos { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .facturer-plateformes .fp-infos li { display: flex; min-width: 0; max-width: 100%; }
@@ -95,7 +97,7 @@
 .facturer-plateformes .fp-menu { position: relative; }
 .facturer-plateformes .fp-menu-bouton { display: inline-grid; place-items: center; }
 .facturer-plateformes .fp-menu-liste { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 240px; display: flex; flex-direction: column; padding: 6px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow-lg); }
-.facturer-plateformes .fp-menu-liste > * { text-align: left; justify-content: flex-start; background: transparent; border: 0; color: var(--text); padding: 9px 10px; border-radius: 8px; font-size: 14px; font-weight: 500; text-decoration: none; }
+.facturer-plateformes .fp-menu-liste > * { text-align: left; justify-content: flex-start; background: transparent; border: 0; color: var(--text); padding: 9px 10px; border-radius: var(--radius-champ); font-size: 14px; font-weight: 500; text-decoration: none; }
 .facturer-plateformes .fp-menu-liste > *:hover { background: var(--hover); transform: none; box-shadow: none; }
 .facturer-plateformes .fp-sous-form { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; background: var(--bg); border-radius: var(--radius-sm); font-size: 14px; }
 .facturer-plateformes .fp-sous-form label { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -137,6 +139,7 @@
 .facturer-plateformes .fp-info.grand .fp-info-copier { font-size: 14px; color: var(--text); }
 .facturer-plateformes .fp-info.grand.manque { width: 100%; padding: 10px 14px; }
 .facturer-plateformes .fp-verifie li { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ok); }
+.facturer-plateformes .fp-verifie li svg { flex: none; }
 .facturer-plateformes .fp-chaine-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 6px; }
 .facturer-plateformes .fp-chaine-actions .fp-facture { padding: .7rem 1.3rem; font-size: 1rem; }
 .facturer-plateformes .fp-touches { font-size: 12.5px; margin: 0; }
@@ -148,6 +151,10 @@
   .facturer-plateformes .fp-bloc-actions { justify-content: flex-start; }
   .facturer-plateformes .fp-ligne { grid-template-columns: 1fr; padding: 14px 16px; gap: 10px; }
   .facturer-plateformes .fp-droite { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; }
+  /* Le menu ⋯ s'ouvre DANS la ligne, sur toute sa largeur, sous ses boutons : jamais hors de l'écran ni sous la
+     barre du bas (la ligne s'allonge, la page défile) */
+  .facturer-plateformes .fp-boutons, .facturer-plateformes .fp-menu { display: contents; }
+  .facturer-plateformes .fp-menu-liste { position: static; flex: 1 1 100%; min-width: 0; }
   .facturer-plateformes .fp-etat { flex: 1 1 100%; }
   .facturer-plateformes .fp-piece { width: 38px; height: 38px; }
   .facturer-plateformes .fp-infos li { flex: 1 1 100%; }

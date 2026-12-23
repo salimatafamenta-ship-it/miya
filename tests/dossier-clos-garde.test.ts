@@ -49,7 +49,10 @@ test("facture en cours d'un dossier clos : émise et pas encore payée ; une ven
   }
   for (const statut of ["payee", "annulee", "brouillon"]) assert.equal(factureEnCours([{ numero: "9004", statut }]), null, statut);
   assert.equal(refusDossierClos(" EXEMPLE Client ", { numero: "9001", plateforme: "Mutuelle Exemple" }),
-    "Le dossier EXEMPLE Client est clos et a déjà la facture n° 9001, encore à facturer sur Mutuelle Exemple. Aucune nouvelle facture n'a été préparée : rouvrez ce dossier (changez son étape) si une autre facture est vraiment nécessaire.");
+    "Le dossier EXEMPLE Client est clos et a déjà la facture n° 9001, encore à facturer sur Mutuelle Exemple. Aucune nouvelle facture n'a été préparée. " +
+    "Pour une nouvelle vente à ce client, passez par « Nouvelle vente » : Miya ouvre un nouveau dossier. Rouvrez l'ancien dossier seulement pour finir sa facture en cours.");
+  // Le chemin qui marche pour une 2e vente est dit ; rouvrir l'ancien dossier n'est proposé que pour finir sa facture
+  assert.doesNotMatch(refusDossierClos("EXEMPLE Client", { numero: "9001", plateforme: null }), /si une autre facture est vraiment nécessaire/);
   assert.match(refusDossierClos("EXEMPLE Client", { numero: "", plateforme: null }), /a déjà une facture\. Aucune/);
 });
 

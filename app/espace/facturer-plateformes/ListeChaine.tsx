@@ -40,17 +40,23 @@ export function ListeChaine({ blocs, aujourdhui, sites }: { blocs: BlocAvecLiens
   const [filtre, setFiltre] = useState<Filtre>("tous");
   const [partis, setPartis] = useState<Record<string, Parti>>({});
   const [toast, setToast] = useState<(Parti & { erreur?: string }) | null>(null);
-  const [chaine, setChaine] = useState<string | null>(null);
+  // La chaîne garde une copie figée de son bloc (prise au clic) : facturer le dernier dossier du bloc ne la ferme pas
+  const [chaine, setChaine] = useState<{ portail: string; bloc: BlocAvecLiens; site: string | null } | null>(null);
   const [message, setMessage] = useState<string>("");
   const minuteur = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const visibles = useMemo(() => blocs.map((b) => ({ ...b, lignes: b.lignes.filter((l) => !partis[l.factureId]) })).filter((b) => b.lignes.length), [blocs, partis]);
   const toutes = visibles.flatMap((b) => b.lignes);
-  const urgentes = toutes.filter((l) => l.limite?.urgent && !l.limite.expire);
-  const avant = urgentes.map((l) => l.limite!.date).sort()[0] ?? "";
+  // « À faire avant le JJ/MM » : la date urgente la plus proche, et seulement les lignes de cette date (même règle que
+  // compteurs() et estAFaireAvant() de lib/facturer-chaine.ts)
+  const avant = toutes.filter((l) => l.limite?.urgent && !l.limite.expire).map((l) => l.limite!.date).sort()[0] ?? "";
+  const aFaireAvant = (l: LigneAvecLiens) => !!avant && l.limite?.date === avant && !l.limite.expire;
   const compte = { tous: toutes.length, pret: toutes.filter((l) => l.etat === "pret").length, incomplet: toutes.filter((l) => l.etat === "incomplet").length,
-    a_verifier: toutes.filter((l) => l.etat === "a_verifier").length, avant: urgentes.length };
-  const garde = (l: LigneAvecLiens) => filtre === "tous" || (filtre === "avant" ? !!l.limite?.urgent && !l.limite.expire : l.etat === filtre);
+    a_verifier: toutes.filter((l) => l.etat === "a_verifier").length, avant: toutes.filter(aFaireAvant).length };
+  // Le bouton « À faire avant le … » disparaît quand plus rien n'est urgent : le filtre revient à « Tous »
+  const filtreActif: Filtre = filtre === "avant" && !avant ? "tous" : filtre;
+  useEffect(() => { if (filtre === "avant" && !avant) setFiltre("tous"); }, [filtre, avant]);
+  const garde = (l: LigneAvecLiens) => filtreActif === "tous" || (filtreActif === "avant" ? aFaireAvant(l) : l.etat === filtreActif);
 
   const montrerToast = useCallback((p: Parti | null) => {
     if (minuteur.current) clearTimeout(minuteur.current);
@@ -87,7 +93,8 @@ export function ListeChaine({ blocs, aujourdhui, sites }: { blocs: BlocAvecLiens
     setMessage(r.ok ? `${p.client} : de nouveau à facturer.` : r.message);
   }
 
-  const blocChaine = visibles.find((b) => b.portail === chaine) ?? null;
+  // Copie figée du bloc et de l'adresse du portail : le serveur les retire de la page dès que le bloc est tout facturé
+  const lancer = (portail: string) => { const b = visibles.find((x) => x.portail === portail); if (b) setChaine({ portail, bloc: b, site: sites[portail] ?? null }); };
 
   return (
     <div className="fp-liste">
@@ -96,11 +103,11 @@ export function ListeChaine({ blocs, aujourdhui, sites }: { blocs: BlocAvecLiens
           ["tous", "Tous", compte.tous, ""], ["pret", "Prêts", compte.pret, "ok"], ["incomplet", "Incomplets", compte.incomplet, "warn"],
           ["a_verifier", "À vérifier", compte.a_verifier, "err"],
         ] as const).map(([id, mot, n, ton]) => (
-          <button key={id} type="button" className={`secondaire fp-filtre${filtre === id ? " actif" : ""}`} aria-pressed={filtre === id} onClick={() => setFiltre(id)}>
+          <button key={id} type="button" className={`secondaire fp-filtre${filtreActif === id ? " actif" : ""}`} aria-pressed={filtreActif === id} onClick={() => setFiltre(id)}>
             {ton && <span className={`fp-point ${ton}`} aria-hidden />}{mot}<span className="fp-nombre">{n}</span>
           </button>
         ))}
-        {avant && <button type="button" className={`secondaire fp-filtre${filtre === "avant" ? " actif" : ""}`} aria-pressed={filtre === "avant"} onClick={() => setFiltre("avant")}>
+        {avant && <button type="button" className={`secondaire fp-filtre${filtreActif === "avant" ? " actif" : ""}`} aria-pressed={filtreActif === "avant"} onClick={() => setFiltre("avant")}>
           <Clock size={15} strokeWidth={1.75} aria-hidden />À faire avant le {jjmm(avant)}<span className="fp-nombre">{compte.avant}</span>
         </button>}
       </div>
@@ -122,7 +129,7 @@ export function ListeChaine({ blocs, aujourdhui, sites }: { blocs: BlocAvecLiens
             </div>
             <div className="fp-bloc-actions">
               {site && <a href={site} target="_blank" rel="noreferrer" className="btn secondaire"><ExternalLink size={17} strokeWidth={1.75} aria-hidden />Ouvrir {b.portail}</a>}
-              {!b.inconnu && <button type="button" className="btn primaire" disabled={!prets} onClick={() => setChaine(b.portail)}
+              {!b.inconnu && <button type="button" className="btn primaire" disabled={!prets} onClick={() => lancer(b.portail)}
                 title={prets ? undefined : "Aucun dossier prêt dans ce bloc"}><Play size={16} strokeWidth={1.75} aria-hidden />Travailler à la chaîne</button>}
             </div>
             {(b.commentFaire.texte || b.commentFaire.etapes.length > 0) && <details className="fp-comment">
@@ -139,10 +146,10 @@ export function ListeChaine({ blocs, aujourdhui, sites }: { blocs: BlocAvecLiens
         </section>;
       })}
 
-      {toast && !blocChaine && <Toast toast={toast} annuler={annuler} />}
+      {toast && !chaine && <Toast toast={toast} annuler={annuler} />}
 
-      {blocChaine && <Chaine key={blocChaine.portail} bloc={blocChaine} autres={visibles.filter((b) => b.portail !== blocChaine.portail && !b.inconnu)} site={sites[blocChaine.portail] ?? null}
-        aujourdhui={aujourdhui} facturer={facturer} fermer={() => { setChaine(null); router.refresh(); }} changer={(p) => setChaine(p)}
+      {chaine && <Chaine key={chaine.portail} bloc={chaine.bloc} autres={visibles.filter((b) => b.portail !== chaine.portail && !b.inconnu)} site={chaine.site} partis={partis}
+        aujourdhui={aujourdhui} facturer={facturer} fermer={() => { setChaine(null); router.refresh(); }} changer={lancer}
         pied={toast ? <Toast toast={toast} annuler={annuler} /> : null} />}
     </div>
   );
@@ -152,7 +159,7 @@ export function ListeChaine({ blocs, aujourdhui, sites }: { blocs: BlocAvecLiens
 function Toast({ toast, annuler }: { toast: Parti; annuler: (p: Parti) => void }) {
   return <div className="fp-toast pas-imprime" role="status">
     <span><strong>{toast.client}</strong> : facturé le {jjmm(toast.date)}.</span>
-    <button type="button" className="btn secondaire petit" data-chaine onClick={() => annuler(toast)}>Annuler</button>
+    <button type="button" className="btn secondaire petit" onClick={() => annuler(toast)}>Annuler</button>
   </div>;
 }
 
@@ -172,19 +179,26 @@ function InfoACopier({ libelle, affichee, valeur, grand = false }: { libelle: st
 const InfoManquante = ({ libelle, affichee }: { libelle: string; affichee: string }) =>
   <span className="fp-info manque"><span className="fp-info-libelle">{libelle}</span><span className="fp-info-valeur">{affichee}</span></span>;
 
-/** L'icône d'une pièce : bouclier = accord, ticket = facture, lunettes / œil = ordonnance, stylo = devis signé, carte = mutuelle. */
+/**
+ * L'icône d'une pièce : bouclier = accord, ticket = facture, lunettes / œil = ordonnance, stylo = devis signé ou mandat,
+ * carte = carte de mutuelle ou attestation Vitale, feuille = autre document que Miya range, point d'interrogation =
+ * pièce que Miya ne sait pas relier.
+ */
 function IconePiece({ p, taille = 15 }: { p: PieceAvecLien; taille?: number }) {
   const Icone = p.genre === "Accord PEC" ? ShieldCheck : p.genre === "Facture" ? Receipt
     : p.genre === "Ordonnance" ? (/lentilles/i.test(p.libelle) ? Eye : Glasses)
-    : p.genre === "Devis signé" ? FileSignature : p.genre === "Carte mutuelle" ? CreditCard : FileQuestion;
+    : p.genre === "Devis signé" || p.genre === "Mandat" ? FileSignature : p.genre === "Carte mutuelle" || p.genre === "Attestation Vitale" ? CreditCard
+    : p.genre ? FileText : FileQuestion;
   return <Icone size={taille} strokeWidth={1.25} aria-hidden />;
 }
-const bulle = (p: PieceAvecLien) => [
+/** Une pièce que Miya ne sait pas relier n'est pas absente : c'est à vous de voir laquelle prendre. */
+const A_VERIFIER_INCONNUE = "à vérifier par vous : Miya ne sait pas quel document c’est";
+const bulle = (p: PieceAvecLien) => (p.inconnue && !p.document ? [p.libelle, A_VERIFIER_INCONNUE] : [
   `${p.libelle}${p.enPlus ? ` (en plus pour ${p.enPlus})` : ""}`,
   p.document ? `« ${p.document.nom} »` : "pas dans Miya",
   p.aVerifier ?? p.manque ?? "",
   p.document && !p.lien ? "lien indisponible, rechargez la page" : "",
-].filter(Boolean).join(" : ");
+]).filter(Boolean).join(" : ");
 
 /** Les petits ronds à trait fin : un clic télécharge la pièce ; orange = à vérifier ; pointillé = pas dans Miya. */
 function Pieces({ pieces, client }: { pieces: PieceAvecLien[]; client: string }) {
@@ -193,7 +207,7 @@ function Pieces({ pieces, client }: { pieces: PieceAvecLien[]; client: string })
     {pieces.map((p, i) => <li key={`${p.libelle}-${i}`}>
       {p.lien ? <a className={`fp-piece${p.aVerifier ? " a-verifier" : ""}`} href={p.lien} download={p.document?.nom} title={bulle(p)}
         aria-label={`Télécharger ${p.libelle} de ${client}${p.aVerifier ? ", à vérifier" : ""}`}><IconePiece p={p} /></a>
-        : <span className={`fp-piece${p.inconnue ? " a-verifier" : " absent"}`} role="img" title={bulle(p)} aria-label={`${p.libelle} de ${client} : ${p.inconnue ? "à vérifier par vous" : p.document ? "lien indisponible" : "pas dans Miya"}`}><IconePiece p={p} /></span>}
+        : <span className={`fp-piece${p.inconnue ? " a-verifier" : " absent"}`} role="img" title={bulle(p)} aria-label={`${p.libelle} de ${client} : ${p.inconnue ? A_VERIFIER_INCONNUE : p.document ? "lien indisponible" : "pas dans Miya"}`}><IconePiece p={p} /></span>}
     </li>)}
   </ul>;
 }
@@ -208,10 +222,14 @@ function Ligne({ l, bloc, aujourdhui, facturer, rafraichir, dire }: {
   const [date, setDate] = useState(aujourdhui);
   const [motif, setMotif] = useState("");
   const menu = useRef<HTMLDivElement>(null);
+  const boutonMenu = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (ouvert !== "menu") return;
+    // À l'ouverture, le curseur va sur le premier choix (Tab passe aux suivants) ; Échap ferme et le rend au bouton ⋯
+    menu.current?.querySelector<HTMLElement>(".fp-menu-liste button, .fp-menu-liste a")?.focus();
     const fermer = (e: MouseEvent | KeyboardEvent) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !menu.current?.contains(e.target as Node)) setOuvert("");
+      if (e instanceof KeyboardEvent) { if (e.key === "Escape") { setOuvert(""); boutonMenu.current?.focus(); } }
+      else if (!menu.current?.contains(e.target as Node)) setOuvert("");
     };
     document.addEventListener("mousedown", fermer); document.addEventListener("keydown", fermer);
     return () => { document.removeEventListener("mousedown", fermer); document.removeEventListener("keydown", fermer); };
@@ -256,14 +274,14 @@ function Ligne({ l, bloc, aujourdhui, facturer, rafraichir, dire }: {
       <div className="fp-boutons">
         <button type="button" className="link fp-lien" onClick={() => setOuvert(ouvert === "date" ? "" : "date")}>autre date</button>
         <div className="fp-menu" ref={menu}>
-          <button type="button" className="icone-btn fp-menu-bouton" aria-haspopup="menu" aria-expanded={ouvert === "menu"} aria-label={`Autres actions pour ${l.client}`}
+          <button type="button" ref={boutonMenu} className="icone-btn fp-menu-bouton" aria-expanded={ouvert === "menu"} aria-controls={`fp-menu-${l.factureId}`} aria-label={`Autres actions pour ${l.client}`}
             onClick={() => setOuvert(ouvert === "menu" ? "" : "menu")}><Ellipsis size={18} aria-hidden /></button>
-          {ouvert === "menu" && <div className="fp-menu-liste" role="menu">
-            <button type="button" role="menuitem" className="link" onClick={() => setOuvert("date")}>Déjà facturé sur le portail</button>
-            {l.refus ? <button type="button" role="menuitem" className="link" onClick={() => faire(() => signalerRefusPortail(l.dossierId, l.factureId, "", true))}>Retirer « Le portail refuse »</button>
-              : <button type="button" role="menuitem" className="link" onClick={() => setOuvert("refus")}>Le portail refuse</button>}
-            <button type="button" role="menuitem" className="link" onClick={() => faire(() => reporterLigne(l.dossierId, l.factureId, l.reportee))}>{l.reportee ? "Ne plus reporter" : "Reporter à demain"}</button>
-            <Link role="menuitem" href={`/espace/dossiers/${l.dossierId}#facturation`}>Ouvrir le dossier</Link>
+          {ouvert === "menu" && <div className="fp-menu-liste" id={`fp-menu-${l.factureId}`}>
+            <button type="button" className="link" onClick={() => setOuvert("date")}>Déjà facturé sur le portail</button>
+            {l.refus ? <button type="button" className="link" onClick={() => faire(() => signalerRefusPortail(l.dossierId, l.factureId, "", true))}>Retirer « Le portail refuse »</button>
+              : <button type="button" className="link" onClick={() => setOuvert("refus")}>Le portail refuse</button>}
+            <button type="button" className="link" onClick={() => faire(() => reporterLigne(l.dossierId, l.factureId, l.reportee))}>{l.reportee ? "Ne plus reporter" : "Reporter à demain"}</button>
+            <Link href={`/espace/dossiers/${l.dossierId}#facturation`}>Ouvrir le dossier</Link>
           </div>}
         </div>
       </div>
@@ -289,25 +307,52 @@ function Ligne({ l, bloc, aujourdhui, facturer, rafraichir, dire }: {
 }
 
 /**
- * « Travailler à la chaîne » sur un portail : un dossier prêt à la fois. Entrée = facturé, suivant ; → = passer.
+ * « PDF unique » : demandé à la route des pièces, enregistré sous son nom. Les pièces restées hors du PDF (absentes, à
+ * vérifier, autre format) sont dites par l'en-tête « X-Pieces-A-Part » : rendues pour être écrites à l'écran, jamais
+ * dans le fichier à déposer.
+ */
+async function telechargerPdfUnique(factureId: string): Promise<{ aPart: string[] } | { erreur: string }> {
+  try {
+    const r = await fetch(`/espace/facturer-plateformes/pieces?facture=${encodeURIComponent(factureId)}`, { cache: "no-store" });
+    if (!r.ok) return { erreur: (await r.text().catch(() => "")) || "Le PDF n’a pas pu être préparé. Téléchargez les pièces une par une." };
+    const nom = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") ?? "")?.[1] ?? "PIECES.pdf";
+    const url = URL.createObjectURL(await r.blob());
+    const a = document.createElement("a");
+    a.href = url; a.download = nom; a.rel = "noopener";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    const entete = r.headers.get("X-Pieces-A-Part") ?? "";
+    return { aPart: entete ? entete.split("|").map((x) => { try { return decodeURIComponent(x); } catch { return x; } }) : [] };
+  } catch { return { erreur: "Le PDF n’a pas pu être préparé. Téléchargez les pièces une par une." }; }
+}
+
+/**
+ * « Travailler à la chaîne » sur un portail : un dossier prêt à la fois. Entrée = facturé, suivant (quand le curseur
+ * est sur la fenêtre elle-même : sur un bouton ou un lien, Entrée fait ce qu'il fait d'habitude) ; → = passer.
  * À la fin, l'autre portail qui a encore des dossiers prêts est proposé.
  */
-function Chaine({ bloc, autres, site, aujourdhui, facturer, fermer, changer, pied }: {
+function Chaine({ bloc, autres, site, partis, aujourdhui, facturer, fermer, changer, pied }: {
   bloc: BlocAvecLiens; autres: BlocAvecLiens[]; site: string | null; aujourdhui: string;
+  /** Les factures marquées « Facturé » sur cette page (sans celles annulées depuis) : le compte de l'écran de fin. */ partis: Record<string, Parti>;
   facturer: (l: LigneAvecLiens, date: string) => Promise<string | null>; fermer: () => void; changer: (portail: string) => void;
   /** Le message « facturé … Annuler » : dans la fenêtre, sinon caché derrière elle. */ pied: ReactNode;
 }) {
   const [file] = useState(() => bloc.lignes.filter((l) => l.etat === "pret" && !l.reportee));
   const [pos, setPos] = useState(0);
-  const [faits, setFaits] = useState(0);
   const [erreur, setErreur] = useState("");
   const [autreDate, setAutreDate] = useState<string | null>(null);
   const [probleme, setProbleme] = useState<string | null>(null);
+  const [horsPdf, setHorsPdf] = useState<string[]>([]);
   const [pending, start] = useTransition();
   const dialog = useRef<HTMLDialogElement>(null);
   const l = file[pos] ?? null;
-  const suivant = () => { setErreur(""); setAutreDate(null); setProbleme(null); setPos((p) => p + 1); };
-  const valider = (date: string) => { if (!l || pending) return; start(async () => { const e = await facturer(l, date); if (e) setErreur(e); else { setFaits((n) => n + 1); suivant(); } }); };
+  const suivant = () => { setErreur(""); setAutreDate(null); setProbleme(null); setHorsPdf([]); setPos((p) => p + 1); };
+  const [valides, setValides] = useState<string[]>([]);
+  const valider = (date: string) => { if (!l || pending) return; start(async () => {
+    const e = await facturer(l, date); if (e) setErreur(e); else { setValides((v) => [...v, l.factureId]); suivant(); }
+  }); };
+  // Facturés dans cette chaîne, moins ceux annulés depuis (« Annuler » du message) ; les autres ont été passés ou signalés
+  const faits = valides.filter((id) => partis[id]).length, annules = valides.length - faits, passes = Math.max(0, file.length - valides.length);
   const signaler = (motif: string) => { if (!l || pending) return; start(async () => {
     const r = await signalerRefusPortail(l.dossierId, l.factureId, motif).catch(() => ({ ok: false, message: "L’enregistrement n’a pas abouti." }));
     if (r.ok) suivant(); else setErreur(r.message);
@@ -320,13 +365,14 @@ function Chaine({ bloc, autres, site, aujourdhui, facturer, fermer, changer, pie
   useEffect(() => {
     const touche = (e: KeyboardEvent) => {
       const cible = e.target as HTMLElement;
-      // Champ de saisie, ou bouton de la fenêtre (Facturé, Passer, Annuler…) : la touche fait ce qu'elle fait d'habitude.
-      // Sur un bouton « Copier » ou un lien de pièce, Entrée vaut « facturé, suivant ».
+      // Entrée = « facturé, suivant » seulement quand le curseur est sur la fenêtre elle-même (pas sur un bouton, un lien
+      // ou un champ) : sur « Copier », « Télécharger », « Annuler »… la touche fait ce qu'elle fait d'habitude.
       if (!l || pending || autreDate !== null || probleme !== null || ["INPUT", "TEXTAREA", "SELECT"].includes(cible.tagName)) return;
+      const surLaFenetre = cible === corps.current || cible === dialog.current || cible === document.body;
       if (e.key === "Enter") {
-        if (cible.closest("[data-chaine]")) return;
+        if (!surLaFenetre) return;
         e.preventDefault(); valider(aujourdhui);
-      } else if (e.key === "ArrowRight") { e.preventDefault(); suivant(); }
+      } else if (e.key === "ArrowRight" && (surLaFenetre || cible.tagName === "BUTTON" || cible.tagName === "A")) { e.preventDefault(); suivant(); }
     };
     document.addEventListener("keydown", touche);
     return () => document.removeEventListener("keydown", touche);
@@ -339,8 +385,8 @@ function Chaine({ bloc, autres, site, aujourdhui, facturer, fermer, changer, pie
         <p className="muted">Travailler à la chaîne</p>
         <h2>{bloc.portail}</h2>
       </div>
-      {site && <a href={site} target="_blank" rel="noreferrer" data-chaine className="btn secondaire petit"><ExternalLink size={16} strokeWidth={1.75} aria-hidden />Ouvrir {bloc.portail}</a>}
-      <button type="button" data-chaine className="icone-btn" onClick={() => dialog.current?.close()} aria-label="Fermer"><X size={18} aria-hidden /></button>
+      {site && <a href={site} target="_blank" rel="noreferrer" className="btn secondaire petit"><ExternalLink size={16} strokeWidth={1.75} aria-hidden />Ouvrir {bloc.portail}</a>}
+      <button type="button" className="icone-btn" onClick={() => dialog.current?.close()} aria-label="Fermer"><X size={18} aria-hidden /></button>
     </div>
     <div className="fp-progression" aria-hidden><span style={{ width: `${file.length ? Math.round((Math.min(pos, file.length) / file.length) * 100) : 100}%` }} /></div>
     {l ? <div className="fp-chaine-corps" key={l.factureId} ref={corps} tabIndex={-1}>
@@ -352,14 +398,19 @@ function Chaine({ bloc, autres, site, aujourdhui, facturer, fermer, changer, pie
         <div className="fp-chaine-section-tete">
           <h4>1. Les pièces</h4>
           {bloc.unSeulPdf
-            ? <a className="btn secondaire petit" href={`/espace/facturer-plateformes/pieces?facture=${l.factureId}`} download><Download size={16} strokeWidth={1.75} aria-hidden />Télécharger le PDF unique</a>
+            ? <button type="button" className="btn secondaire petit" disabled={pending} onClick={() => start(async () => {
+                setErreur(""); setHorsPdf([]);
+                const r = await telechargerPdfUnique(l.factureId);
+                if ("erreur" in r) setErreur(r.erreur); else setHorsPdf(r.aPart);
+              })}><Download size={16} strokeWidth={1.75} aria-hidden />Télécharger le PDF unique</button>
             : <button type="button" className="btn secondaire petit" onClick={() => toutTelecharger(l.pieces)}><Download size={16} strokeWidth={1.75} aria-hidden />Tout télécharger</button>}
         </div>
         <ul className="fp-grandes-pieces">{l.pieces.map((p, i) => <li key={i}>
           <span className="fp-piece"><IconePiece p={p} taille={17} /></span>
-          <span className="fp-gp-texte"><strong>{p.libelle}{p.enPlus ? ` (en plus pour ${p.enPlus})` : ""}</strong><span className="muted">{p.document?.nom ?? "pas dans Miya"}</span></span>
+          <span className="fp-gp-texte"><strong>{p.libelle}{p.enPlus ? ` (en plus pour ${p.enPlus})` : ""}</strong><span className="muted">{p.document?.nom ?? (p.inconnue ? A_VERIFIER_INCONNUE : "pas dans Miya")}</span></span>
           {p.lien && <a className="btn fantome petit" href={p.lien} download={p.document?.nom}><Download size={16} strokeWidth={1.75} aria-hidden />Télécharger</a>}
         </li>)}</ul>
+        {horsPdf.length > 0 && <p className="fp-note" role="status"><TriangleAlert size={14} strokeWidth={1.75} aria-hidden /> Pas dans le PDF, à déposer à part : {horsPdf.join(" ; ")}</p>}
       </section>}
       {l.infos.length > 0 && <section className="fp-chaine-section">
         <h4>{l.pieces.length ? "2. " : "1. "}Les informations</h4>
@@ -378,15 +429,15 @@ function Chaine({ bloc, autres, site, aujourdhui, facturer, fermer, changer, pie
         <button type="submit" className="btn primaire petit" disabled={pending || !probleme.trim()}>Noter et passer</button>
         <button type="button" className="btn secondaire petit" onClick={() => setProbleme(null)}>Retour</button>
       </form> : <div className="fp-chaine-actions">
-        <button type="button" data-chaine className="btn fp-facture" disabled={pending} onClick={() => valider(aujourdhui)}><CheckCheck size={18} strokeWidth={1.75} aria-hidden />Facturé, suivant</button>
-        <button type="button" data-chaine className="btn secondaire" disabled={pending} onClick={suivant}>Passer</button>
-        <button type="button" data-chaine className="btn secondaire" disabled={pending} onClick={() => setProbleme("")}>Un problème</button>
-        <button type="button" data-chaine className="link fp-lien" onClick={() => setAutreDate(aujourdhui)}>autre date</button>
+        <button type="button" className="btn fp-facture" disabled={pending} onClick={() => valider(aujourdhui)}><CheckCheck size={18} strokeWidth={1.75} aria-hidden />Facturé, suivant</button>
+        <button type="button" className="btn secondaire" disabled={pending} onClick={suivant}>Passer</button>
+        <button type="button" className="btn secondaire" disabled={pending} onClick={() => setProbleme("")}>Un problème</button>
+        <button type="button" className="link fp-lien" onClick={() => setAutreDate(aujourdhui)}>autre date</button>
       </div>}
-      <p className="muted fp-touches">Entrée : facturé, suivant · Flèche droite : passer</p>
+      <p className="muted fp-touches">Entrée : facturé, suivant · Flèche droite : passer · Sur un bouton, Entrée fait ce que dit le bouton</p>
     </div> : <div className="fp-chaine-corps fp-fin">
       <h3>Terminé pour {bloc.portail}</h3>
-      <p className="muted">{pl(faits, "dossier facturé", "dossiers facturés")}{file.length - faits > 0 ? `, ${pl(file.length - faits, "passé ou signalé", "passés ou signalés")}` : ""}.</p>
+      <p className="muted">{[pl(faits, "dossier facturé", "dossiers facturés"), annules ? pl(annules, "annulé") : "", passes ? pl(passes, "passé ou signalé", "passés ou signalés") : ""].filter(Boolean).join(", ")}.</p>
       <div className="fp-chaine-actions">
         {restants.slice(0, 2).map(({ b, n }) => <button key={b.portail} type="button" className="btn primaire" onClick={() => changer(b.portail)}>
           <Play size={16} strokeWidth={1.75} aria-hidden />Continuer avec {b.portail} ({pl(n, "prêt")})</button>)}

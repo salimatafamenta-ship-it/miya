@@ -47,6 +47,11 @@ const AIDE: Record<string, string> = {
   pieces_portail: "« À facturer sur les plateformes » prépare ces pièces à télécharger. Une mutuelle derrière une plateforme peut seulement en ajouter.",
   presentation_pieces: "Un seul PDF : Miya assemble les pièces dans un fichier à déposer.",
   delai_paiement_jours: "Miya compte l’échéance à partir du jour où la facture est déposée sur le portail (30 jours si rien n’est réglé).",
+  // Fiche d'une mutuelle : seules ses « Pièces à déposer » s'ajoutent à celles d'une plateforme par laquelle elle passe
+  "mutuelle.infos_portail": "Pour une mutuelle qui a son propre portail. Si elle passe par une plateforme, c’est la fiche de la plateforme qui compte.",
+  "mutuelle.presentation_pieces": "Pour une mutuelle qui a son propre portail. Si elle passe par une plateforme, c’est la fiche de la plateforme qui compte.",
+  "mutuelle.delai_paiement_jours": "Compté à partir du dépôt sur son portail (30 jours si rien n’est réglé). Si elle passe par une plateforme, c’est la fiche de la plateforme qui compte.",
+  "mutuelle.pieces_portail": "Sur son propre portail : les pièces à déposer. Si elle passe par une plateforme : des pièces en plus de celles de la plateforme.",
 };
 const EXEMPLE: Record<string, string> = {
   "plateforme.canal": "Autre façon de faire", simulation: "Autre : précisez", "plateforme.pieces": "Autre pièce", verriers_imposes: "Autre : précisez",
@@ -424,8 +429,9 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
 
     let main: React.ReactNode;
     if (etape === "relire") {
-      const ligne = (lab: string, v: string, etat: string, o: boolean, ok: boolean, corriger?: () => void) => (
-        <div key={lab} style={{ flex: "none", display: "flex", alignItems: "center", gap: 12, background: o ? "var(--nm-bleu-pale)" : ok ? "var(--nm-ok-pale)" : "var(--nm-carte)", border: `1px solid ${o ? "var(--nm-bleu-bord)" : ok ? "var(--nm-ok-bord)" : "var(--nm-bord)"}`, borderRadius: 12, padding: "3px 8px 3px 14px", minHeight: 42, boxSizing: "border-box" }}>
+      // Clé React : la clé du champ (deux champs peuvent porter le même nom)
+      const ligne = (cle: string, lab: string, v: string, etat: string, o: boolean, ok: boolean, corriger?: () => void) => (
+        <div key={cle} style={{ flex: "none", display: "flex", alignItems: "center", gap: 12, background: o ? "var(--nm-bleu-pale)" : ok ? "var(--nm-ok-pale)" : "var(--nm-carte)", border: `1px solid ${o ? "var(--nm-bleu-bord)" : ok ? "var(--nm-ok-bord)" : "var(--nm-bord)"}`, borderRadius: 12, padding: "3px 8px 3px 14px", minHeight: 42, boxSizing: "border-box" }}>
           <span style={{ flex: "none", width: 132, fontSize: 13, fontWeight: 600, color: GRIS }}>{lab}</span>
           <span className="nm-c2" style={{ flex: 1, minWidth: 0, fontSize: 14.5, lineHeight: 1.4 }}>{v}</span>
           <span style={{ flex: "none", fontSize: 12.5, fontWeight: 600, color: o ? "var(--nm-bleu)" : ok ? "var(--nm-ok)" : "var(--nm-ambre)" }}>{etat}</span>
@@ -441,10 +447,10 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
             {pre.some((c) => c.qui === "opticien") || g !== "logiciel" ? " En bleu : ce que chaque opticien choisit, rien à répondre ici." : ""}
           </p>
           <div style={{ flex: "0 1 auto", minHeight: 0, overflow: "auto", display: "flex", flexDirection: "column", gap: 5 }}>
-            {g !== "logiciel" && ligne("Accès", "Chaque opticien enregistre le sien", "choisie par l’opticien", true, true)}
+            {g !== "logiciel" && ligne("acces", "Accès", "Chaque opticien enregistre le sien", "choisie par l’opticien", true, true)}
             {pre.map((c, i) => {
               const o = c.qui === "opticien", ok = estConfirme(f, c), cur = valeur(f, c);
-              const l = ligne(c.nom, o ? choixTxt(f, c) : cur ? lisible(c, cur) : "Rien pour l’instant : à remplir au fil de l’eau",
+              const l = ligne(c.cle, c.nom, o ? choixTxt(f, c) : cur ? lisible(c, cur) : "Rien pour l’instant : à remplir au fil de l’eau",
                 o ? "choisie par l’opticien" : !cur ? "au fil de l’eau" : ok ? `${motQui(c.qui)} · confirmé` : `${motQui(c.qui)} · à confirmer`, o, ok,
                 o ? undefined : () => maj({ corr: c.cle, brouillon: c.type === "texte" && !optsDe(f, c).some((x) => cur.startsWith(x)) ? cur : "" }));
               return c.onglet && c.onglet !== pre[i - 1]?.onglet ? <Fragment key={c.cle}><p className="nm-rub" style={{ flex: "none" }}>{c.onglet}</p>{l}</Fragment> : l;

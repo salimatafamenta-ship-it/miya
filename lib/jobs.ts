@@ -6,7 +6,11 @@ import { releverEmails } from "@/lib/mail";
 import { creerTache } from "@/lib/taches-ecriture";
 import { TRANSMISSION_PORTAIL_OPTICIEN } from "@/lib/facture-logiciel";
 import { chargerFacturationPortail } from "@/lib/cartes-plateformes";
-import { cleDossier, dossiersOrdonnanceGardee, facturesPortailFaites, noteOrdonnanceSupprimee, type FacturePortailLue } from "@/lib/ordonnance-portail";
+import { chargerFichesPortail } from "@/lib/facturer-chaine-serveur";
+import {
+  cleDossier, dossiersOrdonnanceGardee, facturesPortailFaites, noteOrdonnanceSupprimee, ordonnanceGardee,
+  type DossierOrdonnance, type FacturePortailLue, type PecOrdonnance,
+} from "@/lib/ordonnance-portail";
 
 const JOUR = 24 * 3600 * 1000;
 const aujourdhui = () => new Date().toISOString().slice(0, 10);
@@ -127,25 +131,60 @@ de naissance, montant d'un cas précis). Ne répète pas une leçon déjà exist
 // Compte rendu du robot qui dit que le scan de l'ordonnance n'a pas pu être fait
 const SCAN_RATE = /(scan|numéris)[^.]{0,60}(pas|impossible|échou|non fait)|(pas pu|impossible|n'ai pas|échec)[^.]{0,60}(scan|numéris)/i;
 
+/** Le délai de conservation habituel d'une ordonnance temporaire (jours), celui de la tâche « à scanner avant le … ». */
+const JOURS_CONSERVATION = 5;
+/** Documents temporaires lus par étape et par passage : pages de 200, au plus 5 pages (les plus récents d'abord). */
+const PAR_PAGE = 200, PAGES_TEMPORAIRES = 5;
+
+type DocTemporaire = { id: string; owner_id: string; dossier_id: string | null; nom: string; created_at: string; chemin?: string; expire_le?: string | null };
+
 /**
- * Les ordonnances temporaires à garder pour l'instant : leur dossier a une facture « à facturer par vous sur X » dont la
- * fiche demande l'ordonnance (lib/ordonnance-portail.ts). Elles restent jusqu'au clic « Facturé sur X », puis la règle
- * d'habitude reprend au passage suivant. Lecture des factures impossible : rien n'est supprimé à ce passage (au
- * suivant, si elle réussit). Factures lues dossier par dossier du même magasin seulement.
+ * Les documents temporaires d'une étape, page par page, les plus récents d'abord : les ordonnances gardées pour un dépôt
+ * (qui restent d'un passage à l'autre) n'occupent jamais toute la fenêtre, les nouvelles sont toujours traitées.
  */
-async function ordonnancesGardees(admin: SupabaseClient, docs: readonly { owner_id?: unknown; dossier_id?: unknown }[]): Promise<(d: { owner_id?: unknown; dossier_id?: unknown }) => boolean> {
+async function documentsTemporaires(lire: (de: number, a: number) => PromiseLike<{ data: unknown[] | null; error: unknown }>): Promise<DocTemporaire[]> {
+  const docs: DocTemporaire[] = [];
+  const vus = new Set<string>();
+  for (let page = 0; page < PAGES_TEMPORAIRES; page++) {
+    const { data, error } = await lire(page * PAR_PAGE, (page + 1) * PAR_PAGE - 1);
+    if (error) break;
+    const lus = (data ?? []) as DocTemporaire[];
+    for (const d of lus) if (!vus.has(d.id)) { vus.add(d.id); docs.push(d); }
+    if (lus.length < PAR_PAGE) break;
+  }
+  return docs;
+}
+
+/**
+ * Les ordonnances temporaires à garder pour l'instant (lib/ordonnance-portail.ts) : leur dossier a une facture « à
+ * facturer par vous sur X » (émise ou encore brouillon) et X demande l'ordonnance pour ce dossier (fiche du portail, et
+ * pièces ajoutées par la fiche de la mutuelle du dossier : la même décision que la page « À facturer sur les
+ * plateformes »), ou le dossier n'a pas encore de facture mais sa règle dit que l'opticien facturera lui-même sur X
+ * (gardée au plus JOURS_CONSERVATION jours depuis son arrivée). Elles restent jusqu'au clic « Facturé sur X », puis la
+ * règle d'habitude reprend au passage suivant. Lecture impossible : rien n'est supprimé à ce passage (au suivant, si
+ * elle réussit). Factures, dossiers et prises en charge lus avec leur magasin (jamais confondus d'un magasin à l'autre).
+ */
+async function ordonnancesGardees(admin: SupabaseClient, docs: readonly DocTemporaire[]): Promise<(d: DocTemporaire) => boolean> {
   const ids = [...new Set(docs.map((d) => d.dossier_id).filter((x): x is string => typeof x === "string" && !!x))];
   if (!ids.length) return () => false;
-  const factures: FacturePortailLue[] = [];
+  const toutGarder = (d: DocTemporaire) => typeof d.dossier_id === "string" && !!d.dossier_id;
+  const factures: FacturePortailLue[] = [], dossiers: DossierOrdonnance[] = [], pecs: PecOrdonnance[] = [];
   for (let i = 0; i < ids.length; i += 200) {
-    const { data, error } = await admin.from("factures").select("owner_id, dossier_id, statut, details").in("dossier_id", ids.slice(i, i + 200))
-      .eq("details->>transmission", TRANSMISSION_PORTAIL_OPTICIEN).eq("details->>envoi_mutuelle", "a_faire");
-    if (error) return (d) => typeof d.dossier_id === "string" && !!d.dossier_id;
-    factures.push(...((data ?? []) as FacturePortailLue[]));
+    const paquet = ids.slice(i, i + 200);
+    const [f, d, p] = await Promise.all([
+      admin.from("factures").select("owner_id, dossier_id, statut, details").in("dossier_id", paquet),
+      admin.from("dossiers").select("id, owner_id, champs, etape").in("id", paquet),
+      admin.from("prises_en_charge").select("owner_id, dossier_id, organisme, plateforme, statut, created_at").in("dossier_id", paquet),
+    ]);
+    if (f.error || d.error || p.error) return toutGarder;
+    factures.push(...((f.data ?? []) as FacturePortailLue[]));
+    dossiers.push(...((d.data ?? []) as DossierOrdonnance[]));
+    pecs.push(...((p.data ?? []) as PecOrdonnance[]));
   }
-  if (!factures.length) return () => false;
-  const gardes = dossiersOrdonnanceGardee(factures, await chargerFacturationPortail(admin));
-  return (d) => gardes.has(cleDossier(d.owner_id, d.dossier_id));
+  const [fiches, cartes] = await Promise.all([chargerFichesPortail(admin), chargerFacturationPortail(admin)]);
+  const gardes = dossiersOrdonnanceGardee(factures, fiches, { dossiers, pecs, cartes });
+  const maintenant = Date.now();
+  return (d) => ordonnanceGardee(d, gardes, maintenant, JOURS_CONSERVATION);
 }
 
 /** Les dossiers de ces documents dont une facture a été facturée par l'opticien sur un portail (vide si la lecture échoue). */
@@ -166,10 +205,11 @@ export async function ordonnancesTemporaires(admin: SupabaseClient) {
   let alertes = 0, supprimees = 0;
 
   // 1. Pas archivées : mission échouée, ou aucune mission depuis 24 h → 5 jours de garde + alerte
-  const { data: docs } = await admin.from("documents")
-    .select("id, owner_id, dossier_id, nom, created_at").eq("temporaire", true).is("expire_le", null).limit(200);
-  const garderEtape1 = await ordonnancesGardees(admin, docs ?? []);
-  for (const d of docs ?? []) {
+  const docs = await documentsTemporaires((de, a) => admin.from("documents")
+    .select("id, owner_id, dossier_id, nom, created_at").eq("temporaire", true).is("expire_le", null)
+    .order("created_at", { ascending: false }).order("id", { ascending: true }).range(de, a));
+  const garderEtape1 = await ordonnancesGardees(admin, docs);
+  for (const d of docs) {
     const { data: missions } = await admin.from("missions").select("type, statut, resultat")
       .eq("owner_id", d.owner_id).contains("document_ids", [d.id]);
     // Une mission de vente terminée a fait l'étape « Scan » ; l'archivage terminé est géré par le robot
@@ -193,7 +233,7 @@ export async function ordonnancesTemporaires(admin: SupabaseClient) {
     }
     const vieux = Date.now() - new Date(d.created_at as string).getTime() > JOUR;
     if (!missions?.length && !vieux) continue;
-    const expire = new Date(Date.now() + 5 * JOUR);
+    const expire = new Date(Date.now() + JOURS_CONSERVATION * JOUR);
     const jjmm = expire.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", timeZone: "Europe/Paris" });
     await admin.from("documents").update({ expire_le: expire.toISOString() }).eq("id", d.id);
     // Une tâche par document (lien.document_id, nommé dans le titre) : deux documents du même dossier sont
@@ -209,13 +249,15 @@ export async function ordonnancesTemporaires(admin: SupabaseClient) {
     alertes++;
   }
 
-  // 2. Délai dépassé : suppression du fichier et note dans le dossier
-  const { data: expires } = await admin.from("documents")
-    .select("id, owner_id, dossier_id, nom, chemin, expire_le").eq("temporaire", true).lt("expire_le", new Date().toISOString()).limit(200);
-  const garderEtape2 = await ordonnancesGardees(admin, expires ?? []);
+  // 2. Délai dépassé : suppression du fichier et note dans le dossier (les derniers arrivés à échéance d'abord : ceux
+  // gardés pour un dépôt, échus depuis longtemps, ne bloquent pas les autres)
+  const expires = await documentsTemporaires((de, a) => admin.from("documents")
+    .select("id, owner_id, dossier_id, nom, chemin, expire_le, created_at").eq("temporaire", true).lt("expire_le", new Date().toISOString())
+    .order("expire_le", { ascending: false }).order("id", { ascending: true }).range(de, a));
+  const garderEtape2 = await ordonnancesGardees(admin, expires);
   // Gardée au-delà des 5 jours pour un dépôt sur un portail, puis « Facturé sur X » : la note dit pourquoi elle part maintenant
-  const deposees = await facturesDeposees(admin, expires ?? []);
-  for (const d of expires ?? []) {
+  const deposees = await facturesDeposees(admin, expires);
+  for (const d of expires) {
     // Facture encore à facturer sur un portail qui demande l'ordonnance : gardée jusqu'au clic « Facturé sur X »
     if (garderEtape2(d)) continue;
     await admin.storage.from("documents").remove([d.chemin as string]);

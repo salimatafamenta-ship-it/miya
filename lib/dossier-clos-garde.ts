@@ -73,11 +73,14 @@ export function factureEnCours(factures: readonly FactureDuDossier[]): { numero:
 
 /**
  * « Faire une facture » pour un client dont le seul dossier est clos avec une facture en cours : le refus qui nomme le
- * dossier et la facture, au lieu de créer un nouveau dossier du même nom (et une seconde facture).
+ * dossier et la facture, au lieu de créer un nouveau dossier du même nom (et une seconde facture). Le chemin qui marche
+ * pour une nouvelle vente est dit (« Nouvelle vente » ouvre un nouveau dossier) : rouvrir l'ancien dossier ne sert qu'à
+ * finir sa facture en cours (une seconde facture y serait refusée, lib/vente-garde.ts).
  */
 export function refusDossierClos(titre: string, f: { numero: string; plateforme: string | null }): string {
   const facture = f.numero ? `la facture n° ${f.numero}` : "une facture";
   const suite = f.plateforme ? `, encore à facturer sur ${f.plateforme}` : "";
-  return `Le dossier ${titre.trim()} est clos et a déjà ${facture}${suite}. Aucune nouvelle facture n'a été préparée : ` +
-    "rouvrez ce dossier (changez son étape) si une autre facture est vraiment nécessaire.";
+  return `Le dossier ${titre.trim()} est clos et a déjà ${facture}${suite}. Aucune nouvelle facture n'a été préparée. ` +
+    "Pour une nouvelle vente à ce client, passez par « Nouvelle vente » : Miya ouvre un nouveau dossier. " +
+    "Rouvrez l'ancien dossier seulement pour finir sa facture en cours.";
 }

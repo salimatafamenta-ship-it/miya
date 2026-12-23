@@ -684,7 +684,7 @@ export function envoiMutuelle(details: unknown): { valeur: string; detail?: stri
  * Refusée si la facture n'attend pas d'envoi (déjà envoyée, ou facture d'avant ce réglage).
  */
 export function envoiEnregistre(f: { statut: string; details?: unknown }, envoyeeLe: string,
-  /** Délai de paiement de la fiche du portail (« Délai de paiement », La norme), en jours ; sinon DELAI_PAIEMENT_JOURS. */ delaiJours?: number | null): { details: Record<string, unknown>; echeance: string | null } | { erreur: string } {
+  /** Délai de paiement de la fiche du portail (« Délai de paiement après dépôt (jours) », La norme) ; sinon DELAI_PAIEMENT_JOURS. */ delaiJours?: number | null): { details: Record<string, unknown>; echeance: string | null } | { erreur: string } {
   if (f.statut === "brouillon" || f.statut === "annulee") return { erreur: "Cette facture n’est pas émise : elle ne peut pas être marquée envoyée." };
   const d = objet(f.details);
   if (d.envoi_mutuelle !== "a_faire") return { erreur: "Cette facture n’attend pas d’envoi : rechargez la page pour voir son état." };

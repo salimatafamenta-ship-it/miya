@@ -130,6 +130,13 @@ test("« Déposé sur X ? » : reconnaître « réglé moi-même », puis la ré
   assert.equal(reponseDepot("oui le 31/02", AUJ), null);
   assert.equal(reponseDepot("oui le 25/01/2027", AUJ), null);
   assert.equal(reponseDepot("peut-être", AUJ), null);
+  // Une date à venir de cette année n'est pas ramenée à l'an dernier (« le 24/12 » écrit le 23/12) ; l'an dernier
+  // seulement pour une date récente (60 jours au plus)
+  assert.equal(reponseDepot("Oui le 24/12", "2026-12-23"), null);
+  assert.equal(reponseDepot("Oui, le 28/12", "2026-12-23"), null);
+  assert.deepEqual(reponseDepot("oui le 22/11", AUJ), { genre: "oui", date: "2026-11-22" });
+  assert.equal(reponseDepot("oui le 20/11", AUJ), null);
+  assert.deepEqual(reponseDepot("Oui le 20/12", "2026-12-23"), { genre: "oui", date: "2026-12-20" });
   assert.match(questionDepot("Plateforme Exemple Santé", "F-TEST-1"), /n° F-TEST-1 est-elle déposée sur Plateforme Exemple Santé \?/);
   assert.match(reponseApresDepot("Plateforme Exemple Santé", "F-TEST-1", { genre: "oui", date: "2027-01-18" }), /le 18\/01/);
   assert.match(avertissementClos("F-TEST-1", "Plateforme Exemple Santé"), /^Dossier clos, mais la facture n° F-TEST-1 est encore à facturer sur Plateforme Exemple Santé/);
