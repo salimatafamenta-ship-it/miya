@@ -3,6 +3,9 @@ import { ArrowLeft, Bell, ChartNoAxesColumn, Plus, Receipt } from "lucide-react"
 import { requireUser } from "@/lib/supabase/server";
 import { ajouterPaiement } from "../actions";
 import { factureNonEnvoyee, MONTANT_A_COMPLETER, montantACompleter, partInconnue, plateformeAFacturer } from "@/lib/facture-logiciel";
+import { confirmerFacturesEmises } from "@/lib/facture-emission";
+import { raisonACompleter } from "@/lib/montants-facture";
+import "./factures.css";
 
 const euros = (n: number) => Number(n).toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
 const date = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(iso));
@@ -14,9 +17,12 @@ const TON: Record<string, string> = { payee: "succes", en_retard: "attention", p
 
 /** Factures et paiements : chiffres, tableau des factures et encaissement en ligne. */
 export default async function FacturesPage() {
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
+  // Factures faites par Miya « Montant à compléter » : complétées dès que les montants sont connus (lus sur la facture par
+  // la mission, ou fiche du dossier), avant la lecture ; une erreur n'empêche pas l'affichage
+  await confirmerFacturesEmises(supabase, user.id).catch(() => 0);
   const { data: factures, error } = await supabase.from("factures")
-    .select("id, numero, client_nom, date_emission, echeance, montant_ttc, part_secu, part_mutuelle, reste_a_charge, montant_paye, statut, details")
+    .select("id, dossier_id, numero, client_nom, date_emission, echeance, montant_ttc, part_secu, part_mutuelle, reste_a_charge, montant_paye, statut, details")
     .order("date_emission", { ascending: false }).limit(200);
   const liste = factures ?? [];
   const ouvertes = liste.filter((f) => !["payee", "annulee", "brouillon"].includes(f.statut));
@@ -71,7 +77,12 @@ export default async function FacturesPage() {
                   <td className="date">{date(f.date_emission)}</td>
                   <td className="date">{f.echeance ? date(f.echeance) : "—"}</td>
                   {montantACompleter(f.details) ? <>
-                    <td className="montant">{MONTANT_A_COMPLETER}</td><td className="montant">—</td>
+                    {/* Pourquoi le montant manque, et où le compléter : les montants de la fiche du dossier (« Vente et facture ») */}
+                    <td className="montant facture-a-completer">
+                      <span>{MONTANT_A_COMPLETER}</span>
+                      {raisonACompleter(f.details) && <small className="muted">{raisonACompleter(f.details)}</small>}
+                      {f.dossier_id && <Link href={`/espace/dossiers/${f.dossier_id}#facturation`}>Compléter dans le dossier</Link>}
+                    </td><td className="montant">—</td>
                     <td className="montant">{Number(f.part_mutuelle) > 0 ? euros(f.part_mutuelle) : "—"}</td><td className="montant">—</td>
                   </> : <>
                     {/* Facture faite dans le logiciel : les parts que personne n'a saisies restent en tiret */}

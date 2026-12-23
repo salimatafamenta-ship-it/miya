@@ -9,6 +9,7 @@ import { Tache, type TacheRow } from "@/components/Tache";
 import { lancerTacheMiya, releverMaintenant, supprimerDoublons } from "../actions";
 import { ETAPE_LIBELLE } from "@/lib/dossiers";
 import { libellesFactureNonEnvoyee } from "@/lib/facture-logiciel";
+import { confirmerFacturesEmises } from "@/lib/facture-emission";
 import { messageTacheSansAcces } from "@/lib/acces-tableau";
 import { chercherDossiers, RESULTATS_RECHERCHE } from "../confier/recherche";
 import "./tableau.css";
@@ -26,6 +27,9 @@ const jour = (iso: string) => new Intl.DateTimeFormat("fr-FR", { day: "2-digit",
 export default async function TableauDeBord({ searchParams }: { searchParams: Promise<{ manque?: string; motif?: string; tache?: string; dossier?: string }> }) {
   const { manque, motif, tache, dossier } = await searchParams;
   const { supabase, user } = await requireUser();
+  // « En attente de paiement » compte les factures faites par Miya : celles « Montant à compléter » sont d'abord
+  // complétées si leurs montants sont connus (même passage que la page Factures) ; une erreur n'empêche pas l'affichage
+  await confirmerFacturesEmises(supabase, user.id).catch(() => 0);
   // « Dossier existant » : recherche parmi les dossiers du magasin (nom du client ou n° de PEC), les plus récents d'abord
   const { recherche, trouves, erreur: erreurRecherche } = await chercherDossiers(supabase, dossier ?? "");
   // « Facturé » pas encore parti : « Facturé · pas encore envoyé » ou « Facturé sur le logiciel · à facturer sur … »
