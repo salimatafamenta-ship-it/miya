@@ -53,6 +53,7 @@ import { estFacture, factureDejaJointe, factureFournie, idsDuLogiciel, ouvreNouv
 import { piecesALaReprise } from "../lib/pieces-reprise";
 import { departPasEncore } from "../lib/pas-avant";
 import { journalRefusFacturationPortail, messageRefusFacturationPortail, regleDeMission } from "../lib/facturation-portail";
+import { factureEnvoyeeParMission } from "../lib/facture-logiciel";
 import {
   confirmationAuDemarrage, confirmationDe, confirmationEnFin, confirmationUtilisee, siteAApprendreSous, sitesAApprendreDe, valideeAncienne,
   type Confirmation,
@@ -2793,6 +2794,12 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       prepare: rienParti, tente: !rienParti && (gestesEngages.length > 0 || annonceEnvoi),
       preuve: statut === "terminee" ? preuve : null,
     });
+    // Facturation : la facture est-elle partie vers la mutuelle (geste sur une plateforme, un portail ou la messagerie
+    // du magasin, pas seulement dans le logiciel) ? Le site l'enregistre alors « envoyée » (lib/facture-logiciel.ts)
+    const factureEnvoyee = factureEnvoyeeParMission({
+      facturation, statut, etatEnvoi, sansEnvoi, portail: !!reglePortail, gestes: gestesEngages, depotProuve: !!preuve,
+      sites: [...sites, ...(tous ?? [])].map((s) => ({ nom: s.nom, type: s.type })), maintenant,
+    });
     // Apprendre en faisant : mission réussie, les gestes faits sur le site pas encore appris (envoi compris, fait par Miya
     // elle-même) deviennent une proposition d'étapes pour sa version (relue puis validée par la créatrice ; rien n'est
     // publié ni écrit dans une action)
@@ -2814,6 +2821,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       resultat: {
         ...(finRetenue ?? { raison: humain ?? "nombre d'étapes maximal atteint" }), mesures,
         ...(etatEnvoi ? { etat_envoi: etatEnvoi } : {}), ...(etatEnvoi === "envoye" && preuve ? { preuve } : {}),
+        ...(factureEnvoyee ? { facture_envoyee: factureEnvoyee } : {}),
         ...(aVous.length ? { a_vous: aVous.map((r) => r.verdict.operation) } : {}),
         ...(apprises.length ? { apprentissage_site: apprises } : {}),
       }, journal, capture,
