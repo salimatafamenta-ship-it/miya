@@ -54,6 +54,7 @@ import { piecesALaReprise } from "../lib/pieces-reprise";
 import { departPasEncore } from "../lib/pas-avant";
 import { journalRefusFacturationPortail, messageRefusFacturationPortail, regleDeMission } from "../lib/facturation-portail";
 import { factureEnvoyeeParMission } from "../lib/facture-logiciel";
+import { enregistrerFactureEnFin } from "../lib/facture-fin-mission";
 import {
   confirmationAuDemarrage, confirmationDe, confirmationEnFin, confirmationUtilisee, siteAApprendreSous, sitesAApprendreDe, valideeAncienne,
   type Confirmation,
@@ -2853,17 +2854,19 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
     const repriseFin = statut !== "terminee"
       ? memoriserReprise(finRetenue?.resume ?? humain ?? "Arrêt ou échec en cours de mission", { journal, telecharges, consignes, sensibles, tours: toursFaits, gestes: gestesReprise, du_logiciel: duLogiciel })
       : undefined;
+    // Compte rendu de fin, tel qu'il est écrit dans la mission (relu aussi pour la facture, plus bas)
+    const resultatFin = {
+      ...(finRetenue ?? { raison: humain ?? "nombre d'étapes maximal atteint" }), mesures,
+      ...(etatEnvoi ? { etat_envoi: etatEnvoi } : {}), ...(etatEnvoi === "envoye" && preuve ? { preuve } : {}),
+      ...(factureEnvoyee ? { facture_envoyee: factureEnvoyee } : {}),
+      ...(aVous.length ? { a_vous: aVous.map((r) => r.verdict.operation) } : {}),
+      ...(apprises.length ? { apprentissage_site: apprises } : {}),
+    };
     await db.from("missions").update({
       // Mesures (compteurs seulement) : tours, modèles utilisés, escalades, lectures évitées, captures
       statut,
       ...(repriseFin ? { donnees: { ...donnees, reprise: repriseFin } } : {}),
-      resultat: {
-        ...(finRetenue ?? { raison: humain ?? "nombre d'étapes maximal atteint" }), mesures,
-        ...(etatEnvoi ? { etat_envoi: etatEnvoi } : {}), ...(etatEnvoi === "envoye" && preuve ? { preuve } : {}),
-        ...(factureEnvoyee ? { facture_envoyee: factureEnvoyee } : {}),
-        ...(aVous.length ? { a_vous: aVous.map((r) => r.verdict.operation) } : {}),
-        ...(apprises.length ? { apprentissage_site: apprises } : {}),
-      }, journal, capture,
+      resultat: resultatFin, journal, capture,
       updated_at: maintenant,
     }).eq("id", m.id);
     // « Jamais Miya » : l'opticien est prévenu que le dossier est prêt pour l'étape qu'il garde
@@ -2875,6 +2878,16 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       await noter(m, `Mission « ${m.titre} » en attente : ${humain}`);
       await marquerEnvoiIncertain(m, gestesEngages).catch(console.error);
     } else await appliquerResultat(m, statut, finRetenue, humain, telecharges, { rienParti, sansEnvoi, refusees, preuve, preuveSansNumero, gestes: gestesEngages, duLogiciel, parcours, numeros });
+    // Mission de facturation finie avec le n° de facture du logiciel : la facture est enregistrée dans Miya tout de
+    // suite, pour ce dossier et ce magasin seulement (plateforme où l'opticien facture lui-même : le dossier entre aussitôt
+    // dans « À facturer sur les plateformes »). Le robot appelle la fonction du site avec sa propre connexion : session
+    // du magasin (robot jumelé) ou clé serveur limitée au magasin de la mission (robot cloud) ; pourquoi ce choix :
+    // lib/facture-fin-mission.ts. Jamais d'erreur, 10 s au plus ; l'ouverture des pages et app/api/cron restent en secours.
+    const factures = await enregistrerFactureEnFin(db, {
+      owner_id: m.owner_id, dossier_id: m.dossier_id, type: m.type, titre: m.titre, donnees,
+      numero: typeof donnees.numero === "string" ? donnees.numero : null, statut, resultat: resultatFin,
+    });
+    if (factures === null) console.error(`Mission ${m.id} : facture non enregistrée en fin de mission, elle le sera à l'ouverture du dossier.`);
   } finally {
     miseDeCoteEnCours = null;
     if (contexteDeLaMission === contexte) contexteDeLaMission = null;
