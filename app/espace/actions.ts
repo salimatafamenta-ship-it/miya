@@ -844,11 +844,11 @@ export async function ajouterDocumentsDossier(form: FormData) {
   revalidatePath(`/espace/dossiers/${id}`);
 }
 
-/** Mission du robot en cours sur ce dossier (pour l'afficher en direct dans la fiche). */
+/** Mission du robot en cours sur ce dossier (pour l'afficher en direct dans la fiche ; une mission en pause y montre « Reprendre »). */
 export async function missionActiveDuDossier(dossierId: string): Promise<string | null> {
   const { supabase } = await requireUser();
   const { data } = await supabase.from("missions").select("id, statut, donnees, updated_at").eq("dossier_id", dossierId)
-    .in("statut", ["a_valider", "en_attente", "en_cours", "prise_en_main", "besoin_humain"])
+    .in("statut", ["a_valider", "en_attente", "en_cours", "prise_en_main", "besoin_humain", "en_pause"])
     .order("created_at", { ascending: false }).limit(10);
   // Une mission « besoin de vous » que l'opticien a dite réglée (« C'est réglé ») n'est plus active
   const active = ((data ?? []) as { id: string; statut: string; donnees?: unknown; updated_at?: string | null }[]).find((m) => !regleeDite(m));
@@ -1967,19 +1967,48 @@ export async function envoyerCommande(missionId: string, type: (typeof COMMANDES
   const autorise = type === "arreter" || type === "consigne" || type === "pause" || type === "terminer"
     ? ["en_attente", "en_cours", "prise_en_main"].includes(statut)
     : type === "prendre" ? statut === "en_cours" : statut === "prise_en_main";
-  if (!autorise) return { ok: false };
-  const { error } = await supabase.from("commandes_mission").insert({ mission_id: missionId, type, donnees });
+  const { STATUT_EN_PAUSE } = await import("@/lib/mission-pause");
+  // Mission en pause : « Arrêter » la ferme (aucun robot n'y travaille, aucune commande à lui laisser)
+  const arretEnPause = type === "arreter" && statut === STATUT_EN_PAUSE;
+  if (!autorise && !arretEnPause) return { ok: false };
+  // Mission pas encore partie : mise en pause tout de suite (rien n'est fait, le robot ne la prend plus). Avant la
+  // migration « en_pause », ou si le robot vient de la prendre, la commande lui est laissée : il s'arrête au prochain geste.
+  if (type === "pause" && statut === "en_attente" && await mettreEnPauseAvantDepart(supabase, user.id, missionId)) {
+    revalidatePath("/espace/missions");
+    revalidatePath(`/espace/missions/${missionId}`);
+    return { ok: true };
+  }
+  const { error } = arretEnPause ? { error: null }
+    : await supabase.from("commandes_mission").insert({ mission_id: missionId, type, donnees });
   if (!error && type === "arreter") {
     await supabase.from("missions").update({
       statut: "annulee",
       resultat: { raison: "Arrêtée par l’opticien." },
       updated_at: new Date().toISOString(),
-    }).eq("id", missionId).eq("owner_id", user.id).in("statut", ["en_attente", "en_cours", "prise_en_main"]);
+    }).eq("id", missionId).eq("owner_id", user.id).in("statut", ["en_attente", "en_cours", "prise_en_main", STATUT_EN_PAUSE]);
     await fermerTachesDeMission(supabase, user.id, missionId, "La mission a été arrêtée.");
     revalidatePath("/espace/missions");
     revalidatePath(`/espace/missions/${missionId}`);
   }
   return { ok: !error };
+}
+
+/**
+ * « Mettre en pause » d'une mission qui attend encore le robot : elle passe « en_pause » sans que rien soit fait.
+ * Seulement si elle est toujours « en_attente » et de ce magasin. Faux si la base refuse encore « en_pause » ou si le
+ * robot vient de la prendre : la commande lui est alors laissée.
+ */
+async function mettreEnPauseAvantDepart(supabase: Awaited<ReturnType<typeof requireUser>>["supabase"], ownerId: string, missionId: string) {
+  const { STATUT_EN_PAUSE, phrasePause } = await import("@/lib/mission-pause");
+  const { data: m } = await supabase.from("missions").select("donnees, resultat").eq("id", missionId).eq("owner_id", ownerId).maybeSingle();
+  if (!m) return false;
+  const maintenant = new Date().toISOString();
+  const donnees = { ...((m.donnees ?? {}) as Record<string, unknown>), pause_par: "page", pause_le: maintenant };
+  const { data, error } = await supabase.from("missions").update({
+    statut: STATUT_EN_PAUSE, donnees, updated_at: maintenant,
+    resultat: { ...((m.resultat ?? {}) as Record<string, unknown>), raison: phrasePause({ par: "page", repli: false }), pause: "page" },
+  }).eq("id", missionId).eq("owner_id", ownerId).eq("statut", "en_attente").select("id");
+  return !error && !!data?.length;
 }
 
 /** Vue « En direct » : dernier écran du robot + ses étapes (appelée toutes les 2 s par la page). */
@@ -2034,8 +2063,12 @@ export async function etatMission(id: string): Promise<EtatMission | null> {
  */
 export async function relancerMission(id: string) {
   const { supabase, user } = await requireUser();
-  const { data: m } = await supabase.from("missions").select("id, owner_id, statut, instructions, journal, donnees, dossier_id, titre, type, acces_id, autres_acces_ids, document_ids").eq("id", id).maybeSingle();
+  const { data: m } = await supabase.from("missions").select("id, owner_id, statut, instructions, journal, donnees, resultat, dossier_id, titre, type, acces_id, autres_acces_ids, document_ids").eq("id", id).maybeSingle();
   if (!m) return;
+  // Mission en pause (« Reprendre ») : seulement celle de ce magasin ; elle repart d'où elle s'était arrêtée, comme une reprise
+  const { donneesSansMarquePause, pauseDeLaMission, STATUT_EN_PAUSE } = await import("@/lib/mission-pause");
+  const enPause = pauseDeLaMission(m) !== null;
+  if (m.statut === STATUT_EN_PAUSE && m.owner_id !== user.id) return;
   if (m.statut === "pause_budget") {
     const { data: dispo, error } = await createAdminClient().rpc("ia_disponible", { p_owner: user.id, p_operation: m.id });
     const d = (dispo ?? {}) as { installe?: boolean; reste?: number | null };
@@ -2090,7 +2123,9 @@ export async function relancerMission(id: string) {
   const donneesPrevues = (portail ? donneesAvecReglePortail(accord.donnees ?? donneesLues, portail.regle) : null) ?? accord.donnees;
   // Une mission relancée n'est plus « réglée » (« C'est réglé », facture faite) : donnees.reglee est retiré, rien d'autre
   const { donneesSansReglee } = await import("@/lib/missions-reglees");
-  const donnees = donneesSansReglee(donneesPrevues ?? donneesLues) ?? donneesPrevues;
+  const donneesRelance = donneesSansReglee(donneesPrevues ?? donneesLues) ?? donneesPrevues;
+  // Une mission en pause qui repart n'est plus « en pause » : donnees.pause_par et pause_le sont retirés, rien d'autre
+  const donnees = enPause ? donneesSansMarquePause(donneesRelance ?? donneesLues) : donneesRelance;
   // Mission déjà commencée : consulter d'abord l'état réel, ne jamais recommencer un dépôt au résultat incertain.
   // Le statut lu est revérifié : deux reprises simultanées n'en font qu'une.
   const { data: relancee } = await supabase.from("missions").update({
@@ -2099,7 +2134,11 @@ export async function relancerMission(id: string) {
     ...(autres.join() !== autresAvant.join() ? { autres_acces_ids: autres } : {}),
     ...(pieces ? { document_ids: pieces } : {}),
     ...(donnees ? { donnees } : {}),
-  }).eq("id", id).eq("statut", m.statut).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget", "annulee"]).select("id");
+  }).eq("id", id).eq("statut", m.statut).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget", "annulee", STATUT_EN_PAUSE]).select("id");
+  // Une demande de pause restée sans suite ne remet pas en pause la mission qui repart
+  if (relancee?.length && enPause) {
+    await supabase.from("commandes_mission").update({ traite: true }).eq("mission_id", id).eq("type", "pause").eq("traite", false);
+  }
   // Mission relancée : ses anciennes tâches (échec, aide, prise en main) sont fermées, la nouvelle course dira où elle en est
   if (relancee?.length) await fermerTachesDeMission(supabase, user.id, id, "La mission a été relancée.");
   revalidatePath("/espace/missions");

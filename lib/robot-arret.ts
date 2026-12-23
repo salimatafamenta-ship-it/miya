@@ -7,11 +7,12 @@
 // une reprise : journal gardé, « déjà réalisé » dit à l'IA, aucun geste refait (lib/ia/reprise.ts).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { memoriserReprise, type Reprise } from "./ia/reprise";
+import { STATUT_EN_PAUSE } from "./mission-pause";
 
 export type MotifArret = "redemarrage" | "pause" | "pause_poste";
 
-/** Statut d'une mission mise en pause (supabase/migrations/20270119_mission_en_pause.sql). */
-export const STATUT_EN_PAUSE = "en_pause";
+/** Statut d'une mission mise en pause : défini avec ses lectures côté site (lib/mission-pause.ts). */
+export { STATUT_EN_PAUSE };
 /** Statuts d'une mission que le robot est en train de faire : seules celles-là sont mises de côté. */
 export const STATUTS_EN_TRAVAIL = ["en_cours", "prise_en_main"];
 /** Arrêt demandé sans geste sûr atteint (robot coincé dans une attente) : fait depuis l'extérieur de la mission. */
