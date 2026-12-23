@@ -6,7 +6,16 @@ Application WinForms .NET 8 x64, avec WebView2 pour l’espace authentifié. Le 
 
 Sur Windows, préparer .NET 8 SDK, Node 22 x64 vérifié, Inno Setup 6, Chrome et WebView2 Evergreen. Lancer `installer/construire.ps1` avec le chemin du Node signé, son empreinte officielle vérifiée, le chemin d’ISCC, l’origine HTTPS de recette et la version. Le script compile le bundle du robot, embarque Playwright Core et construit l’installateur. Vérifier la signature Authenticode de l’installeur après signature dans la chaîne de publication. La clé privée de signature reste dans cette chaîne. La mise à jour nécessite une clé publique configurée et un manifeste de version signé.
 
-Recetter sur un poste fictif le jumelage par navigateur et le code de récupération, le démarrage sans console, la barre de notification, la reprise des réglages historiques, l’arrêt différé, le redémarrage, la mise à jour et la désinstallation. Tester avec deux postes avant activation. N’employer aucune mission client réelle pour cette recette.
+Recetter sur un poste fictif le jumelage par navigateur et le code de récupération, le démarrage sans console, la barre de notification, la reprise des réglages historiques, l’arrêt et le redémarrage pendant une mission (mission mise de côté, arrêt forcé au bout de 45 s si le robot ne répond pas), la pause pendant une mission, le redémarrage automatique d’un robot bloqué, la réouverture de Miya déjà ouverte, la mise à jour et la désinstallation. Tester avec deux postes avant activation. N’employer aucune mission client réelle pour cette recette.
+
+## Arrêt, pause et robot bloqué
+
+L’opticien n’a jamais besoin du gestionnaire de tâches.
+
+- **Redémarrer, Arrêter, Quitter.** Miya Desktop demande l’arrêt au robot : il met la mission en cours de côté au prochain geste sûr (elle reprendra d’elle-même au prochain démarrage), ferme son Chrome et confirme. Sans confirmation en 45 s, ou si le robot ne répond pas du tout, Miya Desktop arrête elle-même le programme du robot (seulement `robot\node.exe` de l’installation) et les Chrome ouverts avec le profil du robot (`%LOCALAPPDATA%\Miya\chrome-profil`, reconnus par leur ligne de commande). Le Chrome personnel n’est jamais touché. Aucune question « mission à vérifier » ne suit un arrêt fait par Miya. « Quitter » pose une seule question si une mission est en cours.
+- **Mettre en pause, Reprendre.** Pendant une mission, la pause s’applique au prochain geste : la mission passe « En pause » avec ce qui est fait, et repart avec « Reprendre ». « Reprendre » démarre le robot s’il était arrêté.
+- **Robot bloqué.** Si le robot ne donne plus signe de vie depuis 2 minutes, ou s’arrête sans qu’on le lui demande, Miya Desktop le redémarre (au plus 3 fois par heure, puis la phrase « Le robot redémarre mal. Redémarrez l’ordinateur ou contactez-nous. »).
+- **Miya déjà ouverte.** La rouvrir ramène sa fenêtre au premier plan.
 
 ## Retour à l’ancien robot
 
