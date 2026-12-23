@@ -36,6 +36,9 @@ import { fermeturesMissionsReglees } from "@/lib/taches-fermeture";
 import type { TacheTri } from "@/lib/taches-priorite";
 import { BoutonEnvoi } from "@/components/BoutonEnvoi";
 import { EnvoyerApresPreparation } from "@/components/EnvoyerApresPreparation";
+import { EtatEnvoiMiya, PastilleEnvoiMiya } from "@/components/EtatEnvoiMiya";
+import { relancerEnvoi } from "@/app/espace/factures/envoi-miya-actions";
+import { suivreEnvoisMiya } from "@/lib/envoi-par-miya-serveur";
 import { evaluerEnvoi, lireContexteEnvoi, propsBouton, type MissionLue as MissionEnvoi } from "@/lib/envoi-apres-preparation";
 import { estSansEnvoi } from "@/lib/robot-garde";
 import { ListePaginee } from "@/components/ListePaginee";
@@ -134,7 +137,7 @@ function Lignes({ lignes }: { lignes: LigneInfo[] }) {
 }
 
 /** Mission qui attend l'opticien : le motif, l'étape exacte et les commandes qui existent déjà. */
-function MissionBloquee({ b, dossierId }: { b: Blocage; dossierId: string }) {
+function MissionBloquee({ b, dossierId, factureAEnvoyer }: { b: Blocage; dossierId: string; factureAEnvoyer?: string | null }) {
   // Une carte courte : le motif en une phrase (deux lignes au plus), le compte rendu complet de Miya sur demande
   const motif = phraseCourte(b.motif, 180);
   const etape = b.etape ? phraseCourte(b.etape, 140) : null;
@@ -167,9 +170,12 @@ function MissionBloquee({ b, dossierId }: { b: Blocage; dossierId: string }) {
       {b.commandes.includes("valider") && <form action={relancerMission.bind(null, b.id)}>
         <BoutonEnvoi className="btn primaire" attente="Lancement…"><Play size={18} strokeWidth={1.75} aria-hidden />Valider et lancer</BoutonEnvoi>
       </form>}
-      {b.commandes.includes("reprendre") && <form action={relancerMission.bind(null, b.id)}>
+      {/* Mission d'envoi d'une facture déjà faite : la reprise passe par « Relancer l'envoi » (consigne de ne jamais refacturer) */}
+      {b.commandes.includes("reprendre") && (factureAEnvoyer ? <FormulaireActionProtegee action={relancerEnvoi.bind(null, factureAEnvoyer)}
+        libelle="Relancer l’envoi" attente="Relance…" className="envoi-miya-form" bouton="btn secondaire" />
+      : <form action={relancerMission.bind(null, b.id)}>
         <BoutonEnvoi className="btn secondaire" attente="Reprise…"><Play size={18} strokeWidth={1.75} aria-hidden />Reprendre</BoutonEnvoi>
-      </form>}
+      </form>)}
       {/* L'opticien l'a fait lui-même : la carte disparaît, rien n'est relancé (le statut de la mission ne change pas) */}
       {(STATUTS_ARRETES as readonly string[]).includes(b.statut) && <CestRegle dossierId={dossierId} missionId={b.id} titre={sansEmoji(b.titre)} />}
       <Link href={`/espace/missions/${b.id}`} className="btn fantome"><MonitorPlay size={18} strokeWidth={1.75} aria-hidden />Voir l&apos;écran et les étapes</Link>
@@ -185,6 +191,9 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   // Facture brouillon dont le logiciel a donné le numéro (mission terminée) : elle devient émise, et le dossier
   // « Facturé », avant la lecture du dossier et de ses factures
   await confirmerFacturesEmises(supabase, user.id, id);
+  // Factures que Miya doit envoyer elle-même (« À envoyer par Miya sur X ») : leur état, et les tâches qui vont avec
+  // (accès à ajouter, dépôt à vérifier), avant la lecture des tâches. Une lecture impossible ne montre rien de plus.
+  const { etats: etatsEnvoi } = await suivreEnvoisMiya(supabase, user.id, { dossierId: id });
   const { data: d } = await supabase.from("dossiers").select("*").eq("id", id).maybeSingle();
   if (!d) notFound();
 
@@ -348,7 +357,17 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     .filter((b): b is Blocage => !!b);
   // Ce que les champs imposent (commande à passer ou attendue, facture à faire) ; rien tant que Miya travaille en direct
   const selonChamps = idDirect ? null : actionDesChamps({ etape: d.etape, type: d.type, champs: d.champs, pecs: pecs ?? [], factures: factures ?? [] });
-  const action = prochaineAction({ question: question ? sansEmoji(question) : null, blocage: blocages[0], manquants,
+  // La facture que Miya doit envoyer elle-même, la plus récente d'abord : « Miya doit envoyer la facture n° … sur X »
+  const etatMiya = [...(factures ?? [])].sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))
+    .map((f) => etatsEnvoi.get(f.id as string)).find((e) => !!e) ?? null;
+  const envoiMiya = etatMiya?.action ?? null;
+  // La mission arrêtée de cet envoi : l'état de la facture dit mieux ce qui reste (« Miya doit envoyer … », accès, vérification).
+  // Une mission qui attend la réponse de l'opticien garde la priorité (« Miya attend votre réponse sur le dossier »).
+  const missionDeLEnvoi = etatMiya && etatMiya.cas !== "attend_opticien" ? etatMiya.mission?.id ?? null : null;
+  // « Relancer l'envoi » à la place de « Reprendre » sur la carte de la mission arrêtée d'une facture à envoyer
+  const relanceDesMissions = new Map([...etatsEnvoi.values()].filter((e) => e?.cas === "a_envoyer" && e.mission)
+    .map((e) => [e!.mission!.id, e!.factureId] as const));
+  const action = prochaineAction({ question: question ? sansEmoji(question) : null, blocage: blocages.find((b) => b.id !== missionDeLEnvoi) ?? null, manquants, envoiMiya,
     etapeSuivante: suivante && !suivante.blocage ? suivante.libelle : null, premiereTache: taches[0]?.titre ?? null,
     selonChamps, etape: d.etape, factures: factures ?? [] });
   // « Facture déjà faite dans le logiciel » : numéro rendu par la dernière mission de facturation, date du jour
@@ -537,7 +556,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
         </div>
       </details>}
 
-      {blocages.slice(0, 3).map((b) => <MissionBloquee key={b.id} b={b} dossierId={d.id} />)}
+      {blocages.slice(0, 3).map((b) => <MissionBloquee key={b.id} b={b} dossierId={d.id} factureAEnvoyer={relanceDesMissions.get(b.id) ?? null} />)}
       {envois.map((p) => <EnvoyerApresPreparation key={p.missionId} {...p} compact />)}
 
       <OngletsDossier sousDossiers={sousDossiers?.length ?? 0} />
@@ -579,7 +598,8 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
           </dl>
         </div>
         {question ? <VersOnglet onglet="conversation" saisie className="btn primaire">Répondre à Miya</VersOnglet>
-          : action.cible === "documents" ? <VersOnglet onglet="documents" className="btn primaire">Ajouter le document</VersOnglet> : null}
+          : action.cible === "documents" ? <VersOnglet onglet="documents" className="btn primaire">Ajouter le document</VersOnglet>
+          : action.cible === "facturation" ? <VersOnglet onglet="facturation" className="btn secondaire">Voir la facture</VersOnglet> : null}
       </section>
 
       <div className="vue-colonnes" data-section-dossier="vue-ensemble">
@@ -803,12 +823,17 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
           const envoi = envoiMutuelle(f.details);
           const aFacturerSur = plateformeAFacturer(f);
           const portail = factureParPortailOpticien(f.details) ? (f.details as { portail?: { accord?: string; date_delivrance?: string; montant?: number | null } }).portail ?? {} : null;
+          // Facture que Miya doit envoyer elle-même : son état remplace « Pas encore envoyée » (jamais dans votre liste)
+          const parMiya = f.id ? etatsEnvoi.get(f.id as string) ?? null : null;
+          const envoiPrepare = parMiya?.cas === "preparee" ? envois.find((p) => p.missionId === parMiya.mission?.id) : null;
           return <div key={f.id ?? f.numero} className="facture-fiche">
             <div className="facture-tete">
               <strong>{f.numero}</strong>
-              <span className={`chip ${{ payee: "succes", en_retard: "attention", payee_partiel: "attention" }[f.statut as string] ?? ""}`}>{aFacturerSur ? `À facturer sur ${aFacturerSur}` : f.statut === "emise" && factureNonEnvoyee([f]) ? "Pas encore envoyée" : FACTURE_STATUT[f.statut] ?? f.statut}</span>
+              {parMiya ? <PastilleEnvoiMiya etat={parMiya} />
+                : <span className={`chip ${{ payee: "succes", en_retard: "attention", payee_partiel: "attention" }[f.statut as string] ?? ""}`}>{aFacturerSur ? `À facturer sur ${aFacturerSur}` : f.statut === "emise" && factureNonEnvoyee([f]) ? "Pas encore envoyée" : FACTURE_STATUT[f.statut] ?? f.statut}</span>}
               <small className="muted">{aCompleter ? MONTANT_A_COMPLETER : euro(f.montant_ttc)} · payé {euro(f.montant_paye)}</small>
             </div>
+            {parMiya && <EtatEnvoiMiya etat={parMiya} aujourdhui={aujourdhui} envoyer={envoiPrepare ? <EnvoyerApresPreparation {...envoiPrepare} compact /> : undefined} />}
             {/* Sans montant connu (facture faite dans le logiciel), aucun « payé X sur 0,00 € » */}
             <Lignes lignes={etapesFacture(f, {
               paiements: (paiements ?? []).filter((p) => p.facture_id === f.id),
@@ -833,7 +858,8 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
               </FormulaireAFacturer>
             </details>}
             {/* Facture enregistrée depuis le logiciel, pas encore envoyée : l'opticien indique l'envoi */}
-            {f.id && !aFacturerSur && !portail && f.statut !== "annulee" && (f.details as { envoi_mutuelle?: string } | null)?.envoi_mutuelle === "a_faire" && <details className="facture-confirmer facture-envoyee">
+            {/* Après « Miya dit l'avoir déposée », c'est « C'est déposé » qui l'enregistre */}
+            {f.id && !aFacturerSur && !portail && f.statut !== "annulee" && parMiya?.cas !== "a_verifier" && (f.details as { envoi_mutuelle?: string } | null)?.envoi_mutuelle === "a_faire" && <details className="facture-confirmer facture-envoyee">
               <summary>Envoyée à la mutuelle</summary>
               <FormulaireActionProtegee action={marquerFactureEnvoyee.bind(null, id, f.id)} libelle="Enregistrer l’envoi" attente="Enregistrement…">
                 <label>Date d’envoi

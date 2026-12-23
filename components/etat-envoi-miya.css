@@ -1,0 +1,29 @@
+/* Facture que Miya doit envoyer elle-même : la phrase et les boutons sous la pastille (fiche du dossier, page Factures) */
+.envoi-miya { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 8px 0 4px; }
+.envoi-miya-detail { margin: 0; font-size: 14px; line-height: 1.45; }
+.envoi-miya-ligne { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; font-size: 14px; }
+.envoi-miya-pastille { white-space: normal; text-align: left; }
+.envoi-miya-form .action-protegee-champs { display: flex; flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: 10px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.envoi-miya-form .action-protegee-champs > .btn { margin: 0; }
+.envoi-miya-form label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.envoi-miya-form .action-protegee-info, .envoi-miya-form .error { margin: 6px 0 0; font-size: 13px; }
+.envoi-miya-verifier { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; }
+
+/* Page Factures : version courte, dans la colonne Statut */
+.envoi-miya-court { gap: 4px; margin: 6px 0 0; }
+.envoi-miya-court .envoi-miya-ligne { font-size: 13px; }
+.envoi-miya-court a:not(.btn) { font-size: 13px; }
+
+@media (max-width: 640px) {
+  .envoi-miya-verifier { flex-direction: column; align-items: stretch; }
+  .envoi-miya-form .action-protegee-champs { flex-direction: column; align-items: stretch; }
+}
+.table-factures td.facture-envoi-miya { min-width: 170px; white-space: normal; }
+/* Téléphone (tableau en cartes) : la pastille et le bouton restent ensemble, alignés à droite du libellé « Statut » */
+@media (max-width: 900px) {
+  table.cartes-mobile td.facture-envoi-miya .facture-envoi-miya-bloc { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
+  table.cartes-mobile td.facture-envoi-miya .envoi-miya { align-items: flex-end; }
+}
+
+/* Carte de la mission arrêtée (fiche du dossier) : « Relancer l'envoi » à la taille des autres boutons */
+.blocage-mission .actions-ligne > .envoi-miya-form { flex: 0 0 auto; }

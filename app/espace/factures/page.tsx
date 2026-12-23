@@ -2,7 +2,9 @@ import Link from "next/link";
 import { ArrowLeft, Bell, ChartNoAxesColumn, Plus, Receipt } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { ajouterPaiement } from "../actions";
-import { factureNonEnvoyee, MONTANT_A_COMPLETER, montantACompleter, partInconnue, plateformeAFacturer } from "@/lib/facture-logiciel";
+import { factureNonEnvoyee, jourParis, MONTANT_A_COMPLETER, montantACompleter, partInconnue, plateformeAFacturer } from "@/lib/facture-logiciel";
+import { suivreEnvoisMiya } from "@/lib/envoi-par-miya-serveur";
+import { EtatEnvoiMiya, PastilleEnvoiMiya } from "@/components/EtatEnvoiMiya";
 import { confirmerFacturesEmises } from "@/lib/facture-emission";
 import { ecartAVerifier, raisonACompleter } from "@/lib/montants-facture";
 import "./factures.css";
@@ -21,6 +23,9 @@ export default async function FacturesPage() {
   // Factures faites par Miya « Montant à compléter » : complétées dès que les montants sont connus (lus sur la facture par
   // la mission, ou fiche du dossier), avant la lecture ; une erreur n'empêche pas l'affichage
   await confirmerFacturesEmises(supabase, user.id).catch(() => 0);
+  // Factures que Miya doit envoyer elle-même : leur état (« À envoyer par Miya sur X »…) et les tâches qui vont avec
+  const { etats: etatsEnvoi } = await suivreEnvoisMiya(supabase, user.id);
+  const aujourdhui = jourParis(new Date());
   const { data: factures, error } = await supabase.from("factures")
     .select("id, dossier_id, numero, client_nom, date_emission, echeance, montant_ttc, part_secu, part_mutuelle, reste_a_charge, montant_paye, statut, details")
     .order("date_emission", { ascending: false }).limit(200);
@@ -101,7 +106,12 @@ export default async function FacturesPage() {
                     <td className="montant">{partInconnue(f.details, f.reste_a_charge, "reste_a_charge") ? "—" : euros(f.reste_a_charge)}</td>
                   </>}
                   <td className="montant">{euros(f.montant_paye)}</td>
-                  <td><span className={`chip ${factureNonEnvoyee([f]) ? "" : TON[f.statut] ?? ""}`}>{plateformeAFacturer(f) ? `À facturer sur ${plateformeAFacturer(f)}` : ["emise", "en_retard"].includes(f.statut) && factureNonEnvoyee([f]) ? "Pas encore envoyée" : STATUTS[f.statut] ?? f.statut}</span></td>
+                  {/* Facture que Miya doit envoyer elle-même : son état et son bouton, jamais « À facturer sur … » */}
+                  {etatsEnvoi.get(f.id) ? <td className="facture-envoi-miya"><div className="facture-envoi-miya-bloc">
+                    <PastilleEnvoiMiya etat={etatsEnvoi.get(f.id)!} />
+                    <EtatEnvoiMiya etat={etatsEnvoi.get(f.id)!} aujourdhui={aujourdhui} compact />
+                  </div></td>
+                  : <td><span className={`chip ${factureNonEnvoyee([f]) ? "" : TON[f.statut] ?? ""}`}>{plateformeAFacturer(f) ? `À facturer sur ${plateformeAFacturer(f)}` : ["emise", "en_retard"].includes(f.statut) && factureNonEnvoyee([f]) ? "Pas encore envoyée" : STATUTS[f.statut] ?? f.statut}</span></td>}
                   <td>
                     {f.statut === "brouillon" ? <span className="vide">À confirmer dans le logiciel</span> : f.statut !== "payee" && f.statut !== "annulee" ? (
                       <details className="encaissement-detail"><summary>Encaisser</summary><form action={ajouterPaiement} className="encaisser">

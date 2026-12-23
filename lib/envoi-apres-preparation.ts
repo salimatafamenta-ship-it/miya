@@ -214,6 +214,21 @@ export function dossierAvance(m: MissionLue, principale: string | null, c: Conte
   return null;
 }
 
+/** Ce qu'une facture déjà faite dans le logiciel a déjà fait : la vente et la facture (jamais refaites). */
+const DEJA_FAIT_PAR_LA_FACTURE = new Set(["auto.facture", "auto.vente"]);
+
+/**
+ * Envoi seul (la facture n° … existe déjà) : la vente et la facture ne sont ni affichées dans « Ce que Miya fera » ni
+ * validées par le clic ; l'opération principale devient l'envoi de la facture. Sans envoi seul, rien ne change.
+ */
+function sansCeQuiEstFait(d: { principale: string | null; lignes: LigneEnvoi[]; precises: boolean }, envoiSeul?: string | null) {
+  if (!envoiSeul) return d;
+  const lignes = d.lignes.filter((l) => !DEJA_FAIT_PAR_LA_FACTURE.has(l.operation));
+  const principale = d.principale && DEJA_FAIT_PAR_LA_FACTURE.has(d.principale)
+    ? (lignes.some((l) => l.operation === "auto.envoi_facture") ? "auto.envoi_facture" : null) : d.principale;
+  return { principale, lignes, precises: d.precises };
+}
+
 /**
  * La mission peut-elle repartir pour envoyer ? Terminée, préparée sans envoi, sans trace d'envoi, pas déjà envoyée
  * par ce bouton, dossier qui n'a pas avancé, et au moins l'opération principale permise par le magasin.
@@ -227,7 +242,7 @@ export function evaluerEnvoi(m: MissionLue, c: ContexteEnvoi): Evaluation {
   if (c.illisible) {
     return { cas: "bloque", aVous: [], raison: "Impossible de vérifier le dossier et vos autorisations pour l’instant : Miya n’envoie rien. Réessayez dans un instant." };
   }
-  const { principale, lignes, precises } = decisionsPourEnvoi(m, c);
+  const { principale, lignes, precises } = sansCeQuiEstFait(decisionsPourEnvoi(m, c), c.envoiSeul);
   const aVous = lignes.filter((l) => l.decision === "jamais").map((l) => l.operation);
   const bloque = (raison: string): Evaluation => ({ cas: "bloque", raison, aVous });
   if (texte(demandeTache(d)?.resultat) === "analyser") {

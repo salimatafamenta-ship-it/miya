@@ -228,7 +228,16 @@ test("« Envoyer » d'une facture préparée déjà faite dans le logiciel : la 
   // Sans le n° de la facture à envoyer : refusé comme avant (une facture est émise, le n° noté passe pour un dépôt)
   assert.equal(evaluerEnvoi(m, c).cas, "bloque");
   // La facture déjà faite que Miya doit envoyer : la mission peut repartir, son n° n'est pas pris pour un dépôt
-  assert.equal(evaluerEnvoi(m, { ...c, envoiSeul: "F-900" }).cas, "pret");
+  const pret = evaluerEnvoi(m, { ...c, envoiSeul: "F-900" });
+  assert.equal(pret.cas, "pret");
+  // La facture et la vente sont déjà faites : ni affichées dans « Ce que Miya fera », ni validées par le clic
+  const ops = pret.cas === "pret" ? pret.lignes.map((l) => l.operation) : [];
+  assert.ok(!ops.includes("auto.facture") && !ops.includes("auto.vente"));
+  assert.ok(ops.includes("auto.envoi_facture"));
+  assert.ok(pret.cas === "pret" && !pret.accordees.includes("auto.facture"));
+  // « Je m'en occupe » pour l'envoi : Miya n'envoie pas (la facture faite ne masque pas ce choix)
+  const moi = { connaissances: { ...parametres.connaissances, "auto.envoi_facture": { valeur: "Jamais Miya" } } };
+  assert.equal(evaluerEnvoi(m, { ...c, parametres: moi, envoiSeul: "F-900" }).cas, "bloque");
   assert.equal(traceDEnvoi({ numero: "F-900" }, {}, "F-900"), null);
   assert.match(traceDEnvoi({ numero: "PEC-12" }, {}, "F-900") ?? "", /numéro de dépôt/);
   assert.equal(traceDEnvoi({}, { gestes_faits: [{ operations: ["auto.facture"], le: "x" }] }, "F-900"), null);
