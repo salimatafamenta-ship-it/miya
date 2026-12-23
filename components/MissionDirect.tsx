@@ -7,6 +7,7 @@ import Link from "next/link";
 import { envoyerCommande, etatMission, relancerMission, type EtatMission } from "@/app/espace/actions";
 import { libelleMissionPrevue } from "@/app/espace/missions/prevue-actions";
 import { ConfirmationMission } from "@/app/espace/missions/ConfirmationMission";
+import { LIBELLE_EN_PAUSE, PAUSE_DEMANDEE, pauseDeLaMission, phrasePause, STATUT_EN_PAUSE } from "@/lib/mission-pause";
 
 const STATUT: Record<string, string> = {
   a_valider: "À valider", en_attente: "Miya se prépare…", en_cours: "En direct — Miya travaille",
@@ -14,6 +15,7 @@ const STATUT: Record<string, string> = {
   besoin_humain: "Miya a besoin de vous",
   attente_document: "En attente d'un document",
   pause_budget: "En pause : plafond de dépense atteint",
+  [STATUT_EN_PAUSE]: LIBELLE_EN_PAUSE,
 };
 const ACTIF = ["en_attente", "en_cours", "prise_en_main"];
 const LARGEUR_ROBOT = 1280; // résolution de l'écran du robot
@@ -35,6 +37,8 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
   const [doubleClic, setDoubleClic] = useState(false);
   // « Je valide ? » d'une ancienne mission en attente : la réponse se donne par « Valider » / « Ne pas valider », pas par « Reprendre »
   const [attenteConfirmation, setAttenteConfirmation] = useState(false);
+  // « Mettre en pause » envoyé pendant que Miya travaille : réponse tout de suite, jusqu'à ce qu'elle soit en pause
+  const [pauseDemandee, setPauseDemandee] = useState(false);
   const verrouCommande = useRef(false);
   const clicDiffere = useRef<ReturnType<typeof setTimeout> | null>(null);
   const zone = useRef<HTMLDivElement>(null);
@@ -49,6 +53,19 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
     libelleMissionPrevue(id).then((l) => { if (active) setPrevue(l); }).catch(() => { /* puce « À valider » gardée */ });
     return () => { active = false; };
   }, [id, etat.statut]);
+
+  useEffect(() => {
+    if (!ACTIF.includes(etat.statut) || etat.statut === "prise_en_main") setPauseDemandee(false);
+  }, [etat.statut]);
+  // Pause pas prise en compte après 90 s (robot d'une ancienne version, ou très occupé) : le bouton revient
+  const [pauseSansEffet, setPauseSansEffet] = useState(false);
+  useEffect(() => {
+    if (!pauseDemandee) return;
+    setPauseSansEffet(false);
+    const minuteur = setTimeout(() => { setPauseDemandee(false); setPauseSansEffet(true); }, 90_000);
+    return () => clearTimeout(minuteur);
+  }, [pauseDemandee]);
+  useEffect(() => { if (!ACTIF.includes(etat.statut)) setPauseSansEffet(false); }, [etat.statut]);
 
   useEffect(() => {
     if (!ACTIF.includes(etat.statut)) return;
@@ -150,7 +167,9 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
   const retourFormation = etat.tacheFormationId;
   const controle = aLaMain ? "Vous contrôlez le navigateur" : etat.statut === "en_cours" ? "Miya contrôle le navigateur" : null;
   const r = etat.resultat as { resume?: string; numero?: string; raison?: string; erreur?: string };
-  const reprenable = ["echec", "besoin_humain", "attente_document", "pause_budget", "annulee"].includes(etat.statut);
+  // Mission en pause (ou son repli « besoin de vous » avant la mise à jour de la base) : « Reprendre » et « Arrêter »
+  const pause = pauseDeLaMission(etat);
+  const reprenable = ["echec", "besoin_humain", "attente_document", "pause_budget", "annulee", STATUT_EN_PAUSE].includes(etat.statut);
   const reprendre = async () => {
     if (envoi) return;
     setEnvoi(true);
@@ -163,6 +182,17 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
       setErreurCommande("Impossible de relancer la reprise pour le moment.");
     } finally {
       setEnvoi(false);
+    }
+  };
+  const mettreEnPause = async () => {
+    // Pendant une prise en main, la pause garde son rôle : elle met la session en pause
+    const pendantLeTravail = etat.statut !== "prise_en_main";
+    if (!(await commande("pause"))) return;
+    if (pendantLeTravail) setPauseDemandee(true);
+    // Mission pas encore partie : elle est déjà en pause
+    if (etat.statut === "en_attente") {
+      const suivant = await etatMission(id).catch(() => null);
+      if (suivant) setEtat(suivant);
     }
   };
   const arreter = async () => {
@@ -181,7 +211,7 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
           <p className="page-sous actions-ligne">
             {etat.statut === "en_cours" && <span className="point-actif" aria-hidden />}
             {formation && <span className="chip">Démonstration</span>}
-            <span className={`chip ${aLaMain ? "attention" : etat.statut === "terminee" ? "succes" : etat.statut === "echec" ? "danger" : ""}`} title={prevue ?? undefined}>{prevue ? "Prévue" : STATUT[etat.statut] ?? etat.statut}</span>
+            <span className={`chip ${aLaMain ? "attention" : etat.statut === "terminee" ? "succes" : etat.statut === "echec" ? "danger" : ""}`} title={prevue ?? undefined}>{prevue ? "Prévue" : pause ? LIBELLE_EN_PAUSE : pauseDemandee ? "Mise en pause…" : STATUT[etat.statut] ?? etat.statut}</span>
           </p>
           {controle && <p className="muted live-controle" role="status">{controle}</p>}
         </div>
@@ -190,19 +220,19 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
             <button className="btn primaire" disabled={envoi} onClick={() => commande("prendre")}><Hand size={18} strokeWidth={1.75} aria-hidden />Prendre la main</button>
           )}
           {aLaMain && <button className="btn primaire" disabled={envoi} onClick={() => commande("rendre")}>Rendre la main</button>}
-          {ACTIF.includes(etat.statut) && (
-            <button className="btn secondaire" disabled={envoi} onClick={() => commande("pause")}><Pause size={16} strokeWidth={1.75} aria-hidden />Mettre en pause</button>
+          {ACTIF.includes(etat.statut) && !pauseDemandee && (
+            <button className="btn secondaire" disabled={envoi} onClick={mettreEnPause}><Pause size={16} strokeWidth={1.75} aria-hidden />Mettre en pause</button>
           )}
           {ACTIF.includes(etat.statut) && formation && (
             <button className="btn secondaire" disabled={envoi} onClick={() => commande("terminer")}><CheckCircle2 size={16} strokeWidth={1.75} aria-hidden />Terminer l’apprentissage</button>
           )}
-          {ACTIF.includes(etat.statut) && (
-            <button className="btn secondaire" disabled={envoi} onClick={arreter}><Square size={16} strokeWidth={1.75} aria-hidden />Arrêter</button>
-          )}
           {reprenable && !attenteConfirmation && (
             <button className="btn primaire" disabled={envoi} onClick={reprendre}>
-              <Play size={16} strokeWidth={1.75} aria-hidden />Reprendre d’où on s’est arrêté
+              <Play size={16} strokeWidth={1.75} aria-hidden />{pause ? "Reprendre" : "Reprendre d’où on s’est arrêté"}
             </button>
+          )}
+          {(ACTIF.includes(etat.statut) || etat.statut === STATUT_EN_PAUSE) && (
+            <button className="btn secondaire" disabled={envoi} onClick={arreter}><Square size={16} strokeWidth={1.75} aria-hidden />Arrêter</button>
           )}
           <button type="button" className="icone-btn" aria-label={journalOuvert ? "Masquer le journal" : "Afficher le journal"} title={journalOuvert ? "Masquer le journal" : "Afficher le journal"}
             aria-expanded={journalOuvert} aria-controls="journal-miya-live" onClick={() => setJournalOuvert(!journalOuvert)}>
@@ -216,6 +246,11 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
         </div>
       </header>
       {erreurCommande && <p className="error" role="alert">{erreurCommande}</p>}
+      {pauseDemandee && !pause && <p className="notice" role="status">{PAUSE_DEMANDEE}</p>}
+      {pauseSansEffet && !pauseDemandee && ACTIF.includes(etat.statut) && (
+        <p className="notice attention" role="status">Miya ne s'est pas encore mise en pause. Vous pouvez réessayer, ou arrêter la mission.</p>
+      )}
+      {pause && <p className="notice" role="status"><strong>{LIBELLE_EN_PAUSE}.</strong> {phrasePause(pause)}</p>}
       {erreurActualisation && <p className="notice attention" role="status">L’actualisation a échoué. Vérifiez la connexion avant d’intervenir.</p>}
 
       {etat.robotAbsent === "local" && (
