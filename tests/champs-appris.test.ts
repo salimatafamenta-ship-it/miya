@@ -162,12 +162,16 @@ test("conversation : l'opticien peut changer n'importe quel champ par son messag
 test("branchements : la lecture d'un document et la conversation passent par champsAppris", () => {
   const run = readFileSync(new URL("../lib/agents/run.ts", import.meta.url), "utf8");
   assert.match(run, /const avecDocument = fichiers\.length > 0;/);
-  assert.match(run, /champsAppris\(dos\?\.champs, listeChamps, \(output\.champs_dossier \?\? \[\]\) as ChampAppris\[\],\s+avecDocument \? "dans le document" : "par l'assistant", \{ garderSaisies: !avecDocument \}\)/);
-  assert.match(run, /champs: champsLus,/);
+  // Champs relus juste avant d'écrire, écriture seulement si le dossier n'a pas bougé (lib/champs-ecriture.ts)
+  assert.match(run, /ecrireSurChampsRelus\(db, ownerId, dossierId, \(champs\) =>/);
+  assert.match(run, /champsAppris\(champs, listeChamps, \(output\.champs_dossier \?\? \[\]\) as ChampAppris\[\],\s+avecDocument \? "dans le document" : "par l'assistant", \{ garderSaisies: !avecDocument \}\)/);
+  assert.match(run, /maj: Object\.keys\(lus\.ecrire\)\.length \? \{ champs: lus\.champs, resume \} : null/);
   assert.match(run, /texte: \[String\(output\.observation \?\? ""\), \.\.\.notes\]/);
+  assert.doesNotMatch(run, /champs: champsLus/);
   const com = readFileSync(new URL("../lib/agents/commentaire.ts", import.meta.url), "utf8");
+  assert.match(com, /ecrireSurChampsRelus\(db, ownerId, dossierId, \(champsFrais\) =>/);
   assert.match(com, /champsAppris\(champsFrais, listeChamps, r\.champs_a_modifier,\s+"dans votre message", \{ parOpticien: true \}\)/);
-  assert.match(com, /maj\.champs = champsDuMessage;/);
+  assert.doesNotMatch(com, /update\(maj\)/);
   assert.match(com, /Champs : \$\{JSON\.stringify\(champsPourAssistant\(d\.champs\)\)\}/);
   const page = readFileSync(new URL("../app/espace/dossiers/[id]/page.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(page, /peut encore la remplacer/);

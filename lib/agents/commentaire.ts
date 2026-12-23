@@ -6,6 +6,7 @@ import { z } from "zod";
 import { ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
 import { champsActifs } from "@/lib/champs-dossier-serveur";
 import { champsAppris, champsPourAssistant, clesPourAssistant } from "@/lib/champs-appris";
+import { CHAMPS_NON_NOTES_MESSAGE, ecrireSurChampsRelus } from "@/lib/champs-ecriture";
 import { accesDeLaTacheDuMoment, autresALaReprise, missionDepuisSavoir } from "@/lib/savoirs";
 import { chercherAcces } from "@/lib/missions";
 import { messageAccesManquant } from "@/lib/versions-action";
@@ -218,33 +219,36 @@ export async function reagirAuCommentaire(
   }
 
   // Champs, étape, tâches : ce que le commentaire dit clairement
-  const maj: Record<string, unknown> = { updated_at: new Date().toISOString() };
-  if (r.nouvelle_etape && r.nouvelle_etape !== d.etape) maj.etape = r.nouvelle_etape;
-  // Les champs sont relus juste avant d'écrire : la réponse de l'IA prend plusieurs secondes, pendant lesquelles
-  // l'opticien a pu enregistrer des informations, le suivi de la vente ou changer de tâche
-  let champsFrais: unknown = d.champs;
-  if (r.champs_a_modifier.some((c) => c.valeur.trim()) || typeof maj.etape === "string") {
-    const { data: relu } = await db.from("dossiers").select("champs").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
-    if (relu) champsFrais = relu.champs;
-  }
-  // Ce que l'opticien écrit dans son message est SA valeur : elle s'écrit, même sur une valeur saisie avant dans la
-  // fiche, et elle est marquée comme saisie par lui
-  const { ecrire: appris, notes: gardees, champs: champsDuMessage } = champsAppris(champsFrais, listeChamps, r.champs_a_modifier,
-    "dans votre message", { parOpticien: true });
-  if (Object.keys(appris).length) maj.champs = champsDuMessage;
-  // Étape changée sur un dossier qui a une vente : noté (la fiche propose la tâche qui entre à cette étape), et la
-  // réponse le propose en une phrase. Miya ne lance rien elle-même : l'opticien choisit « Changer de tâche ».
+  const nouvelleEtape = r.nouvelle_etape && r.nouvelle_etape !== d.etape ? r.nouvelle_etape : null;
   let proposition = "";
-  if (typeof maj.etape === "string") {
-    const champsNotes = champsAvecEtapeChangee(maj.champs ?? champsFrais, d.etape as string | null, maj.etape, "conversation", new Date());
-    if (champsNotes) {
-      maj.champs = champsNotes;
-      const p = propositionTache(champsNotes, maj.etape, await departsDuMagasin(ownerId));
-      if (p) proposition = phraseProposition(p, ETAPE_LIBELLE[maj.etape] ?? maj.etape);
-    }
+  if (r.champs_a_modifier.some((c) => c.valeur.trim()) || nouvelleEtape) {
+    // Les champs sont relus juste avant d'écrire (la réponse de l'IA prend plusieurs secondes, pendant lesquelles
+    // l'opticien a pu enregistrer des informations, le suivi de la vente ou changer de tâche), et l'écriture ne passe
+    // que si le dossier n'a pas bougé depuis : sinon relu et recalculé, rien d'écrit entre-temps n'est perdu
+    const ecriture = await ecrireSurChampsRelus(db, ownerId, dossierId, (champsFrais) => {
+      // Ce que l'opticien écrit dans son message est SA valeur : elle s'écrit, même sur une valeur saisie avant dans la
+      // fiche, et elle est marquée comme saisie par lui
+      const { ecrire: appris, notes, champs: champsDuMessage } = champsAppris(champsFrais, listeChamps, r.champs_a_modifier,
+        "dans votre message", { parOpticien: true });
+      let champs: Record<string, unknown> | null = Object.keys(appris).length ? champsDuMessage : null;
+      // Étape changée sur un dossier qui a une vente : noté (la fiche propose la tâche qui entre à cette étape), et la
+      // réponse le propose en une phrase. Miya ne lance rien elle-même : l'opticien choisit « Changer de tâche ».
+      const champsNotes = nouvelleEtape ? champsAvecEtapeChangee(champs ?? champsFrais, d.etape as string | null, nouvelleEtape, "conversation", new Date()) : null;
+      if (champsNotes) champs = champsNotes;
+      const maj = { ...(champs ? { champs } : {}), ...(nouvelleEtape ? { etape: nouvelleEtape } : {}) };
+      return { maj: Object.keys(maj).length ? maj : null, resultat: { notes, champsNotes } };
+    });
+    if (ecriture.ok) {
+      if (ecriture.resultat.notes.length) await dire(ecriture.resultat.notes.join("\n"));
+      if (ecriture.ecrit && nouvelleEtape && ecriture.resultat.champsNotes) {
+        const p = propositionTache(ecriture.resultat.champsNotes, nouvelleEtape, await departsDuMagasin(ownerId));
+        if (p) proposition = phraseProposition(p, ETAPE_LIBELLE[nouvelleEtape] ?? nouvelleEtape);
+      }
+      if (!ecriture.ecrit) await db.from("dossiers").update({ updated_at: new Date().toISOString() }).eq("id", dossierId).eq("owner_id", ownerId);
+    } else if (ecriture.raison !== "absent") await dire(CHAMPS_NON_NOTES_MESSAGE);
+  } else {
+    await db.from("dossiers").update({ updated_at: new Date().toISOString() }).eq("id", dossierId).eq("owner_id", ownerId);
   }
-  await db.from("dossiers").update(maj).eq("id", dossierId).eq("owner_id", ownerId);
-  if (gardees.length) await dire(gardees.join("\n"));
   // Au plus UNE tâche par réponse, rattachée à ce dossier, sans reprendre une tâche déjà ouverte du dossier ;
   // « Pour information » sauf si l'opticien a demandé un rappel (lib/taches-conversation.ts)
   // « C'est réglé » dit dans la conversation : pas de nouvelle tâche pour ça
