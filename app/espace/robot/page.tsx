@@ -32,7 +32,7 @@ export default async function RobotPage() {
   const site = process.env.NEXT_PUBLIC_SITE_URL ?? `https://${h.get("host")}`;
   const commande = `powershell -ExecutionPolicy Bypass -Command "irm ${site}/robot/installer.ps1 | iex"`;
 
-  const recetteDesktop = "https://github.com/salimatafamenta-ship-it/miya/releases/download/desktop-recette-2026-12-07";
+  const recetteDesktop = "https://github.com/salimatafamenta-ship-it/miya/releases/download/desktop-recette-2026-12-23";
   const nouveaux = installations?.filter((p) => Boolean(p.version_desktop)).length ?? 0;
   const quand = (iso: string) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" }).format(new Date(iso));
 
@@ -75,6 +75,7 @@ export default async function RobotPage() {
           </>}
           {!!installations && <span className="muted">{nouveaux} poste{nouveaux === 1 ? "" : "s"} avec Desktop</span>}
         </div>
+        {!publication && <p className="muted">Déjà installée ? Ouvrez l’installateur : il met Miya à jour et garde Google, vos sites connectés et vos réglages.</p>}
         {publication
           ? <details className="depliable"><summary>Guide d’installation et empreinte technique</summary><div className="depliable-corps">
             <ol>
