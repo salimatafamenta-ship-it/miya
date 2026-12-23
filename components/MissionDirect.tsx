@@ -200,7 +200,7 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
             <button className="btn secondaire" disabled={envoi} onClick={arreter}><Square size={16} strokeWidth={1.75} aria-hidden />Arrêter</button>
           )}
           {reprenable && !attenteConfirmation && (
-            <button className="btn primaire" disabled={envoi} onClick={reprendre}>
+            <button className="btn secondaire" disabled={envoi} onClick={reprendre}>
               <Play size={16} strokeWidth={1.75} aria-hidden />Reprendre d’où on s’est arrêté
             </button>
           )}

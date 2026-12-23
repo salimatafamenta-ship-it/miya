@@ -9,7 +9,7 @@ import { genererPdf } from "@/lib/pdf";
 import type { Fichier } from "@/lib/agents/run";
 import { choisirAcces, marquerNonUtilises, reponsesDesFiches, siteNomme, type AccesChoisi, type AccesConnu } from "@/lib/versions-action";
 import { preparerFacture } from "@/lib/facture-emission";
-import { regleeDite } from "@/lib/fiche-dossier";
+import { regleeEnregistree } from "@/lib/fiche-dossier";
 import { blocAutorisations, gardeMission, messageDejaEnCours, messagePecDejaEnvoyee, missionMemeOperation, operationDuType, pecDejaEnvoyee, STATUTS_EN_COURS } from "@/lib/garde-mission";
 
 type TypeAcces = "logiciel" | "portail_mutuelle" | "verrier";
@@ -62,10 +62,10 @@ export async function missionEnCoursDuDossier(
 ): Promise<string | null> {
   const { data } = await db.from("missions").select("id, type, statut, donnees, updated_at")
     .eq("owner_id", ownerId).eq("dossier_id", dossierId).in("statut", [...STATUTS_EN_COURS]);
-  // Une mission arrêtée que l'opticien a dite réglée (« C'est réglé ») ne bloque plus une nouvelle opération. Les
-  // réglages par l'étape du dossier ne sont pas écartés ici : lib/attente.ts relancerait encore la mission à l'arrivée
-  // d'un document, à côté de la nouvelle.
-  return missionMemeOperation((data ?? []).filter((m) => !regleeDite(m)), cible);
+  // Une mission que l'opticien a dite réglée (« C'est réglé », facture faite : donnees.reglee encore valable, quel que
+  // soit son statut) ne bloque plus une nouvelle opération : elle ne repart plus toute seule (lib/attente.ts). Les
+  // réglages par l'étape du dossier ne sont pas écartés ici (aucune marque dans la mission).
+  return missionMemeOperation((data ?? []).filter((m) => !regleeEnregistree(((m.donnees ?? {}) as Record<string, unknown>).reglee, m.updated_at as string | null)), cible);
 }
 
 /**

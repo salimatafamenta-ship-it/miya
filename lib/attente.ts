@@ -2,6 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { instructionsDeReprise } from "./reprise-mission";
 import { missionARelancer } from "./reprise-document";
+import { regleeEnregistree } from "./fiche-dossier";
 import { creerTache, fermerTachesDeMission } from "./taches-ecriture";
 
 type Attente = { documents: string[]; raison?: string; depuis: string; etape_avant?: string; mission_id?: string; relances?: number };
@@ -27,12 +28,15 @@ export async function reprendreSiDocument(db: SupabaseClient, dossierId: string,
   await db.from("taches").update({ statut: "fait" }).eq("dossier_id", dossierId).eq("statut", "a_faire").or("titre.like.📄 Document manquant%,titre.like.Document manquant%");
   await db.from("taches").update({ statut: "fait" }).eq("dossier_id", dossierId).eq("statut", "a_faire").or("titre.like.🔔 Relance%,titre.like.Relance J+%");
   // Seule la mission qui attendait ce document repart (jamais une mission arrêtée par l'opticien, terminée ou en
-  // cours), avec la consigne de reprise prudente en tête : elle a déjà commencé
+  // cours), avec la consigne de reprise prudente en tête : elle a déjà commencé. Une mission que l'opticien a dite
+  // réglée (« C'est réglé », facture faite : donnees.reglee encore valable) ne repart pas toute seule.
   let relancee = !a.mission_id;
+  let reglee = false;
   if (a.mission_id) {
-    const { data: m } = await db.from("missions").select("document_ids, statut, resultat, instructions, type, titre, donnees, acces_id, autres_acces_ids")
+    const { data: m } = await db.from("missions").select("document_ids, statut, resultat, instructions, type, titre, donnees, acces_id, autres_acces_ids, updated_at")
       .eq("id", a.mission_id).eq("owner_id", d.owner_id).maybeSingle();
-    if (m && missionARelancer(m, d.etape as string)) {
+    reglee = !!m && !!regleeEnregistree(((m.donnees ?? {}) as Record<string, unknown>).reglee, m.updated_at as string | null);
+    if (m && !reglee && missionARelancer(m, d.etape as string)) {
       // Les sites que sa tâche donne aujourd'hui au magasin la rejoignent aussi ; rien n'est retiré
       const { autresALaReprise } = await import("./savoirs");
       const autresAvant = ((m.autres_acces_ids ?? []) as string[]);
@@ -52,7 +56,9 @@ export async function reprendreSiDocument(db: SupabaseClient, dossierId: string,
   await db.from("observations").insert({ owner_id: d.owner_id, dossier_id: dossierId, auteur: "ia",
     texte: relancee
       ? `Document reçu : Miya reprend là où elle s'était arrêtée (${liste}).`
-      : `Document reçu (${liste}) : le dossier revient à son étape d'avant. La mission arrêtée ne repart pas d'elle-même : relancez-la depuis sa page si besoin.` });
+      : reglee
+        ? `Document reçu (${liste}) : le dossier revient à son étape d'avant. Vous aviez indiqué avoir réglé vous-même la mission qui l'attendait : elle ne repart pas.`
+        : `Document reçu (${liste}) : le dossier revient à son étape d'avant. La mission arrêtée ne repart pas d'elle-même : relancez-la depuis sa page si besoin.` });
   return true;
 }
 
