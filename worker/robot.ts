@@ -455,8 +455,8 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
     name: "noter_dossier",
     description: "Note dans la fiche du dossier ce que tu as lu (logiciel, plateforme, document) : des paires clé → valeur, avec les clés " +
       "de la liste « FICHE DU DOSSIER » du message de mission, et d'où viennent les valeurs. Utilise-le dès que tu lis une information, " +
-      "pendant toute la mission. N'invente rien, ne note jamais rien de secret (identifiant, mot de passe, code). Une valeur saisie par " +
-      "l'opticien est gardée : Miya lui signale ce que tu as lu. Les montants s'écrivent 300,50 ; les dates JJ/MM/AAAA.",
+      "pendant toute la mission. N'invente rien, ne note jamais rien de secret (identifiant, mot de passe, code). Ce que tu lis passe " +
+      "devant une valeur saisie par l'opticien, qui en est prévenu (une lecture qu'il a déjà corrigée n'est pas reprise). Les montants s'écrivent 300,50 ; les dates JJ/MM/AAAA.",
     input_schema: {
       type: "object",
       properties: {
