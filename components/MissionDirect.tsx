@@ -250,7 +250,7 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
       {pauseSansEffet && !pauseDemandee && ACTIF.includes(etat.statut) && (
         <p className="notice attention" role="status">Miya ne s'est pas encore mise en pause. Vous pouvez réessayer, ou arrêter la mission.</p>
       )}
-      {pause && <p className="notice" role="status"><strong>{LIBELLE_EN_PAUSE}.</strong> {phrasePause(pause)}</p>}
+      {pause && <p className="notice" role="status"><span className="notice-texte"><strong>{LIBELLE_EN_PAUSE}.</strong> {phrasePause(pause)}</span></p>}
       {erreurActualisation && <p className="notice attention" role="status">L’actualisation a échoué. Vérifiez la connexion avant d’intervenir.</p>}
 
       {etat.robotAbsent === "local" && (

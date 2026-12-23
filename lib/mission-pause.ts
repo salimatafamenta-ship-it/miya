@@ -36,10 +36,11 @@ export function estEnPause(m: { statut?: unknown; resultat?: unknown; donnees?: 
 
 /** La phrase qui dit à l'opticien où en est la mission en pause. */
 export function phrasePause(p: PauseLue | null): string {
+  // Une seule phrase : la carte de la fiche du dossier n'en montre que la première
   if (p?.par === "poste") {
-    return "Mise en pause depuis Miya Desktop. Elle repartira d'elle-même quand le poste reprendra, ou cliquez sur « Reprendre ».";
+    return "Mise en pause depuis Miya Desktop : elle repartira d'elle-même quand le poste reprendra, ou cliquez sur « Reprendre ».";
   }
-  return "Mise en pause par vous. Cliquez sur « Reprendre » pour que Miya continue d'où elle s'est arrêtée.";
+  return "Mise en pause par vous : cliquez sur « Reprendre » pour que Miya continue d'où elle s'est arrêtée.";
 }
 
 /** Retire la marque de pause (donnees.pause_par, donnees.pause_le) quand la mission repart ; tout le reste est gardé. */
