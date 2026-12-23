@@ -2030,9 +2030,12 @@ export async function etatMission(id: string): Promise<EtatMission | null> {
   let occupe: EtatMission["occupe"] = null;
   if (m.statut === "en_attente") {
     // Une autre mission du magasin occupe-t-elle le robot ?
-    const { data: autre } = await supabase.from("missions").select("id, titre, statut, journal")
+    // Une mission mise en pause (repli « besoin de vous » avant la mise à jour de la base) n'occupe pas le robot
+    const { estEnPause } = await import("@/lib/mission-pause");
+    const { data: autres } = await supabase.from("missions").select("id, titre, statut, journal, resultat")
       .in("statut", ["en_cours", "prise_en_main", "besoin_humain"]).neq("id", id)
-      .order("updated_at", { ascending: false }).limit(1).maybeSingle();
+      .order("updated_at", { ascending: false }).limit(5);
+    const autre = (autres ?? []).find((x) => !estEnPause(x)) ?? null;
     if (autre) {
       const attendVous = autre.statut !== "en_cours";
       occupe = { id: autre.id, titre: autre.titre, attendVous, demande: attendVous ? questionDuRobot(autre.journal) : null };
