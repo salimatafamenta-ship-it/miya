@@ -4,8 +4,10 @@
 // mission dans worker/robot.ts. Un faux client enregistre chaque requête : aucune base, aucun site. Valeurs inventées.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DELAI_FACTURE_FIN_MS, enregistrerFactureEnFin, factureAEnregistrerEnFin, type MissionFinie } from "../lib/facture-fin-mission";
 import { facturesRetrouvees, libelleEtapeDossier, plateformeAFacturer, STATUTS_FACTURE_RETROUVEE, type MissionLueFacture } from "../lib/facture-logiciel";
@@ -219,13 +221,52 @@ test("fin de mission : une erreur de la base ne remonte jamais, et le passage n'
   // Requêtes refusées : rien n'est enregistré, aucune erreur
   const refus = fauxClient(() => ({ error: { message: "refusé" } }));
   assert.equal(await enregistrerFactureEnFin(refus.db, m), 0);
-  // Base qui ne répond plus : le robot passe à la suite au bout du délai
-  const muet = fauxClient(() => new Promise<Reponse>(() => {}));
-  const debut = Date.now();
-  assert.equal(await enregistrerFactureEnFin(muet.db, m, 50), null);
-  assert.ok(Date.now() - debut < 2_000);
+  // Base qui ne répond plus : le robot passe à la suite au bout du délai. La fausse requête garde la boucle active,
+  // comme une vraie requête en attente dans le robot (le cas « rien d'autre en attente » est contrôlé à part, plus bas,
+  // dans un processus séparé : ici, un minuteur fautif ferait annuler les contrôles du robot qui suivent)
+  let garde: ReturnType<typeof setInterval> | undefined;
+  const muet = fauxClient(() => new Promise<Reponse>(() => { garde ??= setInterval(() => {}, 1_000); }));
+  try {
+    const debut = Date.now();
+    assert.equal(await enregistrerFactureEnFin(muet.db, m, 50), null);
+    assert.ok(Date.now() - debut < 2_000);
+  } finally {
+    clearInterval(garde);
+  }
   // Délai par défaut : court (quelques secondes), jamais une attente longue
   assert.ok(DELAI_FACTURE_FIN_MS > 0 && DELAI_FACTURE_FIN_MS <= 15_000);
+});
+
+test("fin de mission : le délai garde Node en vie jusqu'à sa fin, et ne retient jamais le robot une fois la réponse reçue", () => {
+  // Processus Node séparé où rien d'autre n'est en attente : avec un minuteur détaché de la boucle (`unref`), Node
+  // s'arrêtait avant la fin du délai sans rendre de résultat (code 13). Puis base qui refuse aussitôt avec un délai de
+  // 60 s : le minuteur est effacé, Node s'arrête tout de suite au lieu d'attendre la fin du délai.
+  const racine = process.cwd();
+  const adresse = pathToFileURL(path.join(racine, "lib/facture-fin-mission.ts")).href;
+  const code = `
+    import { enregistrerFactureEnFin } from ${JSON.stringify(adresse)};
+    const m = ${JSON.stringify(vente())};
+    // Fausse base : chaque appel rend la même chaîne de requête, dont la réponse est donnée par « reponse »
+    const base = (reponse) => {
+      const q = new Proxy({}, { get: (_, k) => (k === "then" ? (ok, ko) => reponse().then(ok, ko) : () => q) });
+      return { from: () => q };
+    };
+    let t = Date.now();
+    const muet = await enregistrerFactureEnFin(base(() => new Promise(() => {})), m, 50);
+    const dureeMuet = Date.now() - t;
+    t = Date.now();
+    const refus = await enregistrerFactureEnFin(base(() => Promise.resolve({ data: null, error: { message: "refusé" } })), m, 60000);
+    const dureeRefus = Date.now() - t;
+    process.stdout.write(JSON.stringify({ muet, dureeMuet, refus, dureeRefus }));
+  `;
+  const r = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", code], { cwd: racine, encoding: "utf8", timeout: 30_000 });
+  assert.equal(r.signal, null, "le processus a été arrêté de force : le minuteur de 60 s le retenait");
+  assert.equal(r.status, 0, `sortie ${r.status} sans résultat : ${r.stderr}`);
+  const sortie = JSON.parse(r.stdout) as { muet: unknown; dureeMuet: number; refus: unknown; dureeRefus: number };
+  assert.equal(sortie.muet, null);
+  assert.ok(sortie.dureeMuet >= 40 && sortie.dureeMuet < 2_000, String(sortie.dureeMuet));
+  assert.equal(sortie.refus, 0);
+  assert.ok(sortie.dureeRefus < 2_000, String(sortie.dureeRefus));
 });
 
 // ---------------------------------------------------------------- L'appel en fin de mission (worker/robot.ts)

@@ -59,10 +59,10 @@ export async function enregistrerFactureEnFin(db: SupabaseClient, m: MissionFini
     // les magasins avec la clé serveur du robot cloud)
     const { owner_id: magasin, dossier_id: dossier } = m;
     if (!magasin || !dossier || !factureAEnregistrerEnFin(m)) return 0;
+    // Minuteur laissé actif (pas de `unref`) : c'est lui qui garde Node en vie jusqu'à la réponse ou au délai, même
+    // quand plus rien d'autre n'est en attente ; il ne retient jamais le robot, il est effacé dans le `finally`
     const delai = new Promise<null>((fin) => {
       minuteur = setTimeout(() => fin(null), delaiMs);
-      // Le robot peut s'arrêter sans attendre ce minuteur
-      (minuteur as { unref?: () => void }).unref?.();
     });
     const passage = confirmerFacturesEmises(db, magasin, dossier).catch(() => null);
     return await Promise.race([passage, delai]);
