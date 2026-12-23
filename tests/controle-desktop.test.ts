@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { creerControleDesktop } from "../worker/controle-desktop";
+import { creerControleDesktop, demandePendantMission } from "../worker/controle-desktop";
 
 test("Desktop traite l'arrêt seulement après la mission et ignore les commandes d'une autre instance", async () => {
   const repertoire = await mkdtemp(join(tmpdir(), "miya-controle-"));
@@ -36,4 +36,93 @@ test("Desktop traite l'arrêt seulement après la mission et ignore les commande
 test("une configuration locale invalide suspend la prise de missions", async () => {
   assert.equal(await creerControleDesktop({ repertoire: "relatif", version: "essai" }).actualiser(), "pause");
   assert.equal(await creerControleDesktop({ version: "cloud" }).actualiser(), "disponible");
+});
+
+test("pendant une mission, « Redémarrer » ou « Quitter » devient une demande d'arrêt, accusée seulement une fois la mission mise de côté", async () => {
+  const repertoire = await mkdtemp(join(tmpdir(), "miya-controle-"));
+  const controle = creerControleDesktop({ repertoire, version: "essai" });
+  const id = randomUUID();
+  try {
+    await controle.occuper(randomUUID());
+    assert.equal(controle.demande(), null);
+    await writeFile(join(repertoire, "command.json"), JSON.stringify({ id, pid: process.pid, action: "stop" }));
+    // Lue pendant la mission (la même lecture que celle faite toutes les 3 s), sans accusé de réception
+    assert.equal(await controle.actualiser(), "occupe");
+    assert.equal(controle.demande()?.action, "stop");
+    assert.equal(controle.demande()?.id, id);
+    const avant = JSON.parse(await readFile(join(repertoire, "state.json"), "utf8"));
+    assert.equal(avant.etat, "occupe");
+    assert.notEqual(avant.ack, id);
+    // Aucun geste sûr atteint à temps : l'arrêt est accusé depuis l'extérieur de la mission
+    await controle.accuserArret();
+    const apres = JSON.parse(await readFile(join(repertoire, "state.json"), "utf8"));
+    assert.equal(apres.etat, "arret");
+    assert.equal(apres.ack, id);
+    assert.equal(apres.mission, null);
+    // Le robot s'arrête : plus rien ne change son état
+    await controle.liberer();
+    assert.equal(JSON.parse(await readFile(join(repertoire, "state.json"), "utf8")).etat, "arret");
+    assert.equal(await controle.actualiser(), "arret");
+  } finally { await rm(repertoire, { recursive: true, force: true }); }
+});
+
+test("pendant une mission, « Mettre en pause » du poste est une demande ; « Reprendre » l'annule ; la pause est accusée après la mission", async () => {
+  const repertoire = await mkdtemp(join(tmpdir(), "miya-controle-"));
+  const controle = creerControleDesktop({ repertoire, version: "essai" });
+  const commande = async (action: string) => {
+    const id = randomUUID();
+    await writeFile(join(repertoire, "command.json"), JSON.stringify({ id, pid: process.pid, action }));
+    return id;
+  };
+  try {
+    await controle.occuper(randomUUID());
+    await commande("pause");
+    await controle.actualiser();
+    assert.equal(controle.demande()?.action, "pause");
+    await commande("resume");
+    await controle.actualiser();
+    assert.equal(controle.demande(), null);
+    const pause = await commande("pause");
+    await controle.actualiser();
+    assert.equal(controle.demande()?.action, "pause");
+    // « accuserArret » n'accuse jamais une pause
+    await controle.accuserArret();
+    assert.equal(JSON.parse(await readFile(join(repertoire, "state.json"), "utf8")).etat, "occupe");
+    // Mission mise en pause puis libérée : la pause du poste est appliquée et accusée, comme avant
+    await controle.liberer();
+    assert.equal(controle.demande(), null);
+    assert.equal(await controle.actualiser(), "pause");
+    assert.equal(JSON.parse(await readFile(join(repertoire, "state.json"), "utf8")).ack, pause);
+  } finally { await controle.liberer(); await rm(repertoire, { recursive: true, force: true }); }
+});
+
+test("entre deux missions, l'arrêt ferme d'abord le Chrome du robot puis l'accuse", async () => {
+  const repertoire = await mkdtemp(join(tmpdir(), "miya-controle-"));
+  const ordre: string[] = [];
+  const controle = creerControleDesktop({ repertoire, version: "essai", avantArret: async () => {
+    const etat = JSON.parse(await readFile(join(repertoire, "state.json"), "utf8").catch(() => "{}"));
+    ordre.push(`chrome fermé (état publié : ${etat.etat ?? "aucun"})`);
+  } });
+  try {
+    assert.equal(await controle.actualiser(), "disponible");
+    await writeFile(join(repertoire, "command.json"), JSON.stringify({ id: randomUUID(), pid: process.pid, action: "stop" }));
+    assert.equal(await controle.actualiser(), "arret");
+    assert.deepEqual(ordre, ["chrome fermé (état publié : disponible)"]);
+    assert.equal(JSON.parse(await readFile(join(repertoire, "state.json"), "utf8")).etat, "arret");
+  } finally { await rm(repertoire, { recursive: true, force: true }); }
+});
+
+test("demandePendantMission : la dernière commande l'emporte et le délai part de la première demande", () => {
+  const stop = { id: "a", action: "stop" as const };
+  const d1 = demandePendantMission(stop, null, null, 1_000);
+  assert.deepEqual(d1, { id: "a", action: "stop", depuis: 1_000 });
+  // Même action redemandée (nouvel identifiant) : l'heure de la première demande est gardée, l'accusé suivra le nouvel identifiant
+  assert.deepEqual(demandePendantMission({ id: "b", action: "stop" }, null, d1, 9_000), { id: "b", action: "stop", depuis: 1_000 });
+  // Autre action : nouvelle heure
+  assert.deepEqual(demandePendantMission({ id: "c", action: "pause" }, null, d1, 9_000), { id: "c", action: "pause", depuis: 9_000 });
+  // « Reprendre » annule
+  assert.equal(demandePendantMission({ id: "d", action: "resume" }, null, d1, 9_000), null);
+  // Commande déjà accusée, ou fichier absent : rien ne change
+  assert.equal(demandePendantMission({ id: "a", action: "stop" }, "a", null, 9_000), null);
+  assert.equal(demandePendantMission(null, null, d1, 9_000), d1);
 });
