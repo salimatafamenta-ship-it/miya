@@ -5,7 +5,7 @@
 // Toute lecture et toute écriture sont limitées au magasin (owner_id) et au dossier donné.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { STATUTS_ARRETES, factureFaitePour, missionReglee, regleeEnregistree, type FactureReelle, type MissionAReglee, type MissionReglee } from "./fiche-dossier";
-import { ETAPES_AVANT_FACTURE, estMissionFacturation } from "./facture-logiciel";
+import { ETAPES_AVANT_FACTURE, estMissionFacturation, numeroFactureDeMission } from "./facture-logiciel";
 import { etapesSuivies } from "./processus/suivi";
 import { entrainementAutorise } from "./procedures/entrainement";
 import type { PlanProcessus } from "./points-depart";
@@ -137,6 +137,37 @@ export async function reglerMissionsFacturation(db: SupabaseClient, ownerId: str
   }
 }
 
+const texteDe = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+const objetDe = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
+const compacte = (s: string) => s.replace(/[\s.\-/]/g, "").toLowerCase();
+
+/**
+ * La mission de facturation porte-t-elle sur cette facture ? Même lien que factureFaitePour, pour une facture donnée :
+ * lien écrit (`details.mission_id`, référence Miya de la mission `donnees.numero`, ou n° de facture rendu par la mission)
+ * → oui ; lien écrit vers une autre facture du dossier → non ; sinon, oui seulement si la mission a été lancée avant
+ * cette facture et qu'aucune autre facture du dossier n'a été enregistrée depuis son lancement (sinon on ne sait pas
+ * laquelle elle devait faire : elle n'est pas réglée). Dates absentes : seul le lien écrit compte.
+ */
+export function missionDeLaFacture(
+  m: MissionAReglee & { id: string },
+  f: FactureReelle,
+  factures: readonly FactureReelle[],
+): boolean {
+  const numeros = [texteDe(m.numero), texteDe(objetDe(m.donnees).numero), numeroFactureDeMission(m as Parameters<typeof numeroFactureDeMission>[0]) ?? ""]
+    .filter(Boolean).map(compacte);
+  const ecrite = (x: FactureReelle) => {
+    const d = objetDe(x.details);
+    if (texteDe(d.mission_id) === m.id) return true;
+    return [texteDe(x.numero), texteDe(d.numero_logiciel)].filter(Boolean).some((n) => numeros.includes(compacte(n)));
+  };
+  if (ecrite(f)) return true;
+  const autres = factures.filter((x) => x !== f && compacte(texteDe(x.numero)) !== compacte(texteDe(f.numero)));
+  if (autres.some(ecrite)) return false;
+  if (!m.created_at || !f.created_at || f.created_at < m.created_at) return false;
+  const lancee = m.created_at;
+  return !autres.some((x) => !x.created_at || x.created_at >= lancee);
+}
+
 /** La raison écrite quand la facture est à facturer par l'opticien sur la plateforme. */
 export const raisonFactureSurPlateforme = (plateforme: string) => `À facturer par vous sur ${plateforme.trim()}`;
 
@@ -146,21 +177,31 @@ export const raisonFactureSurPlateforme = (plateforme: string) => `À facturer p
  * sur les plateformes ». Les missions de facturation ARRÊTÉES de ce dossier sont réglées comme « C'est réglé »
  * (`donnees.reglee = { par: "facture", le, facture, plateforme }` fusionné, statut inchangé et revérifié au moment
  * d'écrire, tâches fermées avec la raison « À facturer par vous sur <plateforme> », attente de document libérée, étape
- * du parcours confirmée). Jamais une mission en cours, en attente ou à valider ; jamais une mission déjà réglée. La
- * règle « facture entièrement faite » (factureFaitePour) ne change pas : seul ce bouton règle ainsi. Une erreur de
- * lecture ne marque rien. Rend le nombre de missions réglées.
+ * du parcours confirmée). Jamais une mission en cours, en attente ou à valider ; jamais une mission déjà réglée ;
+ * seulement les missions qui portent sur CETTE facture (missionDeLaFacture : une mission pour une autre facture du
+ * dossier reste à faire). La règle « facture entièrement faite » (factureFaitePour) ne change pas : seul ce bouton
+ * règle ainsi. Facture introuvable ou erreur de lecture : rien n'est marqué. Rend le nombre de missions réglées.
  */
 export async function reglerMissionsFacturationSurPlateforme(db: SupabaseClient, ownerId: string, dossierId: string,
   f: { numero: string; plateforme: string }, quand = new Date()): Promise<number> {
   const numero = f.numero.trim(), plateforme = f.plateforme.trim();
   if (!numero || !plateforme) return 0;
   try {
-    const { data: missions, error } = await db.from("missions").select("id, type, titre, statut, donnees, created_at, updated_at")
-      .eq("owner_id", ownerId).eq("dossier_id", dossierId).in("statut", [...STATUTS_ARRETES]);
-    if (error || !missions?.length) return 0;
+    const [{ data: missions, error }, { data: factures, error: ef }] = await Promise.all([
+      db.from("missions").select("id, type, titre, statut, donnees, resultat, created_at, updated_at")
+        .eq("owner_id", ownerId).eq("dossier_id", dossierId).in("statut", [...STATUTS_ARRETES]),
+      db.from("factures").select("numero, statut, details, created_at").eq("owner_id", ownerId).eq("dossier_id", dossierId),
+    ]);
+    if (error || ef || !missions?.length) return 0;
+    const liste = (factures ?? []) as FactureReelle[];
+    // La facture du bouton : par son numéro (référence Miya ou n° du logiciel)
+    const facture = liste.find((x) => compacte(texteDe(x.numero)) === compacte(numero))
+      ?? liste.find((x) => compacte(texteDe(objetDe(x.details).numero_logiciel)) === compacte(numero));
+    if (!facture) return 0;
     let marquees = 0;
-    for (const m of missions as { id: string; type: string; titre: string; statut: string; donnees: unknown; updated_at?: string | null }[]) {
+    for (const m of missions as (MissionAReglee & { id: string; type: string; titre: string; statut: string; donnees: unknown; updated_at?: string | null })[]) {
       if (!(STATUTS_ARRETES as readonly string[]).includes(m.statut) || dejaReglee(m) || !estMissionFacturation(m)) continue;
+      if (!missionDeLaFacture(m, facture, liste)) continue;
       const { data: faite } = await db.from("missions")
         .update({ donnees: donneesAvecReglee(m.donnees, { par: "facture", le: quand.toISOString(), facture: numero, plateforme }) })
         .eq("id", m.id).eq("owner_id", ownerId).eq("statut", m.statut).select("id");

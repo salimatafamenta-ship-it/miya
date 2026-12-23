@@ -125,6 +125,22 @@ export function nomsPourLesSites(
   return { plateformes, mutuelles };
 }
 
+/**
+ * La plateforme choisie dans un formulaire (Nouvelle vente, demande de tâche) : son nom, ou pour « Autre » le nom lu sur
+ * la carte et tapé par l'opticien (`plateforme_autre`, ou `fiche.organisme.plateformeAutre` d'une vente enregistrée).
+ * « Je ne sais pas / À identifier » ne nomme rien : chaîne vide.
+ */
+export function plateformeDuFormulaire(formulaire: unknown): string {
+  const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
+  const texte = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const f = objet(formulaire);
+  const p = texte(f.plateforme);
+  if (siteNomme(p)) return p;
+  if (p && !/^autre$/i.test(p)) return "";
+  const autre = texte(f.plateforme_autre) || texte(f.plateformeAutre) || texte(objet(objet(f.fiche).organisme).plateformeAutre);
+  return siteNomme(autre) ? autre : "";
+}
+
 /** Les plateformes et mutuelles tapées dans un formulaire (demande de tâche, vente) ajoutées à celles du dossier. */
 export function nomsAvecFormulaire(
   noms: { plateformes: readonly string[]; mutuelles: readonly string[] } | null | undefined,
@@ -132,7 +148,8 @@ export function nomsAvecFormulaire(
 ): NomsSites {
   const texte = (v: unknown) => (typeof v === "string" ? v.trim() : "");
   const plateformes = [...(noms?.plateformes ?? [])], mutuelles = [...(noms?.mutuelles ?? [])];
-  const p = texte(formulaire?.plateforme), m = texte(formulaire?.mutuelle);
+  // « Autre » : le nom lu sur la carte compte comme plateforme nommée (23/12)
+  const p = plateformeDuFormulaire(formulaire), m = texte(formulaire?.mutuelle);
   if (p && siteNomme(p) && !plateformes.some((x) => plat(x) === plat(p))) plateformes.push(p);
   if (m && siteNomme(m) && !mutuelles.some((x) => plat(x) === plat(m))) mutuelles.push(m);
   return { plateformes, mutuelles };
@@ -149,10 +166,47 @@ export function nomsDeLaMission(dossier: { plateformes: readonly string[]; mutue
   return nomsAvecFormulaire(nomsAvecFormulaire(dossier, perimetre), objet(d.vente));
 }
 
-/** Les noms (plateformes, mutuelles) dont le magasin a un accès utilisable (même reconnaissance que accesDesSitesDuDossier). */
-export function nomsAccessibles(liste: readonly AccesConnu[], noms: { plateformes: readonly string[]; mutuelles: readonly string[] }): string[] {
+/**
+ * Les noms (plateformes, mutuelles) dont le magasin a un accès utilisable (même reconnaissance que accesDesSitesDuDossier).
+ * Une mutuelle dont le magasin fait la demande « Depuis mon logiciel » ou « Par email » n'en est pas : elle ne passe pas
+ * par son site, même si le magasin a son accès (23/12).
+ */
+export function nomsAccessibles(liste: readonly AccesConnu[], noms: { plateformes: readonly string[]; mutuelles: readonly string[] },
+  reponses: Readonly<Record<string, string>> = {}): string[] {
   const sites = liste.filter((a) => a.type !== "logiciel" && a.type !== "email");
-  return [...noms.plateformes, ...noms.mutuelles].filter((n) => siteNomme(n) && accesDeLaFiche(sites, { nom: n }).some((a) => !a.indisponible));
+  const utilisable = (n: string) => siteNomme(n) && accesDeLaFiche(sites, { nom: n }).some((a) => !a.indisponible);
+  return [...noms.plateformes.filter(utilisable), ...noms.mutuelles.filter((m) => utilisable(m) && !demandeHorsDuSite(reponses, m))];
+}
+
+/**
+ * Le magasin a-t-il répondu faire la demande chez ce site « Depuis mon logiciel », « Par email » ou « Je ne l'utilise
+ * pas » (réponse « canal ») ? Alors la demande ne se fait pas sur son site.
+ */
+export function demandeHorsDuSite(reponses: Readonly<Record<string, string>>, nom: string): boolean {
+  const m = methodeDuCanal(reponseDuSite(reponses, nom, "canal"));
+  return m === "logiciel" || m === "email" || m === "non_utilise";
+}
+
+/**
+ * Ce qui se fait sur le site d'une plateforme ou d'une mutuelle, d'après les réponses du magasin : la demande de prise en
+ * charge (« canal »), la facture (« reglement ») et le suivi des paiements (« suivi_paiement »). Sans réponse, tout se
+ * fait sur le site (comme avant). « ailleurs » : ce que le magasin fait autrement (logiciel, e-mail, Noémie).
+ */
+export function operationsSurLeSite(reponses: Readonly<Record<string, string>>, nom: string): { surLeSite: string[]; ailleurs: string[]; nonUtilise: boolean } {
+  const canal = methodeDuCanal(reponseDuSite(reponses, nom, "canal"));
+  const reglement = reponseDuSite(reponses, nom, "reglement");
+  const suivi = reponseDuSite(reponses, nom, "suivi_paiement");
+  const surLeSite: string[] = [], ailleurs: string[] = [];
+  if (canal === "logiciel") ailleurs.push("la demande de prise en charge depuis son logiciel");
+  else if (canal === "email") ailleurs.push("la demande de prise en charge par e-mail");
+  else surLeSite.push("prise en charge");
+  if (/t[ée]l[ée]transmission/i.test(reglement)) ailleurs.push("la facture par télétransmission depuis son logiciel");
+  else if (/e-?mail/i.test(reglement)) ailleurs.push("l'envoi de la facture par e-mail");
+  else surLeSite.push("facture");
+  if (suivi && !/portail|site/i.test(suivi)) {
+    ailleurs.push(/no[ée]mie/i.test(suivi) ? "le suivi des paiements avec les retours Noémie dans son logiciel" : "le suivi des paiements hors de ce site");
+  } else surLeSite.push("paiements", "suivi");
+  return { surLeSite, ailleurs, nonUtilise: canal === "non_utilise" };
 }
 
 /**
@@ -191,14 +245,18 @@ export const messageAccesDossierManquant = (site: string) =>
 // fois sur quel site aller ; je veux le même fonctionnement que pour une plateforme »). Écrit par le site dans
 // missions.instructions : le robot en service, même ancien, le lit.
 // ---------------------------------------------------------------------------
-const DEBUT_SITES = "CONSIGNE PRIORITAIRE — site du dossier";
+/** Première ligne du bloc « site du dossier » (sert aussi au robot : la mission a besoin des sites du dossier). */
+export const DEBUT_SITES = "CONSIGNE PRIORITAIRE — site du dossier";
 const FIN_SITES = "FIN DE LA CONSIGNE DU SITE DU DOSSIER.";
 
 /**
  * Le bloc des instructions qui dit où se fait ce qui se fait chez la plateforme ou la mutuelle : la plateforme nommée,
  * sinon la mutuelle (sauf si le magasin a répondu qu'elle passe par une plateforme), avec le nom de l'accès du magasin à
  * ouvrir ; sans accès, aucune question à l'opticien : la mission s'arrête avec « Ajoutez l'accès … ». Un accès
- * « Je ne l'utilise pas » n'est pas cité. Vide quand rien n'est nommé. Des noms seulement, jamais un identifiant.
+ * « Je ne l'utilise pas » n'est pas cité. Ce que le magasin fait depuis son logiciel ou par e-mail (réponses « canal »,
+ * « reglement », « suivi_paiement ») n'est jamais dit « sur le site » (operationsSurLeSite). Sans plateforme nommée et
+ * sans réponse « Par son site, en direct » du magasin, une plateforme de tiers payant écrite sur la carte du client
+ * dont le magasin a l'accès passe avant la mutuelle. Vide quand rien n'est nommé. Des noms seulement, jamais un identifiant.
  */
 export function consigneSitesDuDossier(liste: readonly AccesConnu[], noms: { plateformes: readonly string[]; mutuelles: readonly string[] },
   reponses: Readonly<Record<string, string>> = {}): string {
@@ -208,27 +266,38 @@ export function consigneSitesDuDossier(liste: readonly AccesConnu[], noms: { pla
     ? plateformes.map((nom) => ({ nom, genre: "plateforme du dossier" }))
     : noms.mutuelles.filter((m) => siteNomme(m) && !mutuelleParPlateforme(m, reponses)).map((nom) => ({ nom, genre: "mutuelle du dossier" }));
   const lignes: string[] = [], ouverts: string[] = [], sansAcces: string[] = [];
+  let carte = false;
   for (const { nom, genre } of visees) {
+    const ops = operationsSurLeSite(reponses, nom);
+    if (ops.nonUtilise) continue;
     const trouves = accesDeLaFiche(sites, { nom });
     const a = trouves.find((x) => !x.indisponible);
-    if (a) {
-      lignes.push(`- ${nom} (${genre}${plateformes.length ? "" : ", en direct par son site"}) : accès « ${a.nom} » du magasin, dans les sites de cette mission.`);
-      ouverts.push(`« ${a.nom} »`);
-    } else if (!trouves.length) {
-      lignes.push(`- ${nom} (${genre}) : aucun accès à ce nom dans « Sites & accès » du magasin.`);
+    const direct = !plateformes.length && !ops.ailleurs.some((x) => x.startsWith("la demande"));
+    const ailleurs = ops.ailleurs.length ? ` Le magasin fait ${ops.ailleurs.join(", ")} : pas sur ce site, suis la procédure pour cela.` : "";
+    // Sans réponse « en direct » du magasin, la carte du client peut nommer une plateforme : elle passe avant
+    if (!plateformes.length && !mutuelleEnDirect(nom, reponses)) carte = true;
+    if (a && ops.surLeSite.length) {
+      lignes.push(`- ${nom} (${genre}${direct ? ", en direct par son site" : ""}) : accès « ${a.nom} » du magasin, dans les sites de cette mission.${ailleurs}`);
+      ouverts.push(`Quand une étape se fait chez ${plateformes.length ? "la plateforme" : "la mutuelle"} ${nom.trim()} (${ops.surLeSite.join(", ")}), elle se fait ` +
+        `sur « ${a.nom} » : ouvre-le toi-même avec ouvrir_site et connecte-toi, sans demander à l'opticien sur quel site aller.`);
+    } else if (a) {
+      lignes.push(`- ${nom} (${genre}) : accès « ${a.nom} » du magasin.${ailleurs}`);
+    } else if (!trouves.length && ops.surLeSite.length) {
+      lignes.push(`- ${nom} (${genre}) : aucun accès à ce nom dans « Sites & accès » du magasin.${ailleurs}`);
       sansAcces.push(nom.trim());
+    } else if (!trouves.length) {
+      lignes.push(`- ${nom} (${genre}) :${ailleurs} Aucun accès à ce site n'est nécessaire pour cela.`);
     }
   }
   if (!lignes.length) return "";
-  const parties = [`${DEBUT_SITES} (règle de Miya : elle passe avant les étapes de la procédure ci-dessous).`, ...lignes];
-  if (ouverts.length) {
-    parties.push(`Quand une étape se fait chez la ${plateformes.length ? "plateforme" : "mutuelle"} (prise en charge, facture, paiements, suivi), ` +
-      `elle se fait sur ${ouverts.join(", ")} : ouvre-le toi-même avec ouvrir_site et connecte-toi, sans demander à l'opticien sur quel ` +
-      "site aller. Les autres consignes prioritaires de cette mission s'appliquent sur ce site.");
+  const parties = [`${DEBUT_SITES} (règle de Miya : elle passe avant les étapes de la procédure ci-dessous).`, ...lignes, ...ouverts];
+  if (ouverts.length) parties.push("Les autres consignes prioritaires de cette mission s'appliquent sur ce site.");
+  if (carte && (ouverts.length || sansAcces.length)) {
+    parties.push("Seule exception : si la carte mutuelle du client nomme une plateforme de tiers payant dont le magasin a l'accès " +
+      "(dans les sites de cette mission ou les autres sites du magasin), va sur cette plateforme.");
   }
   for (const nom of sansAcces) {
     parties.push(`Pour ${nom} : ne demande pas à l'opticien sur quel site aller. ` +
-      (plateformes.length ? "" : "Si la carte mutuelle du client nomme une plateforme de tiers payant dont le magasin a l'accès, va sur cette plateforme. ") +
       `Si l'étape doit se faire sur ${nom} et qu'aucun site de cette mission ni des autres sites du magasin ne porte ce nom ou son adresse, ` +
       `termine la mission (terminer_mission, succes = false) avec ce compte rendu : « ${messageAccesDossierManquant(nom)} »`);
   }

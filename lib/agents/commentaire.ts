@@ -6,7 +6,7 @@ import { z } from "zod";
 import { ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
 import { champsActifs } from "@/lib/champs-dossier-serveur";
 import { champsAppris, champsPourAssistant, champsProteges, clesPourAssistant } from "@/lib/champs-appris";
-import { accesDeLaTacheDuMoment, autresALaReprise, missionDepuisSavoir } from "@/lib/savoirs";
+import { accesDeLaTacheDuMoment, autresALaReprise, instructionsSitesALaReprise, missionDepuisSavoir } from "@/lib/savoirs";
 import { chercherAcces } from "@/lib/missions";
 import { messageAccesManquant } from "@/lib/versions-action";
 import { AGENTS, getAgent } from "./definitions";
@@ -363,9 +363,13 @@ export async function reagirAuCommentaire(
     // et les sites que sa tâche donne aujourd'hui au magasin (site complémentaire ajouté depuis la création)
     const autres = await autresALaReprise(db, ownerId, { type: m.type as string, titre: m.titre as string, donnees: m.donnees,
       dossier_id: (m.dossier_id as string | null) ?? null, acces_id: (m.acces_id as string | null) ?? null, autres_acces_ids: autresAvant });
+    // Le site du dossier relu aujourd'hui (plateforme, ou mutuelle dont le magasin a l'accès) : où aller, sans rien demander
+    const instructionsLues = estUneReprise(m) ? instructionsDeReprise(m.instructions as string | null) : (m.instructions as string | null);
+    const instructions = await instructionsSitesALaReprise(db, ownerId, { donnees: m.donnees, dossier_id: (m.dossier_id as string | null) ?? null,
+      acces_id: (m.acces_id as string | null) ?? null }, instructionsLues);
     const { data: repartie } = await db.from("missions").update({
       statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
-      ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
+      ...(estUneReprise(m) || instructions !== m.instructions ? { instructions } : {}),
       ...(autres.join() !== autresAvant.join() ? { autres_acces_ids: autres } : {}),
       ...(sansReglee ? { donnees: sansReglee } : {}),
       ...(resultat !== m.resultat ? { resultat } : {}),

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { COLONNES_REGLEE, donneesAvecReglee, donneesSansReglee, fermerTachesMissionsReglees, marquerMissionReglee, noteReglee, raisonFactureSurPlateforme, reglerMissionsFacturation, reglerMissionsFacturationSurPlateforme, sansMissionsReglees } from "../lib/missions-reglees";
+import { COLONNES_REGLEE, donneesAvecReglee, donneesSansReglee, fermerTachesMissionsReglees, marquerMissionReglee, missionDeLaFacture, noteReglee, raisonFactureSurPlateforme, reglerMissionsFacturation, reglerMissionsFacturationSurPlateforme, sansMissionsReglees } from "../lib/missions-reglees";
 import { readFileSync } from "node:fs";
 import { fermeturesMissionsReglees } from "../lib/taches-fermeture";
 import { missionReglee } from "../lib/fiche-dossier";
@@ -201,6 +201,8 @@ test("« Facturé sur le logiciel, pas sur la plateforme » : missions de factur
       { id: "m5", owner_id: MOI, dossier_id: "d2", type: "facturer_logiciel", titre: "Facturation", statut: "echec", donnees: {}, created_at: "2026-12-22T09:00:00Z" },
     ],
     dossiers: [{ id: "d1", owner_id: MOI, etape: "attente_document", attente }],
+    // La facture du bouton, enregistrée après le lancement de m1
+    factures: [{ owner_id: MOI, dossier_id: "d1", numero: "F-2026-0042", statut: "emise", details: {}, created_at: "2026-12-22T10:00:00Z" }],
     taches: [
       { id: "t1", owner_id: MOI, titre: "🙋 Facturation · Vente prête à facturer : j'ai besoin de vous", type: "mission", source: "agent", statut: "a_faire", lien: { mission_id: "m1" } },
       { id: "t2", owner_id: MOI, titre: "Appeler la mutuelle", type: "mission", source: "opticien", statut: "a_faire", lien: { mission_id: "m1" } },
@@ -208,6 +210,8 @@ test("« Facturé sur le logiciel, pas sur la plateforme » : missions de factur
     observations: [],
   };
   const db = fausseBase(tables);
+  // Une facture que le dossier n'a pas : rien
+  assert.equal(await reglerMissionsFacturationSurPlateforme(db, MOI, "d1", { numero: "F-2026-9999", plateforme: "Almerys" }, QUAND), 0);
   // Sans numéro ni plateforme : rien
   assert.equal(await reglerMissionsFacturationSurPlateforme(db, MOI, "d1", { numero: "", plateforme: "Almerys" }, QUAND), 0);
   assert.equal(await reglerMissionsFacturationSurPlateforme(db, MOI, "d1", { numero: "F-2026-0042", plateforme: " " }, QUAND), 0);
@@ -227,6 +231,47 @@ test("« Facturé sur le logiciel, pas sur la plateforme » : missions de factur
   assert.equal(missionReglee({ ...m1 } as never, { etape: "facture" })?.raison, "À facturer par vous sur Almerys");
   // Idempotent
   assert.equal(await reglerMissionsFacturationSurPlateforme(db, MOI, "d1", { numero: "F-2026-0042", plateforme: "Almerys" }, QUAND), 0);
+});
+
+test("« Facturé sur le logiciel, pas sur la plateforme » : seulement les missions de CETTE facture (relecture du 23/12)", async () => {
+  const facturer = (id: string, created_at: string, extra: Ligne = {}) => ({ id, owner_id: MOI, dossier_id: "d1", type: "executer_savoir_faire",
+    titre: "Facturation · Vente prête à facturer", statut: "echec", donnees: { savoir_faire_id: PARCOURS.facturer }, created_at, ...extra });
+  const tables: Record<string, Ligne[]> = {
+    missions: [
+      // Lancée avant la 5438, aucune autre facture depuis : c'est la sienne
+      facturer("m1", "2026-12-20T09:00:00Z"),
+      // Lancée plus tard pour une autre facture (deuxième équipement) : jamais réglée par la 5438
+      facturer("m2", "2026-12-22T09:00:00Z"),
+      // Liée par écrit à la 5438 (details.mission_id), même lancée après elle
+      facturer("m3", "2026-12-22T11:00:00Z"),
+      // Liée par écrit à une autre facture (numéro rendu par la mission)
+      facturer("m4", "2026-12-20T08:00:00Z", { resultat: { succes: false, numero_facture: "5501" } }),
+    ],
+    dossiers: [{ id: "d1", owner_id: MOI, etape: "a_facturer", attente: null }],
+    factures: [
+      { owner_id: MOI, dossier_id: "d1", numero: "5438", statut: "emise", details: { mission_id: "m3" }, created_at: "2026-12-21T10:00:00Z" },
+      { owner_id: MOI, dossier_id: "d1", numero: "5501", statut: "emise", details: {}, created_at: "2026-12-23T10:00:00Z" },
+    ],
+    taches: [],
+    observations: [],
+  };
+  const db = fausseBase(tables);
+  // m1 : une autre facture (5501) a été enregistrée depuis son lancement → on ne sait pas laquelle elle devait faire
+  assert.equal(await reglerMissionsFacturationSurPlateforme(db, MOI, "d1", { numero: "5438", plateforme: "Mercer Pro Santé" }, QUAND), 1);
+  const reglees = tables.missions.filter((m) => (m.donnees as Ligne).reglee).map((m) => m.id);
+  assert.deepEqual(reglees, ["m3"]);
+  // La règle seule, facture par facture
+  const [f5438, f5501] = tables.factures as never[];
+  const m = (i: number) => ({ ...tables.missions[i], donnees: { savoir_faire_id: PARCOURS.facturer } }) as never;
+  assert.equal(missionDeLaFacture(m(0), f5438, [f5438]), true, "lancée avant, aucune autre facture");
+  assert.equal(missionDeLaFacture(m(0), f5438, [f5438, f5501]), false, "une autre facture depuis son lancement");
+  assert.equal(missionDeLaFacture(m(1), f5438, [f5438]), false, "lancée après la facture, sans lien écrit");
+  assert.equal(missionDeLaFacture(m(2), f5438, [f5438, f5501]), true, "details.mission_id");
+  assert.equal(missionDeLaFacture(m(3), f5438, [f5438, f5501]), false, "numéro rendu : l'autre facture");
+  assert.equal(missionDeLaFacture(m(3), f5501, [f5438, f5501]), true);
+  // Référence Miya de la mission (donnees.numero) = numéro de la facture
+  assert.equal(missionDeLaFacture({ ...tables.missions[1], donnees: { savoir_faire_id: PARCOURS.facturer, numero: "F 2026 0042" } } as never,
+    { numero: "F-2026-0042", statut: "emise", created_at: "2026-12-21T10:00:00Z" }, []), true);
 });
 
 test("« Facturé sur le logiciel, pas sur la plateforme » : branché sur les deux boutons du dossier, factureEntierementFaite inchangée", () => {

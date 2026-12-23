@@ -259,9 +259,10 @@ export async function creerMissionTache(
   if (dossierId && missionQuiFacture(ligne)) {
     const cartes = await chargerFacturationPortail(db);
     const regle = cartes ? regleFacturationPortail({ plateformes, mutuelles }, cartes) : null;
+    // Sur la ligne déjà écrite : le bloc du site du dossier posé juste avant est gardé
     if (regle) {
-      ligneEcrite = { ...ligne, instructions: instructionsAvecFacturationPortail(ligne.instructions, regle),
-        donnees: donneesAvecReglePortail(ligne.donnees, regle) ?? ligne.donnees };
+      ligneEcrite = { ...ligneEcrite, instructions: instructionsAvecFacturationPortail(ligneEcrite.instructions, regle),
+        donnees: donneesAvecReglePortail(ligneEcrite.donnees, regle) ?? ligneEcrite.donnees };
     }
   }
   if (apprendre?.sites.length) {

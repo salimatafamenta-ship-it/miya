@@ -195,3 +195,135 @@ test("Nouvelle vente et parcours : catalogue, accès de la mutuelle et bloc du s
   assert.match(reprise, /\{ tache: d\.tache \}/);
   assert.match(reprise, /lus\.ids\.filter/);
 });
+
+// ——— Relecture du 23/12 ———
+
+test("Nouvelle vente « Je ne sais pas » avec l'accès de la mutuelle : aucune phrase ne contredit le bloc du site du dossier", async () => {
+  const { lireFiche, lignesFiche, PLATEFORME_INCONNUE, PLATEFORME_AUTRE } = await import("../lib/vente");
+  const { nomsDuDossier } = await import("../lib/contexte-dossier");
+  const formulaire = (champs: Record<string, string>) => {
+    const f = new FormData();
+    for (const [k, v] of Object.entries({ type: "Lunettes", ...champs })) f.set(k, v);
+    const lue = lireFiche(f);
+    assert.ok(lue.fiche, lue.erreur);
+    return lue.fiche;
+  };
+  const CONTRAIRE = /ne choisis pas un portail|seulement parce qu'un accès existe|n'en choisis aucun|faire confirmer|à confirmer par l'opticien/;
+  // Mutuelle tapée « OCIANE », plateforme laissée sur « Je ne sais pas / À identifier » (cas du 22-23/12)
+  const inconnue = formulaire({ mutuelle: "OCIANE", plateforme: PLATEFORME_INCONNUE });
+  const noms = nomsDuDossier({ vente: { mutuelle: "OCIANE", plateforme: PLATEFORME_INCONNUE, fiche: inconnue } });
+  assert.deepEqual(noms, { plateformes: [], mutuelles: ["OCIANE"] });
+  const instructions = instructionsAvecSitesDuDossier(`Informations :\n${lignesFiche(inconnue).join("\n")}`, consigneSitesDuDossier(ACCES, noms));
+  assert.match(instructions, /^CONSIGNE PRIORITAIRE — site du dossier/);
+  assert.match(instructions, /accès « espace-professionnels-sante\.ociane\.matmut\.fr »/);
+  assert.match(instructions, /plateforme : à identifier sur la carte du client \(la plateforme de tiers payant écrite sur la carte ; sinon le site du dossier indiqué en tête/);
+  assert.match(instructions, /Ne demande pas à l'opticien sur quel site aller/);
+  assert.doesNotMatch(instructions, CONTRAIRE);
+  // « Autre » + nom lu sur la carte : c'est la plateforme du dossier (comptée comme telle), jamais à faire confirmer
+  const autre = formulaire({ mutuelle: "APGIS", plateforme: PLATEFORME_AUTRE, plateforme_autre: "SP Santé" });
+  const nomsAutre = nomsDuDossier({ vente: { mutuelle: "APGIS", plateforme: PLATEFORME_AUTRE, fiche: autre } });
+  assert.deepEqual(nomsAutre, { plateformes: ["SP Santé"], mutuelles: ["APGIS"] });
+  const avecAutre = instructionsAvecSitesDuDossier(lignesFiche(autre).join("\n"), consigneSitesDuDossier(ACCES, nomsAutre));
+  assert.match(avecAutre, /- SP Santé \(plateforme du dossier\) : accès « www\.spsante\.fr »/);
+  assert.match(avecAutre, /SP Santé \(nom lu sur la carte par l'opticien\) : c'est la plateforme de ce dossier ; suis la consigne « site du dossier »/);
+  assert.doesNotMatch(avecAutre, CONTRAIRE);
+});
+
+test("« Autre » compte comme plateforme : vente, formulaire de demande de tâche ; « Je ne sais pas » ne compte pas", async () => {
+  const { plateformeDuFormulaire } = await import("../lib/sites-dossier");
+  assert.equal(plateformeDuFormulaire({ plateforme: "Autre", plateforme_autre: " SP Santé " }), "SP Santé");
+  assert.equal(plateformeDuFormulaire({ plateforme: "Autre", fiche: { organisme: { plateformeAutre: "Viamedis" } } }), "Viamedis");
+  assert.equal(plateformeDuFormulaire({ plateforme: "Autre", plateforme_autre: "" }), "");
+  assert.equal(plateformeDuFormulaire({ plateforme: "Je ne sais pas", plateforme_autre: "Viamedis" }), "", "seul « Autre » lit le nom tapé");
+  assert.equal(plateformeDuFormulaire({ plateforme: "Almerys" }), "Almerys");
+  const demande: { plateforme?: unknown; mutuelle?: unknown } = { plateforme: "Autre", mutuelle: "APGIS" };
+  Object.assign(demande, { plateforme_autre: "SP Santé" });
+  assert.deepEqual(nomsAvecFormulaire(null, demande), { plateformes: ["SP Santé"], mutuelles: ["APGIS"] });
+});
+
+test("anciennes phrases de la vente (missions d'avant le 23/12) : remplacées à la reprise, le reste ne bouge pas", async () => {
+  const { consignesPlateformeAJour, PLATEFORME_A_IDENTIFIER, plateformeAutreLue } = await import("../lib/vente");
+  const avant = "Mutuelle : OCIANE, plateforme : à identifier sur la carte (ne choisis pas un portail seulement parce qu'un accès existe)\n" +
+    "Mutuelle : APGIS, plateforme : Autre (nom lu sur la carte : MCA) — portail à faire confirmer par l'opticien, n'en choisis aucun toi-même\n" +
+    "Mutuelle : MGEN, plateforme : Autre — portail à faire confirmer par l'opticien, n'en choisis aucun toi-même\nExécute la tâche.";
+  const apres = consignesPlateformeAJour(avant);
+  assert.ok(apres.includes(`Mutuelle : OCIANE, plateforme : ${PLATEFORME_A_IDENTIFIER}\n`));
+  assert.ok(apres.includes(`Mutuelle : APGIS, plateforme : ${plateformeAutreLue("MCA")}\n`));
+  assert.ok(apres.includes(`Mutuelle : MGEN, plateforme : ${plateformeAutreLue("")}\n`));
+  assert.ok(apres.endsWith("\nExécute la tâche."));
+  assert.doesNotMatch(apres, /ne choisis pas un portail|n'en choisis aucun|faire confirmer/);
+  assert.equal(consignesPlateformeAJour(apres), apres, "rejouable");
+});
+
+test("bloc du site : la demande faite depuis le logiciel ou par e-mail et le suivi Noémie ne se font jamais sur le portail", async () => {
+  const { demandeHorsDuSite, operationsSurLeSite } = await import("../lib/sites-dossier");
+  const logiciel = { "plateforme-almerys.canal": "Depuis mon logiciel (PEC électronique)" };
+  const bloc = consigneSitesDuDossier(ACCES, { plateformes: ["Almerys"], mutuelles: [] }, logiciel);
+  assert.match(bloc, /Le magasin fait la demande de prise en charge depuis son logiciel : pas sur ce site/);
+  assert.match(bloc, /chez la plateforme Almerys \(facture, paiements, suivi\), elle se fait sur « Almerys »/);
+  assert.doesNotMatch(bloc, /prise en charge, facture/);
+  // Mutuelle réglée « Par email » : jamais « en direct par son site », la demande ne va pas sur le portail
+  const email = { "plateforme-apgis.canal": "Par email" };
+  const apgis = consigneSitesDuDossier(ACCES, { plateformes: [], mutuelles: ["APGIS"] }, email);
+  assert.doesNotMatch(apgis, /en direct par son site/);
+  assert.match(apgis, /demande de prise en charge par e-mail : pas sur ce site/);
+  assert.equal(demandeHorsDuSite(email, "APGIS"), true);
+  assert.deepEqual(nomsAccessibles(ACCES, { plateformes: [], mutuelles: ["APGIS", "OCIANE"] }, email), ["OCIANE"]);
+  // Retours Noémie : le suivi des paiements n'est pas sur le portail
+  const noemie = operationsSurLeSite({ "plateforme-almerys.suivi_paiement": "Retours Noémie dans le logiciel" }, "Almerys");
+  assert.deepEqual(noemie.surLeSite, ["prise en charge", "facture"]);
+  assert.match(noemie.ailleurs.join(), /retours Noémie/);
+  // Tout se fait ailleurs : aucune étape « sur ce site », aucune ouverture demandée
+  const rien = consigneSitesDuDossier(ACCES, { plateformes: ["Almerys"], mutuelles: [] }, { ...logiciel,
+    "plateforme-almerys.reglement": "Automatiquement après télétransmission", "plateforme-almerys.suivi_paiement": "Retours Noémie dans le logiciel" });
+  assert.doesNotMatch(rien, /ouvre-le toi-même|elle se fait sur/);
+  // « Je ne l'utilise pas » : pas de bloc
+  assert.equal(consigneSitesDuDossier(ACCES, { plateformes: ["Almerys"], mutuelles: [] }, { "plateforme-almerys.canal": "Je ne l'utilise pas" }), "");
+  // Sans réponse : comme avant, tout se fait sur le site
+  assert.match(consigneSitesDuDossier(ACCES, { plateformes: ["Almerys"], mutuelles: [] }), /\(prise en charge, facture, paiements, suivi\), elle se fait sur « Almerys »/);
+});
+
+test("à chaque reprise, le bloc du site du dossier est réécrit avec les noms et les accès du moment", () => {
+  const s = source("lib/savoirs.ts");
+  const reprise = corps(s, "export async function instructionsSitesALaReprise", "\n}\n");
+  assert.match(reprise, /consignesPlateformeAJour\(instructions\)/);
+  assert.match(reprise, /consigne === null \? aJour : instructionsAvecSitesDuDossier\(aJour, consigne\)/);
+  // Le chemin commun des relances d'étape et des missions prévues (repriseAvecFacturationPortail) l'écrit aussi
+  assert.match(corps(s, "export async function repriseAvecFacturationPortail", "\n}\n"), /await instructionsSitesALaReprise\(db, ownerId, m, instructions\)/);
+  // Relancer, vérifier et reprendre, réponse dans la conversation, commentaire, document reçu
+  const actions = source("app/espace/actions.ts");
+  assert.match(actions, /const instructionsSites = await instructionsSitesALaReprise\(supabase, m\.owner_id as string, m, instructionsLues\)/);
+  assert.match(actions, /const instructions = await instructionsSitesALaReprise\(supabase, m\.owner_id as string, m, instructionsDeReprise\(/);
+  assert.match(source("app/espace/vente/conversation-actions.ts"), /await instructionsSitesALaReprise\(supabase, user\.id,/);
+  assert.match(source("lib/agents/commentaire.ts"), /await instructionsSitesALaReprise\(db, ownerId,/);
+  assert.match(source("lib/attente.ts"), /await instructionsSitesALaReprise\(db, d\.owner_id as string,/);
+  // Demande libre (sans parcours) : les accès de sa plateforme et de sa mutuelle la rejoignent aussi à la reprise
+  const sites = corps(s, "async function sitesDeLaTacheDuMoment", "\n}\n");
+  assert.match(sites, /const libre = !savoirId && !!d\.tache && typeof d\.tache === "object";/);
+  assert.match(sites, /if \(!savoirId\) \{[\s\S]{0,300}emporteSitesDuDossier\(\{ savoirId: null, operations: operationsDuSavoir\(\{\}\) \}\)[\s\S]{0,200}lus\.ids\.filter/);
+  // Le bloc d'une mission reprise : ancien bloc remplacé, une seule fois, après la consigne de reprise
+  const ancien = instructionsAvecSitesDuDossier(`${ENTETE_REPRISE} rappel\n\nExécute la tâche.`,
+    consigneSitesDuDossier(ACCES, { plateformes: [], mutuelles: ["Génération"] }));
+  assert.match(ancien, /aucun accès à ce nom/);
+  const nouveau = instructionsAvecSitesDuDossier(ancien, consigneSitesDuDossier([...ACCES,
+    { id: "gen", nom: "Génération", type: "portail_mutuelle", url: "https://pro.generation.fr/" }], { plateformes: [], mutuelles: ["Génération"] }));
+  assert.doesNotMatch(nouveau, /aucun accès à ce nom/);
+  assert.match(nouveau, /accès « Génération » du magasin/);
+  assert.equal(nouveau.split("CONSIGNE PRIORITAIRE — site du dossier").length, 2);
+  assert.ok(nouveau.startsWith(`${ENTETE_REPRISE} rappel\n\nCONSIGNE PRIORITAIRE — site du dossier`));
+});
+
+test("demande de tâche avec « Qui facture sur le portail » : le bloc du site du dossier reste (relecture du 23/12)", async () => {
+  const f = corps(source("lib/tache-serveur.ts"), "export async function creerMissionTache", "\nexport async function ");
+  assert.match(f, /ligneEcrite = \{ \.\.\.ligneEcrite, instructions: instructionsAvecFacturationPortail\(ligneEcrite\.instructions, regle\),/);
+  assert.match(f, /donnees: donneesAvecReglePortail\(ligneEcrite\.donnees, regle\) \?\? ligneEcrite\.donnees/);
+  assert.doesNotMatch(f, /instructionsAvecFacturationPortail\(ligne\.instructions/);
+  // Les deux règles ensemble : le bloc du site et la consigne du portail sont tous les deux dans les instructions
+  const { instructionsAvecFacturationPortail } = await import("../lib/facturation-portail");
+  const site = instructionsAvecSitesDuDossier("Exécute la tâche.", consigneSitesDuDossier(ACCES, { plateformes: ["Mercer Pro Santé"], mutuelles: [] }));
+  const deux = instructionsAvecFacturationPortail(site, { par: "opticien", plateforme: "Mercer Pro Santé", noms: ["Mercer Pro Santé"] });
+  assert.match(deux, /CONSIGNE PRIORITAIRE — site du dossier/);
+  assert.match(deux, /Mercer Pro Santé/);
+  assert.ok(deux.length > site.length, "la consigne du portail s'ajoute");
+  assert.ok(deux.endsWith("Exécute la tâche."));
+});

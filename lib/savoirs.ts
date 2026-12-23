@@ -20,7 +20,7 @@ import { contexteDossier, MAX_PIECES_MISSION, nomsDuDossier, venteDuDossier, typ
 import { gardeMission, instructionsSavoir, messageDejaEnCours, messagePecDejaEnvoyee, operationsDuSavoir, pecDejaEnvoyee, type OperationsMission } from "@/lib/garde-mission";
 import { sujetsDe } from "@/lib/connaissances";
 import { etapesPourVente, sansActionsFaites } from "@/lib/points-depart";
-import { estChoixVente, type ChoixVente } from "@/lib/vente";
+import { consignesPlateformeAJour, estChoixVente, type ChoixVente } from "@/lib/vente";
 import { missionEnCoursDuDossier } from "@/lib/missions";
 import { autresAvecMessagerie } from "@/lib/messagerie-mission";
 import { CONSIGNE_A_FORMER } from "@/lib/tache-confier";
@@ -162,7 +162,7 @@ export async function sitesDuDossierPourMission(db: SupabaseClient, ownerId: str
   const reponses = o.reponses ?? reponsesDesFiches(o.parametres?.connaissances);
   const liste = marquerNonUtilises((data ?? []) as AccesConnu[], reponses);
   // Les noms du dossier dont le magasin a un accès utilisable (pour les sites pas encore appris)
-  const trouves = nomsAccessibles(liste, o.noms);
+  const trouves = nomsAccessibles(liste, o.noms, reponses);
   return { ...accesDesSitesDuDossier(liste, o.noms, o.dejaPris, reponses), trouves, consigne: consigneSitesDuDossier(liste, o.noms, reponses) };
 }
 
@@ -405,10 +405,12 @@ export async function facturationPortailALaRelance(db: SupabaseClient, ownerId: 
 export async function repriseAvecFacturationPortail(db: SupabaseClient, ownerId: string, m: {
   type: string; titre?: string | null; donnees?: unknown; instructions?: string | null; dossier_id?: string | null;
 }, instructions: string | null): Promise<{ instructions: string | null; donnees: Record<string, unknown> | null }> {
+  // Le site du dossier relu aujourd'hui (instructionsSitesALaReprise) : écrit par tous les chemins qui passent ici
+  const avecSites = await instructionsSitesALaReprise(db, ownerId, m, instructions);
   const portail = await facturationPortailALaRelance(db, ownerId, m);
-  if (!portail) return { instructions, donnees: null };
+  if (!portail) return { instructions: avecSites, donnees: null };
   return {
-    instructions: instructions == null && !portail.regle ? instructions : instructionsAvecFacturationPortail(instructions, portail.regle),
+    instructions: avecSites == null && !portail.regle ? avecSites : instructionsAvecFacturationPortail(avecSites, portail.regle),
     donnees: donneesAvecReglePortail(m.donnees, portail.regle),
   };
 }
@@ -448,15 +450,29 @@ export async function executerPlanifications(admin: SupabaseClient) {
  * accès des étapes et sites des actions reliées, dans la version du dossier. 22/12 : un site complémentaire ajouté à
  * la tâche après la création de la mission n'arrivait jamais au robot (« la mission n'a accès qu'à MyEasy »). 23/12 :
  * aussi les accès du magasin à la plateforme et à la mutuelle de la mission (dossier, demande de tâche, vente) quand
- * elle en a besoin, comme à sa création : un accès ajouté après « Ajoutez l'accès … » rejoint la mission qui repart.
+ * elle en a besoin, comme à sa création : un accès ajouté après « Ajoutez l'accès … » rejoint la mission qui repart,
+ * même pour une demande libre du formulaire de demande de tâche (sans parcours : toutes les opérations).
  * Lecture impossible ou mission sans tâche : liste vide, rien ne change.
  */
 export async function accesDeLaTacheDuMoment(db: SupabaseClient, ownerId: string, m: {
   donnees?: unknown; dossier_id?: string | null; acces_id?: string | null;
 }): Promise<string[]> {
+  return (await sitesDeLaTacheDuMoment(db, ownerId, m)).ids;
+}
+
+/**
+ * Les sites de la tâche d'une mission aujourd'hui (accesDeLaTacheDuMoment) et le bloc « site du dossier » de ses
+ * instructions relu avec les noms et les accès du moment (consigneSitesDuDossier ; "" : rien à écrire, le bloc est
+ * retiré). « consigne » null : mission sans tâche, ou lecture impossible (les instructions ne changent pas).
+ */
+async function sitesDeLaTacheDuMoment(db: SupabaseClient, ownerId: string, m: {
+  donnees?: unknown; dossier_id?: string | null; acces_id?: string | null;
+}): Promise<{ ids: string[]; consigne: string | null }> {
   const d = m.donnees && typeof m.donnees === "object" && !Array.isArray(m.donnees) ? m.donnees as Record<string, unknown> : {};
   const savoirId = typeof d.savoir_faire_id === "string" ? d.savoir_faire_id : null;
-  if (!savoirId) return [];
+  // Demande libre du formulaire de demande de tâche : pas de parcours, mais sa plateforme et sa mutuelle comptent
+  const libre = !savoirId && !!d.tache && typeof d.tache === "object";
+  if (!savoirId && !libre) return { ids: [], consigne: null };
   try {
     const [{ data: mag }, { data: accesMagasin }] = await Promise.all([
       db.from("magasins").select("parametres").eq("owner_id", ownerId).maybeSingle(),
@@ -472,23 +488,44 @@ export async function accesDeLaTacheDuMoment(db: SupabaseClient, ownerId: string
       reponses);
     const lus = noms.plateformes.length || noms.mutuelles.length
       ? await sitesDuDossierPourMission(db, ownerId, { noms, parametres, dejaPris: [], reponses }) : null;
+    if (!savoirId) {
+      // Demande libre : toutes les opérations, comme à sa création (creerMissionTache)
+      const emporte = !!lus && emporteSitesDuDossier({ savoirId: null, operations: operationsDuSavoir({}) });
+      return { ids: emporte ? lus.ids.filter((id) => id !== m.acces_id) : [], consigne: emporte ? lus.consigne : "" };
+    }
     const complete = await procedureComplete(db, savoirId, {
       magasin: ownerId, plateformes: noms.plateformes, mutuelles: noms.mutuelles, reponses,
       acces: (accesMagasin ?? []).map((a) => a.nom as string),
       logiciels: (accesMagasin ?? []).filter((a) => a.type === "logiciel").map((a) => a.nom as string),
       vente: estChoixVente(venteLue) ? venteLue : null, accessibles: lus?.trouves,
     });
-    if (!complete) return [];
+    if (!complete) return { ids: [], consigne: null };
     const propres = await accesPropresDuMagasin(db, ownerId, { ids: complete.accesIds, noms: complete.sites, principal: m.acces_id ?? null, parametres });
     // Les accès de la plateforme et de la mutuelle, pour une tâche qui en a besoin (emporteSitesDuDossier)
     const emporte = lus && emporteSitesDuDossier({
       savoirId, operations: operationsDuSavoir({ id: savoirId, declencheur: complete.declencheur }), versionsParSite: complete.versionsParSite,
     });
     const duSite = emporte ? lus.ids.filter((id) => id !== m.acces_id && !propres.includes(id)) : [];
-    return [...propres, ...duSite];
+    return { ids: [...propres, ...duSite], consigne: emporte ? lus.consigne : "" };
   } catch {
-    return [];
+    return { ids: [], consigne: null };
   }
+}
+
+/**
+ * À chaque reprise d'une mission (relance, réponse dans la conversation, relance d'étape, document reçu, départ d'une
+ * mission prévue) : le bloc « site du dossier » est réécrit avec les noms et les accès du moment (un accès ajouté
+ * depuis « Ajoutez l'accès … » y figure), et les anciennes phrases de la vente (« ne choisis pas un portail seulement
+ * parce qu'un accès existe », « portail à faire confirmer par l'opticien ») sont remplacées (consignesPlateformeAJour).
+ * Le robot en service, même ancien, lit ces instructions. Lecture impossible : seules les anciennes phrases changent.
+ */
+export async function instructionsSitesALaReprise(db: SupabaseClient, ownerId: string, m: {
+  donnees?: unknown; dossier_id?: string | null; acces_id?: string | null;
+}, instructions: string | null): Promise<string | null> {
+  if (instructions == null) return instructions;
+  const aJour = consignesPlateformeAJour(instructions);
+  const { consigne } = await sitesDeLaTacheDuMoment(db, ownerId, m);
+  return consigne === null ? aJour : instructionsAvecSitesDuDossier(aJour, consigne);
 }
 
 /**

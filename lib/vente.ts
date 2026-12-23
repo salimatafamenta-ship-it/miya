@@ -382,6 +382,31 @@ export function consigneDebut(d: { quand: string; valeur: string }): string | nu
 const libelleDe = (l: readonly { id: string; label: string }[], id: string) => l.find((x) => x.id === id)?.label ?? id;
 const joindre = (morceaux: (string | false | null | undefined)[], sep = ", ") => morceaux.filter(Boolean).join(sep);
 
+// La plateforme d'une vente « Je ne sais pas / À identifier » ou « Autre », dite au robot (23/12, l'opticienne : « je ne
+// veux pas que Miya me demande sur quel site aller ») : elle renvoie à la consigne « site du dossier » écrite en tête des
+// instructions (lib/sites-dossier.ts), jamais à une question à l'opticien. Jamais un portail pris au hasard.
+const RENVOI_SITE_DU_DOSSIER = "sinon le site du dossier indiqué en tête des instructions (consigne « site du dossier »), à ouvrir toi-même. " +
+  "Ne demande pas à l'opticien sur quel site aller ; ne prends jamais un portail qui n'est ni sur la carte ni dans cette consigne";
+/** « Je ne sais pas / À identifier » : la plateforme écrite sur la carte, sinon le site du dossier. */
+export const PLATEFORME_A_IDENTIFIER = `à identifier sur la carte du client (la plateforme de tiers payant écrite sur la carte ; ${RENVOI_SITE_DU_DOSSIER})`;
+/** « Autre » : le nom lu sur la carte par l'opticien est la plateforme du dossier. */
+export const plateformeAutreLue = (nom: string) => nom.trim()
+  ? `${nom.trim()} (nom lu sur la carte par l'opticien) : c'est la plateforme de ce dossier ; suis la consigne « site du dossier » en tête ` +
+    "des instructions (ouvre son accès toi-même, sans demander à l'opticien sur quel site aller)"
+  : `autre, nom non indiqué : à lire sur la carte du client (${RENVOI_SITE_DU_DOSSIER})`;
+
+/**
+ * Les missions créées avant le 23/12 gardent les anciennes phrases de lignesFiche (« ne choisis pas un portail
+ * seulement parce qu'un accès existe », « portail à faire confirmer par l'opticien ») : à chaque reprise, elles sont
+ * remplacées par les nouvelles, qui renvoient au site du dossier. Rien d'autre ne change.
+ */
+export function consignesPlateformeAJour(instructions: string): string {
+  return instructions
+    .replace(/à identifier sur la carte \(ne choisis pas un portail seulement parce qu'un accès existe\)/g, PLATEFORME_A_IDENTIFIER)
+    .replace(/Autre(?: \(nom lu sur la carte : ([^)\n]*)\))? — portail à faire confirmer par l'opticien, n'en choisis aucun toi-même/g,
+      (_t, nom: string | undefined) => plateformeAutreLue(nom ?? ""));
+}
+
 /**
  * Le bloc d'informations des six rubriques, écrit pour le robot (une ligne par sujet, seulement ce qui est rempli).
  * Les choix d'origine (équipement, couverture, commande, correction OD/OG) ont déjà leurs lignes dans la mission.
@@ -390,9 +415,9 @@ export function lignesFiche(f: FicheVente): string[] {
   const c = f.client, o = f.organisme, a = f.apresAccord, cmd = a.commande;
   const identite = joindre([c.nom && c.prenom ? `${c.nom.toLocaleUpperCase("fr")} ${c.prenom}` : c.nom || c.prenom,
     c.naissance && `né(e) le ${dateFr(c.naissance)}`, c.telephone && `tél. ${c.telephone}`, c.email && `e-mail ${c.email}`, c.adresse && `adresse ${c.adresse}`]);
-  const plateforme = o.plateforme === PLATEFORME_AUTRE
-    ? `Autre${o.plateformeAutre ? ` (nom lu sur la carte : ${o.plateformeAutre})` : ""} — portail à faire confirmer par l'opticien, n'en choisis aucun toi-même`
-    : o.plateforme === PLATEFORME_INCONNUE ? "à identifier sur la carte (ne choisis pas un portail seulement parce qu'un accès existe)" : o.plateforme;
+  // « Je ne sais pas » et « Autre » renvoient au site du dossier (consigne en tête des instructions), sans question
+  const plateforme = o.plateforme === PLATEFORME_AUTRE ? plateformeAutreLue(o.plateformeAutre)
+    : o.plateforme === PLATEFORME_INCONNUE ? PLATEFORME_A_IDENTIFIER : o.plateforme;
   const articles = f.articles && libelleDe(CHOIX_ARTICLES, f.articles);
   const suites = SUITES_APRES_ACCORD.filter((s) => a.suites[s.id]).map((s) => `${s.label} : ${libelleDe(QUI_FAIT, a.suites[s.id])}`);
   const classement = a.classement.quand && (a.classement.quand === "jours" ? `${a.classement.valeur} jour(s) après l'accord, du lundi au vendredi`
