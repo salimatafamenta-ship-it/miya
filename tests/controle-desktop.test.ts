@@ -155,3 +155,36 @@ test("robot relancé par Miya Desktop alors que le poste était en pause : il d�
     assert.equal(await controle.actualiser(), "disponible");
   } finally { await rm(repertoire, { recursive: true, force: true }); }
 });
+
+test("abonnement inactif dès le démarrage : l'attente publie l'état et écoute « Redémarrer » sans attendre sa fin", async () => {
+  const repertoire = await mkdtemp(join(tmpdir(), "miya-controle-"));
+  try {
+    const controle = creerControleDesktop({ repertoire, version: "essai" });
+    // Aucun appel préalable de actualiser() : c'est le cas d'un robot qui démarre alors que l'abonnement est inactif
+    const attente = controle.patienter(60_000, 20);
+    const etatPublie = async () => {
+      for (let i = 0; i < 100; i++) {
+        const lu = await readFile(join(repertoire, "state.json"), "utf8").catch(() => null);
+        if (lu) return JSON.parse(lu) as { etat: string };
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      return null;
+    };
+    assert.equal((await etatPublie())?.etat, "disponible");
+    const stop = randomUUID();
+    await writeFile(join(repertoire, "command.json"), JSON.stringify({ id: stop, pid: process.pid, action: "stop" }));
+    const debut = Date.now();
+    assert.equal(await attente, "arret");
+    assert.ok(Date.now() - debut < 5_000);
+    const etat = JSON.parse(await readFile(join(repertoire, "state.json"), "utf8")) as { etat: string; ack: string };
+    assert.equal(etat.etat, "arret");
+    assert.equal(etat.ack, stop);
+  } finally { await rm(repertoire, { recursive: true, force: true }); }
+});
+
+test("sans Miya Desktop, l'attente dure simplement le temps demandé", async () => {
+  const controle = creerControleDesktop({ version: "essai" });
+  const debut = Date.now();
+  assert.equal(await controle.patienter(60, 20), "disponible");
+  assert.ok(Date.now() - debut >= 55);
+});

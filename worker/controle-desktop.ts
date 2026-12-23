@@ -95,7 +95,7 @@ export function creerControleDesktop({ repertoire, version, avantArret, enPause 
     await publier().catch(() => {});
   };
 
-  return {
+  const controle = {
     actif: !!repertoire,
     connexion(ok: boolean) { connecte = ok; },
     /** Arrêt ou pause demandés pendant la mission en cours (null : rien). */
@@ -160,5 +160,20 @@ export function creerControleDesktop({ repertoire, version, avantArret, enPause 
         await publier().catch(() => {});
       });
     },
+    /**
+     * Attente hors mission (abonnement inactif…) : l'état est publié et la commande lue dès le début puis toutes les 3 s,
+     * pour que Miya Desktop voie le robot vivant et que « Redémarrer » ou « Quitter » soient appliqués sans attendre la
+     * fin de l'attente. Rend « arret » dès qu'un arrêt est accusé, sinon le dernier état lu.
+     */
+    async patienter(ms: number, pas = 3_000): Promise<Etat> {
+      const fin = Date.now() + ms;
+      let lu = await controle.actualiser();
+      while (lu !== "arret" && Date.now() < fin) {
+        await new Promise((r) => setTimeout(r, Math.max(0, Math.min(pas, fin - Date.now()))));
+        lu = await controle.actualiser();
+      }
+      return lu;
+    },
   };
+  return controle;
 }

@@ -3443,7 +3443,9 @@ async function boucle() {
         if (b.reconnecter_google) ouvrirChromeGoogle();
         if (!b.abonnement_actif) {
           console.log("Abonnement Miya inactif : le robot est en pause.");
-          await new Promise((r) => setTimeout(r, 60_000)); continue;
+          // Le robot reste en vie pour Miya Desktop (état publié) et écoute « Redémarrer » ou « Quitter » pendant l'attente
+          if (await desktop.patienter(60_000) === "arret") arreter();
+          continue;
         }
         await sessionAJour();
       } catch (e) {
