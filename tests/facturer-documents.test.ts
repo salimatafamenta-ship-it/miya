@@ -38,10 +38,10 @@ test("La facture : celle qui porte le n° de la ligne ; jamais une facture qui p
   assert.equal(choisi(documentsDeLaLigne(docs, ligne("5438")), "Facture")!.parNumero, "5438");
   assert.equal(choisi(documentsDeLaLigne(docs, ligne("5501")), "Facture")!.id, "f2");
   assert.match(infoBulleDocument(choisi(documentsDeLaLigne(docs, ligne("5438")), "Facture")!), /son nom porte le n° 5438/);
-  // Aucune ne porte le n° 9999 : aucune n'est proposée (elles portent d'autres numéros), renvoi vers le dossier
+  // Aucune ne porte le n° 9999 : aucune n'est proposée (elles portent d'autres numéros), « pas dans Miya »
   const l = choix(documentsDeLaLigne(docs, ligne("9999")), "Facture");
   assert.equal(l.document, null);
-  assert.equal(l.manque?.etat, "a_voir");
+  assert.equal(l.manque?.etat, "absent");
   assert.equal(l.manque?.raison, "Aucune facture du dossier ne porte le n° 9999 : « Facture_5501.pdf », « facture-5438.pdf » portent un autre numéro.");
 });
 
@@ -50,17 +50,17 @@ test("Constat de relecture : la facture 5410 ne reçoit jamais « Facture 5409.p
   // Le dossier a encore ses deux lignes sur la page
   const deux = choix(documentsDeLaLigne(docs, ligne("5410", "", { autresNumeros: ["5409"] })), "Facture");
   assert.equal(deux.document, null);
-  assert.equal(deux.manque?.etat, "a_voir");
+  assert.equal(deux.manque?.etat, "absent");
   assert.equal(deux.manque?.raison, "Aucune facture du dossier ne porte le n° 5410 : « Facture 5409.pdf » porte un autre numéro.");
   // La ligne 5409 est déjà faite (seule 5410 reste) : le numéro du nom suffit à l'écarter
   const seule = choix(documentsDeLaLigne(docs, ligne("5410")), "Facture");
   assert.equal(seule.document, null);
-  assert.equal(seule.manque?.etat, "a_voir");
+  assert.equal(seule.manque?.etat, "absent");
   // Et la ligne 5409 la reçoit bien
   assert.equal(choisi(documentsDeLaLigne(docs, ligne("5409", "", { autresNumeros: ["5410"] })), "Facture")!.id, "f1");
 });
 
-test("Une facture sans numéro dans son nom : proposée « à vérifier » si le dossier n'a qu'une ligne, jamais s'il en a plusieurs", () => {
+test("Une facture sans numéro dans son nom : proposée « à vérifier », avec la raison quand le dossier a plusieurs lignes", () => {
   const docs = [doc("f1", "Facture client.pdf", "10"), doc("f0", "Facture 2026-11-02.pdf", "02")];
   const seule = choisi(documentsDeLaLigne(docs, ligne("5410")), "Facture")!;
   assert.equal(seule.id, "f1");
@@ -70,11 +70,10 @@ test("Une facture sans numéro dans son nom : proposée « à vérifier » si le
     "Autre dans le dossier : « Facture 2026-11-02.pdf ».");
   // Une date dans le nom n'est pas un numéro
   assert.equal(choisi(documentsDeLaLigne([docs[1]], ligne("5410")), "Facture")!.id, "f0");
-  // Plusieurs factures à facturer dans ce dossier : seule celle qui porte le bon numéro est proposée
-  const plusieurs = choix(documentsDeLaLigne(docs, ligne("5410", "", { autresNumeros: ["5409"] })), "Facture");
-  assert.equal(plusieurs.document, null);
-  assert.equal(plusieurs.manque!.raison, "Aucune facture du dossier ne porte le n° 5410, et ce dossier a plusieurs factures à facturer : " +
-    "ouvrez ses documents pour prendre la bonne (« Facture client.pdf », « Facture 2026-11-02.pdf »).");
+  // Plusieurs factures à facturer dans ce dossier : la plus récente se télécharge d'un clic, « à vérifier » avec la raison
+  const plusieurs = choisi(documentsDeLaLigne(docs, ligne("5410", "", { autresNumeros: ["5409"] })), "Facture")!;
+  assert.equal(plusieurs.id, "f1");
+  assert.equal(plusieurs.aVerifier, "son nom ne porte pas le n° 5410 et ce dossier a plusieurs factures à facturer : ouvrez-la avant de la déposer.");
 });
 
 test("Le n° du logiciel du magasin compte comme le n° de la facture", () => {
@@ -130,18 +129,18 @@ test("Constat de relecture : un PDF au nom non reconnu (ouvert dans un onglet pa
   const docs = [doc("p", "document-2026-12-20-3.pdf", "20", { source: "portail" }), doc("o", "Ordonnance.jpg", "01")];
   const l = documentsDeLaLigne(docs, ligne("5410"));
   assert.equal(genreDuDocument(docs[0]), null);
-  // Accord et facture : peut-être ce PDF → « voir le dossier », sans rien télécharger à sa place
+  // Accord et facture : peut-être ce PDF → il se télécharge d'un clic, « à vérifier » (jamais un renvoi vers le dossier)
   for (const genre of ["Accord PEC", "Facture"]) {
-    assert.equal(choix(l, genre).document, null);
-    assert.equal(choix(l, genre).manque?.etat, "a_voir");
+    assert.equal(choisi(l, genre)!.id, "p");
+    assert.match(choisi(l, genre)!.aVerifier ?? "", /son nom n’est pas reconnu/);
   }
-  assert.equal(choix(l, "Accord PEC").manque?.raison,
-    "Aucun document du dossier n’est reconnu comme un accord. Un document a un nom non reconnu (« document-2026-12-20-3.pdf ») : c’est peut-être l’accord.");
+  assert.equal(choisi(l, "Accord PEC")!.aVerifier,
+    "aucun document n’est reconnu comme un accord et son nom n’est pas reconnu : c’est peut-être l’accord, ouvrez-le avant de le déposer.");
   // Le robot ne range jamais d'ordonnance : ce PDF ne fait pas douter de l'ordonnance
   assert.equal(choisi(l, "Ordonnance")!.id, "o");
   assert.equal(choix(documentsDeLaLigne([docs[0]], ligne("5410")), "Ordonnance").manque?.etat, "absent");
   // Un scan au nom non reconnu peut être l'ordonnance ; un PDF créé par Miya est toujours nommé
-  assert.equal(choix(documentsDeLaLigne([doc("s", "IMG_0042.jpg", "02")], ligne("5410")), "Ordonnance").manque?.etat, "a_voir");
+  assert.equal(choisi(documentsDeLaLigne([doc("s", "IMG_0042.jpg", "02")], ligne("5410")), "Ordonnance")!.id, "s");
   assert.equal(choix(documentsDeLaLigne([doc("g", "Bon de livraison.pdf", "02", { source: "genere" })], ligne("5410")), "Facture").manque?.etat, "absent");
 });
 

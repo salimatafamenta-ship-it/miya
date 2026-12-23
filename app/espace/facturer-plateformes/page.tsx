@@ -1,6 +1,6 @@
 import "./facturer-plateformes.css";
 import Link from "next/link";
-import { ArrowDown, ChevronRight, Download, ExternalLink, FileText, FolderOpen, Glasses, Receipt, ShieldCheck } from "lucide-react";
+import { ChevronRight, Download, ExternalLink, FileText, Glasses, Receipt, ShieldCheck } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { jourParis } from "@/lib/facture-logiciel";
 import { confirmerFacturesEmises } from "@/lib/facture-emission";
@@ -82,7 +82,7 @@ export default async function FacturerPlateformes() {
                   <td data-label="N° de facture">{l.numero}</td>
                   <td data-label="Montant" className={`montant${l.montant == null ? " valeur-absente" : ""}`}>{l.montant == null ? "non relevé" : montantFr(l.montant)}</td>
                   <td data-label="Fait" className="fait"><span className="case-papier" aria-label="À cocher sur papier" /></td>
-                  <td data-label="Documents" className="pas-imprime"><DocumentsDeLaLigne documents={documents?.get(l.factureId)} client={l.client} dossierId={l.dossierId} /></td>
+                  <td data-label="Documents" className="pas-imprime"><DocumentsDeLaLigne documents={documents?.get(l.factureId)} client={l.client} /></td>
                   <td data-label="" className="pas-imprime facturer-ligne-actions">
                     <BoutonFactureSurPlateforme action={marquerFactureeSurPlateforme.bind(null, l.dossierId, l.factureId)} plateforme={g.plateforme}
                       client={l.client} numero={l.numero} date={aujourdhui} dateAffichee={dateFr(aujourdhui)} />
@@ -102,40 +102,33 @@ export default async function FacturerPlateformes() {
 }
 
 /**
- * L'accord de prise en charge, la facture et l'ordonnance du dossier de la ligne : une flèche de téléchargement pour
- * chacun s'il est dans Miya (« à vérifier » quand le nom du fichier ne suffit pas à en être sûr) ; « Voir le dossier »
- * quand il y est peut-être sous un nom non reconnu ou que ses fichiers portent un autre numéro (rien n'est téléchargé à
- * sa place) ; « pas dans Miya » sinon. Le nom du fichier et la raison sont dans l'info-bulle.
+ * L'accord de prise en charge, la facture et l'ordonnance du dossier de la ligne : un petit rond par document, avec son
+ * icône (bouclier = accord, ticket = facture, lunettes = ordonnance). Un clic le télécharge tout de suite, sans ouvrir
+ * le dossier. Rond orange : à vérifier (nom non reconnu, ou sans le numéro de la facture). Rond gris en pointillé :
+ * pas dans Miya. Le nom du fichier et la raison sont dans l'info-bulle.
  */
-function DocumentsDeLaLigne({ documents, client, dossierId }: { documents: DocumentsAvecLiens | undefined; client: string; dossierId: string }) {
+function DocumentsDeLaLigne({ documents, client }: { documents: DocumentsAvecLiens | undefined; client: string }) {
   if (!documents) return <span className="valeur-absente">—</span>;
   return <ul className="facturer-docs">
     {documents.map(({ genre, document: d, manque }) => <li key={genre}>
       {d?.lien
-        ? <a className={`facturer-doc${d.aVerifier ? " a-verifier" : ""}`} href={d.lien} download={d.nom} target="_blank" rel="noreferrer" title={infoBulleDocument(d)}
-          aria-label={`Télécharger « ${genre} » de ${client}${d.aVerifier ? ", à vérifier" : ""}`}>
-          <IconeDocument genre={genre} />{genre}{d.aVerifier && <span className="facturer-doc-note">à vérifier</span>}
+        ? <a className={`facturer-doc${d.aVerifier ? " a-verifier" : ""}`} href={d.lien} download={d.nom} title={`${genre} : ${infoBulleDocument(d)}`}
+          aria-label={`Télécharger ${LIBELLE_DOCUMENT[genre] ?? genre} de ${client}${d.aVerifier ? ", à vérifier" : ""}`}>
+          <IconeDocument genre={genre} />
         </a>
-        : d ? <span className="facturer-doc absent" title={`« ${d.nom} » : lien indisponible, rechargez la page.`}>{genre} : lien indisponible</span>
-        : manque?.etat === "a_voir"
-          ? <Link className="facturer-doc a-voir" href={`/espace/dossiers/${dossierId}#documents`} title={manque.raison}
-            aria-label={`${genre} de ${client} : voir les documents du dossier. ${manque.raison}`}>
-            <FolderOpen size={16} strokeWidth={1.75} aria-hidden />{genre} : voir le dossier
-          </Link>
-          : <span className="facturer-doc absent" title={manque?.raison}><IconeDocument genre={genre} absent />{genre} : pas dans Miya</span>}
+        : <span className="facturer-doc absent" role="img" title={d ? `${genre} : « ${d.nom} », lien indisponible, rechargez la page.` : `${genre} : pas dans Miya. ${manque?.raison ?? ""}`.trim()}
+          aria-label={`${LIBELLE_DOCUMENT[genre] ?? genre} de ${client} : ${d ? "lien indisponible" : "pas dans Miya"}`}>
+          <IconeDocument genre={genre} />
+        </span>}
     </li>)}
   </ul>;
 }
 
-/**
- * L'icône qui dit quel document c'est, sans lire le mot : un bouclier coché pour l'accord de prise en charge, un ticket
- * pour la facture, des lunettes pour l'ordonnance ; une petite flèche en bas à droite quand il se télécharge.
- */
-function IconeDocument({ genre, absent = false }: { genre: string; absent?: boolean }) {
+const LIBELLE_DOCUMENT: Record<string, string> = { "Accord PEC": "l'accord de prise en charge", Facture: "la facture", Ordonnance: "l'ordonnance" };
+
+/** L'icône qui dit quel document c'est, sans lire le mot : un bouclier coché pour l'accord, un ticket pour la facture, des lunettes pour l'ordonnance. */
+function IconeDocument({ genre }: { genre: string }) {
   const g = genre.toLowerCase();
   const Icone = g.startsWith("accord") ? ShieldCheck : g.startsWith("facture") ? Receipt : g.startsWith("ordonnance") ? Glasses : FileText;
-  return <span className="facturer-doc-icone" aria-hidden>
-    <Icone size={17} strokeWidth={1.75} />
-    {!absent && <span className="facturer-doc-fleche"><ArrowDown size={9} strokeWidth={3} /></span>}
-  </span>;
+  return <Icone size={15} strokeWidth={1.25} aria-hidden />;
 }

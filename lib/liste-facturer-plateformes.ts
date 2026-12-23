@@ -108,11 +108,11 @@ export type DocumentLu = { id: string; dossier_id: string | null; nom: string; c
  */
 export type DocumentChoisi = { id: string; nom: string; chemin: string; autres: string[]; parNumero?: string; aVerifier?: string };
 /**
- * Aucun document à télécharger pour ce genre. « absent » : rien dans le dossier ne peut l'être (« pas dans Miya ») ;
- * « a_voir » : il est peut-être dans le dossier sous un nom non reconnu, ou les fichiers de ce genre portent un autre
- * numéro (l'écran renvoie vers les documents du dossier, sans rien télécharger à sa place). `raison` : l'info-bulle.
+ * Aucun document à télécharger pour ce genre (« pas dans Miya ») : rien dans le dossier ne peut l'être, ou les fichiers
+ * de ce genre portent le numéro d'une autre facture. `raison` : l'info-bulle. Un document peut-être le bon (nom non
+ * reconnu) se télécharge d'un clic, marqué « à vérifier » : l'opticien n'a jamais à ouvrir le dossier pour le prendre.
  */
-export type DocumentManquant = { etat: "absent" | "a_voir"; raison: string };
+export type DocumentManquant = { etat: "absent"; raison: string };
 export type DocumentsLigne = { genre: GenreAFacturer; document: DocumentChoisi | null; manque?: DocumentManquant }[];
 
 /**
@@ -193,13 +193,13 @@ const DE_GENRE: Record<GenreAFacturer, string> = { "Accord PEC": "d’accord de 
  * Pour une ligne de la liste : l'accord de prise en charge, la facture et l'ordonnance du dossier (`docs`, déjà limités
  * au dossier de la ligne et au magasin). Jamais un document d'un autre genre, ni une facture qui porte un autre numéro :
  *  - Facture : celle dont le nom porte le n° de la ligne. Sinon, quand le dossier n'a qu'une ligne, la plus récente dont
- *    le nom ne porte aucun autre numéro, marquée « à vérifier » ; sinon rien, avec un renvoi vers les documents du dossier.
+ *    le nom ne porte aucun autre numéro, marquée « à vérifier » ; sinon « pas dans Miya ».
  *  - Accord PEC : celui dont le nom porte le n° d'accord, sinon le plus récent (une demande, un accusé, un refus ou une
  *    annulation ne sont pas des accords) ; « à vérifier » quand son nom porte un autre numéro ou que le dossier a
  *    plusieurs accords à facturer.
  *  - Ordonnance : la plus récente.
- * Aucun document de ce genre : « pas dans Miya », sauf si le dossier a des documents au nom non reconnu qui peuvent
- * l'être (renvoi vers les documents du dossier).
+ * Aucun document de ce genre : « pas dans Miya », sauf si le dossier a un document au nom non reconnu qui peut l'être :
+ * il se télécharge alors d'un clic, « à vérifier ».
  */
 export function documentsDeLaLigne(docs: readonly DocumentLu[], repere: RepereLigne = { numeros: [] }): DocumentsLigne {
   const recents = [...docs].sort((a, b) => b.created_at.localeCompare(a.created_at) || a.nom.localeCompare(b.nom, "fr"));
@@ -216,27 +216,25 @@ export function documentsDeLaLigne(docs: readonly DocumentLu[], repere: RepereLi
       genre, document: { id: d.id, nom: d.nom, chemin: d.chemin, autres: candidats.filter((x) => x !== d).map((x) => x.nom),
         ...(o.parNumero ? { parNumero: o.parNumero } : {}), ...(o.aVerifier ? { aVerifier: o.aVerifier } : {}) },
     });
-    const aVoir = (raison: string) => ({ genre, document: null, manque: { etat: "a_voir" as const, raison } });
+    const absent = (raison: string) => ({ genre, document: null, manque: { etat: "absent" as const, raison } });
 
     if (genre === "Facture" && candidats.length) {
       const n = numeros.find((x) => candidats.some((d) => porteLeNumero(d.nom, x)));
       if (n) return choisir(candidats.find((d) => porteLeNumero(d.nom, n))!, { parNumero: n });
       const sansAutreNumero = candidats.filter((d) => !porteUnAutreNumero(d.nom, numeros) && !autresNumeros.some((x) => porteLeNumero(d.nom, x)));
       if (!sansAutreNumero.length) {
-        return aVoir(`Aucune facture du dossier ne porte ${leNumero} : ${listeNoms(candidats)} ${candidats.length > 1 ? "portent" : "porte"} un autre numéro.`);
+        return absent(`Aucune facture du dossier ne porte ${leNumero} : ${listeNoms(candidats)} ${candidats.length > 1 ? "portent" : "porte"} un autre numéro.`);
       }
-      if (autresNumeros.length) {
-        return aVoir(`Aucune facture du dossier ne porte ${leNumero}, et ce dossier a plusieurs factures à facturer : ` +
-          `ouvrez ses documents pour prendre la bonne (${listeNoms(sansAutreNumero)}).`);
-      }
-      return choisir(sansAutreNumero[0], { aVerifier: `son nom ne porte pas ${leNumero} : ouvrez-la avant de la déposer.` });
+      return choisir(sansAutreNumero[0], { aVerifier: autresNumeros.length
+        ? `son nom ne porte pas ${leNumero} et ce dossier a plusieurs factures à facturer : ouvrez-la avant de la déposer.`
+        : `son nom ne porte pas ${leNumero} : ouvrez-la avant de la déposer.` });
     }
 
     if (genre === "Accord PEC" && candidats.length) {
       const parNumero = accord ? candidats.find((d) => porteLeNumero(d.nom, accord)) : undefined;
       if (parNumero) return choisir(parNumero, { parNumero: accord });
       const libres = candidats.filter((d) => !autresAccords.some((a) => porteLeNumero(d.nom, a)));
-      if (!libres.length) return aVoir(`Les accords du dossier portent le n° d’une autre facture (${listeNoms(candidats)}) : ouvrez ses documents.`);
+      if (!libres.length) return absent(`Les accords du dossier portent le n° d’une autre facture : ${listeNoms(candidats)}.`);
       const d = libres[0];
       const aVerifier = accord && porteUnAutreNumero(d.nom, [accord]) ? `son nom porte un autre numéro que l’accord ${accord} : ouvrez-le avant de le déposer.`
         : autresAccords.length ? `ce dossier a plusieurs accords à facturer et son nom ne porte pas ${accord ? `le n° ${accord}` : "le numéro de l’accord"} : ouvrez-le avant de le déposer.`
@@ -247,9 +245,10 @@ export function documentsDeLaLigne(docs: readonly DocumentLu[], repere: RepereLi
     if (candidats.length) return choisir(candidats[0]);
     const inconnus = recents.filter((d) => peutEtre(genre, d));
     if (inconnus.length) {
-      return aVoir(`Aucun document du dossier n’est reconnu comme ${UN_GENRE[genre]}. ` + (inconnus.length > 1
-        ? `${inconnus.length} documents ont un nom non reconnu (${listeNoms(inconnus)}) : ${LE_GENRE[genre]} est peut-être parmi eux.`
-        : `Un document a un nom non reconnu (${listeNoms(inconnus)}) : c’est peut-être ${LE_GENRE[genre]}.`));
+      // Peut-être le bon : le plus récent se télécharge d'un clic, « à vérifier » ; les autres sont nommés dans l'info-bulle
+      const d = inconnus[0];
+      return { genre, document: { id: d.id, nom: d.nom, chemin: d.chemin, autres: inconnus.slice(1).map((x) => x.nom),
+        aVerifier: `aucun document n’est reconnu comme ${UN_GENRE[genre]} et son nom n’est pas reconnu : c’est peut-être ${LE_GENRE[genre]}, ouvrez-le avant de le déposer.` } };
     }
     // Une demande, un accusé, un refus : nommés dans l'info-bulle, jamais proposés comme l'accord
     const pasUnAccord = genre === "Accord PEC" ? duGenre : [];
