@@ -1,4 +1,4 @@
-/* « À facturer sur les plateformes » : un tableau par plateforme ; cartes empilées à largeur réduite ; impression A4. */
+/* « À facturer sur les plateformes » : un bloc par portail, une ligne par facture (écran) ; la liste papier (impression A4). */
 .facturer-plateformes .facturer-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .facturer-plateformes .imprime-seulement { display: none; }
 .facturer-plateformes .valeur-absente { color: var(--muted); font-style: italic; }
@@ -22,20 +22,145 @@
 .facturer-plateformes a.facturer-doc.a-verifier { border-color: var(--warn); color: var(--warn); background: var(--warn-bg); }
 .facturer-plateformes .facturer-doc.absent { border-style: dashed; color: var(--muted); opacity: .5; background: transparent; }
 
-/* Téléphone et petites fenêtres : une carte par facture, libellé devant chaque valeur */
+
+/* ---------------------------------------------------------------- Écran : filtres, blocs, lignes */
+.facturer-plateformes .fp-liste { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.facturer-plateformes .fp-filtres { display: flex; flex-wrap: wrap; gap: 8px; }
+.facturer-plateformes .fp-filtre { background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 999px; padding: 7px 14px; font-size: 14px; font-weight: 500; gap: 8px; }
+.facturer-plateformes .fp-filtre:hover { background: var(--hover); }
+.facturer-plateformes .fp-filtre.actif { background: var(--primary); color: var(--primary-text); border-color: var(--primary); }
+.facturer-plateformes .fp-filtre:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.facturer-plateformes .fp-nombre { font-weight: 650; font-variant-numeric: tabular-nums; }
+.facturer-plateformes .fp-point { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.facturer-plateformes .fp-point.ok { background: var(--ok); } .facturer-plateformes .fp-point.warn { background: var(--warn); } .facturer-plateformes .fp-point.err { background: var(--err); }
+
+.facturer-plateformes .fp-bloc { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); min-width: 0; overflow: hidden; }
+.facturer-plateformes .fp-vide { padding: 24px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.facturer-plateformes .fp-vide h2 { margin: 0; font-size: 18px; }
+.facturer-plateformes .fp-bloc-tete { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; padding: 18px 20px 14px; border-bottom: 1px solid var(--border); }
+.facturer-plateformes .fp-bloc-titre { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-width: 0; }
+.facturer-plateformes .fp-bloc-titre h2 { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -.01em; }
+.facturer-plateformes .fp-bloc-compte { font-size: 14px; }
+.facturer-plateformes .fp-badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; background: var(--hover); color: var(--text); font-size: 12.5px; font-weight: 600; }
+.facturer-plateformes .fp-bloc-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: flex-start; }
+.facturer-plateformes .fp-bloc-tete > :not(.fp-bloc-titre):not(.fp-bloc-actions) { grid-column: 1 / -1; }
+.facturer-plateformes .fp-comment { font-size: 14px; color: var(--text); }
+.facturer-plateformes .fp-comment summary { cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; list-style: none; }
+.facturer-plateformes .fp-comment summary::-webkit-details-marker { display: none; }
+.facturer-plateformes .fp-comment[open] summary svg { transform: rotate(180deg); }
+.facturer-plateformes .fp-comment p, .facturer-plateformes .fp-comment ol { margin: 8px 0 0; line-height: 1.5; max-width: 80ch; }
+.facturer-plateformes .fp-comment ol { padding-left: 20px; }
+.facturer-plateformes .fp-note { margin: 0; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.facturer-plateformes .fp-aucune { margin: 0; padding: 16px 20px; }
+.facturer-plateformes .fp-aide { font-size: 13px; margin: 0; }
+
+.facturer-plateformes .fp-lignes { list-style: none; margin: 0; padding: 0; }
+.facturer-plateformes .fp-ligne { display: grid; grid-template-columns: minmax(150px, 180px) minmax(0, 1fr) auto; gap: 10px 16px; padding: 16px 20px; border-top: 1px solid var(--border); align-items: start; }
+.facturer-plateformes .fp-numero { white-space: nowrap; }
+.facturer-plateformes .fp-ligne:first-child { border-top: 0; }
+.facturer-plateformes .fp-ligne.reportee { background: color-mix(in srgb, var(--hover) 45%, transparent); }
+.facturer-plateformes .fp-client { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 13px; }
+.facturer-plateformes .fp-nom { font-size: 15px; font-weight: 650; color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.facturer-plateformes .fp-nom:hover { text-decoration: underline; }
+.facturer-plateformes .fp-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.facturer-plateformes .fp-tag { padding: 1px 7px; border-radius: 6px; background: var(--hover); font-size: 12px; font-weight: 600; color: var(--text); }
+.facturer-plateformes .fp-milieu { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.facturer-plateformes .fp-infos { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.facturer-plateformes .fp-infos li { display: flex; min-width: 0; max-width: 100%; }
+/* Une information : la pastille entière copie la valeur (bouton secondaire « petit ») ; manquante, en pointillé sans bouton */
+.facturer-plateformes .fp-info { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; font-size: 13px; font-weight: 500; text-align: left; }
+.facturer-plateformes .fp-info.manque { padding: 6px 12px; border: 1px dashed var(--border); border-radius: var(--radius-champ); min-height: 36px; }
+.facturer-plateformes .fp-info-libelle { color: var(--muted); white-space: nowrap; font-weight: 500; }
+.facturer-plateformes .fp-info-valeur { font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; color: var(--text); }
+.facturer-plateformes .fp-info.manque .fp-info-valeur { color: var(--err); font-style: italic; font-weight: 500; }
+.facturer-plateformes .fp-info-copier { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; font-weight: 500; padding-left: 6px; border-left: 1px solid var(--border); }
+.facturer-plateformes .fp-infos .fp-info.petit { padding-inline: 10px; }
+.facturer-plateformes .fp-info:hover .fp-info-copier, .facturer-plateformes .fp-info:focus-visible .fp-info-copier { color: var(--text); }
+.facturer-plateformes .fp-pieces { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+/* Pièces : un petit rond à trait fin par pièce réglée, un clic la télécharge ; orange = à vérifier, pointillé grisé = pas dans Miya */
+.facturer-plateformes .fp-piece { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--border); background: var(--card); color: var(--text); text-decoration: none; flex: none; }
+.facturer-plateformes a.fp-piece:hover { background: var(--hover); border-color: var(--text); }
+.facturer-plateformes a.fp-piece:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.facturer-plateformes .fp-piece.a-verifier { border-color: var(--warn); color: var(--warn); background: var(--warn-bg); }
+.facturer-plateformes .fp-piece.absent { border-style: dashed; color: var(--muted); opacity: .55; background: transparent; }
+.facturer-plateformes .fp-droite { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.facturer-plateformes .fp-limite { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--muted); font-weight: 500; }
+.facturer-plateformes .fp-limite.urgent { color: var(--err); font-weight: 650; }
+.facturer-plateformes .fp-etat { display: flex; align-items: center; gap: 10px; }
+.facturer-plateformes .fp-boutons { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.facturer-plateformes .btn.fp-facture { background: var(--ok); border-color: var(--ok); color: var(--card); }
+.facturer-plateformes .btn.fp-facture:hover { background: color-mix(in srgb, var(--ok) 88%, var(--text)); }
+.facturer-plateformes .fp-lien { background: none; border: 0; padding: 0; color: var(--muted); font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; font-weight: 400; }
+.facturer-plateformes .fp-lien:hover { color: var(--text); background: none; transform: none; box-shadow: none; }
+.facturer-plateformes .fp-menu { position: relative; }
+.facturer-plateformes .fp-menu-bouton { display: inline-grid; place-items: center; }
+.facturer-plateformes .fp-menu-liste { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 240px; display: flex; flex-direction: column; padding: 6px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow-lg); }
+.facturer-plateformes .fp-menu-liste > * { text-align: left; justify-content: flex-start; background: transparent; border: 0; color: var(--text); padding: 9px 10px; border-radius: 8px; font-size: 14px; font-weight: 500; text-decoration: none; }
+.facturer-plateformes .fp-menu-liste > *:hover { background: var(--hover); transform: none; box-shadow: none; }
+.facturer-plateformes .fp-sous-form { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; background: var(--bg); border-radius: var(--radius-sm); font-size: 14px; }
+.facturer-plateformes .fp-sous-form label { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.facturer-plateformes .fp-sous-form input[type=text] { min-width: 220px; }
+.facturer-plateformes .fp-raison { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: var(--radius-sm); font-size: 13.5px; line-height: 1.4; }
+.facturer-plateformes .fp-raison > span { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.facturer-plateformes .fp-raison svg { flex: none; }
+.facturer-plateformes .fp-raison.incomplet { background: var(--warn-bg); color: var(--text); } .facturer-plateformes .fp-raison.incomplet svg { color: var(--warn); }
+.facturer-plateformes .fp-raison.a_verifier { background: var(--err-bg); color: var(--text); } .facturer-plateformes .fp-raison.a_verifier svg { color: var(--err); }
+.facturer-plateformes .fp-erreur { grid-column: 1 / -1; margin: 0; font-size: 13.5px; }
+.facturer-plateformes .fp-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 14px; padding: 10px 10px 10px 16px;
+  background: var(--primary); color: var(--primary-text); border-radius: var(--radius-sm); box-shadow: var(--shadow-lg); font-size: 14px; max-width: calc(100vw - 32px); }
+.facturer-plateformes .fp-toast .btn { flex: none; }
+
+/* ---------------------------------------------------------------- Travailler à la chaîne */
+/* La fenêtre reprend .miya-confirmation (globals.css : fond, ombre, voile du thème clair et sombre), en plus large */
+.facturer-plateformes .fp-chaine.miya-confirmation { width: min(760px, calc(100% - 24px)); max-width: 760px; max-height: calc(100dvh - 24px); }
+.facturer-plateformes .fp-chaine-tete { display: flex; align-items: center; gap: 10px; padding: 16px 20px 12px; }
+.facturer-plateformes .fp-chaine-tete > div { flex: 1; min-width: 0; }
+.facturer-plateformes .fp-chaine-tete p { margin: 0; font-size: 13px; }
+.facturer-plateformes .fp-chaine-tete h2 { margin: 0; font-size: 20px; font-weight: 650; }
+.facturer-plateformes .fp-progression { height: 4px; background: var(--hover); }
+.facturer-plateformes .fp-progression span { display: block; height: 100%; background: var(--ok); transition: width var(--duree) var(--ease); }
+.facturer-plateformes .fp-chaine-corps { padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 12px; outline: none; }
+.facturer-plateformes .fp-chaine-corps h3 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -.015em; }
+.facturer-plateformes .fp-chaine-corps > p { margin: 0; }
+.facturer-plateformes .fp-chaine-pos { font-size: 13px; }
+.facturer-plateformes .fp-chaine-section { display: flex; flex-direction: column; gap: 8px; padding-top: 6px; }
+.facturer-plateformes .fp-chaine-section h4 { margin: 0; font-size: 14px; font-weight: 650; }
+.facturer-plateformes .fp-chaine-section-tete { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.facturer-plateformes .fp-grandes-pieces, .facturer-plateformes .fp-grandes-infos, .facturer-plateformes .fp-verifie { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.facturer-plateformes .fp-grandes-pieces li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.facturer-plateformes .fp-gp-texte { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 14px; }
+.facturer-plateformes .fp-gp-texte .muted { font-size: 12.5px; overflow-wrap: anywhere; }
+.facturer-plateformes .fp-grandes-infos li { display: flex; }
+.facturer-plateformes .fp-info.grand { width: 100%; justify-content: flex-start; gap: 12px; font-size: 14px; padding: 10px 14px; }
+.facturer-plateformes .fp-info.grand .fp-info-libelle { flex: 0 0 min(200px, 38%); white-space: normal; }
+.facturer-plateformes .fp-info.grand .fp-info-valeur { flex: 1; font-size: 18px; }
+.facturer-plateformes .fp-info.grand .fp-info-copier { font-size: 14px; color: var(--text); }
+.facturer-plateformes .fp-info.grand.manque { width: 100%; padding: 10px 14px; }
+.facturer-plateformes .fp-verifie li { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ok); }
+.facturer-plateformes .fp-chaine-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 6px; }
+.facturer-plateformes .fp-chaine-actions .fp-facture { padding: .7rem 1.3rem; font-size: 1rem; }
+.facturer-plateformes .fp-touches { font-size: 12.5px; margin: 0; }
+.facturer-plateformes .fp-fin { align-items: flex-start; }
+
+/* ---------------------------------------------------------------- Téléphone et petites fenêtres */
 @media (max-width: 900px) {
-  .facturer-plateformes .facturer-table thead { display: none; }
-  .facturer-plateformes .facturer-table,
-  .facturer-plateformes .facturer-table tbody,
-  .facturer-plateformes .facturer-table tr { display: block; width: 100%; }
-  .facturer-plateformes .facturer-table tr { border: 1px solid var(--border); border-radius: 12px; padding: 8px 12px; margin-bottom: 12px; }
-  .facturer-plateformes .facturer-table th,
-  .facturer-plateformes .facturer-table td { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 0; text-align: right; min-width: 0; overflow-wrap: anywhere; }
-  .facturer-plateformes .facturer-table th[data-label]::before,
-  .facturer-plateformes .facturer-table td[data-label]::before { content: attr(data-label); color: var(--muted); font-weight: 400; font-style: normal; text-align: left; flex-shrink: 0; }
-  .facturer-plateformes .facturer-table .fait { width: auto; }
-  .facturer-plateformes .facturer-ligne-actions { justify-content: flex-start; padding-top: 10px; border-top: 1px solid var(--border); }
-  .facturer-plateformes .facturer-doc { width: 36px; height: 36px; }
+  .facturer-plateformes .fp-bloc-tete { grid-template-columns: 1fr; padding: 16px; }
+  .facturer-plateformes .fp-bloc-actions { justify-content: flex-start; }
+  .facturer-plateformes .fp-ligne { grid-template-columns: 1fr; padding: 14px 16px; gap: 10px; }
+  .facturer-plateformes .fp-droite { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; }
+  .facturer-plateformes .fp-etat { flex: 1 1 100%; }
+  .facturer-plateformes .fp-piece { width: 38px; height: 38px; }
+  .facturer-plateformes .fp-infos li { flex: 1 1 100%; }
+  .facturer-plateformes .fp-infos .fp-info { width: 100%; justify-content: flex-start; }
+  .facturer-plateformes .fp-infos .fp-info-copier { margin-left: auto; }
+  .facturer-plateformes .fp-raison { flex-wrap: wrap; }
+  .facturer-plateformes .fp-info.grand { flex-wrap: wrap; }
+  .facturer-plateformes .fp-info.grand .fp-info-libelle { flex: 1 1 100%; }
+  .facturer-plateformes .fp-chaine-corps, .facturer-plateformes .fp-chaine-tete { padding-left: 16px; padding-right: 16px; }
+  .facturer-plateformes .fp-chaine-tete { flex-wrap: wrap; }
+  .facturer-plateformes .fp-chaine-tete > div { flex: 1 1 200px; }
+  .facturer-plateformes .fp-chaine-tete > a { order: 3; }
+  .facturer-plateformes .fp-toast { bottom: 12px; width: calc(100vw - 24px); justify-content: space-between; }
 }
 
 @media print {
@@ -44,6 +169,8 @@
   .facturer-plateformes h1, .facturer-plateformes h2 { color: #000; }
   .facturer-plateformes .pas-imprime { display: none !important; }
   .facturer-plateformes .imprime-seulement { display: block; margin: 4px 0 0; color: #000; }
+  .facturer-plateformes .fp-papier section { margin-top: 14px; }
+  .facturer-plateformes .fp-papier h2 { font-size: 13pt; margin: 0 0 6px; }
   .facturer-plateformes .page-sous { color: #000; }
   .facturer-plateformes .carte { box-shadow: none; border: 1px solid #999; padding: 12px; break-inside: auto; }
   /* La page imprimée est étroite (A4) : les règles « téléphone » (tableau en cartes, ici et dans globals.css) sont annulées */

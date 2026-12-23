@@ -69,6 +69,8 @@ import { confirmerFacturesEmises, MISSIONS_ARRETEES } from "@/lib/facture-emissi
 import { confirmerFactureDansLogiciel, enregistrerFactureDejaFaite, enregistrerFactureSansPlateforme, marquerFactureEnvoyee, marquerFactureeSurPlateforme, passerFactureSurPlateforme } from "./facture-actions";
 import { FormulaireAFacturer } from "./FormulaireAFacturer";
 import { dernierNumeroFacturation, envoiMutuelle, factureNonEnvoyee, factureParPortailOpticien, jourParis, libelleEtapeDossier, libelleFactureNonEnvoyee, MONTANT_A_COMPLETER, montantACompleter, peutPasserSurPlateforme, plateformeAFacturer } from "@/lib/facture-logiciel";
+import { ETAPES_FERMEES, factureAFacturerSurPortail, type FactureDuDossier } from "@/lib/dossier-clos-garde";
+import { avertissementClos } from "@/lib/depot-portail";
 import { accordPropose, deNom, plateformeProposee } from "@/lib/facturation-portail";
 import { chargerFacturationPortail } from "@/lib/cartes-plateformes";
 import { nomsDuDossier, type PecMission } from "@/lib/contexte-dossier";
@@ -361,6 +363,8 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     ? plateformeProposee(nomsDuDossier(d.champs, ((pecs ?? [])[0] as PecMission | undefined) ?? null), (await chargerFacturationPortail(supabase)) ?? []) : "";
   const accordPortail = proposerPortail ? accordPropose(pecs ?? [], plateformePortail) : "";
   const classementFacture = d.etape === "facture" ? libelleFactureNonEnvoyee(factures ?? []) : null;
+  // Mis « Clos » ou « Sans suite » à la main alors qu'une facture reste à facturer sur un portail : un avertissement, sans bloquer
+  const aFacturerClos = ETAPES_FERMEES.includes(d.etape as string) ? factureAFacturerSurPortail((factures ?? []) as FactureDuDossier[]) : null;
   const echeance = echeanceDossier({ etape: d.etape, attente: d.attente, pecs: pecs ?? [], factures: factures ?? [] });
   // « Où en est le dossier » : trois lignes courtes calculées ici (état réel, prochaine action, échéance)
   const etatDossier = etatDuDossier({ etape: d.etape, factures: factures ?? [], pecs: pecs ?? [], resume: d.resume, missions: missions.length,
@@ -545,6 +549,14 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
           {" "}— depuis le {new Date((d.attente as { depuis: string }).depuis).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}.
           {" "}Ajoutez-le dans « Documents » : Miya reprend toute seule. Sans document, classé « Sans suite » à J+15.</span>
           <VersOnglet onglet="documents" className="btn secondaire petit">Ajouter le document</VersOnglet>
+        </p>
+      )}
+
+      {aFacturerClos && (
+        <p className="notice attention" role="status">
+          <FileWarning size={20} strokeWidth={1.75} aria-hidden />
+          <span className="notice-texte">{avertissementClos(aFacturerClos.numero, aFacturerClos.plateforme, d.etape as string)}</span>
+          <Link href="/espace/facturer-plateformes" className="btn secondaire petit">À facturer sur les plateformes</Link>
         </p>
       )}
 

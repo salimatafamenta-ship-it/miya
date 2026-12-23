@@ -58,15 +58,11 @@ export type DocumentsAvecLiens = { genre: GenreAFacturer; document: (DocumentCho
 export const DOSSIERS_PAR_LECTURE = 50, DOCUMENTS_PAR_PAGE = 500, PAGES_DOCUMENTS = 20;
 
 /**
- * L'accord de prise en charge, la facture et l'ordonnance de chaque ligne (clé : identifiant de la facture), avec un
- * lien signé court du stockage privé « documents ». Les documents des dossiers de la page sont lus ensemble (par
- * paquets, page par page), limités au magasin `ownerId`, puis une seule demande de liens pour tous les fichiers
- * retenus. null si la lecture des documents échoue ou reste incomplète (l'écran le dit, au lieu d'écrire « pas dans
- * Miya » à tort).
+ * Les documents de ces dossiers du magasin `ownerId`, par paquets de dossiers, page par page. null si la lecture
+ * échoue ou reste incomplète (au-delà de PAGES_DOCUMENTS pages pour un paquet).
  */
-export async function documentsAFacturer(db: SupabaseClient, ownerId: string, groupes: readonly GroupeAFacturer[]): Promise<Map<string, DocumentsAvecLiens> | null> {
-  const lignes = groupes.flatMap((g) => g.lignes);
-  const ids = [...new Set(lignes.map((l) => l.dossierId))];
+export async function documentsDesDossiers(db: SupabaseClient, ownerId: string, dossierIds: readonly string[]): Promise<DocumentLu[] | null> {
+  const ids = [...new Set(dossierIds)];
   const docs: DocumentLu[] = [];
   for (let i = 0; i < ids.length; i += DOSSIERS_PAR_LECTURE) {
     for (let page = 0; ; page++) {
@@ -81,19 +77,38 @@ export async function documentsAFacturer(db: SupabaseClient, ownerId: string, gr
       if (lus.length < DOCUMENTS_PAR_PAGE) break;
     }
   }
+  return docs;
+}
+
+/** Des liens signés courts du stockage privé « documents » pour ces chemins (une seule demande) ; vide en cas d'échec. */
+export async function liensSignes(db: SupabaseClient, chemins: readonly string[]): Promise<Map<string, string>> {
+  const liens = new Map<string, string>();
+  const uniques = [...new Set(chemins)];
+  if (!uniques.length) return liens;
+  try {
+    const { data } = await db.storage.from("documents").createSignedUrls(uniques, DUREE_LIENS_DOCUMENTS);
+    data?.forEach((x, i) => { if (x.signedUrl && !x.error) liens.set(x.path ?? uniques[i], x.signedUrl); });
+  } catch { /* liens indisponibles : les documents restent nommés, sans lien */ }
+  return liens;
+}
+
+/**
+ * L'accord de prise en charge, la facture et l'ordonnance de chaque ligne (clé : identifiant de la facture), avec un
+ * lien signé court du stockage privé « documents ». Les documents des dossiers de la page sont lus ensemble (par
+ * paquets, page par page), limités au magasin `ownerId`, puis une seule demande de liens pour tous les fichiers
+ * retenus. null si la lecture des documents échoue ou reste incomplète (l'écran le dit, au lieu d'écrire « pas dans
+ * Miya » à tort).
+ */
+export async function documentsAFacturer(db: SupabaseClient, ownerId: string, groupes: readonly GroupeAFacturer[]): Promise<Map<string, DocumentsAvecLiens> | null> {
+  const lignes = groupes.flatMap((g) => g.lignes);
+  const docs = await documentsDesDossiers(db, ownerId, lignes.map((l) => l.dossierId));
+  if (!docs) return null;
   const parDossier = documentsParDossier(docs);
   // Chaque ligne choisit ses documents d'après ses numéros et ceux des autres lignes du même dossier
   const reperes = reperesDesLignes(lignes);
   const choix = new Map(lignes.map((l) => [l.factureId, documentsDeLaLigne(parDossier.get(l.dossierId) ?? [], reperes.get(l.factureId))]));
   // Liens temporaires vers le stockage privé (le stockage ne signe que les fichiers du magasin connecté)
-  const chemins = cheminsDesLignes([...choix.values()]);
-  const liens = new Map<string, string>();
-  if (chemins.length) {
-    try {
-      const { data } = await db.storage.from("documents").createSignedUrls(chemins, DUREE_LIENS_DOCUMENTS);
-      data?.forEach((x, i) => { if (x.signedUrl && !x.error) liens.set(x.path ?? chemins[i], x.signedUrl); });
-    } catch { /* liens indisponibles : les documents restent nommés, sans lien */ }
-  }
+  const liens = await liensSignes(db, cheminsDesLignes([...choix.values()]));
   return new Map([...choix].map(([factureId, l]) => [factureId, l.map((x) => ({
     genre: x.genre,
     document: x.document ? { ...x.document, lien: liens.has(x.document.chemin) ? lienDeTelechargement(liens.get(x.document.chemin)!, x.document.nom) : null } : null,

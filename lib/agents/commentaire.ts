@@ -17,7 +17,7 @@ import { AGENT_CONFIRMATION, confirmationValide, messageConfirmation, questionSu
 import { estUneReprise, instructionsDeReprise } from "@/lib/reprise-mission";
 import { messagePecDejaEnvoyee, pecDejaEnvoyee } from "@/lib/garde-mission";
 import { alerteOutilsAbsents, blocMoyensMissions, CONSIGNE_MOYENS, outilsAbsents, reponseSansPromesse, texteCommentaire, type AccesNomme, type MissionMoyens, type PieceNommee } from "@/lib/conversation-moyens";
-import { libelleEtapeDossier } from "@/lib/facture-logiciel";
+import { jourParis, libelleEtapeDossier } from "@/lib/facture-logiciel";
 import { creerTache, fermerTachesDeMission } from "@/lib/taches-ecriture";
 import { tacheDeConversation } from "@/lib/taches-conversation";
 import { STATUTS_ARRETES } from "@/lib/fiche-dossier";
@@ -26,7 +26,9 @@ import { relanceRetenue } from "@/lib/relance-reglee";
 import { donneesSansMarquePause, estEnPause, resultatSansMarquePause, STATUT_EN_PAUSE } from "@/lib/mission-pause";
 import { champsAvecEtapeChangee, phraseProposition, propositionTache } from "@/lib/changer-tache";
 import { departsDuMagasin } from "@/lib/departs-serveur";
-import { ETAPES_FERMEES, facturesEnTexte, refusFermeture, type FactureDuDossier } from "@/lib/dossier-clos-garde";
+import { ETAPES_FERMEES, factureAFacturerSurPortail, facturesEnTexte, refusFermeture, type FactureDuDossier } from "@/lib/dossier-clos-garde";
+import { AGENT_DEPOT_PORTAIL, questionDepot, regleSoiMeme, reponseApresDepot, reponseDepot } from "@/lib/depot-portail";
+import { enregistrerEnvoiFacture } from "@/lib/facturer-chaine-serveur";
 import { messagePause, mettreEnPauseMission, PAUSABLES } from "@/lib/mission-pause-serveur";
 import { nomsDuDossier, type PecMission } from "@/lib/contexte-dossier";
 import { ligneSitesDuDossier } from "@/lib/sites-dossier";
@@ -104,7 +106,7 @@ const sitesEnPlus = (v: unknown) => {
   return noms.length ? ` · sites complémentaires : ${noms.join(", ")}` : "";
 };
 const ACTIVES = ["en_cours", "prise_en_main", "en_attente", "besoin_humain"];
-const LISIBLES = ["image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf"];
+export const LISIBLES = ["image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf"];
 
 export type Reaction = { missionId?: string | null; erreur?: string };
 
@@ -167,6 +169,10 @@ export async function reagirAuCommentaire(
     // facture encore à facturer sur une plateforme (ligne « Factures », et jamais « Clos » tant qu'elle n'est pas faite)
     db.from("factures").select("numero, statut, details, created_at").eq("dossier_id", dossierId).eq("owner_id", ownerId),
   ]);
+  // « Je l'ai réglé moi-même » sur un dossier dont une facture est encore à facturer sur un portail : UNE question
+  // (« Déposé sur X ? »), puis « Facturé sur X » à la date donnée, ou « Pas encore » noté (lib/depot-portail.ts). Réponse
+  // pas comprise : le message suit le chemin habituel.
+  if (await depotSurPortail()) return {};
   // Pour une mission arrêtée (qui peut être relancée) : les sites que sa tâche lui donnera en repartant (site
   // complémentaire ajouté depuis sa création), des accès de ce magasin seulement. Trois missions au plus.
   const enPlus = new Map<string, string[]>();
@@ -285,6 +291,29 @@ export async function reagirAuCommentaire(
   else if (!retenue && (base || proposition)) await dire(`${[base, proposition].filter(Boolean).join(" ")}${lien}`);
   else if (retenue && proposition) await dire(proposition);
   return res;
+
+  /** La question « Déposé sur X ? », ou l'enregistrement de sa réponse : true quand Miya a répondu ici. */
+  async function depotSurPortail(): Promise<boolean> {
+    const aFacturer = factureAFacturerSurPortail((facturesDossier ?? []) as FactureDuDossier[]);
+    const fil = obs ?? [];
+    if (!aFacturer || fil[0]?.auteur !== "opticien") return false;
+    const precedent = fil[1];
+    if (precedent?.auteur === "ia" && precedent.agent_id === AGENT_DEPOT_PORTAIL) {
+      const r = String(precedent.texte ?? "").includes(`n° ${aFacturer.numero} `) ? reponseDepot(commentaire, jourParis(new Date())) : null;
+      if (!r) return false;
+      if (r.genre === "pas_encore") { await dire(reponseApresDepot(aFacturer.plateforme, aFacturer.numero, r)); return true; }
+      const { data: lignes } = await db.from("factures").select("id").eq("owner_id", ownerId).eq("dossier_id", dossierId)
+        .eq("numero", aFacturer.numero).not("statut", "in", "(brouillon,annulee)").limit(2);
+      const fait = lignes?.length === 1
+        ? await enregistrerEnvoiFacture(db, ownerId, { dossierId, factureId: lignes[0].id as string, date: r.date, attendu: "portail" })
+        : { ok: false, message: `Je n'ai pas retrouvé la facture n° ${aFacturer.numero} : utilisez « Facturé sur ${aFacturer.plateforme} » dans la fiche du dossier.` };
+      await dire(fait.ok ? reponseApresDepot(aFacturer.plateforme, aFacturer.numero, r) : fait.message);
+      return true;
+    }
+    if (commentaire.length > 200 || !regleSoiMeme(commentaire, aFacturer.plateforme)) return false;
+    await dire(questionDepot(aFacturer.plateforme, aFacturer.numero), AGENT_DEPOT_PORTAIL);
+    return true;
+  }
 
   /** Le refus de fermer le dossier (facture encore à facturer sur une plateforme, ou factures illisibles), ou null. */
   async function refusDeFermer(etape: string): Promise<string | null> {
@@ -442,7 +471,7 @@ async function estCreatrice(db: SupabaseClient, ownerId: string): Promise<boolea
  * garde sa date d'arrivée dans le dossier : une relecture de documents déjà là n'est pas un fait nouveau pour un état que
  * l'opticien a corrigé.
  */
-async function documentsDuDossier(db: SupabaseClient, docs: { id?: string; nom: string; type: string; chemin: string; created_at?: string | null }[]): Promise<{ fichiers: Fichier[]; ids: string[] }> {
+export async function documentsDuDossier(db: SupabaseClient, docs: { id?: string; nom: string; type: string; chemin: string; created_at?: string | null }[]): Promise<{ fichiers: Fichier[]; ids: string[] }> {
   const fichiers: Fichier[] = [], ids: string[] = [];
   for (const doc of docs.filter((x) => LISIBLES.includes(x.type)).slice(0, 4)) {
     const { data } = await db.storage.from("documents").download(doc.chemin);

@@ -5,10 +5,11 @@ import { z } from "zod";
 import { requireUser } from "@/lib/supabase/server";
 import { appliquerEmission, emissionParOpticien, MISSIONS_ARRETEES, type FactureBrouillon } from "@/lib/facture-emission";
 import type { RetourActionProtegee } from "@/components/FormulaireActionProtegee";
-import { enregistrerFactureLogiciel, envoiEnregistre, factureParPortailOpticien, jourParis, montantSaisi, noteEnvoi, passageSurPlateforme } from "@/lib/facture-logiciel";
+import { enregistrerFactureLogiciel, jourParis, montantSaisi, passageSurPlateforme } from "@/lib/facture-logiciel";
 import { portailSaisi } from "@/lib/facturation-portail";
 import { reglerMissionsFacturation, reglerMissionsFacturationSurPlateforme } from "@/lib/missions-reglees";
 import { numeroValable } from "@/lib/robot-resultat";
+import { enregistrerEnvoiFacture } from "@/lib/facturer-chaine-serveur";
 
 /**
  * Une facture du dossier vient d'être faite entièrement (émise et envoyée, ou facturée sur la plateforme) : les missions
@@ -181,20 +182,14 @@ async function enregistrerEnvoi(dossierId: string, factureId: string, form: Form
   const aujourdhui = jourParis(new Date());
   const date = String(form.get("envoyee_le") ?? "").trim() || aujourdhui;
   if (!DATE.test(date) || Number.isNaN(new Date(`${date}T00:00:00Z`).getTime()) || date > aujourdhui) return { ok: false, message: attendu === "portail" ? "Vérifiez la date de facturation sur la plateforme (aujourd’hui ou avant)." : "Vérifiez la date d’envoi (aujourd’hui ou avant)." };
-  const { data: f } = await supabase.from("factures").select("id, numero, statut, details")
-    .eq("id", factureId).eq("owner_id", user.id).eq("dossier_id", dossierId).maybeSingle();
-  if (!f) return { ok: false, message: "Cette facture n’est pas accessible." };
-  if (attendu === "portail" && !factureParPortailOpticien(f.details)) return { ok: false, message: "Cette facture ne se facture pas sur une plateforme : utilisez « Envoyée à la mutuelle »." };
-  const maj = envoiEnregistre(f as { statut: string; details?: unknown }, date);
-  if ("erreur" in maj) return { ok: false, message: maj.erreur };
-  const { data: faite } = await supabase.from("factures").update(maj).eq("id", factureId).eq("owner_id", user.id)
-    .eq("details->>envoi_mutuelle", "a_faire").select("id");
-  if (!faite?.length) return { ok: false, message: "La facture n’a pas pu être mise à jour : rechargez la page pour voir son état." };
-  await supabase.from("observations").insert({ owner_id: user.id, dossier_id: dossierId, auteur: "ia", agent_id: "robot",
-    texte: noteEnvoi(String(f.numero), date, f.details) });
-  await reglerFacturation(supabase, user.id, dossierId);
+  // Échéance selon le délai de la fiche du portail, note dans la conversation, missions de facturation arrêtées réglées
+  // (lib/facturer-chaine-serveur.ts) ; « marque » : la liste « À facturer sur les plateformes » peut annuler ce clic
+  const r = await enregistrerEnvoiFacture(supabase, user.id, { dossierId, factureId, date, attendu, marque: String(form.get("marque") ?? "") || null });
+  if (!r.ok) return { ok: false, message: r.message };
+  revalidatePath("/espace/missions");
+  revalidatePath("/espace/a-traiter");
   revalidatePath(`/espace/dossiers/${dossierId}`);
   revalidatePath("/espace/factures");
   revalidatePath("/espace/facturer-plateformes");
-  return { ok: true, message: factureParPortailOpticien(f.details) ? "Facturation sur la plateforme enregistrée." : "Envoi enregistré." };
+  return { ok: true, message: r.message };
 }
