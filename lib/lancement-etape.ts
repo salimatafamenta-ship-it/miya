@@ -41,8 +41,11 @@ export function operationsDeLEtape(plan: PlanProcessus, actionId: string): Opera
   return trouve;
 }
 
-/** Statuts d'une mission qui empêchent d'en lancer une autre sur le même dossier (garde « une mission déjà active »). */
-export const MISSION_ACTIVE = ["en_attente", "en_cours", "prise_en_main", "a_valider"];
+/**
+ * Statuts d'une mission qui empêchent d'en lancer une autre sur le même dossier (garde « une mission déjà active »). Une
+ * mission en pause en fait partie : elle reprend avec « Reprendre », une autre ne part pas à côté.
+ */
+export const MISSION_ACTIVE = ["en_attente", "en_cours", "prise_en_main", "a_valider", "en_pause"];
 
 /**
  * Les informations du moment pour évaluer les conditions du parcours : celles saisies au départ, complétées par

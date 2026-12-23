@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Bell, ChevronRight, Clock, CornerDownRight, FolderOpen, Info, MessageCircle, Plus, Search, Trash2 } from "lucide-react";
+import { Bell, ChevronRight, Clock, CornerDownRight, FolderOpen, Info, MessageCircle, Pause, Plus, Search, Trash2 } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { libellesFactureNonEnvoyee } from "@/lib/facture-logiciel";
 import { ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
@@ -12,6 +12,7 @@ import { Tableau, type CarteDossier } from "./Tableau";
 import { LIMITE_DOSSIERS, lireDossiers, lireFile } from "./lecture";
 import { prevueLe } from "@/lib/mission-prevue";
 import { maintenantParis } from "@/lib/tache-lancement";
+import { LIBELLE_EN_PAUSE } from "@/lib/mission-pause";
 import "./liste.css";
 
 const LIMITE = LIMITE_DOSSIERS;
@@ -46,6 +47,13 @@ function Miya({ id, file, dejaDit = "" }: { id: string; file: FileDossier; dejaD
   if (!file) return null;
   if (file.genre === "en_cours") return <span className="suivi-miya"><span className="point-actif" aria-hidden />Miya y travaille</span>;
   if (file.genre === "file") return <span className="suivi-miya"><Clock size={16} strokeWidth={1.75} aria-hidden />{file.position ? `En attente, position ${file.position}` : "En attente"}</span>;
+  // Mission en pause : ni bloquée ni urgente, « Reprendre » est sur sa page
+  if (file.genre === "pause") {
+    return <span className="suivi-miya">
+      <span><Pause size={16} strokeWidth={1.75} aria-hidden />{LIBELLE_EN_PAUSE}</span>
+      <Link href={`/espace/missions/${file.missionId}`} className="lien-conversation"><ChevronRight size={16} strokeWidth={1.75} aria-hidden />Reprendre</Link>
+    </span>;
+  }
   if (file.genre === "prevue") {
     return <span className="suivi-miya">
       {!dejaDit.toLowerCase().includes(file.libelle.toLowerCase()) && <span><Clock size={16} strokeWidth={1.75} aria-hidden />{file.libelle}</span>}
@@ -259,7 +267,7 @@ export default async function DossiersPage({ searchParams }: {
             libelle: suivi.etat.libelle, ton: suivi.etat.ton,
             miya: suivi.file?.genre === "opticien" ? "Miya attend votre réponse" : suivi.file?.genre === "en_cours" ? "Miya y travaille"
               : suivi.file?.genre === "file" ? (suivi.file.position ? `En attente, position ${suivi.file.position}` : "En attente")
-              : suivi.file?.genre === "prevue" ? suivi.file.libelle : undefined,
+              : suivi.file?.genre === "prevue" ? suivi.file.libelle : suivi.file?.genre === "pause" ? LIBELLE_EN_PAUSE : undefined,
           } : undefined,
         }))} />
       ) : (

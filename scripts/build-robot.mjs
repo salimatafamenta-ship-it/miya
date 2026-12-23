@@ -5,8 +5,11 @@ import { execSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 
-// Version du robot = commit du déploiement (Vercel la fournit au moment de la construction)
-const version = (() => {
+// Version du robot = empreinte de son propre code, pas le commit ni l'heure de construction : une mise en ligne du site
+// qui ne change pas le robot ne le fait pas redémarrer, donc ne ferme pas le Chrome du magasin (MyEasy reste connecté).
+const MARQUE_VERSION = "__MIYA_VERSION_ROBOT_A_REMPLACER__";
+// Commit du déploiement : gardé dans le manifeste pour s'y retrouver, il ne décide d'aucune mise à jour
+const commit = (() => {
   if (process.env.VERCEL_GIT_COMMIT_SHA) return process.env.VERCEL_GIT_COMMIT_SHA;
   try { return execSync("git rev-parse HEAD", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); } catch { return "inconnue"; }
 })();
@@ -54,14 +57,21 @@ await build({
   minify: true,
   plugins: [pluginPlaywrightPortable],
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
-  define: { __VERSION_ROBOT__: JSON.stringify(version), __CONSTRUIT_LE__: JSON.stringify(construitLe) },
+  // Ni commit ni heure dans le code du robot : même code, même fichier, même empreinte
+  define: { __VERSION_ROBOT__: JSON.stringify(MARQUE_VERSION), __CONSTRUIT_LE__: "null" },
   logLevel: "warning",
 });
+
+const brut = readFileSync("public/robot/robot.mjs", "utf8");
+if (!brut.includes(MARQUE_VERSION)) throw new Error("Version du robot introuvable dans robot.mjs.");
+const version = createHash("sha256").update(brut).digest("hex").slice(0, 40);
+writeFileSync("public/robot/robot.mjs", brut.split(MARQUE_VERSION).join(version), "utf8");
 
 const contenu = readFileSync("public/robot/robot.mjs");
 const sha256 = createHash("sha256").update(contenu).digest("hex");
 const manifeste = {
   version,
+  commit,
   sha256,
   taille: contenu.length,
   construit_le: construitLe,

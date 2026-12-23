@@ -2,9 +2,10 @@
 // Tests GRATUITS : aucun appel à l'IA, aucun navigateur.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   agitSurLaPage, choisirOnglet, domaineAffiche, envoiFacturePossible, estMissionDeFacturation, fichiersAJoindre, trouverPieces, listeOnglets, messageEnvoyeVisible,
-  messageriesAAjouter, nomDuFichier, ongletDuRaccourci, phraseBascule, phraseMessagerie, raccourciEnvoi, refusFermeture, siteDeLAdresse,
+  messageriesAAjouter, nomDuFichier, ongletDuRaccourci, ongletDuSitePrincipal, PHRASE_ONGLET_REPRIS, phraseBascule, phraseMessagerie, raccourciEnvoi, refusFermeture, siteDeLAdresse,
 } from "../lib/robot-onglets";
 import { autorisationsDuChoix, PARCOURS, type ChoixDepart } from "../lib/departs";
 
@@ -254,4 +255,49 @@ test("pièces : tout ce qui a été récupéré est joignable ; un seul fichier 
   assert.deepEqual(fichiersAJoindre([accord, accord], true).fichiers, [accord]);
   assert.deepEqual(fichiersAJoindre([], true).fichiers, []);
   assert.match(fichiersAJoindre([], false).message, /aucune pièce/);
+});
+
+test("début de mission : l'onglet déjà ouvert sur le logiciel est repris tel quel, sans recharger", () => {
+  const adresseDe = (o: { url: string }) => o.url;
+  const logiciel = { url: "https://app.logiciel-exemple.com/ventes/123" };
+  const messagerie = { url: "https://mail.exemple.org/boite" };
+  const vide = { url: "about:blank" };
+  const acces = "https://login.logiciel-exemple.com/";
+  // Onglet actuel ailleurs : le robot passe sur l'onglet du logiciel (même domaine, autre sous-domaine)
+  assert.equal(ongletDuSitePrincipal({ adresseSite: acces, actuel: messagerie, ouverts: [messagerie, logiciel], adresseDe }), logiciel);
+  // Onglet actuel déjà sur le logiciel : il reste
+  const autreLogiciel = { url: "https://login.logiciel-exemple.com/" };
+  assert.equal(ongletDuSitePrincipal({ adresseSite: acces, actuel: logiciel, ouverts: [autreLogiciel, logiciel], adresseDe }), logiciel);
+  // Aucun onglet sur le logiciel : null, le robot ouvre le site
+  assert.equal(ongletDuSitePrincipal({ adresseSite: acces, actuel: vide, ouverts: [vide, messagerie], adresseDe }), null);
+  // Onglet actuel fermé (absent des ouverts) : jamais repris
+  assert.equal(ongletDuSitePrincipal({ adresseSite: acces, actuel: logiciel, ouverts: [vide], adresseDe }), null);
+  // Adresse illisible : null
+  assert.equal(ongletDuSitePrincipal({ adresseSite: "pas une adresse", actuel: logiciel, ouverts: [logiciel], adresseDe }), null);
+  // Un autre site qui commence pareil sans être le même domaine ne compte pas
+  const imitation = { url: "https://logiciel-exemple.com.autre.net/" };
+  assert.equal(ongletDuSitePrincipal({ adresseSite: acces, actuel: imitation, ouverts: [imitation], adresseDe }), null);
+  // Site « à trouver » (adresse = recherche Google) : jamais un onglet Google déjà ouvert (messagerie, compte)
+  const gmail = { url: "https://mail.google.com/mail/u/0/" };
+  const compte = { url: "https://accounts.google.com/" };
+  for (const recherche of ["https://www.google.com/search?q=portail", "https://www.google.fr/search?q=portail", "https://www.google.co.uk/search?q=x"]) {
+    assert.equal(ongletDuSitePrincipal({ adresseSite: recherche, actuel: gmail, ouverts: [gmail, compte], adresseDe }), null);
+  }
+  // L'IA est prévenue qu'elle reprend l'écran d'une mission précédente, sans recharger
+  assert.match(PHRASE_ONGLET_REPRIS, /mission précédente/);
+  assert.match(PHRASE_ONGLET_REPRIS, /n'y valide rien/);
+  assert.match(PHRASE_ONGLET_REPRIS, /sans recharger/);
+});
+
+test("code du robot : au début d'une mission, l'onglet du logiciel n'est jamais rechargé ni remplacé", () => {
+  const code = readFileSync(new URL("../worker/robot.ts", import.meta.url), "utf8");
+  // Début d'une mission IA : onglet repris hors démonstration surveillée et hors reprise ; sinon onglet neuf avant d'ouvrir le site
+  assert.match(code, /const ongletRepris = !dejaSurSite && !cibleOuverture\s*\?\s*ongletDuSitePrincipal\(\{ adresseSite: acces\.url/);
+  assert.match(code, /ongletReprisAuDebut = true;/);
+  assert.match(code, /if \(!cibleOuverture\) await ongletNeufSiOccupe\(\);\s*await page\.goto\(sessionMontree/);
+  // Essai sans chemin appris : même règle ; avec un chemin appris (entraînement), le chemin est ouvert
+  assert.match(code, /const ongletLogiciel = planExistant \? null\s*: ongletDuSitePrincipal\(/);
+  assert.match(code, /if \(!planExistant\) await ongletNeufSiOccupe\(\);/);
+  // Premier message à l'IA
+  assert.match(code, /\(ongletReprisAuDebut \? PHRASE_ONGLET_REPRIS : ""\) \+\s*"Commence par une capture d'écran/);
 });

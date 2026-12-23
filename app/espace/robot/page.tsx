@@ -5,6 +5,7 @@ import { choisirRobot } from "../actions";
 import { Bot, Download, Monitor, ShieldCheck } from "lucide-react";
 import { desktopAActualiser, lirePublicationDesktop } from "@/lib/desktop-publication";
 import { etatVersion } from "@/lib/robots-version";
+import { versionMoteurEnLigne } from "@/lib/robots-version-serveur";
 import { headers } from "next/headers";
 import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
@@ -32,7 +33,8 @@ export default async function RobotPage() {
   const site = process.env.NEXT_PUBLIC_SITE_URL ?? `https://${h.get("host")}`;
   const commande = `powershell -ExecutionPolicy Bypass -Command "irm ${site}/robot/installer.ps1 | iex"`;
 
-  const recetteDesktop = "https://github.com/salimatafamenta-ship-it/miya/releases/download/desktop-recette-2026-12-07";
+  const versionMoteur = versionMoteurEnLigne();
+  const recetteDesktop = "https://github.com/salimatafamenta-ship-it/miya/releases/download/desktop-recette-2026-12-23";
   const nouveaux = installations?.filter((p) => Boolean(p.version_desktop)).length ?? 0;
   const quand = (iso: string) => new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" }).format(new Date(iso));
 
@@ -75,6 +77,7 @@ export default async function RobotPage() {
           </>}
           {!!installations && <span className="muted">{nouveaux} poste{nouveaux === 1 ? "" : "s"} avec Desktop</span>}
         </div>
+        {!publication && <p className="muted">Déjà installée ? Ouvrez l’installateur : il met Miya à jour et garde Google, vos sites connectés et vos réglages.</p>}
         {publication
           ? <details className="depliable"><summary>Guide d’installation et empreinte technique</summary><div className="depliable-corps">
             <ol>
@@ -102,7 +105,7 @@ export default async function RobotPage() {
               const connexions = (historique ?? []).filter((c) => c.robot_id === r.id).slice(0, 6);
               const desktop = installation?.version_desktop as string | null | undefined;
               const aActualiser = desktopAActualiser(desktop, publication?.version);
-              const versionRobot = etatVersion(signal?.version);
+              const versionRobot = etatVersion(signal?.version, versionMoteur);
               const bail = baux?.find((b) => b.robot_id === r.id);
               const pause = postes?.find((p) => p.id === r.id)?.pause_demandee === true;
               const enService = enLigne(r.id);

@@ -118,12 +118,14 @@ test("Nouvelle vente : la mission arrêtée suivante du dossier, non réglée, e
 test("code : la reprise depuis Nouvelle vente retire donnees.reglee ; « Reprendre d'où on s'est arrêté » est secondaire", () => {
   const actions = readFileSync(new URL("../app/espace/vente/conversation-actions.ts", import.meta.url), "utf8");
   const reprise = actions.slice(actions.indexOf("export async function reprendreMissionVente"));
-  assert.match(reprise, /const sansReglee = donneesSansReglee\(m\.donnees\)/);
-  assert.match(reprise, /\.\.\.\(sansReglee \? \{ donnees: sansReglee \} : \{\}\)/);
+  // La marque « réglée » et la marque de pause sont retirées toutes les deux
+  assert.match(reprise, /const sansMarque = donneesSansMarquePause\(donneesSansReglee\(m\.donnees\) \?\? m\.donnees\)/);
+  assert.match(reprise, /\.\.\.\(sansMarque !== m\.donnees \? \{ donnees: sansMarque \} : \{\}\)/);
   const comprendre = actions.slice(actions.indexOf("export async function comprendreVente"), actions.indexOf("export async function reprendreMissionVente"));
   assert.match(comprendre, /from\("missions"\)\.select\("id, updated_at, reglee:donnees->reglee"\)\.eq\("owner_id", user\.id\)/);
   assert.match(comprendre, /repriseSansReglee\(c\.existants, reglees, \(suivantes \?\? \[\]\) as MissionCandidate\[\]\)/);
   assert.match(comprendre, /\.eq\("owner_id", user\.id\)\.in\("dossier_id", dossiersReglees\)\.in\("statut", \[\.\.\.MISSIONS_A_REPRENDRE\]\)/);
   const direct = readFileSync(new URL("../components/MissionDirect.tsx", import.meta.url), "utf8");
-  assert.match(direct, /<button className="btn secondaire" disabled=\{envoi\} onClick=\{reprendre\}>\s*<Play[^>]*\/>Reprendre d’où on s’est arrêté/);
+  // Secondaire, sauf pour une mission en pause, où « Reprendre » est l'action principale
+  assert.match(direct, /<button className=\{`btn \$\{pause \? "primaire" : "secondaire"\}`\} disabled=\{envoi\} onClick=\{reprendre\}>\s*<Play[^>]*\/>\{pause \? "Reprendre" : "Reprendre d’où on s’est arrêté"\}/);
 });

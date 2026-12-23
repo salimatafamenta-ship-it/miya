@@ -24,7 +24,7 @@ import { champPourDossier, saisieEnPlace, saisieOpticien, valeurAffichee, valeur
 import { lireChampsDossier } from "@/lib/champs-dossier-serveur";
 import { actionDesChamps, complementsChamps, envoiDeLaFacture, lignesDemande } from "@/lib/detail-dossier";
 import { CestRegle } from "./CestRegle";
-import { ArrowLeft, CheckCheck, ChevronDown, Copy, CornerDownRight, CornerLeftUp, Download, FileText, FileWarning, Hand, MonitorPlay, Play, Plus, RefreshCw } from "lucide-react";
+import { ArrowLeft, CheckCheck, ChevronDown, Copy, CornerDownRight, CornerLeftUp, Download, FileText, FileWarning, Hand, MonitorPlay, Pause, Play, Plus, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
@@ -76,6 +76,7 @@ const FACTURE_STATUT: Record<string, string> = {
 const MISSION_STATUT: Record<string, string> = {
   a_valider: "à valider", en_attente: "en attente", en_cours: "en cours", prise_en_main: "prise en main",
   terminee: "terminée", echec: "échec", besoin_humain: "besoin de vous", attente_document: "en attente de document", annulee: "annulée", pause_budget: "en pause (budget)",
+  [STATUT_EN_PAUSE]: "en pause",
 };
 const TON_ETAPE: Record<string, string> = { attente_document: "attention", paye: "succes" };
 
@@ -87,6 +88,7 @@ import type { ChoixVente } from "@/lib/vente";
 import { questionsAjouteesDuDossier } from "@/lib/formulaire-vente";
 import { CLE_DOSSIER_QUESTIONS, reponsesTacheEnregistrees } from "@/lib/formulaire-taches";
 import { estPrevue, libellePrevue, lireLancement, maintenantParis } from "@/lib/tache-lancement";
+import { pauseDeLaMission, STATUT_EN_PAUSE } from "@/lib/mission-pause";
 
 type VenteDossier = ChoixVente & {
   point: { id: string; nom: string; dejaRealise?: string };
@@ -132,8 +134,10 @@ function MissionBloquee({ b, dossierId }: { b: Blocage; dossierId: string }) {
   const motifADeplier = aplati !== motif || motif.length > 70;
   const compteRenduADeplier = !!compteRendu && !aplati.includes(compteRendu.replace(/\s+/g, " "));
   const aDeplier = motifADeplier || compteRenduADeplier;
-  return <section className="notice attention bloc blocage-mission" aria-label="Mission en attente de votre part">
-    <strong><Hand size={18} strokeWidth={1.75} aria-hidden /> {sansEmoji(b.titre)} · {MISSION_STATUT[b.statut] ?? b.statut}</strong>
+  // Une mission en pause n'est ni bloquée ni urgente : même carte, sans le ton d'alerte
+  const enPause = b.statut === STATUT_EN_PAUSE;
+  return <section className={`notice ${enPause ? "" : "attention "}bloc blocage-mission`} aria-label={enPause ? "Mission en pause" : "Mission en attente de votre part"}>
+    <strong>{enPause ? <Pause size={18} strokeWidth={1.75} aria-hidden /> : <Hand size={18} strokeWidth={1.75} aria-hidden />} {sansEmoji(b.titre)} · {MISSION_STATUT[b.statut] ?? b.statut}</strong>
     <span className="blocage-motif" title={motif}>{motif}</span>
     {etape && <span className="blocage-etape">Dernière étape notée par Miya : {etape}</span>}
     {aDeplier && <details className="blocage-compte-rendu">
@@ -304,7 +308,8 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
     ? refusDuMagasin(processus.plan, suivante, magasin.parametres as Record<string, unknown> | null, magasin.autonomie as string | null) : null;
   const formulaire = suivante ? formulaireEtape(suivante, pilote, refus) : null;
   // Une mission prévue à une date est « Mission prévue · Prévue le … », jamais « à valider » ; une mission réglée est finie
-  const statutVu = (m: MissionLue) => (prevueLe(m) ? STATUT_PREVUE : reglees.has(m.id) ? STATUT_REGLEE : m.statut);
+  // Une mission en pause (ou son repli « besoin de vous » avant la mise à jour de la base) est vue « en pause »
+  const statutVu = (m: MissionLue) => (prevueLe(m) ? STATUT_PREVUE : reglees.has(m.id) ? STATUT_REGLEE : pauseDeLaMission(m) ? STATUT_EN_PAUSE : m.statut);
   const etatDuParcours = etatParcours({ etapes: etapesProcessus, statuts: new Map(missions.map((m) => [m.id, statutVu(m)])), confirmees,
     missionsDossier: missions.map(statutVu), prevues: new Map(prevues.map((p) => [p.id, p.libelle])),
     regleeDerniere: missions[0] ? reglees.get(missions[0].id)?.raison ?? null : null });

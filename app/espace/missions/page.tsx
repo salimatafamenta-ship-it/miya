@@ -12,11 +12,12 @@ import { evaluerEnvoi, lireContexteEnvoi, propsBouton, type MissionLue } from "@
 import { estSansEnvoi } from "@/lib/robot-garde";
 import { libelleReglee } from "@/lib/fiche-dossier";
 import { regleesDesMissions, type MissionDeListe } from "@/lib/missions-reglees";
+import { estEnPause, LIBELLE_EN_PAUSE, STATUT_EN_PAUSE } from "@/lib/mission-pause";
 
 const STATUT: Record<string, string> = {
   a_valider: "À valider", en_attente: "En file", en_cours: "En cours", prise_en_main: "À vous la main",
   terminee: "Terminée", echec: "Échec", besoin_humain: "Besoin de vous", attente_document: "Attente document", annulee: "Arrêtée",
-  pause_budget: "En pause (budget)",
+  pause_budget: "En pause (budget)", [STATUT_EN_PAUSE]: LIBELLE_EN_PAUSE,
 };
 
 const ATTENTION = ["a_valider", "prise_en_main", "besoin_humain", "attente_document", "pause_budget"];
@@ -44,7 +45,9 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
   // Une mission réglée (« C'est réglé », facture faite, dossier allé plus loin : même règle que la fiche du dossier)
   // n'attend plus rien de l'opticien ; son statut reste affiché, avec la mention
   const reglees = (await regleesDesMissions(supabase, user.id, liste as MissionDeListe[])) ?? new Map();
-  const attend = (m: { id: string; statut: string; donnees: unknown }) => ATTENTION.includes(m.statut) && !prevue(m) && !reglees.has(m.id);
+  // Une mission en pause n'attend pas d'action urgente : elle attend seulement « Reprendre » (vue « En pause »)
+  const attend = (m: { id: string; statut: string; donnees: unknown; resultat: unknown }) =>
+    ATTENTION.includes(m.statut) && !prevue(m) && !reglees.has(m.id) && !estEnPause(m);
   // Préparées sans envoyer, terminées : « C'est bon, envoyer » (le dossier est relu pour chacune, au plus 20)
   const candidates = liste.filter((m) => m.statut === "terminee" && estSansEnvoi(m.donnees as Record<string, unknown> | null)
     && !(m.donnees as { envoi_accorde?: unknown } | null)?.envoi_accorde).slice(0, 20);
@@ -63,6 +66,7 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
     { id: "essais", label: "Essais de formation", test: (m: (typeof liste)[number]) => estEssai(m) },
     { id: "production", label: "Vraies tâches", test: (m: (typeof liste)[number]) => !estEssai(m) },
     { id: "actives", label: "En cours", test: (m: (typeof liste)[number]) => ["en_attente", "en_cours"].includes(m.statut) },
+    { id: "pause", label: LIBELLE_EN_PAUSE, test: (m: (typeof liste)[number]) => estEnPause(m) },
     { id: "prevues", label: "Prévues", test: (m: (typeof liste)[number]) => prevue(m) },
     { id: "finies", label: "Terminées", test: (m: (typeof liste)[number]) => m.statut === "terminee" },
     { id: "echecs", label: "Échecs / arrêtées", test: (m: (typeof liste)[number]) => ["echec", "annulee"].includes(m.statut) },
@@ -101,12 +105,13 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
             const lancement = prevue(m) ? lireLancement(m.donnees) : null;
             const envoi = envois.get(m.id);
             const reglee = reglees.get(m.id);
+            const enPause = estEnPause(m);
             return (
               <li key={m.id}>
                 <details className="depliable" open={attend(m) || aEnvoyer(m) || undefined}>
                   <summary>
                     <span className="mission-tete">
-                      <span className={`chip ${lancement ? "" : aEnvoyer(m) ? "attention" : TON[m.statut] ?? ""}`}>{lancement ? "Prévue" : aEnvoyer(m) ? "Préparée, à envoyer" : STATUT[m.statut] ?? m.statut}</span>
+                      <span className={`chip ${lancement ? "" : aEnvoyer(m) ? "attention" : TON[m.statut] ?? ""}`}>{lancement ? "Prévue" : aEnvoyer(m) ? "Préparée, à envoyer" : enPause ? LIBELLE_EN_PAUSE : STATUT[m.statut] ?? m.statut}</span>
                       {reglee && <span className="chip succes">{libelleReglee(reglee)}</span>}
                       <span className="mission-titre">{sansEmoji(m.titre)}</span>
                       <small className="muted">{quand(m.updated_at)}</small>
@@ -131,14 +136,14 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
                           <button className="btn secondaire"><Play size={18} strokeWidth={1.75} aria-hidden />Lancer maintenant</button>
                         </form>
                       )}
-                      {!aVerifier && !lancement && ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget"].includes(m.statut) && (
+                      {!aVerifier && !lancement && ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget", STATUT_EN_PAUSE].includes(m.statut) && (
                         <form action={relancerMission.bind(null, m.id)}>
-                          <button className={`btn ${reglee ? "fantome" : "secondaire"}`}><Play size={18} strokeWidth={1.75} aria-hidden />{m.statut === "a_valider" ? ((m.donnees as { tache?: { en_attente?: boolean } } | null)?.tache?.en_attente ? "Lancer" : "Valider et lancer") : m.statut === "pause_budget" ? "Reprendre" : "Relancer"}</button>
+                          <button className={`btn ${reglee ? "fantome" : "secondaire"}`}><Play size={18} strokeWidth={1.75} aria-hidden />{m.statut === "a_valider" ? ((m.donnees as { tache?: { en_attente?: boolean } } | null)?.tache?.en_attente ? "Lancer" : "Valider et lancer") : m.statut === "pause_budget" || enPause ? "Reprendre" : "Relancer"}</button>
                         </form>
                       )}
                       <form action={annulerMission.bind(null, m.id)}>
                         <button className="btn fantome">
-                          {m.statut === "en_cours" || m.statut === "prise_en_main" ? "Arrêter" : "Supprimer"}
+                          {m.statut === "en_cours" || m.statut === "prise_en_main" || enPause ? "Arrêter" : "Supprimer"}
                         </button>
                       </form>
                       {m.dossier_id && <Link href={`/espace/dossiers/${m.dossier_id}`} className="btn fantome"><FolderOpen size={18} strokeWidth={1.75} aria-hidden />Voir le dossier</Link>}

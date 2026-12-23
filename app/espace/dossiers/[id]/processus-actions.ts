@@ -68,7 +68,9 @@ export async function avancerProcessus(dossier: string, idEtape: string, form: F
     return { ok: false, message: etape.blocage ?? "Cette étape nécessite une méthode surveillée validée pour ce magasin." };
   }
   if (ms.data?.some((m) => MISSION_ACTIVE.includes(m.statut))) {
-    return { ok: false, message: "Une mission est déjà active ou en attente sur ce dossier." };
+    return { ok: false, message: ms.data.some((m) => m.statut === "en_pause")
+      ? "Une mission est en pause sur ce dossier : cliquez sur « Reprendre » pour qu’elle continue."
+      : "Une mission est déjà active ou en attente sur ce dossier." };
   }
   const reference = String(form.get("reference") ?? "").trim();
   if (mode === "ordinaire") {

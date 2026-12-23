@@ -7,7 +7,9 @@
 // Aucun montant n'est deviné : sans montant connu, la facture porte `details.montant_a_completer`.
 // Une facture enregistrée ici n'est pas « envoyée » tant que rien ne le dit (`details.envoi_mutuelle`) : elle n'a pas
 // d'échéance, donc ni retard ni relance, jusqu'à ce que l'opticien indique son envoi ; ni tant que son montant est
-// à compléter (aucune relance d'une facture de « 0,00 € »).
+// à compléter (aucune relance d'une facture de « 0,00 € »). Ce qui le dit : l'opticien, ou le robot qui l'a lui-même
+// envoyée sur une plateforme, un portail ou par la messagerie du magasin (`resultat.facture_envoyee`, 23/12), à
+// l'enregistrement de la facture ou plus tard (mission relancée après un échec).
 // Testé dans tests/facture-logiciel.test.ts.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { PARCOURS } from "./departs";
@@ -131,12 +133,147 @@ export type MissionLueFacture = MissionAFacturer & {
   /** Lecture à plat de `donnees.facturation_portail` : plateforme où l'opticien facture lui-même (lib/facturation-portail.ts). */
   facturation_portail?: unknown;
 };
-export type FactureExistante = { owner_id?: string | null; dossier_id: string | null; numero: string; statut: string; details?: unknown };
+export type FactureExistante = { id?: string | null; owner_id?: string | null; dossier_id: string | null; numero: string; statut: string; details?: unknown };
 export type FactureRetrouvee = {
   ownerId: string; dossierId: string; numero: string; date: string; missionId: string;
   /** Plateforme où l'opticien facture lui-même : ce qu'il devra saisir sur le portail (valeurs non relevées : vides). */
   portail?: ValeursPortail;
+  /** Envoyée à la mutuelle par le robot pendant la mission (envoyeeLeDuResultat) : le jour de l'envoi. */
+  envoyeeLe?: string;
 };
+
+// ---------------------------------------------------------------- Facture envoyée par le robot (23/12)
+
+/**
+ * Les genres de sites par où une facture part vers la mutuelle : plateforme de tiers payant ou portail d'une mutuelle
+ * (« portail_mutuelle » dans les accès du magasin, « plateforme » et « mutuelle » ailleurs), messagerie du magasin
+ * (« email »). Jamais le logiciel du magasin : y faire la facture n'est pas l'envoyer.
+ */
+export const SITES_ENVOI_FACTURE: readonly string[] = ["portail_mutuelle", "plateforme", "mutuelle", "email"];
+
+/** Ce que le robot note dans `resultat.facture_envoyee` : le jour de l'envoi (heure de Paris) et les sites. */
+export type FactureEnvoyee = { le: string; sur: string[] };
+
+const nomDeSite = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+const sansAccent = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+/** Un bouton qui fait partir la facture (pas « Valider », « Enregistrer » ni « Créer ») : envoyer, transmettre, déposer. */
+const VERBE_ENVOI = /\b(envoy|envoi|transmet|transmission|teletransmet|teletransmission|depos|depot|soumet|soumission)/;
+/** Une heure lisible (millisecondes), ou null. */
+const instant = (v: unknown) => { const n = Date.parse(texte(v)); return Number.isFinite(n) ? n : null; };
+
+/**
+ * Fin d'une mission de facturation : la facture est-elle partie vers la mutuelle ? `etat_envoi = "envoye"` ne suffit
+ * pas (il peut ne venir que de gestes dans le logiciel, et pour une facturation sa « preuve » est souvent le n° de
+ * facture du logiciel), ni le genre d'opération noté pour le geste (23/12 : le dépôt sur le portail de la plateforme
+ * noté « auto.pec »). Il faut une mission de facturation terminée, envoi prouvé, et au moins un geste qui engage fait
+ * sur une plateforme, un portail ou la messagerie du magasin (le genre vient des accès, retrouvés par le nom noté dans
+ * le geste ; un site inconnu ou du genre « logiciel » ne compte pas), et pour CE geste :
+ * - un écran de confirmation (« … a bien été envoyée », « Message envoyé ») capturé sur le même site, après le geste ;
+ * - ou, sans cette capture, un bouton qui dit l'envoi de la facture (« Envoyer la facture », « Transmettre la
+ *   facture » : `sur`, « auto.envoi_facture » et un verbe d'envoi). Un « Valider » ou un « Confirmer » général
+ *   (consultation des droits, étape 1 d'une saisie), « Demander la prise en charge », « Valider la facture » ou
+ *   « Enregistrer la facture » (peut-être un brouillon) ne suffisent jamais seuls.
+ * Les gestes notés avant la vérification de l'opticien (« J'ai vérifié, reprendre ») ne comptent pas. Jamais pour une
+ * plateforme où l'opticien facture lui-même, ni pour « Préparer sans envoyer ». null : rien n'est affirmé.
+ */
+export function factureEnvoyeeParMission(e: {
+  facturation: boolean; statut: string; etatEnvoi: string | null | undefined;
+  /** « Préparer sans envoyer » (estSansEnvoi). */ sansEnvoi?: boolean;
+  /** Plateforme où l'opticien facture lui-même (regleDeMission). */ portail?: boolean;
+  gestes: readonly { t?: string; site?: string; sur?: boolean; operations?: readonly string[]; libelle?: string }[];
+  /** Écrans de confirmation capturés pendant la mission (preuve de dépôt sans numéro) : le site et l'heure. */
+  confirmations?: readonly { site?: string | null; t?: string | null }[];
+  /** Heure de la vérification de l'opticien (« J'ai vérifié, reprendre ») : les gestes notés avant ne comptent pas. */
+  verifieLe?: string | null;
+  /** Les sites de la mission et les accès du magasin : nom et genre (`type`). */ sites: readonly { nom?: string | null; type?: string | null }[];
+  /** Repli pour la date si aucun geste n'a d'heure lisible. */ maintenant: string;
+}): FactureEnvoyee | null {
+  if (!e.facturation || e.statut !== "terminee" || e.etatEnvoi !== "envoye" || e.sansEnvoi || e.portail) return null;
+  const genres = new Map<string, Set<string>>();
+  for (const s of e.sites) {
+    const nom = nomDeSite(texte(s.nom));
+    if (!nom) continue;
+    genres.set(nom, new Set([...(genres.get(nom) ?? []), texte(s.type)]));
+  }
+  const versLaMutuelle = (site: string) => {
+    const g = genres.get(nomDeSite(site));
+    return !!g && !g.has("logiciel") && [...g].some((x) => SITES_ENVOI_FACTURE.includes(x));
+  };
+  // Vérification illisible : aucun geste ne compte (prudence)
+  const verifie = texte(e.verifieLe) ? instant(e.verifieLe) ?? Number.POSITIVE_INFINITY : null;
+  const confirme = (g: { t?: string; site?: string }) => {
+    const t = instant(g.t);
+    return t != null && (e.confirmations ?? []).some((c) => nomDeSite(texte(c.site)) === nomDeSite(texte(g.site)) && (instant(c.t) ?? -1) >= t);
+  };
+  const nommeLEnvoi = (g: { sur?: boolean; operations?: readonly string[]; libelle?: string }) =>
+    g.sur === true && !!g.operations?.includes("auto.envoi_facture") && VERBE_ENVOI.test(sansAccent(texte(g.libelle)));
+  const retenus = e.gestes.filter((g) => {
+    if (verifie != null && !((instant(g.t) ?? -1) > verifie)) return false;
+    return versLaMutuelle(texte(g.site)) && (confirme(g) || nommeLEnvoi(g));
+  });
+  if (!retenus.length) return null;
+  const heures = retenus.map((g) => Date.parse(texte(g.t))).filter(Number.isFinite);
+  return {
+    le: jourParis(heures.length ? new Date(Math.max(...heures)) : e.maintenant),
+    sur: [...new Set(retenus.map((g) => texte(g.site)))],
+  };
+}
+
+/**
+ * Le jour d'envoi noté par le robot (`resultat.facture_envoyee.le`, factureEnvoyeeParMission), ou null : il faut que la
+ * mission dise l'envoi prouvé (`etat_envoi = "envoye"`) et une vraie date AAAA-MM-JJ qui ne soit pas dans le futur.
+ */
+export function envoyeeLeDuResultat(resultat: unknown, aujourdhui: string): string | null {
+  const r = objet(resultat);
+  if (r.etat_envoi !== "envoye") return null;
+  const le = texte(objet(r.facture_envoyee).le);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(le)) return null;
+  const d = new Date(`${le}T00:00:00Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== le || le > aujourdhui) return null;
+  return le;
+}
+
+/**
+ * Le montant TTC et la part mutuelle d'une facture envoyée par le robot, lus dans les champs du dossier
+ * (`montant_total`, `part_mutuelle` : « 272 », « 259,91 »). Illisible, vide ou nul : null (« Montant à compléter »).
+ * Une part mutuelle plus grande que le total n'est pas gardée.
+ */
+export function montantsDuDossier(champs: { montant_total?: unknown; part_mutuelle?: unknown } | null | undefined): { montantTtc: number | null; partMutuelle: number | null } {
+  const lu = (v: unknown) => { const n = montantSaisi(v); return n != null && Number.isFinite(n) ? n : null; };
+  const total = lu(champs?.montant_total);
+  const montantTtc = total != null && total > 0 ? total : null;
+  const part = lu(champs?.part_mutuelle);
+  return { montantTtc, partMutuelle: part != null && (montantTtc == null || part <= montantTtc) ? part : null };
+}
+
+/** Un champ tel qu'il est gardé (texte, ou nombre), pour le comparer à l'historique. */
+const valeurBrute = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? String(v) : texte(v));
+
+/**
+ * Le montant TTC et la part mutuelle d'une facture envoyée par le robot, seulement s'ils ont été notés pour CETTE
+ * mission : écrits par Miya pendant la mission (`champs.historique_champs` : même mission, ou après son début), ou
+ * saisis par l'opticien après son début (`champs.saisies_opticien`), et encore tels quels dans le dossier. Une valeur
+ * plus ancienne (restée d'une autre vente après « Changer de tâche ») n'est pas prise : « Montant à compléter ».
+ */
+export function montantsDeLaMission(champs: unknown, mission: { id: string; debut?: string | null }): { montantTtc: number | null; partMutuelle: number | null } {
+  const c = objet(champs);
+  const debut = instant(mission.debut);
+  const historique = (Array.isArray(c.historique_champs) ? c.historique_champs : []).map(objet);
+  const saisies = objet(c.saisies_opticien);
+  const pendantLaMission = (le: unknown) => debut != null && (instant(le) ?? -1) >= debut;
+  const noteePourLaMission = (cle: string) => {
+    const actuelle = valeurBrute(c[cle]);
+    if (!actuelle) return false;
+    const parMiya = historique.some((h) => h.cle === cle && h.gardee !== true && valeurBrute(h.apres) === actuelle
+      && (texte(h.mission) === mission.id || pendantLaMission(h.le)));
+    const s = objet(saisies[cle]);
+    return parMiya || (valeurBrute(s.valeur) === actuelle && pendantLaMission(s.le));
+  };
+  return montantsDuDossier({
+    montant_total: noteePourLaMission("montant_total") ? c.montant_total : null,
+    part_mutuelle: noteePourLaMission("part_mutuelle") ? c.part_mutuelle : null,
+  });
+}
 
 /** Le numéro d'une facture tel que le logiciel le connaît : son numéro, ou celui du logiciel noté à la confirmation. */
 const numerosDe = (f: FactureExistante) => [f.numero, texte(objet(f.details).numero_logiciel)].filter(Boolean).map(compact);
@@ -146,10 +283,13 @@ const numerosDe = (f: FactureExistante) => [f.numero, texte(objet(f.details).num
  * qui a déjà une facture à ce numéro (quel que soit son état, annulée comprise) ou de cette mission, ni pour un dossier
  * dont une facture préparée par Miya attend encore son numéro (elle a son propre chemin). Chaque facture et chaque
  * numéro exclu ne comptent que dans le magasin de la mission.
+ * Facture que le robot a lui-même envoyée à la mutuelle (`resultat.facture_envoyee`, envoyeeLeDuResultat) : le jour
+ * de l'envoi (`envoyeeLe`), jamais pour une plateforme où l'opticien facture lui-même.
  */
 export function facturesRetrouvees(
   missions: readonly MissionLueFacture[], factures: readonly FactureExistante[],
   numerosExclus: readonly { owner_id?: string | null; dossier_id: string | null; numero: string | null }[] = [],
+  aujourdhui: string = jourParis(new Date()),
 ): FactureRetrouvee[] {
   const sortie: FactureRetrouvee[] = [];
   const ordre = [...missions].sort((a, b) => String(b.updated_at ?? b.created_at ?? "").localeCompare(String(a.updated_at ?? a.created_at ?? "")));
@@ -165,8 +305,51 @@ export function facturesRetrouvees(
     if (duDossier.some((f) => numerosDe(f).includes(compact(numero)) || texte(objet(f.details).mission_id) === m.id)) continue;
     if (sortie.some((s) => s.ownerId === m.owner_id && s.dossierId === m.dossier_id && compact(s.numero) === compact(numero))) continue;
     const regle = regleDeMission({ facturation_portail: m.facturation_portail ?? objet(m.donnees).facturation_portail });
+    const envoyeeLe = regle ? null : envoyeeLeDuResultat(m.resultat, aujourdhui);
     sortie.push({ ownerId: m.owner_id, dossierId: m.dossier_id, numero, date: dateEmissionDeMission(m), missionId: m.id,
-      ...(regle ? { portail: valeursPortail(m.resultat, regle) } : {}) });
+      ...(regle ? { portail: valeursPortail(m.resultat, regle) } : {}), ...(envoyeeLe ? { envoyeeLe } : {}) });
+  }
+  return sortie;
+}
+
+/** Facture déjà enregistrée « pas encore envoyée », que la mission a ensuite envoyée elle-même à la mutuelle. */
+export type EnvoiParMiya = {
+  ownerId: string; dossierId: string; factureId: string; numero: string; statut: string; details: unknown;
+  missionId: string; envoyeeLe: string;
+};
+
+/**
+ * Mission relancée après un échec (21/12 : facture faite dans le logiciel, PDF introuvable) ou facture indiquée par l'opticien
+ * (« Facture déjà faite dans le logiciel ») : la facture est déjà dans le dossier, « Pas encore envoyée à la mutuelle »,
+ * quand la mission terminée dit l'avoir envoyée elle-même (`resultat.facture_envoyee`, envoyeeLeDuResultat). Les
+ * factures à passer « envoyées » : même numéro ou même mission, dans le dossier et le magasin de la mission, émise,
+ * envoi à faire (`details.envoi_mutuelle = "a_faire"`), jamais à facturer par l'opticien sur un portail, jamais pour
+ * une mission sur une plateforme où l'opticien facture lui-même. Une fois par facture, la mission la plus récente d'abord.
+ */
+export function envoisParMiya(
+  missions: readonly MissionLueFacture[], factures: readonly FactureExistante[],
+  numerosExclus: readonly { owner_id?: string | null; dossier_id: string | null; numero: string | null }[] = [],
+  aujourdhui: string = jourParis(new Date()),
+): EnvoiParMiya[] {
+  const sortie: EnvoiParMiya[] = [];
+  const ordre = [...missions].sort((a, b) => String(b.updated_at ?? b.created_at ?? "").localeCompare(String(a.updated_at ?? a.created_at ?? "")));
+  for (const m of ordre) {
+    if (!m.dossier_id || !m.owner_id || m.statut !== "terminee") continue;
+    if (regleDeMission({ facturation_portail: m.facturation_portail ?? objet(m.donnees).facturation_portail })) continue;
+    const envoyeeLe = envoyeeLeDuResultat(m.resultat, aujourdhui);
+    if (!envoyeeLe) continue;
+    const memeDossier = <T extends { owner_id?: string | null; dossier_id: string | null }>(x: T) =>
+      x.dossier_id === m.dossier_id && (!x.owner_id || x.owner_id === m.owner_id);
+    const numero = numeroFactureDeMission(m, numerosExclus.filter(memeDossier).map((x) => x.numero ?? ""));
+    if (!numero) continue;
+    for (const f of factures.filter(memeDossier)) {
+      const d = objet(f.details);
+      const id = texte(f.id);
+      if (!id || ["brouillon", "annulee"].includes(f.statut) || d.envoi_mutuelle !== "a_faire" || factureParPortailOpticien(d)) continue;
+      if (!numerosDe(f).includes(compact(numero)) && texte(d.mission_id) !== m.id) continue;
+      if (sortie.some((s) => s.factureId === id)) continue;
+      sortie.push({ ownerId: m.owner_id, dossierId: m.dossier_id, factureId: id, numero: f.numero, statut: f.statut, details: f.details, missionId: m.id, envoyeeLe });
+    }
   }
   return sortie;
 }
@@ -281,7 +464,10 @@ export async function enregistrerFactureLogiciel(db: SupabaseClient, ownerId: st
   await db.from("observations").insert({
     owner_id: ownerId, dossier_id: f.dossierId, auteur: "ia", agent_id: "robot",
     texte: (f.par === "robot"
-      ? `Facture n°${numero} retrouvée dans le logiciel et enregistrée dans Miya.`
+      // Facture que le robot a aussi envoyée lui-même à la mutuelle (resultat.facture_envoyee)
+      ? f.envoyeeLe
+        ? `Facture n°${numero} faite dans le logiciel et envoyée à la mutuelle le ${f.envoyeeLe.split("-").reverse().join("/")}, enregistrée dans Miya.`
+        : `Facture n°${numero} retrouvée dans le logiciel et enregistrée dans Miya.`
       : `Facture n°${numero} faite dans le logiciel, enregistrée dans Miya.`) + (complement ? ` ${complement}.` : ""),
   });
   return { ok: true, id: creee.id as string };
@@ -304,7 +490,8 @@ export const FILTRE_NUMERO_RENDU = "resultat->>numero_facture.not.is.null,result
  * arrêtée avec un numéro de facture), et les enregistre. Deux passages n'en font qu'une : la facture existante, puis la
  * clé unique (magasin, numéro) de la base, l'empêchent. `ownerId` nul : tous les magasins (passage horaire, client
  * administrateur) ; chaque lecture du dossier et chaque écriture restent limitées au magasin de la mission.
- * Rend le nombre de factures enregistrées.
+ * Une facture déjà enregistrée « pas encore envoyée » que la mission (relancée) a ensuite envoyée elle-même passe
+ * « envoyée » (envoisParMiya). Rend le nombre de factures enregistrées ou passées « envoyées ».
  */
 export async function retrouverFacturesLogiciel(db: SupabaseClient, ownerId: string | null, dossierId?: string | null): Promise<number> {
   const lire = (filtrees: boolean) => {
@@ -330,18 +517,83 @@ export async function retrouverFacturesLogiciel(db: SupabaseClient, ownerId: str
   const missions = (lues as MissionLueFacture[]).filter((m) => m.owner_id && (!ownerId || m.owner_id === ownerId) && numeroFactureDeMission(m));
   if (!missions.length) return 0;
   const dossiers = [...new Set(missions.map((m) => m.dossier_id as string))];
-  let qf = db.from("factures").select("owner_id, dossier_id, numero, statut, details").in("dossier_id", dossiers);
+  let qf = db.from("factures").select("id, owner_id, dossier_id, numero, statut, details").in("dossier_id", dossiers);
   let qp = db.from("prises_en_charge").select("owner_id, dossier_id, numero:numero_pec").in("dossier_id", dossiers);
   if (ownerId) { qf = qf.eq("owner_id", ownerId); qp = qp.eq("owner_id", ownerId); }
   const [{ data: factures, error: ef }, { data: pecs }] = await Promise.all([qf, qp]);
   // Sans la liste des factures existantes, rien n'est écrit
   if (ef) return 0;
+  const lesFactures = (factures ?? []) as FactureExistante[];
+  const lesPecs = (pecs ?? []) as { owner_id: string | null; dossier_id: string | null; numero: string | null }[];
+  const aujourdhui = jourParis(new Date());
+  const retrouvees = facturesRetrouvees(missions, lesFactures, lesPecs, aujourdhui);
+  // Facture déjà dans le dossier, « pas encore envoyée », que la mission (relancée) a ensuite envoyée elle-même
+  const envois = envoisParMiya(missions, lesFactures, lesPecs, aujourdhui);
+  // Montant et part mutuelle notés pour la mission (montantsDeLaMission) : facture envoyée par le robot à enregistrer,
+  // ou facture déjà enregistrée dont le montant reste à compléter
+  const champs = await champsDesDossiers(db, ownerId, [...retrouvees.filter((r) => r.envoyeeLe), ...envois.filter((e) => montantACompleter(e.details))]);
+  const debutDe = new Map(missions.map((m) => [m.id, m.created_at ?? null]));
+  const montantsDe = (x: { ownerId: string; dossierId: string; missionId: string }) => {
+    const c = champs.get(`${x.ownerId}|${x.dossierId}`);
+    return c ? montantsDeLaMission(c, { id: x.missionId, debut: debutDe.get(x.missionId) }) : null;
+  };
   let enregistrees = 0;
-  for (const r of facturesRetrouvees(missions, (factures ?? []) as FactureExistante[], (pecs ?? []) as { owner_id: string | null; dossier_id: string | null; numero: string | null }[])) {
-    const e = await enregistrerFactureLogiciel(db, r.ownerId, { dossierId: r.dossierId, numero: r.numero, date: r.date, missionId: r.missionId, par: "robot", portail: r.portail ?? null });
+  for (const r of retrouvees) {
+    const montant = r.envoyeeLe ? montantsDe(r) : null;
+    const e = await enregistrerFactureLogiciel(db, r.ownerId, {
+      dossierId: r.dossierId, numero: r.numero, date: r.date, missionId: r.missionId, par: "robot", portail: r.portail ?? null,
+      ...(r.envoyeeLe ? { envoyeeLe: r.envoyeeLe } : {}),
+      ...(montant ? { montantTtc: montant.montantTtc, partMutuelle: montant.partMutuelle } : {}),
+    });
     if (e.ok) enregistrees++;
   }
+  for (const e of envois) {
+    if (await enregistrerEnvoiParMiya(db, e, montantACompleter(e.details) ? montantsDe(e) : null)) enregistrees++;
+  }
   return enregistrees;
+}
+
+/**
+ * Les champs utiles aux montants (total TTC, part mutuelle, historique des écritures de Miya, saisies de l'opticien)
+ * des dossiers de ces factures, par « magasin|dossier ». Une seule lecture, limitée aux dossiers concernés et à leur
+ * magasin ; lecture impossible : aucun montant (la facture est enregistrée quand même, « Montant à compléter »).
+ */
+async function champsDesDossiers(db: SupabaseClient, ownerId: string | null, factures: readonly { ownerId: string; dossierId: string }[]) {
+  const sortie = new Map<string, Record<string, unknown>>();
+  if (!factures.length) return sortie;
+  try {
+    let q = db.from("dossiers")
+      .select("id, owner_id, montant_total:champs->>montant_total, part_mutuelle:champs->>part_mutuelle, historique_champs:champs->historique_champs, saisies_opticien:champs->saisies_opticien")
+      .in("id", [...new Set(factures.map((f) => f.dossierId))]);
+    q = ownerId ? q.eq("owner_id", ownerId) : q.in("owner_id", [...new Set(factures.map((f) => f.ownerId))]);
+    const { data, error } = await q;
+    if (error || !Array.isArray(data)) return sortie;
+    for (const d of data as ({ id: string; owner_id: string | null } & Record<string, unknown>)[]) {
+      // Chaque montant ne vaut que pour le dossier de ce magasin
+      if (factures.some((f) => f.dossierId === d.id && f.ownerId === d.owner_id)) sortie.set(`${d.owner_id}|${d.id}`, d);
+    }
+  } catch { /* sans montant : « Montant à compléter » */ }
+  return sortie;
+}
+
+/**
+ * Passe « envoyée à la mutuelle » une facture déjà enregistrée que la mission a envoyée elle-même (envoisParMiya), avec
+ * une note dans la conversation. Mise à jour limitée au magasin et au dossier, et seulement si la facture attend encore
+ * son envoi par e-mail ou dépôt (ni déjà envoyée, ni à facturer par l'opticien sur un portail) : deux passages n'écrivent
+ * qu'une note. Rend vrai si la facture a été mise à jour.
+ */
+async function enregistrerEnvoiParMiya(db: SupabaseClient, e: EnvoiParMiya, montants: { montantTtc: number | null; partMutuelle: number | null } | null): Promise<boolean> {
+  const maj = envoiParMiyaEnregistre({ statut: e.statut, details: e.details }, e.envoyeeLe, montants);
+  if ("erreur" in maj) return false;
+  const { data, error } = await db.from("factures").update(maj)
+    .eq("id", e.factureId).eq("owner_id", e.ownerId).eq("dossier_id", e.dossierId)
+    .eq("details->>envoi_mutuelle", "a_faire").is("details->>transmission", null).select("id");
+  if (error || !Array.isArray(data) || !data.length) return false;
+  await db.from("observations").insert({
+    owner_id: e.ownerId, dossier_id: e.dossierId, auteur: "ia", agent_id: "robot",
+    texte: noteEnvoiParMiya(e.numero, e.envoyeeLe, montantACompleter(maj.details)),
+  });
+  return true;
 }
 
 // ---------------------------------------------------------------- « Facturé » ne veut pas dire « envoyé »
@@ -453,6 +705,28 @@ export function peutPasserSurPlateforme(f: { statut: string; details?: unknown }
 export function passageSurPlateforme(f: { statut: string; details?: unknown }, portail: ValeursPortail): { details: Record<string, unknown>; echeance: null } | { erreur: string } {
   if (!peutPasserSurPlateforme(f)) return { erreur: "Cette facture n’attend pas d’envoi : rechargez la page pour voir son état." };
   return { details: { ...objet(f.details), transmission: TRANSMISSION_PORTAIL_OPTICIEN, portail }, echeance: null };
+}
+
+/**
+ * Facture déjà enregistrée que la mission a envoyée elle-même (envoisParMiya) : la même mise à jour que « Envoyée à la
+ * mutuelle » (envoiEnregistre), et, si son montant restait à compléter, le montant noté pour la mission
+ * (montantsDeLaMission) : l'échéance part alors de la date d'envoi. Sans montant connu, il reste à compléter.
+ */
+export function envoiParMiyaEnregistre(f: { statut: string; details?: unknown }, envoyeeLe: string, montants?: { montantTtc: number | null; partMutuelle: number | null } | null):
+  { details: Record<string, unknown>; echeance: string | null; montant_ttc?: number; part_mutuelle?: number } | { erreur: string } {
+  const maj = envoiEnregistre(f, envoyeeLe);
+  if ("erreur" in maj) return maj;
+  const total = montants?.montantTtc;
+  if (maj.details.montant_a_completer !== true || total == null || !Number.isFinite(total) || total <= 0) return maj;
+  const { montant_a_completer: _complete, ...details } = maj.details;
+  const part = montants?.partMutuelle;
+  return { details, echeance: echeanceApresEnvoi(envoyeeLe), montant_ttc: total,
+    ...(part != null && Number.isFinite(part) && part >= 0 && part <= total ? { part_mutuelle: part } : {}) };
+}
+
+/** La note de la conversation quand Miya a envoyé elle-même une facture déjà enregistrée. */
+export function noteEnvoiParMiya(numero: string, envoyeeLe: string, montantACompleterEncore: boolean): string {
+  return `Facture n°${numero} envoyée à la mutuelle le ${envoyeeLe.split("-").reverse().join("/")} par Miya.` + (montantACompleterEncore ? ` ${MONTANT_A_COMPLETER}.` : "");
 }
 
 /**

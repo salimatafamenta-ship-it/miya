@@ -53,10 +53,28 @@ jobs:
           }
           $version = & (Join-Path $destination 'robot/node.exe') --version
           if ($LASTEXITCODE -or $version -ne 'v22.22.0') { throw 'Node.js embarqué indisponible.' }
+          # Mise à jour par-dessus : même dossier, et rien d'effacé dans %LOCALAPPDATA%\Miya (profil Chrome du robot
+          # avec Google et les sites connectés, réglages, jumelage)
+          $donnees = Join-Path $env:LOCALAPPDATA 'Miya'
+          $temoins = @((Join-Path $donnees 'chrome-profil\Default\temoin-recette.txt'), (Join-Path $donnees 'temoin-recette.json'))
+          foreach ($t in $temoins) { New-Item -ItemType Directory -Force -Path (Split-Path -Parent $t) | Out-Null; Set-Content -LiteralPath $t -Value 'temoin' }
+          # Après une mise à jour, Miya se rouvre seule : attendre l'installateur seul, pas Miya qu'il a rouverte
+          $maj = Start-Process -FilePath 'desktop/dist/Miya-Desktop-Recette.exe' -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -PassThru
+          $null = $maj.Handle
+          if (!$maj.WaitForExit(600000)) { throw 'La mise à jour ne se termine pas.' }
+          if ($maj.ExitCode) { throw "Échec de la mise à jour : $($maj.ExitCode)" }
+          if (!(Test-Path (Join-Path $destination 'Miya.Desktop.exe'))) { throw "La mise à jour ne s'est pas installée dans le dossier précédent." }
+          foreach ($t in $temoins) { if (!(Test-Path -LiteralPath $t)) { throw "La mise à jour a effacé : $t" } }
+          Start-Sleep -Seconds 5
+          $ouverte = @(Get-Process -Name 'Miya.Desktop' -ErrorAction SilentlyContinue).Count
+          "Miya rouverte après la mise à jour : $ouverte"
+          # La désinstallation ferme elle-même Miya si elle est ouverte, sans gestionnaire de tâches
           $desinstall = Start-Process -FilePath (Join-Path $destination 'unins000.exe') -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -PassThru -Wait
           if ($desinstall.ExitCode -or (Test-Path (Join-Path $destination 'Miya.Desktop.exe'))) {
             throw 'Désinstallation incomplète.'
           }
+          if (@(Get-Process -Name 'Miya.Desktop' -ErrorAction SilentlyContinue).Count) { throw 'Miya est restée ouverte après la désinstallation.' }
+          foreach ($t in $temoins) { if (!(Test-Path -LiteralPath $t)) { throw "La désinstallation a effacé : $t" } }
       - name: Capturer les fenêtres de recette réelles
         if: github.ref_name == 'developpement/miya-conformite'
         continue-on-error: true

@@ -24,7 +24,7 @@ const CERTITUDE: Record<Certitude, string> = {
   nom_prenom: "même nom et même prénom",
   nom: "même nom : vérifiez le prénom",
 };
-const STATUT_MISSION: Record<string, string> = { a_valider: "attend votre validation", echec: "arrêtée en échec", besoin_humain: "attend votre réponse" };
+const STATUT_MISSION: Record<string, string> = { a_valider: "attend votre validation", echec: "arrêtée en échec", besoin_humain: "attend votre réponse", en_pause: "en pause" };
 
 /** Le type proposé à l'écran pour chaque pièce, dans l'ordre (même règle que le dépôt des pièces). */
 function typesProposes(fichiers: File[]): string[] {

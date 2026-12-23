@@ -60,8 +60,9 @@ function afficherRobot(s) {
   element("demarrer").disabled = !!s.prerequis;
   cacher("pause", !s.actif || s.etat === "pause" || s.etat === "hors-ligne");
   cacher("resume", !s.actif || s.etat !== "pause");
-  cacher("restart", !s.actif || s.etat === "hors-ligne");
-  cacher("stop", !s.actif || s.etat === "hors-ligne");
+  // Un robot qui ne répond plus peut toujours être redémarré ou arrêté (Miya l'arrête elle-même au besoin)
+  cacher("restart", !s.actif);
+  cacher("stop", !s.actif);
   element("demarrage").checked = s.demarrageWindows;
   texte("mise-a-jour-info", s.miseAJour);
   texte("navigateur", s.navigateur);

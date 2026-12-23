@@ -23,6 +23,7 @@ import { tacheDeConversation } from "@/lib/taches-conversation";
 import { STATUTS_ARRETES } from "@/lib/fiche-dossier";
 import { donneesSansReglee, marquerMissionReglee } from "@/lib/missions-reglees";
 import { relanceRetenue } from "@/lib/relance-reglee";
+import { donneesSansMarquePause, estEnPause, resultatSansMarquePause, STATUT_EN_PAUSE } from "@/lib/mission-pause";
 import { champsAvecEtapeChangee, phraseProposition, propositionTache } from "@/lib/changer-tache";
 import { departsDuMagasin } from "@/lib/departs-serveur";
 import { nomsDuDossier, type PecMission } from "@/lib/contexte-dossier";
@@ -34,7 +35,9 @@ Tu es Miya, son assistante : lis le commentaire avec tout le contexte du dossier
 
 Ce que tu peux faire (une seule action principale) :
 - "relancer_mission" : une mission du robot sur ce dossier s'est arrêtée (échec, crédits épuisés,
-  besoin d'aide, à valider) et l'opticien veut qu'elle reprenne → donne son id.
+  besoin d'aide, à valider, en pause) et l'opticien veut qu'elle reprenne → donne son id. Une mission en pause
+  (statut en_pause, ou « mise en pause par l'opticien ») a été arrêtée volontairement : ne la relance que si
+  l'opticien le demande ; elle repart d'où elle s'était arrêtée, sans refaire ce qui est fait.
 - "consigne_mission" : une mission est en cours ou attend de l'aide et le commentaire est une
   indication pour le robot (ex. « le n° adhérent est 123 ») → donne son id ; le texte de la consigne
   part au robot.
@@ -46,7 +49,7 @@ Ce que tu peux faire (une seule action principale) :
   sont terminées : une nouvelle mission part, avec le logiciel, la messagerie et les sites de ce dossier
   (voir « Sites de ce dossier »). Une seule tâche par réponse.
 - "mission_reglee" : l'opticien dit avoir fait LUI-MÊME ce qu'une mission arrêtée de ce dossier devait faire
-  (statut échec, besoin_humain, attente_document ou pause_budget ; ex. « je l'ai facturé sur Mercer », « la PEC
+  (statut échec, besoin_humain, attente_document, pause_budget ou en_pause ; ex. « je l'ai facturé sur Mercer », « la PEC
   est faite ») → donne son id. La mission n'est pas relancée, sa carte disparaît de la fiche ; dis-le dans ta
   réponse. Si tu n'es pas sûr de quelle mission il s'agit, choisis "aucune", ne marque rien et demande-lui laquelle.
 - "aucune" : simple note pour l'équipe, question à laquelle tu réponds, ou demande impossible.
@@ -84,7 +87,7 @@ const SCHEMA = z.object({
   taches_a_creer: z.array(z.string()),
 });
 
-const ARRETEES = ["a_valider", "echec", "besoin_humain"];
+const ARRETEES = ["a_valider", "echec", "besoin_humain", STATUT_EN_PAUSE];
 /** Les sites complémentaires d'une tâche publiée (noms enregistrés avec sa première étape), pour la liste des tâches. */
 const sitesEnPlus = (v: unknown) => {
   const noms = Array.isArray(v) ? v.filter((n): n is string => typeof n === "string" && !!n.trim()) : [];
@@ -132,7 +135,7 @@ export async function reagirAuCommentaire(
   const [{ data: obs }, { data: missions }, { data: taches }, { data: docs }, { data: savoirs }, { data: dernierePec }] = await Promise.all([
     db.from("observations").select("auteur, agent_id, texte, created_at").eq("dossier_id", dossierId)
       .order("created_at", { ascending: false }).limit(20),
-    db.from("missions").select("id, titre, statut, type, created_at, updated_at, acces_id, autres_acces_ids, document_ids, reglee:donnees->reglee, savoir_faire_id:donnees->>savoir_faire_id").eq("dossier_id", dossierId).eq("owner_id", ownerId)
+    db.from("missions").select("id, titre, statut, type, created_at, updated_at, acces_id, autres_acces_ids, document_ids, reglee:donnees->reglee, savoir_faire_id:donnees->>savoir_faire_id, pause:resultat->>pause, pause_raison:resultat->>raison").eq("dossier_id", dossierId).eq("owner_id", ownerId)
       .order("created_at", { ascending: false }).limit(10),
     db.from("taches").select("titre, detail, type").eq("dossier_id", dossierId).eq("statut", "a_faire"),
     db.from("documents").select("nom, type, chemin").eq("dossier_id", dossierId).order("created_at", { ascending: false }).limit(10),
@@ -175,7 +178,7 @@ export async function reagirAuCommentaire(
     `Champs : ${JSON.stringify(champsPourAssistant(d.champs))}`,
     `Champs de la fiche (clés possibles de « champs_a_modifier », avec ce que chacun attend) :\n${clesPourAssistant(listeChamps, (d.type as string | null) ?? null) || "—"}`,
     `Fil (du plus récent au plus ancien) :\n${(obs ?? []).map((o) => `- ${o.created_at.slice(0, 16)} ${o.auteur === "ia" ? `Miya (${o.agent_id ?? ""})` : "Opticien"} : ${o.texte}`).join("\n") || "—"}`,
-    `Missions du robot :\n${(missions ?? []).map((m) => `- id ${m.id} · ${m.titre} · statut ${m.statut}${m.reglee ? " (déjà réglée par l'opticien)" : ""} · maj ${String(m.updated_at ?? m.created_at).slice(0, 16)}`).join("\n") || "aucune"}`,
+    `Missions du robot :\n${(missions ?? []).map((m) => `- id ${m.id} · ${m.titre} · statut ${m.statut}${m.statut !== STATUT_EN_PAUSE && estEnPause({ statut: m.statut, resultat: { pause: m.pause, raison: m.pause_raison } }) ? " (mise en pause par l'opticien)" : ""}${m.reglee ? " (déjà réglée par l'opticien)" : ""} · maj ${String(m.updated_at ?? m.created_at).slice(0, 16)}`).join("\n") || "aucune"}`,
     blocMoyensMissions(moyens, accesNommes, (piecesMissions ?? []) as PieceNommee[]),
     `Tâches à faire :\n${(taches ?? []).map((t) => `- [${t.type}] ${t.titre}${t.detail ? ` — ${String(t.detail).slice(0, 600)}` : ""}`).join("\n") || "aucune"}`,
     `Documents joints : ${(docs ?? []).map((x) => x.nom).join(", ") || "aucun"}`,
@@ -350,10 +353,14 @@ export async function reagirAuCommentaire(
    * déjà commencée reçoit en tête la consigne de reprise prudente.
    */
   async function reprendre(id: string, depuis: string[]) {
-    const { data: m } = await db.from("missions").select("statut, instructions, journal, donnees, type, titre, acces_id, autres_acces_ids, dossier_id").eq("id", id).eq("owner_id", ownerId).maybeSingle();
+    const { data: m } = await db.from("missions").select("statut, instructions, journal, donnees, resultat, type, titre, acces_id, autres_acces_ids, dossier_id").eq("id", id).eq("owner_id", ownerId).maybeSingle();
     if (!m || !depuis.includes(m.statut as string)) return;
-    // Une mission qui repart n'est plus « réglée » : donnees.reglee est retiré, rien d'autre
-    const sansReglee = donneesSansReglee(m.donnees);
+    // Une mission qui repart n'est plus « réglée » : donnees.reglee est retiré, rien d'autre ; ni « en pause » : la marque
+    // de pause est retirée aussi
+    const sansRegleeLue = donneesSansReglee(m.donnees);
+    const sansMarque = donneesSansMarquePause(sansRegleeLue ?? m.donnees);
+    const sansReglee = sansMarque !== (sansRegleeLue ?? m.donnees) ? sansMarque : sansRegleeLue;
+    const resultat = resultatSansMarquePause(m.resultat);
     // Mission de facturation sans la messagerie du magasin : elle la reçoit à la reprise (comme relancerMission)
     const autresAvant = (m.autres_acces_ids ?? []) as string[];
     // et les sites que sa tâche donne aujourd'hui au magasin (site complémentaire ajouté depuis la création)
@@ -364,7 +371,12 @@ export async function reagirAuCommentaire(
       ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
       ...(autres.join() !== autresAvant.join() ? { autres_acces_ids: autres } : {}),
       ...(sansReglee ? { donnees: sansReglee } : {}),
+      ...(resultat !== m.resultat ? { resultat } : {}),
     }).eq("id", id).eq("owner_id", ownerId).eq("statut", m.statut).select("id");
+    // Une demande de pause restée sans suite (même un clic resté sans effet avant) ne remet pas en pause la mission qui repart
+    if (repartie?.length) {
+      await db.from("commandes_mission").update({ traite: true }).eq("mission_id", id).eq("type", "pause").eq("traite", false);
+    }
     // Mission relancée : ses anciennes tâches (échec, aide, prise en main) sont fermées, pas supprimées
     if (repartie?.length) await fermerTachesDeMission(db, ownerId, id, "La mission a été relancée depuis la conversation du dossier.");
   }

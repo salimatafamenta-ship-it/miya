@@ -59,6 +59,14 @@ test("build:robot génère un manifeste public/robot/robot.json cohérent et vé
   assert.equal(manifeste.taille, octets.length);
   assert.equal(manifeste.url, "/robot/robot.mjs");
   assert.ok(manifeste.version.length >= 7);
+  // Version = empreinte du code du robot (ni commit ni heure) : le robot ne redémarre que s'il change vraiment
+  assert.match(manifeste.version, /^[0-9a-f]{40}$/);
+  const texte = octets.toString("utf8");
+  assert.ok(texte.includes(manifeste.version), "robot.mjs annonce sa propre version");
+  assert.ok(!texte.includes("__MIYA_VERSION_ROBOT_A_REMPLACER__"), "plus aucune marque de version dans robot.mjs");
+  const script = readFileSync(join(RACINE, "scripts", "build-robot.mjs"), "utf8");
+  assert.match(script, /__CONSTRUIT_LE__: "null"/);
+  assert.doesNotMatch(script, /__VERSION_ROBOT__: JSON\.stringify\(commit\)/);
 });
 
 test("Miya Desktop (Windows) impose SHA-256, même origine et redémarrage uniquement entre deux missions", () => {
