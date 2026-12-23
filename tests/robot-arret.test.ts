@@ -1,11 +1,17 @@
 // Arrêt et pause d'une mission au prochain geste sûr (lib/robot-arret.ts) — `npm test`. Aucun appel réel.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  aRelancerParLePoste, arretAForcer, DELAI_ARRET_MS, donneesSansPause, estRefusDuStatut, JOURNAL_ARRET, miseDeCote, motifArret,
-  RAISON_PAUSE_REPLI, repliSansEnPause, repriseDepuisLaMission, STATUT_EN_PAUSE,
+  aRelancerParLePoste, arretAForcer, DELAI_ARRET_MS, donneesSansPause, ecrireMiseDeCote, estRefusDuStatut, JOURNAL_ARRET, miseDeCote,
+  motifArret, RAISON_PAUSE_REPLI, relancerPausesDuPoste, repliSansEnPause, repriseDepuisLaMission, STATUT_EN_PAUSE,
 } from "../lib/robot-arret";
 import { controleReprise, memoriserReprise } from "../lib/ia/reprise";
+import { creerControleDesktop } from "../worker/controle-desktop";
 
 const reprise = memoriserReprise("Robot redémarré", {
   journal: [{ t: "2027-01-19T10:00:00.000Z", texte: "Ouvre Almerys" }], telecharges: [], consignes: [], sensibles: [], tours: 3,
@@ -93,4 +99,95 @@ test("arrêt depuis l'extérieur sans état en mémoire : un geste qui engage fa
   assert.equal(controleReprise(sansGeste, { pecAvecDocument: false, pecDejaTraitee: false }).bloquer, false);
   // Mission sans données lisibles : une reprise vide, jamais d'erreur
   assert.deepEqual(repriseDepuisLaMission("Robot redémarré", { donnees: null, journal: null }, debut).journal, []);
+});
+
+// ---------------------------------------------------------------- Écriture en base, avec un faux client
+
+type Appel = { table: string; op: "select" | "update"; filtres: [string, unknown][]; valeur?: unknown };
+/** Faux client : une table « missions » en mémoire, la contrainte des statuts d'avant ou d'après la migration. */
+function fausseBase(lignes: Record<string, unknown>[], { enPauseAccepte }: { enPauseAccepte: boolean }) {
+  const appels: Appel[] = [];
+  const correspond = (l: Record<string, unknown>, filtres: [string, unknown][]) => filtres.every(([k, v]) => {
+    const val = k === "donnees->>pause_par" ? (l.donnees as Record<string, unknown> | null)?.pause_par : l[k];
+    return Array.isArray(v) ? v.includes(val) : val === v;
+  });
+  const from = (table: string) => {
+    const a: Appel = { table, op: "select", filtres: [] };
+    const fin = () => {
+      appels.push(a);
+      const choisies = lignes.filter((l) => correspond(l, a.filtres));
+      if (a.op === "select") return Promise.resolve({ data: choisies.map((l) => ({ ...l })), error: null });
+      const v = a.valeur as Record<string, unknown>;
+      if (v.statut === STATUT_EN_PAUSE && !enPauseAccepte) {
+        return Promise.resolve({ data: null, error: { code: "23514", message: 'new row for relation "missions" violates check constraint "missions_statut_check"' } });
+      }
+      for (const l of choisies) Object.assign(l, v);
+      return Promise.resolve({ data: choisies.map((l) => ({ id: l.id })), error: null });
+    };
+    const q: Record<string, unknown> = {
+      select: () => q, update: (v: unknown) => { a.op = "update"; a.valeur = v; return q; },
+      eq: (k: string, v: unknown) => { a.filtres.push([k, v]); return q; }, in: (k: string, v: unknown) => { a.filtres.push([k, v]); return q; },
+      limit: () => q, then: (ok: (v: unknown) => unknown, ko: (e: unknown) => unknown) => fin().then(ok, ko),
+    };
+    return q;
+  };
+  return { db: { from } as unknown as SupabaseClient, appels };
+}
+
+test("mise de côté en base : seulement une mission en travail du magasin ; « en_pause » refusé avant la migration → repli", async () => {
+  const mission = { id: "m1", owner_id: "o1", statut: "en_cours", donnees: { vente: 1 }, resultat: null };
+  const autre = { id: "m1", owner_id: "o2", statut: "en_cours", donnees: {}, resultat: null };
+  const maj = miseDeCote("pause", mission.donnees, reprise, "2027-01-19T10:05:00.000Z");
+  // Avant la migration : repli sur « besoin_humain », reprise et marque de pause gardées
+  const avant = fausseBase([mission, autre], { enPauseAccepte: false });
+  assert.equal(await ecrireMiseDeCote(avant.db, mission, maj, [{ t: "x", texte: JOURNAL_ARRET.pause }], "o1/missions/m1.jpg", "2027-01-19T10:05:00.000Z"), "besoin_humain");
+  assert.equal(mission.statut, "besoin_humain");
+  assert.equal((mission.resultat as unknown as Record<string, unknown>).raison, RAISON_PAUSE_REPLI);
+  assert.deepEqual((mission.donnees as Record<string, unknown>).reprise, reprise);
+  assert.equal((mission.donnees as Record<string, unknown>).pause_par, "page");
+  // Jamais la mission d'un autre magasin
+  assert.equal(autre.statut, "en_cours");
+  for (const a of avant.appels) assert.deepEqual(a.filtres.find(([k]) => k === "owner_id"), ["owner_id", "o1"]);
+  // Après la migration : « en_pause »
+  const m2 = { id: "m2", owner_id: "o1", statut: "prise_en_main", donnees: {}, resultat: null };
+  const apres = fausseBase([m2], { enPauseAccepte: true });
+  assert.equal(await ecrireMiseDeCote(apres.db, m2, miseDeCote("pause_poste", {}, reprise, "t"), [], null, "t"), STATUT_EN_PAUSE);
+  assert.equal(m2.statut, STATUT_EN_PAUSE);
+  // Arrêtée par l'opticien entre-temps : rien n'est écrit
+  const m3 = { id: "m3", owner_id: "o1", statut: "annulee", donnees: {}, resultat: null };
+  assert.equal(await ecrireMiseDeCote(fausseBase([m3], { enPauseAccepte: true }).db, m3, miseDeCote("redemarrage", {}, reprise, "t"), [], null, "t"), null);
+  assert.equal(m3.statut, "annulee");
+});
+
+test("séquence Miya Desktop : « Mettre en pause » pendant une mission, puis « Reprendre » relance la mission là où elle en était", async () => {
+  const repertoire = await mkdtemp(join(tmpdir(), "miya-controle-"));
+  const controle = creerControleDesktop({ repertoire, version: "essai" });
+  const commande = async (action: string) => {
+    const id = randomUUID();
+    await writeFile(join(repertoire, "command.json"), JSON.stringify({ id, pid: process.pid, action }));
+    return id;
+  };
+  const mission = { id: "m1", owner_id: "o1", statut: "en_cours", donnees: { vente: 1 } as Record<string, unknown>, resultat: null as unknown };
+  const pageSeule = { id: "m2", owner_id: "o1", statut: STATUT_EN_PAUSE, donnees: { pause_par: "page" }, resultat: { pause: "page" } };
+  const { db } = fausseBase([mission, pageSeule], { enPauseAccepte: false });
+  try {
+    await controle.occuper(randomUUID());
+    const pause = await commande("pause");
+    await controle.actualiser(); // la lecture faite toutes les 3 s pendant la mission
+    // Geste sûr suivant : la mission est mise de côté (repli avant la migration)
+    const motif = motifArret(controle.demande()?.action, false);
+    assert.equal(motif, "pause_poste");
+    assert.equal(await ecrireMiseDeCote(db, mission, miseDeCote(motif!, mission.donnees, reprise, "t1"), [], null, "t1"), "besoin_humain");
+    // Mission libérée : la pause du poste est accusée, le robot ne prend plus de mission
+    await controle.liberer();
+    assert.equal(await controle.actualiser(), "pause");
+    assert.equal(JSON.parse(await readFile(join(repertoire, "state.json"), "utf8")).ack, pause);
+    // « Reprendre » : le robot redevient disponible et relance la mission mise en pause par le poste, pas celle de la page
+    await commande("resume");
+    assert.equal(await controle.actualiser(), "disponible");
+    assert.deepEqual(await relancerPausesDuPoste(db, "o1", "t2"), ["m1"]);
+    assert.equal(mission.statut, "en_attente");
+    assert.deepEqual(mission.donnees, { vente: 1, reprise });
+    assert.equal(pageSeule.statut, STATUT_EN_PAUSE);
+  } finally { await controle.liberer(); await rm(repertoire, { recursive: true, force: true }); }
 });

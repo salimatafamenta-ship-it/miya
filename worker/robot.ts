@@ -105,8 +105,8 @@ import { navigateurProcedure, observerGesteProcedure } from "../lib/procedures/p
 import { COMPTE_PILOTE_FICTIF, origineFictive, piloteFictif } from "../lib/procedures/pilote";
 import { controleReprise, dejaAppliquee, estActionSensible, memoriserReprise, type ActionSensible, type Reprise } from "../lib/ia/reprise";
 import {
-  aRelancerParLePoste, arretAForcer, donneesSansPause, estRefusDuStatut, JOURNAL_ARRET, miseDeCote, motifArret, repliSansEnPause,
-  repriseDepuisLaMission, STATUT_EN_PAUSE, STATUTS_EN_TRAVAIL, type MiseDeCote, type MotifArret,
+  arretAForcer, ecrireMiseDeCote, JOURNAL_ARRET, miseDeCote, motifArret, relancerPausesDuPoste, repriseDepuisLaMission,
+  STATUTS_EN_TRAVAIL, type MotifArret,
 } from "../lib/robot-arret";
 
 const MODELE = "claude-opus-5-5";
@@ -2860,15 +2860,9 @@ async function mettreDeCote(
   journal: { t: string; texte: string }[], capture: string | null, mesures?: MesuresRobot,
 ) {
   const maintenant = new Date().toISOString();
-  const ecrire = (x: MiseDeCote) => db.from("missions").update({
-    statut: x.statut, donnees: x.donnees, resultat: x.resultat, journal, ...(capture ? { capture } : {}), updated_at: maintenant,
-  }).eq("id", m.id).in("statut", STATUTS_EN_TRAVAIL).select("id");
-  const maj = miseDeCote(motif, donnees, reprise, maintenant, mesures);
-  let { data, error } = await ecrire(maj);
-  if (error && estRefusDuStatut(error)) ({ data, error } = await ecrire(repliSansEnPause(maj)));
-  if (error) throw new Error(`Mission non mise de côté : ${error.message}`);
-  if (!data?.length) return;
-  console.log(`Mission ${m.id} mise de côté (${motif}).`);
+  const statut = await ecrireMiseDeCote(db, m, miseDeCote(motif, donnees, reprise, maintenant, mesures), journal, capture, maintenant);
+  if (!statut) return;
+  console.log(`Mission ${m.id} mise de côté (${statut}).`);
   if (motif !== "redemarrage") await noter(m, `Mission « ${m.titre} » mise en pause par vous : Miya reprendra d'ici.`);
 }
 
@@ -2901,23 +2895,6 @@ async function arreterDepuisLExterieur(m: MissionAvecBail, debut: string) {
     await libererBail(m).catch(() => console.error("Bail non libéré :", m.id));
     await controleDesktop.accuserArret().catch(() => {});
   } finally { process.exit(0); }
-}
-
-/**
- * Le poste reprend (« Reprendre » de Miya Desktop, ou robot redémarré) : les missions qu'il avait mises en pause
- * retournent dans la file avec ce qui est déjà fait. Seulement celles du magasin de ce robot, notées « par le poste ».
- */
-async function relancerPausesDuPoste() {
-  const owner = magasinCible();
-  if (!owner) return;
-  const { data } = await db.from("missions").select("id, statut, donnees, resultat").eq("owner_id", owner)
-    .in("statut", [STATUT_EN_PAUSE, "besoin_humain"]).eq("donnees->>pause_par", "poste").limit(50);
-  for (const x of data ?? []) {
-    if (!aRelancerParLePoste(x)) continue;
-    const { error } = await db.from("missions").update({ statut: "en_attente", donnees: donneesSansPause(x.donnees), updated_at: new Date().toISOString() })
-      .eq("id", x.id).eq("owner_id", owner).eq("statut", x.statut);
-    if (error) console.error("Mission mise en pause par le poste non relancée :", x.id, error.message);
-  }
 }
 
 /** Plafond de dépense atteint : la mission s'arrête proprement, son état est gardé pour la reprendre plus tard. */
@@ -3466,7 +3443,8 @@ async function boucle() {
     if (etatDesktop === "pause") posteEnPause = true;
     else if (posteEnPause && desktop.actif) {
       posteEnPause = false;
-      await relancerPausesDuPoste().catch((e) => console.error("Missions mises en pause par le poste :", e));
+      const owner = magasinCible();
+      if (owner) await relancerPausesDuPoste(db, owner, new Date().toISOString()).catch((e) => console.error("Missions mises en pause par le poste :", e));
     }
     if (pausePoste || etatDesktop === "pause") { await new Promise((r) => setTimeout(r, PAUSE_MS)); continue; }
     await declencherCron();

@@ -5,6 +5,7 @@
 // pause » de Miya Desktop (pause du poste) et « Mettre en pause » de la page de la mission. Au prochain geste sûr
 // (entre deux tours de l'IA, ou dans une attente), la mission est mise de côté avec ce qui est déjà fait, comme pour
 // une reprise : journal gardé, « déjà réalisé » dit à l'IA, aucun geste refait (lib/ia/reprise.ts).
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { memoriserReprise, type Reprise } from "./ia/reprise";
 
 export type MotifArret = "redemarrage" | "pause" | "pause_poste";
@@ -116,4 +117,46 @@ export function repriseDepuisLaMission(raison: string, mission: { donnees: unkno
     tours: avant.tours ?? 0, gestes: [...(avant.verifiee ? [] : avant.gestes ?? []), ...nouveaux], du_logiciel: avant.du_logiciel,
   });
   return nouveaux.length ? { ...r, attente_verification: true } : r;
+}
+
+/**
+ * Écrit la mise de côté, seulement si la mission est encore en travail et du magasin de la mission (jamais une mission
+ * arrêtée par l'opticien entre-temps). « en_pause » refusé par la base : repli sur « besoin_humain ». Rend le statut
+ * écrit, ou null si la mission n'était plus en travail ; une autre erreur est levée (la boucle du robot la traite alors
+ * comme une interruption : vérification avant de reprendre).
+ */
+export async function ecrireMiseDeCote(
+  db: SupabaseClient, mission: { id: string; owner_id: string }, maj: MiseDeCote,
+  journal: unknown[], capture: string | null, maintenant: string,
+): Promise<string | null> {
+  const ecrire = (x: MiseDeCote) => db.from("missions").update({
+    statut: x.statut, donnees: x.donnees, resultat: x.resultat, journal, ...(capture ? { capture } : {}), updated_at: maintenant,
+  }).eq("id", mission.id).eq("owner_id", mission.owner_id).in("statut", STATUTS_EN_TRAVAIL).select("id");
+  let ecrite = maj;
+  let { data, error } = await ecrire(maj);
+  if (error && estRefusDuStatut(error)) {
+    ecrite = repliSansEnPause(maj);
+    ({ data, error } = await ecrire(ecrite));
+  }
+  if (error) throw new Error(`Mission non mise de côté : ${error.message}`);
+  return Array.isArray(data) && data.length ? ecrite.statut : null;
+}
+
+/**
+ * Le poste reprend (« Reprendre » de Miya Desktop, ou robot redémarré) : les missions de ce magasin qu'il avait mises en
+ * pause retournent dans la file avec ce qui est déjà fait (la marque de pause est retirée, la reprise gardée). Rend les
+ * missions relancées.
+ */
+export async function relancerPausesDuPoste(db: SupabaseClient, ownerId: string, maintenant: string): Promise<string[]> {
+  const { data, error } = await db.from("missions").select("id, statut, donnees, resultat").eq("owner_id", ownerId)
+    .in("statut", [STATUT_EN_PAUSE, "besoin_humain"]).eq("donnees->>pause_par", "poste").limit(50);
+  if (error) throw new Error(error.message);
+  const relancees: string[] = [];
+  for (const x of (data ?? []) as { id: string; statut: string; donnees: unknown; resultat: unknown }[]) {
+    if (!aRelancerParLePoste(x)) continue;
+    const { data: faite } = await db.from("missions").update({ statut: "en_attente", donnees: donneesSansPause(x.donnees), updated_at: maintenant })
+      .eq("id", x.id).eq("owner_id", ownerId).eq("statut", x.statut).select("id");
+    if (Array.isArray(faite) && faite.length) relancees.push(x.id);
+  }
+  return relancees;
 }
