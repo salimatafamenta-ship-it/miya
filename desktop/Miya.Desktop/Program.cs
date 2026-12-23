@@ -9,6 +9,8 @@ namespace Miya.Desktop;
 internal static class Program
 {
     internal static string? InstallateurEnAttente { get; set; }
+    /// <summary>Le robot tournait avant une mise à jour lancée depuis Miya : l'installateur rouvre Miya et le relance.</summary>
+    internal static bool RelancerRobotApresMiseAJour { get; set; }
     internal static readonly string Racine = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Miya");
     internal static readonly Uri Site = new((Meta("MiyaOrigin") ?? throw new InvalidOperationException()).TrimEnd('/') + "/");
@@ -43,15 +45,20 @@ internal static class Program
             return;
         }
         using var afficher = new EventWaitHandle(false, EventResetMode.AutoReset, signalAfficher);
+        // Signal de l'installateur (desktop/installer/Miya.iss) : Miya se ferme le temps de la mise à jour
+        using var fermer = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Miya.Desktop.MiseAJour");
         var capture = arguments is ["--recette-capture", var dossier] ? Path.GetFullPath(dossier) : null;
+        var relancerRobot = arguments.Contains("--relancer-robot");
         try
         {
-            using (var protectionInstallation = new Mutex(false, "Miya.Desktop.EnCours")) { Application.Run(new Fenetre(capture, afficher)); }
+            using (var protectionInstallation = new Mutex(false, "Miya.Desktop.EnCours")) { Application.Run(new Fenetre(capture, afficher, fermer, relancerRobot)); }
         }
         finally { mutex.ReleaseMutex(); }
         if (InstallateurEnAttente is { } fichier)
         {
-            try { Process.Start(new ProcessStartInfo(fichier) { UseShellExecute = true })?.Dispose(); }
+            var lancement = new ProcessStartInfo(fichier) { UseShellExecute = true };
+            if (RelancerRobotApresMiseAJour) lancement.Arguments = "/relancer-robot=1";
+            try { Process.Start(lancement)?.Dispose(); }
             catch (System.ComponentModel.Win32Exception)
             {
                 MessageBox.Show("Impossible d’ouvrir l’installateur. Relancez Miya Desktop pour réessayer.", "Miya Desktop");

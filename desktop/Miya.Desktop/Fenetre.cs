@@ -34,10 +34,13 @@ internal sealed class Fenetre : Form
     private readonly Queue<DateTimeOffset> relancesAuto = new();
     private const string RedemarreMal = "Le robot redémarre mal. Redémarrez l’ordinateur ou contactez-nous.";
     private readonly string? repertoireCaptures;
+    // Rouverte par l'installateur après une mise à jour : le robot qui tournait avant repart
+    private readonly bool relancerApresMiseAJour;
 
-    internal Fenetre(string? capture = null, EventWaitHandle? afficher = null)
+    internal Fenetre(string? capture = null, EventWaitHandle? afficher = null, EventWaitHandle? fermer = null, bool relancerRobot = false)
     {
         repertoireCaptures = capture;
+        relancerApresMiseAJour = relancerRobot;
         if (capture is not null) {
             poste = null;
             zone.Visible = false;
@@ -92,6 +95,7 @@ internal sealed class Fenetre : Form
             }
             robotVoulu = robot.Actif;
             await Executer(InitialiserInterface);
+            if (relancerApresMiseAJour) await Executer(RelancerApresMiseAJour);
             _ = ChercherMiseAJourSilencieuse();
             _ = SynchroniserMoteurSilencieuse();
         };
@@ -101,15 +105,48 @@ internal sealed class Fenetre : Form
             Hide();
         };
         FormClosed += (_, _) => { zone.Dispose(); horloge.Dispose(); horlogeMoteur.Dispose(); };
+        if (capture is not null) return;
         // Miya rouverte alors qu'elle l'est déjà (Program.Main) : la fenêtre revient au premier plan
-        if (afficher is not null && capture is null)
-        {
-            var attente = ThreadPool.RegisterWaitForSingleObject(afficher, (_, _) => {
-                try { if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(RamenerAuPremierPlan)); }
-                catch (InvalidOperationException) { }
-            }, null, Timeout.Infinite, false);
-            FormClosed += (_, _) => attente.Unregister(null);
-        }
+        if (afficher is not null) Ecouter(afficher, RamenerAuPremierPlan);
+        // Installateur de mise à jour : Miya se ferme d'elle-même
+        if (fermer is not null) Ecouter(fermer, () => _ = FermerPourMiseAJour());
+    }
+
+    private void Ecouter(EventWaitHandle signal, Action faire)
+    {
+        var attente = ThreadPool.RegisterWaitForSingleObject(signal, (_, _) => {
+            try { if (IsHandleCreated && !IsDisposed) BeginInvoke(faire); }
+            catch (InvalidOperationException) { }
+        }, null, Timeout.Infinite, false);
+        FormClosed += (_, _) => attente.Unregister(null);
+    }
+
+    /// <summary>
+    /// L'installateur ferme Miya pour la mettre à jour (il a déjà prévenu l'opticien) : le robot met sa mission de côté
+    /// et s'arrête comme pour « Quitter », sans question, puis la fenêtre se ferme.
+    /// </summary>
+    private async Task FermerPourMiseAJour()
+    {
+        if (sortie) return;
+        for (var i = 0; action && i < 240; i++) await Task.Delay(500);
+        if (sortie) return;
+        action = true;
+        try { await ArreterRobot(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException
+            or System.ComponentModel.Win32Exception or System.Management.ManagementException)
+        { /* L'installateur termine lui-même la fermeture */ }
+        finally { action = false; }
+        sortie = true;
+        Close();
+    }
+
+    private Task RelancerApresMiseAJour()
+    {
+        if (poste is null || !chrome || robot.Actif) return Task.CompletedTask;
+        robot.Demarrer(poste);
+        robotVoulu = true;
+        retour = "Miya Desktop est à jour. Le robot a repris son travail.";
+        return Task.CompletedTask;
     }
 
     private void RamenerAuPremierPlan()
@@ -650,6 +687,7 @@ internal sealed class Fenetre : Form
         if (disponible is null) { Alerter("Cette installation est à jour."); return; }
         if (!Confirmer("Installer Miya Desktop " + disponible.Version + " ? Miya va se fermer le temps de la mise à jour. Une mission en cours reprendra ensuite.")) return;
         var fichier = await MisesAJour.Telecharger(disponible);
+        Program.RelancerRobotApresMiseAJour = robot.Actif;
         await ArreterRobot();
         Program.InstallateurEnAttente = fichier;
         sortie = true;
