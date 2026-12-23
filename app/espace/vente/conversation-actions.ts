@@ -84,17 +84,20 @@ export async function reprendreMissionVente(missionId: string): Promise<Resultat
   const autresAvant = ((m.autres_acces_ids ?? []) as string[]);
   const autres = await autresALaReprise(supabase, user.id, { type: m.type as string, titre: m.titre as string, donnees: m.donnees,
     dossier_id: dossierId, acces_id: (m.acces_id as string | null) ?? null, autres_acces_ids: autresAvant });
-  // Mission en pause : la marque de pause est retirée (rien d'autre), et une demande de pause restée sans suite est close
-  const { donneesSansMarquePause, estEnPause } = await import("@/lib/mission-pause");
-  const enPause = estEnPause(m);
+  // Mission qui repart : la marque de pause (donnees et resultat) est retirée, rien d'autre
+  const { donneesSansMarquePause, resultatSansMarquePause } = await import("@/lib/mission-pause");
+  const sansMarque = donneesSansMarquePause(m.donnees);
+  const resultat = resultatSansMarquePause(m.resultat);
   const { data: reprise, error } = await supabase.from("missions").update({
     statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
     ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
     ...(autres.join() !== autresAvant.join() ? { autres_acces_ids: autres } : {}),
-    ...(enPause ? { donnees: donneesSansMarquePause(m.donnees) } : {}),
+    ...(sansMarque !== m.donnees ? { donnees: sansMarque } : {}),
+    ...(resultat !== m.resultat ? { resultat } : {}),
   }).eq("id", m.id).eq("owner_id", user.id).eq("statut", m.statut).select("id").maybeSingle();
   if (error || !reprise) return { ok: false, message: "La mission a changé entre-temps : ouvrez le dossier pour voir où elle en est.", dossierId };
-  if (enPause) await supabase.from("commandes_mission").update({ traite: true }).eq("mission_id", m.id).eq("type", "pause").eq("traite", false);
+  // Une demande de pause restée sans suite (même un clic resté sans effet avant) ne remet pas en pause la mission qui repart
+  await supabase.from("commandes_mission").update({ traite: true }).eq("mission_id", m.id).eq("type", "pause").eq("traite", false);
   if (dossierId) {
     await supabase.from("observations").insert({
       dossier_id: dossierId, auteur: "opticien", genre: "commentaire", auteur_nom: user.email?.split("@")[0] ?? null,

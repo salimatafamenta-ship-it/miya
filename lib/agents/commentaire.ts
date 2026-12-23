@@ -19,7 +19,7 @@ import { creerTache, fermerTachesDeMission } from "@/lib/taches-ecriture";
 import { tacheDeConversation } from "@/lib/taches-conversation";
 import { STATUTS_ARRETES } from "@/lib/fiche-dossier";
 import { donneesSansReglee, marquerMissionReglee } from "@/lib/missions-reglees";
-import { donneesSansMarquePause, estEnPause, STATUT_EN_PAUSE } from "@/lib/mission-pause";
+import { donneesSansMarquePause, estEnPause, resultatSansMarquePause, STATUT_EN_PAUSE } from "@/lib/mission-pause";
 import { champsAvecEtapeChangee, phraseProposition, propositionTache } from "@/lib/changer-tache";
 import { departsDuMagasin } from "@/lib/departs-serveur";
 import { nomsDuDossier, type PecMission } from "@/lib/contexte-dossier";
@@ -127,7 +127,7 @@ export async function reagirAuCommentaire(
   const [{ data: obs }, { data: missions }, { data: taches }, { data: docs }, { data: savoirs }, { data: dernierePec }] = await Promise.all([
     db.from("observations").select("auteur, agent_id, texte, created_at").eq("dossier_id", dossierId)
       .order("created_at", { ascending: false }).limit(20),
-    db.from("missions").select("id, titre, statut, type, created_at, updated_at, acces_id, autres_acces_ids, document_ids, reglee:donnees->reglee, savoir_faire_id:donnees->>savoir_faire_id, pause:resultat->>pause").eq("dossier_id", dossierId).eq("owner_id", ownerId)
+    db.from("missions").select("id, titre, statut, type, created_at, updated_at, acces_id, autres_acces_ids, document_ids, reglee:donnees->reglee, savoir_faire_id:donnees->>savoir_faire_id, pause:resultat->>pause, pause_raison:resultat->>raison").eq("dossier_id", dossierId).eq("owner_id", ownerId)
       .order("created_at", { ascending: false }).limit(10),
     db.from("taches").select("titre, detail, type").eq("dossier_id", dossierId).eq("statut", "a_faire"),
     db.from("documents").select("nom, type, chemin").eq("dossier_id", dossierId).order("created_at", { ascending: false }).limit(10),
@@ -167,7 +167,7 @@ export async function reagirAuCommentaire(
     `Résumé : ${d.resume || "—"}`,
     `Champs : ${JSON.stringify(d.champs ?? {})}`,
     `Fil (du plus récent au plus ancien) :\n${(obs ?? []).map((o) => `- ${o.created_at.slice(0, 16)} ${o.auteur === "ia" ? `Miya (${o.agent_id ?? ""})` : "Opticien"} : ${o.texte}`).join("\n") || "—"}`,
-    `Missions du robot :\n${(missions ?? []).map((m) => `- id ${m.id} · ${m.titre} · statut ${m.statut}${m.statut !== STATUT_EN_PAUSE && estEnPause({ statut: m.statut, resultat: { pause: m.pause } }) ? " (mise en pause par l'opticien)" : ""}${m.reglee ? " (déjà réglée par l'opticien)" : ""} · maj ${String(m.updated_at ?? m.created_at).slice(0, 16)}`).join("\n") || "aucune"}`,
+    `Missions du robot :\n${(missions ?? []).map((m) => `- id ${m.id} · ${m.titre} · statut ${m.statut}${m.statut !== STATUT_EN_PAUSE && estEnPause({ statut: m.statut, resultat: { pause: m.pause, raison: m.pause_raison } }) ? " (mise en pause par l'opticien)" : ""}${m.reglee ? " (déjà réglée par l'opticien)" : ""} · maj ${String(m.updated_at ?? m.created_at).slice(0, 16)}`).join("\n") || "aucune"}`,
     blocMoyensMissions(moyens, accesNommes, (piecesMissions ?? []) as PieceNommee[]),
     `Tâches à faire :\n${(taches ?? []).map((t) => `- [${t.type}] ${t.titre}${t.detail ? ` — ${String(t.detail).slice(0, 600)}` : ""}`).join("\n") || "aucune"}`,
     `Documents joints : ${(docs ?? []).map((x) => x.nom).join(", ") || "aucun"}`,
@@ -334,8 +334,10 @@ export async function reagirAuCommentaire(
     if (!m || !depuis.includes(m.statut as string)) return;
     // Une mission qui repart n'est plus « réglée » : donnees.reglee est retiré, rien d'autre ; ni « en pause » : la marque
     // de pause est retirée aussi
-    const enPause = estEnPause(m);
-    const sansReglee = enPause ? donneesSansMarquePause(donneesSansReglee(m.donnees) ?? m.donnees) : donneesSansReglee(m.donnees);
+    const sansRegleeLue = donneesSansReglee(m.donnees);
+    const sansMarque = donneesSansMarquePause(sansRegleeLue ?? m.donnees);
+    const sansReglee = sansMarque !== (sansRegleeLue ?? m.donnees) ? sansMarque : sansRegleeLue;
+    const resultat = resultatSansMarquePause(m.resultat);
     // Mission de facturation sans la messagerie du magasin : elle la reçoit à la reprise (comme relancerMission)
     const autresAvant = (m.autres_acces_ids ?? []) as string[];
     // et les sites que sa tâche donne aujourd'hui au magasin (site complémentaire ajouté depuis la création)
@@ -346,9 +348,10 @@ export async function reagirAuCommentaire(
       ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
       ...(autres.join() !== autresAvant.join() ? { autres_acces_ids: autres } : {}),
       ...(sansReglee ? { donnees: sansReglee } : {}),
+      ...(resultat !== m.resultat ? { resultat } : {}),
     }).eq("id", id).eq("owner_id", ownerId).eq("statut", m.statut).select("id");
-    // Une demande de pause restée sans suite ne remet pas en pause la mission qui repart
-    if (repartie?.length && enPause) {
+    // Une demande de pause restée sans suite (même un clic resté sans effet avant) ne remet pas en pause la mission qui repart
+    if (repartie?.length) {
       await db.from("commandes_mission").update({ traite: true }).eq("mission_id", id).eq("type", "pause").eq("traite", false);
     }
     // Mission relancée : ses anciennes tâches (échec, aide, prise en main) sont fermées, pas supprimées

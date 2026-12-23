@@ -17,7 +17,7 @@ export default async function ATraiter() {
   // Avant de lire : les tâches qui n'ont plus lieu d'être sont fermées (jamais supprimées, jamais celles de l'opticien)
   const fermees = await nettoyerTachesDuMagasin();
   const [missions, dossiers, taches] = await Promise.all([
-    supabase.from("missions").select(`${COLONNES_REGLEE}, lancement:donnees->lancement, pause:resultat->>pause`).eq("owner_id",user.id).in("statut",["a_valider","attente_document","besoin_humain","prise_en_main","pause_budget",STATUT_EN_PAUSE]).order("updated_at",{ascending:false}).limit(100),
+    supabase.from("missions").select(`${COLONNES_REGLEE}, lancement:donnees->lancement, pause:resultat->>pause, pause_raison:resultat->>raison`).eq("owner_id",user.id).in("statut",["a_valider","attente_document","besoin_humain","prise_en_main","pause_budget",STATUT_EN_PAUSE]).order("updated_at",{ascending:false}).limit(100),
     supabase.from("dossiers").select("id,titre,attente,updated_at").eq("etape","attente_document").order("updated_at",{ascending:false}).limit(100),
     supabase.from("taches").select("id,titre,detail,type,source,lien,created_at,dossier_id").eq("owner_id",user.id).eq("statut","a_faire").order("created_at",{ascending:false}).limit(100),
   ]);
@@ -36,9 +36,9 @@ export default async function ATraiter() {
   // Une mission prévue à une date reste « à valider » jusqu'à son jour : elle n'attend pas l'opticien, elle est montrée à part
   const maintenant=maintenantParis();
   // Une mission arrêtée réglée (même règle que la fiche du dossier) n'attend plus l'opticien : elle n'est pas listée
-  const vues=await sansMissionsReglees(supabase,user.id,(missions.data??[]) as (MissionDeListe&{titre:string;lancement?:unknown;pause?:string|null})[]);
+  const vues=await sansMissionsReglees(supabase,user.id,(missions.data??[]) as (MissionDeListe&{titre:string;lancement?:unknown;pause?:string|null;pause_raison?:string|null})[]);
   // Une mission en pause n'est ni bloquée ni urgente : une ligne « En pause » avec « Reprendre » (aussi le repli « besoin de vous » d'avant la mise à jour de la base)
-  const enPause=vues.filter(m=>estEnPause({statut:m.statut,resultat:{pause:m.pause}}));
+  const enPause=vues.filter(m=>estEnPause({statut:m.statut,resultat:{pause:m.pause,raison:m.pause_raison}}));
   const prevues=(missions.data??[]).flatMap(m=>{const libelle=prevueLe({statut:m.statut,donnees:{lancement:m.lancement}},maintenant);return libelle?[{...m,libelle}]:[];});
   const validations=(missions.data??[]).filter(m=>m.statut==="a_valider"&&!prevues.some(p=>p.id===m.id));
   const interventions=vues.filter(m=>["besoin_humain","prise_en_main","pause_budget"].includes(m.statut)&&!enPause.includes(m));

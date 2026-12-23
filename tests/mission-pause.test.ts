@@ -2,7 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  donneesSansMarquePause, estEnPause, LIBELLE_EN_PAUSE, pauseDeLaMission, phrasePause, STATUT_EN_PAUSE,
+  donneesSansMarquePause, estEnPause, LIBELLE_EN_PAUSE, pauseDeLaMission, phrasePause, RAISON_PAUSE_REPLI, resultatSansMarquePause,
+  STATUT_EN_PAUSE,
 } from "../lib/mission-pause";
 import { miseDeCote, repliSansEnPause, STATUT_EN_PAUSE as STATUT_DU_ROBOT } from "../lib/robot-arret";
 import { memoriserReprise } from "../lib/ia/reprise";
@@ -51,6 +52,20 @@ test("pauseDeLaMission : une vraie question de Miya, un arrêt ou un redémarrag
   assert.equal(estEnPause({ statut: null }), false);
 });
 
+test("après « Reprendre », une interruption qui garde l'ancien resultat.pause est une vérification, pas une pause", () => {
+  // Le robot (ou robot_recuperer_mission) fusionne l'ancien résultat et change la raison
+  const interrompue = { statut: "besoin_humain", resultat: { pause: "page", raison: "Mission interrompue : vérifiez la dernière opération sur la plateforme avant de reprendre." } };
+  assert.equal(pauseDeLaMission(interrompue), null);
+  assert.equal(estEnPause({ statut: "besoin_humain", resultat: { pause: "poste", raison: "Robot arrêté : vérifiez le résultat avant de reprendre." } }), false);
+  const b = blocageMission({ id: "m9", titre: "Demande de prise en charge", ...interrompue });
+  assert.notEqual(b?.statut, "en_pause");
+  // Chaque relance retire la marque : resultat.pause enlevé, le reste gardé ; même objet s'il n'y a rien à retirer
+  assert.deepEqual(resultatSansMarquePause({ pause: "page", raison: "x", numero: "12" }), { raison: "x", numero: "12" });
+  const sans = { raison: "x" };
+  assert.equal(resultatSansMarquePause(sans), sans);
+  assert.equal(resultatSansMarquePause(null), null);
+});
+
 test("phrasePause : simple, sans mot technique, et dit comment reprendre", () => {
   for (const p of [null, { par: "page" as const, repli: false }, { par: "poste" as const, repli: true }]) {
     const phrase = phrasePause(p);
@@ -72,7 +87,7 @@ test("donneesSansMarquePause : seule la marque de pause est retirée, tout le re
 // ---------------------------------------------------------------- Partout où un statut s'affiche ou compte
 
 const pausee = { id: "m1", titre: "Demande de prise en charge", statut: "en_pause", resultat: { raison: "Mise en pause par vous : Miya reprendra d'ici.", pause: "page" }, created_at: "2027-01-19T09:00:00.000Z" };
-const repli = { ...pausee, statut: "besoin_humain", resultat: { raison: "Mise en pause par vous. Cliquez sur « Reprendre »…", pause: "poste" } };
+const repli = { ...pausee, statut: "besoin_humain", resultat: { raison: RAISON_PAUSE_REPLI, pause: "poste" } };
 
 test("fiche du dossier : une mission en pause montre seulement « Reprendre », sans alerte", () => {
   const b = blocageMission(pausee);

@@ -27,14 +27,14 @@ export default async function EspaceLayout({ children }: { children: React.React
       ? createAdminClient().from("tickets").select("id", { count: "exact", head: true }).eq("non_lu_admin", true)
       : supabase.from("tickets").select("id", { count: "exact", head: true }).eq("non_lu_opticien", true),
     // Seule la date de départ est lue dans `donnees` : une mission prévue à une date n'attend pas l'opticien
-    supabase.from("missions").select(`${COLONNES_REGLEE}, lancement:donnees->lancement, pause:resultat->>pause`).eq("owner_id", user.id)
+    supabase.from("missions").select(`${COLONNES_REGLEE}, lancement:donnees->lancement, pause:resultat->>pause, pause_raison:resultat->>raison`).eq("owner_id", user.id)
       .in("statut", ["a_valider", "besoin_humain", "prise_en_main", "pause_budget"]),
   ]);
   // Une mission arrêtée réglée (même règle que la fiche du dossier) n'est pas comptée
   // Une mission en pause (« en_pause », ou son repli « besoin de vous » avant la mise à jour de la base) n'est pas
   // urgente : elle n'est pas comptée, elle attend seulement « Reprendre »
-  const nonReglees = (await sansMissionsReglees(supabase, user.id, (aTraiter ?? []) as (MissionDeListe & { lancement?: unknown; pause?: string | null })[]))
-    .filter((m) => !estEnPause({ statut: m.statut, resultat: { pause: m.pause } }));
+  const nonReglees = (await sansMissionsReglees(supabase, user.id, (aTraiter ?? []) as (MissionDeListe & { lancement?: unknown; pause?: string | null; pause_raison?: string | null })[]))
+    .filter((m) => !estEnPause({ statut: m.statut, resultat: { pause: m.pause, raison: m.pause_raison } }));
   const nbInterventions = sansPrevues(nonReglees
     .map((m) => ({ statut: m.statut, donnees: { lancement: m.lancement } })), maintenantParis()).length;
   // Le questionnaire d'accueil est obligatoire avant d'utiliser l'espace (sauf pour le compte créateur)

@@ -2071,8 +2071,7 @@ export async function relancerMission(id: string) {
   const { data: m } = await supabase.from("missions").select("id, owner_id, statut, instructions, journal, donnees, resultat, dossier_id, titre, type, acces_id, autres_acces_ids, document_ids").eq("id", id).maybeSingle();
   if (!m) return;
   // Mission en pause (« Reprendre ») : seulement celle de ce magasin ; elle repart d'où elle s'était arrêtée, comme une reprise
-  const { donneesSansMarquePause, pauseDeLaMission, STATUT_EN_PAUSE } = await import("@/lib/mission-pause");
-  const enPause = pauseDeLaMission(m) !== null;
+  const { donneesSansMarquePause, resultatSansMarquePause, STATUT_EN_PAUSE } = await import("@/lib/mission-pause");
   if (m.statut === STATUT_EN_PAUSE && m.owner_id !== user.id) return;
   if (m.statut === "pause_budget") {
     const { data: dispo, error } = await createAdminClient().rpc("ia_disponible", { p_owner: user.id, p_operation: m.id });
@@ -2129,8 +2128,11 @@ export async function relancerMission(id: string) {
   // Une mission relancée n'est plus « réglée » (« C'est réglé », facture faite) : donnees.reglee est retiré, rien d'autre
   const { donneesSansReglee } = await import("@/lib/missions-reglees");
   const donneesRelance = donneesSansReglee(donneesPrevues ?? donneesLues) ?? donneesPrevues;
-  // Une mission en pause qui repart n'est plus « en pause » : donnees.pause_par et pause_le sont retirés, rien d'autre
-  const donnees = enPause ? donneesSansMarquePause(donneesRelance ?? donneesLues) : donneesRelance;
+  // Une mission qui repart n'est plus « en pause » : donnees.pause_par, pause_le et resultat.pause sont retirés, rien
+  // d'autre (une marque restée d'une pause plus ancienne ferait lire une interruption plus tard comme une pause)
+  const sansMarque = donneesSansMarquePause(donneesRelance ?? donneesLues);
+  const donnees = sansMarque !== (donneesRelance ?? donneesLues) ? sansMarque : donneesRelance;
+  const resultat = resultatSansMarquePause(m.resultat);
   // Mission déjà commencée : consulter d'abord l'état réel, ne jamais recommencer un dépôt au résultat incertain.
   // Le statut lu est revérifié : deux reprises simultanées n'en font qu'une.
   const { data: relancee } = await supabase.from("missions").update({
@@ -2139,9 +2141,11 @@ export async function relancerMission(id: string) {
     ...(autres.join() !== autresAvant.join() ? { autres_acces_ids: autres } : {}),
     ...(pieces ? { document_ids: pieces } : {}),
     ...(donnees ? { donnees } : {}),
+    ...(resultat !== m.resultat ? { resultat } : {}),
   }).eq("id", id).eq("statut", m.statut).in("statut", ["a_valider", "echec", "besoin_humain", "attente_document", "pause_budget", "annulee", STATUT_EN_PAUSE]).select("id");
-  // Une demande de pause restée sans suite ne remet pas en pause la mission qui repart
-  if (relancee?.length && enPause) {
+  // Une demande de pause restée sans suite (mission en pause, ou clic resté sans effet avant) ne remet pas en pause la
+  // mission qui repart
+  if (relancee?.length) {
     await supabase.from("commandes_mission").update({ traite: true }).eq("mission_id", id).eq("type", "pause").eq("traite", false);
   }
   // Mission relancée : ses anciennes tâches (échec, aide, prise en main) sont fermées, la nouvelle course dira où elle en est
