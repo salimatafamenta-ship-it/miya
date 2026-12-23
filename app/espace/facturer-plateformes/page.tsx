@@ -1,6 +1,6 @@
 import "./facturer-plateformes.css";
 import Link from "next/link";
-import { ChevronRight, Download, ExternalLink, FolderOpen } from "lucide-react";
+import { ArrowDown, ChevronRight, Download, ExternalLink, FileText, FolderOpen, Glasses, Receipt, ShieldCheck } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { jourParis } from "@/lib/facture-logiciel";
 import { confirmerFacturesEmises } from "@/lib/facture-emission";
@@ -114,7 +114,7 @@ function DocumentsDeLaLigne({ documents, client, dossierId }: { documents: Docum
       {d?.lien
         ? <a className={`facturer-doc${d.aVerifier ? " a-verifier" : ""}`} href={d.lien} download={d.nom} target="_blank" rel="noreferrer" title={infoBulleDocument(d)}
           aria-label={`Télécharger « ${genre} » de ${client}${d.aVerifier ? ", à vérifier" : ""}`}>
-          <Download size={16} strokeWidth={1.75} aria-hidden />{genre}{d.aVerifier && <span className="facturer-doc-note">à vérifier</span>}
+          <IconeDocument genre={genre} />{genre}{d.aVerifier && <span className="facturer-doc-note">à vérifier</span>}
         </a>
         : d ? <span className="facturer-doc absent" title={`« ${d.nom} » : lien indisponible, rechargez la page.`}>{genre} : lien indisponible</span>
         : manque?.etat === "a_voir"
@@ -122,7 +122,20 @@ function DocumentsDeLaLigne({ documents, client, dossierId }: { documents: Docum
             aria-label={`${genre} de ${client} : voir les documents du dossier. ${manque.raison}`}>
             <FolderOpen size={16} strokeWidth={1.75} aria-hidden />{genre} : voir le dossier
           </Link>
-          : <span className="facturer-doc absent" title={manque?.raison}>{genre} : pas dans Miya</span>}
+          : <span className="facturer-doc absent" title={manque?.raison}><IconeDocument genre={genre} absent />{genre} : pas dans Miya</span>}
     </li>)}
   </ul>;
+}
+
+/**
+ * L'icône qui dit quel document c'est, sans lire le mot : un bouclier coché pour l'accord de prise en charge, un ticket
+ * pour la facture, des lunettes pour l'ordonnance ; une petite flèche en bas à droite quand il se télécharge.
+ */
+function IconeDocument({ genre, absent = false }: { genre: string; absent?: boolean }) {
+  const g = genre.toLowerCase();
+  const Icone = g.startsWith("accord") ? ShieldCheck : g.startsWith("facture") ? Receipt : g.startsWith("ordonnance") ? Glasses : FileText;
+  return <span className="facturer-doc-icone" aria-hidden>
+    <Icone size={17} strokeWidth={1.75} />
+    {!absent && <span className="facturer-doc-fleche"><ArrowDown size={9} strokeWidth={3} /></span>}
+  </span>;
 }

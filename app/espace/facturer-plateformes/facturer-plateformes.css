@@ -20,6 +20,10 @@
 .facturer-plateformes a.facturer-doc:hover { background: var(--hover); }
 .facturer-plateformes a.facturer-doc:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .facturer-plateformes .facturer-doc.absent { color: var(--muted); font-style: italic; padding: 3px 0; }
+/* Icône du document (bouclier = accord, ticket = facture, lunettes = ordonnance) et petite flèche de téléchargement */
+.facturer-plateformes .facturer-doc-icone { position: relative; display: inline-flex; margin-right: 4px; }
+.facturer-plateformes .facturer-doc-fleche { position: absolute; right: -5px; bottom: -5px; width: 13px; height: 13px; border-radius: 50%; background: var(--primary); color: var(--primary-text); display: grid; place-items: center; border: 1.5px solid var(--card); }
+.facturer-plateformes .facturer-doc.absent .facturer-doc-icone { opacity: .55; }
 /* Choix pas sûr (« à vérifier ») et renvoi vers les documents du dossier (« voir le dossier ») */
 .facturer-plateformes .facturer-doc-note { color: var(--muted); font-size: 12px; margin-left: 2px; }
 .facturer-plateformes .facturer-doc-note::before { content: "· "; }
