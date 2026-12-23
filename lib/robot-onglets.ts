@@ -150,6 +150,38 @@ export function choisirOnglet<T>(e: { actuel: T; ouverts: readonly T[]; nouveaux
   return precedent === undefined ? { onglet: null, raison: "ferme" } : { onglet: precedent, raison: "ferme" };
 }
 
+/** Nom d'hôte d'une adresse, en minuscules ; vide si l'adresse n'est pas lisible. */
+function hoteDeLAdresse(url: string): string {
+  try { return new URL(url).hostname.toLowerCase(); } catch { return ""; }
+}
+
+/** Dit à l'IA qu'elle démarre sur un onglet laissé par une mission précédente (ex. MyEasy resté connecté). */
+export const PHRASE_ONGLET_REPRIS = "L'onglet de ce site est resté tel que l'a laissé une mission précédente, peut-être sur un autre client : " +
+  "n'y valide rien et n'y enregistre rien. Reviens d'abord à l'accueil du site par ses menus, sans recharger la page ni " +
+  "rouvrir l'adresse de connexion (cela déconnecte le logiciel).\n\n";
+
+/** Domaine d'une adresse (« login.myeasyoptic.com » → « myeasyoptic.com ») ; vide si l'adresse n'est pas lisible. */
+function domaineDeLAdresse(url: string): string {
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    return h ? h.split(".").slice(-2).join(".") : "";
+  } catch { return ""; }
+}
+
+/**
+ * Début d'une mission, Chrome du magasin gardé ouvert : l'onglet déjà ouvert sur le site principal de la mission
+ * (ex. MyEasy connecté) est repris tel quel, sans recharger ni rouvrir l'adresse de connexion (qui déconnecte MyEasy).
+ * L'onglet actuel s'il est sur ce site, sinon le premier onglet ouvert sur ce site ; null s'il n'y en a aucun.
+ */
+export function ongletDuSitePrincipal<T>(e: { adresseSite: string; actuel: T | null; ouverts: readonly T[]; adresseDe: (onglet: T) => string }): T | null {
+  const domaine = domaineDeLAdresse(e.adresseSite);
+  // Site « à trouver » : son adresse est une recherche Google, jamais un onglet Google déjà ouvert (Gmail, compte…)
+  if (!domaine || /^google\.[a-z]+$/.test(domaine) || /(^|\.)google\.[a-z]+\.[a-z]+$/.test(hoteDeLAdresse(e.adresseSite))) return null;
+  const surLeSite = (o: T) => domaineDeLAdresse(e.adresseDe(o)) === domaine;
+  if (e.actuel !== null && e.ouverts.includes(e.actuel) && surLeSite(e.actuel)) return e.actuel;
+  return e.ouverts.find(surLeSite) ?? null;
+}
+
 // Actions qui agissent sur la page (clic, saisie, touche, défilement, navigation) : choisies en regardant l'onglet
 // d'avant, elles ne sont pas faites sur l'onglet que le robot vient d'afficher ; l'IA regarde d'abord ce nouvel onglet.
 const AGIT_SUR_LA_PAGE = new Set([

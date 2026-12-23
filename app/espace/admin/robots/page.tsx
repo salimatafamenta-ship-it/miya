@@ -2,7 +2,8 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { OngletsParametres } from "@/components/OngletsParametres";
 import { adminDb } from "@/lib/pilotage";
-import { etatVersion, VERSION_SITE } from "@/lib/robots-version";
+import { etatVersion } from "@/lib/robots-version";
+import { versionMoteurEnLigne } from "@/lib/robots-version-serveur";
 
 const EN_LIGNE_MS = 2 * 60_000;
 const quand = (iso: string | null) => iso
@@ -20,6 +21,7 @@ export default async function RobotsVersions() {
   ]);
   const nomMagasin = new Map((magasins ?? []).map((m) => [m.owner_id as string, m.nom as string]));
   const robot = new Map((robots ?? []).map((r) => [`robot:${r.id}`, r]));
+  const versionMoteur = versionMoteurEnLigne();
   const lignes = (actifs ?? [])
     .filter((a) => !robot.get(a.cle as string)?.revoque_le)
     .map((a) => {
@@ -29,7 +31,7 @@ export default async function RobotsVersions() {
       const magasin = a.owner_id ? nomMagasin.get(a.owner_id as string) ?? "—"
         : a.cle === "cloud" ? (magasins ?? []).filter((m) => (m.robot ?? "cloud") === "cloud").map((m) => m.nom).join(", ") || "—" : "—";
       return { cle: a.cle as string, nom, magasin, enLigne, vu: a.vu_le as string, version: (a.version as string | null) ?? null,
-        demarre: (a.demarre_le as string | null) ?? null, etat: etatVersion((a.version as string | null) ?? null) };
+        demarre: (a.demarre_le as string | null) ?? null, etat: etatVersion((a.version as string | null) ?? null, versionMoteur) };
     });
   const aJour = lignes.filter((l) => l.enLigne && l.etat === "a_jour").length;
   const enLigne = lignes.filter((l) => l.enLigne).length;
@@ -40,14 +42,14 @@ export default async function RobotsVersions() {
       <header className="page-tete">
         <div>
           <h1>Versions et santé technique des robots</h1>
-          <p className="page-sous">Version de chaque robot, comparée à la version en ligne du site. Un robot de magasin se met à jour seul
+          <p className="page-sous">Version de chaque robot, comparée au moteur du robot en ligne (elle ne change que si le robot change). Un robot de magasin se met à jour seul
             entre deux missions (vérification toutes les 10 minutes) ; le robot cloud se met à jour à chaque déploiement de main sur Railway.</p>
         </div>
       </header>
       <OngletsParametres actif="robots" admin />
       {error && <p className="notice attention" role="status"><span className="notice-texte">Liste des robots illisible.</span></p>}
       <div className="kpis">
-        <div className="kpi"><span>Version en ligne</span><strong>{VERSION_SITE === "inconnue" ? "inconnue" : VERSION_SITE.slice(0, 7)}</strong><span className="muted">commit déployé sur le site</span></div>
+        <div className="kpi"><span>Version en ligne</span><strong>{versionMoteur === "inconnue" ? "inconnue" : versionMoteur.slice(0, 7)}</strong><span className="muted">moteur du robot en ligne</span></div>
         <div className="kpi"><span>Robots en ligne</span><strong>{enLigne}</strong><span className="muted">signal depuis moins de 2 minutes</span></div>
         <div className={`kpi${aJour < enLigne ? " alerte" : ""}`}><span>À jour</span><strong>{aJour} / {enLigne}</strong><span className="muted">parmi les robots en ligne</span></div>
       </div>

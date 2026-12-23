@@ -46,7 +46,7 @@ import { lireNotesOutil, noterDossier, notesSiRienParti, suivreEtapeDossier, tex
 import { lireChampsDossier } from "../lib/champs-dossier-lecture";
 import { choixDeLaVente } from "../lib/robot-message";
 import {
-  agitSurLaPage, choisirOnglet, domaineAffiche, envoiFacturePossible, estMissionDeFacturation, fichiersAJoindre, trouverPieces, listeOnglets, messageEnvoyeVisible,
+  agitSurLaPage, choisirOnglet, domaineAffiche, ongletDuSitePrincipal, PHRASE_ONGLET_REPRIS, envoiFacturePossible, estMissionDeFacturation, fichiersAJoindre, trouverPieces, listeOnglets, messageEnvoyeVisible,
   messageriesAAjouter, nomDuFichier, ongletDuRaccourci, phraseBascule, phraseMessagerie, raccourciEnvoi, refusFermeture, siteDeLAdresse,
 } from "../lib/robot-onglets";
 import { estFacture, factureDejaJointe, factureFournie, idsDuLogiciel, ouvreNouveauMessage, refusAbandonSansFacture, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
@@ -1143,6 +1143,17 @@ async function executerMission(m: MissionAvecBail) {
     const s = (retenu && retenu.hote === hoteDeOnglet(p) ? retenu.site : null) ?? siteDeLAdresse(p.url(), sites) ?? retenu?.site;
     if (s) site = s;
   };
+  // Début de mission sur un onglet laissé par une mission précédente (ex. MyEasy resté connecté) : l'IA en est prévenue
+  let ongletReprisAuDebut = false;
+  /** L'onglet actuel affiche déjà un site (ex. MyEasy connecté) : passe sur un onglet neuf pour ne pas le remplacer. */
+  const ongletNeufSiOccupe = async () => {
+    const adresse = page.url();
+    if (!adresse || adresse === "about:blank") return;
+    const nouvel = await contexte.newPage();
+    // Ouvert par le robot lui-même : déjà affiché, il n'est pas annoncé une seconde fois
+    ongletsOuverts.splice(0, ongletsOuverts.length, ...ongletsOuverts.filter((p) => p !== nouvel));
+    await allerSurOnglet(nouvel);
+  };
   /**
    * Au début d'une action : un onglet ouvert depuis l'action précédente est montré (le dernier), et si l'onglet actuel
    * s'est fermé, le robot revient au précédent encore ouvert. Rend la phrase pour l'IA (vide si rien n'a changé).
@@ -1647,7 +1658,15 @@ async function executerMission(m: MissionAvecBail) {
           documentPrincipal: req.isNavigationRequest() && req.frame() === page.mainFrame(),
         }, originesMagasin) ? route.continue() : route.abort();
       });
-      await page.goto(planExistant ? planExistant.session.origine + planExistant.session.chemin : acces.url, { waitUntil: "domcontentloaded" });
+      // Sans chemin appris : l'onglet déjà ouvert sur le logiciel (ex. MyEasy connecté) est repris sans le recharger
+      const ongletLogiciel = planExistant ? null
+        : ongletDuSitePrincipal({ adresseSite: acces.url, actuel: page, ouverts: contexte.pages().filter((p) => !p.isClosed()), adresseDe: (p) => p.url() });
+      if (ongletLogiciel) {
+        if (ongletLogiciel !== page) await allerSurOnglet(ongletLogiciel);
+      } else {
+        if (!planExistant) await ongletNeufSiOccupe();
+        await page.goto(planExistant ? planExistant.session.origine + planExistant.session.chemin : acces.url, { waitUntil: "domcontentloaded" });
+      }
       await attendreStabilisationPage(page, 15_000);
       if (await estPageEnChargement(page)) {
         await priseEnMain("Le logiciel met du temps à ouvrir son accueil ou demande une connexion. Connectez-vous ou attendez l’accueil, puis cliquez sur « Rendre la main ».", { maxMin: 15, apprendreApres: false });
@@ -1760,7 +1779,19 @@ async function executerMission(m: MissionAvecBail) {
       }
       const dejaSurSite = contexteReutilise && reprise && page.url() && page.url() !== "about:blank"
         && [...domaines].some((d) => { try { const h = new URL(page.url()).hostname; return h === d || h.endsWith(`.${d}`); } catch { return false; } });
-      if (!dejaSurSite) {
+      // Chrome gardé ouvert entre deux missions : l'onglet déjà ouvert sur le site principal (ex. MyEasy connecté) est
+      // repris tel quel, sans recharger la page ni rouvrir l'adresse de connexion (ce qui déconnecte MyEasy)
+      const ongletRepris = !dejaSurSite && !cibleOuverture
+        ? ongletDuSitePrincipal({ adresseSite: acces.url, actuel: page, ouverts: contexte.pages().filter((p) => !p.isClosed()), adresseDe: (p) => p.url() })
+        : null;
+      if (ongletRepris) {
+        if (ongletRepris !== page) await allerSurOnglet(ongletRepris);
+        ongletReprisAuDebut = true;
+        journal.push({ t: new Date().toISOString(), texte: `Onglet ${domaineAffiche(acces.url)} déjà ouvert : repris tel quel, sans le recharger.` });
+      } else if (!dejaSurSite) {
+        // Site principal ouvert dans aucun onglet : un nouvel onglet, pour ne jamais remplacer un onglet déjà ouvert
+        // (ex. MyEasy connecté, quand la mission commence sur une plateforme ou chez un verrier)
+        if (!cibleOuverture) await ongletNeufSiOccupe();
         await page.goto(sessionMontree ? sessionMontree.origine + sessionMontree.chemin : acces.url, { waitUntil: "domcontentloaded" });
       }
       await attendreStabilisationPage(page, 15_000);
@@ -2050,6 +2081,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         // Ancienne mission déjà validée : pas de rappel de la question (le bloc « ENVOI VALIDÉ » dit de faire le clic)
         (reprise ? texteReprise(reprise) + (repriseValidation || confirmation?.etat === "validee" ? "" : rappelQuestion(reprise.question, (reponsesEnAttente ?? [])
           .map((c) => String((c.donnees as { texte?: string } | null)?.texte ?? "").trim()).filter(Boolean))) : "") +
+        (ongletReprisAuDebut ? PHRASE_ONGLET_REPRIS : "") +
         "Commence par une capture d'écran pour voir où tu en es.",
     }];
     const tools = [{ type: "computer_toolset_20260801" },
