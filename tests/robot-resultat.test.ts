@@ -33,6 +33,11 @@ test("preuve : la capture ne vaut que si l'écran dit que le site a bien reçu",
   assert.ok(confirmationVisible("L'envoi a bien été effectué."));
   assert.ok(confirmationVisible("Accusé de réception n° 12"));
   assert.ok(confirmationVisible("La commande est confirmée"));
+  // Un portail qui reçoit la facture le dit avec « facturée » ou « déposée »
+  assert.ok(confirmationVisible("Votre prise en charge a bien été facturée."));
+  assert.ok(confirmationVisible("Votre facture a bien été déposée"));
+  assert.ok(!confirmationVisible("La prise en charge sera facturée après la livraison."));
+  assert.ok(!confirmationVisible("Prise en charge à facturer"));
   assert.ok(!confirmationVisible("Vérifiez la demande avant de l'envoyer"));
   assert.ok(!confirmationVisible("Nouvelle demande de prise en charge"));
   // Une négation, une promesse ou une question ne confirme rien

@@ -32,7 +32,9 @@ export function numeroValable(numero: string | null | undefined): string | null 
 const OBJET = "(demande|prise en charge|pec|commande|facture|teletransmission|annulation|dossier|lot|envoi)";
 // Verbes qui disent que le site a reçu, et verbes qui ne le disent qu'avec une demande, une commande ou une facture
 // (« Dossier enregistré » ou « validé » peut n'être qu'une fiche gardée)
-const RECU = "(envoyee?s?|transmise?s?|recue?s?|prise?s? en compte)";
+// « facturée » et « déposée » : la phrase des portails qui reçoivent une facture (Korelio, 23/12 : « Votre prise en
+// charge a bien été facturée »)
+const RECU = "(envoyee?s?|transmise?s?|recue?s?|prise?s? en compte|facturee?s?|deposee?s?)";
 const FAIBLE = "(enregistree?s?|effectuee?s?|confirmee?s?|acceptee?s?|accordee?s?|validee?s?)";
 const OBJET_FORT = /\b(demande|prise en charge|pec|commande|facture|teletransmission|annulation|envoi)\b/;
 // La formule de réception : « a bien été envoyée », « est confirmée », « bien reçue », « envoyée avec succès »
