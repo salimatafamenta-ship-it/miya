@@ -1,16 +1,17 @@
 // Facture faite dans le logiciel ET envoyée à la mutuelle par le robot (23/12) : le robot le note dans
 // resultat.facture_envoyee (factureEnvoyeeParMission) seulement si l'envoi est prouvé sur le site d'envoi lui-même
 // (écran de confirmation, ou bouton qui dit l'envoi de la facture ; jamais le seul n° de facture du logiciel). Le site
-// enregistre la facture « envoyée », avec le montant noté pour la mission (montantsDeLaMission), ou passe « envoyée »
+// enregistre la facture « envoyée », avec les montants retenus (lib/montants-facture.ts), ou passe « envoyée »
 // la facture déjà enregistrée « pas encore envoyée » quand la mission relancée l'a envoyée (envoisParMiya)
 // (lib/facture-logiciel.ts). Un faux client enregistre chaque requête : aucune base, aucun site. Valeurs inventées.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  envoiParMiyaEnregistre, envoisParMiya, envoyeeLeDuResultat, factureEnvoyeeParMission, facturesRetrouvees, ligneFactureLogiciel, montantsDeLaMission,
-  montantsDuDossier, noteEnvoiParMiya, retrouverFacturesLogiciel, type MissionLueFacture,
+  envoiParMiyaEnregistre, envoisParMiya, envoyeeLeDuResultat, factureEnvoyeeParMission, facturesRetrouvees, ligneFactureLogiciel, montantsAEnregistrer,
+  noteEnvoiParMiya, retrouverFacturesLogiciel, type MissionLueFacture,
 } from "../lib/facture-logiciel";
+import { montantsPourFacture } from "../lib/montants-facture";
 import { PARCOURS } from "../lib/departs";
 import { gesteEngageant } from "../lib/robot-garde";
 import { etatEnvoiApres, numeroDePreuve, numerosDeFin, preuveDeDepot, type FinMission } from "../lib/robot-resultat";
@@ -193,45 +194,14 @@ test("site : la date d'envoi notée par le robot est lue ; future, illisible ou 
   assert.equal(portail.portail?.plateforme, "Plateforme Exemple");
 });
 
-test("montants du dossier : « 272 », « 259,91 » ; illisible, vide ou nul → à compléter", () => {
-  assert.deepEqual(montantsDuDossier({ montant_total: "272", part_mutuelle: "259,91" }), { montantTtc: 272, partMutuelle: 259.91 });
-  assert.deepEqual(montantsDuDossier({ montant_total: 272, part_mutuelle: "120.50" }), { montantTtc: 272, partMutuelle: 120.5 });
-  assert.deepEqual(montantsDuDossier({ montant_total: "douze", part_mutuelle: "" }), { montantTtc: null, partMutuelle: null });
-  assert.deepEqual(montantsDuDossier({ montant_total: "0", part_mutuelle: "0" }), { montantTtc: null, partMutuelle: 0 });
-  assert.deepEqual(montantsDuDossier({ montant_total: "100", part_mutuelle: "150" }), { montantTtc: 100, partMutuelle: null });
-  assert.deepEqual(montantsDuDossier(null), { montantTtc: null, partMutuelle: null });
-});
-
 /** Ce que Miya garde quand elle note un champ pendant une mission (lib/robot-champs.ts, historique_champs). */
 const notePar = (cle: string, apres: string, le: string, mission?: string, autre: Record<string, unknown> = {}) =>
   ({ cle, avant: "", apres, par: "miya", source: "dans le logiciel", le, ...(mission ? { mission } : {}), ...autre });
 const NOTES_M1 = [notePar("montant_total", "272", "2026-12-22T09:20:00Z", "m1"), notePar("part_mutuelle", "259,91", "2026-12-22T09:20:00Z", "m1")];
-const M1 = { id: "m1", debut: "2026-12-22T09:00:00Z" };
 
-test("montants de la mission : seulement ceux notés pendant ou après la mission (« Changer de tâche » garde l'ancien total)", () => {
-  // Notés par Miya pendant cette mission
-  assert.deepEqual(montantsDeLaMission({ montant_total: "272", part_mutuelle: "259,91", historique_champs: NOTES_M1 }, M1), { montantTtc: 272, partMutuelle: 259.91 });
-  // Total resté d'une vente précédente (devis à 450 €, puis « Changer de tâche ») : rien ne dit qu'il est celui de cette facture
-  assert.deepEqual(montantsDeLaMission({ montant_total: "450" }, M1), { montantTtc: null, partMutuelle: null });
-  assert.deepEqual(montantsDeLaMission({ montant_total: "450", historique_champs: [notePar("montant_total", "450", "2026-12-01T10:00:00Z", "m0")] }, M1),
-    { montantTtc: null, partMutuelle: null });
-  // Saisi par l'opticien : avant la mission → non ; pendant ou après → oui
-  assert.equal(montantsDeLaMission({ montant_total: "450", saisies_opticien: { montant_total: { le: "2026-12-01T10:00:00Z", valeur: "450" } } }, M1).montantTtc, null);
-  assert.equal(montantsDeLaMission({ montant_total: "272", saisies_opticien: { montant_total: { le: "2026-12-22T11:00:00Z", valeur: "272" } } }, M1).montantTtc, 272);
-  // Noté par une autre mission après le début de celle-ci (même dossier) : récent, gardé
-  assert.equal(montantsDeLaMission({ montant_total: "272", historique_champs: [notePar("montant_total", "272", "2026-12-22T09:30:00Z", "m2")] }, M1).montantTtc, 272);
-  // Lecture gardée de côté (l'opticien avait mis autre chose) ou valeur changée depuis sans trace : non
-  assert.equal(montantsDeLaMission({ montant_total: "450", historique_champs: [notePar("montant_total", "272", "2026-12-22T09:20:00Z", "m1", { gardee: true })] }, M1).montantTtc, null);
-  assert.equal(montantsDeLaMission({ montant_total: "450", historique_champs: NOTES_M1 }, M1).montantTtc, null);
-  // Part mutuelle récente, total ancien : la part seule (la facture reste « Montant à compléter »)
-  assert.deepEqual(montantsDeLaMission({ montant_total: "450", part_mutuelle: "259,91", historique_champs: [NOTES_M1[1]] }, M1), { montantTtc: null, partMutuelle: 259.91 });
-  // Début de mission inconnu : seule la même mission compte
-  assert.equal(montantsDeLaMission({ montant_total: "272", historique_champs: NOTES_M1 }, { id: "m1" }).montantTtc, 272);
-  assert.equal(montantsDeLaMission({ montant_total: "272", historique_champs: [notePar("montant_total", "272", "2026-12-22T09:30:00Z", "m2")] }, { id: "m1" }).montantTtc, null);
-  assert.deepEqual(montantsDeLaMission(null, M1), { montantTtc: null, partMutuelle: null });
-});
+// Les règles des montants (fiche du dossier, « Changer de tâche », incohérences) : tests/montants-facture.test.ts
 
-/** Les champs lus pour les montants : total, part mutuelle, et ce qui dit quand ils ont été notés. */
+/** Les champs lus pour les montants : total, part mutuelle, et ce qui dit quand ils ont été notés (`vente` : le « Changer de tâche »). */
 const champsLus = (montant_total: string | null, part_mutuelle: string | null, historique_champs: unknown[] = NOTES_M1, autre: Record<string, unknown> = {}) =>
   ({ id: "d1", owner_id: "o1", montant_total, part_mutuelle, historique_champs, saisies_opticien: null, ...autre });
 
@@ -269,20 +239,25 @@ test("site : facture du robot envoyée sur la plateforme → « envoyée », mon
   assert.equal(lecture.length, 1);
   assert.deepEqual(parmi(lecture[0], "id"), ["d1"]);
   assert.equal(filtre(lecture[0], "owner_id"), "o1");
-  for (const c of ["montant_total:champs->>montant_total", "part_mutuelle:champs->>part_mutuelle", "historique_champs:champs->historique_champs", "saisies_opticien:champs->saisies_opticien"]) {
+  for (const c of ["montant_total:champs->>montant_total", "part_mutuelle:champs->>part_mutuelle", "part_secu:champs->>part_secu", "reste_a_charge:champs->>reste_a_charge",
+    "historique_champs:champs->historique_champs", "saisies_opticien:champs->saisies_opticien", "vente:champs->vente->changement", "ventes_precedentes:champs->ventes_precedentes"]) {
     assert.ok(String(lecture[0].colonnes).includes(c), c);
   }
 });
 
+/** « Changer de tâche » enregistré avant la mission : le total de 450 € (sans trace d'écriture) est celui de l'ancienne vente. */
+const CHANGEMENT = { vente: { id: "v2", le: "2026-12-22T08:30:00Z", depuis: "Devis" } };
+
 test("site : total resté d'une autre vente (« Changer de tâche ») → « envoyée », mais montant à compléter, sans échéance ni relance", async () => {
-  const { db, appels } = base({ montants: { data: [champsLus("450", null, [])] } });
+  const { db, appels } = base({ montants: { data: [champsLus("450", null, [], CHANGEMENT)] } });
   assert.equal(await retrouverFacturesLogiciel(db, "o1", "d1"), 1);
   const ligne = ligneDe(appels);
   assert.equal("montant_ttc" in ligne, false);
   assert.equal(ligne.details.montant_a_completer, true);
   assert.equal(ligne.details.envoi_mutuelle, "envoyee");
   assert.equal(ligne.echeance, null);
-  assert.equal(noteDe(appels), "Facture n°5501 faite dans le logiciel et envoyée à la mutuelle le 22/12/2026, enregistrée dans Miya. Montant à compléter.");
+  assert.equal(ligne.details.montant_raison, "autre_vente");
+  assert.equal(noteDe(appels), "Facture n°5501 faite dans le logiciel et envoyée à la mutuelle le 22/12/2026, enregistrée dans Miya. Montant à compléter (montants d'une autre vente).");
 });
 
 test("site : passage horaire (tous les magasins) → montants lus seulement pour le magasin de la facture", async () => {
@@ -292,13 +267,18 @@ test("site : passage horaire (tous les magasins) → montants lus seulement pour
   ] } });
   assert.equal(await retrouverFacturesLogiciel(db, null), 1);
   assert.equal(ligneDe(appels).montant_ttc, 272);
-  const lecture = appels.find(lectureMontants)!;
-  assert.deepEqual(parmi(lecture, "owner_id"), ["o1"]);
-  assert.deepEqual(parmi(lecture, "id"), ["d1"]);
+  // Une lecture par magasin des factures trouvées, limitée à ses dossiers
+  const lecture = appels.filter(lectureMontants);
+  assert.equal(lecture.length, 1);
+  assert.equal(filtre(lecture[0], "owner_id"), "o1");
+  assert.deepEqual(parmi(lecture[0], "id"), ["d1"]);
 });
 
 test("site : montant illisible ou lecture impossible → enregistrée « envoyée », montant à compléter, sans échéance", async () => {
-  for (const montants of [{ data: [champsLus("douze", null, [notePar("montant_total", "douze", "2026-12-22T09:20:00Z", "m1")])] }, { error: { message: "lecture impossible" } }]) {
+  for (const [montants, raison] of [
+    [{ data: [champsLus("douze", null, [notePar("montant_total", "douze", "2026-12-22T09:20:00Z", "m1")])] }, " (pas de total TTC dans le dossier)"],
+    [{ error: { message: "lecture impossible" } }, ""],
+  ] as const) {
     const { db, appels } = base({ montants });
     assert.equal(await retrouverFacturesLogiciel(db, "o1", "d1"), 1);
     const ligne = ligneDe(appels);
@@ -306,11 +286,13 @@ test("site : montant illisible ou lecture impossible → enregistrée « envoyé
     assert.equal(ligne.details.montant_a_completer, true);
     assert.equal(ligne.details.envoi_mutuelle, "envoyee");
     assert.equal(ligne.echeance, null); // aucune relance d'une facture de « 0,00 € »
-    assert.equal(noteDe(appels), "Facture n°5501 faite dans le logiciel et envoyée à la mutuelle le 22/12/2026, enregistrée dans Miya. Montant à compléter.");
+    assert.equal(noteDe(appels), `Facture n°5501 faite dans le logiciel et envoyée à la mutuelle le 22/12/2026, enregistrée dans Miya. Montant à compléter${raison}.`);
+    // Fiche illisible : aucune raison n'est affirmée
+    assert.equal("montant_raison" in ligne.details, raison !== "");
   }
 });
 
-test("site : facture faite dans le logiciel seulement → « pas encore envoyée », comme avant, sans lecture de plus", async () => {
+test("site : facture faite dans le logiciel seulement → « pas encore envoyée », montants de la fiche, sans échéance", async () => {
   // Ce que le robot rend quand seul le logiciel a servi : pas de facture_envoyee
   const resultat = factureEnvoyeeParMission({ ...FIN, gestes: [geste("MyEasy", "2026-12-22T09:10:00Z", { operations: ["auto.facture"], sur: true })],
     confirmations: [confirmation("MyEasy", "2026-12-22T09:11:00Z")] });
@@ -319,10 +301,14 @@ test("site : facture faite dans le logiciel seulement → « pas encore envoyée
   assert.equal(await retrouverFacturesLogiciel(db, "o1", "d1"), 1);
   const ligne = ligneDe(appels);
   assert.equal(ligne.details.envoi_mutuelle, "a_faire");
-  assert.equal(ligne.details.montant_a_completer, true);
-  assert.equal(ligne.echeance, null);
-  assert.equal(noteDe(appels), "Facture n°5501 retrouvée dans le logiciel et enregistrée dans Miya. Montant à compléter, Pas encore envoyée à la mutuelle.");
-  assert.ok(!appels.some(lectureMontants));
+  // 23/12 : une facture faite par Miya prend aussi les montants de la fiche quand elle n'est pas encore envoyée
+  assert.equal("montant_a_completer" in ligne.details, false);
+  assert.equal(ligne.montant_ttc, 272);
+  assert.equal(ligne.part_mutuelle, 259.91);
+  assert.equal(ligne.details.montants_de, "dossier");
+  assert.equal(ligne.echeance, null); // pas encore envoyée : ni échéance ni relance
+  assert.equal(noteDe(appels), "Facture n°5501 retrouvée dans le logiciel et enregistrée dans Miya. Pas encore envoyée à la mutuelle.");
+  assert.equal(appels.filter(lectureMontants).length, 1);
   // « Préparer sans envoyer » : le robot n'affirme rien, la facture reste « pas encore envoyée »
   assert.equal(factureEnvoyeeParMission({ ...FIN, sansEnvoi: true, gestes: [envoyerLaFacture("Almerys", "2026-12-22T09:40:00Z")] }), null);
 });
@@ -414,13 +400,14 @@ test("site : facture déjà passée « envoyée » entre-temps ou montant inconn
   assert.equal(await retrouverFacturesLogiciel(deja.db, "o1", "d1"), 0);
   assert.deepEqual(notes(deja.appels), []);
   // Total resté d'une autre vente : envoyée, montant toujours à compléter, pas d'échéance
-  const ancien = base({ missions: [relancee()], factures: [factureAFaire()], montants: { data: [champsLus("450", null, [])] } });
+  const ancien = base({ missions: [relancee()], factures: [factureAFaire()], montants: { data: [champsLus("450", null, [], { vente: { le: "2026-12-21T08:00:00Z" } })] } });
   assert.equal(await retrouverFacturesLogiciel(ancien.db, "o1", "d1"), 1);
   const v = ancien.appels.find((a) => a.table === "factures" && a.op === "update")!.valeur as { details: Record<string, unknown>; echeance: string | null };
   assert.equal(v.details.envoi_mutuelle, "envoyee");
   assert.equal(v.details.montant_a_completer, true);
   assert.equal(v.echeance, null);
   assert.equal("montant_ttc" in v, false);
+  assert.equal(v.details.montant_raison, "autre_vente");
   assert.deepEqual(notes(ancien.appels), ["Facture n°1234 envoyée à la mutuelle le 22/12/2026 par Miya. Montant à compléter."]);
   // Montant déjà connu (saisi par l'opticien avec « Facture déjà faite dans le logiciel ») : gardé tel quel, pas relu
   const connu = base({ missions: [relancee()], factures: [factureAFaire({ montant_a_completer: undefined, enregistree_par: "opticien" })] });
@@ -464,7 +451,8 @@ test("de bout en bout : ce que le robot note est ce que le site lit, à l'enregi
   const existante = { ...ligne, id: "f9" };
   assert.deepEqual(facturesRetrouvees([relancee({ facture_envoyee: envoi })], [existante], [], "2026-12-23"), []);
   const [e] = envoisParMiya([relancee({ facture_envoyee: envoi })], [existante], [], "2026-12-23");
-  const maj = envoiParMiyaEnregistre({ statut: existante.statut, details: e.details }, e.envoyeeLe, montantsDeLaMission({ montant_total: "272", historique_champs: NOTES_1234 }, { id: "m1", debut: "2026-12-21T09:00:00Z" }));
+  const maj = envoiParMiyaEnregistre({ statut: existante.statut, details: e.details }, e.envoyeeLe,
+    montantsAEnregistrer(montantsPourFacture({ champs: { montant_total: "272", historique_champs: NOTES_1234 }, debut: "2026-12-21T09:00:00Z" })));
   assert.ok(!("erreur" in maj));
   assert.equal(maj.details.envoi_mutuelle, "envoyee");
   assert.equal(maj.echeance, "2027-01-21");

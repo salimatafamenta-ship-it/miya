@@ -8,7 +8,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { numeroValable } from "./robot-resultat";
 import { numeroDuResultat } from "./numero-resultat";
-import { ETAPES_AVANT_FACTURE, plateformeAFacturer, retrouverFacturesLogiciel, TRANSMISSION_PORTAIL_OPTICIEN } from "./facture-logiciel";
+import { completerMontantsFactures, ETAPES_AVANT_FACTURE, plateformeAFacturer, retrouverFacturesLogiciel, TRANSMISSION_PORTAIL_OPTICIEN } from "./facture-logiciel";
 import { accordPropose, donneesAvecReglePortail, instructionsAvecFacturationPortail, regleFacturationPortail, type ReglePortail } from "./facturation-portail";
 import { chargerFacturationPortail } from "./cartes-plateformes";
 import { nomsDuDossier, type PecMission } from "./contexte-dossier";
@@ -141,8 +141,9 @@ export async function appliquerEmission(db: SupabaseClient, e: Emission, proprie
 
 /**
  * Passe « émise » les factures brouillon dont la mission de facturation est terminée avec un numéro du logiciel, puis
- * enregistre les factures que le robot a faites dans le logiciel sans facture préparée (retrouverFacturesLogiciel).
- * Une seule fois par facture : la mise à jour ne vise que les factures encore en brouillon.
+ * enregistre les factures que le robot a faites dans le logiciel sans facture préparée (retrouverFacturesLogiciel), puis
+ * complète les factures « Montant à compléter » dont les montants sont maintenant connus (completerMontantsFactures).
+ * Une seule fois par facture : la mise à jour ne vise que les factures encore en brouillon (ou encore à compléter).
  * `ownerId` nul : tous les magasins (client administrateur du passage quotidien) ; chaque écriture reste limitée au
  * magasin de la facture. Les brouillons les plus récents passent d'abord (200 au plus par passage).
  */
@@ -151,7 +152,9 @@ export async function confirmerFacturesEmises(db: SupabaseClient, ownerId: strin
   // Facture faite par le robot dans le logiciel sans facture préparée par Miya (mission de facturation arrêtée avec
   // son numéro) : elle est enregistrée telle quelle (lib/facture-logiciel.ts). Une erreur ici n'arrête pas le reste.
   const retrouvees = await retrouverFacturesLogiciel(db, ownerId, dossierId).catch(() => 0);
-  return emises + retrouvees;
+  // Montant à compléter : lu sur la facture par la mission, ou repris de la fiche du dossier (lib/montants-facture.ts)
+  const completees = await completerMontantsFactures(db, ownerId, dossierId).catch(() => 0);
+  return emises + retrouvees + completees;
 }
 
 async function emettreBrouillons(db: SupabaseClient, ownerId: string | null, dossierId?: string | null): Promise<number> {
