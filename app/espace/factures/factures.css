@@ -1,0 +1,5 @@
+/* Page Factures : « Montant à compléter », sa raison et le lien vers le dossier, l'un sous l'autre */
+.table-factures td.facture-a-completer { min-width: 170px; white-space: normal; }
+.table-factures td.facture-a-completer > * { display: block; }
+.table-factures td.facture-a-completer small { font-size: 12px; line-height: 1.35; }
+.table-factures td.facture-a-completer a { font-size: 13px; margin-top: 2px; }

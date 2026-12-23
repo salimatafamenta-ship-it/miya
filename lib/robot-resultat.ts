@@ -14,7 +14,68 @@ export type FinMission = {
   montant_accorde: number | null; date_validite: string | null; motif: string | null;
   /** Numéros précis (robot à jour). Absents dans les comptes rendus des anciennes versions du robot, qui n'ont que `numero`. */
   numero_pec?: string | null; numero_facture?: string | null; numero_commande?: string | null; numero_vente?: string | null;
+  /** Mission de facturation : les montants lus sur la facture faite dans le logiciel (montantsFactureRendus). */
+  montants_facture?: unknown;
 };
+
+// ---------------------------------------------------------------- Montants lus sur la facture (23/12)
+
+/**
+ * Ce que le robot rend dans `resultat.montants_facture` à la fin d'une mission de facturation : les montants écrits sur
+ * la facture qu'il vient de faire dans le logiciel du magasin, en euros. Le site s'en sert avant la fiche du dossier
+ * (lib/montants-facture.ts). Une part absente de la facture vaut null.
+ */
+export type MontantsFactureRendus = { total_ttc: number; part_mutuelle: number | null; part_secu: number | null; reste_a_charge: number | null };
+
+/** La consigne de fin d'une mission de facturation : relever les montants sur la facture elle-même. */
+export const CONSIGNE_MONTANTS_FACTURE =
+  "MONTANTS DE LA FACTURE : une fois la facture faite dans le logiciel, relève sur la facture elle-même (son écran ou son PDF) " +
+  "le total TTC, la part mutuelle (AMC), la part Sécu (AMO) et le reste à charge du client, et rends-les dans terminer_mission " +
+  "(montants_facture, en euros, par exemple 259.91). Seulement ce qui est écrit sur la facture : n'en calcule et n'en devine aucun, " +
+  "mets null pour une part qui n'y figure pas, et montants_facture = null si tu n'as pas pu lire la facture. Le montant accordé " +
+  "de la prise en charge n'est pas le total de la facture.";
+
+/**
+ * Un montant rendu par le robot ou écrit dans la fiche (nombre, ou texte « 259,91 » / « 259.91 € ») : positif ou nul, au
+ * centime ; sinon null. Même lecture que la fiche du dossier (lireNombre, lib/champs-dossier.ts) : la virgule est la
+ * décimale, et des points par groupes de trois chiffres séparent les milliers (« 1.250 » = 1 250 €, jamais 1,25 €).
+ */
+export function montantRendu(v: unknown): number | null {
+  let n: number;
+  if (typeof v === "number") n = v;
+  else if (typeof v === "string") {
+    const brut = v.replace(/[\s\u00a0\u202f€]/g, "");
+    const s = brut.includes(",") || /^\d{1,3}(\.\d{3})+$/.test(brut) ? brut.replace(/\./g, "").replace(",", ".") : brut;
+    if (!/^\d+(\.\d+)?$/.test(s)) return null;
+    n = Number(s);
+  } else return null;
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(n * 100) / 100;
+}
+
+/**
+ * Les montants de la facture tels que le robot les a rendus (`montants_facture`), relus prudemment : il faut un total
+ * TTC plus grand que zéro ; chaque part est un montant lisible ou null. Rien de lisible : null (le site lira alors la
+ * fiche du dossier, comme avec les anciennes versions du robot, qui ne rendent pas ces montants).
+ */
+export function montantsFactureRendus(v: unknown): MontantsFactureRendus | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const total = montantRendu(o.total_ttc);
+  if (total == null || total <= 0) return null;
+  return { total_ttc: total, part_mutuelle: montantRendu(o.part_mutuelle), part_secu: montantRendu(o.part_secu), reste_a_charge: montantRendu(o.reste_a_charge) };
+}
+
+/**
+ * Le compte rendu enregistré avec ses montants de facture relus (montantsFactureRendus) : seulement pour une mission de
+ * facturation où quelque chose est parti ; sinon la clé est retirée (un montant d'une autre mission ne vaut rien ici).
+ */
+export function avecMontantsFacture<T extends FinMission>(fin: T | null, o: { facturation: boolean; rienParti?: boolean }): T | null {
+  if (!fin) return fin;
+  const { montants_facture: brut, ...reste } = fin;
+  const montants = o.facturation && !o.rienParti ? montantsFactureRendus(brut) : null;
+  return (montants ? { ...reste, montants_facture: montants } : reste) as T;
+}
 
 const RANG: Record<EtatEnvoi, number> = { prepare: 0, attente_verification: 1, envoi_a_verifier: 2, envoye: 3 };
 const ETATS = Object.keys(RANG) as EtatEnvoi[];
