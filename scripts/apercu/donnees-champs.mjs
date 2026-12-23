@@ -27,8 +27,11 @@ export function scenarioChamps({ owner, id, il }) {
       monture: "Monture exemple acétate", prix_monture: "180", verres: "Progressifs exemple", verre_droit: "Progressif 1,6 antireflet", verre_gauche: "Progressif 1,6 antireflet",
       prix_verres: "440", plateforme: "Plateforme Exemple", date_accord: "2026-12-18", montant_accorde: "450", date_validite: "2027-02-18",
       numero_commande: "CMD-0001", fournisseur: "Verrier Exemple", date_commande: "2026-12-19", statut_commande: "Commandée",
-      numero_vente: "10001",
-      saisies_opticien: { numero_vente: { le: il(0.2), valeur: "10001" } },
+      // L'opticien avait mis 10001 ; Miya a lu 10010 dans le logiciel (observation 2) : sa lecture est en place, la
+      // saisie de l'opticien est dépassée (plus « Saisi par vous ») et son ancienne valeur reste dans l'historique
+      numero_vente: "10010",
+      saisies_opticien: { numero_vente: { le: il(1.3), valeur: "10001", depassee: il(29.9 / 24) } },
+      historique_champs: [{ cle: "numero_vente", avant: "10001", apres: "10010", par: "miya", source: "dans le logiciel", le: il(29.9 / 24), opticien: true }],
     }),
     // Comme l'exemple de l'opticienne (sans rien en recopier) : « À facturer », accord reçu, lentilles pas encore commandées
     dossier(2, "Alice EXEMPLE", "Lentilles", "a_facturer", {
