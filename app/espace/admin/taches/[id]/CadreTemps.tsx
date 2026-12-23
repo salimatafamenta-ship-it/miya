@@ -13,9 +13,11 @@ const ALIAS: Record<string, string> = { general: "nom", etapes: "regles", essais
  * Plateau d'une action : un écran à la fois, en format paysage, comme les formulaires de Miya.
  * En haut les temps, au milieu l'écran du temps choisi et son résumé, en bas « Retour » et « Suivant ».
  */
-export function CadreTemps({ temps, defaut, fil, etat, notices, cote, retour, children }: {
+export function CadreTemps({ temps, defaut, fil, etat, notices, cote, retour, genre, children }: {
   temps: Temps[]; defaut: string; fil: ReactNode; etat: ReactNode; notices: ReactNode; cote: ReactNode;
-  retour: { href: string; nom: string }; children: ReactNode;
+  retour: { href: string; nom: string };
+  /** Repris par le guide, pour n'expliquer que ce qui concerne une action ou un parcours. */
+  genre: "action" | "version" | "parcours"; children: ReactNode;
 }) {
   const [actif, setActif] = useState(defaut);
   const racine = useRef<HTMLDivElement>(null);
@@ -52,7 +54,7 @@ export function CadreTemps({ temps, defaut, fil, etat, notices, cote, retour, ch
   const faits = numerotes.filter((t) => t.fait).length;
 
   return (
-    <div ref={racine} className="pa editeur-page" data-temps-actif={actif} style={{ height: `calc(100dvh - ${haut}px)` }}>
+    <div ref={racine} className="pa editeur-page" data-temps-actif={actif} data-genre={genre} style={{ height: `calc(100dvh - ${haut}px)` }}>
       <div className="pa-tete">
         <div className="pa-fil">{fil}</div>
         {etat}

@@ -14,14 +14,14 @@ import { nombreAFacturerPlateformes } from "@/app/espace/facturer-plateformes/ac
 import { SIGNAL_A_FACTURER } from "@/lib/signal-a-facturer";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  BarChart3, BookOpen, Bot, Building2, ChevronDown, CreditCard, FlaskConical, FolderOpen, Gauge, GraduationCap, History, KeyRound,
+  BarChart3, BookOpen, CircleHelp, Bot, Building2, ChevronDown, CreditCard, FlaskConical, FolderOpen, Gauge, GraduationCap, History, KeyRound,
   LayoutDashboard, Lightbulb, LifeBuoy, ListChecks, LogOut, Mail, Megaphone, Menu, MessageSquare, Monitor, Moon,
   MoreHorizontal, PackagePlus, PanelLeft, PanelLeftClose, PanelLeftOpen, Plus, Receipt, Settings, SlidersHorizontal, SquarePen, Store,
   Search, ShieldCheck, Sun, Workflow, X, type LucideIcon,
 } from "lucide-react";
 
 const ICONES: Record<string, LucideIcon> = {
-  assistant: MessageSquare, nouvelle: SquarePen, pilotage: BarChart3, tickets: LifeBuoy, clients: Store, facturation: CreditCard,
+  assistant: MessageSquare, guide: CircleHelp, nouvelle: SquarePen, pilotage: BarChart3, tickets: LifeBuoy, clients: Store, facturation: CreditCard,
   marketing: Megaphone, taches: ListChecks, savoir: GraduationCap, lecons: Lightbulb, essais: FlaskConical, acces: KeyRound,
   dossiers: FolderOpen, vente: Plus, reglages: SlidersHorizontal, robot: Bot, connaissances: BookOpen, parametres: Settings,
   emails: Mail, factures: Receipt, tableau: LayoutDashboard, stock: PackagePlus, historique: History, magasin: Building2,

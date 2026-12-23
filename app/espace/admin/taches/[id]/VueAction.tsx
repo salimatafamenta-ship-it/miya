@@ -204,7 +204,7 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
   );
 
   return (
-    <CadreTemps temps={temps} defaut={defaut} fil={fil} etat={etat} notices={notices} cote={cote} retour={retour}>
+    <CadreTemps genre={estMere ? "action" : parent ? "version" : "parcours"} temps={temps} defaut={defaut} fil={fil} etat={etat} notices={notices} cote={cote} retour={retour}>
       {/* Temps 1 et 3 : le même formulaire, dont chaque moitié s'affiche à son temps */}
       <div data-temps={`nom ${tempsEtapes}`}>
         <EditeurTache

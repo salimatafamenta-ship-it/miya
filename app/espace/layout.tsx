@@ -8,6 +8,7 @@ import { seDeconnecter } from "@/app/login/actions";
 import { dateFr, etatAcces, type Abonnement } from "@/lib/abonnements";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { BoutonAide } from "@/components/BoutonAide";
+import { BoutonGuide, GuideEcran } from "@/components/guide/GuideEcran";
 import { sansPrevues } from "@/lib/mission-prevue";
 import { maintenantParis } from "@/lib/tache-lancement";
 import { COLONNES_REGLEE, sansMissionsReglees, type MissionDeListe } from "@/lib/missions-reglees";
@@ -56,6 +57,7 @@ export default async function EspaceLayout({ children }: { children: React.React
   const groupes: GroupeNav[] = admin ? [
     { liens: [
       { href: "/espace/admin/assistant", label: "Assistant", icone: "assistant" },
+      { href: "/espace/admin/guide", label: "Guide", icone: "guide" },
       { href: "/espace/a-traiter", label: "À traiter", icone: "taches", badge: badgeATraiter, exact: true },
     ] },
     // Former Miya : un seul endroit pour construire (la norme), un seul pour valider.
@@ -92,7 +94,8 @@ export default async function EspaceLayout({ children }: { children: React.React
       { href: "/espace/admin/marketing", label: "Marketing", icone: "marketing" },
     ] },
   ] : [
-    { liens: [{ href: "/espace/assistant", label: "Assistant", icone: "assistant", exact: true }] },
+    { liens: [{ href: "/espace/assistant", label: "Assistant", icone: "assistant", exact: true },
+      { href: "/espace/guide", label: "Guide", icone: "guide" }] },
     { titre: "Mon quotidien", liens: [
       { href: "/espace/a-traiter", label: "À traiter", icone: "taches", badge: badgeATraiter, exact: true },
       { href: "/espace/dossiers", label: "Dossiers", icone: "dossiers" },
@@ -146,16 +149,17 @@ export default async function EspaceLayout({ children }: { children: React.React
         conversations={(conversations ?? []).map((c) => ({ id: c.id as string, titre: (c.titre as string) || "Conversation" }))}
         compte={compteNav}
         deconnexion={seDeconnecter}
-        aide={!admin?<BoutonAide entete/>:undefined}
+        aide={<><BoutonGuide />{!admin && <BoutonAide entete/>}</>}
       />
       <EtiquettesTableaux />
+      {!bloque && <GuideEcran admin={admin} />}
       {!bloque && <RaccourciRecherche />}
 
       <div className="cadre-page">
       <EntetePage
         liens={[...groupes.flatMap((g) => [...(g.href && g.titre ? [{ href: g.href, label: g.titre, icone: "savoir", exact: true }] : []), ...g.liens]), ...raccourcis]}
         defaut={admin ? "Espace créateur" : nomMagasin}
-        aide={!admin?<BoutonAide entete/>:undefined}
+        aide={<><BoutonGuide />{!admin && <BoutonAide entete/>}</>}
         compte={compteNav}
         deconnexion={seDeconnecter}
         admin={admin}
