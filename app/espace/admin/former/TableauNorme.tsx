@@ -57,11 +57,14 @@ const PRECISION: Record<string, string> = {
   "Par email": "Avec les pièces en pièce jointe", "Oui, dans une liste": "La liste des verriers autorisés se règle dans le champ suivant",
   "Sur son portail": "Décomptes ou relevés de paiement", "Depuis mon logiciel (EDI)": "La commande part du logiciel", "Sur leur site": "Avec l’accès de l’opticien",
   "Par téléphone / commercial": "Miya vous prépare le bon de commande",
+  "Ouvrir l'adresse enregistrée": "L’adresse de « Sites et accès », comme aujourd’hui",
+  "Passer par une recherche Google": "Miya cherche le nom du site et clique sur le résultat officiel",
+  "Passer par la page d'accueil du site": "Miya part de l’accueil du site, puis suit « Où cliquer »",
 };
 const SEULS = ["Aucune", "Rien de particulier"];
 const HORS_LISTE = ["Je ne l'utilise pas", "Je ne l’utilise pas", "Je ne commande pas chez eux"];
 /** Champs dont le vrai Miya se sert déjà : on peut les renommer ou changer qui répond, pas les supprimer. */
-const UTILISES = ["canal", "simulation", "pieces", "consignes", "verriers_imposes", "reglement", "facturation", "facturation_portail", "habitudes", "via"];
+const UTILISES = ["canal", "simulation", "pieces", "consignes", "verriers_imposes", "reglement", "facturation", "facturation_portail", "habitudes", "via", "chemin_connexion"];
 const IDEES: Record<GenreFiche, string[]> = {
   logiciel: ["Téléphone du support", "Version du logiciel"],
   plateforme: ["Règle commune à tous les opticiens", "Téléphone du service optique", "Délai de réponse habituel", "Contact en cas de blocage"],

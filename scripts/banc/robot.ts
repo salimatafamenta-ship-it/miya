@@ -18,6 +18,9 @@
  * 5. SITE OUVERT EN ROUTE : la mission n'a que le logiciel ; Miya ouvre elle-même le portail du magasin (sans rien
  *    demander), et y garde exactement les garde-fous d'un site présent dès le départ (portail, réglages du magasin,
  *    « préparer sans envoyer »), sans messagerie ni accès « Je ne l'utilise pas ».
+ * 6. CHEMIN DE CONNEXION : site réglé « Passer par une recherche Google » (scripts/banc/chemin-connexion.ts) : l'onglet
+ *    s'ouvre sur la recherche (fictive), jamais sur l'adresse enregistrée ; sur une annonce (autre domaine), la saisie du
+ *    compte est refusée ; sur le résultat officiel, elle passe. Réglage vide : comme avant.
  *
  * Ce banc ne mesure PAS la qualité (réussite, erreurs, apprentissage) : il faut pour cela le banc réel
  * (docs/banc-robot.md), qui fait des appels payants et ne se lance qu'avec l'accord de la créatrice.
@@ -38,6 +41,7 @@ import { actionSurPortailSansRobot, autresAccesApresAjout, decisionOuvrirSite, g
 import type { ReglePortail } from "../../lib/facturation-portail";
 import { choisirVersion, type VersionAction } from "../../lib/versions-action";
 import { sitesNonAppris } from "../../lib/sites-dossier";
+import { cheminDeConnexion } from "./chemin-connexion";
 
 // Hypothèses (affichées dans le rapport) : à remplacer par les valeurs réelles du banc payant
 const H = {
@@ -447,6 +451,7 @@ async function main() {
   }
   console.log("\nRappel : estimation d'ordre de grandeur. La qualité (réussite, erreurs, prises en main, apprentissage) n'est pas mesurée ici.");
   if (!(await gardeFous())) process.exitCode = 1;
+  if (!(await cheminDeConnexion())) process.exitCode = 1;
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
