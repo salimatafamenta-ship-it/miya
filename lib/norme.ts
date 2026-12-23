@@ -27,6 +27,11 @@ export type FicheNorme = {
   id: string; nom: string; genre: GenreFiche; reponses: Record<string, string>; confirmes: string[];
   /** Ce que le magasin de test a enregistré comme accès (noms seulement) : jamais une réponse de la norme. */
   acces: string; supprimable: boolean;
+  /**
+   * Réponses confirmées puis effacées par un ancien enregistrement, dont la valeur montrée n'est qu'une proposition
+   * (« Par quelle plateforme » d'après les plateformes reliées dans le catalogue) : « Réponse perdue », à valider.
+   */
+  perdues?: string[];
 };
 export type OuAction = "logiciel" | "plateforme" | "verrier" | "dossier";
 export type ActionNorme = {
@@ -63,12 +68,19 @@ export const valeur = (f: FicheNorme, c: ChampNorme) => (f.reponses[c.cle] ?? ""
  * s'affiche « Réponse perdue : à ressaisir » et compte comme un trou, même pour un champ facultatif, tant qu'elle n'est
  * pas ressaisie ou retirée (une réponse retirée n'est plus confirmée). Les consignes (colonne à part) ne comptent pas.
  */
-export const estPerdue = (f: FicheNorme, c: ChampNorme) => c.qui !== "opticien" && c.cle !== "consignes" && !valeur(f, c) && f.confirmes.includes(c.cle);
+export const estPerdue = (f: FicheNorme, c: ChampNorme) => c.qui !== "opticien" && c.cle !== "consignes"
+  && ((!valeur(f, c) && f.confirmes.includes(c.cle)) || !!f.perdues?.includes(c.cle));
 export const REPONSE_PERDUE = "Réponse perdue : à ressaisir";
+/** Réponse perdue dont une proposition est montrée (plateformes reliées dans le catalogue) : à valider d'un clic. */
+export const REPONSE_PERDUE_PROPOSEE = "Réponse perdue : proposée d’après le catalogue, à valider";
+/** Le mot d'état d'une réponse perdue (avec ou sans proposition), ou null. */
+export const motPerdue = (f: FicheNorme, c: ChampNorme) => (!estPerdue(f, c) ? null : valeur(f, c) ? REPONSE_PERDUE_PROPOSEE : REPONSE_PERDUE);
 export const estVide = (f: FicheNorme, c: ChampNorme) => c.qui !== "opticien" && !valeur(f, c) && (!estLibre(c) || estPerdue(f, c));
 export function estConfirme(f: FicheNorme, c: ChampNorme) {
   if (c.qui === "opticien") return true;
   if (!valeur(f, c)) return estLibre(c);
+  // Une proposition qui remplace une réponse perdue n'est pas confirmée tant qu'elle n'est pas validée
+  if (f.perdues?.includes(c.cle)) return false;
   return f.confirmes.includes(c.cle);
 }
 export type Etat = "pret" | "conf" | "trou";

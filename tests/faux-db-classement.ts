@@ -38,6 +38,8 @@ export class FausseBase {
   avantUpdate: ((table: string) => void) | null = null;
   /** Une mise à jour qui répond « faite » sans rien changer (écriture perdue) : sert à vérifier la relecture de la liste. */
   perdreUpdate: ((table: string, maj: Ligne) => boolean) | null = null;
+  /** Une ligne qu'une lecture ne rend pas (colonnes lues `sel`) : sert à simuler une facture absente de la liste. */
+  masquerLecture: ((table: string, ligne: Ligne, sel: string) => boolean) | null = null;
   /** Les valeurs par défaut des colonnes, comme la base les pose (supabase/schema.sql). */
   defauts: Record<string, Ligne> = { taches: { statut: "a_faire", detail: "", lien: {} }, observations: {} };
   private n = 0;
@@ -96,7 +98,7 @@ export class FausseBase {
           if (cibles.length) base.ecritures.push({ table, quoi: "update", valeur: maj });
           return { data: retour ? cibles.map((x) => colonnes(retour as string, x)) : null, error: null };
         }
-        const trouvees = lignes.filter((l) => filtres.every((f) => f(l))).slice(0, limite).map((l) => colonnes(sel, l));
+        const trouvees = lignes.filter((l) => filtres.every((f) => f(l)) && !base.masquerLecture?.(table, l, sel)).slice(0, limite).map((l) => colonnes(sel, l));
         if (unique) return { data: trouvees[0] ?? null, error: unique === "single" && !trouvees.length ? { message: "aucune" } : null };
         return { data: trouvees, error: null };
       },

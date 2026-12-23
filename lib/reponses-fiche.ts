@@ -12,13 +12,22 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = { from: (t: string) => any };
 
+/** Longueur la plus grande d'une réponse de fiche (La norme, poserReponse ; « Habitudes de base », enregistrerCarte). */
+export const LONGUEUR_REPONSE = 8000;
+
 export type EtatFiche = { reponses: Record<string, unknown>; confirmes: string[] };
 export type FusionReponses = { reponses: Record<string, unknown>; confirmes: string[]; changees: string[] };
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 const texte = (v: unknown) => (typeof v === "string" ? v : Array.isArray(v) ? v.map(String).join(" ; ") : v == null ? "" : String(v));
-/** Deux réponses sont « les mêmes » aux espaces et retours à la ligne près (un champ d'une ligne retire les retours). */
-export const memeReponse = (a: unknown, b: unknown) => texte(a).replace(/\s+/g, " ").trim() === texte(b).replace(/\s+/g, " ").trim();
+const espaces = (v: unknown) => texte(v).replace(/\s+/g, " ").trim();
+/** Ce qu'un champ d'une ligne (<input>) envoie d'une réponse sur plusieurs lignes : le navigateur RETIRE les retours. */
+const surUneLigne = (v: unknown) => texte(v).replace(/[\r\n]+/g, "").replace(/\s+/g, " ").trim();
+/**
+ * Deux réponses sont « les mêmes » aux espaces près, ou une fois les retours à la ligne retirés : un champ d'une ligne
+ * montre une réponse sur plusieurs lignes, et le navigateur l'envoie collée (« Facture\nAccord » → « FactureAccord »).
+ */
+export const memeReponse = (a: unknown, b: unknown) => espaces(a) === espaces(b) || surUneLigne(a) === surUneLigne(b);
 
 /**
  * Les réponses après un enregistrement : `envoyees` (clé → valeur envoyée par le formulaire) et `affichees` (clé →

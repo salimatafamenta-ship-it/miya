@@ -36,14 +36,15 @@ export function mentionAccord(montantAccorde: number | null, partMutuelle: numbe
 type PecLue = { statut?: string | null; montant_accorde?: unknown; plateforme?: string | null; organisme?: string | null; created_at?: string | null };
 
 /**
- * Le montant accordé pour le dossier : celui de la demande accordée la plus récente (sur la plateforme de la facture
- * d'abord, si elle est nommée), sinon le « Montant accordé » de la fiche du dossier. null s'il n'est pas connu.
- * `meme` dit si une demande est sur la plateforme de la facture (comparaison de noms faite par l'appelant).
+ * Le montant accordé pour le dossier. Plateforme de la facture connue (`meme` dit si une demande est sur cette
+ * plateforme, comparaison de noms faite par l'appelant) : la demande accordée la plus récente sur CETTE plateforme,
+ * sinon le « Montant accordé » de la fiche du dossier ; jamais l'accord d'une autre plateforme. Plateforme inconnue :
+ * la demande accordée la plus récente, sinon le montant de la fiche. null s'il n'est pas connu (« montant à vérifier »).
  */
 export function montantAccordeDuDossier(pecs: readonly PecLue[], champs: unknown, meme?: (p: PecLue) => boolean): number | null {
   const accordees = [...pecs].filter((p) => texte(p.statut) === "accordee" && montantLu(p.montant_accorde) != null)
     .sort((a, b) => texte(b.created_at).localeCompare(texte(a.created_at)));
-  const p = (meme ? accordees.find(meme) : undefined) ?? accordees[0];
+  const p = meme ? accordees.find(meme) : accordees[0];
   return p ? montantLu(p.montant_accorde) : montantLu(objet(champs).montant_accorde);
 }
 

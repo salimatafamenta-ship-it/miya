@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { BoutonConfirmer } from "@/components/BoutonConfirmer";
 import { OPTIONS_PLATEFORME } from "@/lib/connaissances";
 import { CHAMPS_CARTE, processEnTexte, reponsesDeBase, type Carte, type Process } from "@/lib/cartes-plateformes";
+import { LONGUEUR_REPONSE } from "@/lib/reponses-fiche";
 import {
   ajouterDocumentationCarte, deplacerConsignesDansCarte, enregistrerCarte, enregistrerConsignesCarte, publierEntreeCommune,
 } from "@/app/espace/mutuelles/actions";
@@ -64,7 +65,10 @@ export default async function CartePlateformePage({ params }: { params: Promise<
 
       <section className="carte stack">
         <h2>Habitudes de base</h2>
-        <form action={enregistrerCarte.bind(null, genre, id)} className="stack">
+        {/* Recréé après chaque enregistrement (clé = ce qui est enregistré) : sans cela, React remet les listes sur leur
+            valeur du premier affichage alors que les champs « avant_ » ont la nouvelle, et un 2e enregistrement
+            annulerait le 1er */}
+        <form key={JSON.stringify([r, carte.process_pec_id, carte.process_facturation_id])} action={enregistrerCarte.bind(null, genre, id)} className="stack">
           {/* Ce que le formulaire montre à l'ouverture : seules les réponses changées ici sont écrites, les autres restent */}
           {CHAMPS_CARTE.map((k) => <input key={k} type="hidden" name={`avant_${k}`} value={r[k] ?? ""} />)}
           <input type="hidden" name="avant_process_pec_id" value={carte.process_pec_id ?? ""} />
@@ -80,9 +84,9 @@ export default async function CartePlateformePage({ params }: { params: Promise<
               {choix("canal", "Comment se fait la prise en charge", OPTIONS_PLATEFORME.canal, r.canal)}
               <label>Adresse e-mail (si par e-mail)<input name="email_pec" type="email" maxLength={200} defaultValue={r.email_pec} /></label>
             </div>
-            <label>Pièces à joindre<input name="pieces" maxLength={500} defaultValue={r.pieces} placeholder="ex. ordonnance, devis signé, carte mutuelle" /></label>
+            <label>Pièces à joindre<input name="pieces" maxLength={LONGUEUR_REPONSE} defaultValue={r.pieces} placeholder="ex. ordonnance, devis signé, carte mutuelle" /></label>
             {choix("simulation", "Simulation (devis) d'abord sur la plateforme ?", OPTIONS_PLATEFORME.simulation, r.simulation)}
-            <label>Verriers ou marques imposés par ce réseau<input name="verriers_imposes" maxLength={500} defaultValue={r.verriers_imposes} placeholder="ex. uniquement Novacel" /></label>
+            <label>Verriers ou marques imposés par ce réseau<input name="verriers_imposes" maxLength={LONGUEUR_REPONSE} defaultValue={r.verriers_imposes} placeholder="ex. uniquement Novacel" /></label>
           </fieldset>
           <fieldset className="stack"><legend>Facturation et paiement</legend>
             <label>Process partagé
@@ -92,9 +96,9 @@ export default async function CartePlateformePage({ params }: { params: Promise<
               </select>
             </label>
             {choix("reglement", "Comment le magasin est payé de la part mutuelle", OPTIONS_PLATEFORME.reglement, r.reglement)}
-            <label>Ce qu&apos;il faut envoyer après la facture, et comment<input name="facturation" maxLength={1000} defaultValue={r.facturation} /></label>
+            <label>Ce qu&apos;il faut envoyer après la facture, et comment<input name="facturation" maxLength={LONGUEUR_REPONSE} defaultValue={r.facturation} /></label>
           </fieldset>
-          <label>Autre habitude à connaître<textarea name="habitudes" rows={2} maxLength={2000} defaultValue={r.habitudes} /></label>
+          <label>Autre habitude à connaître<textarea name="habitudes" rows={2} maxLength={LONGUEUR_REPONSE} defaultValue={r.habitudes} /></label>
           <p className="muted">Un process partagé choisi remplace ce qui est précisé à la main pour la même étape. Seules les réponses changées ici sont enregistrées : les autres réponses de la fiche dans « La norme » restent.</p>
           <button className="btn primaire">Enregistrer</button>
         </form>

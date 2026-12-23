@@ -29,7 +29,8 @@ export default async function FacturesPage() {
   // Une facture faite dans le logiciel sans montant connu reste ouverte, mais n'entre pas dans le reste à encaisser
   const du = ouvertes.filter((f) => !montantACompleter(f.details)).reduce((s, f) => s + Number(f.montant_ttc) - Number(f.montant_paye), 0);
   const sansMontant = ouvertes.filter((f) => montantACompleter(f.details)).length;
-  const retard = liste.filter((f) => f.statut === "en_retard").length;
+  // Pas de retard avant l'envoi (comme le tableau de bord) : une facture « pas encore envoyée » n'est pas comptée en retard
+  const retard = liste.filter((f) => f.statut === "en_retard" && !factureNonEnvoyee([f])).length;
 
   return (
     <div className="page factures-page">
@@ -100,7 +101,7 @@ export default async function FacturesPage() {
                     <td className="montant">{partInconnue(f.details, f.reste_a_charge, "reste_a_charge") ? "—" : euros(f.reste_a_charge)}</td>
                   </>}
                   <td className="montant">{euros(f.montant_paye)}</td>
-                  <td><span className={`chip ${TON[f.statut] ?? ""}`}>{plateformeAFacturer(f) ? `À facturer sur ${plateformeAFacturer(f)}` : f.statut === "emise" && factureNonEnvoyee([f]) ? "Pas encore envoyée" : STATUTS[f.statut] ?? f.statut}</span></td>
+                  <td><span className={`chip ${factureNonEnvoyee([f]) ? "" : TON[f.statut] ?? ""}`}>{plateformeAFacturer(f) ? `À facturer sur ${plateformeAFacturer(f)}` : ["emise", "en_retard"].includes(f.statut) && factureNonEnvoyee([f]) ? "Pas encore envoyée" : STATUTS[f.statut] ?? f.statut}</span></td>
                   <td>
                     {f.statut === "brouillon" ? <span className="vide">À confirmer dans le logiciel</span> : f.statut !== "payee" && f.statut !== "annulee" ? (
                       <details className="encaissement-detail"><summary>Encaisser</summary><form action={ajouterPaiement} className="encaisser">

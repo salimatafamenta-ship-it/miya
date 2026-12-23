@@ -13,7 +13,7 @@ import { MUTUELLES_PREREMPLIES, PLATEFORMES_PREREMPLIES } from "@/lib/mutuelles-
 import { chargerCatalogue } from "@/lib/mutuelles-serveur";
 import { entreesAReprendre } from "@/lib/catalogue-pilote";
 import { CHAMPS_CARTE } from "@/lib/cartes-plateformes";
-import { ecrireFiche, fusionnerReponses } from "@/lib/reponses-fiche";
+import { ecrireFiche, fusionnerReponses, LONGUEUR_REPONSE } from "@/lib/reponses-fiche";
 
 const txt = (f: FormData, k: string, max = 4000) => String(f.get(k) ?? "").trim().slice(0, max);
 const ids = (f: FormData, k: string) => [...new Set(f.getAll(k).map(String).filter((x) => /^[0-9a-f-]{36}$/i.test(x)))];
@@ -368,11 +368,12 @@ export async function enregistrerCarte(genre: string, id: string, form: FormData
   const db = await createur();
   const cible = cibleCarte(genre, id);
   if (!cible) return;
-  // Ce que le formulaire envoie, et ce qu'il montrait à son ouverture (champs cachés « avant_<clé> »)
+  // Ce que le formulaire envoie, et ce qu'il montrait à son ouverture (champs cachés « avant_<clé> ») : jusqu'à 8000
+  // caractères, comme La norme (une réponse plus longue serait coupée, ou une case vidée resterait remplie)
   const envoyees: Record<string, string> = {}, affichees: Record<string, string> = {};
   for (const k of CHAMPS_CARTE) {
-    if (form.has(k)) envoyees[k] = txt(form, k, 2000);
-    if (form.has(`avant_${k}`)) affichees[k] = txt(form, `avant_${k}`, 2000);
+    if (form.has(k)) envoyees[k] = txt(form, k, LONGUEUR_REPONSE);
+    if (form.has(`avant_${k}`)) affichees[k] = txt(form, `avant_${k}`, LONGUEUR_REPONSE);
   }
   // Process partagés : écrits seulement s'ils ont été changés dans le formulaire
   const process = (k: string) => (UUID_RE.test(txt(form, k)) ? txt(form, k) : null);

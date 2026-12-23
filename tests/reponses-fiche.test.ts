@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ecrireFiche, fusionnerReponses, memeReponse } from "../lib/reponses-fiche";
-import { estPerdue, estVide, etatChamp, etatFicheChamps, REPONSE_PERDUE, type ChampNorme, type FicheNorme } from "../lib/norme";
+import { estConfirme, estPerdue, estVide, etatChamp, etatFicheChamps, motPerdue, REPONSE_PERDUE, REPONSE_PERDUE_PROPOSEE, type ChampNorme, type FicheNorme } from "../lib/norme";
 import { CHAMPS_CARTE } from "../lib/cartes-plateformes";
 import { FausseBase } from "./faux-db-classement";
 
@@ -60,11 +60,14 @@ test("formulaire ancien (sans les valeurs montrées) : une case vide n'efface ja
 });
 
 test("une réponse sur plusieurs lignes montrée dans un champ d'une ligne n'est pas réécrite", () => {
-  const lue = { reponses: { facturation: "Facture\nAccord signé" }, confirmes: ["facturation"] };
-  const f = fusionnerReponses(lue, { facturation: "Facture Accord signé" }, { facturation: "Facture\nAccord signé" });
-  assert.deepEqual(f.changees, []);
+  // Le navigateur RETIRE les retours à la ligne d'un champ d'une ligne : la valeur arrive collée
+  const lue = { reponses: { facturation: "Facture\nAccord signé", canal: "A" }, confirmes: ["facturation"] };
+  const f = fusionnerReponses(lue, { facturation: "FactureAccord signé", canal: "B" }, { facturation: "Facture\nAccord signé", canal: "A" });
+  assert.deepEqual(f.changees, ["canal"]);
   assert.equal(f.reponses.facturation, "Facture\nAccord signé");
   assert.equal(memeReponse("a\n b", "a b"), true);
+  assert.equal(memeReponse("Facture\r\nAccord", "FactureAccord"), true);
+  assert.equal(memeReponse("Facture Accord", "FactureAccord"), false);
 });
 
 test("une réponse changée par quelqu'un d'autre entre-temps n'est pas écrasée par une case non touchée", () => {
@@ -132,4 +135,20 @@ test("ressaisie ou retirée (plus confirmée), elle n'est plus perdue ; les cons
   assert.equal(estVide(fiche({ confirmes: [] }), fp), false);
   assert.equal(estPerdue(fiche({ confirmes: ["consignes"] }), champ({ cle: "consignes" })), false);
   assert.equal(estPerdue(fiche({ confirmes: ["x"] }), champ({ cle: "x", qui: "opticien" })), false);
+});
+
+test("« Par quelle plateforme » effacé mais plateformes reliées : proposé d'après le catalogue, signalé perdu, à valider", () => {
+  const via = champ({ cle: "via", facultatif: true });
+  // Ce que La norme montre : la proposition des liens, marquée perdue (la réponse de la fiche est vide et confirmée)
+  const f = fiche({ reponses: { via: "Plateforme Alpha" }, confirmes: ["via"], perdues: ["via"] });
+  assert.equal(estPerdue(f, via), true);
+  assert.equal(estConfirme(f, via), false);
+  assert.equal(etatChamp(f, via), "conf");
+  assert.equal(motPerdue(f, via), REPONSE_PERDUE_PROPOSEE);
+  assert.equal(estVide(f, via), false);
+  // Sans proposition : à ressaisir ; validée (écrite dans la fiche) : plus perdue
+  assert.equal(motPerdue(fiche({ confirmes: ["via"] }), via), REPONSE_PERDUE);
+  const validee = fiche({ reponses: { via: "Plateforme Alpha" }, confirmes: ["via"] });
+  assert.equal(motPerdue(validee, via), null);
+  assert.equal(estConfirme(validee, via), true);
 });

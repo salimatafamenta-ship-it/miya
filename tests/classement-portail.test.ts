@@ -1,14 +1,15 @@
-// Classement « À facturer sur les plateformes » (demande du 23/12) : la décision pure partagée par l'enregistrement, la
-// fin de mission, le rattrapage et les contrôles ; l'accord comparé à la facture ; la carte du tableau de bord.
-// Noms d'organismes et numéros inventés ; aucune base.
+// Classement « À facturer sur les plateformes » (demande du 23/12, précision de 19h20) : la décision pure partagée par
+// l'enregistrement, la fin de mission, le rattrapage et les contrôles ; l'accord comparé à la facture ; la carte du
+// tableau de bord. Seules raisons d'entrer dans la liste : la fiche dit « L'opticien facture lui-même sur le portail »,
+// ou le portail n'accepte pas les robots. Noms d'organismes et numéros inventés ; aucune base.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  decisionClassement, declassement, factureAClasser, factureClassee, ficheDeLaRegle, majClassement, modeFacturation, noteClassement, nomsPourRegle,
-  organismeDuDossier, plateformesVia, type FactureAClasser, type FicheCatalogue, type MissionDuDossier,
+  decisionClassement, declassement, factureAClasser, factureClassee, ficheDeLaRegle, majClassement, missionPorteLaRegle, noteClassement,
+  organismeDuDossier, type FactureAClasser, type FicheCatalogue, type MissionDuDossier,
 } from "../lib/classement-portail";
 import { mentionAccord, montantAccordeDuDossier, montantLu, partMutuelleFacture } from "../lib/accord-facture";
-import { regleFacturationPortail, type CarteFacturationPortail } from "../lib/facturation-portail";
+import { instructionsAvecFacturationPortail, regleDeMission, regleFacturationPortail, type CarteFacturationPortail } from "../lib/facturation-portail";
 import { facturesDuTableau, texteADeposer } from "../lib/tableau-factures";
 import { plateformeAFacturer } from "../lib/facture-logiciel";
 import { prochaineAction, etatDuDossier } from "../lib/fiche-dossier";
@@ -30,15 +31,19 @@ const FICHES: FicheCatalogue[] = [
   { id: "mc", genre: "mutuelle", nom: "Mutuelle Trois", reponses: { via: "Plateforme Beta ; Plateforme Gamma" } },
   { id: "md", genre: "mutuelle", nom: "Mutuelle Quatre", reponses: { via: "Plateforme Gamma" } },
 ];
+/** Les cartes telles que chargerFacturationPortail les rend (avec `passe_par` : la seule plateforme de la mutuelle). */
 const CARTES: CarteFacturationPortail[] = [
   { plateforme_id: "pa", nom: "Plateforme Alpha", reponses: { facturation_portail: OPTICIEN } },
   { mutuelle_id: "mb", nom: "Mutuelle Deux", reponses: { facturation_portail: OPTICIEN }, url: "https://pro.mutuelle-deux.example" },
+  { mutuelle_id: "ma", nom: "Mutuelle Une", reponses: {}, passe_par: "Plateforme Alpha" },
+  { mutuelle_id: "md", nom: "Mutuelle Quatre", reponses: {}, passe_par: "Plateforme Gamma" },
 ];
-/** La décision telle que le passage la prend : règle avec la plateforme de la mutuelle (via), organisme, missions. */
+/** La décision telle que le passage la prend : la règle des missions (regleFacturationPortail), l'organisme, les missions. */
 function decider(f: FactureAClasser, noms: { plateformes: string[]; mutuelles: string[] }, missions: MissionDuDossier[] = [mission()]) {
-  const regle = regleFacturationPortail(nomsPourRegle(noms, FICHES), CARTES);
+  const regle = regleFacturationPortail(noms, CARTES);
   return decisionClassement(f, { regle, ficheRegle: regle ? ficheDeLaRegle(regle, CARTES) : null, organisme: organismeDuDossier(noms, FICHES), missions });
 }
+const motif = (d: ReturnType<typeof decider>) => (d.classer ? "" : d.motif);
 
 test("seules les factures faites dans le logiciel, émises, envoi à faire et pas encore classées sont à examiner", () => {
   assert.equal(factureAClasser(facture()), true);
@@ -56,55 +61,74 @@ test("plateforme du dossier réglée « l'opticien facture lui-même » : class�
   assert.deepEqual(d, { classer: true, plateforme: "Plateforme Alpha", fiche: "p:pa", raison: "opticien" });
 });
 
-test("dossier qui ne nomme que la mutuelle : la plateforme par laquelle elle passe (réponse « via ») décide", () => {
+test("dossier qui ne nomme que la mutuelle : la seule plateforme par laquelle elle passe décide, pour les missions aussi", () => {
+  // La règle est celle que les missions reçoivent (même fonction) : pas de classement que Miya ignorerait
+  assert.equal(regleFacturationPortail({ plateformes: [], mutuelles: ["Mutuelle Une"] }, CARTES)?.plateforme, "Plateforme Alpha");
   const d = decider(facture(), { plateformes: [], mutuelles: ["Mutuelle Une"] });
-  assert.equal(d.classer && d.plateforme, "Plateforme Alpha");
+  assert.deepEqual(d, { classer: true, plateforme: "Plateforme Alpha", fiche: "p:pa", raison: "opticien" });
   // Mutuelle qui a son propre portail réglé « opticien » et qui n'accepte pas les robots
   const s = decider(facture(), { plateformes: [], mutuelles: ["Mutuelle Deux"] });
   assert.deepEqual(s, { classer: true, plateforme: "Mutuelle Deux", fiche: "m:mb", raison: "sans_robot" });
+  // Une plateforme nommée par le dossier passe avant celle de la mutuelle
+  assert.equal(decider(facture(), { plateformes: ["Plateforme Gamma"], mutuelles: ["Mutuelle Une"] }).classer, false);
+  // Mutuelle qui passe par plusieurs plateformes : Miya ne choisit pas
+  assert.equal(organismeDuDossier({ plateformes: [], mutuelles: ["Mutuelle Trois"] }, FICHES), null);
+  assert.equal(organismeDuDossier({ plateformes: [], mutuelles: ["Mutuelle Quatre"] }, FICHES)?.nom, "Plateforme Gamma");
 });
 
-test("un arrêt de mission n'est jamais une raison : c'est à Miya de reprendre et de déposer", () => {
-  for (const statut of ["echec", "besoin_humain", "annulee", "terminee"]) {
+test("précision de 19h20 : une mission arrêtée, préparée sans envoyer ou terminée sur un portail où Miya dépose reste à Miya", () => {
+  for (const statut of ["echec", "besoin_humain", "annulee", "terminee", "en_pause", "attente_document", "pause_budget"]) {
     const d = decider(facture(), { plateformes: ["Plateforme Gamma"], mutuelles: [] }, [mission({ statut })]);
     assert.equal(d.classer, false, statut);
+    assert.doesNotMatch(motif(d), /Miya envoie elle-même/, statut);
   }
-  const d = decider(facture(), { plateformes: ["Plateforme Gamma"], mutuelles: [] }, [mission({ statut: "echec" })]);
-  assert.match(!d.classer ? d.motif : "", /mission arrêtée/);
+  assert.match(motif(decider(facture(), { plateformes: ["Plateforme Gamma"], mutuelles: [] }, [mission({ statut: "echec" })])), /à envoyer par Miya sur Plateforme Gamma : sa mission s'est arrêtée, elle est à relancer/);
+  // Préparée sans envoyer (même en échec ou par « Préparer sans envoyer » de la vente) : jamais dans la liste
+  for (const m of [mission({ sans_envoi: true }), mission({ sans_envoi: true, statut: "echec" })]) {
+    const d = decider(facture(), { plateformes: ["Plateforme Gamma"], mutuelles: [] }, [m]);
+    assert.equal(d.classer, false);
+    assert.match(motif(d), /préparée sans envoyer/);
+  }
+  // Mission terminée qui dit avoir déposé : envoi à vérifier, pas à déposer par l'opticien
+  const dit = decider(facture(), { plateformes: ["Plateforme Gamma"], mutuelles: [] }, [mission({ etat_envoi: "envoye" })]);
+  assert.match(motif(dit), /Miya dit l'avoir envoyée sur Plateforme Gamma/);
+  // Facture sans mission reliée : la dernière facturation du dossier dit pourquoi
+  const sansLien = decider(facture({}, { mission_id: undefined }), { plateformes: ["Plateforme Gamma"], mutuelles: [] }, [mission({ sans_envoi: true })]);
+  assert.match(motif(sansLien), /préparée sans envoyer/);
 });
 
-test("préparée par Miya sans envoyer, sur un portail : classée « préparée », jamais pendant qu'une mission est en route", () => {
-  const preparee = mission({ sans_envoi: true });
-  const d = decider(facture(), { plateformes: ["Plateforme Gamma"], mutuelles: [] }, [preparee]);
-  assert.deepEqual(d, { classer: true, plateforme: "Plateforme Gamma", fiche: "p:pc", raison: "preparee" });
-  // Une facturation du dossier en route : rien
-  const enRoute = decider(facture(), { plateformes: ["Plateforme Gamma"], mutuelles: [] }, [preparee, mission({ id: "m2", statut: "en_cours" })]);
-  assert.equal(enRoute.classer, false);
-  // Télétransmission : pas de portail où déposer
-  const tele = decider(facture(), { plateformes: ["Plateforme Beta"], mutuelles: [] }, [preparee]);
-  assert.equal(tele.classer, false);
-  // Mutuelle qui passe par plusieurs plateformes : Miya ne choisit pas
-  const plusieurs = decider(facture(), { plateformes: [], mutuelles: ["Mutuelle Trois"] }, [preparee]);
-  assert.equal(plusieurs.classer, false);
-  // Mutuelle qui passe par une seule plateforme à portail
-  const via = decider(facture(), { plateformes: [], mutuelles: ["Mutuelle Quatre"] }, [preparee]);
-  assert.equal(via.classer && via.plateforme, "Plateforme Gamma");
-});
-
-test("« Préparer sans envoyer » choisi dans la vente compte aussi", async () => {
+test("« Préparer sans envoyer » choisi dans la vente compte aussi (motif), jamais une raison de classer", async () => {
   const { MODE_SANS_ENVOI } = await import("../lib/vente");
   const d = decider(facture(), { plateformes: ["Plateforme Gamma"], mutuelles: [] }, [mission({ vente_mode: MODE_SANS_ENVOI })]);
-  assert.equal(d.classer, true);
+  assert.equal(d.classer, false);
+  assert.match(motif(d), /préparée sans envoyer/);
 });
 
-test("comment l'organisme se facture, d'après sa fiche", () => {
-  assert.equal(modeFacturation({ facturation_portail: "Miya facture sur le portail" }), "portail");
-  assert.equal(modeFacturation({ reglement: "En déposant la facture sur le portail" }), "portail");
-  assert.equal(modeFacturation({ reglement: "Automatiquement après télétransmission" }), "autre");
-  assert.equal(modeFacturation({ reglement: "En envoyant la facture par email" }), "autre");
-  assert.equal(modeFacturation({ reglement: "Autre", facturation: "Dépôt de la facture et de l'accord" }), "portail");
-  assert.equal(modeFacturation({}), null);
-  assert.deepEqual(plateformesVia({ via: "Plateforme Alpha ; Son propre portail" }), { plateformes: ["Plateforme Alpha"], propre: true, selon: false });
+test("pas de double dépôt : une mission de Miya en route qui ne porte pas la règle bloque le classement", () => {
+  const regle = regleFacturationPortail({ plateformes: ["Plateforme Alpha"], mutuelles: [] }, CARTES);
+  assert.ok(regle);
+  // S6 : règle posée sur la fiche après la reprise de la mission (données vides, consigne sans règle)
+  for (const statut of ["en_attente", "en_cours", "a_valider", "prise_en_main", "besoin_humain", "attente_document", "en_pause", "pause_budget"]) {
+    const d = decider(facture(), { plateformes: ["Plateforme Alpha"], mutuelles: [] }, [mission({ id: "m2", statut, instructions: "Facturer la vente." })]);
+    assert.equal(d.classer, false, statut);
+    assert.match(motif(d), /pas de double dépôt/, statut);
+  }
+  // S1 : le dossier ne nomme que la mutuelle (via), une facturation du dossier est en cours sans la règle
+  const s1 = decider(facture(), { plateformes: [], mutuelles: ["Mutuelle Une"] }, [mission(), mission({ id: "m2", type: "facturer_logiciel", titre: "Facturer", statut: "en_cours" })]);
+  assert.equal(s1.classer, false);
+  // La mission porte déjà la règle (données, ou consigne des instructions) : elle ne déposera pas, la facture est classée
+  const parDonnees = mission({ id: "m2", statut: "en_cours", regle_portail: regle });
+  assert.equal(missionPorteLaRegle(parDonnees, regle), true);
+  assert.equal(decider(facture(), { plateformes: ["Plateforme Alpha"], mutuelles: [] }, [parDonnees]).classer, true);
+  const consigne = instructionsAvecFacturationPortail("Facturer la vente.", regle);
+  assert.ok(regleDeMission({}, consigne));
+  const parConsigne = mission({ id: "m2", statut: "besoin_humain", instructions: consigne });
+  assert.equal(decider(facture(), { plateformes: ["Plateforme Alpha"], mutuelles: [] }, [parConsigne]).classer, true);
+  // Une règle d'un autre portail ne compte pas
+  assert.equal(missionPorteLaRegle(mission({ regle_portail: { par: "opticien", plateforme: "Plateforme Gamma" } }), regle), false);
+  // Mission d'un autre dossier, ou qui ne facture pas : sans effet
+  assert.equal(decider(facture(), { plateformes: ["Plateforme Alpha"], mutuelles: [] }, [mission({ id: "m3", dossier_id: "d9", statut: "en_cours" })]).classer, true);
+  assert.equal(decider(facture(), { plateformes: ["Plateforme Alpha"], mutuelles: [] }, [mission({ id: "m3", titre: "Demande de prise en charge", statut: "en_cours" })]).classer, true);
 });
 
 test("classement : transmission, plateforme et fiche écrites, montants, numéro et envoi intacts, échéance retirée", () => {
@@ -129,16 +153,24 @@ test("une seule note, qui dit où et pourquoi, et l'écart avec l'accord", () =>
   assert.equal(note, "Facture n° 7701 : à déposer par vous sur Plateforme Alpha (la fiche de ce portail dit que c'est vous qui facturez). Elle est dans « À facturer sur les plateformes ». Écart de 1,50 € avec l'accord.");
 });
 
-test("envoi confié à Miya après la préparation : la facture sort de la liste pendant que Miya dépose", () => {
-  const classee = facture({}, { transmission: "portail_opticien", portail: { plateforme: "Plateforme Gamma" }, classement: { raison: "preparee", par: "miya", note: true } });
-  assert.equal(declassement(classee, [mission({ sans_envoi: true })], "t"), null);
-  const d = declassement(classee, [mission({ statut: "en_attente", sans_envoi: null })], "t");
+test("remise à Miya : une facture classée par Miya « préparée », ou dont le portail n'est plus réglé « opticien »", () => {
+  const regle = regleFacturationPortail({ plateformes: ["Plateforme Alpha"], mutuelles: [] }, CARTES);
+  const preparee = facture({}, { transmission: "portail_opticien", portail: { plateforme: "Plateforme Gamma" }, classement: { raison: "preparee", par: "miya", note: true } });
+  const d = declassement(preparee, null, "t");
   assert.ok(d);
   assert.equal(d.transmission, undefined);
   assert.equal(d.portail, undefined);
+  assert.equal(d.envoi_mutuelle, "a_faire");
   assert.equal((d.classement as Record<string, unknown>).note, true);
-  // Une facture classée par la règle de la fiche ne sort jamais
-  assert.equal(declassement(facture({}, { transmission: "portail_opticien", classement: { raison: "opticien", par: "miya" } }), [mission({ statut: "en_attente" })], "t"), null);
+  assert.equal((d.classement as Record<string, unknown>).retiree_le, "t");
+  // Classée « opticien » : remise seulement si la règle a disparu
+  const opticien = facture({}, { transmission: "portail_opticien", portail: { plateforme: "Plateforme Alpha" }, classement: { raison: "opticien", par: "miya" } });
+  assert.equal(declassement(opticien, regle, "t"), null);
+  assert.ok(declassement(opticien, null, "t"));
+  // Jamais une facture classée autrement (fin de mission avec la règle, bouton de l'opticien), ni déjà déposée
+  assert.equal(declassement(facture({}, { transmission: "portail_opticien", portail: { plateforme: "Plateforme Alpha" } }), null, "t"), null);
+  assert.equal(declassement(facture({}, { transmission: "portail_opticien", classement: { raison: "opticien", par: "opticien" } }), null, "t"), null);
+  assert.equal(declassement({ ...opticien, details: { ...(opticien.details as object), envoi_mutuelle: "envoyee" } }, null, "t"), null);
 });
 
 // ---------------------------------------------------------------- Accord = facture (au centime)
@@ -160,6 +192,12 @@ test("accord = facture : égal au centime, écart dit, montant inconnu à vérif
   assert.equal(montantAccordeDuDossier(pecs, {}, (p) => p.plateforme === "Plateforme Alpha"), 120);
   assert.equal(montantAccordeDuDossier(pecs, {}), 90);
   assert.equal(montantAccordeDuDossier([], { montant_accorde: "75,20" }), 75.2);
+  // Plateforme de la facture sans accord : le montant du dossier, jamais l'accord d'une autre plateforme (S4)
+  const autre = [{ statut: "accordee", montant_accorde: 80, plateforme: "Plateforme Gamma", created_at: "2026-12-02" }];
+  assert.equal(montantAccordeDuDossier(autre, { montant_accorde: "120" }, (p) => p.plateforme === "Plateforme Alpha"), 120);
+  assert.equal(mentionAccord(montantAccordeDuDossier(autre, { montant_accorde: "120" }, (p) => p.plateforme === "Plateforme Alpha"), 120), null);
+  assert.deepEqual(mentionAccord(montantAccordeDuDossier(autre, {}, (p) => p.plateforme === "Plateforme Alpha"), 120), { texte: "montant à vérifier", ecart: null });
+  assert.equal(mentionAccord(montantLu("259,91"), 259.91), null);
 });
 
 // ---------------------------------------------------------------- Tableau de bord

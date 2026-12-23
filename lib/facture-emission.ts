@@ -58,24 +58,29 @@ const JOUR = 86_400_000;
 const decaler = (date: string, jours: number) => new Date(new Date(`${date}T00:00:00Z`).getTime() + jours * JOUR).toISOString().slice(0, 10);
 
 /**
- * La mise à jour qui émet une facture brouillon. L'échéance garde le même délai qu'à la préparation, compté à partir
- * du jour de l'émission. Le numéro du logiciel et la date sont ajoutés à `details` (rien n'est retiré).
+ * La mise à jour qui émet une facture brouillon. Le numéro du logiciel et la date sont ajoutés à `details` (rien n'est
+ * retiré). Pas de suivi du paiement avant l'envoi (demande du 23/12) : une facture dont rien ne dit l'envoi à la
+ * mutuelle (`details.envoi_mutuelle` absent) devient « pas encore envoyée » (`envoi_mutuelle = "a_faire"`), sans
+ * échéance, comme une facture faite dans le logiciel (ligneFactureLogiciel) ; le délai et les relances partiront de
+ * « Envoyée à la mutuelle », de « Facturé sur … », ou de l'envoi prouvé par la mission (envoisParMiya). Une facture
+ * dont l'envoi était déjà noté garde l'échéance d'avant, avec le même délai compté à partir du jour de l'émission.
  */
 export function emissionDe(f: FactureBrouillon, numeroLogiciel: string, aujourdhui: string, missionId: string | null): Emission {
   const delai = f.date_emission && f.echeance
     ? Math.round((new Date(`${f.echeance}T00:00:00Z`).getTime() - new Date(`${f.date_emission}T00:00:00Z`).getTime()) / JOUR)
     : null;
   const d = objet(f.details);
-  // Plateforme où l'opticien facture lui-même : pas d'échéance avant qu'il ait facturé sur le portail (étape 2), et la
-  // date de délivrance est celle de la facture quand rien d'autre n'a été relevé
+  // Envoi à la mutuelle encore à faire (déjà noté, ou rien ne le dit) : ni échéance, ni retard, ni relance
+  const nonEnvoyee = d.envoi_mutuelle === "a_faire" || !("envoi_mutuelle" in d);
+  // Plateforme où l'opticien facture lui-même : la date de délivrance est celle de la facture quand rien d'autre n'a été relevé
   const portail = d.transmission === TRANSMISSION_PORTAIL_OPTICIEN && d.envoi_mutuelle === "a_faire";
   const delivrance = portail && !(typeof objet(d.portail).date_delivrance === "string" && (objet(d.portail).date_delivrance as string).trim());
   return {
     id: f.id, owner_id: f.owner_id ?? null, dossier_id: f.dossier_id, numero: f.numero, numeroLogiciel, missionId,
     maj: {
       statut: "emise", date_emission: aujourdhui,
-      echeance: portail ? null : delai != null && Number.isFinite(delai) ? decaler(aujourdhui, Math.max(0, delai)) : f.echeance ?? null,
-      details: { ...d, numero_logiciel: numeroLogiciel, emise_le: aujourdhui,
+      echeance: nonEnvoyee ? null : delai != null && Number.isFinite(delai) ? decaler(aujourdhui, Math.max(0, delai)) : f.echeance ?? null,
+      details: { ...d, ...(nonEnvoyee ? { envoi_mutuelle: "a_faire" } : {}), numero_logiciel: numeroLogiciel, emise_le: aujourdhui,
         ...(missionId ? { mission_facturation: missionId } : { confirmee_par: "opticien" }),
         ...(delivrance ? { portail: { ...objet(d.portail), date_delivrance: aujourdhui } } : {}) },
     },
@@ -163,8 +168,9 @@ export async function confirmerFacturesEmises(db: SupabaseClient, ownerId: strin
   // quand elle dit le même total et la même part mutuelle, sinon un écart à vérifier (jamais le total ni la part saisis)
   const controlees = await controlerFacturesSaisies(db, ownerId, dossierId).catch(() => 0);
   // Classement « À facturer sur les plateformes » de toute facture du logiciel que l'opticien doit déposer lui-même
-  // (règle de la fiche, portail sans robots, préparée sans envoyer), échéance retirée avant le dépôt, puis vérification
-  // que la facture est réellement dans la liste (lib/classement-portail-passage.ts). Jamais pour un arrêt de mission.
+  // (seulement : fiche « L'opticien facture lui-même sur le portail », ou portail sans robots), échéance retirée avant
+  // l'envoi, puis vérification que la facture est réellement dans la liste (lib/classement-portail-passage.ts). Jamais
+  // pour un arrêt de mission ni une facture « préparée sans envoyer » : celles-là restent à Miya (précision du 23/12).
   const classees = await classerFacturesPortail(db, ownerId, dossierId).catch(() => 0);
   return emises + retrouvees + completees + controlees + classees;
 }

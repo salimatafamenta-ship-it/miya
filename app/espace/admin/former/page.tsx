@@ -7,7 +7,8 @@ import { etapesDe } from "@/lib/taches-miya";
 import { formationTache, type EssaiCatalogue } from "@/lib/catalogue-miya";
 import { reponsesDeBase, type Carte, type Process } from "@/lib/cartes-plateformes";
 import { CATEGORIES } from "@/lib/categories-acces";
-import { SEP, type ActionNorme, type ChampNorme, type DonneesNorme, type FicheNorme, type GenreFiche, type GroupeParcours, type OuAction, type ParcoursNorme } from "@/lib/norme";
+import { viaDesLiens, type LienMutuellePlateforme } from "@/lib/via-mutuelle";
+import { type ActionNorme, type ChampNorme, type DonneesNorme, type FicheNorme, type GenreFiche, type GroupeParcours, type OuAction, type ParcoursNorme } from "@/lib/norme";
 import { quand, type Plan } from "../taches/[id]/Planification";
 import { TableauNorme } from "./TableauNorme";
 import "./former.css";
@@ -77,11 +78,18 @@ export default async function LaNorme({ searchParams }: { searchParams: Promise<
     const carte = cartes.find((c) => (genre === "plateforme" ? c.plateforme_id : c.mutuelle_id) === x.id);
     const reponses: Record<string, string> = carte ? { ...(reponsesDeBase(carte, process) as Record<string, string>) } : {};
     if (carte?.consignes?.trim()) reponses.consignes = carte.consignes;
-    if (genre === "mutuelle" && !reponses.via) {
-      const via = (l.data ?? []).filter((y) => y.mutuelle_id === x.id).map((y) => nomPlateforme.get(y.plateforme_id)).filter(Boolean);
-      if (via.length) reponses.via = via.join(SEP);
+    const confirmes = carte?.confirmes ?? [];
+    const perdues: string[] = [];
+    // « Par quelle plateforme » vide : les plateformes reliées dans le catalogue (lib/via-mutuelle.ts, comme le classement
+    // et les missions). Réponse confirmée puis effacée : c'est une proposition, signalée « Réponse perdue », à valider
+    if (genre === "mutuelle" && !reponses.via?.trim()) {
+      const via = viaDesLiens(x.id, (l.data ?? []) as LienMutuellePlateforme[], nomPlateforme);
+      if (via) {
+        reponses.via = via;
+        if (confirmes.includes("via")) perdues.push("via");
+      }
     }
-    return { id, nom: x.nom, genre, reponses, confirmes: carte?.confirmes ?? [], acces: resumeAcces(id), supprimable: false };
+    return { id, nom: x.nom, genre, reponses, confirmes, acces: resumeAcces(id), supprimable: false, ...(perdues.length ? { perdues } : {}) };
   };
   const fiches: FicheNorme[] = [
     ...propres.filter((x) => x.genre === "logiciel").map((x): FicheNorme => ({ id: `f:${x.id}`, nom: x.nom, genre: "logiciel", reponses: x.reponses ?? {}, confirmes: x.confirmes ?? [], acces: resumeAcces(`f:${x.id}`), supprimable: true })),

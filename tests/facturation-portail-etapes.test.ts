@@ -133,10 +133,15 @@ test("Facture préparée par Miya (« Facturer et télétransmettre ») sur une 
   assert.equal(e.maj.echeance, null);
   assert.equal((e.maj.details.portail as { date_delivrance: string }).date_delivrance, "2026-12-22");
   assert.equal(plateformeAFacturer({ statut: e.maj.statut, details: e.maj.details }), "Mercer Pro Santé");
-  // Facture ordinaire : l'échéance d'avant, décalée au jour de l'émission
-  const ordinaire = emissionDe({ id: "f2", numero: "F-2026-0002", dossier_id: "d1", date_emission: "2026-12-20", echeance: "2027-01-19", details: o }, "5439", "2026-12-22", "m2");
+  // Facture ordinaire dont l'envoi est noté : l'échéance d'avant, décalée au jour de l'émission
+  const ordinaire = emissionDe({ id: "f2", numero: "F-2026-0002", dossier_id: "d1", date_emission: "2026-12-20", echeance: "2027-01-19", details: { ...o, envoi_mutuelle: "envoyee" } }, "5439", "2026-12-22", "m2");
   assert.equal(ordinaire.maj.echeance, "2027-01-21");
   assert.equal(ordinaire.maj.details.portail, undefined);
+  // Rien ne dit l'envoi : « pas encore envoyée », sans échéance (le classement décidera si l'opticien la dépose)
+  const sansEnvoi = emissionDe({ id: "f3", numero: "F-2026-0003", dossier_id: "d1", date_emission: "2026-12-20", echeance: "2027-01-19", details: o }, "5440", "2026-12-22", "m2");
+  assert.equal(sansEnvoi.maj.echeance, null);
+  assert.equal(sansEnvoi.maj.details.envoi_mutuelle, "a_faire");
+  assert.equal(sansEnvoi.maj.details.transmission, undefined);
 });
 
 test("Ce que le robot lit d'une facture à facturer par l'opticien sur la plateforme : ni envoi, ni facturation sur le portail", () => {

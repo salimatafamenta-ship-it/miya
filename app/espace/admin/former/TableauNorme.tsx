@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { basculerPlanification } from "@/app/espace/actions";
 import {
-  champsDeFiche, estConfirme, estLibre, estPerdue, estVide, etatChamp, REPONSE_PERDUE, etatFicheChamps, GENRES_FICHE, lignes, PROPRE_PORTAIL, QUI_REPOND, SELON_CARTE, SEP, SEP_LIGNES,
+  champsDeFiche, estConfirme, estLibre, estPerdue, estVide, etatChamp, motPerdue, REPONSE_PERDUE, etatFicheChamps, GENRES_FICHE, lignes, PROPRE_PORTAIL, QUI_REPOND, SELON_CARTE, SEP, SEP_LIGNES,
   TYPES_CHAMP, valeur, type ActionNorme, type ChampNorme, type DonneesNorme, type Etat, type FicheNorme, type GenreFiche, type QuiRepond, type TypeChamp,
 } from "@/lib/norme";
 import { ajouterChamp, confirmerReponses, couperChamp, creerFiches, poserReponse, reglerChamp, retirerFiche, supprimerChamp } from "./actions";
@@ -409,7 +409,7 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
         const o = c.qui === "opticien", e = etatChamp(f, c);
         return {
           cle: c.cle, lab: c.nom, grp: c.onglet, L: o ? CHOIX : LOOK[e], on: etape === c.cle || (etape === "regl" && st.regl === c.cle),
-          etat: o ? CHOIX.mot : estPerdue(f, c) ? REPONSE_PERDUE : estLibre(c) && !valeur(f, c) ? "au fil de l’eau" : e === "pret" ? `${motQui(c.qui)} · confirmé` : e === "conf" ? `${motQui(c.qui)} · à confirmer` : (st.passe[fid] ?? {})[c.cle] ? "plus tard" : "à compléter",
+          etat: o ? CHOIX.mot : motPerdue(f, c) ?? (estLibre(c) && !valeur(f, c) ? "au fil de l’eau" : e === "pret" ? `${motQui(c.qui)} · confirmé` : e === "conf" ? `${motQui(c.qui)} · à confirmer` : (st.passe[fid] ?? {})[c.cle] ? "plus tard" : "à compléter"),
           pick: () => maj({ regl: c.cle, rg: null, corr: "", champ: "", champLab: "" }),
         };
       }),
@@ -440,13 +440,18 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
               const o = c.qui === "opticien", ok = estConfirme(f, c), cur = valeur(f, c);
               const perdue = estPerdue(f, c);
               const l = ligne(c.nom, o ? choixTxt(f, c) : cur ? lisible(c, cur) : perdue ? "Effacée par un ancien enregistrement : à ressaisir ou à retirer" : "Rien pour l’instant : à remplir au fil de l’eau",
-                o ? "choisie par l’opticien" : perdue ? REPONSE_PERDUE : !cur ? "au fil de l’eau" : ok ? `${motQui(c.qui)} · confirmé` : `${motQui(c.qui)} · à confirmer`, o, ok,
+                o ? "choisie par l’opticien" : motPerdue(f, c) ?? (!cur ? "au fil de l’eau" : ok ? `${motQui(c.qui)} · confirmé` : `${motQui(c.qui)} · à confirmer`), o, ok && !perdue,
                 o ? undefined : () => maj({ corr: c.cle, brouillon: c.type === "texte" && !optsDe(f, c).some((x) => cur.startsWith(x)) ? cur : "" }));
               return c.onglet && c.onglet !== pre[i - 1]?.onglet ? <Fragment key={c.cle}><p className="nm-rub" style={{ flex: "none" }}>{c.onglet}</p>{l}</Fragment> : l;
             })}
           </div>
           <button className="nm-btn nm-dark" disabled={enCours} style={{ flex: "none", alignSelf: "flex-start", marginTop: 12, minHeight: 50, padding: "11px 26px", fontSize: 15.5 }}
-            onClick={() => agir(async () => { await confirmerReponses(fid, pre.filter((c) => c.qui !== "opticien" && valeur(f, c)).map((c) => c.cle)); return { revoir: false }; })}>C’est bon, tout est juste</button>
+            onClick={() => agir(async () => {
+              const aConfirmer = pre.filter((c) => c.qui !== "opticien" && valeur(f, c));
+              // Une proposition pour une réponse perdue est écrite dans la fiche en la confirmant
+              await confirmerReponses(fid, aConfirmer.map((c) => c.cle), Object.fromEntries(aConfirmer.filter((c) => f.perdues?.includes(c.cle)).map((c) => [c.cle, valeur(f, c)])));
+              return { revoir: false };
+            })}>C’est bon, tout est juste</button>
         </div>
       );
     } else if (etape === "fin") {
@@ -579,7 +584,8 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
       const passer: [string, () => void] = enCorr ? ["Annuler la correction", () => maj({ corr: "" })] : ["Je ne sais pas encore, passer", () => passerVar(c.cle)];
       // Réponse perdue (effacée par un ancien enregistrement des habitudes de base) : à ressaisir, ou à retirer
       const perdue = estPerdue(f, c);
-      const avisPerdue = perdue ? `${REPONSE_PERDUE}. Elle avait été confirmée, puis effacée par un ancien enregistrement des habitudes de base. ` : "";
+      const avisPerdue = !perdue ? "" : cur ? `Réponse perdue. Elle avait été confirmée, puis effacée par un ancien enregistrement des habitudes de base : la réponse cochée est proposée d’après le catalogue, à valider ou à corriger. `
+        : `${REPONSE_PERDUE}. Elle avait été confirmée, puis effacée par un ancien enregistrement des habitudes de base. `;
       const retirer = perdue ? lien("Retirer cette réponse (plus de réponse pour cette fiche)", () => poser(c, "", "Réponse retirée.")) : null;
       const titre = `Fiche ${f.nom}${enCorr ? " · correction" : ` · encore ${pl(trous.length, "réponse")} à compléter`}`;
       const ph = exemple(c);

@@ -1,35 +1,41 @@
 // Classement dans « À facturer sur les plateformes » (demande de l'opticienne du 23/12 : une facture faite dans le
 // logiciel et à déposer par l'opticien sur le portail n'entrait pas toujours dans la liste).
 // UNE décision, partagée par l'enregistrement d'une facture, la fin de mission, le rattrapage des anciennes factures et
-// les contrôles (lib/classement-portail-passage.ts l'applique) : une facture faite dans le logiciel est « à déposer par
-// vous sur X » quand
+// les contrôles (lib/classement-portail-passage.ts l'applique).
+// Précision de l'opticienne (23/12, 19h20), qui prime : « les missions qui s'arrêtent et qui de base sont à facturer
+// par Miya sur la plateforme, c'est Miya qui facture, pas l'opticien, à part pour les plateformes où le robot ne passe
+// pas ». Une facture faite dans le logiciel est donc « à déposer par vous sur X » SEULEMENT quand
 //   - elle est émise dans le logiciel, envoi à la mutuelle pas fait (`details.envoi_mutuelle = "a_faire"`), ni annulée
 //     ni brouillon, et pas encore classée ;
-//   - ET Miya ne la déposera pas elle-même, par règle : la fiche de la plateforme (ou de la mutuelle qui a son propre
-//     portail) dit « L'opticien facture lui-même sur le portail » ; ou ce portail n'accepte pas les robots ; ou la
-//     facture a été préparée par Miya « sans envoyer » (elle attend l'accord de l'opticien) et l'organisme se facture
-//     sur un portail.
-// Un arrêt de mission (échec, arrêt, annulation, besoin d'aide) n'est JAMAIS une raison : c'est à Miya de reprendre
-// et de déposer elle-même (consigne de l'opticienne, 23/12 : « les arrêts de mission ne font pas partie des à facturer
-// par l'opticien »). Pendant qu'une mission de Miya est en route pour cette facture, rien n'est classé (pas de double
-// dépôt).
+//   - ET le robot ne passe pas sur ce portail : la fiche de la plateforme (ou de la mutuelle qui a son propre portail,
+//     ou de la seule plateforme par laquelle passe la mutuelle du dossier) dit « L'opticien facture lui-même sur le
+//     portail », ou ce portail n'accepte pas les robots (règle regleFacturationPortail, la même que celle des missions) ;
+//   - ET aucune mission de Miya en route pour cette facture ne risque de la déposer : une mission en route qui ne porte
+//     pas déjà cette règle (créée ou reprise avant le réglage) bloque le classement jusqu'à sa fin (pas de double dépôt).
+// Rien d'autre n'y fait entrer une facture : une mission arrêtée, échouée, annulée ou en pause, une facture « préparée
+// sans envoyer », un accès absent laissent la facture à Miya (le motif le dit, pour le rapport du rattrapage).
 // Toutes les plateformes et mutuelles : aucun nom n'est écrit ici, tout vient des fiches de « La norme » et du dossier.
 // Fonctions pures (sans base), utilisées par le site et par le robot ; testées dans tests/classement-portail.test.ts.
 import { estMissionFacturation, TRANSMISSION_PORTAIL_OPTICIEN, type MissionAFacturer } from "./facture-logiciel";
-import { memePlateforme, portailSansRobot, valeurFactureParOpticien, CLE_FACTURATION_PORTAIL, type CarteFacturationPortail, type ReglePortail } from "./facturation-portail";
+import { memePlateforme, portailSansRobot, regleDeMission, valeurFactureParOpticien, CLE_FACTURATION_PORTAIL, type CarteFacturationPortail, type ReglePortail } from "./facturation-portail";
 import { estSansEnvoi } from "./robot-garde";
-import { PROPRE_PORTAIL, SELON_CARTE } from "./norme";
+import { plateformesVia, plateformeUniqueVia } from "./via-mutuelle";
 import type { MentionAccord } from "./accord-facture";
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 const texte = (v: unknown) => (typeof v === "string" ? v.trim() : "");
-const sansAccent = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 /** Statuts d'une facture émise que rien n'a encore réglée : ni brouillon, ni annulée, ni payée. */
 export const STATUTS_A_DEPOSER = ["emise", "en_retard", "payee_partiel"];
 
-/** Une mission de Miya encore en route (pas finie) : tant qu'elle l'est, rien n'est classé pour sa facture. */
-export const MISSION_EN_ROUTE = ["en_attente", "a_valider", "en_cours", "prise_en_main", "pause_budget", "attente_document", "besoin_humain"];
+/**
+ * Une mission de Miya pas finie (en route, ou arrêtée en attendant l'opticien et qu'il peut reprendre) : tant qu'elle
+ * l'est sans connaître la règle du portail, rien n'est classé pour sa facture.
+ */
+export const MISSION_EN_ROUTE = ["en_attente", "a_valider", "en_cours", "prise_en_main", "pause_budget", "attente_document", "besoin_humain", "en_pause"];
+
+/** États d'envoi rendus par une mission qui dit avoir déposé la facture (preuve à vérifier) : jamais à redéposer. */
+const ENVOI_DIT = ["envoye", "envoi_a_verifier", "attente_verification"];
 
 /** Une facture telle que le passage la lit. */
 export type FactureAClasser = {
@@ -37,11 +43,17 @@ export type FactureAClasser = {
   date_emission?: string | null; echeance?: string | null; part_mutuelle?: unknown; details?: unknown;
 };
 
-/** Une mission du dossier telle que le passage la lit (sans son résultat ni ses instructions). */
+/** Une mission du dossier telle que le passage la lit (sans son résultat complet). */
 export type MissionDuDossier = MissionAFacturer & {
   id: string; owner_id?: string | null; dossier_id: string | null; statut: string;
   /** `donnees.sans_envoi` et `donnees.vente.mode` : « Préparer sans envoyer ». */
   sans_envoi?: unknown; vente_mode?: unknown;
+  /** `donnees.facturation_portail` : la règle que la mission porte (regleDeMission). */
+  regle_portail?: unknown;
+  /** Les instructions, lues seulement pour une mission en route sans règle dans ses données (regleDeMission). */
+  instructions?: string | null;
+  /** `resultat.etat_envoi` : ce que la mission dit de l'envoi. */
+  etat_envoi?: string | null;
   created_at?: string | null; updated_at?: string | null;
 };
 
@@ -51,24 +63,15 @@ export type FicheCatalogue = {
   url?: string | null; domaines?: readonly string[] | null;
 };
 
-/** Où déposer la facture : nom, identifiant de fiche (« p:… » ou « m:… »), comment il se facture. */
-export type Organisme = {
-  nom: string; fiche: string | null; genre: "plateforme" | "mutuelle";
-  /** « portail » : la facture se dépose sur un site ; « autre » : télétransmission, logiciel ou e-mail ; null : inconnu. */
-  mode: "portail" | "autre" | null;
-  /** Un portail est connu (une plateforme, ou une mutuelle avec son propre portail ou une adresse au catalogue). */
-  portailConnu: boolean;
-};
+/** Où déposer la facture : nom, identifiant de fiche (« p:… » ou « m:… ») quand il est connu. */
+export type Organisme = { nom: string; fiche: string | null; genre: "plateforme" | "mutuelle" };
 
-export type RaisonClassement = "opticien" | "sans_robot" | "preparee";
+export type RaisonClassement = "opticien" | "sans_robot";
 /** La raison telle que la note du dossier la dit. */
 export const RAISONS_CLASSEMENT: Record<RaisonClassement, string> = {
   opticien: "la fiche de ce portail dit que c'est vous qui facturez",
   sans_robot: "ce portail n'accepte pas les robots",
-  preparee: "préparée par Miya sans envoyer, pas encore déposée",
 };
-/** La mention de la ligne de la liste pour une facture préparée par Miya sans envoyer. */
-export const MENTION_PREPAREE = "Préparée par Miya, pas encore déposée";
 
 export type DecisionClassement =
   | { classer: true; plateforme: string; fiche: string | null; raison: RaisonClassement }
@@ -90,127 +93,108 @@ export function factureClassee(f: FactureAClasser): boolean {
   return !!f.dossier_id && STATUTS_A_DEPOSER.includes(f.statut) && d.envoi_mutuelle === "a_faire" && d.transmission === TRANSMISSION_PORTAIL_OPTICIEN;
 }
 
-/**
- * Comment l'organisme se facture, d'après sa fiche : « Qui facture sur le portail » réglé, puis « Comment le magasin est
- * payé de la part mutuelle » (reglement), puis « Ce qu'il faut envoyer après la facture » (facturation). null : inconnu.
- */
-export function modeFacturation(reponses: Record<string, unknown>): "portail" | "autre" | null {
-  const fp = texte(reponses[CLE_FACTURATION_PORTAIL]);
-  if (fp) return "portail";
-  for (const cle of ["reglement", "facturation"]) {
-    const v = reponses[cle];
-    const t = sansAccent(Array.isArray(v) ? v.map(String).join(" ") : texte(v));
-    if (!t) continue;
-    if (/\bportail|sur (son|le|leur) site|en ligne|depos|depot/.test(t)) return "portail";
-    if (/teletransmi|noemie|automatiquement|logiciel|e-?mail|courriel|par mail|courrier/.test(t)) return "autre";
-  }
-  return null;
-}
-
-/** « Par quelle plateforme passe cette mutuelle ? » (réponse `via`) : les plateformes nommées, son propre portail, « ça dépend ». */
-export function plateformesVia(reponses: Record<string, unknown>): { plateformes: string[]; propre: boolean; selon: boolean } {
-  const v = reponses.via;
-  const items = (Array.isArray(v) ? v.map(String) : texte(v).split(/\s*;\s*/)).map((x) => x.trim()).filter(Boolean);
-  const est = (x: string, y: string) => sansAccent(x) === sansAccent(y);
-  return {
-    plateformes: items.filter((x) => !est(x, PROPRE_PORTAIL) && !est(x, SELON_CARTE)),
-    propre: items.some((x) => est(x, PROPRE_PORTAIL)), selon: items.some((x) => est(x, SELON_CARTE)),
-  };
-}
-
 const ficheDe = (fiches: readonly FicheCatalogue[], nom: string, genre: FicheCatalogue["genre"]) =>
   fiches.find((f) => f.genre === genre && f.nom.trim().toLowerCase() === nom.trim().toLowerCase())
   ?? fiches.find((f) => f.genre === genre && memePlateforme(f.nom, nom));
 
-/** La seule plateforme par laquelle passe la mutuelle du dossier (réponse `via` de sa fiche), sinon null (aucune, plusieurs, « ça dépend »). */
-function plateformeViaMutuelle(mutuelle: string | undefined, fiches: readonly FicheCatalogue[]): string | null {
-  const fm = mutuelle ? ficheDe(fiches, mutuelle, "mutuelle") : undefined;
-  if (!fm) return null;
-  const via = plateformesVia(fm.reponses);
-  return !via.selon && !via.propre && via.plateformes.length === 1 ? via.plateformes[0] : null;
-}
-
 /**
- * Les noms qui décident de la règle « Qui facture sur le portail » (regleFacturationPortail) : ceux du dossier ; si le
- * dossier ne nomme aucune plateforme, la plateforme par laquelle passe sa mutuelle (réponse `via`, une seule).
- */
-export function nomsPourRegle(noms: { plateformes: readonly string[]; mutuelles: readonly string[] }, fiches: readonly FicheCatalogue[]) {
-  if (noms.plateformes.length) return { plateformes: [...noms.plateformes], mutuelles: [...noms.mutuelles] };
-  const via = plateformeViaMutuelle(noms.mutuelles[0], fiches);
-  return { plateformes: via ? [via] : [], mutuelles: [...noms.mutuelles] };
-}
-
-/**
- * Où se dépose la facture du dossier : la plateforme que le dossier nomme ; sinon la plateforme par laquelle passe sa
- * mutuelle (une seule, réponse `via`) ; sinon la mutuelle elle-même (son propre portail). null : rien n'est nommé, ou
+ * Où se dépose la facture du dossier (pour dire où Miya l'enverra, ou où l'opticien la déposera) : la plateforme que
+ * le dossier nomme ; sinon la seule plateforme par laquelle passe sa mutuelle (réponse `via`, complétée par les liens
+ * du catalogue : lib/via-mutuelle.ts) ; sinon la mutuelle elle-même (son propre portail). null : rien n'est nommé, ou
  * la mutuelle passe par plusieurs plateformes (« ça dépend de la carte ») : Miya ne choisit pas à la place du dossier.
  */
 export function organismeDuDossier(noms: { plateformes: readonly string[]; mutuelles: readonly string[] }, fiches: readonly FicheCatalogue[]): Organisme | null {
   const plateforme = (nom: string): Organisme => {
     const f = ficheDe(fiches, nom, "plateforme");
-    return { nom: f?.nom ?? nom.trim(), fiche: f ? `p:${f.id}` : null, genre: "plateforme", mode: f ? modeFacturation(f.reponses) : null, portailConnu: true };
+    return { nom: f?.nom ?? nom.trim(), fiche: f ? `p:${f.id}` : null, genre: "plateforme" };
   };
   if (noms.plateformes[0]) return plateforme(noms.plateformes[0]);
   const mutuelle = noms.mutuelles[0];
   if (!mutuelle) return null;
   const fm = ficheDe(fiches, mutuelle, "mutuelle");
-  if (!fm) return { nom: mutuelle.trim(), fiche: null, genre: "mutuelle", mode: null, portailConnu: false };
+  if (!fm) return { nom: mutuelle.trim(), fiche: null, genre: "mutuelle" };
+  const seule = plateformeUniqueVia(fm.reponses);
+  if (seule) return plateforme(seule);
   const via = plateformesVia(fm.reponses);
-  if (!via.selon && !via.propre && via.plateformes.length === 1) return plateforme(via.plateformes[0]);
   if (via.selon || via.plateformes.length > 1) return null;
-  return { nom: fm.nom, fiche: `m:${fm.id}`, genre: "mutuelle", mode: modeFacturation(fm.reponses),
-    portailConnu: via.propre || !!texte(fm.url) || !!fm.domaines?.length };
+  return { nom: fm.nom, fiche: `m:${fm.id}`, genre: "mutuelle" };
 }
 
-/** L'identifiant de fiche (« p:… » ou « m:… ») de la carte qui porte la règle, quand il est connu. */
+/** L'identifiant de fiche (« p:… » ou « m:… ») de la carte « opticien » qui porte la règle, quand il est connu. */
 export function ficheDeLaRegle(r: ReglePortail, cartes: readonly CarteFacturationPortail[]): string | null {
-  const c = cartes.filter((x) => valeurFactureParOpticien(objet(x.reponses)[CLE_FACTURATION_PORTAIL]))
-    .find((x) => (portailSansRobot(r) ? !!x.mutuelle_id && !x.plateforme_id : !!x.plateforme_id) && memePlateforme(x.nom, r.plateforme))
-    ?? cartes.find((x) => memePlateforme(x.nom, r.plateforme));
+  const opticien = cartes.filter((x) => valeurFactureParOpticien(objet(x.reponses)[CLE_FACTURATION_PORTAIL]));
+  const c = opticien.find((x) => (portailSansRobot(r) ? !!x.mutuelle_id && !x.plateforme_id : !!x.plateforme_id) && memePlateforme(x.nom, r.plateforme))
+    ?? opticien.find((x) => memePlateforme(x.nom, r.plateforme));
   return c?.plateforme_id ? `p:${c.plateforme_id}` : c?.mutuelle_id ? `m:${c.mutuelle_id}` : null;
 }
 
 /** « Préparer sans envoyer » sur cette mission (lib/robot-garde.ts, estSansEnvoi). */
 export const missionSansEnvoi = (m: MissionDuDossier) => estSansEnvoi({ sans_envoi: m.sans_envoi, vente: { mode: m.vente_mode } });
 
+const memeMagasin = (m: MissionDuDossier, f: FactureAClasser) => !m.owner_id || !f.owner_id || m.owner_id === f.owner_id;
+
 /** La mission qui a fait la facture (`details.mission_id`, ou `details.mission_facturation` d'une facture préparée). */
 export function missionDeLaFacture(f: FactureAClasser, missions: readonly MissionDuDossier[]): MissionDuDossier | null {
   const d = objet(f.details);
   const id = texte(d.mission_id) || texte(d.mission_facturation);
-  return id ? missions.find((m) => m.id === id && (!m.owner_id || !f.owner_id || m.owner_id === f.owner_id)) ?? null : null;
+  return id ? missions.find((m) => m.id === id && memeMagasin(m, f)) ?? null : null;
 }
 
-/** Une mission de Miya est-elle en route pour faire ou déposer cette facture (sa mission, ou une facturation du dossier) ? */
-export function missionEnRoute(f: FactureAClasser, missions: readonly MissionDuDossier[]): boolean {
+/** Les missions de Miya pas finies qui peuvent faire ou déposer cette facture (sa mission, ou une facturation du dossier). */
+export function missionsEnRoute(f: FactureAClasser, missions: readonly MissionDuDossier[]): MissionDuDossier[] {
   const sienne = missionDeLaFacture(f, missions);
-  return missions.some((m) => m.dossier_id === f.dossier_id && (!m.owner_id || !f.owner_id || m.owner_id === f.owner_id)
+  return missions.filter((m) => m.dossier_id === f.dossier_id && memeMagasin(m, f)
     && MISSION_EN_ROUTE.includes(m.statut) && (m.id === sienne?.id || estMissionFacturation(m)));
+}
+
+/** Une mission de Miya est-elle en route pour faire ou déposer cette facture ? */
+export const missionEnRoute = (f: FactureAClasser, missions: readonly MissionDuDossier[]) => missionsEnRoute(f, missions).length > 0;
+
+/**
+ * La mission porte-t-elle déjà la règle de ce portail (dans ses données ou ses instructions) ? Alors elle ne le
+ * facturera pas : Miya s'arrête avant « Facturer » sur ce portail, ou ne l'ouvre pas du tout.
+ */
+export function missionPorteLaRegle(m: MissionDuDossier, regle: ReglePortail): boolean {
+  const r = regleDeMission({ facturation_portail: m.regle_portail }, m.instructions ?? null);
+  if (!r) return false;
+  return [r.plateforme, ...r.noms].some((n) => memePlateforme(n, regle.plateforme) || regle.noms.some((x) => memePlateforme(n, x)));
+}
+
+/** La dernière mission de facturation du dossier (la sienne d'abord) : pour dire pourquoi la facture reste à Miya. */
+function derniereFacturation(f: FactureAClasser, missions: readonly MissionDuDossier[]): MissionDuDossier | null {
+  const sienne = missionDeLaFacture(f, missions);
+  if (sienne) return sienne;
+  return [...missions].filter((m) => m.dossier_id === f.dossier_id && memeMagasin(m, f) && estMissionFacturation(m))
+    .sort((a, b) => texte(b.updated_at ?? b.created_at).localeCompare(texte(a.updated_at ?? a.created_at)))[0] ?? null;
+}
+
+/** Pourquoi une facture sans règle « opticien » reste à Miya (jamais « à déposer par vous »). */
+function motifMiya(f: FactureAClasser, missions: readonly MissionDuDossier[], organisme: Organisme | null): string {
+  const sur = organisme ? ` sur ${organisme.nom}` : "";
+  if (missionEnRoute(f, missions)) return `à Miya${sur} : une de ses missions est en route ou attend une réponse pour cette facture`;
+  const m = derniereFacturation(f, missions);
+  if (m && missionSansEnvoi(m)) return `à envoyer par Miya${sur} : préparée sans envoyer, l'envoi se confie à Miya (« Envoyer » dans le dossier)`;
+  if (m && m.statut === "terminee" && ENVOI_DIT.includes(texte(m.etat_envoi))) return `Miya dit l'avoir envoyée${sur} : envoi à vérifier, pas à déposer par vous`;
+  if (m && ["echec", "annulee"].includes(m.statut)) return `à envoyer par Miya${sur} : sa mission s'est arrêtée, elle est à relancer (jamais à déposer par vous)`;
+  return `à envoyer par Miya${sur} : aucune règle ne laisse ce portail à l'opticien`;
 }
 
 /**
  * La décision pour une facture : à déposer par l'opticien sur un portail (avec où et pourquoi), ou non (avec le motif,
- * pour le rapport du rattrapage). `regle` : la règle « Qui facture sur le portail » trouvée pour le dossier
- * (regleFacturationPortail avec nomsPourRegle) ; `organisme` : organismeDuDossier ; `ficheRegle` : ficheDeLaRegle.
+ * pour le rapport du rattrapage). `regle` : la règle « Qui facture sur le portail » du dossier, telle que les missions
+ * la reçoivent (regleFacturationPortail) ; `organisme` : organismeDuDossier (seulement pour le motif) ; `ficheRegle` :
+ * ficheDeLaRegle.
  */
 export function decisionClassement(f: FactureAClasser, c: {
-  regle: ReglePortail | null; ficheRegle?: string | null; organisme: Organisme | null; missions: readonly MissionDuDossier[];
+  regle: ReglePortail | null; ficheRegle?: string | null; organisme?: Organisme | null; missions: readonly MissionDuDossier[];
 }): DecisionClassement {
   if (!factureAClasser(f)) return { classer: false, motif: "déjà classée, déjà déposée, annulée, ou pas faite dans le logiciel" };
-  if (c.regle) {
-    return { classer: true, plateforme: c.regle.plateforme, fiche: c.ficheRegle ?? null, raison: portailSansRobot(c.regle) ? "sans_robot" : "opticien" };
+  if (!c.regle) return { classer: false, motif: motifMiya(f, c.missions, c.organisme ?? null) };
+  // Une mission en route qui ne connaît pas la règle pourrait encore déposer la facture : rien tant qu'elle n'est pas finie
+  if (missionsEnRoute(f, c.missions).some((m) => !missionPorteLaRegle(m, c.regle as ReglePortail))) {
+    return { classer: false, motif: `une mission de Miya est en route pour cette facture sans connaître la règle de ${c.regle.plateforme} : rien n'est classé avant sa fin (pas de double dépôt)` };
   }
-  if (missionEnRoute(f, c.missions)) return { classer: false, motif: "une mission de Miya est en route pour cette facture" };
-  const m = missionDeLaFacture(f, c.missions);
-  if (m && missionSansEnvoi(m)) {
-    if (!c.organisme) return { classer: false, motif: "préparée sans envoyer, mais la plateforme où la déposer n'est pas connue" };
-    const surPortail = c.organisme.mode === "portail" || (c.organisme.mode == null && c.organisme.portailConnu);
-    if (!surPortail) return { classer: false, motif: `préparée sans envoyer, mais ${c.organisme.nom} ne se facture pas sur un portail` };
-    return { classer: true, plateforme: c.organisme.nom, fiche: c.organisme.fiche, raison: "preparee" };
-  }
-  if (m && ["echec", "besoin_humain", "annulee"].includes(m.statut)) {
-    return { classer: false, motif: "mission arrêtée : c'est à Miya de reprendre et de déposer (pas à vous)" };
-  }
-  return { classer: false, motif: "Miya envoie elle-même cette facture (aucune règle ne la laisse à l'opticien)" };
+  return { classer: true, plateforme: c.regle.plateforme, fiche: c.ficheRegle ?? null, raison: portailSansRobot(c.regle) ? "sans_robot" : "opticien" };
 }
 
 /** Ce qui est écrit sur la facture classée : `details` complétés (rien n'est retiré) et plus d'échéance avant le dépôt. */
@@ -233,7 +217,7 @@ export function majClassement(f: FactureAClasser, d: Extract<DecisionClassement,
   };
 }
 
-/** La facture a-t-elle déjà eu sa note de classement (classée une première fois, puis reprise par Miya) ? */
+/** La facture a-t-elle déjà eu sa note de classement (classée une première fois, puis remise à Miya) ? */
 export const noteDejaEcrite = (f: FactureAClasser) => objet(objet(f.details).classement).note === true;
 
 const majuscule = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -245,19 +229,25 @@ export function noteClassement(numero: string, d: Extract<DecisionClassement, { 
 }
 
 /**
- * Une facture classée « préparée sans envoyer » dont l'opticien a confié l'envoi à Miya (sa mission repart, sans
- * « Préparer sans envoyer ») : elle sort de la liste pendant que Miya dépose (pas de double dépôt). Les `details` sans
- * `transmission` ni `portail`, la trace du classement gardée ; null : rien à changer.
+ * Une facture classée par ce classement (`details.classement.par = "miya"`) qui n'a plus de raison d'être dans la liste
+ * de l'opticien : classée « préparée sans envoyer » (raison retirée le 23/12), ou dont le portail n'est plus réglé
+ * « l'opticien facture lui-même » (`regleActuelle` nulle). Elle est remise à Miya : `details` sans `transmission` ni
+ * `portail`, la trace du classement gardée. Jamais une facture classée autrement (fin de mission avec la règle,
+ * bouton de l'opticien) ni déjà déposée. null : rien à changer. L'appelant ne l'applique que si toutes les fiches ont
+ * été lues (une lecture en échec ne retire jamais une règle).
  */
-export function declassement(f: FactureAClasser, missions: readonly MissionDuDossier[], quand: string): Record<string, unknown> | null {
+export function declassement(f: FactureAClasser, regleActuelle: ReglePortail | null, quand: string): Record<string, unknown> | null {
   const d = objet(f.details);
   const cl = objet(d.classement);
-  if (cl.raison !== "preparee" || cl.par !== "miya" || d.transmission !== TRANSMISSION_PORTAIL_OPTICIEN || d.envoi_mutuelle !== "a_faire") return null;
-  const m = missionDeLaFacture(f, missions);
-  if (!m || !MISSION_EN_ROUTE.includes(m.statut) || missionSansEnvoi(m)) return null;
+  if (cl.par !== "miya" || d.transmission !== TRANSMISSION_PORTAIL_OPTICIEN || d.envoi_mutuelle !== "a_faire" || !STATUTS_A_DEPOSER.includes(f.statut)) return null;
+  if (cl.raison !== "preparee" && regleActuelle) return null;
   const { transmission: _t, portail: _p, ...reste } = d;
-  return { ...reste, classement: { ...cl, retiree_le: quand, retiree_car: "envoi confié à Miya" } };
+  return { ...reste, classement: { ...cl, retiree_le: quand, retiree_car: cl.raison === "preparee" ? "préparée sans envoyer : à envoyer par Miya" : "plus réglée « l'opticien facture lui-même » : à envoyer par Miya" } };
 }
+
+/** La note du dossier quand une facture est remise à Miya (une seule fois). */
+export const noteRemiseAMiya = (numero: string, plateforme: string) =>
+  `Facture n° ${numero} : retirée de « À facturer sur les plateformes ». ${plateforme ? `${plateforme} est facturée par Miya` : "Ce portail est facturé par Miya"} : c'est Miya qui l'envoie, pas vous.`;
 
 /** La phrase de la tâche quand une facture qui doit être dans la liste n'y est pas (même titre : pas de doublon). */
 export const titreAbsenceListe = (numero: string, plateforme: string) =>

@@ -52,8 +52,9 @@ test("préparation : la facture est insérée en brouillon et le dossier garde s
   assert.ok(!appels.some((a) => a.table === "dossiers" && a.op === "update"));
   assert.ok(!appels.some((a) => a.op === "delete"));
   // Les lectures sont limitées au magasin (sauf le catalogue commun de la créatrice : « Qui facture sur le portail »,
-  // pour les plateformes et pour les mutuelles qui ont leur propre portail, seulement les entrées sans magasin)
-  const catalogue = ["cartes_catalogue", "plateformes_tp", "mutuelles"];
+  // pour les plateformes et pour les mutuelles qui ont leur propre portail, seulement les entrées sans magasin, et les
+  // liens mutuelle → plateforme, qui ne servent que pour les mutuelles du catalogue)
+  const catalogue = ["cartes_catalogue", "plateformes_tp", "mutuelles", "mutuelle_plateformes"];
   for (const a of appels.filter((x) => x.op === "select" && !catalogue.includes(x.table))) assert.equal(filtre(a, "owner_id"), "o1", a.table);
   for (const a of appels.filter((x) => x.op === "select" && ["plateformes_tp", "mutuelles"].includes(x.table))) assert.equal(filtre(a, "owner_id"), null, a.table);
   // Dossier sans plateforme réglée « L'opticien » : la facture d'avant, avec son échéance

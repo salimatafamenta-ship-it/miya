@@ -5,23 +5,30 @@
 // mission de facturation (lib/facture-fin-mission.ts) ; aussi juste après « Facture déjà faite dans le logiciel ».
 // - Ne crée jamais de facture : mise à jour de la ligne existante, seulement si elle est toujours dans l'état lu.
 // - Idempotent : une facture déjà classée ou déjà déposée n'est jamais modifiée ; une seule note par facture.
+// - Une facture classée : ses missions de facturation arrêtées sont réglées comme avec le bouton « Facturé sur le
+//   logiciel, pas sur la plateforme » (reglerMissionsFacturationSurPlateforme : plus de « Reprendre », tâches fermées).
+// - Une facture classée par ce passage dont le portail n'est plus réglé « l'opticien facture lui-même » (ou classée
+//   « préparée sans envoyer ») est remise à Miya, seulement sur une lecture complète des fiches.
 // - Pas de suivi du paiement avant le dépôt : une facture « envoi à faire » perd son échéance (rien d'autre ne change).
-// - Après le classement, la liste est relue avec la même condition que la page (lireAFacturer) : une facture qui doit y
-//   être et n'y est pas est classée de nouveau ; si elle n'y est toujours pas, le dossier le dit (note), une tâche est
-//   créée pour l'opticien (sans doublon) et le résultat de la mission qui l'a faite le dit.
+// - Après le classement, la liste est relue avec la même condition que la page (lireAFacturer) pour chaque facture
+//   classée du passage (classée maintenant ou avant) : une facture qui doit y être et n'y est pas est classée de
+//   nouveau ; si elle n'y est toujours pas, le dossier le dit (note), une tâche est créée pour l'opticien (sans doublon)
+//   et le résultat de la mission qui l'a faite le dit.
 // Chaque lecture et chaque écriture restent limitées au magasin de la facture (owner_id), y compris avec la clé serveur.
 // Pas d'import serveur Next : le robot l'utilise aussi. Testé dans tests/classement-portail-passage.test.ts.
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { chargerFacturationPortail } from "./cartes-plateformes";
+import { cartesCompletes, chargerFacturationPortail } from "./cartes-plateformes";
 import { nomsDuDossier, type PecMission } from "./contexte-dossier";
-import { accordPropose, memePlateforme, regleFacturationPortail, type CarteFacturationPortail } from "./facturation-portail";
+import { accordPropose, memePlateforme, regleFacturationPortail, type CarteFacturationPortail, type ReglePortail } from "./facturation-portail";
 import { TRANSMISSION_PORTAIL_OPTICIEN } from "./facture-logiciel";
 import { mentionAccord, montantAccordeDuDossier, partMutuelleFacture, type MentionAccord } from "./accord-facture";
 import {
-  declassement, decisionClassement, factureAClasser, factureClassee, ficheDeLaRegle, majClassement, MENTION_PREPAREE, missionDeLaFacture,
-  noteClassement, noteDejaEcrite, nomsPourRegle, organismeDuDossier, STATUTS_A_DEPOSER, titreAbsenceListe,
+  declassement, decisionClassement, factureAClasser, factureClassee, ficheDeLaRegle, majClassement, missionDeLaFacture,
+  MISSION_EN_ROUTE, noteClassement, noteDejaEcrite, noteRemiseAMiya, organismeDuDossier, STATUTS_A_DEPOSER, titreAbsenceListe,
   type DecisionClassement, type FactureAClasser, type FicheCatalogue, type MissionDuDossier,
 } from "./classement-portail";
+import { viaDeLaMutuelle, type LienMutuellePlateforme } from "./via-mutuelle";
+import { reglerMissionsFacturationSurPlateforme } from "./missions-reglees";
 import { creerTache } from "./taches-ecriture";
 
 type Db = SupabaseClient;
@@ -47,24 +54,37 @@ const ETAT_LU = ["envoi_mutuelle", "envoyee_le", "montant_a_completer", "montant
 const enTexte = (v: unknown): string | null | undefined =>
   v == null ? null : typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : undefined;
 
-/** Les fiches du catalogue commun (plateformes et mutuelles) avec leurs réponses. null : lecture impossible. */
+/**
+ * Les fiches du catalogue commun (plateformes et mutuelles) avec leurs réponses. « Par quelle plateforme passe cette
+ * mutuelle ? » vide : les plateformes reliées dans le catalogue (lib/via-mutuelle.ts), comme La norme et l'inscription.
+ * null : lecture impossible.
+ */
 export async function chargerFichesCatalogue(db: Db): Promise<FicheCatalogue[] | null> {
   try {
-    const [c, p, m] = await Promise.all([
+    const [c, p, m, l] = await Promise.all([
       db.from("cartes_catalogue").select("plateforme_id, mutuelle_id, reponses"),
       db.from("plateformes_tp").select("id, nom").is("owner_id", null),
       db.from("mutuelles").select("id, nom, url, domaines").is("owner_id", null),
+      db.from("mutuelle_plateformes").select("mutuelle_id, plateforme_id"),
     ]);
-    if (c.error || p.error || m.error) return null;
+    if (c.error || p.error || m.error || l.error) return null;
     const reponses = new Map<string, Record<string, unknown>>();
     for (const x of (c.data ?? []) as { plateforme_id: string | null; mutuelle_id: string | null; reponses: unknown }[]) {
       const id = x.plateforme_id ?? x.mutuelle_id;
       if (id) reponses.set(id, objet(x.reponses));
     }
+    const plateformes = (p.data ?? []) as { id: string; nom: string }[];
+    const nomPlateforme = new Map(plateformes.map((x) => [x.id, String(x.nom ?? "")]));
+    const liens = (l.data ?? []) as LienMutuellePlateforme[];
+    const avecVia = (id: string) => {
+      const r = reponses.get(id) ?? {};
+      const via = viaDeLaMutuelle(r, id, liens, nomPlateforme);
+      return via ? { ...r, via } : r;
+    };
     return [
-      ...((p.data ?? []) as { id: string; nom: string }[]).map((x): FicheCatalogue => ({ id: x.id, genre: "plateforme", nom: String(x.nom ?? ""), reponses: reponses.get(x.id) ?? {} })),
+      ...plateformes.map((x): FicheCatalogue => ({ id: x.id, genre: "plateforme", nom: String(x.nom ?? ""), reponses: reponses.get(x.id) ?? {} })),
       ...((m.data ?? []) as { id: string; nom: string; url?: string | null; domaines?: string[] | null }[])
-        .map((x): FicheCatalogue => ({ id: x.id, genre: "mutuelle", nom: String(x.nom ?? ""), reponses: reponses.get(x.id) ?? {}, url: x.url ?? null, domaines: x.domaines ?? null })),
+        .map((x): FicheCatalogue => ({ id: x.id, genre: "mutuelle", nom: String(x.nom ?? ""), reponses: avecVia(x.id), url: x.url ?? null, domaines: x.domaines ?? null })),
     ].filter((f) => f.nom.trim());
   } catch { return null; }
 }
@@ -76,7 +96,14 @@ type DossierLu = { id: string; owner_id: string | null; champs?: unknown };
 type Contexte = {
   dossiers: Map<string, DossierLu>; pecs: PecLue[]; missions: MissionDuDossier[];
   cartes: CarteFacturationPortail[]; fiches: FicheCatalogue[];
+  /** Toutes les fiches ont été lues (mutuelles et liens compris) : seule condition pour remettre une facture à Miya. */
+  complet: boolean;
 };
+
+/** Colonnes lues d'une mission : son statut, sa règle de portail, ce qu'elle dit de l'envoi, « Préparer sans envoyer ». */
+const COLONNES_MISSION = "id, owner_id, dossier_id, statut, type, titre, created_at, updated_at, sans_envoi:donnees->sans_envoi, "
+  + "vente_mode:donnees->vente->>mode, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, "
+  + "vente_point:donnees->vente->point->>id, regle_portail:donnees->facturation_portail, etat_envoi:resultat->>etat_envoi";
 
 async function lireContexte(db: Db, ownerId: string | null, factures: readonly FactureAClasser[]): Promise<Contexte | null> {
   const ids = [...new Set(factures.map((f) => f.dossier_id).filter((x): x is string => !!x))];
@@ -87,23 +114,35 @@ async function lireContexte(db: Db, ownerId: string | null, factures: readonly F
     const paquet = ids.slice(i, i + 100);
     let qd = db.from("dossiers").select("id, owner_id, champs").in("id", paquet);
     let qp = db.from("prises_en_charge").select("owner_id, dossier_id, organisme, plateforme, numero_pec, statut, montant_accorde, created_at").in("dossier_id", paquet);
-    let qm = db.from("missions")
-      .select("id, owner_id, dossier_id, statut, type, titre, created_at, updated_at, sans_envoi:donnees->sans_envoi, vente_mode:donnees->vente->>mode, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, vente_point:donnees->vente->point->>id")
-      .in("dossier_id", paquet);
+    let qm = db.from("missions").select(COLONNES_MISSION).in("dossier_id", paquet);
     if (ownerId) { qd = qd.eq("owner_id", ownerId); qp = qp.eq("owner_id", ownerId); qm = qm.eq("owner_id", ownerId); }
     const [d, p, m] = await Promise.all([qd, qp, qm.order("updated_at", { ascending: false }).limit(1000)]);
     if (d.error || p.error || m.error) return null;
     for (const x of (d.data ?? []) as DossierLu[]) dossiers.set(`${x.owner_id}|${x.id}`, x);
     pecs.push(...((p.data ?? []) as PecLue[]));
-    missions.push(...((m.data ?? []) as MissionDuDossier[]));
+    missions.push(...((m.data ?? []) as unknown as MissionDuDossier[]));
+  }
+  // Mission en route sans règle dans ses données : la règle peut être dans ses instructions (regleDeMission)
+  const aRelire = missions.filter((m) => MISSION_EN_ROUTE.includes(m.statut) && !m.regle_portail).map((m) => m.id);
+  for (let i = 0; i < aRelire.length; i += 100) {
+    let qi = db.from("missions").select("id, owner_id, instructions").in("id", aRelire.slice(i, i + 100));
+    if (ownerId) qi = qi.eq("owner_id", ownerId);
+    const { data, error } = await qi;
+    if (error) return null;
+    for (const x of (data ?? []) as { id: string; owner_id: string | null; instructions: string | null }[]) {
+      const m = missions.find((y) => y.id === x.id && (!y.owner_id || y.owner_id === x.owner_id));
+      if (m) m.instructions = x.instructions ?? null;
+    }
   }
   const [cartes, fiches] = await Promise.all([chargerFacturationPortail(db), chargerFichesCatalogue(db)]);
   if (!cartes || !fiches) return null;
-  return { dossiers, pecs, missions, cartes, fiches };
+  return { dossiers, pecs, missions, cartes, fiches, complet: cartesCompletes(cartes) };
 }
 
-/** Ce que le passage sait d'une facture : la décision, et ce qu'il faut pour l'écrire. */
-type Examen = { f: FactureAClasser; decision: DecisionClassement; pecs: PecLue[]; champs: unknown; missions: MissionDuDossier[] };
+/** Ce que le passage sait d'une facture : la règle du dossier, la décision, et ce qu'il faut pour l'écrire. */
+type Examen = {
+  f: FactureAClasser; regle: ReglePortail | null; decision: DecisionClassement; pecs: PecLue[]; champs: unknown; missions: MissionDuDossier[];
+};
 
 function examiner(f: FactureAClasser, ctx: Contexte): Examen | null {
   const dossier = ctx.dossiers.get(`${f.owner_id}|${f.dossier_id}`);
@@ -113,12 +152,12 @@ function examiner(f: FactureAClasser, ctx: Contexte): Examen | null {
     .sort((a, b) => texte(b.created_at).localeCompare(texte(a.created_at)));
   const missions = ctx.missions.filter((m) => m.dossier_id === f.dossier_id && (!m.owner_id || m.owner_id === f.owner_id));
   const noms = nomsDuDossier(dossier.champs, pecs[0] ?? null);
-  // La règle telle que le reste de Miya la lit pour ce dossier ; sinon celle de la plateforme par laquelle passe sa mutuelle
-  const regle = regleFacturationPortail(noms, ctx.cartes) ?? regleFacturationPortail(nomsPourRegle(noms, ctx.fiches), ctx.cartes);
+  // La règle telle que les missions la reçoivent pour ce dossier (plateforme nommée, ou seule plateforme de la mutuelle)
+  const regle = regleFacturationPortail(noms, ctx.cartes);
   const decision = decisionClassement(f, {
     regle, ficheRegle: regle ? ficheDeLaRegle(regle, ctx.cartes) : null, organisme: organismeDuDossier(noms, ctx.fiches), missions,
   });
-  return { f, decision, pecs, champs: dossier.champs, missions };
+  return { f, regle, decision, pecs, champs: dossier.champs, missions };
 }
 
 /** La mention « accord = facture » d'une facture classée sur `plateforme` (lib/accord-facture.ts). */
@@ -143,6 +182,23 @@ async function ecrireClassement(db: Db, e: Examen, quand: string): Promise<boole
   const { data, error } = await q.select("id");
   if (error || !Array.isArray(data) || !data.length) return false;
   if (!noteDejaEcrite(f)) await noterUneFois(db, f.owner_id, f.dossier_id, noteClassement(f.numero, decision, mentionDe(e, decision.plateforme)));
+  // Comme le bouton « Facturé sur le logiciel, pas sur la plateforme » : les missions de facturation arrêtées de cette
+  // facture sont réglées (plus de « Reprendre » ni de blocage, tâches fermées) ; la prochaine action est le dépôt
+  await reglerMissionsFacturationSurPlateforme(db, f.owner_id, f.dossier_id, { numero: f.numero, plateforme: decision.plateforme }).catch(() => 0);
+  return true;
+}
+
+/**
+ * Remet à Miya une facture classée par ce passage qui n'a plus à être dans la liste de l'opticien (declassement) :
+ * seulement si elle est toujours dans l'état lu ; une note, une fois. Rend vrai si la ligne a été écrite.
+ */
+async function remettreAMiya(db: Db, f: FactureAClasser, details: Record<string, unknown>): Promise<boolean> {
+  if (!f.owner_id || !f.dossier_id) return false;
+  const { data, error } = await db.from("factures").update({ details }).eq("id", f.id).eq("owner_id", f.owner_id).eq("statut", f.statut)
+    .eq("details->>transmission", TRANSMISSION_PORTAIL_OPTICIEN).eq("details->>envoi_mutuelle", "a_faire").eq("details->classement->>par", "miya")
+    .select("id");
+  if (error || !Array.isArray(data) || !data.length) return false;
+  await noterUneFois(db, f.owner_id, f.dossier_id, noteRemiseAMiya(f.numero, texte(objet(objet(f.details).portail).plateforme)));
   return true;
 }
 
@@ -171,7 +227,8 @@ async function signalerAbsence(db: Db, e: Examen, plateforme: string): Promise<v
   const { f } = e;
   if (!f.owner_id || !f.dossier_id) return;
   const titre = titreAbsenceListe(f.numero, plateforme);
-  const message = `${titre}. Miya n'a pas pu l'y classer : déposez-la vous-même sur ${plateforme}, puis cliquez sur « Facturé sur ${plateforme} » dans le dossier.`;
+  const message = `${titre}. Miya n'a pas pu l'y classer : déposez-la vous-même sur ${plateforme}. Dans le dossier, cliquez sur `
+    + `« Facturé sur le logiciel, pas sur la plateforme », puis, une fois déposée, sur « Facturé sur ${plateforme} ».`;
   const tache = await creerTache(db, f.owner_id, {
     titre, type: "autre", source: "agent", dossier_id: f.dossier_id, facture_id: f.id,
     detail: message, lien: { facture_id: f.id, page: "/espace/facturer-plateformes" },
@@ -185,6 +242,10 @@ async function signalerAbsence(db: Db, e: Examen, plateforme: string): Promise<v
   await db.from("missions").update({ resultat: { ...objet(m.resultat), liste_a_facturer: { present: false, facture: f.numero, plateforme, message } } })
     .eq("id", mission.id).eq("owner_id", f.owner_id);
 }
+
+/** Une facture relue doit-elle toujours être dans la liste (classée, ou à classer après une écriture perdue) ? */
+const aSuivre = (f: FactureAClasser) => STATUTS_A_DEPOSER.includes(f.statut) && objet(f.details).envoi_mutuelle === "a_faire"
+  && (factureClassee(f) || factureAClasser(f));
 
 /** Relit une facture (son état du moment), dans son magasin. */
 async function relire(db: Db, f: FactureAClasser): Promise<FactureAClasser | null> {
@@ -213,6 +274,8 @@ async function retirerEcheancesAvantDepot(db: Db, factures: readonly FactureACla
 export type RapportClassement = {
   classees: { id: string; numero: string; plateforme: string; raison: string }[];
   laissees: { id: string; numero: string; motif: string }[];
+  /** Factures classées par ce passage avant, remises à Miya (plus de règle « l'opticien facture lui-même »). */
+  remises: { id: string; numero: string }[];
   echeancesRetirees: number; absentes: string[];
   /** Les factures réellement classées par ce passage (écriture faite). */
   ecrites: number;
@@ -220,14 +283,14 @@ export type RapportClassement = {
 
 /**
  * Le passage : classe les factures du magasin `ownerId` (tous les magasins si null, chaque écriture dans le magasin de
- * la facture), éventuellement d'un seul dossier, retire les échéances posées avant le dépôt, sort de la liste une
- * facture « préparée sans envoyer » dont l'envoi a été confié à Miya, puis vérifie que chaque facture classée est
- * réellement dans la liste. `ecrire: false` : rien n'est écrit, le rapport dit ce qui serait fait.
+ * la facture), éventuellement d'un seul dossier, retire les échéances posées avant le dépôt, remet à Miya une facture
+ * classée à tort, puis vérifie que chaque facture classée est réellement dans la liste. `ecrire: false` : rien n'est
+ * écrit, le rapport dit ce qui serait fait.
  */
 export async function passageClassement(db: Db, ownerId: string | null, dossierId?: string | null, o: { ecrire?: boolean; quand?: Date } = {}): Promise<RapportClassement> {
   const ecrire = o.ecrire !== false;
   const quand = (o.quand ?? new Date()).toISOString();
-  const rapport: RapportClassement = { classees: [], laissees: [], echeancesRetirees: 0, absentes: [], ecrites: 0 };
+  const rapport: RapportClassement = { classees: [], laissees: [], remises: [], echeancesRetirees: 0, absentes: [], ecrites: 0 };
   let q = db.from("factures").select(COLONNES_FACTURE).eq("details->>envoi_mutuelle", "a_faire").in("statut", STATUTS_A_DEPOSER).not("dossier_id", "is", null);
   if (ownerId) q = q.eq("owner_id", ownerId);
   if (dossierId) q = q.eq("dossier_id", dossierId);
@@ -238,20 +301,26 @@ export async function passageClassement(db: Db, ownerId: string | null, dossierI
   else rapport.echeancesRetirees = factures.filter((f) => !!f.echeance).length;
   const aClasser = factures.filter(factureAClasser);
   const classeesAvant = factures.filter(factureClassee);
-  if (!aClasser.length && !classeesAvant.some((f) => objet(objet(f.details).classement).raison === "preparee")) return rapport;
+  if (!aClasser.length && !classeesAvant.length) return rapport;
   const ctx = await lireContexte(db, ownerId, [...aClasser, ...classeesAvant]);
   if (!ctx) return rapport;
 
-  // Facture « préparée sans envoyer » dont l'envoi est confié à Miya : hors de la liste pendant qu'elle dépose
+  // Classée par ce passage mais plus à l'opticien (portail plus réglé « l'opticien facture lui-même », ou « préparée
+  // sans envoyer ») : remise à Miya, seulement sur une lecture complète des fiches
+  const aVerifier: Examen[] = [];
   for (const f of classeesAvant) {
-    const missions = ctx.missions.filter((m) => m.dossier_id === f.dossier_id && (!m.owner_id || m.owner_id === f.owner_id));
-    const details = declassement(f, missions, quand);
-    if (!details || !ecrire || !f.owner_id) continue;
-    await db.from("factures").update({ details }).eq("id", f.id).eq("owner_id", f.owner_id)
-      .eq("details->>transmission", TRANSMISSION_PORTAIL_OPTICIEN).eq("details->>envoi_mutuelle", "a_faire").eq("details->classement->>raison", "preparee");
+    const e = examiner(f, ctx);
+    if (!e) continue;
+    const details = ctx.complet ? declassement(f, e.regle, quand) : null;
+    if (!details) {
+      const plateforme = texte(objet(objet(f.details).portail).plateforme);
+      if (plateforme) aVerifier.push({ ...e, decision: { classer: true, plateforme, fiche: null, raison: "opticien" } });
+      continue;
+    }
+    rapport.remises.push({ id: f.id, numero: f.numero });
+    if (ecrire) await remettreAMiya(db, f, details);
   }
 
-  const attendues: Examen[] = [];
   for (const f of aClasser) {
     const e = examiner(f, ctx);
     if (!e) { rapport.laissees.push({ id: f.id, numero: f.numero, motif: "dossier illisible" }); continue; }
@@ -259,27 +328,27 @@ export async function passageClassement(db: Db, ownerId: string | null, dossierI
     rapport.classees.push({ id: f.id, numero: f.numero, plateforme: e.decision.plateforme, raison: e.decision.raison });
     if (!ecrire) continue;
     if (await ecrireClassement(db, e, quand)) rapport.ecrites++;
-    attendues.push(e);
+    aVerifier.push(e);
   }
-  if (!ecrire || !attendues.length) return rapport;
+  if (!ecrire || !aVerifier.length) return rapport;
 
-  // Vérification : chaque facture classée est-elle réellement dans la liste (même condition que la page) ?
-  for (const magasin of [...new Set(attendues.map((e) => e.f.owner_id as string))]) {
-    const siennes = attendues.filter((e) => e.f.owner_id === magasin);
+  // Vérification : chaque facture classée (maintenant ou avant) est-elle réellement dans la liste (même condition que la page) ?
+  for (const magasin of [...new Set(aVerifier.map((e) => e.f.owner_id as string))]) {
+    const siennes = aVerifier.filter((e) => e.f.owner_id === magasin);
     const presentes = await dansLaListe(db, magasin, siennes.map((e) => e.f.id));
     if (!presentes) continue; // lecture impossible : rien n'est affirmé, le prochain passage vérifiera
     for (const e of siennes) {
       if (presentes.has(e.f.id) || !e.decision.classer) continue;
-      // Pas dans la liste alors qu'elle devrait : classée de nouveau, sur son état du moment
+      // Pas dans la liste alors qu'elle devrait : relue ; déposée, annulée ou remise à Miya entre-temps, plus rien à faire
       const fraiche = await relire(db, e.f);
-      if (fraiche && factureClassee(fraiche)) continue;
-      if (fraiche && factureAClasser(fraiche)) await ecrireClassement(db, { ...e, f: fraiche }, quand);
+      if (!fraiche || !aSuivre(fraiche)) continue;
+      // Écriture perdue : classée de nouveau, sur son état du moment
+      if (factureAClasser(fraiche)) await ecrireClassement(db, { ...e, f: fraiche }, quand);
       const encore = await dansLaListe(db, magasin, [e.f.id]);
       if (!encore || encore.has(e.f.id)) continue;
-      // Toujours pas dans la liste (et ni déposée ni annulée entre-temps) : le dossier, l'opticien et la mission le savent
+      // Toujours pas dans la liste : le dossier, l'opticien et la mission le savent
       const apres = await relire(db, e.f);
-      if (apres && objet(apres.details).envoi_mutuelle !== "a_faire") continue;
-      if (apres && !STATUTS_A_DEPOSER.includes(apres.statut)) continue;
+      if (apres && !aSuivre(apres)) continue;
       rapport.absentes.push(e.f.id);
       await signalerAbsence(db, e, e.decision.plateforme);
     }
@@ -297,12 +366,12 @@ export async function classerFacturesPortail(db: Db, ownerId: string | null, dos
   }
 }
 
-/** Ce que la liste montre en plus pour une ligne : « Préparée par Miya, pas encore déposée », et l'accord comparé à la facture. */
-export type InfoLigne = { preparee: string | null; accord: MentionAccord };
+/** Ce que la liste montre en plus pour une ligne : l'accord comparé à la part mutuelle de la facture. */
+export type InfoLigne = { accord: MentionAccord };
 
 /**
- * Pour les factures de la liste (`factureIds`, magasin `ownerId`) : la mention « préparée par Miya » et l'écart avec
- * l'accord (lib/accord-facture.ts). Lecture seule ; une lecture impossible rend une liste vide (rien n'est affiché).
+ * Pour les factures de la liste (`factureIds`, magasin `ownerId`) : l'écart avec l'accord (lib/accord-facture.ts).
+ * Lecture seule ; une lecture impossible rend une liste vide (rien n'est affiché).
  */
 export async function infosLignes(db: Db, ownerId: string, factureIds: readonly string[]): Promise<Map<string, InfoLigne>> {
   const sortie = new Map<string, InfoLigne>();
@@ -323,11 +392,8 @@ export async function infosLignes(db: Db, ownerId: string, factureIds: readonly 
       const det = objet(f.details);
       const plateforme = texte(objet(det.portail).plateforme);
       const accorde = montantAccordeDuDossier(pecs.filter((x) => x.dossier_id === f.dossier_id), champs.get(f.dossier_id ?? "") ?? {},
-        (x) => !!plateforme && (memePlateforme(x.plateforme, plateforme) || memePlateforme(x.organisme, plateforme)));
-      sortie.set(f.id, {
-        preparee: objet(det.classement).raison === "preparee" ? MENTION_PREPAREE : null,
-        accord: mentionAccord(accorde, partMutuelleFacture(f)),
-      });
+        plateforme ? (x) => memePlateforme(x.plateforme, plateforme) || memePlateforme(x.organisme, plateforme) : undefined);
+      sortie.set(f.id, { accord: mentionAccord(accorde, partMutuelleFacture(f)) });
     }
   } catch { /* rien d'affiché en plus */ }
   return sortie;

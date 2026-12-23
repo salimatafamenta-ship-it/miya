@@ -67,11 +67,21 @@ export async function poserReponse(ficheId: string, cle: string, valeur: string)
   rafraichir();
 }
 
-/** « C'est bon, tout est juste » : les réponses déjà écrites sont confirmées d'un coup. */
-export async function confirmerReponses(ficheId: string, cles: string[]) {
+/**
+ * « C'est bon, tout est juste » : les réponses déjà écrites sont confirmées d'un coup. `valeurs` : les propositions
+ * montrées pour des réponses perdues (« Par quelle plateforme » d'après le catalogue), écrites seulement là où la fiche
+ * n'a toujours aucune réponse (jamais par-dessus une réponse donnée entre-temps).
+ */
+export async function confirmerReponses(ficheId: string, cles: string[], valeurs: Record<string, string> = {}) {
   const db = await createur();
   const bonnes = cles.filter((c) => CLE.test(c)).slice(0, 100);
-  await modifier(db, ficheId, (_r, ok) => { for (const c of bonnes) ok.add(c); });
+  await modifier(db, ficheId, (r, ok) => {
+    for (const c of bonnes) {
+      const v = propre(valeurs[c], 8000);
+      if (v && c !== "consignes" && !String(r[c] ?? "").trim()) r[c] = v;
+      ok.add(c);
+    }
+  });
   rafraichir();
 }
 
