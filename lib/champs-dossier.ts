@@ -201,6 +201,11 @@ export function lireDate(v: unknown): string | null {
 }
 const decimales = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(".", ","));
 const jjmmaaaa = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+/** Le jour d'un instant enregistré (« 05/01 », heure de Paris), ou "" s'il ne se lit pas. */
+const jourMois = (v: string) => {
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? "" : new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", timeZone: "Europe/Paris" }).format(d);
+};
 
 export type ValeurLue = { ok: true; valeur: string } | { ok: false; message: string };
 /**
@@ -453,17 +458,29 @@ export function lecturesCorrigees(champs: unknown, cle: string): string[] {
  */
 export const estChampEtat = (c: Pick<ChampDossier, "type">) => c.type === "choix" || c.type === "oui_non";
 
-/** Une autre valeur que Miya écrit dans la MÊME lecture (elle s'applique et diffère de ce que la fiche avait). */
-export type ValeurNouvelle = Pick<ChampDossier, "cle" | "nom" | "type"> & { valeur: string };
+/**
+ * Une autre valeur que Miya écrit dans la MÊME lecture (une seule par champ : sa valeur finale), avec ce que la fiche
+ * avait avant cette lecture.
+ */
+export type ValeurNouvelle = Pick<ChampDossier, "cle" | "nom" | "type"> & {
+  valeur: string;
+  /** La valeur que la fiche avait avant cette lecture ("" : case vide). */
+  avant: string;
+  /** La valeur remplacée était la saisie de l'opticien encore en place (une valeur tapée par lui, ou une case qu'il avait vidée). */
+  opticien?: boolean;
+};
 /** Un document d'où vient la lecture : sa date d'arrivée dans le dossier (`documents.created_at`) et son nom. */
 export type DocumentLu = { le: string; nom?: string };
 /** Ce que Miya sait de la lecture en cours, pour reconnaître un fait nouveau (faitNouveau). Tout est facultatif. */
 export type ContexteLecture = {
-  /** Les autres valeurs nouvelles écrites par cette même lecture (n° de commande, date, n° de PEC, n° de facture…). */
+  /** Les autres valeurs écrites par cette même lecture (n° de commande, date, n° de PEC, n° de facture…). */
   autres?: readonly ValeurNouvelle[];
   /** La mission d'où vient la lecture, et sa date de création. */
   mission?: { id: string; creeeLe?: string | null } | null;
-  /** Les documents d'où vient la lecture, avec leur date d'arrivée dans le dossier. */
+  /**
+   * Les documents lus, avec leur date d'arrivée dans le dossier. Seulement quand on SAIT de quels documents vient la
+   * lecture (assistants de document) ; jamais deviné d'après la phrase de la source.
+   */
   documents?: readonly DocumentLu[];
   /** Les champs, pour lire dans l'historique ce que la mission a déjà noté (nom et type de chaque champ). */
   liste?: readonly Pick<ChampDossier, "cle" | "nom" | "type">[];
@@ -474,6 +491,49 @@ const instant = (v: unknown): number | null => {
   return Number.isNaN(t) ? null : t;
 };
 const sansAccents = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+/**
+ * Les champs qui peuvent prouver un fait nouveau pour un état : un numéro (n° de commande, de PEC, de facture, de
+ * vente…), une date ou un montant. Jamais un texte libre (mutuelle, verres, monture, couleur, fournisseur…), qu'une même
+ * source pas à jour peut retranscrire autrement d'une lecture à l'autre, ni un nombre (quantité), ni un autre état.
+ */
+export function prouveUnFait(c: Pick<ChampDossier, "cle" | "nom" | "type">): boolean {
+  if (c.type === "date" || c.type === "montant") return true;
+  return c.type === "texte" && (/^(numero|num|no|n)_/.test(c.cle) || /^(n°|no\.?\s|num[ée]ro\b)/i.test(c.nom.trim()));
+}
+/** L'empreinte d'un numéro : ses seuls chiffres (« CDE-1234 » = « 1234 » = « 001234 ») ; sans chiffre, ses lettres sans casse, accents, espaces ni ponctuation. */
+const empreinte = (v: string) => v.replace(/\D/g, "").replace(/^0+(?=\d)/, "") || sansAccents(v).replace(/[^a-z0-9]/g, "");
+/** Deux écritures du même fait : même valeur (memeValeur : date, montant), ou même numéro écrit autrement (empreinte). */
+function memeFait(c: Pick<ChampDossier, "type">, a: unknown, b: unknown): boolean {
+  const x = texte(a), y = texte(b);
+  if (!x || !y) return !x && !y;
+  return memeValeur(c, x, y) || (c.type === "texte" && empreinte(x) === empreinte(y));
+}
+
+/**
+ * Une autre valeur écrite par Miya prouve-t-elle un fait nouveau depuis la correction de l'opticien (`corrigeeLe`) ?
+ * Seulement si c'est :
+ * - un numéro, une date ou un montant (prouveUnFait) ;
+ * - qui REMPLACE une valeur : une valeur non vide qui n'était pas la saisie de l'opticien, ou une case qu'il avait vidée
+ *   lui-même. Une case vide remplie pour la première fois ne prouve rien (la même source pas à jour l'avait peut-être
+ *   déjà, sans que Miya l'ait notée), ni une valeur qui remplace la saisie de l'opticien ;
+ * - qui diffère VRAIMENT (memeFait : « CDE-1234 » = « 1234 ») de la valeur remplacée, des valeurs que l'opticien a
+ *   refusées dans ce champ, et de toutes celles que ce champ a eues jusqu'à la correction (historique des lectures) :
+ *   une valeur déjà connue quand il a corrigé n'est pas nouvelle.
+ */
+function estFaitNouveau(champs: unknown, a: ValeurNouvelle, corrigeeLe: number): boolean {
+  const v = texte(a.valeur), avant = texte(a.avant);
+  if (!v || !prouveUnFait(a)) return false;
+  // Valeur non vide : elle ne doit pas être celle de l'opticien ; case vide : il doit l'avoir vidée lui-même
+  if (avant ? a.opticien === true : a.opticien !== true) return false;
+  const h = objet(champs)[CLE_HISTORIQUE];
+  const avantCorrection = (Array.isArray(h) ? h : []).map(objet)
+    // Une date inconnue compte comme une valeur d'avant (prudence : elle était peut-être connue)
+    .filter((e) => e.cle === a.cle && (instant(e.le) ?? -Infinity) <= corrigeeLe)
+    .flatMap((e) => [texte(e.avant), texte(e.apres)]);
+  const connues = [avant, ...lecturesCorrigees(champs, a.cle), ...avantCorrection];
+  return !connues.some((x) => x && memeFait(a, x, v));
+}
 // Premier mot féminin ou pluriel d'un nom de champ, pour écrire « nouvelle date de commande », « nouveaux verres »
 const FEMININS = /^(date|part|quantite|plateforme|mutuelle|monture|couleur|offre|reference|remise|valeur|teinte|livraison|facture|commande|duree|adresse|ordonnance|lentilles?|marque|garantie|prise|demande|options)$/;
 const PLURIELS = /^(verres|lentilles|traitements|frais|options)$/;
@@ -491,31 +551,43 @@ function phraseValeurNouvelle(a: ValeurNouvelle): string {
 /**
  * Un champ d'état que l'opticien a corrigé : Miya voit-elle un FAIT NOUVEAU depuis sa correction (la date de sa marque) ?
  * Rend la raison en clair (« nouveau n° de commande 1234 ») ou null. Un fait nouveau, c'est :
- * 1. dans la même lecture, une AUTRE valeur nouvelle qui s'applique (`autres` : n° de commande, date, n° de PEC, n° de
- *    facture… ; jamais un autre champ d'état, qui ne prouve rien à lui seul) ;
- * 2. une mission créée APRÈS la correction, qui a déjà noté une autre valeur nouvelle, toujours en place (historique) ;
- * 3. une lecture faite dans des documents tous arrivés dans le dossier APRÈS la correction.
- * Relire la même information (même mission, même document, aucune autre valeur nouvelle) n'en est pas un.
+ * 1. dans la même lecture, une AUTRE valeur vraiment nouvelle (estFaitNouveau : un numéro, une date ou un montant qui
+ *    remplace une autre valeur et que la fiche ne connaissait pas à la correction) ; jamais un texte libre ni un autre
+ *    état. Une lecture faite seulement dans des documents déjà là à la correction n'en apporte pas ;
+ * 2. une mission créée APRÈS la correction, qui a déjà noté une telle valeur, toujours en place (historique) ;
+ * 3. une lecture faite dans des documents tous arrivés dans le dossier APRÈS la correction (seulement quand on sait
+ *    quels documents ont été lus : assistants de document).
+ * Relire la même information (même mission, même document, même numéro écrit autrement, case vide remplie par la même
+ * source) n'en est pas un.
  */
 export function faitNouveau(champs: unknown, c: Pick<ChampDossier, "cle">, contexte: ContexteLecture = {}): string | null {
   const corrigeeLe = instant(saisieOpticien(champs, c.cle)?.le);
   if (corrigeeLe === null) return null;
-  const autre = (contexte.autres ?? []).find((a) => a.cle !== c.cle && !estChampEtat(a) && texte(a.valeur));
-  if (autre) return phraseValeurNouvelle(autre);
+  const docs = contexte.documents ?? [];
+  // Lecture faite seulement dans des documents déjà là à la correction (date inconnue comprise) : relire un vieux
+  // document n'apporte rien de nouveau, même quand il donne une valeur que Miya n'avait pas encore notée
+  const vieuxDocuments = docs.length > 0 && docs.every((d) => (instant(d.le) ?? -Infinity) <= corrigeeLe);
+  if (!vieuxDocuments) {
+    const autre = (contexte.autres ?? []).find((a) => a.cle !== c.cle && estFaitNouveau(champs, a, corrigeeLe));
+    if (autre) return phraseValeurNouvelle(autre);
+  }
   const m = contexte.mission;
   const creee = instant(m?.creeeLe);
   if (m?.id && creee !== null && creee > corrigeeLe && contexte.liste?.length) {
     const valeurs = objet(champs);
-    const h = objet(champs)[CLE_HISTORIQUE];
+    const h = valeurs[CLE_HISTORIQUE];
     const notees = (Array.isArray(h) ? h : []).map(objet).reverse();
     for (const e of notees) {
       const champ = contexte.liste.find((x) => x.cle === e.cle);
-      if (e.mission !== m.id || e.gardee === true || !champ || champ.cle === c.cle || estChampEtat(champ)) continue;
+      if (e.mission !== m.id || e.gardee === true || !champ || champ.cle === c.cle) continue;
       const apres = texte(e.apres);
-      if (apres && memeValeur(champ, apres, valeurs[champ.cle])) return phraseValeurNouvelle({ ...champ, valeur: apres });
+      // Toujours en place, et vraiment nouvelle (même règle qu'une valeur de la lecture en cours)
+      if (apres && memeValeur(champ, apres, valeurs[champ.cle])
+        && estFaitNouveau(champs, { ...champ, valeur: apres, avant: texte(e.avant), opticien: e.opticien === true }, corrigeeLe)) {
+        return phraseValeurNouvelle({ ...champ, valeur: apres, avant: texte(e.avant) });
+      }
     }
   }
-  const docs = contexte.documents ?? [];
   if (docs.length && docs.every((d) => (instant(d.le) ?? -Infinity) > corrigeeLe)) {
     const recent = [...docs].sort((a, b) => (instant(b.le) ?? 0) - (instant(a.le) ?? 0))[0];
     const nom = texte(recent.nom).replace(/\s+/g, " ").slice(0, 80);
@@ -554,7 +626,9 @@ export type EcritureMiya = {
  * fiche. »). Une seule exception : une lecture que l'opticien a corrigée (lecturesCorrigees) n'est pas réimposée,
  * rien n'est écrit ni dit. Pour un champ d'ÉTAT (estChampEtat), et seulement avec `contexte`, cette exception tombe
  * quand Miya voit un fait nouveau (faitNouveau) : elle remet la valeur et le dit, avec la raison (« J'ai remis
- * « Commandée » dans Statut de la commande : nouveau n° de commande 1234 (vous aviez mis « Annulée »). … »).
+ * « Commandée » dans Statut de la commande : nouveau n° de commande 1234 (vous aviez mis « Annulée »). … ») ; si la
+ * fiche montrait entre-temps une autre lecture de Miya, la phrase dit cette valeur remplacée (« (la fiche disait
+ * « Reçue » ; vous aviez corrigé en « Annulée » le 05/01) »).
  * Quand elle écrit sur la valeur de l'opticien encore en place, l'appelant marque sa saisie dépassée (depasserSaisie).
  * La même valeur écrite autrement (« 189,90 » lu, « 189.90 » en place) n'est pas une autre valeur : rien n'est écrit
  * ni dit, la saisie de l'opticien reste la sienne.
@@ -571,7 +645,13 @@ export function ecritureMiya(champs: unknown, c: Pick<ChampDossier, "cle" | "typ
     const raison = contexte && estChampEtat(c) ? faitNouveau(champs, c, contexte) : null;
     const marque = saisieOpticien(champs, c.cle);
     if (!raison || !marque) return { ecrire: false, note: null };
-    const vous = marque.valeur ? `vous aviez mis « ${valeurAffichee(c, marque.valeur)} »` : "vous aviez vidé ce champ";
+    // Sa saisie est encore en place : c'est elle que Miya remplace. Sinon (Miya a écrit autre chose depuis), la phrase
+    // dit la valeur vraiment remplacée, puis sa correction et sa date
+    const sienne = marque.valeur ? `« ${valeurAffichee(c, marque.valeur)} »` : "";
+    const quand = jourMois(marque.le);
+    const vous = saisieEnPlace(champs, c.cle)
+      ? (sienne ? `vous aviez mis ${sienne}` : "vous aviez vidé ce champ")
+      : `${actuelle ? `la fiche disait « ${valeurAffichee(c, actuelle)} »` : "la case était vide"} ; vous aviez ${sienne ? `corrigé en ${sienne}` : "vidé ce champ"}${quand ? ` le ${quand}` : ""}`;
     return {
       ecrire: true,
       note: `J'ai remis « ${valeurAffichee(c, v)} » dans ${c.nom || c.cle} : ${raison} (${vous}). Si c'est une erreur, corrigez-le dans la fiche.`,

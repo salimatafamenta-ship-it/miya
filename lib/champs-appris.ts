@@ -28,7 +28,10 @@ export type OptionsAppris = {
   /** Ce n'est pas une lecture (assistant lancé sans document) : une valeur saisie par l'opticien est gardée, sans rien
    * dire ; seuls les champs qu'il n'a pas saisis se remplissent. */
   garderSaisies?: boolean;
-  /** Les documents lus, avec leur date d'arrivée dans le dossier : un état corrigé avant leur arrivée peut revenir. */
+  /**
+   * Les documents lus, avec leur date d'arrivée dans le dossier : un état corrigé avant leur arrivée peut revenir ;
+   * des documents tous déjà là à la correction n'apportent aucun fait nouveau, même avec une autre valeur.
+   */
   documents?: readonly DocumentLu[];
   quand?: Date;
 };
@@ -77,8 +80,10 @@ export function noteRefus(c: Pick<ChampDossier, "nom" | "type" | "options">, bru
  * - une valeur vide n'efface rien ;
  * - lecture de Miya (document) : elle passe devant une valeur saisie par l'opticien, avec la phrase d'ecritureMiya, sauf
  *   une lecture qu'il a déjà corrigée ; un état corrigé (statut, Oui / Non…) est décidé en dernier et revient avec un
- *   fait nouveau (autre valeur nouvelle de cette lecture, ou `documents` tous arrivés après sa correction), et c'est
+ *   fait nouveau (faitNouveau : un autre n°, une date ou un montant vraiment nouveau de cette lecture, sauf si tous les
+ *   `documents` lus étaient déjà là à sa correction ; ou des `documents` tous arrivés après sa correction), et c'est
  *   dit ; chaque valeur changée entre dans l'historique des champs ;
+ * - un champ donné plusieurs fois : seule sa dernière valeur non vide compte ;
  * - message de l'opticien (`parOpticien`) : la valeur s'écrit, même sur une valeur saisie avant, et elle est marquée
  *   comme saisie par lui (nouvelleSaisie : une valeur de Miya qu'elle remplace ne lui sera pas réimposée) ;
  * - assistant sans document (`garderSaisies`) : ce n'est pas une lecture, une valeur saisie par l'opticien est gardée.
@@ -116,11 +121,16 @@ export function champsAppris(avant: unknown, liste: readonly ChampDossier[], app
   };
   // Les états que l'opticien a corrigés, décidés quand toutes les autres valeurs de cette lecture sont connues
   const etatsCorriges: { c: ChampDossier; valeur: string; ancienne: string }[] = [];
-  const lectures: { c: ChampDossier; valeur: string }[] = [];
+  const lectures: { c: ChampDossier; valeur: string; avant: string; opticien: boolean }[] = [];
+  // Un champ donné plusieurs fois : seule sa dernière valeur non vide compte (une valeur intermédiaire ne prouve rien)
+  const parChamp = new Map<string, string>();
   for (const a of appris ?? []) {
     const cle = typeof a?.champ === "string" ? a.champ.trim() : "";
     const brut = typeof a?.valeur === "string" ? a.valeur.trim() : "";
-    if (!cle || !brut || cleReservee(cle)) continue;
+    if (cle && brut) parChamp.set(cle, brut);
+  }
+  for (const [cle, brut] of parChamp) {
+    if (cleReservee(cle)) continue;
     const actif = liste.find((c) => c.cle === cle && c.actif);
     const origine = CHAMPS_ORIGINE.find((c) => c.cle === cle);
     const c = actif ?? origine;
@@ -148,16 +158,20 @@ export function champsAppris(avant: unknown, liste: readonly ChampDossier[], app
         if (estChampEtat(c)) etatsCorriges.push({ c, valeur, ancienne });
         continue;
       }
+      lectures.push({ c, valeur, avant: ancienne, opticien: !!saisieEnPlace(actuels, c.cle) });
       ecrireLecture(c, valeur, ancienne, decision);
-      lectures.push({ c, valeur });
       continue;
     }
     r.ecrire[cle] = valeur;
     r.champs[cle] = valeur;
   }
   if (etatsCorriges.length) {
-    // Fait nouveau : une autre valeur nouvelle écrite par cette lecture, ou des documents arrivés après la correction
-    const contexte = { autres: lectures.map((l) => ({ ...l.c, valeur: l.valeur })), documents: o.documents ?? [] };
+    // Fait nouveau (faitNouveau) : un autre n°, une date ou un montant vraiment nouveau dans cette lecture (pas si tous
+    // les documents lus étaient déjà là à la correction), ou des documents tous arrivés après la correction
+    const contexte = {
+      autres: lectures.map((l) => ({ ...l.c, valeur: l.valeur, avant: l.avant, ...(l.opticien ? { opticien: true } : {}) })),
+      documents: o.documents ?? [],
+    };
     for (const { c, valeur, ancienne } of etatsCorriges) {
       const decision = ecritureMiya(actuels, c, valeur, ou, contexte);
       if (decision.ecrire) ecrireLecture(c, valeur, ancienne, decision);
