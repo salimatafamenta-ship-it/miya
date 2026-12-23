@@ -156,13 +156,15 @@ end;
 // (robot\node.exe) et les Chrome du profil du robot. Aucun autre programme n'est touché.
 function ParcourirProcessus(Dossier: String; Genre: Integer; Terminer: Boolean): Integer;
 var
-  Service, Liste, Element: Variant;
+  Localisateur, Service, Liste, Element: Variant;
   I: Integer;
   Nom, Chemin, Ligne: String;
   Notre: Boolean;
 begin
   Result := 0;
-  Service := CreateOleObject('WbemScripting.SWbemLocator').ConnectServer('.', 'root\CIMV2');
+  { Pascal Script n'appelle pas une méthode sur le résultat direct d'une fonction : passer par une variable }
+  Localisateur := CreateOleObject('WbemScripting.SWbemLocator');
+  Service := Localisateur.ConnectServer('.', 'root\CIMV2');
   Liste := Service.ExecQuery('SELECT Name, ExecutablePath, CommandLine FROM Win32_Process WHERE Name = ''Miya.Desktop.exe'' OR Name = ''node.exe'' OR Name = ''chrome.exe''');
   for I := 0 to Liste.Count - 1 do begin
     Element := Liste.ItemIndex(I);
