@@ -14,3 +14,9 @@ alter table public.missions drop constraint if exists missions_statut_check;
 alter table public.missions add constraint missions_statut_check
   check (statut in ('a_valider', 'en_attente', 'en_cours', 'prise_en_main', 'terminee', 'echec', 'besoin_humain',
                     'annulee', 'attente_document', 'pause_budget'));
+
+-- Types de commandes d'avant : « pause » et « terminer » ne sont plus permis pour les nouvelles lignes. NOT VALID : les
+-- commandes déjà écrites (toutes traitées ou sans effet) restent en place, la contrainte ne les relit pas.
+alter table public.commandes_mission drop constraint if exists commandes_mission_type_check;
+alter table public.commandes_mission add constraint commandes_mission_type_check
+  check (type in ('prendre', 'rendre', 'clic', 'double_clic', 'texte', 'touche', 'defiler', 'consigne', 'arreter')) not valid;
