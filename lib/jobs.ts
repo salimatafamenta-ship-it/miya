@@ -7,12 +7,24 @@ import { creerTache } from "@/lib/taches-ecriture";
 import { TRANSMISSION_PORTAIL_OPTICIEN } from "@/lib/facture-logiciel";
 import { chargerFacturationPortail } from "@/lib/cartes-plateformes";
 import { chargerFichesPortail } from "@/lib/facturer-chaine-serveur";
+import { passageEnvoisMiya } from "@/lib/envoi-par-miya-serveur";
 import {
   cleDossier, dossiersOrdonnanceGardee, facturesPortailFaites, noteOrdonnanceSupprimee, ordonnanceGardee,
   type DossierOrdonnance, type FacturePortailLue, type PecOrdonnance,
 } from "@/lib/ordonnance-portail";
 
 const JOUR = 24 * 3600 * 1000;
+
+/**
+ * À chaque passage (horaire) : les factures que Miya doit envoyer elle-même (règle du 23/12, lib/envoi-par-miya.ts).
+ * Tâches sans doublon (« Ajouter l'accès X dans Sites & accès », « Vérifier sur X que la facture n° … est bien
+ * déposée ») et relance automatique de la mission de facturation, UNE seule fois par facture, seulement après une panne
+ * passagère (site indisponible, délai dépassé, coupure réseau, robot arrêté en chemin) ; jamais après un arrêt par
+ * l'opticien, un CAPTCHA, une prise en main ou un accès manquant. Chaque magasin à part (owner_id).
+ */
+export async function envoisParMiya(admin: SupabaseClient): Promise<string> {
+  return `envois par miya relances:${await passageEnvoisMiya(admin)}`;
+}
 const aujourdhui = () => new Date().toISOString().slice(0, 10);
 
 /** Quotidien : passe les factures échues en retard et prépare les relances. */

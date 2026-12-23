@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { timingSafeEqual } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { distillerLecons, executerTachesPlanifiees, ordonnancesTemporaires } from "@/lib/jobs";
+import { distillerLecons, envoisParMiya, executerTachesPlanifiees, ordonnancesTemporaires } from "@/lib/jobs";
 import { fermerTicketsInactifs } from "@/lib/tickets-serveur";
 import { suivreDocumentsManquants } from "@/lib/attente";
 import { executerPlanifications } from "@/lib/savoirs";
@@ -38,6 +38,8 @@ export async function GET(req: NextRequest) {
   // À chaque passage (horaire) ; la fiche du dossier fait de même à chaque ouverture. AVANT les ordonnances : une
   // facture « à facturer sur X » enregistrée à la fin de la mission garde l'ordonnance que le portail demande.
   bilan.push(`factures emises:${await confirmerFacturesEmises(admin, null)}`);
+  // Factures que Miya doit envoyer elle-même : tâches (accès, vérification) et relance UNE fois après une panne passagère
+  bilan.push(await envoisParMiya(admin));
   bilan.push(await ordonnancesTemporaires(admin));
   bilan.push(await fermerTicketsInactifs(admin));
   bilan.push(await suivreDocumentsManquants(admin));
