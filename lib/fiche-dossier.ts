@@ -7,6 +7,7 @@ import { estMissionFacturation, factureNonEnvoyee, jourParis, libelleFactureNonE
 import { operationDuType, operationsDuSavoir } from "./garde-mission";
 import { PARCOURS } from "./departs";
 import { faitCommande, faitDesChamps } from "./detail-dossier";
+import { pauseDeLaMission, phrasePause, STATUT_EN_PAUSE } from "./mission-pause";
 
 export const NON_RENSEIGNE = "non renseigné";
 /** Facture en brouillon : préparée par Miya, pas encore créée dans le logiciel du magasin (lib/facture-emission.ts). */
@@ -108,13 +109,15 @@ const MISSION_BLOQUEE = ["besoin_humain", "attente_document", "pause_budget", "e
 export const MISSION_LIBELLE: Record<string, string> = {
   a_valider: "à valider", en_attente: "en attente", en_cours: "en cours", prise_en_main: "prise en main",
   terminee: "terminée", echec: "échec", besoin_humain: "besoin de vous", attente_document: "en attente de document",
-  annulee: "annulée", pause_budget: "en pause (budget)", [STATUT_PREVUE]: "prévue à une date", [STATUT_REGLEE]: "réglée par vous",
+  annulee: "annulée", pause_budget: "en pause (budget)", [STATUT_EN_PAUSE]: "en pause",
+  [STATUT_PREVUE]: "prévue à une date", [STATUT_REGLEE]: "réglée par vous",
 };
 /** Le même état, dit dans une phrase : « Une mission a besoin de vous. » plutôt que « est besoin de vous ». */
 const MISSION_PHRASE: Record<string, string> = {
   a_valider: "attend votre validation", en_attente: "attend son tour", en_cours: "est en cours", prise_en_main: "est entre vos mains",
   terminee: "est terminée", echec: "a échoué", besoin_humain: "a besoin de vous", attente_document: "attend un document",
-  annulee: "a été annulée", pause_budget: "est en pause (budget atteint)", [STATUT_PREVUE]: "attend son jour de départ",
+  annulee: "a été annulée", pause_budget: "est en pause (budget atteint)", [STATUT_EN_PAUSE]: "est en pause",
+  [STATUT_PREVUE]: "attend son jour de départ",
   [STATUT_REGLEE]: "a été réglée par vous",
 };
 const phraseMission = (statut: string) => MISSION_PHRASE[statut] ?? `est ${MISSION_LIBELLE[statut] ?? statut}`;
@@ -123,9 +126,10 @@ const phraseMission = (statut: string) => MISSION_PHRASE[statut] ?? `est ${MISSI
 
 /**
  * Statuts d'une mission arrêtée : elle attend l'opticien ou a échoué. Seule une mission arrêtée peut être « réglée » ;
- * jamais une mission qui tourne, attend son tour, attend une validation ou est prévue à une date.
+ * jamais une mission qui tourne, attend son tour, attend une validation ou est prévue à une date. Une mission en pause
+ * attend « Reprendre » : elle peut aussi être réglée (« C'est réglé », ou dossier allé plus loin sans elle).
  */
-export const STATUTS_ARRETES = ["echec", "besoin_humain", "attente_document", "pause_budget"] as const;
+export const STATUTS_ARRETES = ["echec", "besoin_humain", "attente_document", "pause_budget", STATUT_EN_PAUSE] as const;
 
 /**
  * Pourquoi une mission arrêtée ne compte plus : « opticien » (il l'a dit : « C'est réglé », ou dans la conversation),
@@ -307,6 +311,9 @@ export function etatParcours(o: {
 }): EtatParcours {
   // Une mission prévue : « Prévue le … », jamais « à valider » (elle attend son jour, pas l'opticien)
   const prevue = (detail: string): EtatParcours => ({ cle: "lancee", libelle: "Mission prévue", ton: "", detail });
+  // Une mission en pause n'est ni bloquée ni urgente : elle attend « Reprendre », d'où elle s'était arrêtée
+  const enPause = (sujet: string): EtatParcours => ({ cle: "lancee", libelle: "Mission en pause", ton: "",
+    detail: `${sujet} est en pause : cliquez sur « Reprendre » pour que Miya continue d’où elle s’est arrêtée.` });
   if (!o.etapes.length) {
     const missions = o.missionsDossier ?? [];
     const derniere = missions[0];
@@ -321,6 +328,7 @@ export function etatParcours(o: {
       return { cle: "termine", libelle: "Réglé", ton: "succes", detail: `${(o.regleeDerniere ?? "").trim() || "Réglé par vous"}.` };
     }
     if (derniere === STATUT_PREVUE) return prevue(`${[...(o.prevues?.values() ?? [])][0] ?? "Mission prévue à une date"}.`);
+    if (derniere === STATUT_EN_PAUSE) return enPause("La mission");
     if (MISSION_ACTIVE.includes(derniere)) {
       return { cle: "lancee", libelle: "Mission lancée", ton: derniere === "a_valider" || derniere === "prise_en_main" ? "attention" : "",
         detail: `Mission ${MISSION_LIBELLE[derniere] ?? derniere}.` };
@@ -342,6 +350,7 @@ export function etatParcours(o: {
       detail: `« ${suivante.libelle} » : la mission ${phraseMission(statut)}.` };
   }
   if (statut === STATUT_PREVUE) return prevue(`« ${suivante.libelle} » : ${(o.prevues?.get(suivante.id) ?? "prévue à une date").replace(/^Prévue/, "prévue")}.`);
+  if (statut === STATUT_EN_PAUSE) return enPause(`« ${suivante.libelle} »`);
   if (statut) {
     return { cle: "lancee", libelle: "Mission lancée", ton: statut === "a_valider" || statut === "prise_en_main" ? "attention" : "",
       detail: `« ${suivante.libelle} » : mission ${MISSION_LIBELLE[statut] ?? statut}.` };
@@ -374,7 +383,7 @@ export type Blocage = {
 };
 
 const QUESTION = /^🙋 (?:Claude|Miya) vous passe la main : /;
-const STATUTS_BLOCAGE = ["a_valider", "prise_en_main", "besoin_humain", "attente_document", "pause_budget"];
+const STATUTS_BLOCAGE = ["a_valider", "prise_en_main", "besoin_humain", "attente_document", "pause_budget", STATUT_EN_PAUSE];
 
 /**
  * Une mission attend-elle l'opticien ? Rend le motif, l'étape exacte et les commandes disponibles ; sinon null.
@@ -391,6 +400,16 @@ export function blocageMission(m: MissionFiche, o: { manquants?: string[]; derni
   const r = objet(m.resultat);
   const raison = texte(r.raison) || texte(r.erreur) || texte(r.resume);
   const base = { id: m.id, titre: m.titre, statut: m.statut, etape, compteRendu: texte(r.resume) || raison || null };
+  // Mission en pause (ou son repli « besoin de vous » avant la mise à jour de la base) : seulement « Reprendre »
+  const pause = pauseDeLaMission(m);
+  if (pause) {
+    // « J'ai vérifié, reprendre » ne vaut que pour le repli « besoin de vous » ; une mission « en_pause » reprend, et le
+    // robot demande alors la vérification s'il le faut
+    return pause.repli && m.repriseAVerifier
+      ? { ...base, statut: STATUT_EN_PAUSE, motif: "Avant de reprendre, vérifiez sur la plateforme le résultat de la dernière opération : elle a peut-être déjà été faite.",
+        commandes: ["verifier_reprendre"] }
+      : { ...base, statut: STATUT_EN_PAUSE, motif: phrasePause(pause), compteRendu: null, commandes: ["reprendre"] };
+  }
   switch (m.statut) {
     case "a_valider":
       return { ...base, motif: "Cette mission attend votre validation avant de partir.", commandes: ["valider"] };

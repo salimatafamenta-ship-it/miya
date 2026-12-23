@@ -6,6 +6,8 @@ import {
 } from "../lib/mission-pause";
 import { miseDeCote, repliSansEnPause, STATUT_EN_PAUSE as STATUT_DU_ROBOT } from "../lib/robot-arret";
 import { memoriserReprise } from "../lib/ia/reprise";
+import { blocageMission, etatParcours, prochaineAction, regleeDite, STATUTS_ARRETES } from "../lib/fiche-dossier";
+import { etatDuDossier, fileDuDossier } from "../lib/etat-dossier";
 
 const reprise = memoriserReprise("Pause", { journal: [], telecharges: [], consignes: [], sensibles: [], tours: 2 });
 
@@ -60,4 +62,58 @@ test("donneesSansMarquePause : seule la marque de pause est retirée, tout le re
   assert.equal(donneesSansMarquePause(sans), sans);
   assert.equal(donneesSansMarquePause(null), null);
   assert.deepEqual(donneesSansMarquePause([1]), [1]);
+});
+
+// ---------------------------------------------------------------- Partout où un statut s'affiche ou compte
+
+const pausee = { id: "m1", titre: "Demande de prise en charge", statut: "en_pause", resultat: { raison: "Mise en pause par vous : Miya reprendra d'ici.", pause: "page" }, created_at: "2027-01-19T09:00:00.000Z" };
+const repli = { ...pausee, statut: "besoin_humain", resultat: { raison: "Mise en pause par vous. Cliquez sur « Reprendre »…", pause: "poste" } };
+
+test("fiche du dossier : une mission en pause montre seulement « Reprendre », sans alerte", () => {
+  const b = blocageMission(pausee);
+  assert.equal(b?.statut, "en_pause");
+  assert.deepEqual(b?.commandes, ["reprendre"]);
+  assert.match(b?.motif ?? "", /« Reprendre »/);
+  // Le repli « besoin de vous » d'avant la migration est vu de la même façon (jamais « Répondre à Miya »)
+  const r = blocageMission(repli);
+  assert.equal(r?.statut, "en_pause");
+  assert.deepEqual(r?.commandes, ["reprendre"]);
+  assert.match(r?.motif ?? "", /Miya Desktop/);
+  assert.equal(prochaineAction({ blocage: r }).cible, null);
+  // Une vraie question de Miya garde « Répondre à Miya »
+  const question = blocageMission({ ...pausee, statut: "besoin_humain", resultat: { raison: "Quel est le numéro ?" } });
+  assert.ok(question?.commandes.includes("repondre"));
+});
+
+test("« Où en est le dossier » : une mission en pause n'est pas un parcours bloqué", () => {
+  const sansEtapes = etatParcours({ etapes: [], statuts: new Map(), confirmees: new Set(), missionsDossier: ["en_pause"] });
+  assert.equal(sansEtapes.libelle, "Mission en pause");
+  assert.notEqual(sansEtapes.cle, "bloque");
+  assert.equal(sansEtapes.ton, "");
+  const avecEtapes = etatParcours({ etapes: [{ id: "m1", libelle: "Envoyer la demande" }], statuts: new Map([["m1", "en_pause"]]), confirmees: new Set() });
+  assert.equal(avecEtapes.libelle, "Mission en pause");
+  assert.match(avecEtapes.detail, /« Envoyer la demande » est en pause/);
+  // Une mission plus ancienne en pause ne bloque pas le dossier, et ne passe pas devant la dernière mission
+  const ancienne = etatParcours({ etapes: [], statuts: new Map(), confirmees: new Set(), missionsDossier: ["terminee", "en_pause"] });
+  assert.equal(ancienne.cle, "termine");
+});
+
+test("état et file du dossier : « À reprendre » sans alarme, et « En pause » dans la liste des dossiers", () => {
+  const etat = etatDuDossier({ etape: "pec_a_faire", missions: [pausee] });
+  assert.equal(etat.etat, "a_reprendre");
+  assert.match(etat.raison, /en pause/);
+  assert.match(etat.prochainGeste, /« Reprendre »/);
+  assert.equal(etatDuDossier({ etape: "pec_a_faire", missions: [repli] }).etat, "a_reprendre");
+  assert.deepEqual(fileDuDossier([pausee], new Map()), { genre: "pause", missionId: "m1" });
+  // Repli d'avant la migration : pas « Miya attend votre réponse »
+  assert.deepEqual(fileDuDossier([repli], new Map()), { genre: "pause", missionId: "m1" });
+  // Miya travaille sur une autre mission du dossier : c'est ce qui est dit d'abord
+  const enCours = { ...pausee, id: "m2", statut: "en_cours", resultat: null, created_at: "2027-01-19T10:00:00.000Z" };
+  assert.deepEqual(fileDuDossier([pausee, enCours], new Map()), { genre: "en_cours", missionId: "m2" });
+});
+
+test("une mission en pause peut être dite réglée (« C'est réglé »)", () => {
+  assert.ok((STATUTS_ARRETES as readonly string[]).includes("en_pause"));
+  const dite = regleeDite({ statut: "en_pause", donnees: { reglee: { par: "opticien", le: "2027-01-19T10:00:00.000Z" } }, updated_at: "2027-01-19T10:00:00.000Z" });
+  assert.ok(dite);
 });
