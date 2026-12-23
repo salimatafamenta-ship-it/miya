@@ -1112,6 +1112,9 @@ async function executerMission(m: MissionAvecBail) {
   // Documents téléchargés avant le dernier geste qui engage (ou venus d'une exécution précédente) : pas une preuve de ce dépôt
   let documentsAvantGeste = telecharges.length;
   let capturePreuve: string | null = null;
+  // Écrans de confirmation capturés pendant cette exécution, site par site : ce qui prouve qu'une facture est partie
+  // de CE site (un n° de facture du logiciel ne prouve aucun envoi)
+  const confirmationsEnvoi: { site: string; t: string }[] = [];
   let arrete = false;               // l'opticien a demandé l'arrêt de la mission
   // Pause (page de la mission ou Miya Desktop) ou redémarrage du robot : la mission est mise de côté au prochain geste sûr
   let arretPoint: MotifArret | null = null;
@@ -1297,7 +1300,7 @@ async function executerMission(m: MissionAvecBail) {
       const chemin = `${m.owner_id}/missions/${m.id}-preuve.jpg`;
       const img = await page.screenshot({ type: "jpeg", quality: 60 });
       const { error } = await db.storage.from("documents").upload(chemin, img, { contentType: "image/jpeg", upsert: true });
-      if (!error) { capturePreuve = chemin; guetter = 0; }
+      if (!error) { capturePreuve = chemin; guetter = 0; confirmationsEnvoi.push({ site: site.nom, t: new Date().toISOString() }); }
     } catch { /* pas de capture : pas de preuve par capture */ }
   };
 
@@ -2775,7 +2778,8 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
     }
     const statut = arrete ? "annulee" : finRetenue ? (finRetenue.succes ? "terminee" : "echec") : humain ? "besoin_humain" : "echec";
     // Preuve de dépôt : numéro rendu par le site, document téléchargé sur le site, ou écran de confirmation capturé
-    if (gestesEngages.length && !capturePreuve) { guetter = 1; await releverConfirmation(); }
+    // (aussi quand le dernier geste de cette exécution n'a pas encore son écran de confirmation)
+    if (gestesEngages.length && (!capturePreuve || guetter > 0)) { guetter = 1; await releverConfirmation(); }
     const maintenant = new Date().toISOString();
     const documentsSite = documentsDePreuve(telecharges, duLogiciel, documentsAvantGeste);
     // Rien n'est parti : « préparer sans envoyer », ou tous les boutons d'envoi ont été refusés et aucun n'a jamais été cliqué
@@ -2795,9 +2799,12 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       preuve: statut === "terminee" ? preuve : null,
     });
     // Facturation : la facture est-elle partie vers la mutuelle (geste sur une plateforme, un portail ou la messagerie
-    // du magasin, pas seulement dans le logiciel) ? Le site l'enregistre alors « envoyée » (lib/facture-logiciel.ts)
+    // du magasin, pas seulement dans le logiciel) ? Le site l'enregistre alors « envoyée » (lib/facture-logiciel.ts).
+    // Preuve : l'écran de confirmation capturé sur CE site après le geste, jamais le n° de facture du logiciel ; les
+    // gestes d'avant la vérification de l'opticien (« J'ai vérifié, reprendre ») ne comptent pas
     const factureEnvoyee = factureEnvoyeeParMission({
-      facturation, statut, etatEnvoi, sansEnvoi, portail: !!reglePortail, gestes: gestesEngages, depotProuve: !!preuve,
+      facturation, statut, etatEnvoi, sansEnvoi, portail: !!reglePortail, gestes: gestesEngages,
+      confirmations: confirmationsEnvoi, verifieLe,
       sites: [...sites, ...(tous ?? [])].map((s) => ({ nom: s.nom, type: s.type })), maintenant,
     });
     // Apprendre en faisant : mission réussie, les gestes faits sur le site pas encore appris (envoi compris, fait par Miya
