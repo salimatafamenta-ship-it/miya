@@ -750,13 +750,15 @@ export async function changerEtape(form: FormData) {
   const id = txt(form, "dossier_id");
   const etape = txt(form, "etape");
   if (!ETAPES.includes(etape as (typeof ETAPES)[number])) return;
+  // Les faits du moment (demandes, commande, factures, paiements) sont comptés comme vus : le suivi de l'étape ne
+  // revient pas sur ce choix avec un fait qu'il connaissait déjà. Une lecture en échec : rien n'est ajouté.
+  // Lus AVANT les champs : la lecture des champs précède immédiatement leur écriture (une note du robot entre-temps
+  // n'est pas effacée par une copie ancienne)
+  const faits = await faitsPourEtapeManuelle(supabase, user.id, id);
   const { data: d } = await supabase.from("dossiers").select("etape, champs").eq("id", id).maybeSingle();
   if (!d || d.etape === etape) return;
   // Dossier avec une vente : le changement est noté, la fiche propose alors la tâche qui entre à cette étape
   const venteNotee = champsAvecEtapeChangee(d.champs, d.etape, etape, "opticien", new Date());
-  // Les faits du moment (demandes, commande, factures, paiements) sont comptés comme vus : le suivi de l'étape ne
-  // revient pas sur ce choix avec un fait qu'il connaissait déjà. Une lecture en échec : rien n'est ajouté.
-  const faits = await faitsPourEtapeManuelle(supabase, user.id, id);
   const champs = faits ? champsAvecFaitsDuMoment(venteNotee ?? d.champs, faits, new Date()) : venteNotee;
   await supabase.from("dossiers").update({ etape, ...(champs ? { champs } : {}), updated_at: new Date().toISOString() }).eq("id", id);
   await corrigerMiya(supabase, user.id, id, "Étape", ETAPE_LIBELLE[d.etape] ?? d.etape, ETAPE_LIBELLE[etape] ?? etape);

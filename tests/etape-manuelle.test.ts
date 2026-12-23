@@ -45,6 +45,8 @@ test("code : changerEtape compte les faits dans la même mise à jour que l'éta
   const actions = readFileSync(new URL("../app/espace/actions.ts", import.meta.url), "utf8");
   const changer = actions.slice(actions.indexOf("export async function changerEtape"), actions.indexOf("/** Glisser-déposer sur le tableau"));
   assert.match(changer, /faitsPourEtapeManuelle\(supabase, user\.id, id\)/);
+  // Les faits sont lus avant les champs : la lecture des champs précède immédiatement leur écriture
+  assert.ok(changer.indexOf("faitsPourEtapeManuelle(") < changer.indexOf('select("etape, champs")'));
   assert.match(changer, /champsAvecFaitsDuMoment\(venteNotee \?\? d\.champs, faits, new Date\(\)\)/);
   assert.match(changer, /update\(\{ etape, \.\.\.\(champs \? \{ champs \} : \{\}\)/);
   // Le texte de correction reste le même
