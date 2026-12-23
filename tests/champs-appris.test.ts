@@ -5,8 +5,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { CHAMPS_DEPART, CHAMPS_SANS_TABLE, type ChampDossier } from "../lib/champs-dossier";
+import { CHAMPS_DEPART, CHAMPS_SANS_TABLE, appliquerSaisies, lecturesCorrigees, saisieEnPlace, saisieOpticien, saisiesDeLaVente, type ChampDossier } from "../lib/champs-dossier";
 import { champsAppris, champsPourAssistant, clesPourAssistant, rapprocher } from "../lib/champs-appris";
+import { noteConversation, noterDansChamps } from "../lib/robot-champs";
 
 const liste: ChampDossier[] = CHAMPS_DEPART;
 
@@ -190,4 +191,48 @@ test("branchements : la lecture d'un document et la conversation passent par cha
   assert.match(enregistrer, /appliquerSaisies\(d\.champs, liste, saisie, new Date\(\), vus, reprises\)/);
   // Une leçon pour Miya seulement quand l'opticien corrige une valeur qu'il voyait et qui n'était pas la sienne
   assert.match(enregistrer, /else if \(c\.avant && c\.refusee\) await corrigerMiya\(supabase, user\.id, id, c\.nom, valeurAffichee\(champ, c\.refusee\)/);
+});
+
+test("« Nouvelle vente » : ce que l'opticien y tape est sa saisie, comme dans la fiche", () => {
+  const tapees = { mutuelle: "MUTUELLE A", numero_pec: "10001", monture: "MONTURE A", prix_monture: "120", transition: "Oui", couleur: "Gris" };
+  // Nouveau dossier : chaque valeur tapée porte la marque de l'opticien, sans valeur refusée
+  const marques = saisiesDeLaVente({}, { ...tapees, vente: { choix: "pec" } }, quand);
+  assert.deepEqual(Object.keys(marques).sort(), Object.keys(tapees).sort());
+  const dossier = { ...tapees, saisies_opticien: marques, vente: { choix: "pec" } };
+  assert.deepEqual(saisieEnPlace(dossier, "mutuelle"), { le: quand.toISOString(), valeur: "MUTUELLE A" });
+  // Un document lit une autre mutuelle : sa lecture passe devant, et Miya dit « vous aviez mis »
+  const doc = champsAppris(dossier, liste, [{ champ: "mutuelle", valeur: "MUTUELLE Z" }], "dans le document", { quand: new Date("2027-01-05T11:00:00.000Z") });
+  assert.equal(doc.champs.mutuelle, "MUTUELLE Z");
+  assert.deepEqual(doc.notes, ["J'ai lu MUTUELLE Z dans le document, vous aviez mis MUTUELLE A : j'ai mis MUTUELLE Z. Si c'est une erreur, corrigez-le dans la fiche."]);
+  // L'opticien change sa valeur de la vente dans la fiche : ce n'est pas une lecture corrigée
+  const fiche = appliquerSaisies(dossier, liste, new Map([["mutuelle", "MUTUELLE B"]]), new Date("2027-01-05T12:00:00.000Z"),
+    new Map([["mutuelle", "MUTUELLE A"]])).champs;
+  assert.deepEqual(lecturesCorrigees(fiche, "mutuelle"), []);
+  // Le robot relit sa valeur de la vente : elle passe devant, avec la phrase
+  const relu = noterDansChamps(fiche, liste, "Lunettes", [{ cle: "mutuelle", valeur: "MUTUELLE A" }], { source: "dans le logiciel", quand: new Date("2027-01-05T13:00:00.000Z") });
+  assert.equal(relu.champs.mutuelle, "MUTUELLE A");
+  assert.match(noteConversation(relu.ecrits, liste, "dans le logiciel") ?? "", /Vous aviez mis MUTUELLE B pour « Mutuelle »/);
+});
+
+test("« Nouvelle vente » sur un dossier existant (changement de tâche) : les autres marques restent", () => {
+  const avant = {
+    mutuelle: "MUTUELLE A", monture: "MONTURE LUE",
+    saisies_opticien: { verres: { le: "2027-01-02T10:00:00.000Z", valeur: "", refusees: ["VERRES LUS"] }, mutuelle: { le: "2027-01-02T10:00:00.000Z", valeur: "MUTUELLE A", refusees: ["MUTUELLE LUE"] } },
+  };
+  const marques = saisiesDeLaVente(avant, { mutuelle: "MUTUELLE A", monture: "MONTURE B", saisies_opticien: { piege: true } }, quand);
+  // Valeur inchangée : sa marque d'avant reste telle quelle ; valeur changée : marquée, sans refuser la lecture remplacée
+  assert.deepEqual(marques.mutuelle, avant.saisies_opticien.mutuelle);
+  assert.deepEqual(marques.monture, { le: quand.toISOString(), valeur: "MONTURE B" });
+  assert.deepEqual(marques.verres, avant.saisies_opticien.verres);
+  assert.equal("piege" in marques, false);
+  assert.equal("saisies_opticien" in marques, false);
+  // Le code de la vente s'en sert, pour un nouveau dossier comme pour un changement de tâche
+  const actions = readFileSync(new URL("../app/espace/actions.ts", import.meta.url), "utf8");
+  const creer = actions.slice(actions.indexOf("async function creerVente"), actions.indexOf("async function changerTacheDuDossier"));
+  assert.match(creer, /const saisiesVente = saisiesDeLaVente\(\{\}, valeursTapees, new Date\(\)\);/);
+  assert.match(creer, /\.\.\.valeursTapees,\s+\.\.\.\(Object\.keys\(saisiesVente\)\.length \? \{ \[CLE_SAISIES\]: saisiesVente \} : \{\}\),/);
+  const changer = actions.slice(actions.indexOf("async function changerTacheDuDossier"), actions.indexOf("async function enTeteSansEnvoi"));
+  assert.match(changer, /const saisies = saisiesDeLaVente\(avant, valeursVente, new Date\(maintenant\)\);/);
+  assert.match(changer, /\.\.\.garde, \.\.\.valeursVente,\s+\.\.\.\(Object\.keys\(saisies\)\.length \? \{ \[CLE_SAISIES\]: saisies \} : \{\}\),/);
+  assert.equal(saisieOpticien({ ...avant, saisies_opticien: marques, monture: "MONTURE B" }, "monture")?.valeur, "MONTURE B");
 });

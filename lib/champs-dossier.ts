@@ -286,7 +286,7 @@ export function saisieEnPlace(champs: unknown, cle: string): SaisieOpticien | nu
 }
 
 /**
- * La marque d'une nouvelle saisie de l'opticien (fiche ou conversation). `remplacee` : la valeur qu'il
+ * La marque d'une nouvelle saisie de l'opticien (fiche, conversation, « Nouvelle vente »). `remplacee` : la valeur qu'il
  * remplace (celle qu'il voyait dans la case, au format de Miya), "" pour n'en refuser aucune. Elle rejoint les valeurs
  * refusées si ce n'était pas sa propre saisie encore en place (une lecture de Miya, une valeur reprise d'ailleurs) ; les
  * refusées d'avant sont gardées ; sa nouvelle valeur en sort.
@@ -297,6 +297,23 @@ export function nouvelleSaisie(avant: unknown, cle: string, valeur: string, remp
   const sienne = !!r && saisieEnPlace(avant, cle)?.valeur === r;
   const refusees = [...new Set([...(prec?.refusees ?? []), ...(r && !sienne ? [r] : [])])].filter((x) => x !== v).slice(-REFUSEES_MAX);
   return { le: quand.toISOString(), valeur: v, ...(refusees.length ? { refusees } : {}) };
+}
+
+/**
+ * Les valeurs que l'opticien tape dans « Nouvelle vente » (mutuelle, n° PEC, monture, prix, verres…) sont SES saisies,
+ * comme dans la fiche : la marque `saisies_opticien` du dossier, avec celles d'avant gardées (changement de tâche sur un
+ * dossier existant). Seule une valeur qui change est marquée, sans valeur refusée : Miya dira « vous aviez mis … » si
+ * elle la remplace, et sa valeur précédente n'est jamais prise pour une lecture corrigée.
+ */
+export function saisiesDeLaVente(avant: unknown, valeurs: Readonly<Record<string, unknown>>, quand: Date): Record<string, unknown> {
+  const actuels = objet(avant);
+  const saisies: Record<string, unknown> = { ...objet(actuels[CLE_SAISIES]) };
+  for (const [cle, brut] of Object.entries(valeurs)) {
+    const v = texte(brut);
+    if (!v || !CLE_CHAMP.test(cle) || cleReservee(cle) || v === texte(actuels[cle])) continue;
+    saisies[cle] = nouvelleSaisie(actuels, cle, v, "", quand);
+  }
+  return saisies;
 }
 
 /**

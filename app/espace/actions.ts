@@ -55,7 +55,7 @@ import { champsAvecFaitsDuMoment } from "@/lib/etape-manuelle";
 import { faitsPourEtapeManuelle } from "@/lib/etape-manuelle-serveur";
 import { champsPourDuplicata, texteDossierDuplique } from "@/lib/dossier-duplique";
 import { pagesVisibles } from "@/lib/vente-formulaire";
-import { appliquerSaisies, valeurAffichee } from "@/lib/champs-dossier";
+import { CLE_SAISIES, appliquerSaisies, saisiesDeLaVente, valeurAffichee } from "@/lib/champs-dossier";
 import { lireChampsDossier } from "@/lib/champs-dossier-serveur";
 import { valeursReprises } from "@/lib/detail-dossier";
 
@@ -319,9 +319,15 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     ...(changement ? { changement: { id, le: new Date().toISOString(), depuis: changement.tacheActuelle } } : {}),
   };
   const verificationDocuments = processus !== null && exigences.documents.length > 0;
-  const champs = {
+  // Ce que l'opticien tape ici (mutuelle, n° PEC, monture, prix, verres…) est SA saisie, marquée comme dans la fiche
+  const valeursTapees: Record<string, string> = {
     ...Object.fromEntries(Object.entries({ mutuelle: v.mutuelle, transition: v.transition, couleur: v.transition === "Oui" ? v.couleur : "" }).filter(([, x]) => x)),
     ...champsDepuisFiche(fiche),
+  };
+  const saisiesVente = saisiesDeLaVente({}, valeursTapees, new Date());
+  const champs = {
+    ...valeursTapees,
+    ...(Object.keys(saisiesVente).length ? { [CLE_SAISIES]: saisiesVente } : {}),
     vente: verificationDocuments ? { ...instantane, processus: null } : instantane,
   };
   let data: { id: string; updated_at: string } | null = null;
@@ -541,8 +547,13 @@ async function changerTacheDuDossier(supabase: Db, ownerId: string, dossierId: s
   const precedentes = Array.isArray(avant.ventes_precedentes) ? (avant.ventes_precedentes as unknown[]).slice(-4) : [];
   // Le parcours démarré depuis la fiche (« points de départ ») passe avant la vente : il part avec l'ancienne vente
   const { parcours_points: parcoursAvant, ...garde } = avant;
+  // Les valeurs tapées dans la vente sont marquées par rapport au dossier tel qu'il est : les marques de l'opticien
+  // sur les autres champs restent, une valeur qui ne change pas n'est pas remarquée
+  const { [CLE_SAISIES]: _marquesVente, ...valeursVente } = nouvelle.champs;
+  const saisies = saisiesDeLaVente(avant, valeursVente, new Date(maintenant));
   const champs: Record<string, unknown> = {
-    ...garde, ...nouvelle.champs,
+    ...garde, ...valeursVente,
+    ...(Object.keys(saisies).length ? { [CLE_SAISIES]: saisies } : {}),
     ...(avant.vente || parcoursAvant ? { ventes_precedentes: [...precedentes, {
       ...((avant.vente as Record<string, unknown> | undefined) ?? {}), ...(parcoursAvant ? { parcours_points: parcoursAvant } : {}), remplacee_le: maintenant,
     }] } : {}),
