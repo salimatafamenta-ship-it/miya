@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { basculerPlanification } from "@/app/espace/actions";
 import {
-  champsDeFiche, estConfirme, estLibre, estVide, etatChamp, etatFicheChamps, GENRES_FICHE, lignes, PROPRE_PORTAIL, QUI_REPOND, SELON_CARTE, SEP, SEP_LIGNES,
+  champsDeFiche, estConfirme, estLibre, estPerdue, estVide, etatChamp, REPONSE_PERDUE, etatFicheChamps, GENRES_FICHE, lignes, PROPRE_PORTAIL, QUI_REPOND, SELON_CARTE, SEP, SEP_LIGNES,
   TYPES_CHAMP, valeur, type ActionNorme, type ChampNorme, type DonneesNorme, type Etat, type FicheNorme, type GenreFiche, type QuiRepond, type TypeChamp,
 } from "@/lib/norme";
 import { ajouterChamp, confirmerReponses, couperChamp, creerFiches, poserReponse, reglerChamp, retirerFiche, supprimerChamp } from "./actions";
@@ -409,7 +409,7 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
         const o = c.qui === "opticien", e = etatChamp(f, c);
         return {
           cle: c.cle, lab: c.nom, grp: c.onglet, L: o ? CHOIX : LOOK[e], on: etape === c.cle || (etape === "regl" && st.regl === c.cle),
-          etat: o ? CHOIX.mot : estLibre(c) && !valeur(f, c) ? "au fil de l’eau" : e === "pret" ? `${motQui(c.qui)} · confirmé` : e === "conf" ? `${motQui(c.qui)} · à confirmer` : (st.passe[fid] ?? {})[c.cle] ? "plus tard" : "à compléter",
+          etat: o ? CHOIX.mot : estPerdue(f, c) ? REPONSE_PERDUE : estLibre(c) && !valeur(f, c) ? "au fil de l’eau" : e === "pret" ? `${motQui(c.qui)} · confirmé` : e === "conf" ? `${motQui(c.qui)} · à confirmer` : (st.passe[fid] ?? {})[c.cle] ? "plus tard" : "à compléter",
           pick: () => maj({ regl: c.cle, rg: null, corr: "", champ: "", champLab: "" }),
         };
       }),
@@ -438,8 +438,9 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
             {g !== "logiciel" && ligne("Accès", "Chaque opticien enregistre le sien", "choisie par l’opticien", true, true)}
             {pre.map((c, i) => {
               const o = c.qui === "opticien", ok = estConfirme(f, c), cur = valeur(f, c);
-              const l = ligne(c.nom, o ? choixTxt(f, c) : cur ? lisible(c, cur) : "Rien pour l’instant : à remplir au fil de l’eau",
-                o ? "choisie par l’opticien" : !cur ? "au fil de l’eau" : ok ? `${motQui(c.qui)} · confirmé` : `${motQui(c.qui)} · à confirmer`, o, ok,
+              const perdue = estPerdue(f, c);
+              const l = ligne(c.nom, o ? choixTxt(f, c) : cur ? lisible(c, cur) : perdue ? "Effacée par un ancien enregistrement : à ressaisir ou à retirer" : "Rien pour l’instant : à remplir au fil de l’eau",
+                o ? "choisie par l’opticien" : perdue ? REPONSE_PERDUE : !cur ? "au fil de l’eau" : ok ? `${motQui(c.qui)} · confirmé` : `${motQui(c.qui)} · à confirmer`, o, ok,
                 o ? undefined : () => maj({ corr: c.cle, brouillon: c.type === "texte" && !optsDe(f, c).some((x) => cur.startsWith(x)) ? cur : "" }));
               return c.onglet && c.onglet !== pre[i - 1]?.onglet ? <Fragment key={c.cle}><p className="nm-rub" style={{ flex: "none" }}>{c.onglet}</p>{l}</Fragment> : l;
             })}
@@ -576,6 +577,10 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
     } else {
       const c = C(etape)!, cur = valeur(f, c), enCorr = !!st.corr, base = optsDe(f, c);
       const passer: [string, () => void] = enCorr ? ["Annuler la correction", () => maj({ corr: "" })] : ["Je ne sais pas encore, passer", () => passerVar(c.cle)];
+      // Réponse perdue (effacée par un ancien enregistrement des habitudes de base) : à ressaisir, ou à retirer
+      const perdue = estPerdue(f, c);
+      const avisPerdue = perdue ? `${REPONSE_PERDUE}. Elle avait été confirmée, puis effacée par un ancien enregistrement des habitudes de base. ` : "";
+      const retirer = perdue ? lien("Retirer cette réponse (plus de réponse pour cette fiche)", () => poser(c, "", "Réponse retirée.")) : null;
       const titre = `Fiche ${f.nom}${enCorr ? " · correction" : ` · encore ${pl(trous.length, "réponse")} à compléter`}`;
       const ph = exemple(c);
       if (c.type === "etapes" || c.type === "carnet") {
@@ -585,7 +590,7 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
         const echange = (i: number, j: number) => { if (j < 0 || j >= steps.length) return; const e = steps.slice(); [e[i], e[j]] = [e[j], e[i]]; setE(e); };
         main = ecranQuestion({
           sur: titre, question: c.question || `${c.nom} ?`, maxW: "680px",
-          aide: `${aide(c) ? `${aide(c)} ` : ""}${book ? "Ajoutez un cas à la fois : ce qui arrive, et ce que Miya doit faire." : "Ajoutez les étapes une par une, dans l’ordre."}`,
+          aide: `${avisPerdue}${aide(c) ? `${aide(c)} ` : ""}${book ? "Ajoutez un cas à la fois : ce qui arrive, et ce que Miya doit faire." : "Ajoutez les étapes une par une, dans l’ordre."}`,
           opts: book
             ? [{ n: "Voir ce que Miya propose", d: "Miya compile les refus qui reviennent souvent et les corrections qu’on lui a données", pick: () => dire("Pas encore branché : Miya proposera ici des cas tirés des refus fréquents et de vos corrections. Vous validerez chacun avant qu’il entre dans la fiche.") }]
             : [{ n: g === "logiciel" ? "Je lui montre dans le logiciel" : "Je lui montre sur le site", d: "Miya note vos clics pendant que vous le faites", pick: () => router.push("/espace/admin/taches?action=montrer&type=mini") }],
@@ -611,6 +616,7 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
               if (!tout.length && !book) return dire("Ajoutez au moins une étape, ou montrez-le à Miya.");
               poser(c, tout.join(SEP_LIGNES));
             })}
+            {retirer}
           </>,
           passer,
         });
@@ -629,7 +635,7 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
         });
         const cols = options.length > 8 ? QUATRE : options.length > 4 || c.cle !== "via" ? DEUX : "1fr";
         main = ecranQuestion({
-          sur: titre, question: c.question || `${c.nom} ?`, aide: `Plusieurs réponses possibles. ${aide(c)}`, cols, maxW: cols === QUATRE ? "780px" : "720px",
+          sur: titre, question: c.question || `${c.nom} ?`, aide: `${avisPerdue}Plusieurs réponses possibles. ${aide(c)}`, cols, maxW: cols === QUATRE ? "780px" : "720px",
           opts: options.map((o) => ({ n: o[0], d: o[1], on: sel.includes(o[0]), coche: !seuls.includes(o[0]), pick: () => {
             if (seuls.includes(o[0])) return poser(c, o[0]);
             const s = sel.filter((x) => !seuls.includes(x));
@@ -648,14 +654,15 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
               if (!tout.length) return dire("Cochez au moins une réponse, ou écrivez la vôtre.");
               finir(tout.length > 1 ? tout.filter((x) => !seuls.includes(x)) : tout);
             })}
+            {retirer}
           </>,
           passer,
         });
       } else {
         main = ecranQuestion({
-          sur: titre, question: c.question || `${c.nom} ?`, aide: enCorr && cur ? `Miya avait noté : « ${cur} »` : aide(c),
+          sur: titre, question: c.question || `${c.nom} ?`, aide: enCorr && cur ? `Miya avait noté : « ${cur} »` : `${avisPerdue}${aide(c)}`,
           opts: base.map((n) => ({ n, d: PRECISION[n], on: enCorr && !!cur && cur.startsWith(n), pick: () => poser(c, n) })),
-          apres: saisie(ph, "Valider", true, () => { const t = st.brouillon.trim().slice(0, 200); if (t) poser(c, t); else dire("Écrivez une réponse, ou choisissez une proposition."); }),
+          apres: <>{saisie(ph, "Valider", true, () => { const t = st.brouillon.trim().slice(0, 200); if (t) poser(c, t); else dire("Écrivez une réponse, ou choisissez une proposition."); })}{retirer}</>,
           passer,
         });
       }
@@ -716,7 +723,8 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
       ...(cible.genre === "logiciel" ? [] : [{ lab: "Accès", v: `Magasin de test : ${cible.acces || "pas encore enregistré"}`, etat: "choisie par l’opticien", efg: "var(--nm-bleu)", fg: "var(--nm-texte)" }]),
       ...champsF(cible).map((c) => {
         const o = c.qui === "opticien", v = valeur(cible, c), e = etatChamp(cible, c);
-        return { lab: c.nom, v: o ? choixTxt(cible, c) : v ? lisible(c, v) : estLibre(c) ? "Rien pour l’instant : au fil de l’eau" : "À compléter dans la fiche", fg: o || v || estLibre(c) ? "var(--nm-texte)" : "var(--nm-rouge)",
+        const perdue = estPerdue(cible, c);
+        return { lab: c.nom, v: o ? choixTxt(cible, c) : v ? lisible(c, v) : perdue ? REPONSE_PERDUE : estLibre(c) ? "Rien pour l’instant : au fil de l’eau" : "À compléter dans la fiche", fg: o || v || (estLibre(c) && !perdue) ? "var(--nm-texte)" : "var(--nm-rouge)",
           etat: o ? "choisie par l’opticien" : !v ? "" : e === "pret" ? `${motQui(c.qui)} · confirmé` : `${motQui(c.qui)} · à confirmer`, efg: o ? "var(--nm-bleu)" : e === "pret" ? "var(--nm-ok)" : "var(--nm-ambre)" };
       }),
       ...chemins(cible).map((c) => { const e = etatChemin(c); return { lab: c.a.nom, v: c.ecrit ? `Chemin écrit en ${pl(c.a.nEtapes, "étape")}` : "Chemin à écrire pour ce logiciel", fg: c.ecrit ? "var(--nm-texte)" : "var(--nm-rouge)", etat: e === "pret" ? "essayé" : e === "conf" ? "à essayer" : "", efg: e === "pret" ? "var(--nm-ok)" : "var(--nm-ambre)" }; }),

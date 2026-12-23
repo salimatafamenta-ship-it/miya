@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { ecrireFiche } from "@/lib/reponses-fiche";
 import { cleDepuisNom, GENRES_FICHE, PROPRE_PORTAIL, QUI_REPOND, SELON_CARTE, SEP, TYPES_CHAMP, type GenreFiche, type QuiRepond, type TypeChamp } from "@/lib/norme";
 
 const PAGE = "/espace/admin/former";
@@ -22,26 +23,27 @@ const estGenre = (g: string): g is GenreFiche => g in GENRES_FICHE;
 const propre = (s: unknown, max: number) => String(s ?? "").trim().slice(0, max);
 function rafraichir() { revalidatePath(PAGE); revalidatePath("/espace/admin/mutuelles", "layout"); }
 
-/** Lit puis réécrit les réponses et les confirmations d'une fiche, où qu'elle soit rangée. */
+/**
+ * Lit puis réécrit les réponses et les confirmations d'une fiche, où qu'elle soit rangée. L'écriture se fait sur la
+ * fiche telle qu'elle vient d'être relue, et seulement si personne ne l'a changée entre-temps (sinon : relecture et
+ * nouveau calcul, lib/reponses-fiche.ts) : seule la clé touchée change, toutes les autres réponses restent.
+ */
 async function modifier(db: Db, ficheId: string, change: (r: Record<string, string>, ok: Set<string>) => { consignes?: string } | void) {
   if (!FICHE.test(ficheId)) return;
   const id = ficheId.slice(2);
-  if (ficheId[0] === "f") {
-    const { data } = await db.from("fiches_norme").select("reponses, confirmes").eq("id", id).maybeSingle();
-    if (!data) return;
-    const r = { ...((data.reponses ?? {}) as Record<string, string>) }, ok = new Set<string>((data.confirmes ?? []) as string[]);
+  const fiche = ficheId[0] === "f";
+  await ecrireFiche(db, {
+    table: fiche ? "fiches_norme" : "cartes_catalogue", colonne: fiche ? "id" : ficheId[0] === "p" ? "plateforme_id" : "mutuelle_id",
+    valeur: id, creer: !fiche,
+  }, (lue) => {
+    const r = { ...(lue.reponses as Record<string, string>) }, ok = new Set<string>(lue.confirmes);
     const plus = change(r, ok);
-    if (plus?.consignes !== undefined) { if (plus.consignes) r.consignes = plus.consignes; else delete r.consignes; }
-    await db.from("fiches_norme").update({ reponses: r, confirmes: [...ok], updated_at: maintenant() }).eq("id", id);
-    return;
-  }
-  const colonne = ficheId[0] === "p" ? "plateforme_id" : "mutuelle_id";
-  const { data } = await db.from("cartes_catalogue").select("id, reponses, confirmes").eq(colonne, id).maybeSingle();
-  const r = { ...((data?.reponses ?? {}) as Record<string, string>) }, ok = new Set<string>((data?.confirmes ?? []) as string[]);
-  const plus = change(r, ok);
-  const maj = { reponses: r, confirmes: [...ok], updated_at: maintenant(), ...(plus?.consignes !== undefined ? { consignes: plus.consignes } : {}) };
-  if (data) await db.from("cartes_catalogue").update(maj).eq("id", data.id);
-  else await db.from("cartes_catalogue").insert({ [colonne]: id, ...maj });
+    if (fiche) {
+      if (plus?.consignes !== undefined) { if (plus.consignes) r.consignes = plus.consignes; else delete r.consignes; }
+      return { reponses: r, confirmes: [...ok] };
+    }
+    return { reponses: r, confirmes: [...ok], ...(plus?.consignes !== undefined ? { autres: { consignes: plus.consignes } } : {}) };
+  });
 }
 
 /** Une réponse de la norme, donnée ou corrigée : elle est aussitôt confirmée. Vide = réponse retirée. */

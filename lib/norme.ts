@@ -58,7 +58,14 @@ export function champsDeFiche(champs: readonly ChampNorme[], genre: GenreFiche, 
 /** Champ qui ne bloque jamais une fiche : facultatif, ou carnet rempli au fil de l'eau. */
 export const estLibre = (c: ChampNorme) => c.facultatif || c.type === "carnet";
 export const valeur = (f: FicheNorme, c: ChampNorme) => (f.reponses[c.cle] ?? "").trim();
-export const estVide = (f: FicheNorme, c: ChampNorme) => c.qui !== "opticien" && !valeur(f, c) && !estLibre(c);
+/**
+ * Réponse « confirmée » mais vide : effacée par un ancien enregistrement des « Habitudes de base » (23/12). Elle
+ * s'affiche « Réponse perdue : à ressaisir » et compte comme un trou, même pour un champ facultatif, tant qu'elle n'est
+ * pas ressaisie ou retirée (une réponse retirée n'est plus confirmée). Les consignes (colonne à part) ne comptent pas.
+ */
+export const estPerdue = (f: FicheNorme, c: ChampNorme) => c.qui !== "opticien" && c.cle !== "consignes" && !valeur(f, c) && f.confirmes.includes(c.cle);
+export const REPONSE_PERDUE = "Réponse perdue : à ressaisir";
+export const estVide = (f: FicheNorme, c: ChampNorme) => c.qui !== "opticien" && !valeur(f, c) && (!estLibre(c) || estPerdue(f, c));
 export function estConfirme(f: FicheNorme, c: ChampNorme) {
   if (c.qui === "opticien") return true;
   if (!valeur(f, c)) return estLibre(c);
