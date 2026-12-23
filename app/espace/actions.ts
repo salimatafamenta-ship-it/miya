@@ -795,7 +795,10 @@ export async function enregistrerChampsDossier(form: FormData): Promise<IssueCha
   for (let essai = 0; essai < 3; essai++) {
     const { data: d } = await supabase.from("dossiers").select("champs, updated_at").eq("id", id).eq("owner_id", user.id).maybeSingle();
     if (!d) return { ok: false, message: "Ce dossier n’est pas accessible." };
-    const r = appliquerSaisies(d.champs, liste, saisie, new Date(), new Set(form.getAll("efface").map(String)));
+    const effaces = new Set(form.getAll("efface").map(String));
+    // La valeur que l'opticien voyait dans une case qu'il a vidée (reprise de la demande ou de la facture)
+    const affichees = new Map([...effaces].map((cle) => [cle, String(form.get(`efface:${cle}`) ?? "").slice(0, 500)]));
+    const r = appliquerSaisies(d.champs, liste, saisie, new Date(), effaces, affichees);
     if (r.erreurs.length) return { ok: false, message: "Rien n’a été enregistré : corrigez la valeur indiquée.", erreurs: r.erreurs };
     if (!r.changements.length) return { ok: true, message: "Aucun changement à enregistrer." };
     const { data: maj, error } = await supabase.from("dossiers").update({ champs: r.champs, updated_at: new Date().toISOString() })

@@ -1,5 +1,6 @@
-// Ce qu'un assistant du site a appris pour les champs du dossier (lib/champs-appris.ts) : la valeur saisie par
-// l'opticien n'est jamais écrasée, les champs ajoutés par la créatrice sont acceptés avec une valeur vérifiée.
+// Ce qu'un assistant du site a appris pour les champs du dossier (lib/champs-appris.ts) : la lecture d'un document passe
+// devant la valeur de l'opticien (sauf une lecture qu'il a corrigée), son message compte comme sa saisie, les champs
+// ajoutés par la créatrice sont acceptés avec une valeur vérifiée.
 // Données 100 % fictives.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -23,14 +24,15 @@ test("assistant : la lecture d'un document passe devant la valeur de l'opticien,
     { cle: "numero_pec", avant: "14256", apres: "14265", par: "miya", source: "dans le document", le: quand.toISOString(), opticien: true },
     { cle: "mutuelle", avant: "MUTUELLE FICTIVE", apres: "AUTRE MUTUELLE", par: "miya", source: "dans le document", le: quand.toISOString() },
   ]);
-  assert.deepEqual(r.champs.saisies_opticien, avant.saisies_opticien);
+  // Sa saisie est dépassée : plus « Saisi par vous » sur la valeur lue
+  assert.deepEqual(r.champs.saisies_opticien, { numero_pec: { le: "2027-01-02T10:00:00Z", valeur: "14256", depassee: quand.toISOString() } });
   // Même valeur que la sienne : rien à écrire, rien à dire, rien ne change
   const meme = champsAppris(avant, liste, [{ champ: "numero_pec", valeur: "14256" }]);
   assert.deepEqual(meme, { ecrire: {}, notes: [], champs: avant });
 });
 
 test("assistant : une lecture que l'opticien a déjà corrigée n'est pas réimposée", () => {
-  const avant = { numero_pec: "14256", saisies_opticien: { numero_pec: { le: "2027-01-02T10:00:00Z", valeur: "14256", remplacee: "14265" } } };
+  const avant = { numero_pec: "14256", saisies_opticien: { numero_pec: { le: "2027-01-02T10:00:00Z", valeur: "14256", refusees: ["14265"] } } };
   assert.deepEqual(champsAppris(avant, liste, [{ champ: "numero_pec", valeur: "14265" }]), { ecrire: {}, notes: [], champs: avant });
   // Une valeur nouvelle passe devant
   assert.deepEqual(champsAppris(avant, liste, [{ champ: "numero_pec", valeur: "14270" }]).ecrire, { numero_pec: "14270" });
@@ -49,11 +51,16 @@ test("conversation : ce que l'opticien écrit est SA valeur, marquée comme sais
     "dans votre message", { parOpticien: true, quand });
   assert.deepEqual(r.ecrire, { numero_vente: "14265", couleur: "Gris" });
   assert.deepEqual(r.notes, []);
+  // 14256 était sa propre saisie : elle n'est pas refusée
   assert.deepEqual(r.champs.saisies_opticien, {
-    numero_vente: { le: quand.toISOString(), valeur: "14265", remplacee: "14256" },
+    numero_vente: { le: quand.toISOString(), valeur: "14265" },
     couleur: { le: quand.toISOString(), valeur: "Gris" },
   });
   assert.equal(r.champs.historique_champs, undefined);
+  // Une valeur écrite par Miya et corrigée dans le message : elle ne lui sera pas réimposée
+  const lu = champsAppris({ numero_pec: "F-5409" }, liste, [{ champ: "numero_pec", valeur: "P-1" }], "dans votre message", { parOpticien: true, quand });
+  assert.deepEqual(lu.champs.saisies_opticien, { numero_pec: { le: quand.toISOString(), valeur: "P-1", refusees: ["F-5409"] } });
+  assert.deepEqual(champsAppris(lu.champs, liste, [{ champ: "numero_pec", valeur: "F-5409" }]).ecrire, {});
   // Une valeur refusée est toujours dite
   const refus = champsAppris({}, liste, [{ champ: "montant_total", valeur: "trois cents" }], "dans votre message", { parOpticien: true });
   assert.deepEqual(refus.ecrire, {});
@@ -136,6 +143,15 @@ test("assistant : une valeur refusée est dite dans la conversation, avec les ch
   ]);
 });
 
+test("assistant sans document : ce n'est pas une lecture, la valeur saisie par l'opticien est gardée sans rien dire", () => {
+  const avant = { montant_total: "300", saisies_opticien: { montant_total: { le: "2027-01-02T10:00:00Z", valeur: "300" } } };
+  const r = champsAppris(avant, liste, [{ champ: "montant_total", valeur: "320" }, { champ: "mutuelle", valeur: "MUTUELLE FICTIVE" }],
+    "par l'assistant", { garderSaisies: true, quand });
+  assert.deepEqual(r.ecrire, { mutuelle: "MUTUELLE FICTIVE" });
+  assert.deepEqual(r.notes, []);
+  assert.equal(r.champs.montant_total, "300");
+});
+
 test("conversation : l'opticien peut changer n'importe quel champ par son message", () => {
   const com = readFileSync(new URL("../lib/agents/commentaire.ts", import.meta.url), "utf8");
   assert.doesNotMatch(com, /que tu ne peux pas changer/);
@@ -145,7 +161,8 @@ test("conversation : l'opticien peut changer n'importe quel champ par son messag
 
 test("branchements : la lecture d'un document et la conversation passent par champsAppris", () => {
   const run = readFileSync(new URL("../lib/agents/run.ts", import.meta.url), "utf8");
-  assert.match(run, /champsAppris\(dos\?\.champs, listeChamps, \(output\.champs_dossier \?\? \[\]\) as ChampAppris\[\], "dans le document"\)/);
+  assert.match(run, /const avecDocument = fichiers\.length > 0;/);
+  assert.match(run, /champsAppris\(dos\?\.champs, listeChamps, \(output\.champs_dossier \?\? \[\]\) as ChampAppris\[\],\s+avecDocument \? "dans le document" : "par l'assistant", \{ garderSaisies: !avecDocument \}\)/);
   assert.match(run, /champs: champsLus,/);
   assert.match(run, /texte: \[String\(output\.observation \?\? ""\), \.\.\.notes\]/);
   const com = readFileSync(new URL("../lib/agents/commentaire.ts", import.meta.url), "utf8");
@@ -155,4 +172,9 @@ test("branchements : la lecture d'un document et la conversation passent par cha
   const page = readFileSync(new URL("../app/espace/dossiers/[id]/page.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(page, /peut encore la remplacer/);
   assert.match(page, /sa lecture passe devant/);
+  // Une case vidée : la valeur que l'opticien voyait part avec, et le serveur la donne à appliquerSaisies
+  const fiche = readFileSync(new URL("../app/espace/dossiers/[id]/ChampsDossier.tsx", import.meta.url), "utf8");
+  assert.match(fiche, /envoi\.set\(`efface:\$\{c\.cle\}`, departDe\(c\)\)/);
+  const actions = readFileSync(new URL("../app/espace/actions.ts", import.meta.url), "utf8");
+  assert.match(actions, /appliquerSaisies\(d\.champs, liste, saisie, new Date\(\), effaces, affichees\)/);
 });

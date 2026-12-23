@@ -82,8 +82,9 @@ export function ChampsDossier({ dossierId, titre, champs, toujoursOuvert = false
       envoi.set(c.cle, v);
       change = true;
       // Une case vidée : si le champ était vide et montrait une valeur reprise de la demande ou de la facture, le
-      // serveur retient que l'opticien l'a effacée (elle ne se réaffiche plus)
-      if (!v.trim()) envoi.append("efface", c.cle);
+      // serveur retient que l'opticien l'a effacée (elle ne se réaffiche plus) et la valeur qu'il voyait (Miya ne la
+      // lui remet pas)
+      if (!v.trim()) { envoi.append("efface", c.cle); envoi.set(`efface:${c.cle}`, departDe(c)); }
     }
     if (!change) { setIssue({ ok: true, message: "Aucun changement à enregistrer." }); return; }
     lancer(async () => {

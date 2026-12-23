@@ -36,12 +36,12 @@ export function scenarioChamps({ owner, id, il }) {
       montant_total: "150", part_mutuelle: "100", reste_a_charge: "50", statut_commande: "À commander",
     }),
   ];
-  // La conversation : ce que Miya a noté pendant ses missions, l'étape qui a suivi, et une valeur de l'opticien gardée
+  // La conversation : ce que Miya a noté pendant ses missions, l'étape qui a suivi, et une valeur de l'opticien remplacée
   // (textes produits par lib/robot-champs.ts et lib/etape-suivie.ts avec ces mêmes données fictives)
   const note = (n, dossier, heures, texte) => ({ id: id("c", 950 + n), owner_id: owner, dossier_id: D(dossier), auteur: "ia", auteur_nom: null, agent_id: "robot", genre: null, texte, created_at: il(heures / 24) });
   const observations = [
     note(1, 1, 30, "Miya a noté : N° de commande CMD-0001, Date de commande 19/12/2026 (lu dans le logiciel)."),
-    note(2, 1, 29.9, "J'ai lu 10010 dans le logiciel, vous aviez mis 10001 : je garde la vôtre."),
+    note(2, 1, 29.9, "Miya a noté : N° de vente du logiciel 10010 (lu dans le logiciel). Vous aviez mis 10001 pour « N° de vente du logiciel » : si c'est une erreur, corrigez-le dans la fiche."),
     note(3, 1, 29.8, "Étape : Devis → Commandé (commande n° CMD-0001 chez Verrier Exemple passée le 19/12/2026)."),
     note(4, 2, 5, "Miya a noté : Lentilles (produit) Lentilles mensuelles exemple, Quantité (boîtes) 4, Prix unitaire 37,50 €, Total TTC 150,00 € (lu dans le logiciel)."),
   ];

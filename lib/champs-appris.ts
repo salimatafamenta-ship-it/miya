@@ -4,7 +4,10 @@
 //   saisie par l'opticien, avec une phrase qui le dit, sauf une lecture qu'il a déjà corrigée (ecritureMiya) ;
 // - message de l'opticien dans la conversation : c'est SA valeur, elle s'écrit et elle est marquée comme saisie par lui.
 // Fonction pure, testée dans tests/champs-appris.test.ts.
-import { CHAMPS_ORIGINE, CLE_HISTORIQUE, CLE_SAISIES, champPourDossier, cleReservee, ecritureMiya, lireSaisie, type ChampDossier, type SaisieOpticien, type TypeChampDossier } from "./champs-dossier";
+import {
+  CHAMPS_ORIGINE, CLE_HISTORIQUE, CLE_SAISIES, champPourDossier, cleReservee, depasserSaisie, ecritureMiya, lireSaisie, nouvelleSaisie,
+  saisieEnPlace, type ChampDossier, type TypeChampDossier,
+} from "./champs-dossier";
 import { HISTORIQUE_MAX, ressembleSecret, type EntreeHistorique } from "./robot-champs";
 import { CLE_ETAPE_SUIVIE } from "./etape-suivie";
 
@@ -21,6 +24,9 @@ export type IssueAppris = {
 export type OptionsAppris = {
   /** Les valeurs viennent du message de l'opticien : elles s'écrivent et sont marquées comme saisies par lui. */
   parOpticien?: boolean;
+  /** Ce n'est pas une lecture (assistant lancé sans document) : une valeur saisie par l'opticien est gardée, sans rien
+   * dire ; seuls les champs qu'il n'a pas saisis se remplissent. */
+  garderSaisies?: boolean;
   quand?: Date;
 };
 
@@ -69,14 +75,16 @@ export function noteRefus(c: Pick<ChampDossier, "nom" | "type" | "options">, bru
  * - lecture de Miya (document) : elle passe devant une valeur saisie par l'opticien, avec la phrase d'ecritureMiya, sauf
  *   une lecture qu'il a déjà corrigée ; chaque valeur changée entre dans l'historique des champs ;
  * - message de l'opticien (`parOpticien`) : la valeur s'écrit, même sur une valeur saisie avant, et elle est marquée
- *   comme saisie par lui (avec la valeur qu'elle remplace : Miya ne la lui réimpose pas).
+ *   comme saisie par lui (nouvelleSaisie : une valeur de Miya qu'elle remplace ne lui sera pas réimposée) ;
+ * - assistant sans document (`garderSaisies`) : ce n'est pas une lecture, une valeur saisie par l'opticien est gardée.
  * `ou` : où la valeur a été lue (« dans le document », « dans votre message »).
  */
 export function champsAppris(avant: unknown, liste: readonly ChampDossier[], appris: readonly ChampAppris[] | null | undefined,
   ou = "dans le document", o: OptionsAppris = {}): IssueAppris {
   const actuels = objet(avant);
   const r: IssueAppris = { ecrire: {}, notes: [], champs: { ...actuels } };
-  const le = (o.quand ?? new Date()).toISOString();
+  const quand = o.quand ?? new Date();
+  const le = quand.toISOString();
   const saisies: Record<string, unknown> = { ...objet(actuels[CLE_SAISIES]) };
   const historique: unknown[] = Array.isArray(actuels[CLE_HISTORIQUE]) ? [...actuels[CLE_HISTORIQUE] as unknown[]] : [];
   let marques = false, trace = false;
@@ -102,12 +110,20 @@ export function champsAppris(avant: unknown, liste: readonly ChampDossier[], app
     const ancienne = typeof actuels[cle] === "string" ? (actuels[cle] as string).trim() : typeof actuels[cle] === "number" ? String(actuels[cle]) : "";
     if (valeur === ancienne) continue;
     if (o.parOpticien) {
-      saisies[cle] = { le, valeur, ...(ancienne ? { remplacee: ancienne } : {}) } satisfies SaisieOpticien;
+      saisies[cle] = nouvelleSaisie(actuels, cle, valeur, ancienne, quand);
       marques = true;
     } else {
+      if (o.garderSaisies && saisieEnPlace(actuels, cle)) continue;
       const decision = ecritureMiya(actuels, c, valeur, ou);
       if (!decision.ecrire) continue;
-      if (decision.note) noter(decision.note);
+      if (decision.note) {
+        noter(decision.note);
+        // La valeur de l'opticien est remplacée : sa saisie est dépassée (plus « Saisi par vous », ses refus restent)
+        const copie: Record<string, unknown> = { ...actuels, [CLE_SAISIES]: saisies };
+        depasserSaisie(copie, cle, quand);
+        Object.assign(saisies, objet(copie[CLE_SAISIES]));
+        marques = true;
+      }
       historique.push({ cle, avant: ancienne, apres: valeur, par: "miya", source: ou, le, ...(decision.note ? { opticien: true } : {}) } satisfies EntreeHistorique);
       trace = true;
     }

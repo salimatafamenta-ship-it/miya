@@ -12,7 +12,7 @@
 // Les fonctions pures sont testées dans tests/robot-champs.test.ts, les écritures avec un faux client.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  CLE_HISTORIQUE, champPourDossier, cleReservee, ecritureMiya, lireSaisie, saisieEnPlace, valeurAffichee, TYPES_CHAMP_DOSSIER,
+  CLE_HISTORIQUE, champPourDossier, cleReservee, depasserSaisie, ecritureMiya, lireSaisie, saisieEnPlace, valeurAffichee, TYPES_CHAMP_DOSSIER,
   type ChampDossier,
 } from "./champs-dossier";
 import { lireChampsDossier } from "./champs-dossier-lecture";
@@ -124,6 +124,8 @@ export function noterDansChamps(avant: unknown, liste: readonly ChampDossier[], 
     const decision = ecritureMiya(champs, c, lue.valeur, o.source);
     if (!decision.ecrire) { r.corriges.push(c.nom); continue; }
     const opticien = decision.note !== null;
+    // La valeur de l'opticien est remplacée : sa saisie est dépassée (plus « Saisi par vous », ses refus restent)
+    if (opticien) depasserSaisie(champs, c.cle, o.quand);
     champs[c.cle] = lue.valeur;
     trace({ cle: c.cle, avant: actuelle, apres: lue.valeur, ...(opticien ? { opticien: true } : {}) });
     historiqueChange = true;

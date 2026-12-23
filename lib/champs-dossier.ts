@@ -165,9 +165,16 @@ export const CLE_SAISIES = "saisies_opticien";
 export const CLE_HISTORIQUE = "historique_champs";
 export type SaisieOpticien = {
   le: string; valeur: string;
-  /** La valeur que l'opticien a remplacée (souvent une lecture de Miya) : Miya ne la lui réimpose pas. */
-  remplacee?: string;
+  /**
+   * Les valeurs que l'opticien a remplacées ou vidées et qui n'étaient pas sa propre saisie (lectures de Miya, valeur
+   * reprise de la demande ou de la facture) : Miya ne les lui réimpose jamais, même après avoir écrit une autre valeur
+   * entre-temps. Une valeur qu'il saisit lui-même en sort.
+   */
+  refusees?: string[];
+  /** Date à laquelle Miya a remplacé cette valeur par une lecture nouvelle : ce n'est plus la valeur de l'opticien. */
+  depassee?: string;
 };
+const REFUSEES_MAX = 20;
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 
@@ -245,18 +252,42 @@ export function valeurDeSaisie(c: Pick<ChampDossier, "type">, brut: unknown): st
 export function saisieOpticien(champs: unknown, cle: string): SaisieOpticien | null {
   const s = objet(objet(objet(champs)[CLE_SAISIES])[cle]);
   if (typeof s.le !== "string" || !s.le) return null;
-  const remplacee = texte(s.remplacee);
-  return { le: s.le, valeur: texte(s.valeur), ...(remplacee ? { remplacee } : {}) };
+  const refusees = Array.isArray(s.refusees) ? [...new Set(s.refusees.map(texte).filter(Boolean))] : [];
+  const depassee = typeof s.depassee === "string" && s.depassee ? s.depassee : "";
+  return { le: s.le, valeur: texte(s.valeur), ...(refusees.length ? { refusees } : {}), ...(depassee ? { depassee } : {}) };
 }
 
 /**
  * La marque de l'opticien, seulement si le champ porte encore la valeur qu'il a saisie (ou est resté vide s'il l'a
- * vidé). Une valeur réécrite depuis par un autre moyen (assistant du site…) n'est plus la sienne : elle n'est ni
- * signée « Saisi par vous » ni protégée comme telle.
+ * vidé) et que Miya ne l'a pas remplacée depuis. Une valeur réécrite par un autre moyen n'est plus la sienne, même si
+ * une autre lecture remet ensuite la même valeur : elle n'est plus signée « Saisi par vous ».
  */
 export function saisieEnPlace(champs: unknown, cle: string): SaisieOpticien | null {
   const marque = saisieOpticien(champs, cle);
-  return marque && marque.valeur === texte(objet(champs)[cle]) ? marque : null;
+  return marque && !marque.depassee && marque.valeur === texte(objet(champs)[cle]) ? marque : null;
+}
+
+/**
+ * La marque d'une nouvelle saisie de l'opticien (fiche ou conversation). `remplacee` : la valeur qu'il remplace, ou
+ * celle qu'il voyait dans une case qu'il vide. Elle rejoint les valeurs refusées si ce n'était pas sa propre saisie
+ * (une lecture de Miya, une valeur reprise d'ailleurs) ; les refusées d'avant sont gardées ; sa nouvelle valeur en sort.
+ */
+export function nouvelleSaisie(avant: unknown, cle: string, valeur: string, remplacee: string, quand: Date): SaisieOpticien {
+  const prec = saisieOpticien(avant, cle);
+  const sienne = !!saisieEnPlace(avant, cle);
+  const v = texte(valeur), r = texte(remplacee).slice(0, 500);
+  const refusees = [...new Set([...(prec?.refusees ?? []), ...(r && !sienne ? [r] : [])])].filter((x) => x !== v).slice(-REFUSEES_MAX);
+  return { le: quand.toISOString(), valeur: v, ...(refusees.length ? { refusees } : {}) };
+}
+
+/**
+ * Miya vient de remplacer la valeur de l'opticien par une lecture nouvelle : sa marque est notée « dépassée » (ses
+ * valeurs refusées restent). `champs` est la copie à enregistrer.
+ */
+export function depasserSaisie(champs: Record<string, unknown>, cle: string, quand: Date): void {
+  if (!saisieEnPlace(champs, cle)) return;
+  const saisies = objet(champs[CLE_SAISIES]);
+  champs[CLE_SAISIES] = { ...saisies, [cle]: { ...objet(saisies[cle]), depassee: quand.toISOString() } };
 }
 
 export type ChangementChamp = { cle: string; nom: string; avant: string; apres: string };
@@ -265,14 +296,15 @@ export type IssueSaisies = { champs: Record<string, unknown>; changements: Chang
 /**
  * Ce que l'opticien a saisi dans un formulaire de la fiche, appliqué aux champs du dossier : seules les clés de la
  * liste PRÉSENTES dans le formulaire sont lues (un champ non présenté garde sa valeur), chaque valeur est vérifiée
- * selon son type, et chaque valeur changée est marquée (date, valeur et valeur remplacée) dans `saisies_opticien` :
- * Miya ne réimpose pas la valeur que l'opticien a remplacée (ecritureMiya). Une valeur restée identique n'est ni
- * réécrite ni marquée. Avec une erreur, rien n'est appliqué.
- * `effaces` : les cases que l'opticien a vidées (voir plus bas, valeur reprise d'ailleurs sur un champ vide).
+ * selon son type, et chaque valeur changée est marquée dans `saisies_opticien` (nouvelleSaisie) : Miya ne réimpose
+ * jamais une valeur que l'opticien a remplacée (ecritureMiya). Une valeur restée identique n'est ni réécrite ni
+ * marquée. Avec une erreur, rien n'est appliqué.
+ * `effaces` : les cases que l'opticien a vidées (voir plus bas, valeur reprise d'ailleurs sur un champ vide), et
+ * `affichees` la valeur qu'il y voyait, quand la fiche l'envoie.
  * Toutes les autres clés du dossier (vente, parcours, réponses…) restent telles quelles.
  */
 export function appliquerSaisies(avant: unknown, liste: readonly ChampDossier[], formulaire: ReadonlyMap<string, string>, quand: Date,
-  effaces: ReadonlySet<string> = new Set()): IssueSaisies {
+  effaces: ReadonlySet<string> = new Set(), affichees: ReadonlyMap<string, string> = new Map()): IssueSaisies {
   const champs = { ...objet(avant) };
   const saisies = { ...objet(champs[CLE_SAISIES]) };
   const changements: ChangementChamp[] = [], erreurs: string[] = [];
@@ -281,10 +313,10 @@ export function appliquerSaisies(avant: unknown, liste: readonly ChampDossier[],
     const ancien = texte(champs[c.cle]);
     const brut = texte(formulaire.get(c.cle));
     // Champ vide qui montrait une valeur reprise ailleurs (demande, facture), vidé par l'opticien : on retient son choix
-    // (marque à valeur vide), pour que la valeur reprise ne se réaffiche plus et que Miya ne le remplisse pas
+    // (marque à valeur vide), pour que la valeur reprise ne se réaffiche plus et que Miya ne la lui remette pas
     if (!brut && !ancien && effaces.has(c.cle)) {
-      if (saisieOpticien(avant, c.cle)?.valeur === "") continue;
-      saisies[c.cle] = { le: quand.toISOString(), valeur: "" } satisfies SaisieOpticien;
+      if (saisieEnPlace(avant, c.cle)?.valeur === "") continue;
+      saisies[c.cle] = nouvelleSaisie(avant, c.cle, "", texte(affichees.get(c.cle)), quand);
       changements.push({ cle: c.cle, nom: c.nom, avant: "", apres: "" });
       continue;
     }
@@ -294,7 +326,7 @@ export function appliquerSaisies(avant: unknown, liste: readonly ChampDossier[],
     if (!lue.ok) { erreurs.push(lue.message); continue; }
     if (lue.valeur === ancien) continue;
     if (lue.valeur) champs[c.cle] = lue.valeur; else delete champs[c.cle];
-    saisies[c.cle] = { le: quand.toISOString(), valeur: lue.valeur, ...(ancien ? { remplacee: ancien } : {}) } satisfies SaisieOpticien;
+    saisies[c.cle] = nouvelleSaisie(avant, c.cle, lue.valeur, ancien, quand);
     changements.push({ cle: c.cle, nom: c.nom, avant: ancien, apres: lue.valeur });
   }
   if (erreurs.length) return { champs: objet(avant), changements: [], erreurs };
@@ -303,17 +335,18 @@ export function appliquerSaisies(avant: unknown, liste: readonly ChampDossier[],
 }
 
 /**
- * Les lectures de Miya que l'opticien a corrigées sur ce champ (sa correction est toujours en place) : la valeur qu'il a
- * remplacée, et les valeurs que Miya avait notées avant sa correction (historique). Miya ne les lui réimpose pas.
+ * Les lectures que l'opticien a corrigées sur ce champ, que Miya ne lui réimpose jamais : les valeurs refusées de sa
+ * marque (même si Miya a écrit une autre valeur depuis), et les valeurs que Miya avait notées avant sa saisie
+ * (historique). Sa propre valeur n'en fait pas partie.
  */
 export function lecturesCorrigees(champs: unknown, cle: string): string[] {
-  const marque = saisieEnPlace(champs, cle);
+  const marque = saisieOpticien(champs, cle);
   if (!marque) return [];
   const historique = Array.isArray(objet(champs)[CLE_HISTORIQUE]) ? objet(champs)[CLE_HISTORIQUE] as unknown[] : [];
   const avant = historique.map(objet)
     .filter((h) => h.cle === cle && h.gardee !== true && typeof h.le === "string" && h.le <= marque.le)
     .map((h) => texte(h.apres));
-  return [...new Set([marque.remplacee ?? "", ...avant].filter(Boolean))];
+  return [...new Set([...(marque.refusees ?? []), ...avant])].filter((v) => v && v !== marque.valeur);
 }
 
 export type EcritureMiya = { ecrire: boolean; note: string | null };
@@ -321,15 +354,15 @@ export type EcritureMiya = { ecrire: boolean; note: string | null };
  * Miya a lu une valeur pour un champ (dans un document, le logiciel, une plateforme…). Sa lecture passe devant, même
  * sur une valeur saisie par l'opticien : elle l'écrit et, quand elle remplace la valeur de l'opticien, elle le dit
  * (« J'ai lu 14265 dans le document, vous aviez mis 14256 : j'ai mis 14265. Si c'est une erreur, corrigez-le dans la
- * fiche. »). Une seule exception : l'opticien a corrigé ce champ APRÈS que Miya l'a lu, et elle relit la même valeur
- * (lecturesCorrigees) : elle ne la lui réimpose pas, rien n'est écrit ni dit. Une valeur nouvelle passe devant.
+ * fiche. »). Une seule exception : une lecture que l'opticien a corrigée (lecturesCorrigees) n'est jamais réimposée,
+ * rien n'est écrit ni dit. Quand elle écrit sur la valeur de l'opticien, l'appelant marque sa saisie dépassée
+ * (depasserSaisie).
  */
 export function ecritureMiya(champs: unknown, c: Pick<ChampDossier, "cle" | "type">, lue: string, ou = "dans le logiciel"): EcritureMiya {
-  const marque = saisieEnPlace(champs, c.cle);
-  if (!marque) return { ecrire: true, note: null };
   const actuelle = texte(objet(champs)[c.cle]);
   const v = texte(lue);
   if (v === actuelle || lecturesCorrigees(champs, c.cle).includes(v)) return { ecrire: false, note: null };
+  if (!saisieEnPlace(champs, c.cle)) return { ecrire: true, note: null };
   const lueAffichee = valeurAffichee(c, v);
   return {
     ecrire: true,

@@ -330,9 +330,12 @@ export async function executerAgent(
 
     if (dossierId) {
       const { data: dos } = await db.from("dossiers").select("champs").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
-      // Ce que Miya lit dans le document passe devant une valeur saisie par l'opticien (sauf une lecture qu'il a déjà
-      // corrigée) : quand elle la remplace, l'observation le dit
-      const { champs: champsLus, notes } = champsAppris(dos?.champs, listeChamps, (output.champs_dossier ?? []) as ChampAppris[], "dans le document");
+      // Ce que Miya lit dans un document passe devant une valeur saisie par l'opticien (sauf une lecture qu'il a déjà
+      // corrigée) : quand elle la remplace, l'observation le dit. Sans document, ce n'est pas une lecture : une valeur
+      // saisie par l'opticien est gardée
+      const avecDocument = fichiers.length > 0;
+      const { champs: champsLus, notes } = champsAppris(dos?.champs, listeChamps, (output.champs_dossier ?? []) as ChampAppris[],
+        avecDocument ? "dans le document" : "par l'assistant", { garderSaisies: !avecDocument });
       await db.from("observations").insert({
         owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: agentId,
         texte: [String(output.observation ?? ""), ...notes].filter(Boolean).join("\n"),
