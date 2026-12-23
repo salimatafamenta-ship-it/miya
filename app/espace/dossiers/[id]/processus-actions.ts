@@ -17,6 +17,7 @@ import { instructionsDeReprise } from "@/lib/reprise-mission";
 import { refusDuMagasin } from "@/lib/formulaire-etape";
 import { missionReglee, type FactureReelle } from "@/lib/fiche-dossier";
 import { donneesSansReglee } from "@/lib/missions-reglees";
+import { sitesAJourALaReprise } from "@/lib/sites-reprise";
 import { z } from "zod";
 
 export async function avancerProcessus(dossier: string, idEtape: string, form: FormData) {
@@ -138,16 +139,18 @@ async function lancerEtapeOrdinaire(
     if ((mission.donnees as { entrainement_rejeu?: unknown } | null)?.entrainement_rejeu) {
       return { ok: false, message: "Cette étape a été préparée en rejeu surveillé : elle ne peut pas repartir en mission ordinaire." };
     }
-    const { data: m } = await supabase.from("missions").select("instructions, type, titre, donnees, dossier_id").eq("id", mission.id).eq("owner_id", ownerId).maybeSingle();
+    const { data: m } = await supabase.from("missions").select("instructions, type, titre, donnees, dossier_id, acces_id, autres_acces_ids").eq("id", mission.id).eq("owner_id", ownerId).maybeSingle();
     // Plateforme où l'opticien facture lui-même (« Qui facture sur le portail ») : consigne et règle relues, comme à la relance
     const portail = m ? await repriseAvecFacturationPortail(supabase, ownerId, m as Parameters<typeof repriseAvecFacturationPortail>[2], instructionsDeReprise(m.instructions as string | null))
       : { instructions: instructionsDeReprise(null), donnees: null };
     // Relancée, la mission n'est plus réglée : `donnees.reglee` est retiré (les autres clés restent)
     const sansReglee = donneesSansReglee(portail.donnees ?? m?.donnees);
     const donnees = sansReglee ?? portail.donnees;
+    // Les sites que sa tâche donne aujourd'hui au magasin la rejoignent (comme relancerMission) ; rien n'est retiré
+    const sites = m ? await sitesAJourALaReprise(supabase, ownerId, { ...m, donnees: donnees ?? m.donnees }) : {};
     const { data: relancee } = await supabase.from("missions").update({
       statut: "en_attente", tentatives: 0, instructions: portail.instructions, updated_at: new Date().toISOString(),
-      ...(donnees ? { donnees } : {}),
+      ...(donnees ? { donnees } : {}), ...sites,
     }).eq("id", mission.id).eq("owner_id", ownerId).eq("statut", mission.statut).eq("updated_at", mission.updated_at).select("id").maybeSingle();
     if (!relancee) return { ok: false, message: "La mission de cette étape a changé. Rechargez le dossier." };
     if (reference) await supabase.from("commandes_mission").insert({ mission_id: mission.id, type: "consigne", donnees: { texte: `Référence à rechercher : ${reference}` } });

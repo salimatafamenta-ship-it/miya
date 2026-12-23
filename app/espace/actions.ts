@@ -51,6 +51,9 @@ import { creerTache, fermerTachesDeMission } from "@/lib/taches-ecriture";
 import { regleeDite } from "@/lib/fiche-dossier";
 import { champsAvecEtapeChangee, completerFormulaire, lireDelaiDepart, MESSAGE_MIYA_AU_TRAVAIL, messageMissionsEnAttente, pasAvantDe, MISSIONS_NON_COMMENCEES, noteChangement, pieceDejaLa, raisonRemplacement, repartirMissions, tacheAConfirmer, MESSAGE_TACHE_A_CONFIRMER, titreApresChangement } from "@/lib/changer-tache";
 import { lireDossierAChanger, refusOperationSurDossier, type DossierLu } from "@/lib/changer-tache-serveur";
+import { champsAvecFaitsDuMoment } from "@/lib/etape-manuelle";
+import { faitsPourEtapeManuelle } from "@/lib/etape-manuelle-serveur";
+import { champsPourDuplicata, texteDossierDuplique } from "@/lib/dossier-duplique";
 import { pagesVisibles } from "@/lib/vente-formulaire";
 import { appliquerSaisies, valeurAffichee } from "@/lib/champs-dossier";
 import { lireChampsDossier } from "@/lib/champs-dossier-serveur";
@@ -703,12 +706,13 @@ export async function dupliquerDossier(id: string) {
   const { supabase } = await requireUser();
   const { data: d } = await supabase.from("dossiers").select("titre, type, etape, champs, parent_id").eq("id", id).maybeSingle();
   if (!d) return;
-  const { numero_pec: _pec, ...champs } = (d.champs ?? {}) as Record<string, string>;
+  // Ni la prise en charge, ni la vente, la commande, la facture ou l'accord de l'ancien dossier
+  const champs = champsPourDuplicata(d.champs);
   const { data } = await supabase.from("dossiers").insert({
     titre: d.titre, type: d.type, etape: "pec_a_faire", parent_id: d.parent_id, champs,
   }).select("id").single();
   if (!data) return;
-  await supabase.from("observations").insert({ dossier_id: data.id, auteur: "opticien", texte: `Dossier dupliqué (${d.type}) : champs repris, sans le n° de PEC, l'historique ni les documents.` });
+  await supabase.from("observations").insert({ dossier_id: data.id, auteur: "opticien", texte: texteDossierDuplique(d.type) });
   redirect(`/espace/dossiers/${data.id}`);
 }
 
@@ -746,10 +750,16 @@ export async function changerEtape(form: FormData) {
   const id = txt(form, "dossier_id");
   const etape = txt(form, "etape");
   if (!ETAPES.includes(etape as (typeof ETAPES)[number])) return;
+  // Les faits du moment (demandes, commande, factures, paiements) sont comptés comme vus : le suivi de l'étape ne
+  // revient pas sur ce choix avec un fait qu'il connaissait déjà. Une lecture en échec : rien n'est ajouté.
+  // Lus AVANT les champs : la lecture des champs précède immédiatement leur écriture (une note du robot entre-temps
+  // n'est pas effacée par une copie ancienne)
+  const faits = await faitsPourEtapeManuelle(supabase, user.id, id);
   const { data: d } = await supabase.from("dossiers").select("etape, champs").eq("id", id).maybeSingle();
   if (!d || d.etape === etape) return;
   // Dossier avec une vente : le changement est noté, la fiche propose alors la tâche qui entre à cette étape
-  const champs = champsAvecEtapeChangee(d.champs, d.etape, etape, "opticien", new Date());
+  const venteNotee = champsAvecEtapeChangee(d.champs, d.etape, etape, "opticien", new Date());
+  const champs = faits ? champsAvecFaitsDuMoment(venteNotee ?? d.champs, faits, new Date()) : venteNotee;
   await supabase.from("dossiers").update({ etape, ...(champs ? { champs } : {}), updated_at: new Date().toISOString() }).eq("id", id);
   await corrigerMiya(supabase, user.id, id, "Étape", ETAPE_LIBELLE[d.etape] ?? d.etape, ETAPE_LIBELLE[etape] ?? etape);
   revalidatePath("/espace/dossiers", "layout");

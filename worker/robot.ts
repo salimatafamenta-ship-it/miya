@@ -51,6 +51,7 @@ import {
 } from "../lib/robot-onglets";
 import { estFacture, factureDejaJointe, factureFournie, idsDuLogiciel, ouvreNouveauMessage, refusAbandonSansFacture, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
 import { piecesALaReprise } from "../lib/pieces-reprise";
+import { departPasEncore } from "../lib/pas-avant";
 import { journalRefusFacturationPortail, messageRefusFacturationPortail, regleDeMission } from "../lib/facturation-portail";
 import {
   confirmationAuDemarrage, confirmationDe, confirmationEnFin, confirmationUtilisee, siteAApprendreSous, sitesAApprendreDe, valideeAncienne,
@@ -3101,7 +3102,10 @@ async function prendreMission(): Promise<Mission | null> {
   const owners = [...new Set(file.map((x) => x.owner_id as string))];
   const { data: mags } = await db.from("magasins").select("owner_id, robot").in("owner_id", owners);
   const modeDe = new Map((mags ?? []).map((x) => [x.owner_id as string, x.robot as string]));
-  const data = file.find((x) => (modeDe.get(x.owner_id) ?? "cloud") === MODE);
+  // « Délai avant que Miya commence » : une mission dont donnees.pas_avant (heure ISO) est à venir attend, comme dans
+  // robot_prendre_mission ; une valeur abîmée est ignorée
+  const maintenant = Date.now();
+  const data = file.find((x) => (modeDe.get(x.owner_id) ?? "cloud") === MODE && !departPasEncore(x.donnees, maintenant));
   if (!data) return null;
   // Verrou optimiste : un seul robot prend la mission
   const { data: prise } = await db.from("missions")

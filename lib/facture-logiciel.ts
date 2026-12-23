@@ -12,6 +12,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { PARCOURS } from "./departs";
 import { numeroValable } from "./robot-resultat";
+import { numeroDuResultat } from "./numero-resultat";
 import { regleDeMission, valeursPortail, type ValeursPortail } from "./facturation-portail";
 
 /** Étapes du dossier qui précèdent la facture (même liste que lib/facture-emission.ts, qui la réexporte). */
@@ -82,18 +83,23 @@ const AUTRE_NUMERO = /prise en charge|\bpec\b|commande|dossier|devis|adh[ée]ren
  * Le numéro de facture du logiciel rendu par une mission de facturation, ou null.
  * Le robot remplit `resultat.numero` avec « le n° de prise en charge, de commande ou de dossier obtenu » : le numéro
  * n'est donc pris pour une facture que si le compte rendu le dit (« Facture mutuelle n°5409 »), ou pour une mission
- * « Facturer et télétransmettre » réussie, dont c'est le contrat. Jamais la référence Miya (`donnees.numero`), ni un
- * numéro de prise en charge du dossier (`exclus`).
+ * « Facturer et télétransmettre » réussie, dont c'est le contrat. Le robot actuel rend aussi `resultat.numero_facture`,
+ * lu en premier : il est un n° de facture par définition (sauf si rien n'est parti, lib/numero-resultat.ts). Jamais la
+ * référence Miya (`donnees.numero`), ni un numéro de prise en charge du dossier (`exclus`).
  */
 export function numeroFactureDeMission(m: MissionAFacturer & { resultat?: unknown; numero?: string | null }, exclus: readonly string[] = []): string | null {
   if (!estMissionFacturation(m)) return null;
   const r = objet(m.resultat);
-  const n = numeroValable(typeof r.numero === "string" ? r.numero : null);
-  if (!n) return null;
+  // D'abord `resultat.numero_facture` (le robot l'a nommé n° de facture), puis l'ancien `resultat.numero`
+  const lu = numeroDuResultat(m.resultat, "numero_facture");
+  if (!lu) return null;
+  const n = lu.numero;
   const c = compact(n);
   const reference = texte(m.numero ?? objet(m.donnees).numero);
   if (reference && compact(reference) === c) return null;
   if (exclus.some((x) => x && compact(x) === c)) return null;
+  // Un n° de facture nommé comme tel vaut la phrase « facture n°… » du compte rendu
+  if (lu.precis) return n;
   if (m.type === "facturer_logiciel" && r.succes !== false) return n;
   const compteRendu = [texte(r.resume), texte(r.motif)].join(" ");
   const re = new RegExp(`factur[a-zéèê]*([^.;:!?\\n]{0,40}?)(?<![0-9A-Za-z])${echapper(n)}(?![0-9A-Za-z])`, "gi");
@@ -290,6 +296,9 @@ export const FILTRE_MISSIONS_FACTURATION = [
   "donnees->vente->>choix.eq.facturer", "donnees->vente->point->>id.eq.facturer",
 ].join(",");
 
+/** Un numéro est rendu : à sa place (n° de facture) ou dans l'ancien champ `numero`. */
+export const FILTRE_NUMERO_RENDU = "resultat->>numero_facture.not.is.null,resultat->>numero.not.is.null";
+
 /**
  * Retrouve les factures que le robot a faites dans le logiciel sans que Miya les connaisse (mission de facturation
  * arrêtée avec un numéro de facture), et les enregistre. Deux passages n'en font qu'une : la facture existante, puis la
@@ -302,10 +311,14 @@ export async function retrouverFacturesLogiciel(db: SupabaseClient, ownerId: str
     let qm = db.from("missions")
       .select("id, owner_id, dossier_id, statut, type, titre, resultat, created_at, updated_at, numero:donnees->>numero, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, vente_point:donnees->vente->point->>id, facturation_portail:donnees->facturation_portail")
       .in("statut", STATUTS_FACTURE_RETROUVEE).in("type", ["facturer_logiciel", "executer_savoir_faire"])
-      .not("dossier_id", "is", null).not("resultat->>numero", "is", null);
+      .not("dossier_id", "is", null)
+      // Lecture d'avant (filtre refusé par la base) : un numéro dans l'ancien `resultat.numero` ; lecture filtrée : le
+      // numéro est cherché plus bas (FILTRE_NUMERO_RENDU), « dossier_id » répété ne change rien
+      .not(filtrees ? "dossier_id" : "resultat->>numero", "is", null);
     // Seulement les missions qui peuvent facturer : les demandes de PEC et les commandes, qui rendent aussi un numéro,
-    // ne repoussent pas une facturation au-delà des 200 lignes lues
-    if (filtrees) qm = qm.or(FILTRE_MISSIONS_FACTURATION);
+    // ne repoussent pas une facturation au-delà des 200 lignes lues ; numéro à sa place (`resultat.numero_facture`)
+    // ou dans l'ancien `resultat.numero`
+    if (filtrees) qm = qm.or(FILTRE_MISSIONS_FACTURATION).or(FILTRE_NUMERO_RENDU);
     if (ownerId) qm = qm.eq("owner_id", ownerId);
     if (dossierId) qm = qm.eq("dossier_id", dossierId);
     return qm.order("updated_at", { ascending: false }).limit(200);

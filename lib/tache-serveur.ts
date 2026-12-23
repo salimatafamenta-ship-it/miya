@@ -22,6 +22,7 @@ import {
   dossierPourMission, missionQuiFacture, prevenirAccesManquants, procedureComplete, repriseAvecFacturationPortail, sitesAApprendrePourMission, sitesDuDossierPourMission,
 } from "@/lib/savoirs";
 import { emporteSitesDuDossier } from "@/lib/sites-dossier";
+import { sitesAJourALaReprise } from "@/lib/sites-reprise";
 import { instructionsAvecSitesAApprendre, methodesSansSitesAApprendre } from "@/lib/robot-confirmation";
 import { etapesDe } from "@/lib/taches-miya";
 import { lignesRegles, messageAccesManquant, reponsesDesFiches } from "@/lib/versions-action";
@@ -306,7 +307,11 @@ async function retenirReponses(db: Db, ownerId: string, dossierId: string, deman
 
 // ------------------------------------------------------------------ Le départ des missions prévues
 
-type MissionPrevue = { id: string; owner_id: string; donnees: unknown; instructions?: unknown; dossier_id?: unknown; titre?: unknown; type?: unknown };
+type MissionPrevue = {
+  id: string; owner_id: string; donnees: unknown; instructions?: unknown; dossier_id?: unknown; titre?: unknown; type?: unknown;
+  /** Les sites de la mission ; absents, ils sont relus (ce magasin seulement) pour être mis à jour au départ. */
+  acces_id?: unknown; autres_acces_ids?: unknown;
+};
 
 /**
  * Ce qui est revérifié au départ d'une mission prévue par formulaire (donnees.tache), comme à sa création : les
@@ -382,8 +387,16 @@ export async function demarrerPrevue(db: Db, m: MissionPrevue, quand = new Date(
   const instructionsDuJour = portail ? portail.instructions : lues;
   const instructions = revue && typeof instructionsDuJour === "string" ? remplacerAutorisations(instructionsDuJour, revue.consignes)
     : instructionsDuJour !== lues ? instructionsDuJour : null;
+  // Les sites que sa tâche donne au magasin le jour du départ la rejoignent (comme relancerMission) ; rien n'est retiré,
+  // lecture impossible : ils restent tels quels
+  const sitesLus = m.autres_acces_ids !== undefined ? m
+    : (await db.from("missions").select("type, titre, acces_id, autres_acces_ids").eq("id", m.id).eq("owner_id", m.owner_id).maybeSingle()).data;
+  const sites = sitesLus ? await sitesAJourALaReprise(db, m.owner_id, {
+    type: m.type ?? sitesLus.type, titre: m.titre ?? sitesLus.titre, donnees, dossier_id: m.dossier_id,
+    acces_id: sitesLus.acces_id, autres_acces_ids: sitesLus.autres_acces_ids,
+  }) : {};
   const { data: partie } = await db.from("missions").update({
-    statut: valider ? "a_valider" : "en_attente", donnees, ...(instructions !== null ? { instructions } : {}), updated_at: quand.toISOString(),
+    statut: valider ? "a_valider" : "en_attente", donnees, ...(instructions !== null ? { instructions } : {}), ...sites, updated_at: quand.toISOString(),
   }).eq("id", m.id).eq("owner_id", m.owner_id).eq("statut", "a_valider").select("id").maybeSingle();
   if (!partie) return false;
   const suivant = prochainJour(l, maintenantParis(quand));
@@ -398,12 +411,13 @@ export async function demarrerPrevue(db: Db, m: MissionPrevue, quand = new Date(
 /** Passage horaire : les missions prévues dont le jour est venu partent. Rend le nombre de missions parties. */
 export async function lancerMissionsPrevues(admin: Db, quand = new Date()): Promise<number> {
   const maintenant = maintenantParis(quand);
-  const { data } = await admin.from("missions").select("id, owner_id, statut, type, donnees, journal, instructions, dossier_id, titre")
+  const { data } = await admin.from("missions").select("id, owner_id, statut, type, donnees, journal, instructions, dossier_id, titre, acces_id, autres_acces_ids")
     .eq("statut", "a_valider").not("donnees->lancement", "is", null).order("created_at").limit(500);
   let parties = 0;
   for (const m of data ?? []) {
     if (!aLancer(m, maintenant)) continue;
-    if (await demarrerPrevue(admin, { id: m.id as string, owner_id: m.owner_id as string, donnees: m.donnees, instructions: m.instructions, dossier_id: m.dossier_id, titre: m.titre, type: m.type }, quand)) parties++;
+    if (await demarrerPrevue(admin, { id: m.id as string, owner_id: m.owner_id as string, donnees: m.donnees, instructions: m.instructions,
+      dossier_id: m.dossier_id, titre: m.titre, type: m.type, acces_id: m.acces_id, autres_acces_ids: m.autres_acces_ids ?? [] }, quand)) parties++;
   }
   return parties;
 }

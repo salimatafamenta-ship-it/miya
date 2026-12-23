@@ -1,7 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
-import { CHAMPS_IDS } from "@/lib/dossiers";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
@@ -10,6 +9,8 @@ import type { Contexte } from "./types";
 import { missionDemo, missionsApresAgent } from "@/lib/missions";
 import { creerTache } from "@/lib/taches-ecriture";
 import { verifierOperationVente } from "@/lib/vente-garde";
+import { champsActifs } from "@/lib/champs-dossier-serveur";
+import { champsAppris, clesPourAssistant, type ChampAppris } from "@/lib/champs-appris";
 import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { SERVICE_INDISPONIBLE, alerterCreateur } from "@/lib/alerte-createur";
 import { connaissancesEnTexte, demanderSiNouveau, sansConnaissances } from "@/lib/connaissances-serveur";
@@ -35,7 +36,9 @@ export type Resultat =
 // Champs ajoutés à tous les agents : rattachement au dossier + note de journal
 // Champs du dossier que l'agent a appris, en liste (un champ absent garde sa valeur) : un objet
 // à 12 champs « nullable » ferait dépasser la limite de l'API (16 paramètres facultatifs)
-const CHAMPS_DOSSIER = z.array(z.object({ champ: z.enum(CHAMPS_IDS as [string, ...string[]]), valeur: z.string() }));
+// La clé est libre : les 12 champs d'origine et ceux que la créatrice a ajoutés à la fiche (liste active, donnée dans la
+// demande) ; tout est trié ensuite (lib/champs-appris.ts)
+const CHAMPS_DOSSIER = z.array(z.object({ champ: z.string(), valeur: z.string() }));
 const CHAMPS_COMMUNS = { client_dossier: z.string().nullable(), observation: z.string(), champs_dossier: CHAMPS_DOSSIER };
 
 const SUPERVISEUR_SYSTEM = `Tu es le superviseur qualité des assistants d'un magasin d'optique.
@@ -275,7 +278,10 @@ export async function executerAgent(
       : "";
     // Règles mutuelles / tiers payant : seulement pour les assistants qui en ont besoin
     const reglesMutuelles = AGENTS_TIERS_PAYANT.has(agentId) ? await texteToutesReglesMutuelles(db, ownerId) : "";
-    const texte = `Règles du magasin (questionnaire d'accueil) : ${JSON.stringify(sansConnaissances(regles))}\n${connaissancesEnTexte(regles, await chargerDefautsPlateformes(db))}${reglesMutuelles ? `\n\n${reglesMutuelles}` : ""}\n\n${agent.prompt(input, ctx)}${contraintes}`;
+    // Les champs de la fiche du dossier (liste réglée par la créatrice) : les clés possibles de « champs_dossier »
+    const listeChamps = await champsActifs(db);
+    const clesFiche = clesPourAssistant(listeChamps);
+    const texte = `Règles du magasin (questionnaire d'accueil) : ${JSON.stringify(sansConnaissances(regles))}\n${connaissancesEnTexte(regles, await chargerDefautsPlateformes(db))}${reglesMutuelles ? `\n\n${reglesMutuelles}` : ""}\n\n${agent.prompt(input, ctx)}${contraintes}${clesFiche ? `\n\nChamps de la fiche du dossier (clés possibles de « champs_dossier », avec ce que chacun attend ; une valeur s'écrit comme le champ l'attend) :\n${clesFiche}` : ""}`;
     const infos: { niveau?: Niveau } = {};
     const produire = async (aPartirDe?: Niveau, rang = 0) => (await appelerClaude({
       // Actions directes : préparation rapide, le robot vérifie de toute façon sur la plateforme
@@ -323,12 +329,13 @@ export async function executerAgent(
     }).select("id").single();
 
     if (dossierId) {
+      const { data: dos } = await db.from("dossiers").select("champs").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
+      // Une valeur saisie par l'opticien n'est jamais écrasée : si le document dit autre chose, l'observation le dit
+      const { ecrire: appris, notes } = champsAppris(dos?.champs, listeChamps, (output.champs_dossier ?? []) as ChampAppris[], "dans le document");
       await db.from("observations").insert({
-        owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: agentId, texte: String(output.observation ?? ""),
+        owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: agentId,
+        texte: [String(output.observation ?? ""), ...notes].filter(Boolean).join("\n"),
       });
-      const { data: dos } = await db.from("dossiers").select("champs").eq("id", dossierId).maybeSingle();
-      const appris = Object.fromEntries(((output.champs_dossier ?? []) as { champ: string; valeur: string }[])
-        .filter((c) => c.valeur?.trim()).map((c) => [c.champ, c.valeur.trim()]));
       await db.from("dossiers").update({
         updated_at: new Date().toISOString(), resume: String(output.observation ?? "").slice(0, 500),
         champs: { ...((dos?.champs as Record<string, string>) ?? {}), ...appris },
