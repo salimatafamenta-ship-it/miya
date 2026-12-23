@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { envoyerCommande, etatMission, relancerMission, type EtatMission } from "@/app/espace/actions";
 import { libelleMissionPrevue } from "@/app/espace/missions/prevue-actions";
+import { ConfirmationMission } from "@/app/espace/missions/ConfirmationMission";
 
 const STATUT: Record<string, string> = {
   a_valider: "À valider", en_attente: "Miya se prépare…", en_cours: "En direct — Miya travaille",
@@ -32,6 +33,8 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
   const [journalOuvert, setJournalOuvert] = useState(true);
   const [agrandi, setAgrandi] = useState(false);
   const [doubleClic, setDoubleClic] = useState(false);
+  // « Je valide ? » d'une ancienne mission en attente : la réponse se donne par « Valider » / « Ne pas valider », pas par « Reprendre »
+  const [attenteConfirmation, setAttenteConfirmation] = useState(false);
   const verrouCommande = useRef(false);
   const clicDiffere = useRef<ReturnType<typeof setTimeout> | null>(null);
   const zone = useRef<HTMLDivElement>(null);
@@ -196,7 +199,7 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
           {ACTIF.includes(etat.statut) && (
             <button className="btn secondaire" disabled={envoi} onClick={arreter}><Square size={16} strokeWidth={1.75} aria-hidden />Arrêter</button>
           )}
-          {reprenable && (
+          {reprenable && !attenteConfirmation && (
             <button className="btn primaire" disabled={envoi} onClick={reprendre}>
               <Play size={16} strokeWidth={1.75} aria-hidden />Reprendre d’où on s’est arrêté
             </button>
@@ -258,6 +261,9 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
           </div>
         </div>
       )}
+
+      {/* « Je valide ? » : seulement pour une ancienne mission qui attend encore la réponse (Miya ne pose plus la question) */}
+      <ConfirmationMission id={id} maj={etat.maj} statut={etat.statut} onAttente={setAttenteConfirmation} />
 
       <div className={`direct-grille${journalOuvert ? "" : " direct-grille-compacte"}`}>
         <div className={`ecran ${aLaMain ? "pilotable" : ""}`}>

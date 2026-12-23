@@ -51,9 +51,21 @@ import {
 } from "../lib/robot-onglets";
 import { estFacture, factureDejaJointe, factureFournie, idsDuLogiciel, ouvreNouveauMessage, refusAbandonSansFacture, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
 import { piecesALaReprise } from "../lib/pieces-reprise";
-import { estBoutonFacturationPortail, journalRefusFacturationPortail, messageRefusFacturationPortail, regleDeMission, surSiteDeLaPlateforme } from "../lib/facturation-portail";
+import { journalRefusFacturationPortail, messageRefusFacturationPortail, regleDeMission } from "../lib/facturation-portail";
+import {
+  confirmationAuDemarrage, confirmationDe, confirmationEnFin, confirmationUtilisee, siteAApprendreSous, sitesAApprendreDe, valideeAncienne,
+  type Confirmation,
+} from "../lib/robot-confirmation";
+import { ajouterEtape, apprentissagesDeMission, etapesApprisesDe, motsDuClient, nomsDesChamps, siteAFormer, sitesDEnvoi, texteDuClic, type EtapeApprise } from "../lib/apprentissage-site";
 import { etapeDeLaQuestion, rappelQuestion, suiteAttente, textesQuestion, type Question } from "../lib/robot-question";
 import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission";
+import { CONSIGNE_CONSULTER_FICHE, consulterFiche } from "../lib/robot-consulter-fiche";
+import { accesDuMagasinMarques, autresSitesDuMagasin, texteAutresSites } from "../lib/robot-sites-magasin";
+import {
+  decisionOuvrirSite, gardeDuSite, messagerieOuvrable, sitesOuvrables, trouverSite, type DejaRecu,
+} from "../lib/robot-site-en-route";
+import { ajouterSiteEnRoute, type EtatEnRoute } from "../lib/robot-site-en-route-chargement";
+import { nomsDuDossier } from "../lib/contexte-dossier";
 import { chargerDefautsPlateformes } from "../lib/cartes-plateformes";
 import { BUDGET_SORTIE_MINIMALE, BudgetAtteint, categorieMission, estBudgetAtteint, suivreAppel, type Suivi } from "../lib/ia/budget";
 import { compteurs } from "../lib/ia/modeles";
@@ -323,7 +335,9 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
   },
   {
     name: "ouvrir_site",
-    description: "Ouvre un autre site de la mission (ex. passer du logiciel du magasin à la plateforme de tiers payant). Donne le nom du site tel qu'il est listé dans tes instructions.",
+    description: "Ouvre un site de la mission ou un autre site du magasin (liste « Autres sites du magasin ») : ex. passer du logiciel du magasin " +
+      "à la plateforme de tiers payant. Donne le nom du site tel qu'il est listé dans tes instructions. Un site du magasin pas encore dans " +
+      "la mission y est ajouté tout de suite, sans rien demander à l'opticien, et tu reçois ce que Miya sait de lui.",
     input_schema: { type: "object", properties: { nom: { type: "string" } }, required: ["nom"], additionalProperties: false },
   },
   {
@@ -397,6 +411,14 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
     description: "Ouvre un document de la documentation de la plateforme (liste « Documentation de la plateforme », identifiant entre crochets). " +
       "Un PDF t'est joint en entier ; une page web t'est renvoyée en texte. N'ouvre que celui qui t'aide pour l'étape en cours.",
     input_schema: { type: "object", properties: { id: { type: "string", description: "Identifiant du document, entre crochets dans la liste" } }, required: ["id"], additionalProperties: false },
+  },
+  {
+    name: "consulter_fiche",
+    description: "Lis ce que Miya sait d'une plateforme, d'une mutuelle ou d'un verrier, par son nom, même si la mission n'a pas " +
+      "son accès : consignes de l'équipe Miya, réponses de « La norme » (chemin, pièces, données à saisir, signature, facturation…), " +
+      "leçons validées et documentation (lisible ensuite avec lire_documentation). Lecture seule, rien n'est ouvert ni envoyé. " +
+      "À appeler avant de dire « je ne sais pas faire » ou de t'arrêter sur un site. Nom inconnu : tu reçois les fiches proches.",
+    input_schema: { type: "object", properties: { nom: { type: "string", description: "Nom de la plateforme, de la mutuelle ou du verrier" } }, required: ["nom"], additionalProperties: false },
   },
   {
     name: "signaler_blocage_technique",
@@ -686,7 +708,21 @@ async function executerMission(m: MissionAvecBail) {
   // Plateforme où l'opticien facture lui-même (« Qui facture sur le portail », La norme) : écrite par le site dans
   // donnees.facturation_portail (ou lue dans la consigne des instructions). Sur son portail, aucun clic de facturation.
   const reglePortail = regleDeMission(donnees, m.instructions);
+  // Site pas encore appris (aucune version utilisable pour la plateforme du dossier) : écrit par le site dans
+  // donnees.sites_a_apprendre (ou lu dans la consigne). Miya y fait l'opération elle-même, selon les seuls réglages du
+  // magasin, comme sur un site appris : aucun clic retenu, aucune question (22/12, « totalement autonome »).
+  const sitesAApprendre = sitesAApprendreDe(donnees, m.instructions);
+  // Ancienne mission seulement : la question « Je valide ? » et sa réponse (Miya ne la pose plus)
+  let confirmation: Confirmation | null = demo ? null : confirmationDe(donnees);
+  // Apprendre en faisant : les gestes faits sur ce site pendant la mission (sans aucune valeur saisie). Après une pause
+  // (vérification avant reprise), ceux d'avant sont repris (gardés dans donnees.etapes_apprises le temps de l'attente).
+  const etapesApprises: EtapeApprise[] = demo ? [] : etapesApprisesDe(donnees.etapes_apprises);
+  delete donnees.etapes_apprises;
   const parcours = typeof donnees.savoir_faire_id === "string" ? donnees.savoir_faire_id : null;
+  // Tâche « à former » lancée par la créatrice : Miya la fait seule, et ses gestes sur son site principal (plateforme ou
+  // mutuelle) deviennent eux aussi une proposition d'étapes pour cette tâche
+  const aFormer = demo ? null : siteAFormer({ aFormer: donnees.a_former === true, connus: sitesAApprendre, site: acces, tache: { id: parcours, titre: m.titre } });
+  if (aFormer) sitesAApprendre.push(aFormer);
   const validationReprise = validationALaReprise(donnees.validation_geste, new Date().toISOString());
   if (validationReprise.change && !demo) {
     // L'opticien a relancé lui-même la mission arrêtée pour validation : noté avant tout, pour cette opération seulement
@@ -727,7 +763,7 @@ async function executerMission(m: MissionAvecBail) {
     const controle = controleReprise(reprise, { pecAvecDocument, pecDejaTraitee });
     if (controle.bloquer) {
       await db.from("missions").update({
-        statut: "besoin_humain", donnees: { ...donnees, reprise: { ...reprise, attente_verification: true } },
+        statut: "besoin_humain", donnees: { ...donnees, reprise: { ...reprise, attente_verification: true }, ...(etapesApprises.length ? { etapes_apprises: etapesApprises } : {}) },
         resultat: { raison: `Vérification nécessaire avant de reprendre :\n- ${controle.raisons.join("\n- ")}` },
         updated_at: new Date().toISOString(),
       }).eq("id", m.id);
@@ -735,6 +771,16 @@ async function executerMission(m: MissionAvecBail) {
         `Avant la pause, une opération a peut-être déjà été validée :\n- ${controle.raisons.join("\n- ")}\n` +
         "Vérifiez sur la plateforme, puis cliquez sur « J'ai vérifié, reprendre » dans la page Missions. Miya ne refera rien sans votre confirmation.");
       return;
+    }
+  }
+  // Un « Valider » ne vaut que pour une exécution : pris par celle-ci, ou périmé s'il a déjà été pris (échec, plantage).
+  // Après le contrôle de reprise : une reprise bloquée pour vérification ne le consomme pas.
+  if (!demo) {
+    const debut = confirmationAuDemarrage(confirmation, new Date().toISOString());
+    if (debut.change) {
+      confirmation = debut.confirmation;
+      donnees.confirmation = confirmation;
+      await db.from("missions").update({ donnees }).eq("id", m.id);
     }
   }
   // Vide quand Chrome connaît déjà le mot de passe (mode local) : rien dans le coffre-fort
@@ -753,7 +799,20 @@ async function executerMission(m: MissionAvecBail) {
   const messageriesAjoutees = messageriesAAjouter({ ownerId: m.owner_id, facturation, envoiPossible: envoiFacture, sites, tous: tous ?? [] });
   // (sans chercher d'autres comptes sur le même domaine : google.com porte aussi les sites « à trouver »)
   sites.push(...messageriesAjoutees);
-  const comptes = [...sites, ...(tous ?? []).filter((a) => hotes.has(hoteDe(a.url)) && !sites.some((x) => x.id === a.id))];
+  // Plateforme et mutuelle du dossier (champs, vente, dernière demande) : leurs accès passent en tête des autres sites
+  // du magasin dans les instructions. Lecture limitée au magasin de la mission ; illisible : liste sans tête.
+  let nomsDossier: { plateformes: string[]; mutuelles: string[] } = { plateformes: [], mutuelles: [] };
+  if (m.dossier_id) {
+    try {
+      const [{ data: dossierSites }, { data: pecSites }] = await Promise.all([
+        db.from("dossiers").select("champs").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle(),
+        db.from("prises_en_charge").select("organisme, plateforme").eq("dossier_id", m.dossier_id).eq("owner_id", m.owner_id)
+          .order("created_at", { ascending: false }).limit(1),
+      ]);
+      if (dossierSites) nomsDossier = nomsDuDossier(dossierSites.champs, (pecSites ?? [])[0] ?? null);
+    } catch { /* sans les noms du dossier, la liste reste complète */ }
+  }
+  const comptes =[...sites, ...(tous ?? []).filter((a) => hotes.has(hoteDe(a.url)) && !sites.some((x) => x.id === a.id))];
   let site = acces; // site sur lequel le robot travaille en ce moment
   const motsDePasse = new Map<string, string>();
   for (const s of comptes) {
@@ -1090,6 +1149,20 @@ async function executerMission(m: MissionAvecBail) {
     return { signal: [bascule, ...avis.splice(0)].filter(Boolean).join("\n"), bascule: !!bascule };
   };
 
+  /** Apprendre en faisant : note un geste fait sur un site pas encore appris (jamais une valeur saisie). */
+  const noterEtapeApprise = (texte: string) => {
+    const s = sitesAApprendre.length && !demo ? siteAApprendreSous(sitesAApprendre, site, page.url()) : null;
+    if (s) ajouterEtape(etapesApprises, { plateforme: s.plateforme, texte });
+  };
+  /** Le nom d'un champ (étiquette, aide, nom) : pour une étape apprise, jamais sa valeur. */
+  const NOM_CHAMP = (n: Element | null) => {
+    const el = n as HTMLInputElement | null;
+    if (!el) return "";
+    const etiquette = el.labels?.[0]?.innerText || el.getAttribute?.("aria-label") || el.getAttribute?.("placeholder") || el.getAttribute?.("name") || "";
+    return etiquette.replace(/\s+/g, " ").trim().slice(0, 60);
+  };
+  const champ = (nom: string) => (nom ? `dans « ${nom} »` : "dans le champ");
+
   /**
    * Garde-fou avant un clic ou une touche Entrée du robot : rend null si le geste peut être fait, sinon le message
    * pour l'IA (le geste n'est PAS fait). Un geste autorisé qui engage le magasin est noté dans la mission avant d'être fait.
@@ -1098,11 +1171,13 @@ async function executerMission(m: MissionAvecBail) {
     if (!cible.libelle) return null;
     // Plateforme facturée par l'opticien : « Facturer », « Facturer PEC », la confirmation de facturation… ne se cliquent
     // jamais sur son portail, quels que soient les réglages. Le refus ne rend pas la mission « préparée » : elle se
-    // termine avec les valeurs relevées.
-    if (reglePortail && surSiteDeLaPlateforme(site, page.url(), reglePortail) && estBoutonFacturationPortail(cible.libelle, cible.ecran)) {
-      journal.push({ t: new Date().toISOString(), texte: journalRefusFacturationPortail(reglePortail, cible.libelle) });
+    // termine avec les valeurs relevées. Même décision pour un site présent dès le départ et pour un site ouvert en
+    // route (lib/robot-site-en-route.ts). Un site pas encore appris ne retient aucun clic : seuls les réglages jugent.
+    const portail = gardeDuSite({ reglePortail, site, pageUrl: page.url(), cible });
+    if (portail.action === "refuser_portail") {
+      journal.push({ t: new Date().toISOString(), texte: journalRefusFacturationPortail(portail.regle, cible.libelle) });
       await diffuser();
-      return messageRefusFacturationPortail(reglePortail, cible.libelle);
+      return messageRefusFacturationPortail(portail.regle, cible.libelle);
     }
     // Nouveau message dans la messagerie : il n'a pas encore la facture, il faudra la joindre avant « Envoyer »
     if (factureJointe && site.type === "email" && ouvreNouveauMessage(cible.libelle)) noterFactureJointe(false);
@@ -1110,7 +1185,11 @@ async function executerMission(m: MissionAvecBail) {
       libelle: cible.libelle, ecran: cible.ecran, connexion: cible.connexion, apresMotDePasse,
       typeSite: site.type, typeMission: m.type, parcours, titreMission: m.titre, modification, facturation,
     });
-    const regles = { parametres: parametresMagasin, autonomie: autonomieMagasin, sansEnvoi, vente: autorisationsVente, validees: [...validees], dejaTentees: [...dejaTentees] };
+    // Ancienne mission : un « Valider » déjà donné à « Je valide ? » vaut validation de cet envoi, une fois (jamais
+    // contre « Jamais Miya » ni « Préparer sans envoyer »)
+    const ancienValider = valideeAncienne({ confirmation, site, cible, apresMotDePasse, engage: !!geste?.sur });
+    const regles = { parametres: parametresMagasin, autonomie: autonomieMagasin, sansEnvoi, vente: autorisationsVente,
+      validees: [...validees, ...(ancienValider && geste ? geste.operations : [])], dejaTentees: [...dejaTentees] };
     const cle = `${site.nom}|${cible.libelle.trim().toLowerCase()}|${page.url().split("#")[0]}`;
     const unique = !!geste?.sur && geste.operations.some((o) => OPERATIONS_UNIQUES.includes(o));
     const verdict = deciderGeste(geste, { ...regles, clics, dejaClique: unique && envoisCliques.has(cle) });
@@ -1129,7 +1208,14 @@ async function executerMission(m: MissionAvecBail) {
       }
     }
     if (verdict.action === "continuer") {
+      noterEtapeApprise(texteDuClic(cible.libelle, { ligne: cible.ligne, noms: [site.nom] }));
       apresMotDePasse = false;
+      // Le « Valider » d'une ancienne mission a servi à ce clic : il ne vaut pour aucun autre envoi
+      if (ancienValider && confirmation) {
+        confirmation = confirmationUtilisee(confirmation, t);
+        donnees.confirmation = confirmation;
+        if (!geste) await db.from("missions").update({ donnees }).eq("id", m.id);
+      }
       if (site.type === "portail_mutuelle" && /\bmodifi/i.test(cible.libelle)) modification = true;
       if (geste) {
         const fait: GesteFait = { t, operations: geste.operations, libelle: cible.libelle, site: site.nom, sur: geste.sur };
@@ -1763,7 +1849,9 @@ async function executerMission(m: MissionAvecBail) {
         .in("site", sites.map((s) => s.nom)),
     ]);
     // Lot 2 : ce que la créatrice a appris pour la plateforme / mutuelle reliée à ces sites (quel que soit leur nom)
-    const catalogue = await savoirsCatalogue(db, m.owner_id, sites.map((s) => s.id));
+    // Copie propre à cette mission : sa liste de documents grandit en route (site ouvert en route, consulter_fiche)
+    const catalogueLu = await savoirsCatalogue(db, m.owner_id, sites.map((s) => s.id));
+    const catalogue = { ...catalogueLu, documents: [...catalogueLu.documents] };
     const reglagesDeBase = await chargerDefautsPlateformes(db);
     const savoirs = [...new Map([...(propres ?? []), ...(partages ?? []), ...catalogue.procedures].map((x) => [x.id, x])).values()];
 
@@ -1773,9 +1861,28 @@ async function executerMission(m: MissionAvecBail) {
     const leconsSite = [...new Set([...(leconsNom ?? []).map((l) => l.texte as string), ...catalogue.lecons])].map((texte) => ({ texte }));
     // Plateforme encore inconnue (aucune procédure, consigne ni leçon) : plafond « découverte »
     budget.categorie = categorieMission(m.type, !savoirs.length && !acces.consignes && !leconsSite?.length);
-
+    // Ce que Miya a reçu au départ : un site ouvert en route n'apporte que ce qui manque encore (lib/robot-site-en-route.ts)
+    const dejaRecu: DejaRecu = {
+      procedures: savoirs.map((x) => x.id), lecons: leconsSite.map((l) => l.texte), documents: catalogue.documents.map((d) => d.id),
+      consignes: [...catalogue.consignes, acces.consignes ?? ""].filter((c) => c.trim()),
+    };
     // Règles mutuelles / tiers payant (communes publiées + version du magasin) : vide si rien ne s'applique
     const reglesMutuelles = await texteReglesMutuelles(db, m.owner_id, sites.map((s) => s.id));
+    /**
+     * Un site du magasin ouvert en route, sans rien demander à l'opticien (lib/robot-site-en-route-chargement.ts) : il
+     * rejoint la mission (autres_acces_ids, ajout seulement), ce que Miya sait de lui est chargé exactement comme au
+     * départ (procédures, fiche de sa plateforme ou mutuelle, leçons, règles mutuelles, guide MyEasy) et sa
+     * documentation rejoint lire_documentation. Une plateforme ou une mutuelle dont la version manque pour une action de
+     * la mission est un site pas encore appris, comme au départ : Miya y fait l'opération elle-même et ses gestes
+     * deviennent une proposition d'étapes.
+     */
+    const enRoute: EtatEnRoute = {
+      mission: m, principalId: acces.id, sites, dejaRecu, documents: catalogue.documents, sitesAApprendre, donnees, journal,
+      reglesRecues: reglesMutuelles, guideMyEasy: sites.some((x) => estMyEasy(x.url, x.nom)), tacheId: parcours,
+      logiciels: (tous ?? []).filter((a) => a.type === "logiciel").map((a) => String(a.nom ?? "")),
+      nomsDossier: [...nomsDossier.plateformes, ...nomsDossier.mutuelles],
+      regles: (ids) => texteReglesMutuelles(db, m.owner_id, ids),
+    };
 
     const connexion = MODE === "local"
       ? `- Connexion : tu es dans le Google Chrome du magasin, qui a déjà les identifiants enregistrés. Clique dans le champ
@@ -1793,7 +1900,7 @@ connexion appelle enregistrer_adresse_site. Chrome remplit ensuite l'identifiant
 Comptes enregistrés (pour saisir_identifiant / saisir_mot_de_passe, donne le nom du compte quand un site en a plusieurs) : ${comptes.map((c) => `« ${c.nom} »${c.identifiant && !messageriesAjoutees.some((x) => x.id === c.id) ? ` (${c.identifiant})` : ""}${c.interface ? ` [interface ${c.interface} : ${c.interface === 1 ? "écran magasin" : "écran utilisateur"}]` : ""} sur ${hoteDe(c.url)}`).join(" ; ")}.
 Logiciel à deux écrans de connexion : sur le 1er écran (magasin) utilise compte="interface 1", sur le 2e écran (utilisateur) compte="interface 2".
 Sites de cette mission (passe de l'un à l'autre avec ouvrir_site) : ${sites.map((s) => `« ${s.nom} » (${s.type === "logiciel" ? "logiciel du magasin" : s.type === "portail_mutuelle" ? "plateforme de tiers payant" : s.type === "email" ? "messagerie du magasin" : s.type}) : ${s.url}`).join(" ; ")}.
-Autres sites enregistrés dans le magasin (tu peux aussi les ouvrir intuitivement avec ouvrir_site dès que le parcours en a besoin) : ${(tous ?? []).filter((a) => !sites.some((s) => s.id === a.id)).map((s) => `« ${s.nom} » (${s.type})`).join(" ; ") || "aucun"}.
+${texteAutresSites(autresSitesDuMagasin({ tous: tous ?? [], mission: sites, ownerId: m.owner_id, dossier: nomsDossier, connaissances: parametresMagasin?.connaissances, messagerie: messagerieOuvrable({ facturation, envoiFacture }) }))}
 L'opticien regarde ton écran en direct : va droit au but, sans commentaire inutile.
 Pour voir la page : utilise D'ABORD lire_page (texte, rapide, peu coûteux) puis agis avec cliquer / remplir / choisir.
 Ne prends une capture d'écran que si le texte ne suffit pas : image ou document scanné à lire, élément introuvable dans le
@@ -1802,6 +1909,7 @@ Tu t'appelles Miya. Écris toujours en français, y compris tes courtes phrases 
 
 Règles :
 - Fais exactement la mission, rien d'autre. N'invente aucune donnée.
+${CONSIGNE_CONSULTER_FICHE}
 ${createur ? `- Dès que tu ne sais pas où cliquer, qu'une information manque ou que tu as un doute avant une validation,
   appelle demander_prise_en_main : l'opticien te montre en direct et tu apprends pour la prochaine fois.
   N'utilise besoin_humain que s'il est impossible de continuer même avec son aide.` : `- L'opticien n'est PAS là pour te former à naviguer sur les sites. Deux cas seulement :
@@ -1866,6 +1974,10 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         (gestesEngages.some((g) => !verifieLe || g.t > verifieLe) ? "Lors d'une exécution précédente, un bouton d'envoi a déjà été cliqué pour ce dossier. " : "") +
         "Avant tout, consulte son état sur le site (liste ou suivi des demandes, historique des commandes). S'il apparaît comme reçu, ne le refais pas : " +
         "relève son numéro et son état. Le robot t'arrêtera avant tout nouvel envoi pour demander la validation de l'opticien.\n\n" : "") +
+      // Ancienne mission : l'opticien avait répondu « Valider » à « Je valide ? »
+      (confirmation?.etat === "validee" ? `ENVOI VALIDÉ PAR L'OPTICIEN : ${confirmation.envoi}` +
+        `${confirmation.commentaire ? ` (son commentaire : « ${confirmation.commentaire} »)` : ""}. Retourne sur cet écran, vérifie que rien n'a ` +
+        "changé et que rien n'est déjà parti, puis fais ce clic une seule fois.\n\n" : "") +
       (validees.size ? `VALIDATION DE L'OPTICIEN : il a validé « ${[...validees].map(libelleOperation).join(", ")} » pour cette mission. ` +
         "Vérifie d'abord à l'écran que rien n'a changé et que rien n'est déjà parti, puis fais ce geste une seule fois.\n\n" : "");
     // Fiche du dossier : les champs actifs que Miya remplit (clé, nom, type, consigne de la créatrice, valeur actuelle).
@@ -1885,7 +1997,8 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       content: `Mission : ${m.titre}\n\n${m.instructions}\n\n${ficheDossier}${rappels}${facturation ? `${piecesPourIA()}\n` : ""}${choixDeLaVente(donnees.vente, m.instructions)}Documents fournis pour dépôt : ${(docs ?? []).map((d) => d.nom).join(", ") || "aucun"}.\n` +
         // Facturation dont la facture peut partir : depuis la messagerie du magasin, dans un onglet à côté du logiciel
         (envoiFacture ? phraseMessagerie(sites.filter((s) => s.type === "email").map((s) => String(s.nom))) : "") +
-        (reprise ? texteReprise(reprise) + (repriseValidation ? "" : rappelQuestion(reprise.question, (reponsesEnAttente ?? [])
+        // Ancienne mission déjà validée : pas de rappel de la question (le bloc « ENVOI VALIDÉ » dit de faire le clic)
+        (reprise ? texteReprise(reprise) + (repriseValidation || confirmation?.etat === "validee" ? "" : rappelQuestion(reprise.question, (reponsesEnAttente ?? [])
           .map((c) => String((c.donnees as { texte?: string } | null)?.texte ?? "").trim()).filter(Boolean))) : "") +
         "Commence par une capture d'écran pour voir où tu en es.",
     }];
@@ -1909,7 +2022,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       plancher = e.vers; etat.niveau = e.vers; etat.tours = 0; etat.echecsDeSuite = 0;
       return true;
     };
-    for (let tour = 0; tour < maxTours && !fin && !humain && !manquant && !aValider && !arretGarde && !questionLiberee; tour++) {
+    for (let tour = 0; tour < maxTours && !fin && !humain && !manquant && !aValider && !arretGarde && !questionLiberee && !arrete; tour++) {
       // Ce que l'opticien a dit ou demandé pendant que Claude travaillait
       const { data: etatMissionCourante } = await db.from("missions").select("statut").eq("id", m.id).maybeSingle();
       if (etatMissionCourante?.statut === "annulee") { arrete = true; break; }
@@ -1997,7 +2110,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         "(capture d'écran ou lire_page), puis agis ; l'outil onglets permet de revenir à un autre onglet.";
       for (const a of appels) {
         // Arrêt décidé par un garde-fou, ou question laissée à l'opticien : plus rien n'est exécuté dans ce tour
-        if (aValider || arretGarde || questionLiberee) {
+        if (aValider || arretGarde || questionLiberee || arrete) {
           resultats.push({ type: "tool_result", tool_use_id: a.id, ...(a.toolset_name === "computer" ? { toolset_name: "computer" } : {}),
             is_error: true, content: "Non exécuté : la mission s'arrête ici." });
           continue;
@@ -2042,6 +2155,9 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             }
             // Le journal ne note le geste qu'une fois les garde-fous passés (un geste refusé n'est pas fait)
             if (etape) journal.push({ t: new Date().toISOString(), texte: etape });
+            if (a.name === "type" && sitesAApprendre.length) {
+              noterEtapeApprise(`Saisir l'information du dossier ${champ(await page.evaluateHandle(() => document.activeElement).then((h) => h.evaluate(NOM_CHAMP)).catch(() => ""))}`);
+            }
             resultats.push({ type: "tool_result", tool_use_id: a.id, toolset_name: "computer", content: avecAvis(await ecran.executer(a.name, a.input), signal) });
             await releverConfirmation();
             if (a.name === "screenshot" || a.name === "zoom") mesures.captures++;
@@ -2093,10 +2209,13 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
               if (a.name === "cliquer") { await el.click({ timeout: 8000 }); journal.push({ t: new Date().toISOString(), texte: "🖱️ Clic" }); }
               else if (a.name === "remplir") {
                 await el.fill(String(a.input.texte ?? ""), { timeout: 8000 });
+                if (sitesAApprendre.length) noterEtapeApprise(`Saisir l'information du dossier ${champ(await el.evaluate(NOM_CHAMP).catch(() => ""))}`);
                 journal.push({ t: new Date().toISOString(), texte: `⌨️ Saisie : « ${String(a.input.texte ?? "").slice(0, 80)} »` });
               } else {
                 const option = String(a.input.option ?? "");
                 await el.selectOption({ label: option }, { timeout: 8000 }).catch(() => el.selectOption(option, { timeout: 8000 }));
+                // Jamais la valeur choisie (un bénéficiaire, un prescripteur…) : seulement le champ
+                if (sitesAApprendre.length) noterEtapeApprise(`Choisir l'information du dossier ${champ(await el.evaluate(NOM_CHAMP).catch(() => ""))}`);
                 journal.push({ t: new Date().toISOString(), texte: `📋 Choix : « ${option.slice(0, 80)} »` });
               }
               await page.waitForLoadState("domcontentloaded").catch(() => {});
@@ -2119,11 +2238,16 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             break;
           }
           case "ouvrir_site": {
-            const rechercheNom = String(a.input.nom ?? "").trim().toLowerCase();
-            const tousCandidats = [...sites, ...(tous ?? []).filter((x) => !sites.some((s) => s.id === x.id))];
-            const cible = tousCandidats.find((s) => s.nom.toLowerCase() === rechercheNom)
-              ?? tousCandidats.find((s) => s.nom.toLowerCase().includes(rechercheNom) || rechercheNom.includes(s.nom.toLowerCase()));
-            if (!cible) { texte = `Site inconnu. Sites disponibles dans le magasin : ${tousCandidats.map((s) => s.nom).join(", ")}.`; erreur = true; break; }
+            // Un site de la mission, ou un autre site du magasin : ouvert tout de suite, sans rien demander à l'opticien
+            // (jamais un accès « Je ne l'utilise pas », ni la messagerie dans une facturation dont l'envoi de la facture n'est pas permis)
+            const tousCandidats = accesDuMagasinMarques(tous ?? [], { ownerId: m.owner_id, connaissances: parametresMagasin?.connaissances });
+            const ouvrable = { ownerId: m.owner_id, messagerie: messagerieOuvrable({ facturation, envoiFacture }) };
+            const cible = trouverSite(String(a.input.nom ?? ""), sites, tousCandidats);
+            if (!cible) { texte = `Site inconnu. Sites disponibles dans le magasin : ${sitesOuvrables(sites, tousCandidats, ouvrable).join(", ")}.`; erreur = true; break; }
+            const ouverture = decisionOuvrirSite({ cible, mission: sites, ...ouvrable });
+            if (ouverture.action === "refuser") { texte = ouverture.message; erreur = true; break; }
+            // Site ajouté en route : il rejoint la mission avec tout ce que Miya sait de lui
+            const savoirsEnRoute = ouverture.ajout ? await ajouterSiteEnRoute(db, enRoute, cible) : "";
             if (!sites.some((s) => s.id === cible.id)) sites.push(cible);
             if (!comptes.some((c) => c.id === cible.id)) {
               comptes.push(cible);
@@ -2157,8 +2281,10 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             await attendreStabilisationPage(page, 10_000);
             siteDeOnglet.set(page, { site: cible, hote: hoteDeOnglet(page) });
             journal.push({ t: new Date().toISOString(), texte: `🌐 Ouvre ${cible.nom}` });
+            noterEtapeApprise(`Ouvrir le site ${cible.nom}`);
             await diffuser();
-            texte = `Site « ${cible.nom} » ouvert (les autres onglets restent ouverts). Consignes pour ce site : ${cible.consignes || "aucune"}. Prends une capture d'écran.`;
+            texte = `Site « ${cible.nom} » ouvert (les autres onglets restent ouverts). Consignes pour ce site : ${cible.consignes || "aucune"}.` +
+              `${savoirsEnRoute ? `\n${savoirsEnRoute}\n` : " "}Prends une capture d'écran.`;
             break;
           }
           case "onglets": {
@@ -2219,6 +2345,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             if (!c) { texte = `Aucun compte « ${String(a.input.compte)} » enregistré dans Miya : demander_prise_en_main pour que l'opticien se connecte (et l'enregistre).`; erreur = true; break; }
             if (!c.identifiant) { texte = "Aucun identifiant dans le coffre-fort : compte sur le remplissage automatique de Chrome, sinon demander_prise_en_main."; break; }
             await page.keyboard.type(c.identifiant, { delay: 20 });
+            noterEtapeApprise("Se connecter avec le compte du magasin : identifiant, puis mot de passe");
             journal.push({ t: new Date().toISOString(), texte: `🔑 Saisie de l'identifiant (${c.nom})` }); await diffuser(); break;
           }
           case "saisir_mot_de_passe": {
@@ -2250,6 +2377,18 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
               finally { await onglet.close().catch(() => {}); }
             } else { texte = "Ce document n'a ni PDF ni adresse lisible."; erreur = true; }
             journal.push({ t: new Date().toISOString(), texte: `Consulte la documentation « ${doc.titre} »` });
+            break;
+          }
+          case "consulter_fiche": {
+            // Lecture seule du catalogue commun (lib/robot-consulter-fiche.ts) : aucune donnée d'accès, rien d'un autre magasin
+            const nomFiche = String(a.input.nom ?? "").trim().slice(0, 120);
+            if (!nomFiche) { texte = "Donne le nom de la plateforme, de la mutuelle ou du verrier."; erreur = true; break; }
+            const lue = await consulterFiche(db, { ownerId: m.owner_id, nom: nomFiche })
+              .catch(() => ({ texte: "La fiche n'a pas pu être lue : continue avec ce que tu as.", documents: [], fiche: null }));
+            // Sa documentation rejoint la liste de lire_documentation (sans doublon)
+            for (const d of lue.documents) if (!catalogue.documents.some((x) => x.id === d.id)) catalogue.documents.push(d);
+            texte = lue.texte;
+            journal.push({ t: new Date().toISOString(), texte: lue.fiche ? `Consulte la fiche « ${lue.fiche.nom} »` : `Cherche la fiche « ${nomFiche} »` });
             break;
           }
           case "signaler_blocage_technique": {
@@ -2431,6 +2570,13 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
     if (sortieTronquee) await preuveFinale.catch(console.error);
     else await preuveFinale;
 
+    // Ancienne mission : un « Valider » resté inutilisé (échec, arrêt, pause…) ne vaut pas pour une exécution suivante
+    if (!demo && confirmation?.etat === "validee") {
+      confirmation = confirmationEnFin(confirmation, new Date().toISOString());
+      donnees.confirmation = confirmation;
+      await db.from("missions").update({ donnees }).eq("id", m.id);
+    }
+
     if (sortieTronquee) {
       const raison = "Le budget restant limite la réponse de Miya. La réponse est incomplète et aucune action de ce tour n’a été exécutée.";
       journal.push({ t: new Date().toISOString(), texte: raison });
@@ -2460,7 +2606,6 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       await noter(m, `Mission « ${m.titre} » arrêtée par l'opticien.`);
       return;
     }
-
     if (pause) {
       await mettreEnPauseBudget(m, donnees, pause, { journal, telecharges, consignes, sensibles, tours: (reprise?.tours ?? 0) + toursFaits, mesures, gestes: gestesReprise, du_logiciel: duLogiciel }, capture);
       return;
@@ -2486,7 +2631,9 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       } : null;
       const { error } = await db.from("missions").update({
         statut: attente ? "a_valider" : "besoin_humain",
-        donnees: { ...donnees, reprise: repriseAttente, ...(validation ? { validation_geste: validation } : {}) },
+        // Apprendre en faisant : les gestes d'avant la pause sont gardés le temps de l'attente, repris au redémarrage
+        donnees: { ...donnees, reprise: repriseAttente, ...(validation ? { validation_geste: validation } : {}),
+          ...(etapesApprises.length ? { etapes_apprises: etapesApprises } : {}) },
         resultat: attente
           ? { raison, etape, validation: { operation: attente.verdict.operation, bouton: attente.libelle, site: attente.site },
             ...(OPERATIONS_PEC.includes(attente.verdict.operation) ? { etat_envoi: "attente_verification" } : {}), mesures }
@@ -2554,6 +2701,17 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       prepare: rienParti, tente: !rienParti && (gestesEngages.length > 0 || annonceEnvoi),
       preuve: statut === "terminee" ? preuve : null,
     });
+    // Apprendre en faisant : mission réussie, les gestes faits sur le site pas encore appris (envoi compris, fait par Miya
+    // elle-même) deviennent une proposition d'étapes pour sa version (relue puis validée par la créatrice ; rien n'est
+    // publié ni écrit dans une action)
+    let apprises: ReturnType<typeof apprentissagesDeMission> = [];
+    if (statut === "terminee" && etapesApprises.length) {
+      const { data: d } = m.dossier_id
+        ? await db.from("dossiers").select("titre, champs").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle()
+        : { data: null };
+      apprises = apprentissagesDeMission(sitesAApprendre, etapesApprises,
+        motsDuClient(d?.titre as string | undefined, ...nomsDesChamps(d?.champs)), maintenant, { envoisSur: sitesDEnvoi(gestesEngages, !!preuve) });
+    }
     const repriseFin = statut !== "terminee"
       ? memoriserReprise(finRetenue?.resume ?? humain ?? "Arrêt ou échec en cours de mission", { journal, telecharges, consignes, sensibles, tours: toursFaits, gestes: gestesReprise, du_logiciel: duLogiciel })
       : undefined;
@@ -2565,6 +2723,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         ...(finRetenue ?? { raison: humain ?? "nombre d'étapes maximal atteint" }), mesures,
         ...(etatEnvoi ? { etat_envoi: etatEnvoi } : {}), ...(etatEnvoi === "envoye" && preuve ? { preuve } : {}),
         ...(aVous.length ? { a_vous: aVous.map((r) => r.verdict.operation) } : {}),
+        ...(apprises.length ? { apprentissage_site: apprises } : {}),
       }, journal, capture,
       updated_at: maintenant,
     }).eq("id", m.id);

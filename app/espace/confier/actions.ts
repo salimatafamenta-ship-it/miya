@@ -116,7 +116,9 @@ export async function confierTache(_: EtatConfier, form: FormData): Promise<Etat
     consigne: txt(form, "consigne").slice(0, 1500) || undefined,
     ...(ajouts.reponses.length ? { questionsAjoutees: ajouts.reponses } : {}),
   };
-  const issue = await creerMissionTache(supabase, user.id, demande, quand.lancement);
+  // Une tâche non publiée n'est lançable que par la créatrice, sur un dossier de son propre magasin (revérifié par creerMissionTache)
+  const createur = user.app_metadata?.role === "admin";
+  const issue = await creerMissionTache(supabase, user.id, demande, quand.lancement, { createur });
   if (issue.genre === "refus") return { erreur: issue.message };
   revalidatePath("/espace/missions");
   revalidatePath("/espace", "layout");

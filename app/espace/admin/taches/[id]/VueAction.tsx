@@ -31,6 +31,7 @@ import { chaineParcours, phraseCompteOnglet } from "@/lib/parcours-chaine";
 import { CadreTemps, type Temps } from "./CadreTemps";
 import { estReglesParcours, etiquetteMode } from "@/lib/parcours";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
+import { ApprentissageEnFaisant, type PropositionFaite } from "./ApprentissageEnFaisant";
 
 const ERREURS: Record<string, string> = {
   procedure: "La proposition ne correspond plus à la tâche. Rechargez la page et vérifiez l’accès.",
@@ -40,14 +41,20 @@ const ERREURS: Record<string, string> = {
   utilisee: "Cette mini-tâche est encore utilisée par d'autres tâches (liste ci-dessous) : retirez-la d'abord de ces tâches. Rien n'a été supprimé.",
   restauration: "Restauration ou suppression impossible.",
   version: "Cette version n’a pas pu être ouverte. Rechargez la page et réessayez.",
+  apprentissage: "Cet apprentissage n’a pas pu être validé. Rechargez la page et réessayez.",
+  apprentissage_fiche: "Miya ne trouve pas la fiche de ce site dans la norme : créez d’abord sa version avec « Je la montre ».",
+  apprentissage_publiee: "Cette version est publiée : Miya n’écrit jamais dans une action publiée. Retirez-la de la publication, puis validez.",
+  apprentissage_etapes: "Cette version a déjà des étapes : rien n’a été remplacé. Comparez avec ce que Miya a retenu, puis corrigez à la main.",
 };
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Ligne = any;
 
 /** Page d'une action ou d'un parcours de Miya, en 4 temps : je la nomme, je la montre, ses règles, Miya la refait. */
-export function VueAction({ t, userId, acces, missions, minis, plans, toutes, versions, versionsAction, parent, questions = [], retourBibliotheque, erreur, detail, restauree, cree, chaine = null, champsDossier = [] }: {
+export function VueAction({ t, userId, acces, missions, minis, plans, toutes, versions, versionsAction, parent, questions = [], retourBibliotheque, erreur, detail, restauree, cree, chaine = null, champsDossier = [], apprises = [], apprise }: {
   t: Ligne; userId: string; acces: Ligne[] | null; missions: Ligne[] | null; minis: Ligne[] | null; plans: Ligne[] | null;
+  /** Apprendre en faisant : propositions retenues par Miya sur un vrai dossier, pour cette version (ou sa création). */
+  apprises?: PropositionFaite[]; apprise?: string;
   toutes: Ligne[] | null; versions: Ligne[] | null; questions?: QuestionPosee[];
   /** Parcours : toutes les actions (versions comprises) et leurs liens de version, pour la chaîne que reçoit le robot. */
   chaine?: { catalogue: ActionCatalogue[]; liens: LienVersion[] } | null;
@@ -201,6 +208,8 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
       {/* Temps 1 et 3 : le même formulaire, dont chaque moitié s'affiche à son temps */}
       <div data-temps={`nom ${tempsEtapes}`}>
         <EditeurTache
+          // Après « Valider l'apprentissage », l'éditeur repart des étapes écrites (sinon « Enregistrer » les effacerait)
+          key={apprise ? "apprise" : "edition"}
           tempsEtapes={tempsEtapes}
           replie={estAction}
           pied={estAction ? undefined : communValide
@@ -319,6 +328,8 @@ export function VueAction({ t, userId, acces, missions, minis, plans, toutes, ve
           </ol>
         ) : <p className="muted">Aucune étape pour l’instant : écrivez une consigne au temps 3, ou montrez directement.</p>}
 
+        {apprise && <p className="notice succes" role="status"><CircleCheck size={18} aria-hidden /><span className="notice-texte">Apprentissage validé : ces étapes sont maintenant celles de cette version. Elle reste non publiée.</span></p>}
+        <ApprentissageEnFaisant pageId={id} propositions={apprises} note={estAction && etapesAnalysees.length === 0} />
         {propositions.map((p) => (
           <div key={p.id} className="stack">
             <h3>Ce que Miya a retenu de votre démonstration</h3>

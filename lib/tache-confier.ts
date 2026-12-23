@@ -1,7 +1,7 @@
 // « Confier une tâche à Miya » (cahier, section 2) : formulaires « Dossier existant » et « Tâche du magasin ».
 // Les tâches proposées sont les parcours publiés par la créatrice, reliés par leur identifiant (lib/departs.ts,
 // PARCOURS) : renommer un parcours ne casse rien. Fonctions pures : aucune lecture de base ici.
-import { PARCOURS } from "./departs";
+import { BROUILLONS, PARCOURS } from "./departs";
 import { decisionPour, libelleOperation, type Decision } from "./autorisations";
 import { OPERATIONS } from "./inscription";
 import { CONSIGNE_SANS_ENVOI } from "./vente";
@@ -133,18 +133,73 @@ export function parcoursConseilles(d: { etape?: string | null; pec?: string | nu
 export type TacheProposee = {
   /** Le parcours du cahier ; null pour une autre tâche publiée sans client. */
   cle: CleParcours | null; id: string; titre: string; etat: EtatTache["etat"]; raison: string; conseillee: boolean;
+  /** Tâche non publiée, proposée à la créatrice seule sur son propre magasin. */
+  aFormer?: boolean;
 };
 export type GroupeTaches<R extends string> = { rubrique: R; titre: string; taches: TacheProposee[] };
+
+/** Les deux groupes ajoutés après les rubriques de « Dossier existant ». */
+export const RUBRIQUE_AUTRES = { id: "autres", titre: "Autres tâches" } as const;
+export const RUBRIQUE_A_FORMER = { id: "a_former", titre: "À former · vous seule" } as const;
+// Les étapes ne sont proposées (page de l'action) que pour une action faite sur une plateforme ou une mutuelle :
+// lib/apprentissage-site.ts, siteAFormer, et validerApprentissageSite (déclencheur « etape » seulement)
+export const PHRASE_A_FORMER = "Miya apprend sur ce dossier : elle fait la tâche seule, jusqu’à l’envoi. Pour une action faite sur une plateforme ou une mutuelle, elle vous propose ensuite ses étapes sur la page de l’action ; pour un parcours ou une tâche faite dans le logiciel, rien n’est proposé.";
+export type RubriqueDossierEtendue = RubriqueDossier | typeof RUBRIQUE_AUTRES.id | typeof RUBRIQUE_A_FORMER.id;
+
+/** Une ligne du catalogue de la créatrice (parcours ou action), telle que le serveur la lit. */
+export type TacheCatalogue = { id: string; titre: string; publie: boolean; owner_id?: string | null; statut?: string | null };
+export type AutresTaches = { publiees: TacheProposee[]; aFormer: TacheProposee[] };
+
+const parNom = (a: { titre: string }, b: { titre: string }) => a.titre.localeCompare(b.titre, "fr", { sensitivity: "base" });
+
+/**
+ * Les tâches proposées en plus des rubriques sur un dossier : toutes les autres tâches publiées (parcours et actions
+ * seules), triées par nom ; et, pour la créatrice seulement, ses tâches non publiées (« à former »). Jamais les 15
+ * parcours déjà rangés, ni les brouillons « point de départ », ni les versions d'une action (« versions » : leurs
+ * identifiants), ni une proposition d'opticien. Une tâche non publiée d'un autre propriétaire n'est jamais proposée.
+ */
+export function autresTachesDossier(
+  catalogue: readonly TacheCatalogue[], o: { ownerId: string; createur: boolean; versions: ReadonlySet<string> },
+): AutresTaches {
+  const exclus = new Set<string>([...Object.values(PARCOURS), ...Object.values(BROUILLONS)]);
+  const vues = new Set<string>();
+  const retenues = catalogue.filter((t) => {
+    if (!t.id || vues.has(t.id) || exclus.has(t.id) || o.versions.has(t.id) || !t.titre?.trim()) return false;
+    if (t.statut && t.statut !== "valide") return false;
+    vues.add(t.id);
+    return true;
+  });
+  const proposee = (t: TacheCatalogue, aFormer: boolean): TacheProposee =>
+    ({ cle: null, id: t.id, titre: t.titre.trim(), etat: "prete", raison: "", conseillee: false, ...(aFormer ? { aFormer: true } : {}) });
+  return {
+    publiees: retenues.filter((t) => t.publie).map((t) => proposee(t, false)).sort(parNom),
+    aFormer: o.createur ? retenues.filter((t) => !t.publie && t.owner_id === o.ownerId).map((t) => proposee(t, true)).sort(parNom) : [],
+  };
+}
 
 /**
  * Les tâches de « Dossier existant », rangées par rubrique : seulement les parcours publiés ; prêtes d'abord,
  * conseillées d'abord. « etats » : l'état de chaque parcours pour ce magasin (clé : identifiant du parcours).
+ * « autres » (autresTachesDossier) : « Autres tâches » puis « À former · vous seule », chacun seulement s'il n'est pas vide.
  */
 export function tachesPourDossier(
   etats: ReadonlyMap<string, EtatTache | null>, titres: ReadonlyMap<string, string>, dossier: { etape?: string | null; pec?: string | null },
-): GroupeTaches<RubriqueDossier>[] {
+  autres?: AutresTaches,
+): GroupeTaches<RubriqueDossierEtendue>[] {
   const conseilles = new Set(parcoursConseilles(dossier));
-  return grouper(RUBRIQUES_DOSSIER, TACHES_DOSSIER, etats, titres, conseilles);
+  const groupes: GroupeTaches<RubriqueDossierEtendue>[] = grouper(RUBRIQUES_DOSSIER, TACHES_DOSSIER, etats, titres, conseilles);
+  if (autres?.publiees.length) groupes.push({ rubrique: RUBRIQUE_AUTRES.id, titre: RUBRIQUE_AUTRES.titre, taches: autres.publiees });
+  if (autres?.aFormer.length) groupes.push({ rubrique: RUBRIQUE_A_FORMER.id, titre: RUBRIQUE_A_FORMER.titre, taches: autres.aFormer });
+  return groupes;
+}
+
+/** Texte ramené à l'essentiel pour la recherche : minuscules, sans accents ni ponctuation. */
+const pourRecherche = (s: string) => s.toLocaleLowerCase("fr").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+/** « Chercher une tâche » : chaque mot écrit doit se trouver dans le nom (sans tenir compte des accents). Vide : tout. */
+export function tacheCorrespond(titre: string, recherche: string): boolean {
+  const mots = pourRecherche(recherche).split(" ").filter(Boolean);
+  const nom = pourRecherche(titre);
+  return mots.every((m) => nom.includes(m));
 }
 
 /** Les tâches de « Tâche du magasin », rangées par rubrique, avec les autres tâches publiées sans client. */
@@ -359,6 +414,18 @@ export function blocDemande(o: {
   lignes.push(CONSIGNE_SANS_RAPPORT);
   return `\n${o.genre === "magasin" ? "Tâche du magasin confiée par l'opticien" : "Tâche confiée par l'opticien sur ce dossier"} :\n${lignes.join("\n")}\n`;
 }
+
+/**
+ * Tâche non publiée lancée par la créatrice sur un dossier de son magasin : écrite EN TÊTE des instructions. Miya la
+ * fait seule, jusqu'au bout (22/12, « totalement autonome ») : les autorisations du magasin jugent chaque envoi comme
+ * pour une tâche publiée, et ses gestes sur une plateforme ou une mutuelle deviennent une proposition d'étapes que la
+ * créatrice valide sur la page de l'action (rien n'est proposé pour un parcours ni pour le logiciel).
+ */
+export const CONSIGNE_A_FORMER =
+  "TÂCHE À FORMER — cette tâche n'est pas encore publiée : la créatrice de Miya la lance sur ce dossier pour que tu l'apprennes en la faisant. " +
+  "Aucune étape apprise : suivez sa fiche (consignes, réponses de La norme), faites l'opération vous-même jusqu'au bout, avec la procédure " +
+  "ci-dessous et ce que tu lis à l'écran. Les autorisations du magasin et les consignes prioritaires de cette mission s'appliquent comme pour " +
+  "une tâche publiée : ce que le magasin a réglé sur « Je m'en occupe » reste interdit. Sur une plateforme ou une mutuelle, tes gestes deviendront une proposition d'étapes que la créatrice validera.";
 
 /** Les consignes prioritaires écrites EN TÊTE des instructions (« Préparer sans envoyer », date de départ). */
 export function enTete(o: { sansEnvoi: boolean; lancement?: string | null }): string {
