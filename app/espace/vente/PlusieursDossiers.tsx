@@ -221,7 +221,7 @@ export function PlusieursDossiers({ donnees, initial = null }: { donnees: Donnee
                   </select>
                 </ChampVente>
                 <ChampVente id="lot.mutuelle">
-                  <ChoixMutuelle mutuelles={o.mutuelles} valeur={l.mutuelle ?? ""} changer={(nom) => {
+                  <ChoixMutuelle court mutuelles={o.mutuelles} valeur={l.mutuelle ?? ""} changer={(nom) => {
                     // La plateforme suit la mutuelle tant que l'opticien ne l'a pas choisie lui-même : une mutuelle hors
                     // catalogue la remet à « À identifier », jamais la plateforme déduite d'une autre carte
                     const m = o.mutuelles.find((x) => cle(x.nom) === cle(nom));

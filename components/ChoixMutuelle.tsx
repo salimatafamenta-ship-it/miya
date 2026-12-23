@@ -15,7 +15,7 @@ const AUTRE = "::autre::";
  * enregistrée qui n'est pas dans la liste reste affichée et choisie (« pas dans la liste »).
  * Contrôlée (`valeur` + `changer`) ou libre (`depart`).
  */
-export function ChoixMutuelle({ name, mutuelles, valeur, depart = "", changer, required = false, vide = "Choisir une mutuelle…", libelle, id }: {
+export function ChoixMutuelle({ name, mutuelles, valeur, depart = "", changer, required = false, vide = "Choisir une mutuelle…", libelle, id, court = false }: {
   name?: string;
   mutuelles: readonly MutuelleProposee[];
   valeur?: string;
@@ -27,6 +27,8 @@ export function ChoixMutuelle({ name, mutuelles, valeur, depart = "", changer, r
   /** Nom accessible de la liste, quand elle n'est pas dans un libellé. */
   libelle?: string;
   id?: string;
+  /** Le nom seul dans chaque option (colonne étroite, la plateforme suit dans sa propre liste). */
+  court?: boolean;
 }) {
   const controlee = valeur !== undefined;
   const [interne, setInterne] = useState(depart);
@@ -35,9 +37,12 @@ export function ChoixMutuelle({ name, mutuelles, valeur, depart = "", changer, r
   const groupes = groupesMutuelles(mutuelles);
   const horsListe = !autre && actuelle.trim() && !groupes.some((g) => g.mutuelles.some((m) => m.nom === actuelle)) ? actuelle : "";
   const poser = (v: string) => { if (!controlee) setInterne(v); changer?.(v); };
+  // Le choix en entier au survol, quand la liste est trop étroite pour l'afficher
+  const choisie = autre ? undefined : horsListe ? `${horsListe} (pas dans la liste)` : mutuelleDeLaListe(actuelle, mutuelles);
+  const titre = typeof choisie === "string" ? choisie : choisie ? libelleMutuelle(choisie) : undefined;
 
   return <>
-    <select name={autre ? undefined : name} id={id} value={autre ? AUTRE : actuelle} required={required && !autre} aria-label={libelle}
+    <select name={autre ? undefined : name} id={id} value={autre ? AUTRE : actuelle} required={required && !autre} aria-label={libelle} title={titre}
       onChange={(e) => {
         const v = e.target.value;
         // « Autre » : le nom hors liste déjà saisi est gardé pour être corrigé ; sinon le champ texte part vide
@@ -48,7 +53,7 @@ export function ChoixMutuelle({ name, mutuelles, valeur, depart = "", changer, r
       <option value="">{vide}</option>
       {horsListe && <option value={horsListe}>{horsListe} (pas dans la liste)</option>}
       {groupes.map((g) => <optgroup key={g.titre} label={g.titre}>
-        {g.mutuelles.map((m) => <option key={m.nom} value={m.nom}>{libelleMutuelle(m)}</option>)}
+        {g.mutuelles.map((m) => <option key={m.nom} value={m.nom}>{court ? m.nom : libelleMutuelle(m)}</option>)}
       </optgroup>)}
       <option value={AUTRE}>Autre (l’écrire)</option>
     </select>
