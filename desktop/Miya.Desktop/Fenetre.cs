@@ -35,7 +35,7 @@ internal sealed class Fenetre : Form
     private const string RedemarreMal = "Le robot redémarre mal. Redémarrez l’ordinateur ou contactez-nous.";
     private readonly string? repertoireCaptures;
 
-    internal Fenetre(string? capture = null)
+    internal Fenetre(string? capture = null, EventWaitHandle? afficher = null)
     {
         repertoireCaptures = capture;
         if (capture is not null) {
@@ -101,6 +101,23 @@ internal sealed class Fenetre : Form
             Hide();
         };
         FormClosed += (_, _) => { zone.Dispose(); horloge.Dispose(); horlogeMoteur.Dispose(); };
+        // Miya rouverte alors qu'elle l'est déjà (Program.Main) : la fenêtre revient au premier plan
+        if (afficher is not null && capture is null)
+        {
+            var attente = ThreadPool.RegisterWaitForSingleObject(afficher, (_, _) => {
+                try { if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(RamenerAuPremierPlan)); }
+                catch (InvalidOperationException) { }
+            }, null, Timeout.Infinite, false);
+            FormClosed += (_, _) => attente.Unregister(null);
+        }
+    }
+
+    private void RamenerAuPremierPlan()
+    {
+        Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+        SetForegroundWindow(Handle);
     }
 
     private async Task InitialiserInterface()
@@ -323,6 +340,7 @@ internal sealed class Fenetre : Form
     }
 
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
     protected override void WndProc(ref Message message)
