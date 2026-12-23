@@ -176,9 +176,18 @@ test("branchements : la lecture d'un document et la conversation passent par cha
   const page = readFileSync(new URL("../app/espace/dossiers/[id]/page.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(page, /peut encore la remplacer/);
   assert.match(page, /sa lecture passe devant/);
-  // Une case vidée : la valeur que l'opticien voyait part avec, et le serveur la donne à appliquerSaisies
+  // Chaque case changée ou vidée : la valeur que l'opticien voyait part avec (« vu:<clé> »), et le serveur la donne à
+  // appliquerSaisies avec les valeurs reprises qu'il recalcule lui-même (demandes et factures du dossier, même magasin)
   const fiche = readFileSync(new URL("../app/espace/dossiers/[id]/ChampsDossier.tsx", import.meta.url), "utf8");
-  assert.match(fiche, /envoi\.set\(`efface:\$\{c\.cle\}`, departDe\(c\)\)/);
+  assert.match(fiche, /envoi\.set\(`vu:\$\{c\.cle\}`, departDe\(c\)\)/);
+  assert.doesNotMatch(fiche, /envoi\.append\("efface"/);
   const actions = readFileSync(new URL("../app/espace/actions.ts", import.meta.url), "utf8");
-  assert.match(actions, /appliquerSaisies\(d\.champs, liste, saisie, new Date\(\), effaces, affichees\)/);
+  const enregistrer = actions.slice(actions.indexOf("export async function enregistrerChampsDossier"), actions.indexOf("export async function ajouterCommentaire"));
+  assert.match(enregistrer, /form\.get\(`vu:\$\{c\.cle\}`\) \?\? form\.get\(`efface:\$\{c\.cle\}`\) \?\? ""\)\.slice\(0, 500\)/);
+  assert.match(enregistrer, /from\("prises_en_charge"\)[^;]*\.eq\("dossier_id", id\)\.eq\("owner_id", user\.id\)/);
+  assert.match(enregistrer, /from\("factures"\)[^;]*\.eq\("dossier_id", id\)\.eq\("owner_id", user\.id\)/);
+  assert.match(enregistrer, /valeursReprises\(\{ champs: d\.champs, pecs: lp\?\.data \?\? \[\], factures: lf\?\.data \?\? \[\] \}, \[\.\.\.vus\.keys\(\)\]\)/);
+  assert.match(enregistrer, /appliquerSaisies\(d\.champs, liste, saisie, new Date\(\), vus, reprises\)/);
+  // Une leçon pour Miya seulement quand l'opticien corrige une valeur qu'il voyait et qui n'était pas la sienne
+  assert.match(enregistrer, /else if \(c\.avant && c\.refusee\) await corrigerMiya\(supabase, user\.id, id, c\.nom, valeurAffichee\(champ, c\.refusee\)/);
 });

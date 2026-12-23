@@ -4,7 +4,7 @@
 //
 // Les valeurs viennent de ce qui est enregistré : les champs du dossier d'abord (ce que Miya ou l'opticien y ont noté),
 // puis la demande de prise en charge, la facture et le suivi de la vente quand le champ est vide.
-import { A_COMPLETER, genreDuDossier, saisieOpticien, valeurAffichee } from "./champs-dossier";
+import { A_COMPLETER, CLE_SAISIES, genreDuDossier, saisieOpticien, valeurAffichee } from "./champs-dossier";
 import { preuveDeCommande } from "./accord-pec";
 import { envoiMutuelle } from "./facture-logiciel";
 import type { LigneInfo } from "./fiche-dossier";
@@ -85,6 +85,21 @@ export function complementsChamps(o: { champs: unknown; pecs?: readonly DemandeD
     mettre("statut_commande", "Commandée", "d’après le suivi de la vente");
   }
   return r;
+}
+
+/**
+ * Pour ces champs, la valeur reprise d'ailleurs (demande, facture, suivi de la vente) que la fiche montre quand le champ
+ * est vide et sans saisie de l'opticien : complementsChamps, comme si chacun de ces champs était vide. Le serveur s'en
+ * sert pour vérifier la valeur qu'une case montrait à l'opticien (enregistrerChampsDossier), sans croire le formulaire.
+ */
+export function valeursReprises(o: { champs: unknown; pecs?: readonly DemandeDetail[] | null; factures?: readonly FactureDetail[] | null },
+  cles: readonly string[]): Record<string, string> {
+  const champs = { ...objet(o.champs) };
+  const saisies = { ...objet(champs[CLE_SAISIES]) };
+  for (const cle of cles) { delete champs[cle]; delete saisies[cle]; }
+  champs[CLE_SAISIES] = saisies;
+  const comp = complementsChamps({ champs, pecs: o.pecs, factures: o.factures });
+  return Object.fromEntries(cles.filter((cle) => comp[cle]).map((cle) => [cle, comp[cle].valeur]));
 }
 
 // ---------------------------------------------------------------- Onglet Prise en charge

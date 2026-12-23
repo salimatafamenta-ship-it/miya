@@ -68,8 +68,9 @@ test("noter_dossier : la lecture de Miya passe devant la valeur de l'opticien, l
   assert.equal((r.champs.saisies_opticien as Record<string, { depassee?: string }>).numero_vente.depassee, QUAND.toISOString());
   assert.equal(noteConversation(r.ecrits, liste, "dans le logiciel"),
     "Miya a noté : N° de vente du logiciel 14265 (lu dans le logiciel). Vous aviez mis 14256 pour « N° de vente du logiciel » : si c'est une erreur, corrigez-le dans la fiche.");
-  // L'opticien remet sa valeur : la même lecture n'est plus reprise, rien n'est écrit
-  const corrige = appliquerSaisies(r.champs, liste, new Map([["numero_vente", "14256"]]), new Date("2027-01-05T09:00:00.000Z")).champs;
+  // L'opticien remet sa valeur (la case montrait 14265) : la même lecture n'est plus reprise, rien n'est écrit
+  const corrige = appliquerSaisies(r.champs, liste, new Map([["numero_vente", "14256"]]), new Date("2027-01-05T09:00:00.000Z"),
+    new Map([["numero_vente", "14265"]])).champs;
   const encore = noter(corrige, [{ cle: "numero_vente", valeur: "14265" }]);
   assert.deepEqual(encore.ecrits, []);
   assert.deepEqual(encore.corriges, ["N° de vente du logiciel"]);
@@ -81,7 +82,9 @@ test("noter_dossier : la lecture de Miya passe devant la valeur de l'opticien, l
 });
 
 test("noter_dossier : deux sources qui ne disent pas la même chose ne remettent pas une lecture corrigée", () => {
-  const corriger = (champs: unknown, v: string, h: string) => appliquerSaisies(champs, liste, new Map([["numero_vente", v]]), new Date(h)).champs;
+  // La fiche envoie la valeur que la case montrait (« vu ») : ici, celle qui est en base
+  const corriger = (champs: Record<string, unknown>, v: string, h: string) => appliquerSaisies(champs, liste, new Map([["numero_vente", v]]), new Date(h),
+    new Map([["numero_vente", String(champs.numero_vente ?? "")]])).champs;
   // t1 : le logiciel dit 14265
   const t1 = noter({}, [{ cle: "numero_vente", valeur: "14265" }]).champs;
   // t2 : l'opticien corrige en 14256

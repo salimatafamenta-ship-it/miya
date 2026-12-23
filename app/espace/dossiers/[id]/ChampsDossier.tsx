@@ -1,8 +1,9 @@
 "use client";
 // Un bloc de champs de la fiche (rubrique Équipement, Commande, Prise en charge, Facturation…) : les valeurs en lecture,
 // « à compléter » quand elles manquent, et « Modifier » qui ouvre les mêmes champs en saisie. Seuls les champs changés
-// (par rapport à ce que l'opticien voyait en ouvrant la saisie) partent au serveur (enregistrerChampsDossier) : ce que
-// Miya a noté entre-temps, sur ce champ ou un autre, reste.
+// (par rapport à ce que l'opticien voyait en ouvrant la saisie) partent au serveur (enregistrerChampsDossier), chacun
+// avec la valeur qu'il voyait (« vu:<clé> ») : ce que Miya a noté entre-temps sur un autre champ reste, et une valeur
+// qu'elle a notée sur ce champ sans qu'il l'ait vue n'est pas retenue comme une lecture qu'il a corrigée.
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Pencil } from "lucide-react";
@@ -81,10 +82,11 @@ export function ChampsDossier({ dossierId, titre, champs, toujoursOuvert = false
       if (v.trim() === departDe(c).trim()) continue;
       envoi.set(c.cle, v);
       change = true;
-      // Une case vidée : si le champ était vide et montrait une valeur reprise de la demande ou de la facture, le
-      // serveur retient que l'opticien l'a effacée (elle ne se réaffiche plus) et la valeur qu'il voyait (Miya ne la
-      // lui remet pas)
-      if (!v.trim()) { envoi.append("efface", c.cle); envoi.set(`efface:${c.cle}`, departDe(c)); }
+      // Chaque case changée ou vidée part avec la valeur que l'opticien y voyait à l'ouverture : c'est elle, et pas une
+      // valeur notée par Miya entre-temps qu'il n'a jamais vue, que Miya ne lui réimposera pas (le serveur vérifie
+      // qu'elle est vraie). Une case vide qui montrait une valeur reprise de la demande ou de la facture et qu'il vide :
+      // le serveur retient qu'il l'a effacée (elle ne se réaffiche plus)
+      envoi.set(`vu:${c.cle}`, departDe(c));
     }
     if (!change) { setIssue({ ok: true, message: "Aucun changement à enregistrer." }); return; }
     lancer(async () => {

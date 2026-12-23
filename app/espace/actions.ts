@@ -57,6 +57,7 @@ import { champsPourDuplicata, texteDossierDuplique } from "@/lib/dossier-dupliqu
 import { pagesVisibles } from "@/lib/vente-formulaire";
 import { appliquerSaisies, valeurAffichee } from "@/lib/champs-dossier";
 import { lireChampsDossier } from "@/lib/champs-dossier-serveur";
+import { valeursReprises } from "@/lib/detail-dossier";
 
 export type EtatAgent = Resultat | null;
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -782,8 +783,10 @@ export type IssueChampsDossier = { ok: boolean; message: string; erreurs?: strin
 /**
  * « Enregistrer » sur un bloc de champs de la fiche : seules les clés de la liste des champs actifs (lib/champs-dossier.ts)
  * présentes dans le formulaire sont lues, chaque valeur est vérifiée selon son type (montant avec virgule, date
- * JJ/MM/AAAA…). Une valeur changée est marquée « saisie par l'opticien » (Miya ne lui réimpose pas la lecture qu'il a corrigée) ; une valeur déjà
- * remplie puis changée est une correction, dont Miya tire une leçon. Toutes les autres clés du dossier restent.
+ * JJ/MM/AAAA…). Une valeur changée est marquée « saisie par l'opticien ». La valeur qu'il voyait dans la case
+ * (« vu:<clé> ») devient une lecture qu'il a corrigée (Miya ne la lui réimpose pas) si elle est vraie : en base, reprise
+ * de la demande ou de la facture (recalculée ici), ou écrite par Miya dans ce champ ; une valeur de Miya qu'il a
+ * corrigée est une leçon pour elle. Toutes les autres clés du dossier restent.
  * Le dossier est relu au moment d'écrire : ce que Miya a noté entre-temps sur un autre champ n'est pas perdu.
  */
 export async function enregistrerChampsDossier(form: FormData): Promise<IssueChampsDossier> {
@@ -792,13 +795,24 @@ export async function enregistrerChampsDossier(form: FormData): Promise<IssueCha
   if (!zod.uuid().safeParse(id).success) return { ok: false, message: "Ce dossier n’est pas accessible." };
   const liste = (await lireChampsDossier(supabase)).champs.filter((c) => c.actif);
   const saisie = new Map(liste.filter((c) => form.has(c.cle)).map((c) => [c.cle, String(form.get(c.cle) ?? "")]));
+  // La valeur que l'opticien voyait dans chaque case changée ou vidée (une page ouverte avant cette version n'envoie
+  // que « efface:<clé> », pour une case vidée)
+  const vus = new Map(liste.filter((c) => saisie.has(c.cle))
+    .map((c) => [c.cle, String(form.get(`vu:${c.cle}`) ?? form.get(`efface:${c.cle}`) ?? "").slice(0, 500)] as const)
+    .filter(([, v]) => v.trim()));
+  // Les demandes et les factures du dossier (même magasin), pour recalculer la valeur reprise que la fiche affiche
+  const [lp, lf] = vus.size ? await Promise.all([
+    supabase.from("prises_en_charge").select("organisme, plateforme, numero_pec, montant_accorde, statut, date_validite, details, created_at")
+      .eq("dossier_id", id).eq("owner_id", user.id),
+    supabase.from("factures").select("numero, statut, date_emission, details, created_at").eq("dossier_id", id).eq("owner_id", user.id),
+  ]) : [null, null];
   for (let essai = 0; essai < 3; essai++) {
     const { data: d } = await supabase.from("dossiers").select("champs, updated_at").eq("id", id).eq("owner_id", user.id).maybeSingle();
     if (!d) return { ok: false, message: "Ce dossier n’est pas accessible." };
-    const effaces = new Set(form.getAll("efface").map(String));
-    // La valeur que l'opticien voyait dans une case qu'il a vidée (reprise de la demande ou de la facture)
-    const affichees = new Map([...effaces].map((cle) => [cle, String(form.get(`efface:${cle}`) ?? "").slice(0, 500)]));
-    const r = appliquerSaisies(d.champs, liste, saisie, new Date(), effaces, affichees);
+    // Lecture en échec : aucune valeur reprise n'est retenue (rien n'est refusé de plus)
+    const reprises = vus.size && !lp?.error && !lf?.error
+      ? valeursReprises({ champs: d.champs, pecs: lp?.data ?? [], factures: lf?.data ?? [] }, [...vus.keys()]) : {};
+    const r = appliquerSaisies(d.champs, liste, saisie, new Date(), vus, reprises);
     if (r.erreurs.length) return { ok: false, message: "Rien n’a été enregistré : corrigez la valeur indiquée.", erreurs: r.erreurs };
     if (!r.changements.length) return { ok: true, message: "Aucun changement à enregistrer." };
     const { data: maj, error } = await supabase.from("dossiers").update({ champs: r.champs, updated_at: new Date().toISOString() })
@@ -808,11 +822,12 @@ export async function enregistrerChampsDossier(form: FormData): Promise<IssueCha
     if (!maj?.length) continue;
     for (const c of r.changements) {
       const champ = liste.find((x) => x.cle === c.cle)!;
-      // Une valeur déjà remplie (par Miya) puis changée = correction ; un ajout simple n'en est pas une
+      // Une valeur de Miya que l'opticien voyait puis a changée = correction, dont Miya tire une leçon ; ni sa propre
+      // valeur changée, ni un ajout simple, ni une valeur qu'il n'a pas vue n'en sont
       // Une valeur reprise de la demande ou de la facture, effacée : notée dans la conversation, sans leçon pour Miya
       if (!c.avant && !c.apres) await supabase.from("observations").insert({ dossier_id: id, auteur: "opticien", texte: `${c.nom} : effacé (la valeur reprise d’ailleurs ne s’affiche plus).` });
-      else if (c.avant) await corrigerMiya(supabase, user.id, id, c.nom, valeurAffichee(champ, c.avant), c.apres ? valeurAffichee(champ, c.apres) : "vide");
-      else await supabase.from("observations").insert({ dossier_id: id, auteur: "opticien", texte: `${c.nom} : ${valeurAffichee(champ, c.apres)}.` });
+      else if (c.avant && c.refusee) await corrigerMiya(supabase, user.id, id, c.nom, valeurAffichee(champ, c.refusee), c.apres ? valeurAffichee(champ, c.apres) : "vide");
+      else await supabase.from("observations").insert({ dossier_id: id, auteur: "opticien", texte: `${c.nom} : ${c.apres ? valeurAffichee(champ, c.apres) : "effacé"}.` });
     }
     revalidatePath(`/espace/dossiers/${id}`);
     return { ok: true, message: r.changements.length > 1 ? `${r.changements.length} champs enregistrés.` : `« ${r.changements[0].nom} » enregistré.` };
