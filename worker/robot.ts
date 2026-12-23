@@ -73,6 +73,10 @@ import {
   actionSurPortailSansRobot, decisionOuvrirSite, gardeDuSite, messagePortailSansRobot, messagerieOuvrable, sitesOuvrables, trouverSite, type DejaRecu,
 } from "../lib/robot-site-en-route";
 import { ajouterSiteEnRoute, type EtatEnRoute } from "../lib/robot-site-en-route-chargement";
+import {
+  chargerCheminsConnexion, contientIdentifiant, ongletPermis, ORIGINES_GOOGLE, planOuverture, priseEnMainParLeChemin, refusEnregistrerAdresse,
+  refusOuvrirUrl, refusSaisie, texteCheminsConnexion, type FicheChemin, type PlanChemin,
+} from "../lib/robot-chemin-connexion";
 import { nomsDuDossier } from "../lib/contexte-dossier";
 import { messageAccesDossierManquant, nomsDeLaMission, nomsPourLesSites, type CatalogueSites } from "../lib/sites-dossier";
 import { chargerCatalogueSites } from "../lib/catalogue-sites";
@@ -952,6 +956,36 @@ async function executerMission(m: MissionAvecBail) {
   };
   const domaineDe = (url: string) => new URL(url).hostname.split(".").slice(-2).join(".");
   const domaines = new Set(sites.map((s) => domaineDe(s.url)));
+  // Chemin de connexion réglé par l'équipe Miya (La norme, « Chemin de connexion ») : pour un site réglé « Passer par une
+  // recherche Google » (ou par la page d'accueil), le robot n'ouvre jamais lui-même l'adresse enregistrée ni un onglet déjà
+  // ouvert sur ce site (lib/robot-chemin-connexion.ts). Lu dans les fiches du catalogue commun (les mêmes tables que les
+  // réglages de base) ; un magasin ne règle rien. Lecture en échec ou réponse vide : exactement comme avant.
+  const fichesChemin: FicheChemin[] = await chargerCheminsConnexion(db);
+  const planDe = (s: { id?: string; nom: string; url: string; type?: string | null } | null | undefined): PlanChemin | null =>
+    s ? planOuverture(s, fichesChemin, reglePortail) : null;
+  const plansDesSites = () => sites.map(planDe).filter((p): p is PlanChemin => !!p);
+  const planPrincipal = planDe(acces);
+  // Onglets ouverts par ce chemin pendant cette exécution : avec l'onglet gardé pour sa reprise, les seuls que le robot
+  // reprend sur ces sites
+  const ongletsDuChemin = new Set<Page>();
+  const ongletLibreDesChemins = (p: Page) => ongletPermis({
+    adresse: p.url(), plans: plansDesSites(), gardeParCetteMission: memoireOnglets.gardePar(p) === m.id, ouvertParLeChemin: ongletsDuChemin.has(p),
+  });
+  /**
+   * Saisie du compte d'un site réglé par un chemin de connexion (saisir_identifiant / saisir_mot_de_passe, ou son
+   * identifiant tapé) sur une page qui n'est pas son site officiel : le refus dit à l'IA (sinon null, rien ne change).
+   */
+  const refusSaisieDuCompte = (outil: string, input: Record<string, unknown>): string | null => {
+    if (outil === "saisir_identifiant" || outil === "saisir_mot_de_passe") return refusSaisie({ pageUrl: page.url(), plan: planDe(compteDe(input.compte)) });
+    const texte = outil === "type" ? String(input.text ?? "") : outil === "remplir" ? String(input.texte ?? "") : "";
+    if (!texte) return null;
+    for (const c of comptes) {
+      if (!contientIdentifiant(texte, c.identifiant)) continue;
+      const refus = refusSaisie({ pageUrl: page.url(), plan: planDe(c) });
+      if (refus) return refus;
+    }
+    return null;
+  };
 
   // Documents à déposer : téléchargés dans un dossier temporaire du robot
   const dossierTmp = await mkdtemp(path.join(tmpdir(), "mission-"));
@@ -1371,10 +1405,29 @@ async function executerMission(m: MissionAvecBail) {
     ongletsOuverts.splice(0, ongletsOuverts.length, ...ongletsOuverts.filter((p) => p !== nouvel));
     await allerSurOnglet(nouvel);
   };
+  /**
+   * Ouvre un site réglé par un chemin de connexion (lib/robot-chemin-connexion.ts) dans l'onglet actuel, déjà choisi (neuf
+   * ou vide) : la recherche Google de son nom, ou sa page d'accueil, jamais l'adresse enregistrée. Le journal dit le chemin.
+   */
+  const suivreLeChemin = async (s: typeof acces, plan: PlanChemin) => {
+    ongletsDuChemin.add(page);
+    journal.push({ t: new Date().toISOString(), texte: plan.journal });
+    await page.goto(plan.adresse, { waitUntil: "domcontentloaded" });
+    siteRetenuDeLOnglet.set(page, { acces: s.id, hote: hoteDeOnglet(page) });
+  };
+  // Consigne du chemin suivi au début de la mission, dite à l'IA dans le premier message
+  let consigneCheminDebut = "";
   /** Adresse sur le logiciel du magasin (ex. MyEasy) : un onglet déjà ouvert dessus est repris, jamais doublé. */
   const estLogicielDuMagasin = (adresse: string) => !!siteDeLAdresse(adresse, [...sites, ...(tous ?? [])].filter((s) => s.type === "logiciel"));
   /** Parcours d'entraînement : applique le choix d'onglet (lib/robot-onglets.ts, ongletDEntrainement). */
-  const ouvrirPourEntrainement = async (choix: ChoixOnglet<Page> & { charger: boolean }, adresse: string) => {
+  const ouvrirPourEntrainement = async (choix: ChoixOnglet<Page> & { charger: boolean }, adresse: string, plan: PlanChemin | null = null) => {
+    // Site réglé par un chemin de connexion : un onglet neuf (ou vide) sur la recherche Google ou l'accueil, jamais
+    // l'adresse du site ni un onglet déjà ouvert dessus
+    if (plan) {
+      await ongletNeufSiOccupe();
+      await suivreLeChemin(acces, plan);
+      return;
+    }
     if (choix.action === "garder" || choix.action === "aller") {
       if (choix.onglet !== page) await allerSurOnglet(choix.onglet);
     } else if (choix.action === "nouvel_onglet") {
@@ -1858,8 +1911,21 @@ async function executerMission(m: MissionAvecBail) {
           return requeteDemonstrationAutorisee(plan.session.origine, {
             url: req.url(), methode: req.method(), type: req.resourceType(),
             documentPrincipal: req.isNavigationRequest() && req.frame() === page.mainFrame(),
-          }) ? route.continue() : route.abort();
+          }, planPrincipal?.chemin === "google" ? ORIGINES_GOOGLE : []) ? route.continue() : route.abort();
         });
+        // Site réglé par un chemin de connexion : la recherche Google (ou l'accueil) dans un onglet neuf ; l'opticien
+        // clique sur le résultat officiel et se connecte, puis Miya ouvre la page de recherche apprise sur ce site
+        if (planPrincipal) {
+          await ongletNeufSiOccupe();
+          await suivreLeChemin(acces, planPrincipal);
+          await diffuser();
+          await priseEnMain(priseEnMainParLeChemin(planPrincipal, "puis cliquez sur « Rendre la main » : Miya ouvre ensuite la page de recherche."), { apprendreApres: false });
+          if (!mainRendue || arrete) return {
+            verifierSession: async () => false, unique: async () => false,
+            saisir: async () => { throw new Error("rejeu_non_confirme"); },
+            rechercher: async () => { throw new Error("rejeu_non_confirme"); },
+          };
+        }
         // Le rejeu travaille dans l'onglet actuel : noté, comme tout onglet où passe une mission
         travailleDans(page);
         await page.goto(plan.session.origine + plan.session.chemin, { waitUntil: "domcontentloaded" });
@@ -1938,6 +2004,8 @@ async function executerMission(m: MissionAvecBail) {
       }
       const origine = configCapture?.origine ?? new URL(acces.url).origin;
       const originesMagasin = [...new Set((tous ?? []).map((a) => { try { return new URL(a.url).origin; } catch { return ""; } }).filter(Boolean))];
+      // Site réglé « Passer par une recherche Google » : la recherche s'ouvre aussi pendant l'essai
+      if (planPrincipal?.chemin === "google") originesMagasin.push(...ORIGINES_GOOGLE);
       await contexte.route("**/*", (route) => {
         const req = route.request();
         return requeteDemonstrationAutorisee(origine, {
@@ -1945,7 +2013,13 @@ async function executerMission(m: MissionAvecBail) {
           documentPrincipal: req.isNavigationRequest() && req.frame() === page.mainFrame(),
         }, originesMagasin) ? route.continue() : route.abort();
       });
-      if (planExistant) {
+      if (planPrincipal) {
+        // Site réglé par un chemin de connexion : la recherche Google (ou l'accueil) dans un onglet neuf, jamais l'adresse
+        // du site ni un onglet déjà ouvert dessus ; l'opticien clique sur le résultat officiel et se connecte, puis l'essai part
+        await ouvrirPourEntrainement({ action: "nouvel_onglet", charger: true }, acces.url, planPrincipal);
+        await diffuser();
+        await priseEnMain(priseEnMainParLeChemin(planPrincipal, "ouvrez la page où commence la tâche, puis cliquez sur « Rendre la main »."), { maxMin: 15, apprendreApres: false });
+      } else if (planExistant) {
         // Essai sur un chemin appris : jamais à la place de l'onglet d'un autre site (ex. MyEasy connecté). Si le chemin
         // est sur le logiciel du magasin et qu'un onglet y est déjà, c'est cet onglet (pas de 2e onglet MyEasy).
         const adresseApprise = planExistant.session.origine + planExistant.session.chemin;
@@ -2073,6 +2147,8 @@ async function executerMission(m: MissionAvecBail) {
       const cibleOuverture = sessionMontree ?? configCapture;
       if (cibleOuverture) {
         const originesMagasin = [...new Set((tous ?? []).map((a) => { try { return new URL(a.url).origin; } catch { return ""; } }).filter(Boolean))];
+        // Site réglé « Passer par une recherche Google » : la démonstration part de la recherche
+        if (planPrincipal?.chemin === "google") originesMagasin.push(...ORIGINES_GOOGLE);
         await contexte.route("**/*", (route) => {
           const req = route.request();
           return requeteDemonstrationAutorisee(cibleOuverture.origine, {
@@ -2081,7 +2157,8 @@ async function executerMission(m: MissionAvecBail) {
           }, originesMagasin) ? route.continue() : route.abort();
         });
       }
-      const ouvertsAuDebut = contexte.pages().filter((p) => !p.isClosed());
+      // (site réglé par un chemin de connexion : jamais un onglet déjà ouvert sur ce site, sauf celui gardé pour sa reprise)
+      const ouvertsAuDebut = contexte.pages().filter((p) => !p.isClosed() && ongletLibreDesChemins(p));
       // Reprise de la même mission (pause, validation de l'opticien, « C'est bon, envoyer » après « Préparer sans
       // envoyer ») : elle retrouve l'onglet de son dernier écran, gardé pour elle (aucune autre mission n'y est allée)
       const repriseDeSaMission = repriseDeLaMemeMission({
@@ -2095,7 +2172,7 @@ async function executerMission(m: MissionAvecBail) {
         await ouvrirPourEntrainement(ongletDEntrainement({
           adresseVisee: adresseMontree, logiciel: estLogicielDuMagasin(adresseMontree), cheminExige: false,
           actuel: page, ouverts: ongletsLibres(), adresseDe: (p) => p.url(),
-        }), adresseMontree);
+        }), adresseMontree, planPrincipal);
       } else if (repriseDeSaMission) {
         // L'onglet de son dernier écran (gardé pour elle), sinon un onglet sur l'un de ses sites, repris sans le recharger.
         // S'il a servi depuis à une autre mission (ex. le logiciel, partagé), ou si son écran n'est plus ouvert, l'IA le
@@ -2116,8 +2193,11 @@ async function executerMission(m: MissionAvecBail) {
             : `Reprise : onglet ${domaineAffiche(page.url())} repris sans le recharger ; ${ailleurs ? "la mission a continué depuis sur un autre poste" : "il a servi depuis à une autre mission"}, Miya vérifie la demande avant tout geste.` });
         } else {
           await ongletNeufSiOccupe();
-          await page.goto(acces.url, { waitUntil: "domcontentloaded" });
+          // Site réglé par un chemin de connexion : par la recherche Google (ou l'accueil), jamais l'adresse enregistrée
+          if (planPrincipal) await suivreLeChemin(acces, planPrincipal);
+          else await page.goto(acces.url, { waitUntil: "domcontentloaded" });
           phraseOngletDebut = PHRASE_REPRISE_ECRAN_ROUVERT;
+          if (planPrincipal) consigneCheminDebut = `${planPrincipal.consigne}\n\n`;
         }
       } else {
         // Chrome gardé ouvert entre deux missions : l'onglet déjà ouvert sur le site principal (ex. MyEasy connecté) est
@@ -2133,9 +2213,13 @@ async function executerMission(m: MissionAvecBail) {
           journal.push({ t: new Date().toISOString(), texte: `Onglet ${domaineAffiche(acces.url)} déjà ouvert : repris tel quel, sans le recharger.` });
         } else {
           // Site principal ouvert dans aucun onglet libre : un nouvel onglet, pour ne jamais remplacer un onglet déjà
-          // ouvert (ex. MyEasy connecté, quand la mission commence sur une plateforme ou chez un verrier)
+          // ouvert (ex. MyEasy connecté, quand la mission commence sur une plateforme ou chez un verrier). Site réglé par
+          // un chemin de connexion : la recherche Google (ou l'accueil), jamais l'adresse enregistrée.
           await ongletNeufSiOccupe();
-          await page.goto(acces.url, { waitUntil: "domcontentloaded" });
+          if (planPrincipal) {
+            await suivreLeChemin(acces, planPrincipal);
+            consigneCheminDebut = `${planPrincipal.consigne}\n\n`;
+          } else await page.goto(acces.url, { waitUntil: "domcontentloaded" });
         }
       }
       travailleDans(page);
@@ -2318,6 +2402,8 @@ async function executerMission(m: MissionAvecBail) {
       : `- Connexion : clique dans le champ identifiant puis appelle saisir_identifiant ; clique dans le champ mot de passe
   puis appelle saisir_mot_de_passe. Tu ne connais pas le mot de passe et n'essaies jamais de le deviner.`;
 
+    // Sites de la mission réglés par un chemin de connexion (recherche Google, page d'accueil) : dit une fois à l'IA
+    const cheminsConnexion = texteCheminsConnexion(plansDesSites());
     const system = `Tu es l'assistant administratif du magasin d'optique « ${magasin?.nom ?? ""} ». Tu travailles seul,
 dans un navigateur, sur le site « ${acces.nom} » (${acces.url}), pour exécuter une mission précise.
 Si l'adresse d'un site est une recherche Google, c'est un site « à trouver » : ouvre-le avec ouvrir_site, clique sur le
@@ -2326,7 +2412,7 @@ connexion appelle enregistrer_adresse_site. Chrome remplit ensuite l'identifiant
 Comptes enregistrés (pour saisir_identifiant / saisir_mot_de_passe, donne le nom du compte quand un site en a plusieurs) : ${comptes.map((c) => `« ${c.nom} »${c.identifiant && !messageriesAjoutees.some((x) => x.id === c.id) ? ` (${c.identifiant})` : ""}${c.interface ? ` [interface ${c.interface} : ${c.interface === 1 ? "écran magasin" : "écran utilisateur"}]` : ""} sur ${hoteDe(c.url)}`).join(" ; ")}.
 Logiciel à deux écrans de connexion : sur le 1er écran (magasin) utilise compte="interface 1", sur le 2e écran (utilisateur) compte="interface 2".
 Sites de cette mission (passe de l'un à l'autre avec ouvrir_site) : ${sites.map((s) => `« ${s.nom} » (${s.type === "logiciel" ? "logiciel du magasin" : s.type === "portail_mutuelle" ? "plateforme de tiers payant" : s.type === "email" ? "messagerie du magasin" : s.type}) : ${s.url}`).join(" ; ")}.
-${texteAutresSites(autresSitesDuMagasin({ tous: accesHorsPortail(tous ?? [], reglePortail), mission: sites, ownerId: m.owner_id, dossier: nomsDossier, connaissances: parametresMagasin?.connaissances, messagerie: messagerieOuvrable({ facturation, envoiFacture }) }))}
+${cheminsConnexion ? `${cheminsConnexion}\n` : ""}${texteAutresSites(autresSitesDuMagasin({ tous: accesHorsPortail(tous ?? [], reglePortail), mission: sites, ownerId: m.owner_id, dossier: nomsDossier, connaissances: parametresMagasin?.connaissances, messagerie: messagerieOuvrable({ facturation, envoiFacture }) }))}
 L'opticien regarde ton écran en direct : va droit au but, sans commentaire inutile.
 Pour voir la page : utilise D'ABORD lire_page (texte, rapide, peu coûteux) puis agis avec cliquer / remplir / choisir.
 Ne prends une capture d'écran que si le texte ne suffit pas : image ou document scanné à lire, élément introuvable dans le
@@ -2427,7 +2513,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         // Ancienne mission déjà validée : pas de rappel de la question (le bloc « ENVOI VALIDÉ » dit de faire le clic)
         (reprise ? texteReprise(reprise) + (repriseValidation || confirmation?.etat === "validee" ? "" : rappelQuestion(reprise.question, (reponsesEnAttente ?? [])
           .map((c) => String((c.donnees as { texte?: string } | null)?.texte ?? "").trim()).filter(Boolean))) : "") +
-        phraseOngletDebut +
+        consigneCheminDebut + phraseOngletDebut +
         "Commence par une capture d'écran pour voir où tu en es.",
     }];
     const tools = [{ type: "computer_toolset_20260801" },
@@ -2593,8 +2679,12 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         // site, sinon un nouvel onglet. Site « à trouver » (recherche Google) : jamais un onglet Google déjà ouvert (Gmail…).
         // Jamais l'onglet gardé pour la reprise d'une autre mission en attente (ex. récapitulatif à valider d'un autre
         // client) : un nouvel onglet s'ouvre alors. Onglet laissé par une autre mission : l'IA en est prévenue.
+        // Site réglé par un chemin de connexion (recherche Google, page d'accueil) : jamais un onglet déjà ouvert sur ce
+        // site (sauf celui gardé pour la reprise de cette mission, ou ouvert par ce chemin), jamais son adresse enregistrée
+        const planCible = planDe(cible);
+        let cheminSuivi: PlanChemin | null = null;
         const choixOnglet = ouvertureDuSite({
-          adresseSite: cible.url, actuel: page, ouverts: contexte.pages().filter((p) => !p.isClosed()), adresseDe: (p) => p.url(),
+          adresseSite: cible.url, actuel: page, ouverts: contexte.pages().filter((p) => !p.isClosed() && ongletLibreDesChemins(p)), adresseDe: (p) => p.url(),
           mission: m.id, memoire: memoireOnglets,
         });
         let ecranDUneAutre = false;
@@ -2606,7 +2696,11 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
           // Onglet ouvert par ouvrir_site lui-même : déjà affiché, il n'est pas annoncé une seconde fois
           ongletsOuverts.splice(0, ongletsOuverts.length, ...ongletsOuverts.filter((p) => p !== nouvel));
           await allerSurOnglet(nouvel);
-          await page.goto(cible.url, { waitUntil: "domcontentloaded" });
+          if (planCible) { cheminSuivi = planCible; await suivreLeChemin(cible, planCible); }
+          else await page.goto(cible.url, { waitUntil: "domcontentloaded" });
+        } else if (planCible) {
+          cheminSuivi = planCible;
+          await suivreLeChemin(cible, planCible);
         } else {
           await page.goto(cible.url, { waitUntil: "domcontentloaded" });
         }
@@ -2618,7 +2712,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         noterEtapeApprise(`Ouvrir le site ${cible.nom}`);
         await diffuser();
         return { texte: `Site « ${cible.nom} » ouvert (les autres onglets restent ouverts). ${ecranDUneAutre ? `${PHRASE_ONGLET_REPRIS.trim()}\n` : ""}` +
-          `Consignes pour ce site : ${cible.consignes || "aucune"}.` +
+          `${cheminSuivi ? `${cheminSuivi.consigne}\n` : ""}Consignes pour ce site : ${cible.consignes || "aucune"}.` +
           `${savoirsEnRoute ? `\n${savoirsEnRoute}\n` : " "}Prends une capture d'écran.`, erreur: false };
       };
       /**
@@ -2676,6 +2770,14 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
                 content: avecAvis(messageRefusFacturationPortail(portailInterdit, ""), signal) });
               continue;
             }
+            // Identifiant d'un site réglé par un chemin de connexion tapé hors de son site officiel : rien n'est saisi
+            const saisieHorsSite = refusSaisieDuCompte(a.name, a.input as Record<string, unknown>);
+            if (saisieHorsSite) {
+              echecPrecedent = true;
+              journal.push({ t: new Date().toISOString(), texte: `🛑 Saisie du compte refusée : ${domaineAffiche(page.url())} n'est pas le site officiel` });
+              resultats.push({ type: "tool_result", tool_use_id: a.id, toolset_name: "computer", is_error: true, content: avecAvis(saisieHorsSite, signal) });
+              continue;
+            }
             const etape = decrire(a.name, a.input);
             // Relevé AVANT l'action : ce qui se trouve sous le curseur (clic) ou l'élément actif (touche Entrée)
             const clic = /click|mouse_up/.test(a.name);
@@ -2726,6 +2828,14 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         if (portailInterdit) {
           journal.push({ t: new Date().toISOString(), texte: journalRefusFacturationPortail(portailInterdit, "") });
           resultats.push({ type: "tool_result", tool_use_id: a.id, is_error: true, content: avecAvis(messageRefusFacturationPortail(portailInterdit, ""), signal) });
+          continue;
+        }
+        // Compte d'un site réglé par un chemin de connexion (saisir_identifiant, saisir_mot_de_passe, identifiant rempli) :
+        // jamais saisi hors de son site officiel (même domaine que l'adresse enregistrée)
+        const saisieHorsSite = refusSaisieDuCompte(a.name, a.input as Record<string, unknown>);
+        if (saisieHorsSite) {
+          journal.push({ t: new Date().toISOString(), texte: `🛑 Saisie du compte refusée : ${domaineAffiche(page.url())} n'est pas le site officiel` });
+          resultats.push({ type: "tool_result", tool_use_id: a.id, is_error: true, content: avecAvis(saisieHorsSite, signal) });
           continue;
         }
         if (signal) signaux.set(resultats.length, signal);
@@ -2784,9 +2894,13 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
           case "ouvrir_url": {
             const url = String(a.input.url);
             const hote = new URL(url).hostname;
+            // Site réglé par un chemin de connexion (recherche Google, page d'accueil) : on y arrive par ce chemin, jamais
+            // par son adresse ; une fois sur le site, ses autres pages s'ouvrent normalement
+            const horsChemin = refusOuvrirUrl({ url, pageUrl: page.url(), plans: plansDesSites() });
             // Portail qui n'accepte pas les robots : jamais ouvert, même par son adresse
             if (portailSansRobot(reglePortail) && surSiteDeLaPlateforme({}, url, reglePortail)) { texte = messagePortailSansRobot(reglePortail!); erreur = true; }
             else if (![...domaines].some((d) => hote === d || hote.endsWith(`.${d}`))) { texte = `Refusé : seules les adresses des sites de la mission sont autorisées.`; erreur = true; }
+            else if (horsChemin) { texte = horsChemin; erreur = true; }
             else await page.goto(url, { waitUntil: "domcontentloaded" });
             break;
           }
@@ -2837,6 +2951,9 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             break;
           }
           case "enregistrer_adresse_site": {
+            // Site réglé « Passer par une recherche Google » : son adresse enregistrée n'est jamais remplacée
+            const garderAdresse = refusEnregistrerAdresse(planDe(site));
+            if (garderAdresse) { texte = garderAdresse; break; }
             let url: URL | null = null;
             try { url = new URL(String(a.input.url)); } catch { /* invalide */ }
             if (!url || url.protocol !== "https:" || /(^|\.)google\./.test(url.hostname)) {
