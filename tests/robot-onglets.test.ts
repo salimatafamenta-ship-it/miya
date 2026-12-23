@@ -672,7 +672,7 @@ test("code du robot : onglet gardé à la fin d'une mission en attente, téléch
   // Chrome du magasin : téléchargements acceptés même s'il a été ouvert par un entraînement ; aucune erreur non rattrapée
   assert.match(code, /acceptDownloads: garderNavigateurOuvert \|\| !parcoursSurveille/);
   const telechargement = code.slice(code.indexOf("const surTelechargement = async"), code.indexOf("const surReponse = async"));
-  assert.match(telechargement, /try \{\s*const f = path\.join[\s\S]*await dl\.saveAs\(f\);[\s\S]*\} catch \(e\) \{[\s\S]*avis\.push/);
+  assert.match(telechargement, /try \{\s*const tmp = await fichierUnique\(nom\);[\s\S]*await dl\.saveAs\(tmp\);[\s\S]*\} catch \(e\) \{[\s\S]*avis\.push/);
 });
 
 // ---------------------------------------------------------------------------

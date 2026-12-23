@@ -176,7 +176,7 @@ test("branchements : la lecture d'un document et la conversation passent par cha
   assert.match(com, /champsAppris\(champsFrais, listeChamps, r\.champs_a_modifier,\s+"dans votre message", \{ parOpticien: true \}\)/);
   assert.doesNotMatch(com, /update\(maj\)/);
   // Relancer un assistant sur les documents du dossier : chacun garde sa date d'arrivée (pas un fait nouveau à lui seul)
-  assert.match(com, /from\("documents"\)\.select\("nom, type, chemin, created_at"\)/);
+  assert.match(com, /from\("documents"\)\.select\("id, nom, type, chemin, created_at"\)/);
   assert.match(com, /arriveLe: doc\.created_at \?\? ""/);
   assert.match(com, /Champs : \$\{JSON\.stringify\(champsPourAssistant\(d\.champs\)\)\}/);
   const page = readFileSync(new URL("../app/espace/dossiers/[id]/page.tsx", import.meta.url), "utf8");

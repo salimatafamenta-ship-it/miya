@@ -11,7 +11,8 @@ import { reagirAuCommentaire } from "@/lib/agents/commentaire";
 import { chiffrer, dechiffrer } from "@/lib/crypto";
 import { envoyerEmail, releverEmails, testerImap } from "@/lib/mail";
 import { missionDepuisSavoir, procedureComplete } from "@/lib/savoirs";
-import { chercherAcces, missionEnCoursDuDossier, rangerDocument } from "@/lib/missions";
+import { chercherAcces, missionEnCoursDuDossier, rangerDocumentDetail } from "@/lib/missions";
+import { equipementIndique, sujetDuDepot } from "@/lib/nom-document";
 import { messageAccesManquant, siteNomme } from "@/lib/versions-action";
 import { detailsApresEnvoi } from "@/lib/envoi-pec";
 import { etapeCommandee, ligneAccord } from "@/lib/accord-pec";
@@ -101,14 +102,21 @@ function piecesDuFormulaire(form: FormData, champ: string) {
  */
 async function rangerPieces(supabase: Db, ownerId: string, dossierId: string, pieces: ReturnType<typeof piecesDuFormulaire>) {
   const ids: string[] = [], noms: string[] = [];
+  let traitees = 0;
   for (const p of pieces) {
-    const nom = p.type === "Autre" ? p.fichier.name : `${p.type} - ${p.fichier.name}`;
-    const id = await rangerDocument(supabase, ownerId, dossierId,
-      { nom, type: p.fichier.type || "application/octet-stream", contenu: Buffer.from(await p.fichier.arrayBuffer()) },
-      "scan", p.type === "Ordonnance");
-    if (id) { ids.push(id); noms.push(nom); }
+    // Nom clair d'après le type choisi (« MARTIN SOPHIE ORDOS LUNETTES 2026.jpg ») ; le nom du fichier reste dans nom_origine.
+    // « Autre » : ce que le nom du fichier affirme (« Facture_5409.pdf » reste une facture), sinon DOCUMENT.
+    // Un fichier identique déjà dans le dossier n'est pas recréé : le message le dit (« déjà dans le dossier ») ; redéposé
+    // sous un autre type choisi, il prend ce type (« type corrigé »).
+    const doc = await rangerDocumentDetail(supabase, ownerId, dossierId,
+      { nom: p.fichier.name, type: p.fichier.type || "application/octet-stream", contenu: Buffer.from(await p.fichier.arrayBuffer()) },
+      "scan", p.type === "Ordonnance", { sujet: sujetDuDepot(p.type, p.fichier.name), equipement: equipementIndique(p.type, p.fichier.name), corriger: p.type !== "Autre" });
+    if (!doc) continue;
+    traitees++;
+    if (ids.includes(doc.id)) continue;
+    ids.push(doc.id); noms.push(doc.corrige ? `${doc.nom} (déjà dans le dossier, type corrigé)` : doc.existant ? `${doc.nom} (déjà dans le dossier)` : doc.nom);
   }
-  return { ids, noms, echecs: pieces.length - ids.length };
+  return { ids, noms, echecs: pieces.length - traitees };
 }
 
 async function lireRun(runId: string) {

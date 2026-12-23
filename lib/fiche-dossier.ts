@@ -8,6 +8,7 @@ import { operationDuType, operationsDuSavoir } from "./garde-mission";
 import { PARCOURS } from "./departs";
 import { faitCommande, faitDesChamps } from "./detail-dossier";
 import { pauseDeLaMission, phrasePause, STATUT_EN_PAUSE } from "./mission-pause";
+import { estGenreDocument, genreDuNom, libelleGenre } from "./nom-document";
 
 export const NON_RENSEIGNE = "non renseigné";
 /** Facture en brouillon : préparée par Miya, pas encore créée dans le logiciel du magasin (lib/facture-emission.ts). */
@@ -52,23 +53,18 @@ export type FiltreDocuments = (typeof FILTRES_DOCUMENTS)[number]["id"];
 export type ClasseDocument = { genre: string | null; aImprimer: boolean; aFaireSigner: boolean };
 
 /**
- * Range un document d'après son nom (le type choisi au dépôt est écrit devant le nom du fichier) et sa provenance.
- * Aucune colonne ne dit « à imprimer » ou « à signer » : la règle est volontairement simple et lisible.
+ * Range un document d'après son genre enregistré (colonne `genre`, documents rangés depuis le 23/12), sinon d'après
+ * son nom (anciens noms « Ordonnance - scan.jpg » comme nouveaux noms « MARTIN SOPHIE ORDOS LUNETTES 2026.jpg »,
+ * lib/nom-document.ts) et sa provenance. Aucune colonne ne dit « à imprimer » ou « à signer » : la règle est
+ * volontairement simple et lisible.
  *  - à faire signer : un devis qui n'est pas encore signé, un mandat, un document nommé « à signer » ;
  *  - à imprimer : fiche atelier, accord, devis à signer, facture, et tout ce que Miya a créé elle-même.
  */
-export function classerDocument(doc: { nom: string; source?: string | null }): ClasseDocument {
+export function classerDocument(doc: { nom: string; source?: string | null; genre?: string | null }): ClasseDocument {
   const n = doc.nom.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   const signe = /\bsigne(e|s|es)?\b/.test(n);
-  const genre = /fiche[ _-]?atelier/.test(n) ? "Fiche atelier"
-    : /\bdevis\b/.test(n) ? (signe ? "Devis signé" : "Devis")
-    : /\bfacture\b/.test(n) ? "Facture"
-    : /\baccord\b|\bpec\b|prise en charge/.test(n) ? "Accord PEC"
-    : /ordonnance|\bordo\b|prescri/.test(n) ? "Ordonnance"
-    : /vitale|attestation/.test(n) ? "Attestation Vitale"
-    : /mutuelle|tiers[ _-]?payant/.test(n) ? "Carte mutuelle"
-    : /\bmandat\b/.test(n) ? "Mandat"
-    : null;
+  // Genre enregistré (« autre » compris) : il l'emporte sur le nom ; sans genre, le nom décide
+  const genre = libelleGenre(estGenreDocument(doc.genre) ? doc.genre : genreDuNom(doc.nom));
   const aFaireSigner = !signe && (genre === "Devis" || genre === "Mandat" || /a (faire )?signer/.test(n));
   const aImprimer = aFaireSigner || genre === "Fiche atelier" || genre === "Accord PEC" || genre === "Facture" || doc.source === "genere";
   return { genre, aImprimer, aFaireSigner };
@@ -633,7 +629,7 @@ const mesures = (o: unknown) => {
  */
 export function vuesEquipement(o: {
   type: string | null; champs: unknown;
-  sousDossiers?: { type: string }[]; documents?: { nom: string }[];
+  sousDossiers?: { type: string }[]; documents?: { nom: string; genre?: string | null }[];
 }): VueCourte[] {
   const champs = objet(o.champs);
   const vente = objet(champs.vente);

@@ -115,7 +115,8 @@ test("L'accord : celui qui porte le n° d'accord de la ligne ; une demande, un a
   // L'accord d'une autre ligne du même dossier n'est jamais pris
   assert.equal(choisi(documentsDeLaLigne(docs, ligne("1", "", { autresAccords: ["AC-901"] })), "Accord PEC")!.id, "a1");
   for (const nom of ["Demande de prise en charge.pdf", "Refus PEC.pdf", "Annulation PEC.pdf", "Accusé demande PEC.pdf", "Rejet_PEC.pdf"]) {
-    assert.equal(genreDuDocument({ nom }), "Accord PEC", nom);
+    // Classés « Accord PEC » ou, depuis le rangement des documents (23/12), « Demande PEC » / « Refus PEC » : jamais l'accord
+    assert.ok(["Accord PEC", "Demande PEC", "Refus PEC"].includes(String(genreDuDocument({ nom }))), nom);
     const l = choix(documentsDeLaLigne([doc("x", nom, "10")], ligne("1")), "Accord PEC");
     assert.equal(l.document, null, nom);
     assert.equal(l.manque?.etat, "absent", nom);

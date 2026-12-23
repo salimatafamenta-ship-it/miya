@@ -268,7 +268,10 @@ export function documentsDeLaLigne(docs: readonly DocumentLu[], repere: RepereLi
         aVerifier: `aucun document n’est reconnu comme ${UN_GENRE[genre]} et son nom n’est pas reconnu : c’est peut-être ${LE_GENRE[genre]}, ouvrez-le avant de le déposer.` } };
     }
     // Une demande, un accusé, un refus : nommés dans l'info-bulle, jamais proposés comme l'accord
-    const pasUnAccord = genre === "Accord PEC" ? duGenre : [];
+    // (classés « Demande PEC » ou « Refus PEC » depuis le rangement des documents, 23/12)
+    const pasUnAccord = genre === "Accord PEC"
+      ? recents.filter((d) => { const g: string | null = genreDuDocument(d); return g === "Accord PEC" || g === "Demande PEC" || g === "Refus PEC"; })
+      : [];
     return { genre, document: null, manque: { etat: "absent" as const, raison: `Pas ${DE_GENRE[genre]} dans les documents du dossier.` +
       (pasUnAccord.length ? ` ${pasUnAccord.length > 1 ? "Ceux-ci ne sont pas des accords" : "Celui-ci n’est pas un accord"} : ${listeNoms(pasUnAccord)}.` : "") } };
   });

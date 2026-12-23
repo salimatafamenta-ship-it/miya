@@ -11,6 +11,8 @@ import { sansEmoji } from "@/lib/affichage-texte";
 import { OngletsDossier } from "./OngletsDossier";
 import { SupprimerDossier } from "./SupprimerDossier";
 import { SupprimerDocument } from "./SupprimerDocument";
+import { UtilisationsDocument } from "./UtilisationsDocument";
+import { colonneAbsente } from "@/lib/documents-rangement";
 import { CadreDossier, VersOnglet } from "./CadreDossier";
 import { MenuDossier } from "./MenuDossier";
 import { ChangerTache } from "./ChangerTache";
@@ -47,6 +49,13 @@ import {
   etatDuDossier, etatParcours, euro, jour, libelleReglee, lignesCommande, lignesPaires, missionReglee, phraseCourte, prochaineAction, resolutionBlocage, vuesEquipement, vuesPriseEnCharge, STATUT_PREVUE, STATUT_REGLEE, STATUTS_ARRETES,
   type Blocage, type LigneInfo, type MissionReglee,
 } from "@/lib/fiche-dossier";
+
+/** Les colonnes lues pour l'onglet Documents (genre et utilisations en plus quand la base les a). */
+const COLONNES_DOCS = "id, nom, type, chemin, source, envoye_logiciel, temporaire, expire_le, created_at";
+type DocumentLu = {
+  id: string; nom: string; type: string; chemin: string; source: string | null; envoye_logiciel: boolean | null;
+  temporaire: boolean | null; expire_le: string | null; created_at: string; genre?: string | null; utilisations?: unknown;
+};
 
 const LIBELLE_AGENT = new Map<string, string>([
   ...AGENTS.map((a): [string, string] => [a.id, a.titre]),
@@ -179,7 +188,11 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
 
   const [{ data: obs }, { data: docs }, { data: tachesLues }, { data: factures }, { data: pecs }, { data: missionsLues }] = await Promise.all([
     supabase.from("observations").select("id, auteur, auteur_nom, agent_id, genre, texte, created_at").eq("dossier_id", id),
-    supabase.from("documents").select("id, nom, type, chemin, source, envoye_logiciel, temporaire, expire_le, created_at").eq("dossier_id", id).order("created_at", { ascending: false }),
+    // Genre et inscription (« Envoyé à … », « Lu par Miya… ») : avant la migration du 23/12, relu sans ces deux colonnes
+    supabase.from("documents").select(`${COLONNES_DOCS}, genre, utilisations`).eq("dossier_id", id).order("created_at", { ascending: false })
+      .then(async (r) => (r.error && colonneAbsente(r.error)
+        ? await supabase.from("documents").select(COLONNES_DOCS).eq("dossier_id", id).order("created_at", { ascending: false })
+        : r) as { data: DocumentLu[] | null }),
     supabase.from("taches").select("id, titre, detail, type, source, lien, created_at, dossier_id").eq("dossier_id", id).eq("statut", "a_faire"),
     supabase.from("factures").select("id, numero, montant_ttc, montant_paye, part_mutuelle, statut, date_emission, echeance, details, created_at").eq("dossier_id", id),
     supabase.from("prises_en_charge")
@@ -677,7 +690,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             const lien = liens.get(doc.id);
             const image = doc.type.startsWith("image/");
             const pdf = doc.type === "application/pdf";
-            const classe = classerDocument({ nom: doc.nom, source: doc.source });
+            const classe = classerDocument({ nom: doc.nom, source: doc.source, genre: doc.genre ?? null });
             return {
               cle: doc.id, imprimer: classe.aImprimer, signer: classe.aFaireSigner,
               contenu: <>
@@ -698,6 +711,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
                       ? ` · supprimé le ${new Date(doc.expire_le).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}`
                       : " · temporaire") : ""}
                   </span>
+                  <UtilisationsDocument utilisations={doc.utilisations} />
                   <span className="row">
                     {lien && <>
                       <a className="btn secondaire petit" href={lien} target="_blank" rel="noreferrer">Voir</a>

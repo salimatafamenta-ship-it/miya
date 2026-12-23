@@ -3,6 +3,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { factureEnAttente } from "./facture-emission";
 import { MESSAGE_FACTURE_PREPAREE } from "./vente-garde";
+import { colonneAbsente } from "./documents-rangement";
 import {
   choixActuelDe, compteRenduMissions, pairesDuDossier, repartirMissions, typesDesDocuments, valeursDuDossier,
   type MissionDuDossier, type PaireEnregistree, type ValeursDossier,
@@ -12,7 +13,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type DossierLu = {
   dossier: { id: string; titre: string; type: string | null; etape: string | null; champs: Record<string, unknown>; updated_at: string };
-  documents: { id: string; nom: string }[];
+  /** genre : documents rangés depuis le 23/12, quand la base le connaît (lib/nom-document.ts). */
+  documents: { id: string; nom: string; genre?: string | null }[];
   typesPieces: string[];
   missions: (MissionDuDossier & { titre: string })[];
   /** Missions sur lesquelles Miya travaille : le changement est refusé tant qu'elles ne sont pas arrêtées. */
@@ -36,8 +38,14 @@ export async function lireDossierAChanger(db: SupabaseClient, ownerId: string, d
   const { data: d } = await db.from("dossiers").select("id, titre, type, etape, champs, updated_at, supprime_le")
     .eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
   if (!d || d.supprime_le) return null;
+  // Le genre des documents rangés depuis le 23/12 ; avant la migration qui l'ajoute, le nom seul
+  const lireDocuments = async () => {
+    const avec = await db.from("documents").select("id, nom, genre").eq("dossier_id", d.id).eq("owner_id", ownerId).order("created_at");
+    return avec.error && colonneAbsente(avec.error)
+      ? db.from("documents").select("id, nom").eq("dossier_id", d.id).eq("owner_id", ownerId).order("created_at") : avec;
+  };
   const [{ data: docs }, { data: missions }, { data: enfants }] = await Promise.all([
-    db.from("documents").select("id, nom").eq("dossier_id", d.id).eq("owner_id", ownerId).order("created_at"),
+    lireDocuments(),
     db.from("missions").select("id, titre, statut, resultat, journal, donnees, updated_at").eq("dossier_id", d.id).eq("owner_id", ownerId)
       .order("created_at"),
     db.from("dossiers").select("id").eq("parent_id", d.id).eq("owner_id", ownerId).eq("type", "Lentilles").is("supprime_le", null).limit(1),
@@ -45,12 +53,13 @@ export async function lireDossierAChanger(db: SupabaseClient, ownerId: string, d
   const champs = (d.champs ?? {}) as Record<string, unknown>;
   const vente = (champs.vente ?? {}) as { point?: { nom?: unknown } };
   const lues = (missions ?? []) as (MissionDuDossier & { titre: string })[];
-  const documents = (docs ?? []).map((x) => ({ id: x.id as string, nom: String(x.nom ?? "") }));
+  const documents = ((docs ?? []) as { id: string; nom?: string | null; genre?: string | null }[])
+    .map((x) => ({ id: x.id, nom: String(x.nom ?? ""), genre: x.genre ?? null }));
   const { auTravail, enAttente, gardees } = repartirMissions(lues);
   return {
     dossier: { id: d.id as string, titre: String(d.titre ?? ""), type: (d.type as string | null) ?? null, etape: (d.etape as string | null) ?? null,
       champs, updated_at: String(d.updated_at ?? "") },
-    documents, typesPieces: typesDesDocuments(documents.map((x) => x.nom)), missions: lues,
+    documents, typesPieces: typesDesDocuments(documents), missions: lues,
     auTravail: auTravail.map((m) => ({ id: m.id, titre: m.titre })),
     enAttente: enAttente.map((m) => ({ id: m.id, titre: m.titre })),
     sousLentilles: (enfants?.[0]?.id as string | undefined) ?? null,

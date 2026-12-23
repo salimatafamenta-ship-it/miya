@@ -2,8 +2,10 @@
 import { FileText, Upload, X } from "lucide-react";
 
 import { useEffect, useRef, useState } from "react";
+import { typeProposePourFichier, type TypePieceDossier } from "@/lib/nom-document";
 
-export const TYPES_PIECE = ["Ordonnance", "Carte mutuelle", "Attestation Vitale", "Devis signé", "Accord PEC", "Autre"] as const;
+// « Facture » : une facture ajoutée dans l'onglet Documents reste reconnue comme la facture (nom et genre « facture »)
+export const TYPES_PIECE = ["Ordonnance", "Carte mutuelle", "Attestation Vitale", "Devis signé", "Accord PEC", "Facture", "Autre"] as const satisfies readonly TypePieceDossier[];
 
 type Piece = { id: string; fichier: File; type: string; apercu: string };
 
@@ -30,15 +32,11 @@ async function alleger(f: File): Promise<File> {
 
 const taille = (o: number) => (o > 1024 * 1024 ? `${(o / 1024 / 1024).toFixed(1)} Mo` : `${Math.max(1, Math.round(o / 1024))} Ko`);
 
-function typeParDefaut(nom: string, dejaOrdonnance: boolean) {
-  const n = nom.toLowerCase();
-  if (/ordo|prescri/.test(n)) return "Ordonnance";
-  if (/mutuel|tiers|carte/.test(n)) return "Carte mutuelle";
-  if (/vitale|attest/.test(n)) return "Attestation Vitale";
-  if (/devis/.test(n)) return "Devis signé";
-  if (/accord|pec/.test(n)) return "Accord PEC";
-  return dejaOrdonnance ? "Autre" : "Ordonnance";
-}
+/**
+ * Type proposé d'après ce que le nom du fichier affirme (« Facture_5409.pdf » : Facture ; « MARTIN SOPHIE ORDOS
+ * LUNETTES 2026.jpg » : Ordonnance) ; « PEC » ou « attestation » seuls : Autre (lib/nom-document.ts).
+ */
+const typeParDefaut = (nom: string, dejaOrdonnance: boolean): string => typeProposePourFichier(nom, dejaOrdonnance);
 
 /**
  * Pièces jointes à ajouter en plusieurs fois : aperçu, type de chaque pièce, retrait avant l'envoi.
