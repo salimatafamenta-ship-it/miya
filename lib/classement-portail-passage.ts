@@ -214,6 +214,8 @@ export type RapportClassement = {
   classees: { id: string; numero: string; plateforme: string; raison: string }[];
   laissees: { id: string; numero: string; motif: string }[];
   echeancesRetirees: number; absentes: string[];
+  /** Les factures réellement classées par ce passage (écriture faite). */
+  ecrites: number;
 };
 
 /**
@@ -225,7 +227,7 @@ export type RapportClassement = {
 export async function passageClassement(db: Db, ownerId: string | null, dossierId?: string | null, o: { ecrire?: boolean; quand?: Date } = {}): Promise<RapportClassement> {
   const ecrire = o.ecrire !== false;
   const quand = (o.quand ?? new Date()).toISOString();
-  const rapport: RapportClassement = { classees: [], laissees: [], echeancesRetirees: 0, absentes: [] };
+  const rapport: RapportClassement = { classees: [], laissees: [], echeancesRetirees: 0, absentes: [], ecrites: 0 };
   let q = db.from("factures").select(COLONNES_FACTURE).eq("details->>envoi_mutuelle", "a_faire").in("statut", STATUTS_A_DEPOSER).not("dossier_id", "is", null);
   if (ownerId) q = q.eq("owner_id", ownerId);
   if (dossierId) q = q.eq("dossier_id", dossierId);
@@ -256,7 +258,7 @@ export async function passageClassement(db: Db, ownerId: string | null, dossierI
     if (!e.decision.classer) { rapport.laissees.push({ id: f.id, numero: f.numero, motif: e.decision.motif }); continue; }
     rapport.classees.push({ id: f.id, numero: f.numero, plateforme: e.decision.plateforme, raison: e.decision.raison });
     if (!ecrire) continue;
-    await ecrireClassement(db, e, quand);
+    if (await ecrireClassement(db, e, quand)) rapport.ecrites++;
     attendues.push(e);
   }
   if (!ecrire || !attendues.length) return rapport;
@@ -289,7 +291,7 @@ export async function passageClassement(db: Db, ownerId: string | null, dossierI
 export async function classerFacturesPortail(db: Db, ownerId: string | null, dossierId?: string | null): Promise<number> {
   try {
     const r = await passageClassement(db, ownerId, dossierId);
-    return r.classees.length - r.absentes.length + r.echeancesRetirees;
+    return r.ecrites + r.echeancesRetirees;
   } catch {
     return 0;
   }
