@@ -16,7 +16,7 @@ const envoyee = { numero: "7781", statut: "emise", created_at: "2026-12-22T10:00
   details: { source: "logiciel", envoi_mutuelle: "envoyee", envoyee_le: "2026-12-22", enregistree_par: "opticien", numero_logiciel: "7781" } };
 
 test("mission réglée : seulement une mission arrêtée", () => {
-  assert.deepEqual([...STATUTS_ARRETES], ["echec", "besoin_humain", "attente_document", "pause_budget"]);
+  assert.deepEqual([...STATUTS_ARRETES], ["echec", "besoin_humain", "attente_document", "pause_budget", "en_pause"]);
   for (const statut of ["en_cours", "en_attente", "prise_en_main", "a_valider", "terminee", "annulee"]) {
     assert.equal(missionReglee({ ...facturation, statut, reglee: { par: "opticien" } }, { etape: "clos", factures: [envoyee] }), null, statut);
   }

@@ -94,9 +94,10 @@ export function gardeMission(
 
 /**
  * Statuts d'une mission qui n'est pas finie : elle tourne, attend le robot, une validation, une réponse, un document
- * ou du budget. Pour un même dossier, une autre mission de la même opération n'est pas créée tant qu'elle existe.
+ * ou du budget, ou elle est en pause (« Reprendre »). Pour un même dossier, une autre mission de la même opération
+ * n'est pas créée tant qu'elle existe.
  */
-export const STATUTS_EN_COURS = ["en_attente", "a_valider", "en_cours", "prise_en_main", "besoin_humain", "attente_document", "pause_budget"] as const;
+export const STATUTS_EN_COURS = ["en_attente", "a_valider", "en_cours", "prise_en_main", "besoin_humain", "attente_document", "pause_budget", "en_pause"] as const;
 export type MissionDuDossier = { id: string; type: string; statut: string; donnees?: unknown };
 
 /** L'opération principale qu'une mission envoie ou valide (parcours publié ou ancienne mission d'assistant), ou null. */

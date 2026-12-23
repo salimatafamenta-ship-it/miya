@@ -56,3 +56,7 @@
   .att-actions .btn { flex:1 1 140px; justify-content:center; }
 }
 .att-nettoyage { margin:0; padding:10px 14px; border-radius:12px; background:var(--sidebar); color:var(--text); font-size:13px; }
+/* Missions en pause : le titre mène à la mission, « Reprendre » à côté (dessous sur téléphone) */
+.att-pauses > li { gap:8px; flex-wrap:wrap; }
+.att-pauses > li > .ligne-lien { flex:1 1 220px; }
+.att-pauses > li > form { flex:none; }

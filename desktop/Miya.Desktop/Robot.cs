@@ -151,7 +151,8 @@ internal sealed class Robot
         if (File.Exists(RaccourciAncien)) File.Move(RaccourciAncien, RaccourciAncien + ".avant-desktop");
     }
 
-    internal void Demarrer(Poste? poste)
+    /// <param name="enPause">Redémarrage fait par Miya d'elle-même alors que le poste était en pause : le robot démarre en pause.</param>
+    internal void Demarrer(Poste? poste, bool enPause = false)
     {
         if (poste is null) throw new InvalidOperationException("Connectez ce poste à votre magasin.");
         if (Actif) return;
@@ -175,6 +176,7 @@ internal sealed class Robot
         lancement.Environment["MIYA_JETON"] = poste.Jeton;
         lancement.Environment["MIYA_DESKTOP_CONTROL"] = controle;
         lancement.Environment["MIYA_DESKTOP_VERSION"] = MisesAJour.Locale.ToString();
+        if (enPause) lancement.Environment["MIYA_DESKTOP_EN_PAUSE"] = "1";
         lancement.Environment.Remove("NODE_OPTIONS");
         lancement.Environment.Remove("NODE_PATH");
         lancement.Environment["CHROME_PROFIL"] = Path.Combine(Program.Racine, "chrome-profil");
@@ -186,21 +188,154 @@ internal sealed class Robot
         processus.BeginErrorReadLine();
     }
 
-    internal async Task CommanderAsync(string action, CancellationToken annulation)
+    private string EcrireCommande(int pid, string action)
     {
-        if (!new[] { "pause", "resume", "stop" }.Contains(action)) throw new ArgumentOutOfRangeException(nameof(action));
-        if (!Actif) return;
-        var avant = Lire();
-        if (avant is null || !EstNotreProcessus(avant.Pid)) throw new InvalidOperationException("Le robot finit de démarrer ou ne répond pas. Aucun arrêt forcé n’a été envoyé.");
         var id = Guid.NewGuid().ToString();
         FichierAtomique.Ecrire(Path.Combine(controle, "command.json"),
-            JsonSerializer.SerializeToUtf8Bytes(new { id, pid = avant.Pid, action }, Json));
-        while (true)
+            JsonSerializer.SerializeToUtf8Bytes(new { id, pid, action }, Json));
+        return id;
+    }
+
+    /// <summary>
+    /// « Mettre en pause » ou « Reprendre ». Rend false si le robot n’a pas confirmé dans le délai : la demande reste
+    /// posée (pendant une mission, le robot l’applique au prochain geste sûr, ou à la fin de la mission).
+    /// </summary>
+    internal async Task<bool> CommanderAsync(string action, TimeSpan delai)
+    {
+        if (action is not ("pause" or "resume")) throw new ArgumentOutOfRangeException(nameof(action));
+        if (!Actif) return true;
+        var avant = Lire();
+        if (avant is null || !EstNotreProcessus(avant.Pid)) throw new InvalidOperationException("Le robot ne répond pas pour le moment. Réessayez dans quelques secondes.");
+        var id = EcrireCommande(avant.Pid, action);
+        var limite = DateTimeOffset.UtcNow + delai;
+        while (DateTimeOffset.UtcNow < limite)
         {
-            await Task.Delay(350, annulation);
-            var etat = Lire();
-            if (etat?.Ack == id && (action != "stop" || !EstNotreProcessus(avant.Pid))) return;
-            if (!EstNotreProcessus(avant.Pid)) throw new InvalidOperationException("Le robot s’est arrêté avant de confirmer l’opération.");
+            await Task.Delay(350);
+            if (Lire()?.Ack == id) return true;
+            if (!EstNotreProcessus(avant.Pid)) throw new InvalidOperationException("Le robot s’est arrêté. Cliquez sur « Démarrer » pour le relancer.");
         }
+        return false;
+    }
+
+    /// <summary>Le robot vit mais n’a plus écrit son état depuis ce délai (il est bloqué).</summary>
+    internal bool Muet(TimeSpan delai)
+    {
+        if (!Actif) return false;
+        var dernier = Lire()?.VuLe ?? demarre ?? DateTimeOffset.UtcNow;
+        return dernier < DateTimeOffset.UtcNow - delai;
+    }
+
+    /// <summary>
+    /// Arrêt du robot (« Redémarrer », « Quitter », « Arrêter », mise à jour). Le robot met sa mission de côté, ferme
+    /// son Chrome et confirme. Sans confirmation en 45 s, ou s’il ne répond pas du tout, il est arrêté de force, sans
+    /// question : la mission reste de côté et reprendra au prochain démarrage.
+    /// </summary>
+    internal async Task ArreterAsync()
+    {
+        if (!Actif) return;
+        var avant = Lire();
+        // Robot qui démarre ou fichier d’état en cours d’écriture : quelques secondes pour le relire
+        for (var essai = 0; essai < 10 && (avant is null || !EstNotreProcessus(avant.Pid)) && Actif; essai++)
+        {
+            await Task.Delay(500);
+            avant = Lire();
+        }
+        if (!Actif) return;
+        if (avant is not null && EstNotreProcessus(avant.Pid))
+        {
+            var id = EcrireCommande(avant.Pid, "stop");
+            var limite = DateTimeOffset.UtcNow.AddSeconds(45);
+            while (DateTimeOffset.UtcNow < limite)
+            {
+                await Task.Delay(350);
+                if (Actif) continue;
+                // Arrêt confirmé : Chrome a déjà été fermé par le robot. Sinon (arrêt sans confirmation), il est fermé ici.
+                if (Lire()?.Ack != id) { FermerChromeDuRobot(); OublierEtat(); }
+                return;
+            }
+        }
+        ArreterDeForce();
+    }
+
+    /// <summary>
+    /// Fin forcée du robot de ce poste : son programme (seulement le nôtre, vérifié par EstNotreProcessus) puis les
+    /// Chrome ouverts avec le profil du robot. L’arrêt venant de Miya, aucune question « mission à vérifier » ne suit.
+    /// </summary>
+    private void ArreterDeForce()
+    {
+        var pids = new HashSet<int>();
+        try { if (processus is { HasExited: false } p) pids.Add(p.Id); }
+        catch (InvalidOperationException) { }
+        if (Lire() is { } etat) pids.Add(etat.Pid);
+        foreach (var pid in pids.Where(EstNotreProcessus))
+        {
+            try
+            {
+                using var p = Process.GetProcessById(pid);
+                p.Kill(entireProcessTree: true);
+                p.WaitForExit(10_000);
+            }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
+        }
+        FermerChromeDuRobot();
+        if (Actif) throw new InvalidOperationException("Le robot ne s’est pas arrêté. Redémarrez l’ordinateur ou contactez-nous.");
+        OublierEtat();
+    }
+
+    /// <summary>Arrêt demandé par Miya : l’état « mission en cours » laissé par le robot ne vaut pas « mission à vérifier ».</summary>
+    private void OublierEtat()
+    {
+        try { File.Delete(Path.Combine(controle, "state.json")); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Ferme les Chrome lancés avec le profil du robot (jamais le Chrome personnel de l’opticien).</summary>
+    private static void FermerChromeDuRobot()
+    {
+        var profil = Path.Combine(Program.Racine, "chrome-profil");
+        var pids = new List<int>();
+        try
+        {
+            using var requete = new ManagementObjectSearcher("SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'chrome.exe'");
+            using var resultats = requete.Get();
+            foreach (ManagementObject p in resultats)
+            {
+                using (p)
+                {
+                    if (p["ProcessId"] is uint pid && LigneDuProfil(p["CommandLine"] as string, profil)) pids.Add((int)pid);
+                }
+            }
+        }
+        catch (Exception e) when (e is ManagementException or System.Runtime.InteropServices.COMException or UnauthorizedAccessException) { return; }
+        foreach (var pid in pids)
+        {
+            try
+            {
+                using var p = Process.GetProcessById(pid);
+                p.Kill();
+                p.WaitForExit(5_000);
+            }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
+        }
+    }
+
+    /// <summary>
+    /// Vrai si la ligne de commande ouvre Chrome avec ce profil : « --user-data-dir=…\chrome-profil », guillemets
+    /// autour de l’option ou du chemin acceptés, mais pas un autre dossier qui commencerait pareil (« chrome-profil-2 »).
+    /// </summary>
+    internal static bool LigneDuProfil(string? ligne, string profil)
+    {
+        if (string.IsNullOrEmpty(ligne)) return false;
+        var chemin = profil.TrimEnd('\\', '/');
+        foreach (var cible in new[] { "--user-data-dir=" + chemin, "--user-data-dir=\"" + chemin })
+        {
+            for (var i = ligne.IndexOf(cible, StringComparison.OrdinalIgnoreCase); i >= 0;
+                 i = ligne.IndexOf(cible, i + 1, StringComparison.OrdinalIgnoreCase))
+            {
+                var fin = i + cible.Length;
+                if (fin == ligne.Length || ligne[fin] is '"' or ' ' or '\\' or '/') return true;
+            }
+        }
+        return false;
     }
 }

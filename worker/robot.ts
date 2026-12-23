@@ -20,9 +20,9 @@ import { creerControleDesktop } from "./controle-desktop";
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { homedir, tmpdir } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import Anthropic from "@anthropic-ai/sdk";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { chromium, type BrowserContext, type Download, type FileChooser, type Page, type Response } from "playwright";
@@ -32,7 +32,7 @@ import { reglagesPourRobot } from "../lib/connaissances-serveur";
 import { texteReglesMutuelles } from "../lib/mutuelles-serveur";
 import { ouvrirTicketBlocage } from "../lib/tickets-robot";
 import { libelleOperation } from "../lib/autorisations";
-import { creerTache } from "../lib/taches-ecriture";
+import { creerTache, fermerTachesDeMission } from "../lib/taches-ecriture";
 import {
   autorisationsDeLaVente, deciderGeste, estSansEnvoi, gesteEngageant, gestesFaits, intentionMission, messagePourIA, messagePourOpticien,
   validationALaReprise, operationsAValider, OPERATIONS_UNIQUES, type GesteFait, type Operation, type ValidationGeste, type Verdict,
@@ -105,6 +105,11 @@ import { executerProcedure, proposerProcedure, type ActionProcedure } from "../l
 import { navigateurProcedure, observerGesteProcedure } from "../lib/procedures/playwright";
 import { COMPTE_PILOTE_FICTIF, origineFictive, piloteFictif } from "../lib/procedures/pilote";
 import { controleReprise, dejaAppliquee, estActionSensible, memoriserReprise, type ActionSensible, type Reprise } from "../lib/ia/reprise";
+import {
+  arretAForcer, ecrireMiseDeCote, JOURNAL_ARRET, miseDeCote, motifArret, RAISON_ARRET_A_VERIFIER, relancerPausesDuPoste,
+  repriseDepuisLaMission, STATUTS_EN_TRAVAIL, type MotifArret,
+} from "../lib/robot-arret";
+import { resultatSansMarquePause } from "../lib/mission-pause";
 
 const MODELE = "claude-opus-5-5";
 const LARGEUR = 1280;
@@ -169,6 +174,29 @@ async function fermerContexteLocalPersistant() {
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => { void fermerContexteLocalPersistant().finally(() => process.exit(0)); });
 }
+// Chrome de la mission en cours (fermé avec celui gardé entre deux missions quand le robot s'arrête)
+let contexteDeLaMission: BrowserContext | null = null;
+async function fermerChromeDuRobot() {
+  const ctx = contexteDeLaMission;
+  contexteDeLaMission = null;
+  if (ctx && ctx !== contexteLocalPersistant) await ctx.close().catch(() => {});
+  await fermerContexteLocalPersistant();
+}
+// Miya Desktop (PC du magasin) : « Redémarrer », « Quitter », « Mettre en pause » et « Reprendre » (worker/controle-desktop.ts)
+const controleDesktop = creerControleDesktop({
+  repertoire: MODE === "local" ? process.env.MIYA_DESKTOP_CONTROL : undefined, version: VERSION_ROBOT, avantArret: fermerChromeDuRobot,
+  // Redémarrage automatique d'un robot en pause (Miya Desktop) : la pause du poste est gardée
+  enPause: process.env.MIYA_DESKTOP_EN_PAUSE === "1",
+});
+// Ce poste, pour les missions qu'il met en pause (empreinte du nom de l'ordinateur, le nom lui-même n'est pas écrit) :
+// au redémarrage ou à « Reprendre », il ne relance que les siennes, jamais celles d'un autre poste du magasin
+const EMPREINTE_POSTE = MODE === "local" ? createHash("sha256").update(`miya-poste:${hostname()}`).digest("hex").slice(0, 16) : undefined;
+// Arrêt du robot fait depuis l'extérieur de la mission (aucun geste sûr atteint à temps) : plus rien de la mission en
+// cours ne s'exécute ni ne s'écrit, le robot s'arrête dès qu'elle est mise de côté.
+let sortieForcee = false;
+const ARRET_EXTERIEUR = "Robot arrêté pendant la mission : elle est mise de côté.";
+// Mise de côté de la mission en cours avec tout ce qu'elle a en mémoire (posée par executerMission pendant le travail de l'IA)
+let miseDeCoteEnCours: ((motif: MotifArret) => Promise<void>) | null = null;
 
 // ---------------------------------------------------------------------------
 // Budget IA : chaque appel est estimé et réservé avant d'être fait, puis son coût réel est enregistré.
@@ -668,6 +696,8 @@ async function estCreateur(ownerId: string) {
 
 // ---------------------------------------------------------------------------
 async function executerMission(m: MissionAvecBail) {
+  // Les gestes qui engagent faits à partir d'ici sont ceux de cette exécution (envoi peut-être abouti à un arrêt)
+  const debutExecution = new Date().toISOString();
   const autoriseEntrainement = entrainementAutoriseRobot(m.owner_id, JUMELE, m.entrainementAccorde);
   const { data: acces } = await db.from("acces").select(COLONNES_ACCES).eq("id", m.acces_id).eq("owner_id", m.owner_id).single();
   if (!acces) throw new Error("Accès introuvable");
@@ -916,6 +946,7 @@ async function executerMission(m: MissionAvecBail) {
       ...(rejeuStrict ? { serviceWorkers: "block" as const } : {}),
     });
   }
+  contexteDeLaMission = contexte;
   const navigateur = {
     close: async () => {
       if (garderNavigateurOuvert && contexte === contexteLocalPersistant) {
@@ -1081,11 +1112,15 @@ async function executerMission(m: MissionAvecBail) {
   let documentsAvantGeste = telecharges.length;
   let capturePreuve: string | null = null;
   let arrete = false;               // l'opticien a demandé l'arrêt de la mission
+  // Pause (page de la mission ou Miya Desktop) ou redémarrage du robot : la mission est mise de côté au prochain geste sûr
+  let arretPoint: MotifArret | null = null;
+  let ecouteArret = false;          // vrai pendant le travail de l'IA (les essais sans IA gardent leur fonctionnement)
   const consignes: string[] = [];   // consignes données en direct (apprises en fin de mission)
 
   // Vue « En direct » : l'écran du robot et ses étapes, visibles par l'opticien dans la plateforme
   const capture = `${m.owner_id}/missions/${m.id}.jpg`;
   const diffuser = async () => {
+    if (sortieForcee) return; // mission déjà mise de côté depuis l'extérieur : son journal enregistré ne change plus
     try {
       const img = await page.screenshot({ type: "jpeg", quality: 60 });
       await db.storage.from("documents").upload(capture, img, { contentType: "image/jpeg", upsert: true });
@@ -1301,6 +1336,13 @@ async function executerMission(m: MissionAvecBail) {
     if (!action) demonstrationCompatible = false;
     else if (action !== "ignorer") gestesExecutables.push(action);
   };
+  /** Dans une attente (compte à rebours) : « Mettre en pause » de la page ou de Miya Desktop, « Redémarrer », « Quitter ». */
+  const arretDansUneAttente = async (): Promise<MotifArret | null> => {
+    const { data: pauses } = await db.from("commandes_mission").select("id")
+      .eq("mission_id", m.id).eq("traite", false).eq("type", "pause").limit(20);
+    if (pauses?.length) await db.from("commandes_mission").update({ traite: true }).in("id", pauses.map((c) => c.id as string));
+    return motifArret(controleDesktop.demande()?.action, !!pauses?.length);
+  };
   const priseEnMain = async (raison: string, opts: { maxMin?: number; apprendreApres?: boolean; question?: boolean; etape?: unknown } = {}): Promise<string> => {
     await db.from("missions").update({ statut: "prise_en_main" }).eq("id", m.id);
     // Une seule demande de prise en main ouverte par mission : les précédentes sont fermées (lib/taches-ecriture.ts)
@@ -1322,6 +1364,12 @@ async function executerMission(m: MissionAvecBail) {
     mainRendue = false;
     termineParHumain = false;
     while (!rendu && Date.now() < limite) {
+      // « Redémarrer », « Quitter » ou « Mettre en pause » de Miya Desktop : la mission est mise de côté ici. La pause de la
+      // page de la mission garde son rôle pendant une prise en main (elle met la session en pause, plus bas).
+      // Mission déjà mise de côté depuis l'extérieur : plus rien n'est fait ni écrit (le robot s'arrête)
+      if (sortieForcee) throw new Error(ARRET_EXTERIEUR);
+      const motifPoste = ecouteArret ? motifArret(controleDesktop.demande()?.action, false) : null;
+      if (motifPoste) { arretPoint = motifPoste; break; }
       const { data: etatCourant } = await db.from("missions").select("statut").eq("id", m.id).maybeSingle();
       if (etatCourant?.statut === "annulee") { arrete = true; rendu = true; break; }
       const { data: cmds } = await db.from("commandes_mission").select("id, type, donnees")
@@ -1421,6 +1469,7 @@ async function executerMission(m: MissionAvecBail) {
     }
 
     if (t) await db.from("taches").update({ statut: "fait" }).eq("id", t.id);
+    if (arretPoint) return "La mission s'arrête ici (mise de côté). N'agis plus.";
     if (libere) {
       // Pas de réponse : la mission attendra sans bloquer les autres dossiers du magasin
       questionLiberee = {
@@ -2023,16 +2072,42 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       plancher = e.vers; etat.niveau = e.vers; etat.tours = 0; etat.echecsDeSuite = 0;
       return true;
     };
-    for (let tour = 0; tour < maxTours && !fin && !humain && !manquant && !aValider && !arretGarde && !questionLiberee && !arrete; tour++) {
+    /**
+     * Mise de côté au prochain geste sûr (pause ou redémarrage), avec ce qui est déjà fait, comme pour une reprise :
+     * journal, documents, consignes, actions sensibles et gestes qui engagent gardés ; à la reprise, l'IA lit ce qui est
+     * fait et le contrôle de reprise bloque tout geste déjà fait (lib/ia/reprise.ts). Une seule fois par exécution : un
+     * second appel (arrêt fait depuis l'extérieur pendant la mise de côté) attend la première.
+     */
+    let miseDeCoteFaite: Promise<void> | null = null;
+    const mettreDeCoteIci = (motif: MotifArret) => (miseDeCoteFaite ??= (async () => {
+      journal.push({ t: new Date().toISOString(), texte: JOURNAL_ARRET[motif] });
+      const repriseArret = memoriserReprise(JOURNAL_ARRET[motif], {
+        journal, telecharges, consignes: [...(reprise?.consignes ?? []), ...consignes],
+        sensibles: [...(reprise?.sensibles ?? []), ...sensibles], tours: (reprise?.tours ?? 0) + toursFaits,
+        gestes: gestesReprise, du_logiciel: duLogiciel,
+      });
+      // Apprendre en faisant : les gestes notés sont gardés le temps de la pause, repris au redémarrage
+      await mettreDeCote(m, motif, { ...donnees, ...(etapesApprises.length ? { etapes_apprises: etapesApprises } : {}) },
+        repriseArret, journal, capture, mesures);
+      // Un geste d'envoi de cette exécution a peut-être abouti juste avant : la demande passe « Envoi à vérifier »
+      const recents = gestesEngages.filter((g) => g.t >= debutExecution);
+      if (recents.length) await marquerEnvoiIncertain(m, recents).catch(console.error);
+    })());
+    miseDeCoteEnCours = mettreDeCoteIci;
+    ecouteArret = true;
+    for (let tour = 0; tour < maxTours && !fin && !humain && !manquant && !aValider && !arretGarde && !questionLiberee && !arrete && !arretPoint; tour++) {
+      if (sortieForcee) throw new Error(ARRET_EXTERIEUR);
       // Ce que l'opticien a dit ou demandé pendant que Claude travaillait
       const { data: etatMissionCourante } = await db.from("missions").select("statut").eq("id", m.id).maybeSingle();
       if (etatMissionCourante?.statut === "annulee") { arrete = true; break; }
       const { data: ordres } = await db.from("commandes_mission").select("id, type, donnees")
-        .eq("mission_id", m.id).eq("traite", false).in("type", ["consigne", "prendre", "arreter"]).order("created_at");
+        .eq("mission_id", m.id).eq("traite", false).in("type", ["consigne", "prendre", "arreter", "pause"]).order("created_at");
       let reprise = false;
+      let pausePage = false;
       for (const o of ordres ?? []) {
         await db.from("commandes_mission").update({ traite: true }).eq("id", o.id);
         if (o.type === "arreter") arrete = true;
+        else if (o.type === "pause") pausePage = true;
         else if (o.type === "prendre") reprise = true;
         else {
           const consigne = String((o.donnees as { texte?: string })?.texte ?? "").trim();
@@ -2045,10 +2120,13 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         }
       }
       if (arrete) break;
+      // « Mettre en pause » (page de la mission ou Miya Desktop), « Redémarrer » ou « Quitter » : geste sûr, on s'arrête ici
+      arretPoint = motifArret(controleDesktop.demande()?.action, pausePage);
+      if (arretPoint) break;
       if (reprise) {
         const recit = await priseEnMain("Vous avez repris la main de vous-même.");
         messages.push({ role: "user", content: facturation ? `${recit}\n\n${piecesPourIA()}` : recit });
-        if (arrete) break;
+        if (arrete || arretPoint) break;
       }
       // Élagage par lots (cache préservé) ; si l'option drop_block est refusée, ancien élagage à chaque tour
       const elague = liaisonRefusee ? (oublierAnciennesCaptures(messages), true) : elaguerParLots(messages, etat.categorie === "simple" ? 6 : undefined);
@@ -2067,6 +2145,8 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         pause = e;
         break;
       }
+      // Robot arrêté depuis l'extérieur pendant l'appel : aucune action de ce tour n'est faite
+      if (sortieForcee) throw new Error(ARRET_EXTERIEUR);
       const u = compteurs(rep.usage);
       prefixe = u.entree + u.cacheEcriture + u.cacheLecture;
       toursFaits++;
@@ -2111,7 +2191,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         "(capture d'écran ou lire_page), puis agis ; l'outil onglets permet de revenir à un autre onglet.";
       for (const a of appels) {
         // Arrêt décidé par un garde-fou, ou question laissée à l'opticien : plus rien n'est exécuté dans ce tour
-        if (aValider || arretGarde || questionLiberee || arrete) {
+        if (aValider || arretGarde || questionLiberee || arrete || arretPoint || sortieForcee) {
           resultats.push({ type: "tool_result", tool_use_id: a.id, ...(a.toolset_name === "computer" ? { toolset_name: "computer" } : {}),
             is_error: true, content: "Non exécuté : la mission s'arrête ici." });
           continue;
@@ -2482,9 +2562,14 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
               lien: { mission_id: m.id },
             }).select("id").single();
             journal.push({ t: new Date().toISOString(), texte: `⏸️ En attente de l'opticien : ${raison}` });
-            // Attente par tranches de 5 s, en continuant de diffuser l'écran
-            for (let s = 0; s < minutes * 60; s += 5) { await page.waitForTimeout(5000); await diffuser(); }
+            // Attente par tranches de 5 s, en continuant de diffuser l'écran ; une pause ou un redémarrage l'interrompt
+            for (let s = 0; s < minutes * 60 && !arretPoint && !sortieForcee; s += 5) {
+              await page.waitForTimeout(5000); await diffuser();
+              arretPoint = await arretDansUneAttente();
+            }
             if (t) await db.from("taches").update({ statut: "fait" }).eq("id", t.id);
+            if (sortieForcee) throw new Error(ARRET_EXTERIEUR);
+            if (arretPoint) { texte = "La mission s'arrête ici (mise de côté). N'agis plus."; break; }
             texte = `Attente de ${minutes} min terminée. Prends une capture d'écran pour vérifier si la validation a été faite ; sinon, utilise besoin_humain.`;
             break;
           }
@@ -2597,6 +2682,12 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         return; // Sans état sauvegardé, ne pas remettre la mission dans la file.
       }
       await appliquerResultat(m, "besoin_humain", null, raison, telecharges, { gestes: gestesEngages, duLogiciel, parcours }).catch(console.error);
+      return;
+    }
+    // Pause ou redémarrage au prochain geste sûr, sauf si la mission s'est arrêtée d'elle-même juste avant (terminée,
+    // question, validation, document manquant…) : sa fin habituelle s'applique alors
+    if (arretPoint && !arrete && !fin && !humain && !manquant && !aValider && !arretGarde && !questionLiberee) {
+      await mettreDeCoteIci(arretPoint);
       return;
     }
     if (arrete) {
@@ -2738,6 +2829,14 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       await marquerEnvoiIncertain(m, gestesEngages).catch(console.error);
     } else await appliquerResultat(m, statut, finRetenue, humain, telecharges, { rienParti, sansEnvoi, refusees, preuve, preuveSansNumero, gestes: gestesEngages, duLogiciel, parcours, numeros });
   } finally {
+    miseDeCoteEnCours = null;
+    if (contexteDeLaMission === contexte) contexteDeLaMission = null;
+    // Une pause demandée sur la page arrivée trop tard (mission déjà finie ou arrêtée d'elle-même) ne vaut pas pour une
+    // relance plus tard : elle est close avec cette exécution
+    if (ecouteArret && !sortieForcee) {
+      await db.from("commandes_mission").update({ traite: true }).eq("mission_id", m.id).eq("traite", false).eq("type", "pause")
+        .then(() => {}, () => {});
+    }
     // Le Chrome du magasin reste ouvert : les écouteurs de cette mission ne doivent pas servir à la suivante
     for (const d of detacher) { try { d(); } catch { /* onglet déjà fermé */ } }
     try {
@@ -2761,6 +2860,59 @@ function texteReprise(r: Reprise): string {
     `comme faite, passe à la suite. Si un envoi a peut-être déjà été fait, consulte d'abord son état sur le site (liste ou suivi ` +
     `des demandes, historique) avant toute nouvelle tentative : un dépôt dont le résultat est incertain ne se refait jamais. ` +
     `En cas de doute sur ce qui a été fait, utilise demander_prise_en_main.\n`;
+}
+
+/**
+ * Mission mise de côté au prochain geste sûr (lib/robot-arret.ts) : redémarrage du robot (retour dans la file, elle repart
+ * d'elle-même au prochain démarrage) ou pause (« en_pause », repartira avec « Reprendre » ou quand le poste reprend). Seule
+ * une mission que le robot est en train de faire est touchée (jamais une mission arrêtée par l'opticien entre-temps).
+ * Avant la migration du statut « en_pause », repli sur « besoin_humain », reprenable de la même façon.
+ */
+async function mettreDeCote(
+  m: Mission, motif: MotifArret, donnees: Record<string, unknown>, reprise: Reprise,
+  journal: { t: string; texte: string }[], capture: string | null, mesures?: MesuresRobot,
+) {
+  const maintenant = new Date().toISOString();
+  const statut = await ecrireMiseDeCote(db, m, miseDeCote(motif, donnees, reprise, maintenant, mesures, EMPREINTE_POSTE), journal, capture, maintenant);
+  if (!statut) return;
+  console.log(`Mission ${m.id} mise de côté (${statut}).`);
+  if (motif !== "redemarrage") await noter(m, `Mission « ${m.titre} » mise en pause par vous : Miya reprendra d'ici.`);
+  // Arrêt juste après un geste qui engage : la mission attend la vérification de l'opticien
+  else if (statut === "besoin_humain") await tache(m, `${m.titre} : vérification nécessaire`, RAISON_ARRET_A_VERIFIER);
+}
+
+/** Arrêt fait depuis l'extérieur avant que la mission ait son état en mémoire : la reprise vient de la mission enregistrée. */
+async function mettreDeCoteDepuisLaBase(m: Mission, motif: MotifArret, debut: string) {
+  const { data: courant } = await db.from("missions").select("donnees, journal, statut").eq("id", m.id).maybeSingle();
+  if (!courant || !STATUTS_EN_TRAVAIL.includes(String(courant.statut))) return;
+  const journal = [...((courant.journal ?? []) as { t: string; texte: string }[]), { t: new Date().toISOString(), texte: JOURNAL_ARRET[motif] }];
+  const reprise = repriseDepuisLaMission(JOURNAL_ARRET[motif], { donnees: courant.donnees, journal }, debut);
+  await mettreDeCote(m, motif, (courant.donnees ?? {}) as Record<string, unknown>, reprise, journal, null);
+  const recents = gestesFaits(courant.donnees as Record<string, unknown> | null).filter((g) => g.t >= debut);
+  if (recents.length) await marquerEnvoiIncertain(m, recents).catch(console.error);
+}
+
+/**
+ * Aucun geste sûr atteint 30 s après « Redémarrer » ou « Quitter » (robot coincé dans une attente) : Chrome est fermé
+ * d'abord (plus aucun geste ne peut partir), la mission mise de côté comme au geste sûr, la file libérée, l'arrêt accusé,
+ * puis le robot s'arrête.
+ */
+async function arreterDepuisLExterieur(m: MissionAvecBail, debut: string) {
+  console.log("Arrêt demandé : la mission en cours est mise de côté.");
+  // Lue avant de fermer Chrome : la mission interrompue la retire en sortant (finally), et avec elle ce qu'elle avait en
+  // mémoire (actions sensibles, gestes qui engagent)
+  const mettreDeCoteEnMemoire = miseDeCoteEnCours;
+  try {
+    await fermerChromeDuRobot();
+    try {
+      if (mettreDeCoteEnMemoire) await mettreDeCoteEnMemoire("redemarrage");
+      else await mettreDeCoteDepuisLaBase(m, "redemarrage", debut);
+    } catch (e) { console.error("Mise de côté non enregistrée :", e); }
+    // Une demande de prise en main restée ouverte n'a plus lieu d'être : Miya reprendra d'elle-même
+    await fermerTachesDeMission(db, m.owner_id, m.id, JOURNAL_ARRET.redemarrage, "main").catch(() => 0);
+    await libererBail(m).catch(() => console.error("Bail non libéré :", m.id));
+    await controleDesktop.accuserArret().catch(() => {});
+  } finally { process.exit(0); }
 }
 
 /** Plafond de dépense atteint : la mission s'arrête proprement, son état est gardé pour la reprendre plus tard. */
@@ -3275,9 +3427,14 @@ async function battementNonJumele() {
 
 async function boucle() {
   console.log(`Robot navigateur démarré (mode ${MODE === "local" ? "PC du magasin, Google Chrome" : "cloud"}, version ${VERSION_ROBOT.slice(0, 7)}).`);
-  const desktop = creerControleDesktop({ repertoire: MODE === "local" ? process.env.MIYA_DESKTOP_CONTROL : undefined, version: VERSION_ROBOT });
+  const desktop = controleDesktop;
   const versionDesktop = desktop.actif ? process.env.MIYA_DESKTOP_VERSION : undefined;
+  // Arrêt accusé (« Redémarrer », « Quitter ») : Chrome est déjà fermé, le robot s'arrête
+  const arreter = () => process.exit(0);
+  // Au démarrage comme après « Reprendre », les missions mises en pause par le poste retournent dans la file
+  let posteEnPause = true;
   for (;;) {
+    if (sortieForcee) return; // mise de côté depuis l'extérieur en cours : le robot s'arrête dès qu'elle est faite
     let pausePoste = false;
     if (JUMELE) {
       // Robot Miya : signal de vie, abonnement et demandes de l'opticien passent par le serveur
@@ -3290,12 +3447,14 @@ async function boucle() {
         if (b.reconnecter_google) ouvrirChromeGoogle();
         if (!b.abonnement_actif) {
           console.log("Abonnement Miya inactif : le robot est en pause.");
-          await new Promise((r) => setTimeout(r, 60_000)); continue;
+          // Le robot reste en vie pour Miya Desktop (état publié) et écoute « Redémarrer » ou « Quitter » pendant l'attente
+          if (await desktop.patienter(60_000) === "arret") arreter();
+          continue;
         }
         await sessionAJour();
       } catch (e) {
         desktop.connexion(false);
-        if (await desktop.actualiser() === "arret") return;
+        if (await desktop.actualiser() === "arret") arreter();
         console.error(e instanceof Error ? e.message : e);
         await new Promise((r) => setTimeout(r, 30_000)); continue;
       }
@@ -3303,7 +3462,13 @@ async function boucle() {
       await battementNonJumele().catch(() => {});
     }
     const etatDesktop = await desktop.actualiser();
-    if (etatDesktop === "arret") return;
+    if (etatDesktop === "arret") arreter();
+    if (etatDesktop === "pause") posteEnPause = true;
+    else if (posteEnPause && desktop.actif) {
+      posteEnPause = false;
+      const owner = magasinCible();
+      if (owner) await relancerPausesDuPoste(db, owner, new Date().toISOString(), EMPREINTE_POSTE).catch((e) => console.error("Missions mises en pause par le poste :", e));
+    }
     if (pausePoste || etatDesktop === "pause") { await new Promise((r) => setTimeout(r, PAUSE_MS)); continue; }
     await declencherCron();
     await surveillerDepots().catch((e) => console.error("Dossiers du bureau :", e));
@@ -3323,10 +3488,20 @@ async function boucle() {
       void signal.catch(() => {}).finally(() => { signalEnCours = false; });
     }, 20_000) : undefined;
     maintien?.unref();
+    // « Redémarrer » ou « Quitter » sans geste sûr atteint en 30 s : la mission est mise de côté depuis l'extérieur
+    const debut = new Date().toISOString();
+    const guet = desktop.actif ? setInterval(() => {
+      if (sortieForcee || !arretAForcer(desktop.demande(), Date.now())) return;
+      sortieForcee = true;
+      void arreterDepuisLExterieur(m, debut);
+    }, 3_000) : undefined;
+    guet?.unref();
     try {
       await desktop.occuper(m.id);
       await executerMission(m);
     } catch (e) {
+      // Mission mise de côté depuis l'extérieur : rien d'autre n'est écrit, le robot s'arrête
+      if (sortieForcee) continue;
       console.error(m.id, e);
       // Un geste d'envoi a peut-être abouti juste avant l'interruption : la demande concernée passe « Envoi à vérifier »
       await marquerEnvoiIncertain(m).catch(() => {});
@@ -3358,7 +3533,8 @@ async function boucle() {
             gestes: donnees.reprise?.gestes, du_logiciel: donnees.reprise?.du_logiciel,
           });
           const { error } = await db.from("missions").update({
-            statut: "besoin_humain", resultat: { ...((courant.resultat ?? {}) as object), raison }, updated_at: new Date().toISOString(),
+            // Sans marque de pause : une interruption après « Reprendre » attend une vérification, ce n'est pas une pause
+            statut: "besoin_humain", resultat: { ...resultatSansMarquePause((courant.resultat ?? {}) as object), raison }, updated_at: new Date().toISOString(),
             donnees: { ...donnees, reprise: { ...reprise, attente_verification: true } },
           }).eq("id", m.id).eq("statut", courant.statut);
           if (!error) await tache(m, `${m.titre} : vérification nécessaire`, raison);
@@ -3379,8 +3555,11 @@ async function boucle() {
       if (!encore) await tache(m, credits ? "⏸️ Service Miya momentanément indisponible" : `⚠️ ${m.titre} : échec technique`, raison);
     } finally {
       clearInterval(maintien);
-      await libererBail(m).catch(() => console.error("Bail non libéré :", m.id));
-      await desktop.liberer().catch(() => {});
+      clearInterval(guet);
+      if (!sortieForcee) {
+        await libererBail(m).catch(() => console.error("Bail non libéré :", m.id));
+        await desktop.liberer().catch(() => {});
+      }
 
     }
   }

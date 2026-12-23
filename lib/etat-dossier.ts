@@ -2,6 +2,7 @@
 // de ce qui est enregistré (étape du dossier, choix de la vente, dernière demande, missions, attente de document).
 // Fonctions pures : aucune lecture en base ici. La règle d'or : sans preuve de dépôt, jamais « Envoyé en attente ».
 import { PARCOURS, choixDepuisAncien } from "./departs";
+import { estEnPause } from "./mission-pause";
 
 export type EtatTraitement = "preparation" | "a_completer" | "pret_a_envoyer" | "envoye_attente" | "accord_recu" | "refus" | "a_reprendre";
 type Ton = "" | "attention" | "succes" | "danger";
@@ -247,6 +248,11 @@ export function etatDuDossier(e: EntreeEtat): EtatDossier {
     return fiche("a_completer", liste ? `Document manquant : ${liste}.` : "Un document manque pour continuer.",
       "Ajouter le document dans la fiche : Miya reprend toute seule.", compteRendu, limite);
   }
+  // Mission en pause (ou son repli « besoin de vous » avant la mise à jour de la base) : rien n'est perdu, elle attend « Reprendre »
+  if (arretee && estEnPause(arretee)) {
+    return fiche("a_reprendre", "La mission est en pause : ce que Miya a déjà fait est gardé.",
+      "Cliquer sur « Reprendre » : Miya continue d'où elle s'est arrêtée.", compteRendu);
+  }
   if (arretee && ["prise_en_main", "besoin_humain"].includes(arretee.statut)) {
     const motif = arretee.statut === "besoin_humain" ? court(res.raison) || `${MOTIFS_ATTENTE.besoin_humain}.` : `${MOTIFS_ATTENTE.prise_en_main}.`;
     return fiche("a_reprendre", motif, "Répondre à Miya dans la conversation du dossier.", "Miya s'est arrêtée et attend votre réponse");
@@ -340,6 +346,8 @@ export type FileDossier =
   | { genre: "file"; missionId: string; position: number | null }
   /** Mission prévue à une date : elle attend son jour, pas l'opticien. « libelle » : « Prévue le … ». */
   | { genre: "prevue"; missionId: string; libelle: string }
+  /** Mission en pause : ni bloquée ni urgente, elle attend « Reprendre ». */
+  | { genre: "pause"; missionId: string }
   | null;
 
 /** Position de chaque mission « en attente » du magasin, par ancienneté (1 = la prochaine à partir). */
@@ -357,7 +365,7 @@ export function fileDuDossier(
   o: { attente?: unknown; motifs?: Map<string, string> } = {},
 ): FileDossier {
   const liste = [...(missions ?? [])].sort(parDateDecroissante);
-  const bloquee = liste.find((m) => MISSION_ATTEND_OPTICIEN.includes(m.statut) && !estPrevueDossier(m) && !m.reglee);
+  const bloquee = liste.find((m) => MISSION_ATTEND_OPTICIEN.includes(m.statut) && !estPrevueDossier(m) && !m.reglee && !estEnPause(m));
   if (bloquee) {
     const res = objet(bloquee.resultat);
     const documents = [res.documents, objet(o.attente).documents].flatMap((d) => (Array.isArray(d) ? d.map(texte).filter(Boolean) : []));
@@ -376,6 +384,8 @@ export function fileDuDossier(
   const rang = (m: MissionDossier) => positions.get(m.id) ?? Number.MAX_SAFE_INTEGER;
   const enFile = liste.filter((m) => m.statut === "en_attente").sort((a, b) => rang(a) - rang(b))[0];
   if (enFile) return { genre: "file", missionId: enFile.id, position: positions.get(enFile.id) ?? null };
+  const enPause = liste.find((m) => estEnPause(m) && !m.reglee);
+  if (enPause) return { genre: "pause", missionId: enPause.id };
   const prevue = liste.find(estPrevueDossier);
   return prevue ? { genre: "prevue", missionId: prevue.id, libelle: texte(prevue.prevue) } : null;
 }

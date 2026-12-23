@@ -475,8 +475,11 @@ export function dossiersDuClient(client: { nom?: string; prenom?: string; naissa
   }).sort((a, b) => rang[a.certitude] - rang[b.certitude] || String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")));
 }
 
-/** Statuts d'une mission arrêtée que la conversation d'un dossier sait reprendre (mêmes que lib/agents/commentaire.ts). */
-export const MISSIONS_A_REPRENDRE = ["a_valider", "echec", "besoin_humain"] as const;
+/**
+ * Statuts d'une mission arrêtée que la conversation d'un dossier sait reprendre (mêmes que lib/agents/commentaire.ts),
+ * dont une mission en pause (« en_pause », lib/mission-pause.ts) : elle repart d'où elle s'était arrêtée.
+ */
+export const MISSIONS_A_REPRENDRE = ["a_valider", "echec", "besoin_humain", "en_pause"] as const;
 
 export type MissionCandidate = { id: string; titre?: string | null; type?: string | null; statut: string; dossier_id?: string | null; updated_at?: string | null; donnees?: unknown };
 

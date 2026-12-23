@@ -95,7 +95,7 @@ const STATUT_PEC: Record<string, string> = {
 const STATUT_MISSION: Record<string, string> = {
   a_valider: "attend votre validation", en_attente: "en attente du robot", en_cours: "en cours", prise_en_main: "en prise en main",
   terminee: "terminée", echec: "arrêtée en échec", besoin_humain: "attend votre réponse", attente_document: "attend un document",
-  annulee: "annulée", pause_budget: "en pause (budget)",
+  annulee: "annulée", pause_budget: "en pause (budget)", en_pause: "en pause",
 };
 const jour = (d?: string | null) => (d ? new Date(d).toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" }) : "");
 
