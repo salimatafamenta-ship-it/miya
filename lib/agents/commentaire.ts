@@ -21,6 +21,7 @@ import { creerTache, fermerTachesDeMission } from "@/lib/taches-ecriture";
 import { tacheDeConversation } from "@/lib/taches-conversation";
 import { STATUTS_ARRETES } from "@/lib/fiche-dossier";
 import { donneesSansReglee, marquerMissionReglee } from "@/lib/missions-reglees";
+import { relanceRetenue } from "@/lib/relance-reglee";
 import { champsAvecEtapeChangee, phraseProposition, propositionTache } from "@/lib/changer-tache";
 import { departsDuMagasin } from "@/lib/departs-serveur";
 import { nomsDuDossier, type PecMission } from "@/lib/contexte-dossier";
@@ -267,6 +268,9 @@ export async function reagirAuCommentaire(
     switch (r.action) {
       case "relancer_mission": {
         if (!mission || !ARRETEES.includes(mission.statut)) break;
+        // Mission réglée par l'opticien : le message automatique des documents ajoutés ne la relance pas
+        const retenueReglee = relanceRetenue(mission, commentaire);
+        if (retenueReglee) { await dire(retenueReglee); retenue = true; return {}; }
         await reprendre(mission.id, ARRETEES);
         if (r.consigne?.trim()) {
           const { error } = await db.from("commandes_mission").insert({ mission_id: mission.id, type: "consigne", donnees: { texte: r.consigne.trim() } });
@@ -276,6 +280,8 @@ export async function reagirAuCommentaire(
       }
       case "consigne_mission": {
         if (!mission || !ACTIVES.includes(mission.statut)) break;
+        const retenueReglee = relanceRetenue(mission, commentaire);
+        if (retenueReglee) { await dire(retenueReglee); retenue = true; return {}; }
         const { error } = await db.from("commandes_mission").insert({ mission_id: mission.id, type: "consigne", donnees: { texte: (r.consigne || commentaire).trim() } });
         transmise = !error;
         if (mission.statut === "besoin_humain") await reprendre(mission.id, ["besoin_humain"]);
