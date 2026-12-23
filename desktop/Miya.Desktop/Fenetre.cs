@@ -63,8 +63,8 @@ internal sealed class Fenetre : Form
         var menu = new ContextMenuStrip();
         menu.Items.Add("Ouvrir Miya", null, (_, _) => Afficher(false));
         menu.Items.Add("Robot du magasin", null, (_, _) => Afficher(true));
-        menu.Items.Add("Mettre en pause", null, async (_, _) => await Executer(() => Commander("pause")));
-        menu.Items.Add("Reprendre", null, async (_, _) => await Executer(() => Commander("resume")));
+        menu.Items.Add("Mettre en pause", null, async (_, _) => await Executer(MettreEnPause));
+        menu.Items.Add("Reprendre", null, async (_, _) => await Executer(Reprendre));
         menu.Items.Add("Redémarrer le robot", null, async (_, _) => await Executer(Redemarrer));
         menu.Items.Add("Quitter Miya", null, async (_, _) => await Executer(Quitter));
         zone.ContextMenuStrip = menu;
@@ -226,8 +226,8 @@ internal sealed class Fenetre : Form
                 case "renommer": await Executer(() => Renommer(valeur)); break;
                 case "deconnecter": await Executer(Deconnecter); break;
                 case "demarrer": await Executer(Demarrer); break;
-                case "pause":
-                case "resume": await Executer(() => Commander(commande)); break;
+                case "pause": await Executer(MettreEnPause); break;
+                case "resume": await Executer(Reprendre); break;
                 case "stop": await Executer(Arreter); break;
                 case "restart": await Executer(Redemarrer); break;
                 case "tester": await Executer(Tester); break;
@@ -311,6 +311,7 @@ internal sealed class Fenetre : Form
         var actif = robot.Actif;
         var connecte = actif && signal && etat is { Connecte: true };
         var cle = !actif ? "arret" : !signal || !connecte ? "hors-ligne" : etat?.Etat ?? "hors-ligne";
+        if (cle == "pause" && retour == PauseAuProchainGeste) retour = "Robot en pause. La mission en cours est mise de côté : elle repartira quand vous cliquerez sur « Reprendre ».";
         var statut = cle switch {
             "occupe" => "Mission en cours", "pause" => "Robot en pause", "disponible" => "Robot disponible",
             "arret" => robot.RepriseAControler ? "Mission à vérifier" : "Robot arrêté", _ => "Robot hors ligne",
@@ -502,13 +503,31 @@ internal sealed class Fenetre : Form
         }
     }
 
-    private async Task Commander(string commande, bool confirmer = true)
+    private const string PauseAuProchainGeste = "Miya se met en pause au prochain geste. Ce qu’elle a déjà fait est gardé.";
+
+    /// <summary>
+    /// « Mettre en pause » : entre deux missions, le robot se met en pause aussitôt. Pendant une mission, Miya s'arrête
+    /// au prochain geste sûr, garde ce qu'elle a fait et met la mission en pause ; elle repartira avec « Reprendre ».
+    /// </summary>
+    private async Task MettreEnPause()
     {
         if (!robot.Actif) return;
-        if (confirmer && robot.Lire()?.Etat == "occupe" &&
-            !Confirmer("Une mission est en cours. Miya appliquera votre demande après cette mission.")) return;
-        if (!await robot.CommanderAsync(commande, robot.Lire()?.Etat == "occupe" ? TimeSpan.FromMinutes(30) : TimeSpan.FromSeconds(75)))
-            throw new OperationCanceledException();
+        var occupe = MissionEnCours;
+        if (await robot.CommanderAsync("pause", occupe ? TimeSpan.FromSeconds(20) : TimeSpan.FromSeconds(75)))
+            retour = occupe ? "Robot en pause. La mission en cours est mise de côté : elle repartira quand vous cliquerez sur « Reprendre »." : null;
+        else if (occupe) retour = PauseAuProchainGeste;
+        else throw new OperationCanceledException();
+    }
+
+    /// <summary>« Reprendre » : relance le robot (démarré s'il était arrêté) et les missions qu'il avait mises en pause.</summary>
+    private async Task Reprendre()
+    {
+        if (!robot.Actif) { await Demarrer(); return; }
+        var occupe = MissionEnCours;
+        if (await robot.CommanderAsync("resume", occupe ? TimeSpan.FromSeconds(10) : TimeSpan.FromSeconds(75))) retour = null;
+        // Pause demandée mais pas encore faite : elle est annulée, la mission continue
+        else if (occupe) retour = "Miya continue la mission en cours.";
+        else throw new OperationCanceledException();
     }
 
     private bool MissionEnCours => robot.Actif && robot.Lire()?.Etat == "occupe";
