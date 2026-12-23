@@ -50,6 +50,9 @@ import {
   messageriesAAjouter, nomDuFichier, ongletDuRaccourci, phraseBascule, phraseMessagerie, raccourciEnvoi, refusFermeture, siteDeLAdresse,
 } from "../lib/robot-onglets";
 import { estFacture, factureDejaJointe, factureFournie, idsDuLogiciel, ouvreNouveauMessage, refusAbandonSansFacture, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
+import { colonneAbsente, empreinteDe, GENRES_NOMMABLES, inscrireUtilisation, lireContexteNom, rangerDocumentNomme, renommerDocument, sujetNomme, type DocumentRange } from "../lib/documents-rangement";
+import { genreDuNom, numeroPourNom, type ContexteNom, type SujetNom } from "../lib/nom-document";
+import { envoisAInscrire, siteDUtilisation, utilisation, type QuoiUtilisation } from "../lib/utilisations-document";
 import { piecesALaReprise } from "../lib/pieces-reprise";
 import { departPasEncore } from "../lib/pas-avant";
 import { journalRefusFacturationPortail, messageRefusFacturationPortail, regleDeMission } from "../lib/facturation-portail";
@@ -418,6 +421,19 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
     input_schema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
+    name: "nommer_document",
+    description: "Dis ce qu'est un document que cette mission a récupéré sur un site (téléchargé ou ouvert en PDF), une fois que tu l'as lu (lire_document ou à l'écran) : accord de prise en charge, refus, demande ou accusé de dépôt, facture, bon de commande, ou autre. Miya le renomme dans le dossier (« NOM PRENOM ACCORD PEC LUNETTES 2026.pdf ») et la pièce jointe portera ce nom. Sans « document », c'est le dernier document lu. N'affirme jamais un genre que le document ne dit pas : dans le doute, « autre ». Un accord n'est ni une commande ni une facture.",
+    input_schema: {
+      type: "object",
+      properties: {
+        genre: { type: "string", enum: [...GENRES_NOMMABLES], description: "accord_pec, refus_pec, demande_pec (demande ou accusé de dépôt), facture, bon_commande ou autre" },
+        document: { type: "string", description: "Nom actuel du document (facultatif : le dernier document lu sinon)" },
+        numero_facture: { type: "string", description: "Facture seulement : son numéro, lu sur la facture" },
+      },
+      required: ["genre"], additionalProperties: false,
+    },
+  },
+  {
     name: "choisir_pieces",
     description: "Choisis la ou les pièces que le PROCHAIN sélecteur de fichiers recevra, par leur nom (tel qu'il apparaît dans les documents fournis ou dans « Fichiers joints »). Appelle-le AVANT de cliquer sur « Choisir un fichier », « Parcourir », « Ajouter » ou le trombone, dès que le champ attend une pièce précise (ex. « Joindre la prescription » : l'ordonnance) ou qu'il ne faut pas tout joindre. Sans cet appel, un champ à un seul fichier reçoit la pièce la plus récente. Si tu t'es trompé de pièce, retire-la, appelle choisir_pieces, puis reclique sur le bouton : ne demande pas à l'opticien de le faire.",
     input_schema: { type: "object", properties: { noms: { type: "array", items: { type: "string" } } }, required: ["noms"], additionalProperties: false },
@@ -647,14 +663,12 @@ function decrire(nom: string, input: Record<string, unknown>): string | null {
 }
 
 // ---------------------------------------------------------------------------
-async function rangerDocument(ownerId: string, dossierId: string | null, nom: string, type: string, contenu: Buffer) {
-  const chemin = `${ownerId}/${randomUUID()}-${nom.replace(/[^\w.\-]/g, "_")}`;
-  const { error } = await db.storage.from("documents").upload(chemin, contenu, { contentType: type });
-  if (error) return null;
-  const { data } = await db.from("documents").insert({
-    owner_id: ownerId, dossier_id: dossierId, nom, type, chemin, source: "portail",
-  }).select("id").single();
-  return (data?.id as string) ?? null;
+/** Une pièce de la mission, telle qu'elle est lue (genre : documents rangés depuis le 23/12, base à jour). */
+type PieceLue = { id: string; nom: string; chemin: string; type?: string | null; genre?: string | null };
+
+/** Le nom d'un document utilisable comme nom de fichier (seuls les séparateurs de chemin et caractères de contrôle changent). */
+function nomDeFichierSur(nom: string): string {
+  return String(nom ?? "").replace(/[\\/\u0000-\u001f]+/g, "-").trim().slice(0, 200) || "document";
 }
 
 async function noter(m: Mission, texte: string) {
@@ -891,30 +905,39 @@ async function executerMission(m: MissionAvecBail) {
   // la main, par exemple). Jamais ce qu'en dit un message. facturesFichiers : les fichiers joignables qui en sont une.
   const idsFactures = new Set(idsDuLogiciel(donnees));
   const facturesFichiers = new Set<string>();
-  const { data: docs } = await db.from("documents").select("id, nom, chemin, temporaire, type")
-    .in("id", m.document_ids.length ? m.document_ids : ["00000000-0000-0000-0000-000000000000"]).eq("owner_id", m.owner_id);
-  for (const d of docs ?? []) {
+  // Chaque pièce dans son propre sous-dossier, sous EXACTEMENT le nom du document : la mutuelle, la plateforme ou
+  // l'e-mail reçoit « MARTIN SOPHIE FACTURE 1234 LUNETTES 2026.pdf », jamais un préfixe ajouté au nom
+  const fichierUnique = async (nom: string, sousDossier: string = randomUUID()) => {
+    const dossier = path.join(dossierTmp, sousDossier);
+    await mkdir(dossier, { recursive: true });
+    return path.join(dossier, nomDeFichierSur(nom));
+  };
+  // Fichier joignable → son document (inscription « Joint sur … ») ; contenu déjà connu → son document (pas de doublon,
+  // même avant la migration qui ajoute documents.empreinte)
+  const idDuFichier = new Map<string, string>();
+  const parEmpreinte = new Map<string, { id: string; nom: string }>();
+  // Les pièces de la mission, puis (reprise) celles récupérées avant la pause : genre lu quand la base l'a
+  const lirePieces = async (ids: string[]): Promise<PieceLue[]> => {
+    const avec = await db.from("documents").select("id, nom, chemin, type, genre").in("id", ids).eq("owner_id", m.owner_id);
+    const r = avec.error && colonneAbsente(avec.error)
+      ? await db.from("documents").select("id, nom, chemin, type").in("id", ids).eq("owner_id", m.owner_id) : avec;
+    return (r.data ?? []) as PieceLue[];
+  };
+  const preparerPiece = async (d: PieceLue) => {
     const { data } = await db.storage.from("documents").download(d.chemin);
-    if (data) {
-      // Deux pièces du même nom : la seconde va dans un sous-dossier (même nom joint), sans écraser la première
-      let f = path.join(dossierTmp, d.nom);
-      if (fichiers.includes(f)) { await mkdir(path.join(dossierTmp, d.id), { recursive: true }); f = path.join(dossierTmp, d.id, d.nom); }
-      await writeFile(f, Buffer.from(await data.arrayBuffer())); fichiers.push(f);
-      if (estFacture(d, idsFactures)) facturesFichiers.add(f);
-    }
-  }
+    if (!data) return;
+    const contenu = Buffer.from(await data.arrayBuffer());
+    const f = await fichierUnique(d.nom, d.id);
+    await writeFile(f, contenu); fichiers.push(f);
+    idDuFichier.set(f, d.id);
+    parEmpreinte.set(empreinteDe(contenu), { id: d.id, nom: d.nom });
+    if (estFacture(d, idsFactures)) facturesFichiers.add(f);
+  };
+  const docs = await lirePieces(m.document_ids.length ? m.document_ids : ["00000000-0000-0000-0000-000000000000"]);
+  for (const d of docs) await preparerPiece(d);
   // Reprise : les pièces récupérées avant la pause (facture du logiciel, accord…) restent joignables dans la mission
   const recuperees = (reprise?.telecharges ?? []).filter((id) => !m.document_ids.includes(id));
-  if (recuperees.length) {
-    const { data: deja } = await db.from("documents").select("id, nom, chemin, type").in("id", recuperees).eq("owner_id", m.owner_id);
-    for (const d of deja ?? []) {
-      const { data } = await db.storage.from("documents").download(d.chemin);
-      if (data) {
-        const f = path.join(dossierTmp, `${randomUUID()}-${d.nom}`); await writeFile(f, Buffer.from(await data.arrayBuffer())); fichiers.push(f);
-        if (estFacture(d, idsFactures)) facturesFichiers.add(f);
-      }
-    }
-  }
+  if (recuperees.length) for (const d of await lirePieces(recuperees)) await preparerPiece(d);
 
   // Local : le vrai Google Chrome du magasin, profil dédié où Chrome a déjà les mots de passe.
   // Tant que le magasin est ouvert (hors rejeu strict isolé), on garde Chrome ouvert entre deux missions
@@ -982,13 +1005,74 @@ async function executerMission(m: MissionAvecBail) {
   const journal: { t: string; texte: string }[] = [...(reprise?.journal ?? [])];
 
   const dejaVus = new Set<string>();
-  // Dernier PDF vu (ouvert dans un onglet ou téléchargé) : lisible en entier par Claude via lire_document
-  let dernierPdf: { nom: string; contenu: Buffer } | null = null;
-  const garder = async (nom: string, contenu: Buffer, type: string, logiciel = false): Promise<string | null> => {
-    if (type === "application/pdf") dernierPdf = { nom, contenu };
-    const id = await rangerDocument(m.owner_id, m.dossier_id, nom, type, contenu);
-    if (id) { telecharges.push(id); if (logiciel) duLogiciel.push(id); }
-    return id;
+  // Dernier PDF vu (ouvert dans un onglet ou téléchargé) : lisible en entier par Claude via lire_document ; id : son
+  // document dans le dossier quand il y est rangé (inscription « Lu par Miya », nommer_document)
+  let dernierPdf: { nom: string; contenu: Buffer; id?: string } | null = null;
+  // Le nom des documents rangés : client, équipement et dates du dossier, lus une fois par mission
+  let contexteNomMission: ContexteNom | null = null;
+  const contexteDuNom = async () => (contexteNomMission ??= await lireContexteNom(db, m.owner_id, m.dossier_id));
+  // Documents créés par cette exécution : nom actuel, ce qu'il dit, fichier joignable (nommer_document, n° de facture)
+  const rangesIci = new Map<string, { nom: string; sujet: SujetNom; fichier: string | null }>();
+  /**
+   * Range un document récupéré sur un site, sous son nom clair. Facture du logiciel pendant une facturation : FACTURE
+   * (avec le n° déjà connu du dossier) ; ailleurs, le genre que dit le nom d'origine, sinon DOCUMENT : l'IA le précise
+   * après l'avoir lu (nommer_document). Un contenu déjà dans le dossier (ou déjà vu dans cette mission) n'est pas
+   * recréé : c'est ce document qui est joignable et inscrit, compté une seule fois dans les documents récupérés.
+   */
+  const garder = async (nomOrigine: string, contenu: Buffer, type: string, logiciel = false): Promise<DocumentRange | null> => {
+    const empreinte = empreinteDe(contenu);
+    const connu = parEmpreinte.get(empreinte);
+    const sujet: SujetNom = logiciel && facturation && type === "application/pdf" ? { genre: "facture" } : { genre: genreDuNom(nomOrigine) ?? "autre" };
+    const doc: DocumentRange | null = connu ? { ...connu, existant: true, empreinte }
+      : await rangerDocumentNomme(db, { ownerId: m.owner_id, dossierId: m.dossier_id, contenu, mime: type, nomOrigine, source: "portail", sujet, contexte: await contexteDuNom() });
+    if (type === "application/pdf") dernierPdf = { nom: doc?.nom ?? nomOrigine, contenu, ...(doc ? { id: doc.id } : {}) };
+    if (!doc) return null;
+    parEmpreinte.set(empreinte, { id: doc.id, nom: doc.nom });
+    // Une pièce que la mission avait déjà au départ n'est pas « récupérée sur le site »
+    if (!telecharges.includes(doc.id) && !m.document_ids.includes(doc.id)) { telecharges.push(doc.id); if (logiciel) duLogiciel.push(doc.id); }
+    if (!doc.existant) rangesIci.set(doc.id, { nom: doc.nom, sujet, fichier: null });
+    return doc;
+  };
+  /** Le fichier joignable d'un document rangé : celui qu'il a déjà dans la mission, sinon le fichier temporaire à son nom. */
+  const fichierDuDocument = async (doc: DocumentRange, tmp: string): Promise<string> => {
+    const deja = [...idDuFichier].find(([f, id]) => id === doc.id && f !== tmp && fichiers.includes(f))?.[0];
+    if (deja) { await rm(tmp, { force: true }).catch(() => {}); return deja; }
+    const f = path.join(path.dirname(tmp), nomDeFichierSur(doc.nom));
+    if (f !== tmp) await rename(tmp, f);
+    idDuFichier.set(f, doc.id);
+    const r = rangesIci.get(doc.id);
+    if (r) r.fichier = f;
+    return f;
+  };
+  /** Inscription sous un document (lib/utilisations-document.ts) ; sans effet avant la migration. */
+  const inscrire = (id: string, quoi: QuoiUtilisation, siteUtilise?: string | null) =>
+    inscrireUtilisation(db, m.owner_id, id, utilisation(quoi, { site: siteUtilise ?? null, missionId: m.id, missionTitre: m.titre })).catch(() => false);
+  /** Fin d'une mission dont l'envoi est confirmé : les pièces jointes sur ces sites (cette mission) deviennent « envoyées ». */
+  const inscrireEnvois = async (nomsSites: readonly string[]) => {
+    const connus = [...sites, ...(tous ?? [])];
+    const sitesEnvoi = nomsSites.map((nom) => siteDUtilisation(connus.find((c) => c.nom === nom) ?? { nom })).filter((x): x is string => !!x);
+    const ids = [...new Set(idDuFichier.values())];
+    if (!sitesEnvoi.length || !ids.length) return;
+    const { data, error } = await db.from("documents").select("id, utilisations").in("id", ids).eq("owner_id", m.owner_id);
+    if (error || !data) return;
+    for (const e of envoisAInscrire(data as { id: string; utilisations?: unknown }[], m.id, sitesEnvoi)) await inscrire(e.id, "envoye", e.site);
+  };
+  /** Les factures rangées par cette exécution sans numéro prennent celui rendu par la mission (ou noté dans le dossier). */
+  const numeroterFactures = async (numeroRendu: string | null) => {
+    const sansNumero = [...rangesIci].filter(([, r]) => r.sujet.genre === "facture" && !numeroPourNom(r.sujet.numero));
+    if (!sansNumero.length) return;
+    let numero = numeroPourNom(numeroRendu);
+    if (!numero && m.dossier_id) {
+      const { data: d } = await db.from("dossiers").select("champs").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle();
+      numero = numeroPourNom(((d?.champs ?? {}) as Record<string, unknown>).numero_facture);
+    }
+    if (!numero) return;
+    const contexteNom = await contexteDuNom();
+    for (const [id, r] of sansNumero) {
+      const sujet: SujetNom = { genre: "facture", numero };
+      const nouveau = await renommerDocument(db, { ownerId: m.owner_id, documentId: id, dossierId: m.dossier_id, nomActuel: r.nom, sujet, contexte: contexteNom });
+      if (nouveau) { r.nom = nouveau; r.sujet = sujet; }
+    }
   };
   // Pièce récupérée pendant la mission : joignable aussitôt dans la même mission (sélecteur de fichiers)
   const joignable = (f: string) => { if (!fichiers.includes(f)) fichiers.push(f); };
@@ -1040,27 +1124,33 @@ async function executerMission(m: MissionAvecBail) {
       const choix = fichiersAJoindre(fichiers, fc.isMultiple(), piecesChoisies);
       piecesChoisies = null;
       const messagerie = site.type === "email";
-      fc.setFiles(choix.fichiers).then(() => {
+      // Le site où la pièce est jointe, au moment du choix (une messagerie : « e-mail », jamais son adresse)
+      const siteJoint = siteDUtilisation(site);
+      fc.setFiles(choix.fichiers).then(async () => {
         if (messagerie && facturation && factureFournie(choix.fichiers, facturesFichiers)) noterFactureJointe(true);
         avis.push(choix.message);
         if (choix.fichiers.length) journal.push({ t: new Date().toISOString(), texte: `Pièces jointes : ${choix.fichiers.map(nomDuFichier).join(", ")}` });
+        // Inscription « Joint sur … » sous chaque document joint ; devient « Envoyé à … » si l'envoi est confirmé
+        for (const id of new Set(choix.fichiers.map((f) => idDuFichier.get(f)).filter((x): x is string => !!x))) await inscrire(id, "joint", siteJoint);
       }).catch(() => { avis.push("Le sélecteur de fichiers n'a pas pu être rempli : aucune pièce n'a été jointe."); });
     };
-    // Téléchargements (accord, refus, accusé…) : rangés dans le dossier client
+    // Téléchargements (accord, refus, accusé…) : rangés dans le dossier client, sous leur nom clair, et joignables sous
+    // ce même nom (chacun dans son sous-dossier)
     const surTelechargement = async (dl: Download) => {
       const nom = dl.suggestedFilename();
-      const f = path.join(dossierTmp, `${randomUUID()}-${nom}`);
-      await dl.saveAs(f);
+      const tmp = await fichierUnique(nom);
+      await dl.saveAs(tmp);
       dejaVus.add(dl.url());
-      joignable(f);
-      const contenu = await readFile(f);
+      const contenu = await readFile(tmp);
       const pdf = nom.toLowerCase().endsWith(".pdf");
       // Logiciel du magasin : lu seulement (ordonnances non hébergées), sauf dans une mission de facturation
       // (facture, accusé de télétransmission), où il est gardé comme document du logiciel
-      if (site.type === "logiciel" && !facturation) { if (pdf) dernierPdf = { nom, contenu }; return; }
+      if (site.type === "logiciel" && !facturation) { joignable(tmp); if (pdf) dernierPdf = { nom, contenu }; return; }
       const logiciel = site.type === "logiciel";
-      const id = await garder(nom, contenu, pdf ? "application/pdf" : "application/octet-stream", logiciel);
-      if (logiciel && pdf) await noterFacture(id, f, nom);
+      const doc = await garder(nom, contenu, pdf ? "application/pdf" : "application/octet-stream", logiciel);
+      const f = doc ? await fichierDuDocument(doc, tmp) : tmp;
+      joignable(f);
+      if (logiciel && pdf) await noterFacture(doc?.id ?? null, f, doc?.nom ?? nom);
     };
     // PDF affichés directement dans un onglet : toujours lisibles par Claude (lire_document),
     // mais conservés seulement s'ils viennent d'une plateforme (accord, refus…), ou du logiciel du magasin pendant
@@ -1073,12 +1163,13 @@ async function executerMission(m: MissionAvecBail) {
       const nom = `document-${new Date().toISOString().slice(0, 10)}-${dejaVus.size}.pdf`;
       if (site.type === "logiciel" && !facturation) { dernierPdf = { nom, contenu: corps }; return; }
       const logiciel = site.type === "logiciel";
-      const id = await garder(nom, corps, "application/pdf", logiciel);
-      const f = path.join(dossierTmp, `${randomUUID()}-${nom}`);
-      const ecrit = await writeFile(f, corps).then(() => true, () => false);
+      const doc = await garder(nom, corps, "application/pdf", logiciel);
+      const tmp = await fichierUnique(nom);
+      const ecrit = await writeFile(tmp, corps).then(() => true, () => false);
       if (!ecrit) return;
+      const f = doc ? await fichierDuDocument(doc, tmp) : tmp;
       joignable(f);
-      if (logiciel) await noterFacture(id, f, nom);
+      if (logiciel) await noterFacture(doc?.id ?? null, f, doc?.nom ?? nom);
     };
     p.on("filechooser", surFichier);
     p.on("download", surTelechargement);
@@ -2547,15 +2638,51 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             break;
           }
           case "lire_document": {
-            const doc = dernierPdf as { nom: string; contenu: Buffer } | null;
+            const doc = dernierPdf as { nom: string; contenu: Buffer; id?: string } | null;
             if (!doc) {
               texte = "Aucun PDF ouvert ou téléchargé pour l'instant. Ouvre le document à l'écran (ou clique sur Télécharger / PDF), puis rappelle lire_document. Sinon, lis-le sur une capture d'écran avec zoom.";
               erreur = true;
             } else {
-              texte = `Le document « ${doc.nom} » est joint dans le message suivant.`;
-              aLire.push(doc);
+              texte = `Le document « ${doc.nom} » est joint dans le message suivant.` +
+                (doc.id && rangesIci.has(doc.id) ? " Une fois lu, dis ce qu'il est avec nommer_document (accord, refus, demande ou accusé de dépôt, facture…)." : "");
+              aLire.push({ nom: doc.nom, contenu: doc.contenu });
               journal.push({ t: new Date().toISOString(), texte: `📄 Lit le document « ${doc.nom} »` });
+              // Document du dossier : inscrit « Lu par Miya »
+              if (doc.id) await inscrire(doc.id, "lu");
             }
+            break;
+          }
+          case "nommer_document": {
+            // Seulement un document créé par cette mission : jamais un document déposé par l'opticienne ou déjà nommé avant
+            const sujet = sujetNomme(a.input.genre, a.input.numero_facture);
+            const demande = String(a.input.document ?? "").trim().toLowerCase();
+            const cibleId = demande
+              ? [...rangesIci].find(([, r]) => r.nom.toLowerCase() === demande || nomDeFichierSur(r.nom).toLowerCase() === demande)?.[0]
+              : (dernierPdf as { id?: string } | null)?.id;
+            const cible = cibleId ? rangesIci.get(cibleId) : undefined;
+            if (!sujet) { texte = `Genre inconnu. Choisis parmi : ${GENRES_NOMMABLES.join(", ")}.`; erreur = true; break; }
+            if (!cibleId || !cible) {
+              const noms = [...rangesIci.values()].map((r) => `« ${r.nom} »`).join(", ") || "aucun";
+              texte = `Ce document n'a pas été récupéré par cette mission : il garde son nom. Documents que tu peux nommer : ${noms}.`;
+              erreur = true; break;
+            }
+            const nouveau = await renommerDocument(db, { ownerId: m.owner_id, documentId: cibleId, dossierId: m.dossier_id, nomActuel: cible.nom, sujet, contexte: await contexteDuNom() })
+              .catch(() => null);
+            if (!nouveau) { texte = `Le document garde son nom « ${cible.nom} ».`; break; }
+            journal.push({ t: new Date().toISOString(), texte: `Document renommé : « ${nouveau} »` });
+            // Le fichier joignable prend le même nom (la pièce jointe partira sous ce nom)
+            if (cible.fichier) {
+              const f = path.join(path.dirname(cible.fichier), nomDeFichierSur(nouveau));
+              if (await rename(cible.fichier, f).then(() => true, () => false)) {
+                fichiers.splice(0, fichiers.length, ...fichiers.map((x) => (x === cible.fichier ? f : x)));
+                if (facturesFichiers.delete(cible.fichier)) facturesFichiers.add(f);
+                idDuFichier.delete(cible.fichier); idDuFichier.set(f, cibleId);
+                cible.fichier = f;
+              }
+            }
+            cible.nom = nouveau; cible.sujet = sujet;
+            if (dernierPdf && (dernierPdf as { id?: string }).id === cibleId) (dernierPdf as { nom: string }).nom = nouveau;
+            texte = `Document renommé dans le dossier : « ${nouveau} ».`;
             break;
           }
           case "attendre_validation_humaine": {
@@ -2851,6 +2978,12 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       }, journal, capture,
       updated_at: maintenant,
     }).eq("id", m.id);
+    // Inscription sous les documents : une pièce jointe sur un site où l'envoi est confirmé (mission terminée, dépôt
+    // prouvé) devient « Envoyé à … » ; une facture rangée sans numéro prend celui que la mission a trouvé
+    if (!demo && statut === "terminee" && !rienParti && (etatEnvoi === "envoye" || !!preuve)) {
+      await inscrireEnvois(sitesDEnvoi(gestesEngages, !!preuve)).catch(console.error);
+    }
+    if (!demo && facturation && statut === "terminee") await numeroterFactures(numeros.facture).catch(console.error);
     // « Jamais Miya » : l'opticien est prévenu que le dossier est prêt pour l'étape qu'il garde
     for (const r of aVous) {
       await tache(m, `À vous : ${libelleOperation(r.verdict.operation ?? "")}`, messagePourOpticien(r.verdict, r.libelle, r.site));
@@ -3212,6 +3345,10 @@ async function appliquerResultatBrut(m: Mission, statut: string, fin: Fin | null
 
   if (m.type === "archiver_document") {
     const { data: docs } = await db.from("documents").select("id, chemin, temporaire").in("id", m.document_ids);
+    // Le nom du logiciel du magasin pour l'inscription « Déposé dans MyEasy » (nom de l'accès seulement)
+    const { data: logicielMission } = m.acces_id
+      ? await db.from("acces").select("nom").eq("id", m.acces_id).eq("owner_id", m.owner_id).maybeSingle()
+      : { data: null as { nom?: string } | null };
     for (const d of docs ?? []) {
       if (d.temporaire) {
         // Ordonnance : désormais dans le logiciel du magasin, supprimée de la plateforme
@@ -3219,6 +3356,9 @@ async function appliquerResultatBrut(m: Mission, statut: string, fin: Fin | null
         await db.from("documents").delete().eq("id", d.id);
       } else {
         await db.from("documents").update({ envoye_logiciel: true }).eq("id", d.id);
+        await inscrireUtilisation(db, m.owner_id, d.id as string, utilisation("depose_logiciel", {
+          site: (logicielMission?.nom as string | undefined) ?? null, missionId: m.id, missionTitre: m.titre,
+        })).catch(() => false);
       }
     }
   }
