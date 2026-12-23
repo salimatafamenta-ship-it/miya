@@ -192,6 +192,10 @@ export function regleeEnregistree(v: unknown, misAJour?: string | null): Mission
   const le = instant(r.le), maj = instant(misAJour);
   if (le !== null && maj !== null && maj > le) return null;
   const facture = texte(r.facture);
+  // Facture faite dans le logiciel, à facturer par l'opticien sur le portail de la plateforme (« Facturé sur le
+  // logiciel, pas sur la plateforme ») : le travail continue dans « À facturer sur les plateformes »
+  const plateforme = texte(r.plateforme);
+  if (r.par === "facture" && facture && plateforme) return { raison: `À facturer par vous sur ${plateforme}`, par: "facture" };
   if (r.par === "facture" && facture) return { raison: `Facture n° ${facture} enregistrée`, par: "facture" };
   return { raison: "Réglé par vous", par: "opticien" };
 }

@@ -3,7 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { COLONNES_REGLEE, donneesAvecReglee, donneesSansReglee, fermerTachesMissionsReglees, marquerMissionReglee, noteReglee, reglerMissionsFacturation, sansMissionsReglees } from "../lib/missions-reglees";
+import { COLONNES_REGLEE, donneesAvecReglee, donneesSansReglee, fermerTachesMissionsReglees, marquerMissionReglee, noteReglee, raisonFactureSurPlateforme, reglerMissionsFacturation, reglerMissionsFacturationSurPlateforme, sansMissionsReglees } from "../lib/missions-reglees";
+import { readFileSync } from "node:fs";
 import { fermeturesMissionsReglees } from "../lib/taches-fermeture";
 import { missionReglee } from "../lib/fiche-dossier";
 import { PARCOURS } from "../lib/departs";
@@ -187,6 +188,59 @@ test("bouton de facture : missions de facturation arrêtées réglées seulement
   assert.equal((tables.taches[0].lien as Ligne).raison, "Facture n° 7781 enregistrée");
   // Idempotent
   assert.equal(await reglerMissionsFacturation(db, MOI, "d1", QUAND), 0);
+});
+
+test("« Facturé sur le logiciel, pas sur la plateforme » : missions de facturation arrêtées réglées « À facturer par vous sur … », jamais une mission en cours", async () => {
+  const attente = { documents: ["Facture"], depuis: "2026-12-22T08:00:00Z", etape_avant: "a_facturer", mission_id: "m1" };
+  const tables: Record<string, Ligne[]> = {
+    missions: [
+      { id: "m1", owner_id: MOI, dossier_id: "d1", type: "executer_savoir_faire", titre: "Facturation · Vente prête à facturer", statut: "besoin_humain", donnees: { savoir_faire_id: PARCOURS.facturer }, created_at: "2026-12-22T09:00:00Z" },
+      { id: "m2", owner_id: MOI, dossier_id: "d1", type: "executer_savoir_faire", titre: "Facturation · Vente prête à facturer", statut: "en_cours", donnees: { savoir_faire_id: PARCOURS.facturer }, created_at: "2026-12-22T09:30:00Z" },
+      { id: "m3", owner_id: MOI, dossier_id: "d1", type: "envoyer_pec", titre: "Demande de PEC", statut: "echec", donnees: {}, created_at: "2026-12-21T09:00:00Z" },
+      { id: "m4", owner_id: AUTRE, dossier_id: "d1", type: "executer_savoir_faire", titre: "Facturation", statut: "echec", donnees: { savoir_faire_id: PARCOURS.facturer }, created_at: "2026-12-22T09:00:00Z" },
+      { id: "m5", owner_id: MOI, dossier_id: "d2", type: "facturer_logiciel", titre: "Facturation", statut: "echec", donnees: {}, created_at: "2026-12-22T09:00:00Z" },
+    ],
+    dossiers: [{ id: "d1", owner_id: MOI, etape: "attente_document", attente }],
+    taches: [
+      { id: "t1", owner_id: MOI, titre: "🙋 Facturation · Vente prête à facturer : j'ai besoin de vous", type: "mission", source: "agent", statut: "a_faire", lien: { mission_id: "m1" } },
+      { id: "t2", owner_id: MOI, titre: "Appeler la mutuelle", type: "mission", source: "opticien", statut: "a_faire", lien: { mission_id: "m1" } },
+    ],
+    observations: [],
+  };
+  const db = fausseBase(tables);
+  // Sans numéro ni plateforme : rien
+  assert.equal(await reglerMissionsFacturationSurPlateforme(db, MOI, "d1", { numero: "", plateforme: "Almerys" }, QUAND), 0);
+  assert.equal(await reglerMissionsFacturationSurPlateforme(db, MOI, "d1", { numero: "F-2026-0042", plateforme: " " }, QUAND), 0);
+  assert.equal(await reglerMissionsFacturationSurPlateforme(db, MOI, "d1", { numero: "F-2026-0042", plateforme: "Almerys" }, QUAND), 1);
+  const m1 = tables.missions[0];
+  assert.equal(m1.statut, "besoin_humain", "le statut ne change jamais");
+  assert.deepEqual((m1.donnees as Ligne).reglee, { par: "facture", le: QUAND.toISOString(), facture: "F-2026-0042", plateforme: "Almerys" });
+  // Mission en cours, autre type, autre magasin, autre dossier : rien
+  for (const i of [1, 2, 3, 4]) assert.equal((tables.missions[i].donnees as Ligne).reglee, undefined, String(tables.missions[i].id));
+  // Tâche de Miya fermée avec la raison, celle de l'opticien gardée ; le dossier n'attend plus, il est facturé
+  assert.deepEqual(tables.taches.map((t) => t.statut), ["fait", "a_faire"]);
+  assert.equal((tables.taches[0].lien as Ligne).raison, "À facturer par vous sur Almerys");
+  assert.equal(raisonFactureSurPlateforme(" Almerys "), "À facturer par vous sur Almerys");
+  assert.equal(tables.dossiers[0].etape, "facture");
+  assert.equal(tables.dossiers[0].attente, null);
+  // La fiche la montre réglée, avec la raison
+  assert.equal(missionReglee({ ...m1 } as never, { etape: "facture" })?.raison, "À facturer par vous sur Almerys");
+  // Idempotent
+  assert.equal(await reglerMissionsFacturationSurPlateforme(db, MOI, "d1", { numero: "F-2026-0042", plateforme: "Almerys" }, QUAND), 0);
+});
+
+test("« Facturé sur le logiciel, pas sur la plateforme » : branché sur les deux boutons du dossier, factureEntierementFaite inchangée", () => {
+  const actions = readFileSync("app/espace/dossiers/[id]/facture-actions.ts", "utf8");
+  const fonction = (nom: string) => actions.slice(actions.indexOf(`export async function ${nom}`), actions.indexOf("\nexport async function", actions.indexOf(`export async function ${nom}`) + 10));
+  assert.match(fonction("enregistrerFactureSansPlateforme"), /reglerFacturationSurPlateforme\(/);
+  assert.match(fonction("passerFactureSurPlateforme"), /reglerFacturationSurPlateforme\(/);
+  const fiche = readFileSync("lib/fiche-dossier.ts", "utf8");
+  const debut = fiche.indexOf("function factureEntierementFaite");
+  assert.ok(debut > 0);
+  // Une facture « à facturer sur une plateforme » n'est toujours pas « entièrement faite » pour les autres usages
+  const corps = fiche.slice(debut, fiche.indexOf("export function factureFaitePour"));
+  assert.match(corps, /plateformeAFacturer\(f\)\) return false;/);
+  assert.doesNotMatch(corps, /À facturer par vous/);
 });
 
 test("tâches : celles d'une mission réglée sont fermées, jamais celles de l'opticien ni un résultat", () => {

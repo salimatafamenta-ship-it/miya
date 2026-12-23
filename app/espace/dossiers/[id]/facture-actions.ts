@@ -7,7 +7,8 @@ import { appliquerEmission, emissionParOpticien, MISSIONS_ARRETEES, type Facture
 import type { RetourActionProtegee } from "@/components/FormulaireActionProtegee";
 import { enregistrerFactureLogiciel, envoiEnregistre, factureParPortailOpticien, jourParis, montantSaisi, noteEnvoi, passageSurPlateforme } from "@/lib/facture-logiciel";
 import { portailSaisi } from "@/lib/facturation-portail";
-import { reglerMissionsFacturation } from "@/lib/missions-reglees";
+import { reglerMissionsFacturation, reglerMissionsFacturationSurPlateforme } from "@/lib/missions-reglees";
+import { numeroValable } from "@/lib/robot-resultat";
 
 /**
  * Une facture du dossier vient d'être faite entièrement (émise et envoyée, ou facturée sur la plateforme) : les missions
@@ -16,6 +17,19 @@ import { reglerMissionsFacturation } from "@/lib/missions-reglees";
  */
 async function reglerFacturation(supabase: Parameters<typeof reglerMissionsFacturation>[0], ownerId: string, dossierId: string) {
   if (await reglerMissionsFacturation(supabase, ownerId, dossierId)) {
+    revalidatePath("/espace/missions");
+    revalidatePath("/espace/a-traiter");
+  }
+}
+
+/**
+ * « Facturé sur le logiciel, pas sur la plateforme » : la facture est dans le logiciel, l'opticien la facture lui-même sur
+ * la plateforme. Les missions de facturation ARRÊTÉES du dossier sont réglées (« À facturer par vous sur <plateforme> »),
+ * jamais une mission en cours : le travail continue dans la liste « À facturer sur les plateformes ».
+ */
+async function reglerFacturationSurPlateforme(supabase: Parameters<typeof reglerMissionsFacturationSurPlateforme>[0], ownerId: string, dossierId: string,
+  f: { numero: string; plateforme: string }) {
+  if (await reglerMissionsFacturationSurPlateforme(supabase, ownerId, dossierId, f)) {
     revalidatePath("/espace/missions");
     revalidatePath("/espace/a-traiter");
   }
@@ -105,6 +119,7 @@ export async function enregistrerFactureSansPlateforme(dossierId: string, form: 
     dossierId, numero: String(form.get("numero") ?? ""), date, montantTtc, partMutuelle, par: "opticien", envoyeeLe: null, portail,
   });
   if (!r.ok) return r;
+  await reglerFacturationSurPlateforme(supabase, user.id, dossierId, { numero: numeroValable(String(form.get("numero") ?? "")) ?? "", plateforme: portail.plateforme });
   revalidatePath(`/espace/dossiers/${dossierId}`);
   revalidatePath("/espace/factures");
   revalidatePath("/espace/facturer-plateformes");
@@ -136,6 +151,7 @@ export async function passerFactureSurPlateforme(dossierId: string, factureId: s
   if (!faite?.length) return { ok: false, message: "La facture n’a pas pu être mise à jour : rechargez la page pour voir son état." };
   await supabase.from("observations").insert({ owner_id: user.id, dossier_id: dossierId, auteur: "ia", agent_id: "robot",
     texte: `Facture n°${f.numero} faite dans le logiciel : à facturer par vous sur ${portail.plateforme} (indiqué par l'opticien). Elle est dans la liste « À facturer sur les plateformes ».` });
+  await reglerFacturationSurPlateforme(supabase, user.id, dossierId, { numero: String(f.numero ?? ""), plateforme: portail.plateforme });
   revalidatePath(`/espace/dossiers/${dossierId}`);
   revalidatePath("/espace/factures");
   revalidatePath("/espace/facturer-plateformes");

@@ -13,8 +13,11 @@ import { appliquerFermetures, fermerTachesDeMission } from "./taches-ecriture";
 import { TYPES_MISSION, fermeturesMissionsReglees } from "./taches-fermeture";
 import { missionDeTache, type TacheTri } from "./taches-priorite";
 
-/** Ce qui est écrit dans `donnees.reglee`. */
-export type RegleeEcrite = { par: "opticien"; le: string } | { par: "facture"; le: string; facture: string };
+/**
+ * Ce qui est écrit dans `donnees.reglee`. « plateforme » : facture faite dans le logiciel, à facturer par l'opticien sur
+ * le portail de cette plateforme (raison « À facturer par vous sur <plateforme> »).
+ */
+export type RegleeEcrite = { par: "opticien"; le: string } | { par: "facture"; le: string; facture: string; plateforme?: string };
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 
@@ -125,6 +128,46 @@ export async function reglerMissionsFacturation(db: SupabaseClient, ownerId: str
       marquees++;
       await fermerTachesDeMission(db, ownerId, m.id, `Facture n° ${f.numero} enregistrée`);
       // La facture est faite : un dossier qui attendait un document pour cette mission passe « Facturé »
+      await libererAttente(db, ownerId, dossierId, m.id, (avant) => (ETAPES_AVANT_FACTURE.includes(avant) ? "facture" : avant));
+      await confirmerEtape(db, ownerId, dossierId, m.id);
+    }
+    return marquees;
+  } catch {
+    return 0;
+  }
+}
+
+/** La raison écrite quand la facture est à facturer par l'opticien sur la plateforme. */
+export const raisonFactureSurPlateforme = (plateforme: string) => `À facturer par vous sur ${plateforme.trim()}`;
+
+/**
+ * « Facturé sur le logiciel, pas sur la plateforme » (bouton de la fiche du dossier) : la facture existe dans le logiciel
+ * et l'opticien la facturera lui-même sur le portail de la plateforme ; le travail continue dans la liste « À facturer
+ * sur les plateformes ». Les missions de facturation ARRÊTÉES de ce dossier sont réglées comme « C'est réglé »
+ * (`donnees.reglee = { par: "facture", le, facture, plateforme }` fusionné, statut inchangé et revérifié au moment
+ * d'écrire, tâches fermées avec la raison « À facturer par vous sur <plateforme> », attente de document libérée, étape
+ * du parcours confirmée). Jamais une mission en cours, en attente ou à valider ; jamais une mission déjà réglée. La
+ * règle « facture entièrement faite » (factureFaitePour) ne change pas : seul ce bouton règle ainsi. Une erreur de
+ * lecture ne marque rien. Rend le nombre de missions réglées.
+ */
+export async function reglerMissionsFacturationSurPlateforme(db: SupabaseClient, ownerId: string, dossierId: string,
+  f: { numero: string; plateforme: string }, quand = new Date()): Promise<number> {
+  const numero = f.numero.trim(), plateforme = f.plateforme.trim();
+  if (!numero || !plateforme) return 0;
+  try {
+    const { data: missions, error } = await db.from("missions").select("id, type, titre, statut, donnees, created_at, updated_at")
+      .eq("owner_id", ownerId).eq("dossier_id", dossierId).in("statut", [...STATUTS_ARRETES]);
+    if (error || !missions?.length) return 0;
+    let marquees = 0;
+    for (const m of missions as { id: string; type: string; titre: string; statut: string; donnees: unknown; updated_at?: string | null }[]) {
+      if (!(STATUTS_ARRETES as readonly string[]).includes(m.statut) || dejaReglee(m) || !estMissionFacturation(m)) continue;
+      const { data: faite } = await db.from("missions")
+        .update({ donnees: donneesAvecReglee(m.donnees, { par: "facture", le: quand.toISOString(), facture: numero, plateforme }) })
+        .eq("id", m.id).eq("owner_id", ownerId).eq("statut", m.statut).select("id");
+      if (!faite?.length) continue;
+      marquees++;
+      await fermerTachesDeMission(db, ownerId, m.id, raisonFactureSurPlateforme(plateforme));
+      // La facture existe dans le logiciel : un dossier qui attendait un document pour cette mission passe « Facturé »
       await libererAttente(db, ownerId, dossierId, m.id, (avant) => (ETAPES_AVANT_FACTURE.includes(avant) ? "facture" : avant));
       await confirmerEtape(db, ownerId, dossierId, m.id);
     }
