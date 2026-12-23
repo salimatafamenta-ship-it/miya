@@ -19,7 +19,10 @@ import { PARCOURS } from "./departs";
 import { numeroValable } from "./robot-resultat";
 import { numeroDuResultat } from "./numero-resultat";
 import { regleDeMission, valeursPortail, type ValeursPortail } from "./facturation-portail";
-import { enEuros, montantsPourFacture, partMutuelleDeFacture, RAISONS_A_COMPLETER, type MontantsRetenus, type RaisonACompleter } from "./montants-facture";
+import {
+  controleFactureSaisie, enEuros, montantsDeLaFiche, montantsPourFacture, partMutuelleDeFacture, RAISONS_A_COMPLETER, type MontantsRetenus,
+  type PartsAReprendre, type RaisonACompleter,
+} from "./montants-facture";
 
 /** Étapes du dossier qui précèdent la facture (même liste que lib/facture-emission.ts, qui la réexporte). */
 export const ETAPES_AVANT_FACTURE = ["processus", "pec_a_faire", "devis", "commande", "a_facturer"];
@@ -353,9 +356,24 @@ export const MONTANT_A_COMPLETER = "Montant à compléter";
 
 /**
  * Une part (Sécu, mutuelle, reste client) que personne n'a saisie sur une facture faite dans le logiciel : la base y
- * met 0, Miya affiche un tiret plutôt qu'un « 0,00 € » qui aurait l'air connu.
+ * met 0, Miya affiche un tiret plutôt qu'un « 0,00 € » qui aurait l'air connu. Une part reprise de la facture ou de la
+ * fiche du dossier (`details.parts_connues`, avec `cle`) est connue, même à 0 : « 0,00 € ».
  */
-export const partInconnue = (details: unknown, valeur: unknown) => objet(details).source === "logiciel" && !(Number(valeur) > 0);
+export const partInconnue = (details: unknown, valeur: unknown, cle?: ColonnePart) =>
+  objet(details).source === "logiciel" && !(Number(valeur) > 0) && !(cle && partsConnuesDe(details).includes(cle));
+
+/** Les colonnes des parts d'une facture. */
+export type ColonnePart = "part_mutuelle" | "part_secu" | "reste_a_charge";
+const COLONNES_PARTS: readonly ColonnePart[] = ["part_mutuelle", "part_secu", "reste_a_charge"];
+
+/** Les parts reprises de la facture ou de la fiche et écrites dans leur colonne (`details.parts_connues`). */
+export const partsConnuesDe = (details: unknown): ColonnePart[] => {
+  const v = objet(details).parts_connues;
+  return Array.isArray(v) ? COLONNES_PARTS.filter((c) => v.includes(c)) : [];
+};
+
+/** Les colonnes de parts écrites (valeur connue, même 0), dans l'ordre des colonnes. */
+const partsConnues = (ecrites: Partial<Record<ColonnePart, number | null>>): ColonnePart[] => COLONNES_PARTS.filter((c) => ecrites[c] != null);
 
 /** Montant saisi par l'opticien (« 120 », « 120,50 », « 1 200,00 € ») ; vide → null ; illisible ou négatif → NaN. */
 export function montantSaisi(v: unknown): number | null {
@@ -409,7 +427,7 @@ export function ligneFactureLogiciel(ownerId: string, f: FactureLogiciel, client
       ...(montant == null ? { montant_a_completer: true } : {}),
       // Pourquoi il reste à compléter (page Factures), ou d'où viennent les montants
       ...(montant == null && f.raison ? { montant_raison: f.raison } : {}),
-      ...(montant != null && f.montantsDe ? { montants_de: f.montantsDe } : {}),
+      ...(montant != null && f.montantsDe ? { montants_de: f.montantsDe, parts_connues: partsConnues({ part_mutuelle: mutuelle, part_secu: secu, reste_a_charge: reste }) } : {}),
       envoi_mutuelle: f.envoyeeLe ? "envoyee" : "a_faire",
       ...(f.envoyeeLe ? { envoyee_le: f.envoyeeLe } : {}),
       ...(f.portail ? { transmission: "portail_opticien", portail: f.portail } : {}),
@@ -523,22 +541,23 @@ export async function retrouverFacturesLogiciel(db: SupabaseClient, ownerId: str
   // repris de la fiche du dossier ; facture à enregistrer, ou facture déjà enregistrée dont le montant reste à compléter
   const champs = await champsDesDossiers(db, ownerId, [...retrouvees, ...envois.filter((e) => montantACompleter(e.details))]);
   const missionDe = new Map(missions.map((m) => [m.id, m]));
-  const montantsDe = (x: { ownerId: string; dossierId: string; missionId: string }, partMutuelle?: unknown) => {
+  // Part mutuelle déjà connue : la colonne de la facture, ou le montant pris en charge à saisir sur le portail
+  const montantsDe = (x: { ownerId: string; dossierId: string; missionId: string }, connue: { part_mutuelle?: unknown; details?: unknown }) => {
     const m = missionDe.get(x.missionId);
     return montantsPourFacture({ resultat: m?.resultat, champs: champs.get(`${x.ownerId}|${x.dossierId}`) ?? null,
-      debut: m?.created_at ?? null, partMutuelleConnue: partMutuelleDeFacture({ part_mutuelle: partMutuelle }) });
+      debut: m?.created_at ?? null, partMutuelleConnue: partMutuelleDeFacture(connue) });
   };
   let enregistrees = 0;
   for (const r of retrouvees) {
     const e = await enregistrerFactureLogiciel(db, r.ownerId, {
       dossierId: r.dossierId, numero: r.numero, date: r.date, missionId: r.missionId, par: "robot", portail: r.portail ?? null,
       ...(r.envoyeeLe ? { envoyeeLe: r.envoyeeLe } : {}),
-      ...montantsAEnregistrer(montantsDe(r)),
+      ...montantsAEnregistrer(montantsDe(r, { details: { portail: r.portail ?? null } })),
     });
     if (e.ok) enregistrees++;
   }
   for (const e of envois) {
-    if (await enregistrerEnvoiParMiya(db, e, montantACompleter(e.details) ? montantsDe(e, e.partMutuelle) : null)) enregistrees++;
+    if (await enregistrerEnvoiParMiya(db, e, montantACompleter(e.details) ? montantsDe(e, { part_mutuelle: e.partMutuelle, details: e.details }) : null)) enregistrees++;
   }
   return enregistrees;
 }
@@ -738,8 +757,9 @@ export function colonnesCompletees(details: unknown, m: MontantsAEcrire):
   const { montant_a_completer: _a, montant_raison: _r, ...reste } = objet(details);
   const part = (v: number | null | undefined) => (v != null && Number.isFinite(v) && v >= 0 && v <= total ? v : null);
   const mutuelle = part(m.partMutuelle), secu = part(m.partSecu), client = part(m.resteACharge);
+  const connues = partsConnues({ part_mutuelle: mutuelle, part_secu: secu, reste_a_charge: client });
   return {
-    details: { ...reste, ...(m.montantsDe ? { montants_de: m.montantsDe } : {}) }, montant_ttc: total,
+    details: { ...reste, ...(m.montantsDe ? { montants_de: m.montantsDe, parts_connues: connues } : {}) }, montant_ttc: total,
     ...(mutuelle != null ? { part_mutuelle: mutuelle } : {}), ...(secu != null ? { part_secu: secu } : {}), ...(client != null ? { reste_a_charge: client } : {}),
   };
 }
@@ -864,6 +884,105 @@ export async function completerMontantsFactures(db: SupabaseClient, ownerId: str
     completees++;
   }
   return completees;
+}
+
+// ---------------------------------------------------------------- Factures enregistrées par l'opticien avec leur montant (23/12)
+
+/**
+ * Une facture « faite dans le logiciel » enregistrée par l'opticien avec son montant, que le passage contrôle contre la
+ * fiche du dossier (controleFactureSaisie) : ni payée, ni annulée, ni brouillon, ni « Montant à compléter ».
+ */
+export function factureSaisieAControler(f: FactureACompleter): boolean {
+  const d = objet(f.details);
+  return !!f.id && !!f.dossier_id && STATUTS_MONTANT_COMPLETABLE.includes(f.statut) && d.source === "logiciel"
+    && d.enregistree_par === "opticien" && !montantACompleter(d) && Number(f.montant_ttc) > 0;
+}
+
+/** Les clés de l'écart avec la fiche notées sur la facture (page Factures, ecartAVerifier). */
+const CLES_ECART = ["ecart_dossier_total", "ecart_dossier_mutuelle"] as const;
+const enTexte = (n: number | undefined) => (n == null ? undefined : n.toFixed(2));
+
+/**
+ * La mise à jour d'une facture enregistrée par l'opticien avec son montant (factureSaisieAControler), d'après le
+ * contrôle de la fiche (controleFactureSaisie) :
+ * - écart (total ou part mutuelle différents de la fiche) : noté dans les détails, avec une note la première fois ;
+ *   aucun montant n'est changé ;
+ * - parts à reprendre : la part Sécu et le reste à charge restés à 0, notés connus, avec une note ;
+ * - écart noté qui n'existe plus : retiré.
+ * Le total et la part mutuelle de la facture ne sont jamais écrits. null : rien à écrire.
+ */
+export function majFactureSaisie(f: FactureACompleter, controle: ReturnType<typeof controleFactureSaisie>):
+  { maj: { details: Record<string, unknown> } & PartsAReprendre; note: string | null; parts: (keyof PartsAReprendre)[] } | null {
+  if (!factureSaisieAControler(f)) return null;
+  const d = objet(f.details);
+  const { ecart_dossier_total: _t, ecart_dossier_mutuelle: _m, ...sansEcart } = d;
+  const ecartNote = CLES_ECART.some((c) => d[c] != null);
+  if (controle?.ecart) {
+    const voulu = { ecart_dossier_total: enTexte(controle.ecart.montantTtc), ecart_dossier_mutuelle: enTexte(controle.ecart.partMutuelle) };
+    if (CLES_ECART.every((c) => (d[c] ?? undefined) === voulu[c])) return null;
+    const ecrit = Object.fromEntries(Object.entries(voulu).filter(([, v]) => v != null));
+    const total = controle.ecart.montantTtc, mutuelle = controle.ecart.partMutuelle;
+    const dit = [total != null ? `le total saisi (${enEuros(Number(f.montant_ttc))}) n'est pas celui de la fiche du dossier (${enEuros(total)})` : "",
+      mutuelle != null ? `la part mutuelle saisie (${enEuros(Number(f.part_mutuelle))}) n'est pas celle de la fiche du dossier (${enEuros(mutuelle)})` : ""]
+      .filter(Boolean).join(", et ");
+    return { maj: { details: { ...sansEcart, ...ecrit } }, parts: [],
+      note: ecartNote ? null : `Facture n°${f.numero} : ${dit}. À vérifier dans votre logiciel et dans la fiche du dossier ; Miya ne modifie pas un montant que vous avez saisi.` };
+  }
+  const parts = (Object.keys(controle?.parts ?? {}) as (keyof PartsAReprendre)[]);
+  if (parts.length && controle) {
+    const connues = [...new Set([...partsConnuesDe(d), ...parts])];
+    const dits = parts.map((c) => `${c === "part_secu" ? "part Sécu" : "reste à charge"} ${enEuros(controle.parts[c] as number)}`).join(" et ");
+    return { maj: { ...controle.parts, details: { ...sansEcart, parts_connues: COLONNES_PARTS.filter((c) => connues.includes(c)), parts_de: "dossier" } }, parts,
+      note: `Facture n°${f.numero} : ${dits} repris de la fiche du dossier (même total et même part mutuelle que la facture).` };
+  }
+  return ecartNote ? { maj: { details: sansEcart }, parts: [], note: null } : null;
+}
+
+/** Les clés de `details` relues au moment d'écrire une facture saisie : un envoi ou un autre passage entre-temps → rien. */
+const ETAT_LU_SAISIE = ["envoi_mutuelle", "envoyee_le", "transmission", ...CLES_ECART];
+
+/**
+ * Factures enregistrées par l'opticien avec leur montant : la part Sécu et le reste à charge restés à 0 sont repris de
+ * la fiche du dossier quand elle dit exactement le même total et la même part mutuelle ; un écart avec la fiche est
+ * signalé (page Factures, note dans la conversation). Jamais le total ni la part mutuelle saisis. Même passage que
+ * completerMontantsFactures ; chaque lecture et écriture reste dans le magasin de la facture ; la mise à jour exige
+ * l'état lu (mêmes montants, même statut, même envoi, même écart noté). Rend le nombre de factures mises à jour.
+ */
+export async function controlerFacturesSaisies(db: SupabaseClient, ownerId: string | null, dossierId?: string | null): Promise<number> {
+  let q = db.from("factures")
+    .select("id, owner_id, dossier_id, numero, statut, montant_ttc, part_mutuelle, part_secu, reste_a_charge, montant_paye, created_at, details")
+    .eq("details->>source", "logiciel").eq("details->>enregistree_par", "opticien").in("statut", STATUTS_MONTANT_COMPLETABLE)
+    .gt("montant_ttc", 0).not("dossier_id", "is", null)
+    // Seulement celles qui ont encore une part à 0 ou un écart noté (les autres n'ont plus rien à recevoir)
+    .or("part_secu.eq.0,reste_a_charge.eq.0,details->>ecart_dossier_total.not.is.null,details->>ecart_dossier_mutuelle.not.is.null");
+  if (ownerId) q = q.eq("owner_id", ownerId);
+  if (dossierId) q = q.eq("dossier_id", dossierId);
+  const { data, error } = await q.order("created_at", { ascending: false }).limit(200);
+  if (error || !Array.isArray(data)) return 0;
+  const factures = (data as FactureACompleter[]).filter((f) => f.owner_id && (!ownerId || f.owner_id === ownerId) && factureSaisieAControler(f));
+  if (!factures.length) return 0;
+  const champs = await champsDesDossiers(db, ownerId, factures.map((f) => ({ ownerId: f.owner_id as string, dossierId: f.dossier_id as string })));
+  let faites = 0;
+  for (const f of factures) {
+    const c = champs.get(`${f.owner_id}|${f.dossier_id}`);
+    // Fiche illisible : rien n'est affirmé (ni parts, ni écart, ni retrait d'un écart noté)
+    if (!c) continue;
+    // La fiche de la vente de cette facture (enregistrée par l'opticien : sa date situe sa vente)
+    const maj = majFactureSaisie(f, controleFactureSaisie(f, montantsDeLaFiche(c, { debut: f.created_at ?? null }), partsConnuesDe(f.details)));
+    if (!maj) continue;
+    const d = objet(f.details);
+    let qu = db.from("factures").update(maj.maj).eq("id", f.id).eq("owner_id", f.owner_id as string).eq("dossier_id", f.dossier_id as string)
+      .eq("statut", f.statut).eq("montant_ttc", f.montant_ttc as number).eq("part_mutuelle", (f.part_mutuelle ?? 0) as number)
+      .is("details->>montant_a_completer", null);
+    for (const cle of ETAT_LU_SAISIE) { const v = texte(d[cle]); qu = v ? qu.eq(`details->>${cle}`, v) : qu.is(`details->>${cle}`, null); }
+    // Une part reprise : seulement si elle est encore à 0
+    for (const p of maj.parts) qu = qu.eq(p, 0);
+    const { data: ecrite, error: ee } = await qu.select("id");
+    if (ee || !Array.isArray(ecrite) || !ecrite.length) continue;
+    faites++;
+    if (maj.note) await db.from("observations").insert({ owner_id: f.owner_id, dossier_id: f.dossier_id, auteur: "ia", agent_id: "robot", texte: maj.note });
+  }
+  return faites;
 }
 
 /** La note de la conversation quand Miya a envoyé elle-même une facture déjà enregistrée. */

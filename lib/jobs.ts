@@ -10,14 +10,16 @@ const aujourdhui = () => new Date().toISOString().slice(0, 10);
 
 /** Quotidien : passe les factures échues en retard et prépare les relances. */
 export async function jobRelances(db: SupabaseClient, ownerId: string) {
-  // Une facture pas encore envoyée à la mutuelle, ou au montant à compléter, n'a pas d'échéance : jamais en retard
+  // Une facture pas encore envoyée à la mutuelle, ou au montant à compléter, n'a pas d'échéance : jamais en retard.
+  // Une facture à 0,00 € (montant jamais renseigné, par exemple préparée par l'assistant facturation sans prix) n'est
+  // jamais en retard ni relancée : il n'y a rien à réclamer
   await db.from("factures").update({ statut: "en_retard" })
-    .eq("owner_id", ownerId).in("statut", ["emise", "payee_partiel"]).lt("echeance", aujourdhui())
+    .eq("owner_id", ownerId).in("statut", ["emise", "payee_partiel"]).lt("echeance", aujourdhui()).gt("montant_ttc", 0)
     .or("details->>envoi_mutuelle.is.null,details->>envoi_mutuelle.neq.a_faire");
 
   const { data: retards } = await db.from("factures")
     .select("id, numero, client_nom, montant_ttc, montant_paye")
-    .eq("owner_id", ownerId).eq("statut", "en_retard").limit(10);
+    .eq("owner_id", ownerId).eq("statut", "en_retard").gt("montant_ttc", 0).limit(10);
 
   for (const f of retards ?? []) {
     const { count } = await db.from("taches").select("id", { count: "exact", head: true })

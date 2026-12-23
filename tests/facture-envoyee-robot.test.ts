@@ -245,11 +245,12 @@ test("site : facture du robot envoyée sur la plateforme → « envoyée », mon
   }
 });
 
-/** « Changer de tâche » enregistré avant la mission : le total de 450 € (sans trace d'écriture) est celui de l'ancienne vente. */
+/** « Changer de tâche » enregistré avant la mission : le total de 450 €, noté avant lui, est celui de l'ancienne vente. */
 const CHANGEMENT = { vente: { id: "v2", le: "2026-12-22T08:30:00Z", depuis: "Devis" } };
+const NOTE_ANCIENNE_VENTE = [notePar("montant_total", "450", "2026-12-21T10:00:00Z")];
 
 test("site : total resté d'une autre vente (« Changer de tâche ») → « envoyée », mais montant à compléter, sans échéance ni relance", async () => {
-  const { db, appels } = base({ montants: { data: [champsLus("450", null, [], CHANGEMENT)] } });
+  const { db, appels } = base({ montants: { data: [champsLus("450", null, NOTE_ANCIENNE_VENTE, CHANGEMENT)] } });
   assert.equal(await retrouverFacturesLogiciel(db, "o1", "d1"), 1);
   const ligne = ligneDe(appels);
   assert.equal("montant_ttc" in ligne, false);
@@ -258,6 +259,27 @@ test("site : total resté d'une autre vente (« Changer de tâche ») → « env
   assert.equal(ligne.echeance, null);
   assert.equal(ligne.details.montant_raison, "autre_vente");
   assert.equal(noteDe(appels), "Facture n°5501 faite dans le logiciel et envoyée à la mutuelle le 22/12/2026, enregistrée dans Miya. Montant à compléter (montants d'une autre vente).");
+  // Le même total sans aucune trace d'écriture : sa vente est inconnue, rien n'est affirmé non plus
+  const sansTrace = base({ montants: { data: [champsLus("450", null, [], CHANGEMENT)] } });
+  assert.equal(await retrouverFacturesLogiciel(sansTrace.db, "o1", "d1"), 1);
+  assert.equal("montant_ttc" in ligneDe(sansTrace.appels), false);
+  assert.equal(ligneDe(sansTrace.appels).details.montant_raison, "non_dates");
+  assert.equal(noteDe(sansTrace.appels), "Facture n°5501 faite dans le logiciel et envoyée à la mutuelle le 22/12/2026, enregistrée dans Miya. Montant à compléter (montants non datés depuis le changement de vente).");
+});
+
+test("site : montants lus sur la facture contredits par le montant pris en charge à saisir sur le portail → pas repris", async () => {
+  // Plateforme facturée par l'opticien : la part mutuelle à saisir sur le portail est connue (200 €) ; le robot rend
+  // une part mutuelle de 20 € (parts inversées) et la fiche n'a aucun montant : rien n'est repris
+  const regle = { par: "opticien", plateforme: "Plateforme Exemple", noms: ["Plateforme Exemple"] };
+  const lus = mission({ resume: "Facture n°5501 faite dans MyEasy. Montant pris en charge : 200,00 €.", facture_envoyee: undefined,
+    montants_facture: { total_ttc: 300, part_mutuelle: 20, part_secu: 200, reste_a_charge: 80 } }, { facturation_portail: regle });
+  const { db, appels } = base({ missions: [lus], montants: { data: [champsLus(null, null, [])] } });
+  assert.equal(await retrouverFacturesLogiciel(db, "o1", "d1"), 1);
+  const ligne = ligneDe(appels);
+  assert.equal((ligne.details.portail as { montant: number }).montant, 200);
+  assert.equal("montant_ttc" in ligne, false);
+  assert.equal(ligne.details.montant_a_completer, true);
+  assert.equal(ligne.details.montant_raison, "incoherents");
 });
 
 test("site : passage horaire (tous les magasins) → montants lus seulement pour le magasin de la facture", async () => {
@@ -400,7 +422,7 @@ test("site : facture déjà passée « envoyée » entre-temps ou montant inconn
   assert.equal(await retrouverFacturesLogiciel(deja.db, "o1", "d1"), 0);
   assert.deepEqual(notes(deja.appels), []);
   // Total resté d'une autre vente : envoyée, montant toujours à compléter, pas d'échéance
-  const ancien = base({ missions: [relancee()], factures: [factureAFaire()], montants: { data: [champsLus("450", null, [], { vente: { le: "2026-12-21T08:00:00Z" } })] } });
+  const ancien = base({ missions: [relancee()], factures: [factureAFaire()], montants: { data: [champsLus("450", null, [notePar("montant_total", "450", "2026-12-20T10:00:00Z")], { vente: { le: "2026-12-21T08:00:00Z" } })] } });
   assert.equal(await retrouverFacturesLogiciel(ancien.db, "o1", "d1"), 1);
   const v = ancien.appels.find((a) => a.table === "factures" && a.op === "update")!.valeur as { details: Record<string, unknown>; echeance: string | null };
   assert.equal(v.details.envoi_mutuelle, "envoyee");

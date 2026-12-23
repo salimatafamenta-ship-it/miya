@@ -40,7 +40,11 @@ test("robot : montants rendus lus prudemment (nombre ou texte, au centime, jamai
   assert.equal(montantRendu(380.5), 380.5);
   assert.equal(montantRendu("380,50"), 380.5);
   assert.equal(montantRendu("1 234,56 €"), 1234.56);
-  assert.equal(montantRendu("380.505"), 380.51);
+  assert.equal(montantRendu("12.3456"), 12.35);
+  // Points par groupes de trois chiffres : des milliers, comme dans la fiche du dossier (lireNombre)
+  assert.equal(montantRendu("1.250"), 1250);
+  assert.equal(montantRendu("1.250,50"), 1250.5);
+  assert.equal(montantRendu("12.50"), 12.5);
   for (const v of [-3, "-3", "douze", "", null, undefined, Number.NaN, {}, true]) assert.equal(montantRendu(v), null, String(v));
   assert.deepEqual(montantsFactureRendus({ total_ttc: 420, part_mutuelle: "380,50", part_secu: 9.5, reste_a_charge: null }),
     { total_ttc: 420, part_mutuelle: 380.5, part_secu: 9.5, reste_a_charge: null });
@@ -107,9 +111,10 @@ test("montants (b) : la fiche du dossier, quelle que soit la date d'écriture (v
 
 test("montants (b) : « Changer de tâche » après leur écriture, sans nouvelle écriture → « montants d'une autre vente »", () => {
   const changement = { vente: { changement: { id: "v2", le: "2026-12-20T10:00:00Z", depuis: "Devis" } } };
-  // Montants sans trace (ancienne vente), facture faite après le changement
+  // Montants sans aucune trace d'écriture et un changement : leur vente est inconnue, rien n'est affirmé
+  // (tests/montants-facture-controles.test.ts : quelle que soit la facture du dossier)
   const r = montantsDeLaFiche({ ...FICHE, ...changement }, { debut: "2026-12-22T09:00:00Z" });
-  assert.ok("raison" in r && r.raison === "autre_vente");
+  assert.ok("raison" in r && r.raison === "non_dates");
   // Notés avant le changement : même chose
   assert.equal((montantsDeLaFiche({ ...FICHE, ...changement, historique_champs: ecritesLe("2026-12-19T10:00:00Z") }, { debut: "2026-12-22T09:00:00Z" }) as { raison?: string }).raison, "autre_vente");
   // Écrits de nouveau après le changement (par Miya ou par l'opticien) : repris
@@ -120,9 +125,9 @@ test("montants (b) : « Changer de tâche » après leur écriture, sans nouvell
   // Un seul montant resté de l'ancienne vente suffit
   const melange = [...ecritesLe("2026-12-21T10:00:00Z").filter((h) => h.cle !== "part_secu"), note("part_secu", "9,50", "2026-12-19T10:00:00Z")];
   assert.equal((montantsDeLaFiche({ ...FICHE, ...changement, historique_champs: melange }, { debut: "2026-12-22T09:00:00Z" }) as { raison?: string }).raison, "autre_vente");
-  // Une lecture gardée de côté (l'opticien avait mis autre chose) n'est pas une écriture
+  // Une lecture gardée de côté (l'opticien avait mis autre chose) n'est pas une écriture : sans autre trace, non datés
   const gardees = ecritesLe("2026-12-21T10:00:00Z").map((h) => ({ ...h, gardee: true }));
-  assert.equal((montantsDeLaFiche({ ...FICHE, ...changement, historique_champs: gardees }, { debut: "2026-12-22T09:00:00Z" }) as { raison?: string }).raison, "autre_vente");
+  assert.equal((montantsDeLaFiche({ ...FICHE, ...changement, historique_champs: gardees }, { debut: "2026-12-22T09:00:00Z" }) as { raison?: string }).raison, "non_dates");
   // Facture de l'ancienne vente (mission d'avant le changement), montants de cette même vente : repris ; montants
   // réécrits pour la nouvelle vente : pas pour cette facture
   assert.equal("montants" in montantsDeLaFiche({ ...FICHE, ...changement, historique_champs: ecritesLe("2026-12-19T10:00:00Z") }, { debut: "2026-12-18T09:00:00Z" }), true);
@@ -159,9 +164,15 @@ test("montants (b) : incohérents → à compléter (parts très différentes du
 });
 
 test("montants : (a) avant (b) ; fiche illisible et rien de lu → aucune raison affirmée", () => {
+  // Lus sur la facture et d'accord avec la fiche : (a), qui peut avoir plus de parts que la fiche
+  assert.deepEqual(montantsPourFacture({ resultat: { montants_facture: { total_ttc: 420, part_mutuelle: 380.5, part_secu: 9.5, reste_a_charge: 30 } }, champs: { montant_total: "420" } }),
+    { montants: MONTANTS, source: "facture" });
+  // Fiche sans montant : (a) seul
   const lus = { montants_facture: { total_ttc: 410, part_mutuelle: 370.5, part_secu: 9.5, reste_a_charge: 30 } };
-  assert.deepEqual(montantsPourFacture({ resultat: lus, champs: FICHE }),
+  assert.deepEqual(montantsPourFacture({ resultat: lus, champs: {} }),
     { montants: { montantTtc: 410, partMutuelle: 370.5, partSecu: 9.5, resteACharge: 30 }, source: "facture" });
+  // Lus mais contredits par la fiche (total 410 lu, 420 dans la fiche valable) : la fiche (tests/montants-facture-controles.test.ts)
+  assert.deepEqual(montantsPourFacture({ resultat: lus, champs: FICHE }), { montants: MONTANTS, source: "dossier" });
   // Lus mais incohérents : la fiche prend le relais
   assert.deepEqual(montantsPourFacture({ resultat: { montants_facture: { total_ttc: 410, part_mutuelle: 900 } }, champs: FICHE }), { montants: MONTANTS, source: "dossier" });
   // Le montant accordé rendu par la mission contrôle la fiche
@@ -351,11 +362,14 @@ test("passage : la facture se complète avec la fiche du dossier, une seule écr
 });
 
 test("passage : montants lus sur la facture par la mission avant la fiche ; montant accordé contraire → à compléter", async () => {
-  const lus = base({ missions: { data: [{ id: "m1", owner_id: "o1", created_at: "2026-12-22T09:00:00Z", etat_envoi: "envoye",
-    montants_facture: { total_ttc: 410, part_mutuelle: 370.5, part_secu: 9.5, reste_a_charge: 30 } }] } });
+  // Fiche avec le seul total : les parts lues sur la facture complètent la facture
+  const lus = base({ missions: { data: [{ id: "m1", owner_id: "o1", created_at: "2026-12-22T09:00:00Z", etat_envoi: "envoye", montant_accorde: 380.5,
+    montants_facture: { total_ttc: 420, part_mutuelle: 380.5, part_secu: 9.5, reste_a_charge: 30 } }] },
+    dossiers: { data: [{ id: "d1", owner_id: "o1", montant_total: "420" }] } });
   assert.equal(await completerMontantsFactures(lus.db, "o1"), 1);
   const v = majs(lus.appels)[0].valeur as Record<string, unknown> & { details: Record<string, unknown> };
-  assert.equal(v.montant_ttc, 410);
+  assert.equal(v.montant_ttc, 420);
+  assert.equal(v.part_secu, 9.5);
   assert.equal(v.details.montants_de, "facture");
   const contraire = base({ missions: { data: [{ id: "m1", owner_id: "o1", created_at: "2026-12-22T09:00:00Z", montant_accorde: 350 }] } });
   assert.equal(await completerMontantsFactures(contraire.db, "o1"), 0);
@@ -449,7 +463,8 @@ test("page Factures : passage avant la lecture, « Montant à compléter » avec
   assert.equal(raisonACompleter({ montant_raison: "autre_vente" }), "montants d'une autre vente");
   assert.equal(raisonACompleter({ montant_raison: "inconnue" }), "");
   assert.equal(raisonACompleter(null), "");
-  assert.deepEqual(Object.keys(RAISONS_A_COMPLETER).sort(), ["aucun_montant", "autre_vente", "incoherents", "sans_total"]);
+  assert.deepEqual(Object.keys(RAISONS_A_COMPLETER).sort(), ["aucun_montant", "autre_vente", "incoherents", "non_dates", "sans_total"]);
+  assert.equal(raisonACompleter({ montant_raison: "non_dates" }), "montants non datés depuis le changement de vente");
   // Le moyen de compléter à la main reste celui de la fiche : les champs « Vente et facture » (section Facturation)
   const dossier = lire("app/espace/dossiers/[id]/page.tsx");
   assert.match(dossier, /id="facturation"/);

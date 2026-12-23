@@ -35,13 +35,17 @@ export const CONSIGNE_MONTANTS_FACTURE =
   "mets null pour une part qui n'y figure pas, et montants_facture = null si tu n'as pas pu lire la facture. Le montant accordé " +
   "de la prise en charge n'est pas le total de la facture.";
 
-/** Un montant rendu par le robot (nombre, ou texte « 259,91 » / « 259.91 € ») : positif ou nul, au centime ; sinon null. */
+/**
+ * Un montant rendu par le robot ou écrit dans la fiche (nombre, ou texte « 259,91 » / « 259.91 € ») : positif ou nul, au
+ * centime ; sinon null. Même lecture que la fiche du dossier (lireNombre, lib/champs-dossier.ts) : la virgule est la
+ * décimale, et des points par groupes de trois chiffres séparent les milliers (« 1.250 » = 1 250 €, jamais 1,25 €).
+ */
 export function montantRendu(v: unknown): number | null {
   let n: number;
   if (typeof v === "number") n = v;
   else if (typeof v === "string") {
     const brut = v.replace(/[\s\u00a0\u202f€]/g, "");
-    const s = brut.includes(",") ? brut.replace(/\./g, "").replace(",", ".") : brut;
+    const s = brut.includes(",") || /^\d{1,3}(\.\d{3})+$/.test(brut) ? brut.replace(/\./g, "").replace(",", ".") : brut;
     if (!/^\d+(\.\d+)?$/.test(s)) return null;
     n = Number(s);
   } else return null;

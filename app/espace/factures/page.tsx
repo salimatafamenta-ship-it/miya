@@ -4,7 +4,7 @@ import { requireUser } from "@/lib/supabase/server";
 import { ajouterPaiement } from "../actions";
 import { factureNonEnvoyee, MONTANT_A_COMPLETER, montantACompleter, partInconnue, plateformeAFacturer } from "@/lib/facture-logiciel";
 import { confirmerFacturesEmises } from "@/lib/facture-emission";
-import { raisonACompleter } from "@/lib/montants-facture";
+import { ecartAVerifier, raisonACompleter } from "@/lib/montants-facture";
 import "./factures.css";
 
 const euros = (n: number) => Number(n).toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
@@ -85,11 +85,19 @@ export default async function FacturesPage() {
                     </td><td className="montant">—</td>
                     <td className="montant">{Number(f.part_mutuelle) > 0 ? euros(f.part_mutuelle) : "—"}</td><td className="montant">—</td>
                   </> : <>
-                    {/* Facture faite dans le logiciel : les parts que personne n'a saisies restent en tiret */}
-                    <td className="montant">{euros(f.montant_ttc)}</td>
-                    <td className="montant">{partInconnue(f.details, f.part_secu) ? "—" : euros(f.part_secu)}</td>
-                    <td className="montant">{partInconnue(f.details, f.part_mutuelle) ? "—" : euros(f.part_mutuelle)}</td>
-                    <td className="montant">{partInconnue(f.details, f.reste_a_charge) ? "—" : euros(f.reste_a_charge)}</td>
+                    {/* Montant saisi par l'opticien différent de la fiche du dossier : signalé, jamais corrigé à sa place */}
+                    {ecartAVerifier(f.details) ? (
+                      <td className="montant facture-a-completer">
+                        <span>{euros(f.montant_ttc)}</span>
+                        <small className="muted">{ecartAVerifier(f.details)}</small>
+                        {f.dossier_id && <Link href={`/espace/dossiers/${f.dossier_id}#facturation`}>Voir le dossier</Link>}
+                      </td>
+                    ) : <td className="montant">{euros(f.montant_ttc)}</td>}
+                    {/* Facture faite dans le logiciel : les parts que personne n'a saisies restent en tiret ; une part reprise
+                        de la facture ou de la fiche du dossier s'affiche, même à 0,00 € */}
+                    <td className="montant">{partInconnue(f.details, f.part_secu, "part_secu") ? "—" : euros(f.part_secu)}</td>
+                    <td className="montant">{partInconnue(f.details, f.part_mutuelle, "part_mutuelle") ? "—" : euros(f.part_mutuelle)}</td>
+                    <td className="montant">{partInconnue(f.details, f.reste_a_charge, "reste_a_charge") ? "—" : euros(f.reste_a_charge)}</td>
                   </>}
                   <td className="montant">{euros(f.montant_paye)}</td>
                   <td><span className={`chip ${TON[f.statut] ?? ""}`}>{plateformeAFacturer(f) ? `À facturer sur ${plateformeAFacturer(f)}` : f.statut === "emise" && factureNonEnvoyee([f]) ? "Pas encore envoyée" : STATUTS[f.statut] ?? f.statut}</span></td>
