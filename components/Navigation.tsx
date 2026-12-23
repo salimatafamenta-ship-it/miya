@@ -46,11 +46,11 @@ function avecFormulaires(groupes: GroupeNav[]): GroupeNav[] {
 
 /**
  * « À facturer sur les plateformes » (factures faites dans le logiciel, à facturer par l'opticien sur le site de la
- * plateforme) : dans « Mon quotidien » du magasin, juste après « Dossiers », seulement s'il y a des dossiers en attente.
+ * plateforme) : dans « Mon quotidien » du magasin, juste après « Dossiers », toujours visible (23/12 : l'opticienne
+ * ne la trouvait pas quand la liste était vide) ; le nombre de dossiers en attente s'affiche en pastille.
  */
 const A_FACTURER_PLATEFORMES = "/espace/facturer-plateformes";
-function avecAFacturer(groupes: GroupeNav[], nombre: number, surLaPage: boolean): GroupeNav[] {
-  if (!nombre && !surLaPage) return groupes;
+function avecAFacturer(groupes: GroupeNav[], nombre: number): GroupeNav[] {
   const entree: LienNav = { href: A_FACTURER_PLATEFORMES, label: "À facturer sur les plateformes", icone: "factures",
     ...(nombre ? { badge: nombre, badgeLibelle: `${nombre} dossier${nombre > 1 ? "s" : ""} à facturer` } : {}) };
   return groupes.map((g) => {
@@ -257,7 +257,7 @@ export function Navigation({ sousTitre, bouton, groupes, raccourcis, conversatio
               <Icone nom={bouton.icone} /><span className="nav-libelle">{bouton.label}</span>
             </Link>
           )}
-          {avecAFacturer(avecFormulaires(groupes), aFacturer, chemin.startsWith(A_FACTURER_PLATEFORMES)).map((g, i) => {
+          {avecAFacturer(avecFormulaires(groupes), aFacturer).map((g, i) => {
             const cle = g.titre ?? `g${i}`;
             const replie = !!replies[cle];
             return (
