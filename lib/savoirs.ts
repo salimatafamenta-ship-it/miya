@@ -20,6 +20,7 @@ import { estChoixVente, type ChoixVente } from "@/lib/vente";
 import { missionEnCoursDuDossier } from "@/lib/missions";
 import { autresAvecMessagerie } from "@/lib/messagerie-mission";
 import { CONSIGNE_A_FORMER } from "@/lib/tache-confier";
+import { pasAvantALaCreation } from "@/lib/depart-a-la-creation";
 
 type Savoir = { id: string; titre: string; procedure: string; acces_id: string | null };
 
@@ -309,6 +310,9 @@ export async function missionDepuisSavoir(
   const donneesFacture = { savoir_faire_id: sf.id, ...(choixVente ? { vente: choixVente } : {}) };
   const portail = missionQuiFacture({ type: "executer_savoir_faire", titre: sf.titre, donnees: donneesFacture })
     ? regleFacturationPortail(noms, (await chargerFacturationPortail(db)) ?? []) : null;
+  const statut = garde ? garde.statut : "en_attente";
+  // Vente confiée à Miya : le délai du magasin est posé dès l'insertion, le robot ne peut pas la prendre avant
+  const pasAvant = pasAvantALaCreation({ origine, statut, vente: choixVente, parametres, maintenant: new Date() });
   const { data, error } = await db.from("missions").insert({
     ...(options.id ? { id: options.id } : {}),
     owner_id: ownerId, acces_id: sf.acces_id, autres_acces_ids: autres, type: "executer_savoir_faire", dossier_id: dossierId,
@@ -320,8 +324,8 @@ export async function missionDepuisSavoir(
     }), portail), apprendre?.sites ?? [], apprendre?.fiches),
     donnees: { savoir_faire_id: sf.id, origine, ...(choixVente ? { vente: choixVente } : {}), ...(complete?.versions.length ? { versions: complete.versions } : {}),
       ...(portail ? { facturation_portail: portail } : {}), ...(apprendre?.sites.length ? { sites_a_apprendre: apprendre.sites } : {}),
-      ...(options.aFormer ? { a_former: true } : {}) },
-    statut: garde ? garde.statut : "en_attente",
+      ...(options.aFormer ? { a_former: true } : {}), ...(pasAvant ? { pas_avant: pasAvant } : {}) },
+    statut,
   }).select("id").single();
   // Deux clics sur la même étape : la mission existe déjà sous cet identifiant, c'est elle qui est suivie
   if (error?.code === "23505" && options.id) return options.id;
