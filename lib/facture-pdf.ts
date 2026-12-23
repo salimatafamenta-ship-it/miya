@@ -64,10 +64,11 @@ export function estPdf(doc: { nom?: string | null; type?: string | null }): bool
  * Un document de la mission (ou du dossier) est-il la facture ? Un PDF gardé depuis le logiciel pour cette mission
  * (idsLogiciel), ou un PDF que la fiche du dossier range comme « Facture » d'après son nom.
  */
-export function estFacture(doc: { id: string; nom: string; type?: string | null }, idsLogiciel: ReadonlySet<string>): boolean {
+export function estFacture(doc: { id: string; nom: string; type?: string | null; genre?: string | null }, idsLogiciel: ReadonlySet<string>): boolean {
   if (!estPdf(doc)) return false;
-  // « Facture_5409.pdf », « facture-mutuelle.pdf » : le tiret bas colle au mot, on le lit comme une espace
-  return idsLogiciel.has(doc.id) || classerDocument({ nom: String(doc.nom ?? "").replace(/_+/g, " ") }).genre === "Facture";
+  // Genre enregistré (documents rangés depuis le 23/12), sinon le nom : « Facture_5409.pdf », « facture-mutuelle.pdf »
+  // (le tiret bas colle au mot, on le lit comme une espace), « MARTIN SOPHIE FACTURE 5448 LUNETTES 2026.pdf »
+  return idsLogiciel.has(doc.id) || classerDocument({ nom: String(doc.nom ?? "").replace(/_+/g, " "), genre: doc.genre ?? null }).genre === "Facture";
 }
 
 /**

@@ -2,6 +2,7 @@
 import { FileText, Upload, X } from "lucide-react";
 
 import { useEffect, useRef, useState } from "react";
+import { genreDuNom, type GenreDocument } from "@/lib/nom-document";
 
 export const TYPES_PIECE = ["Ordonnance", "Carte mutuelle", "Attestation Vitale", "Devis signé", "Accord PEC", "Autre"] as const;
 
@@ -30,7 +31,16 @@ async function alleger(f: File): Promise<File> {
 
 const taille = (o: number) => (o > 1024 * 1024 ? `${(o / 1024 / 1024).toFixed(1)} Mo` : `${Math.max(1, Math.round(o / 1024))} Ko`);
 
+/** Type proposé pour un fichier déjà nommé par Miya (« MARTIN SOPHIE ORDOS LUNETTES 2026.jpg ») : d'après son genre. */
+const TYPE_DU_GENRE: Partial<Record<GenreDocument, (typeof TYPES_PIECE)[number]>> = {
+  ordonnance: "Ordonnance", carte_mutuelle: "Carte mutuelle", attestation_vitale: "Attestation Vitale",
+  devis: "Devis signé", devis_signe: "Devis signé", accord_pec: "Accord PEC",
+  facture: "Autre", refus_pec: "Autre", demande_pec: "Autre", bon_commande: "Autre", mandat: "Autre", fiche_atelier: "Autre",
+};
+
 function typeParDefaut(nom: string, dejaOrdonnance: boolean) {
+  const connu = genreDuNom(nom);
+  if (connu && TYPE_DU_GENRE[connu]) return TYPE_DU_GENRE[connu];
   const n = nom.toLowerCase();
   if (/ordo|prescri/.test(n)) return "Ordonnance";
   if (/mutuel|tiers|carte/.test(n)) return "Carte mutuelle";
