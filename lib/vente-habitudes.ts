@@ -4,6 +4,7 @@
 import { slug } from "./connaissances";
 import { AUTONOMIE, RESEAUX, SANS_MUTUELLE, liste, reponsesDepuis, texte } from "./inscription";
 import { PLATEFORMES_VENTE } from "./dossiers";
+import { accesALaPlateforme, accesAuSiteDeLaMutuelle, trierMutuelles, type AccesOrganisme, type MutuelleProposee } from "./mutuelles-liste";
 import {
   CLASSEMENTS, COUVERTURES, DEVIS_SIGNE, PLATEFORME_AUTRE, PLATEFORME_INCONNUE, QUI_FAIT, RESPONSABLES_VERRES, SUITES_APRES_ACCORD,
   dateFr, type ChoixVente, type FicheVente, type QuiFait,
@@ -114,11 +115,13 @@ export function ecartsHabitudes(h: HabitudesVente, vente: ChoixVente, fiche: Fic
 
 // ---------------------------------------------------------------------------------------------------- Organismes
 
-type Entree = { id: string; nom: string };
+/** Une fiche du catalogue. `owner_id` renseigné : fiche ajoutée par le magasin lui-même (sinon catalogue commun). */
+type Entree = { id: string; nom: string; owner_id?: string | null; url?: string | null; domaines?: readonly string[] | null };
 export type CatalogueOrganismes = { plateformes: readonly Entree[]; mutuelles: readonly Entree[]; liens: readonly { mutuelle_id: string; plateforme_id: string }[] };
 export type OrganismesVente = {
   plateformes: { nom: string; duMagasin: boolean }[];
-  mutuelles: { nom: string; duMagasin: boolean; plateforme: string | null }[];
+  /** Toutes les mutuelles répertoriées, celles du magasin (ou dont il a l'accès) d'abord, puis par ordre alphabétique. */
+  mutuelles: MutuelleProposee[];
   reseaux: { nom: string; duMagasin: boolean }[];
   /** Valeurs à poster pour « Je ne sais pas / À identifier » et « Autre » (nom lu sur la carte dans `plateforme_autre`). */
   inconnue: string; autre: string;
@@ -145,8 +148,10 @@ export function plateformePourMutuelle(nom: string, cat: CatalogueOrganismes): s
  * Les organismes proposés dans la rubrique « Mutuelle et prise en charge » : toutes les plateformes et toutes les
  * mutuelles du catalogue commun (y compris les mutuelles en direct), celles du magasin en premier ; les réseaux de
  * soins à part. Catalogue vide : la liste fixe d'origine sert de repli, sans les réseaux.
+ * `acces` (accès du magasin, sans identifiant ni mot de passe) : chaque mutuelle dit si le magasin a l'accès à son site
+ * ou à sa plateforme dans « Sites & accès » ; une mutuelle dont il a l'accès passe en tête avec celles du magasin.
  */
-export function organismesVente(cat: CatalogueOrganismes | null | undefined, parametres: Parametres): OrganismesVente {
+export function organismesVente(cat: CatalogueOrganismes | null | undefined, parametres: Parametres, acces: readonly AccesOrganisme[] = []): OrganismesVente {
   const h = habitudesVente(parametres);
   const duMagasin = (noms: string[], nom: string) => noms.some((n) => slug(n) === slug(nom));
   const estReseau = (nom: string) => RESEAUX.some((r) => slug(r) === slug(nom));
@@ -155,8 +160,20 @@ export function organismesVente(cat: CatalogueOrganismes | null | undefined, par
     : PLATEFORMES_VENTE.filter((p) => p !== PLATEFORME_INCONNUE && p !== PLATEFORME_AUTRE && !estReseau(p));
   // Une plateforme que le magasin a ajoutée lui-même à l'inscription reste proposée, même hors catalogue
   const plateformes = uniques([...base, ...h.plateformes.filter((p) => !estReseau(p))]).map((nom) => ({ nom, duMagasin: duMagasin(h.plateformes, nom) }));
-  const mutuelles = uniques([...(cat?.mutuelles ?? []).map((m) => m.nom), ...h.mutuelles])
-    .map((nom) => ({ nom, duMagasin: duMagasin(h.mutuelles, nom), plateforme: cat ? plateformePourMutuelle(nom, cat) : null }));
+  const fiche = (nom: string) => (cat?.mutuelles ?? []).find((m) => slug(m.nom) === slug(nom));
+  const fichePlateforme = (nom: string) => (cat?.plateformes ?? []).find((p) => slug(p.nom) === slug(nom)) ?? { nom };
+  const mutuelles: MutuelleProposee[] = uniques([...(cat?.mutuelles ?? []).map((m) => m.nom), ...h.mutuelles]).map((nom) => {
+    const f = fiche(nom);
+    const plateforme = cat ? plateformePourMutuelle(nom, cat) : null;
+    return {
+      // Mutuelle du magasin : réponse de son inscription, ou fiche qu'il a ajoutée lui-même au catalogue
+      nom, duMagasin: duMagasin(h.mutuelles, nom) || !!f?.owner_id, plateforme,
+      ...(acces.length ? {
+        acces: accesAuSiteDeLaMutuelle(f ?? { nom }, acces),
+        accesPlateforme: !!plateforme && accesALaPlateforme(fichePlateforme(plateforme), acces),
+      } : {}),
+    };
+  });
   const reseaux = uniques([...RESEAUX.filter((r) => !/^(aucun|à vérifier)$/i.test(r)), ...h.reseaux]).map((nom) => ({ nom, duMagasin: duMagasin(h.reseaux, nom) }));
-  return { plateformes: magasinDabord(plateformes), mutuelles: magasinDabord(mutuelles), reseaux: magasinDabord(reseaux), inconnue: PLATEFORME_INCONNUE, autre: PLATEFORME_AUTRE, catalogue };
+  return { plateformes: magasinDabord(plateformes), mutuelles: trierMutuelles(mutuelles), reseaux: magasinDabord(reseaux), inconnue: PLATEFORME_INCONNUE, autre: PLATEFORME_AUTRE, catalogue };
 }

@@ -1,0 +1,64 @@
+"use client";
+
+import { useState } from "react";
+import { groupesMutuelles, libelleMutuelle, mutuelleDeLaListe, type MutuelleProposee } from "@/lib/mutuelles-liste";
+import "./choix-mutuelle.css";
+
+/** Valeur de l'option « Autre (l'écrire) » : jamais envoyée (le champ texte prend alors le nom d'envoi). */
+const AUTRE = "::autre::";
+
+/**
+ * Liste déroulante des mutuelles, comme celle des plateformes : les mutuelles du magasin (ou dont il a l'accès) d'abord,
+ * puis les autres, chaque groupe par ordre alphabétique ; la recherche au clavier par les premières lettres est celle
+ * du navigateur. « Autre (l'écrire) » ouvre un champ texte pour une mutuelle pas encore répertoriée.
+ * Le nom d'envoi (`name`) et la valeur envoyée ne changent pas : le nom de la mutuelle, en texte. Une valeur déjà
+ * enregistrée qui n'est pas dans la liste reste affichée et choisie (« pas dans la liste »).
+ * Contrôlée (`valeur` + `changer`) ou libre (`depart`).
+ */
+export function ChoixMutuelle({ name, mutuelles, valeur, depart = "", changer, required = false, vide = "Choisir une mutuelle…", libelle, id }: {
+  name?: string;
+  mutuelles: readonly MutuelleProposee[];
+  valeur?: string;
+  depart?: string;
+  changer?: (v: string) => void;
+  required?: boolean;
+  /** Texte de l'option vide (« Choisir une mutuelle… », « Toutes »…). */
+  vide?: string;
+  /** Nom accessible de la liste, quand elle n'est pas dans un libellé. */
+  libelle?: string;
+  id?: string;
+}) {
+  const controlee = valeur !== undefined;
+  const [interne, setInterne] = useState(depart);
+  const actuelle = controlee ? valeur : interne;
+  const [autre, setAutre] = useState(false);
+  const groupes = groupesMutuelles(mutuelles);
+  const horsListe = !autre && actuelle.trim() && !groupes.some((g) => g.mutuelles.some((m) => m.nom === actuelle)) ? actuelle : "";
+  const poser = (v: string) => { if (!controlee) setInterne(v); changer?.(v); };
+
+  return <>
+    <select name={autre ? undefined : name} id={id} value={autre ? AUTRE : actuelle} required={required && !autre} aria-label={libelle}
+      onChange={(e) => {
+        const v = e.target.value;
+        // « Autre » : le nom hors liste déjà saisi est gardé pour être corrigé ; sinon le champ texte part vide
+        if (v === AUTRE) { setAutre(true); poser(horsListe); return; }
+        setAutre(false);
+        poser(v);
+      }}>
+      <option value="">{vide}</option>
+      {horsListe && <option value={horsListe}>{horsListe} (pas dans la liste)</option>}
+      {groupes.map((g) => <optgroup key={g.titre} label={g.titre}>
+        {g.mutuelles.map((m) => <option key={m.nom} value={m.nom}>{libelleMutuelle(m)}</option>)}
+      </optgroup>)}
+      <option value={AUTRE}>Autre (l’écrire)</option>
+    </select>
+    {autre && <input name={name} className="choix-mutuelle-autre" value={actuelle} required={required} autoComplete="off" maxLength={120} autoFocus
+      aria-label="Nom de la mutuelle, lu sur la carte" placeholder="Nom lu sur la carte"
+      onChange={(e) => poser(e.target.value)}
+      onBlur={(e) => {
+        // Un nom écrit qui est en fait dans la liste : il y est choisi (sa plateforme suit, comme un choix dans la liste)
+        const m = mutuelleDeLaListe(e.target.value, mutuelles);
+        if (m) { setAutre(false); poser(m.nom); }
+      }} />}
+  </>;
+}

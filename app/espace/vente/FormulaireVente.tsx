@@ -17,6 +17,8 @@ import {
 import { titreRubrique, type VenteReglee } from "@/lib/formulaire-vente";
 import { aCompleter, CHAMPS_CONVERSATION, nomDEnvoi, organismeDuClient, type IdLu } from "@/lib/vente-conversation";
 import { PiecesJointes } from "@/components/PiecesJointes";
+import { ChoixMutuelle } from "@/components/ChoixMutuelle";
+import { aideAccesMutuelle, mutuelleDeLaListe } from "@/lib/mutuelles-liste";
 import { lancerVente, type EtatVente } from "../actions";
 import { ChampVente, type MarqueHabitude } from "./ChampVente";
 import { useVenteReglee } from "./contexte-vente";
@@ -90,7 +92,9 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
   // « Changer de tâche » : ce que le dossier sait déjà sert de valeurs de départ, comme une conversation (sans « Lu par Miya »)
   const depuisDossier = dossier ? Object.fromEntries(Object.entries(dossier.valeurs).flatMap(([k, x]) => (typeof x === "string" ? [[k, x]] : []))) : null;
   const lu: Record<string, string> = prerempli?.client.valeurs ?? depuisDossier ?? {};
-  const org = prerempli ? organismeDuClient(lu, o) : dossier ? organismeDuDossier(lu, o) : null;
+  const orgLu = prerempli ? organismeDuClient(lu, o) : dossier ? organismeDuDossier(lu, o) : null;
+  // Un nom lu (« mgen ») prend l'écriture de la liste (« MGEN ») : il y est choisi ; un nom hors liste reste tel quel
+  const org = orgLu && { ...orgLu, mutuelle: mutuelleDeLaListe(orgLu.mutuelle, o.mutuelles)?.nom ?? orgLu.mutuelle };
   const choixLu = prerempli?.client.choix && departs.some((d) => d.id === prerempli.client.choix && d.disponible) ? prerempli.client.choix : "";
   const [page, setPage] = useState<IdPage>(donnees.pageInitiale ?? "depart.choix");
   const [choix, setChoix] = useState(choixLu || (donnees.choixInitial ?? ""));
@@ -109,6 +113,8 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
   const [plateforme, setPlateforme] = useState(org?.plateforme ?? o.inconnue);
   const [plateformeTouchee, setPlateformeTouchee] = useState(org?.touchee ?? false);
   const [deuxieme, setDeuxieme] = useState(!!(lu.mutuelle2 || lu.adherent2));
+  const [mutuelle2, setMutuelle2] = useState(() => mutuelleDeLaListe(lu.mutuelle2 ?? "", o.mutuelles)?.nom ?? lu.mutuelle2 ?? "");
+  const selectPlateforme2 = useRef<HTMLSelectElement>(null);
   const [responsable, setResponsable] = useState<string>(lu.responsable_verres ?? h.responsable);
   const [transition, setTransition] = useState(lu.transition ?? "Non");
   const [instant, setInstant] = useState<ReturnType<typeof lire>>({ v: {}, pieces: 0, typesPieces: [], ajouts: {} });
@@ -218,6 +224,9 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
   const existant = existantDuChoix(choix, commandePartie);
   const sansMutuelle = couverture === COUVERTURES[3];
   const mutuelleConnue = o.mutuelles.find((m) => cle(m.nom) === cle(mutuelle));
+  // Sous la mutuelle choisie : l'accès à son site, et à sa plateforme quand c'est elle qui est choisie (« Sites & accès »)
+  const accesMutuelle = aideAccesMutuelle(mutuelleConnue, plateforme);
+  const accesMutuelle2 = aideAccesMutuelle(mutuelleDeLaListe(mutuelle2, o.mutuelles), null);
   const principaux = departs.filter((d) => d.groupe === "creation" && d.disponible);
   const commences = departs.filter((d) => d.groupe === "deja_commence" && d.disponible);
   const partie = departs.find((d) => d.id === "commande")?.commandePartie;
@@ -470,13 +479,14 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
               <Rangee className="champs-2">
                 <ChampVente id="mutuelle.organisme" aide={mutuelle && !mutuelleConnue
                   ? "Mutuelle absente du catalogue : choisissez la plateforme « Autre » avec le nom lu sur la carte, ou « Je ne sais pas / À identifier »." : undefined}>
-                  <input name="mutuelle" list="vente-mutuelles" value={mutuelle} autoComplete="off" placeholder="ex. MGEN" required={requise("mutuelle")}
-                    onChange={(e) => {
-                      setMutuelle(e.target.value);
-                      const m = o.mutuelles.find((x) => cle(x.nom) === cle(e.target.value));
+                  <ChoixMutuelle name="mutuelle" mutuelles={o.mutuelles} valeur={mutuelle} required={requise("mutuelle")}
+                    changer={(nom) => {
+                      setMutuelle(nom);
+                      const m = o.mutuelles.find((x) => cle(x.nom) === cle(nom));
                       // Tant que l'opticien n'a pas choisi lui-même : la plateforme de la nouvelle mutuelle, sinon « À identifier »
                       if (!plateformeTouchee) setPlateforme(m?.plateforme ?? o.inconnue);
                     }} />
+                  {accesMutuelle && <small className="vente-aide">{accesMutuelle}</small>}
                 </ChampVente>
                 <ChampVente id="mutuelle.plateforme" aide={!plateformeTouchee && mutuelleConnue?.plateforme && plateforme === mutuelleConnue.plateforme
                   ? `Proposée d’après le catalogue : ${mutuelleConnue.nom} passe par ${mutuelleConnue.plateforme}. Vérifiez sur la carte.` : undefined}>
@@ -491,11 +501,20 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
                   </select>
                 </ChampVente>}
               </Rangee>
-              <datalist id="vente-mutuelles">{o.mutuelles.map((m) => <option key={m.nom} value={m.nom}>{m.duMagasin ? "Votre magasin" : ""}</option>)}</datalist>
               {!o.catalogue && <p className="vente-aide">Le catalogue des organismes n’a pas pu être lu : la liste habituelle des plateformes est proposée.</p>}
               {deuxieme ? <Rangee className="champs-2 vente-encadre">
-                <ChampVente id="mutuelle2.organisme"><input name="mutuelle2" list="vente-mutuelles" autoComplete="off" /></ChampVente>
-                <ChampVente id="mutuelle2.plateforme"><select name="plateforme2" defaultValue="">{optionsPlateformes("")}</select></ChampVente>
+                <ChampVente id="mutuelle2.organisme">
+                  <ChoixMutuelle name="mutuelle2" mutuelles={o.mutuelles} valeur={mutuelle2} changer={(nom) => {
+                    // La plateforme de la deuxième mutuelle suit la mutuelle tant qu'elle est vide ou qu'elle venait d'elle
+                    const avant = mutuelleDeLaListe(mutuelle2, o.mutuelles)?.plateforme ?? "";
+                    const apres = mutuelleDeLaListe(nom, o.mutuelles)?.plateforme ?? "";
+                    const s = selectPlateforme2.current;
+                    if (s && (!s.value || s.value === avant) && Array.from(s.options).some((x) => x.value === apres)) s.value = apres;
+                    setMutuelle2(nom);
+                  }} />
+                  {accesMutuelle2 && <small className="vente-aide">{accesMutuelle2}</small>}
+                </ChampVente>
+                <ChampVente id="mutuelle2.plateforme"><select ref={selectPlateforme2} name="plateforme2" defaultValue="">{optionsPlateformes("")}</select></ChampVente>
                 <ChampVente id="mutuelle2.adherent"><input name="adherent2" autoComplete="off" /></ChampVente>
                 <div className="vente-bas"><button type="button" className="btn secondaire" onClick={() => setDeuxieme(false)}>Retirer la deuxième mutuelle</button></div>
               </Rangee> : <button type="button" className="btn secondaire vente-gauche" onClick={() => setDeuxieme(true)}>Ajouter une deuxième mutuelle</button>}
@@ -757,7 +776,7 @@ function organismeDuDossier(valeurs: Record<string, string>, o: OrganismesVente)
 }
 
 /** Champs dont l'écran garde lui-même la valeur (état React) : le préremplissage passe par leur valeur de départ. */
-const PILOTES = new Set(["choix", "commande_partie", "type", "type_optique", "avec_lentilles", "couverture", "rechercher_garanties", "mutuelle", "plateforme", "transition", "responsable_verres"]);
+const PILOTES = new Set(["choix", "commande_partie", "type", "type_optique", "avec_lentilles", "couverture", "rechercher_garanties", "mutuelle", "mutuelle2", "plateforme", "transition", "responsable_verres"]);
 const sansExtension = (nom: string) => nom.replace(/\.[^.]+$/, "");
 
 /**

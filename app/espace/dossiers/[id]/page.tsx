@@ -22,6 +22,7 @@ import { InfosDossier } from "./InfosDossier";
 import { ChampsDossier, type ChampVu } from "./ChampsDossier";
 import { champPourDossier, saisieEnPlace, saisieOpticien, valeurAffichee, valeurDeSaisie, type ChampDossier, type SectionChamp } from "@/lib/champs-dossier";
 import { lireChampsDossier } from "@/lib/champs-dossier-serveur";
+import { mutuellesProposees } from "@/lib/mutuelles-proposees-serveur";
 import { actionDesChamps, complementsChamps, envoiDeLaFacture, lignesDemande } from "@/lib/detail-dossier";
 import { CestRegle } from "./CestRegle";
 import { ArrowLeft, CheckCheck, ChevronDown, Copy, CornerDownRight, CornerLeftUp, Download, FileText, FileWarning, Hand, MonitorPlay, Pause, Play, Plus, RefreshCw } from "lucide-react";
@@ -363,7 +364,9 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   }
   // Les champs de la fiche (liste réglée par la créatrice, ou les 12 d'origine) : ceux du type de ce dossier, plus tout
   // champ actif qui a déjà une valeur (rien d'enregistré n'est caché). Rangés par rubrique dans les onglets.
-  const listeChamps = (await lireChampsDossier(supabase)).champs
+  // Champ « Mutuelle » en texte : la liste des mutuelles répertoriées, relue à chaque ouverture (sans elle : le texte libre)
+  const [lectureChamps, listeMutuelles] = await Promise.all([lireChampsDossier(supabase), mutuellesProposees(supabase, user.id).catch(() => undefined)]);
+  const listeChamps = lectureChamps.champs
     .filter((c) => c.actif && (champPourDossier(c, d.type) || !!String(champs[c.cle] ?? "").trim()));
   // Un champ vide dont la valeur est déjà enregistrée ailleurs (demande, facture, suivi de la vente) l'affiche, avec sa source
   const complements = complementsChamps({ champs: d.champs, pecs: pecs ?? [], factures: factures ?? [] });
@@ -378,6 +381,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
       // « Saisi par vous » seulement si la valeur est encore celle que l'opticien a saisie (un assistant a pu l'écrire depuis)
       absent: !String(valeur ?? "").trim(), saisiLe: saisieEnPlace(d.champs, c.cle) ? jour(marque!.le) : null,
       source: complement && valeur === complement.valeur ? complement.source : null,
+      ...(c.cle === "mutuelle" && c.type === "texte" && listeMutuelles ? { mutuelles: listeMutuelles } : {}),
     };
   };
   const champsDe = (section: SectionChamp) => listeChamps.filter((c) => c.section === section).map(champVu);

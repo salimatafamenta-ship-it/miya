@@ -3,6 +3,8 @@ import Link from "next/link";
 import { requireUser } from "@/lib/supabase/server";
 import { departsDuMagasin } from "@/lib/departs-serveur";
 import { chargerCatalogue } from "@/lib/mutuelles-serveur";
+import { accesDuMagasin } from "@/lib/acces-magasin";
+import { accesPourLaListe } from "@/lib/mutuelles-liste";
 import { habitudesVente, organismesVente } from "@/lib/vente-habitudes";
 import { venteRegleePubliee } from "@/lib/formulaire-vente-serveur";
 import { lireDossierAChanger } from "@/lib/changer-tache-serveur";
@@ -31,7 +33,7 @@ const PAGES_OUVERTURE: readonly IdPage[] = ["depart.choix", "recapitulatif.lance
 export default async function NouvelleVente({ searchParams }: { searchParams: Promise<{ suivant?: string; dossier?: string; choix?: string; page?: string }> }) {
   const { supabase, user } = await requireUser();
   const { suivant, dossier: dossierDemande, choix: choixDemande, page: pageDemandee } = await searchParams;
-  const [departs, { data: magasin }, catalogue, precedent, formulaire, aChanger] = await Promise.all([
+  const [departs, { data: magasin }, catalogue, precedent, formulaire, aChanger, accesLus] = await Promise.all([
     departsDuMagasin(user.id),
     supabase.from("magasins").select("parametres").eq("owner_id", user.id).maybeSingle(),
     chargerCatalogue(supabase, user.id).catch(() => null),
@@ -41,14 +43,18 @@ export default async function NouvelleVente({ searchParams }: { searchParams: Pr
     // La version publiée par la créatrice, sans ses consignes pour Miya (relues par le serveur à l'envoi)
     venteRegleePubliee({ pourOpticien: true }),
     dossierDemande ? lireDossierAChanger(supabase, user.id, dossierDemande) : Promise.resolve(null),
+    // Liste des mutuelles : lesquelles ont leur site (ou leur plateforme) dans « Sites & accès ». Ni identifiant ni mot
+    // de passe ne sortent de cette lecture ; une erreur n'empêche pas la vente (la liste reste, sans cette mention)
+    accesDuMagasin(user.id).catch(() => []),
   ]);
   const parametres = (magasin?.parametres ?? {}) as Record<string, unknown>;
+  const acces = accesPourLaListe(accesLus, parametres.connaissances);
   const donnees = {
     // Un nouvel identifiant à chaque affichage : « Créer le dossier suivant » repart d'un formulaire vierge
     idVente: crypto.randomUUID(),
     departs,
     habitudes: habitudesVente(parametres),
-    organismes: organismesVente(catalogue?.disponible ? catalogue : null, parametres),
+    organismes: organismesVente(catalogue?.disponible ? catalogue : null, parametres, acces),
     formulaire,
     ...(aChanger ? {
       dossier: {
