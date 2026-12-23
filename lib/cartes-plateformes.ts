@@ -125,7 +125,7 @@ const sansException = (lire: () => PromiseLike<{ data?: unknown; error?: unknown
 /**
  * Les cartes des plateformes du catalogue commun dont « Qui facture sur le portail » est réglé (lib/facturation-portail.ts),
  * avec le nom de la plateforme, puis celles des mutuelles du catalogue qui ont leur propre portail (Ociane Matmut), avec
- * le nom de la mutuelle. Règle générale de la créatrice : la réponse d'un magasin ne compte pas ici.
+ * le nom de la mutuelle et ses adresses au catalogue. Règle générale de la créatrice : la réponse d'un magasin ne compte pas ici.
  * null si la lecture des plateformes échoue (l'appelant ne change alors rien à ce qui existe) ; [] si rien n'est réglé.
  * Lecture des mutuelles en échec : les cartes des plateformes seules, comme avant (cartesSansMutuelles le dit).
  */
@@ -135,7 +135,7 @@ export async function chargerFacturationPortail(db: Db): Promise<CarteFacturatio
       db.from("cartes_catalogue").select("plateforme_id, reponses").not("plateforme_id", "is", null),
       db.from("plateformes_tp").select("id, nom").is("owner_id", null),
       sansException(() => db.from("cartes_catalogue").select("mutuelle_id, reponses").not("mutuelle_id", "is", null)),
-      sansException(() => db.from("mutuelles").select("id, nom").is("owner_id", null)),
+      sansException(() => db.from("mutuelles").select("id, nom, url, domaines").is("owner_id", null)),
     ]);
     if (c.error || pl.error) return null;
     const regle = (x: { reponses: unknown }) => !vide((x.reponses as Record<string, unknown> | null)?.[CLE_FACTURATION_PORTAIL]);
@@ -147,10 +147,16 @@ export async function chargerFacturationPortail(db: Db): Promise<CarteFacturatio
       SANS_MUTUELLES.add(plateformes);
       return plateformes;
     }
-    const nomsM = new Map<string, string>((mu.data as { id: string; nom: string }[]).map((x) => [x.id, x.nom]));
+    type MutuelleLue = { id: string; nom: string; url?: string | null; domaines?: string[] | null };
+    const catalogue = new Map<string, MutuelleLue>((mu.data as MutuelleLue[]).map((x) => [x.id, x]));
+    // Adresses du catalogue : pour reconnaître le portail de la mutuelle sous un autre nom (regleFacturationPortail)
+    const adresses = (m: MutuelleLue | undefined) => ({
+      ...(m?.url ? { url: m.url } : {}), ...(Array.isArray(m?.domaines) && m.domaines.length ? { domaines: m.domaines } : {}),
+    });
     const mutuelles: CarteFacturationPortail[] = (cm.data as { mutuelle_id: string | null; reponses: unknown }[])
       .filter((x) => x.mutuelle_id && regle(x))
-      .map((x) => ({ mutuelle_id: x.mutuelle_id, nom: nomsM.get(x.mutuelle_id as string) ?? null, reponses: x.reponses }));
+      .map((x) => ({ mutuelle_id: x.mutuelle_id, nom: catalogue.get(x.mutuelle_id as string)?.nom ?? null, reponses: x.reponses,
+        ...adresses(catalogue.get(x.mutuelle_id as string)) }));
     return [...plateformes, ...mutuelles];
   } catch { return null; }
 }

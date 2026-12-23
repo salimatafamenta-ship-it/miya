@@ -32,13 +32,14 @@ const nombre = (v: unknown): number | null => {
 
 /**
  * Les factures à facturer par l'opticien sur une plateforme (étape 1 faite, étape 2 à faire), regroupées par
- * plateforme (ordre alphabétique), les plus anciennes d'abord dans chaque groupe. Montant : celui pris en charge
- * relevé pour le portail, sinon la part mutuelle de la facture ; jamais le montant TTC (ce n'est pas ce que la
- * plateforme paie). Une facture sans dossier n'est pas listée.
+ * plateforme (ordre alphabétique), les plus anciennes d'abord dans chaque groupe. Deux noms du même portail
+ * (« Ociane » saisi à la main, « Ociane Matmut » du catalogue ; « Mercer », « Mercer Pro Santé ») font un seul groupe,
+ * sous le nom le plus long. Montant : celui pris en charge relevé pour le portail, sinon la part mutuelle de la
+ * facture ; jamais le montant TTC (ce n'est pas ce que la plateforme paie). Une facture sans dossier n'est pas listée.
  */
 export function groupesAFacturer(factures: readonly FactureLue[], dossiers: readonly DossierLu[]): GroupeAFacturer[] {
   const parId = new Map(dossiers.map((d) => [d.id, d]));
-  const groupes = new Map<string, GroupeAFacturer>();
+  const groupes = new Map<string, GroupeAFacturer & { noms: string[] }>();
   for (const f of factures) {
     const plateforme = plateformeAFacturer(f);
     if (!plateforme || !f.dossier_id) continue;
@@ -55,12 +56,15 @@ export function groupesAFacturer(factures: readonly FactureLue[], dossiers: read
       montant: nombre(portail.montant) ?? nombre(f.part_mutuelle),
     };
     const cle = plateforme.toLocaleLowerCase("fr");
-    const g = groupes.get(cle) ?? { plateforme, lignes: [] };
+    const g = groupes.get(cle) ?? [...groupes.values()].find((x) => x.noms.some((n) => memePlateforme(n, plateforme)))
+      ?? { plateforme, lignes: [], noms: [] };
+    if (!g.noms.includes(plateforme)) g.noms.push(plateforme);
+    if (plateforme.length > g.plateforme.length) g.plateforme = plateforme;
     g.lignes.push(ligne);
     groupes.set(cle, g);
   }
-  return [...groupes.values()]
-    .map((g) => ({ ...g, lignes: g.lignes.sort((a, b) => a.delivrance.localeCompare(b.delivrance) || a.client.localeCompare(b.client, "fr")) }))
+  return [...new Set(groupes.values())]
+    .map(({ noms: _noms, ...g }) => ({ ...g, lignes: g.lignes.sort((a, b) => a.delivrance.localeCompare(b.delivrance) || a.client.localeCompare(b.client, "fr")) }))
     .sort((a, b) => a.plateforme.localeCompare(b.plateforme, "fr"));
 }
 
@@ -72,10 +76,12 @@ export const nombreDossiersAFacturer = (groupes: readonly GroupeAFacturer[]) =>
 export type AccesSite = { nom?: string | null; url?: string | null; type?: string | null };
 
 /**
- * L'adresse du site de la plateforme, prise dans les accès du magasin (jamais d'identifiant) : l'accès qui porte son
- * nom, ou dont l'adresse la nomme. Seulement une adresse http(s) ; sinon null (pas de bouton). Un accès qui la nomme
- * entièrement passe avant un accès qui n'en a qu'un mot : pour « Ociane Matmut », le portail d'Ociane plutôt que
- * celui de la mutuelle Matmut.
+ * L'adresse du site de la plateforme, prise dans les accès du magasin (jamais d'identifiant). Par ordre de préférence :
+ * l'accès qui porte son nom (« OCIANE MATMUT » pour « Ociane Matmut » ou « Ociane »), puis celui dont le nom ou
+ * l'adresse contient tous ses mots (le portail d'Ociane plutôt que celui de la mutuelle Matmut), enfin le premier dont
+ * le nom ou l'adresse la nomme. Ainsi une page interne du portail (changement de mot de passe) enregistrée sous le nom
+ * de son adresse ne passe pas avant l'accueil enregistré sous le nom du portail. Seulement une adresse http(s) ;
+ * sinon null (pas de bouton).
  */
 export function adressePlateforme(plateforme: string, acces: readonly AccesSite[]): string | null {
   const regle = { par: "opticien" as const, plateforme, noms: [plateforme] };
@@ -85,16 +91,16 @@ export function adressePlateforme(plateforme: string, acces: readonly AccesSite[
     try { hote = new URL(url).hostname.toLowerCase(); } catch { /* adresse déjà vérifiée */ }
     return `${texte(a.nom)} ${hote}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
   };
-  let premiere: string | null = null;
+  const candidats: { a: AccesSite; url: string }[] = [];
   for (const a of acces) {
     const url = texte(a.url);
     if (!/^https?:\/\//i.test(url)) continue;
     try { new URL(url); } catch { continue; }
-    if (!surSiteDeLaPlateforme({ nom: a.nom, url, type: a.type }, null, regle)) continue;
-    if (memePlateforme(a.nom, plateforme) || cles.every((c) => lieu(a, url).includes(c))) return url;
-    premiere ??= url;
+    if (surSiteDeLaPlateforme({ nom: a.nom, url, type: a.type }, null, regle)) candidats.push({ a, url });
   }
-  return premiere;
+  return (candidats.find((c) => memePlateforme(c.a.nom, plateforme))
+    ?? candidats.find((c) => cles.length > 0 && cles.every((k) => lieu(c.a, c.url).includes(k)))
+    ?? candidats[0])?.url ?? null;
 }
 
 /** JJ/MM/AAAA, ou "" */

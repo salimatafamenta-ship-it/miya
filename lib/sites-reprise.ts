@@ -1,6 +1,7 @@
 // Les sites d'une mission qui repart, relus au moment où elle repart : ceux qu'elle avait, plus ceux que sa tâche
 // donne aujourd'hui au magasin (site complémentaire ajouté depuis), plus la messagerie d'une facturation
-// (autresALaReprise, lib/savoirs.ts). Rien n'est retiré. Utilisé par chaque chemin de reprise, comme relancerMission :
+// (autresALaReprise, lib/savoirs.ts). Rien n'est retiré, sauf le portail d'une mutuelle qui n'accepte pas les robots
+// quand l'opticien y facture lui-même (autresSansPortail). Utilisé par chaque chemin de reprise, comme relancerMission :
 // départ d'une mission prévue (demarrerPrevue), relance d'une étape du parcours (processus-actions), « C'est bon,
 // envoyer » après une préparation (lib/envoi-apres-preparation.ts).
 // Le robot lit missions.autres_acces_ids à chaque démarrage : la colonne suffit, sans redéploiement.

@@ -7,7 +7,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { accesDuMagasin } from "@/lib/acces-magasin";
 import { chargerDefautsPlateformes, chargerFacturationPortail } from "@/lib/cartes-plateformes";
-import { donneesAvecReglePortail, instructionsAvecFacturationPortail, regleFacturationPortail } from "@/lib/facturation-portail";
+import { donneesAvecReglePortail, instructionsAvecFacturationPortail, nommeLePortail, portailSansRobot, regleFacturationPortail, siteAApprendreDuPortail, type ReglePortail } from "@/lib/facturation-portail";
 import { avecReglagesDeBase, demanderSiNouveau, type Connaissances } from "@/lib/connaissances-serveur";
 import { sujetsDe } from "@/lib/connaissances";
 import { bilanParcours, type ActionCatalogue, type LienVersion } from "@/lib/departs-createur";
@@ -19,7 +19,8 @@ import { OPERATIONS } from "@/lib/inscription";
 import { chercherAcces, missionEnCoursDuDossier } from "@/lib/missions";
 import { accesPropresDuMagasin } from "@/lib/sites-mission";
 import {
-  dossierPourMission, missionQuiFacture, prevenirAccesManquants, procedureComplete, repriseAvecFacturationPortail, sitesAApprendrePourMission, sitesDuDossierPourMission,
+  autresSansPortail, dossierPourMission, missionQuiFacture, prevenirAccesManquants, procedureComplete, repriseAvecFacturationPortail, sitesAApprendrePourMission,
+  sitesDuDossierPourMission,
 } from "@/lib/savoirs";
 import { emporteSitesDuDossier } from "@/lib/sites-dossier";
 import { sitesAJourALaReprise } from "@/lib/sites-reprise";
@@ -248,17 +249,27 @@ export async function creerMissionTache(
   // Facturation d'un dossier sur une plateforme où l'opticien facture lui-même (« Qui facture sur le portail », La norme) :
   // la consigne en tête des instructions et la règle dans les données, comme pour une vente (lecture impossible : rien ne change)
   let ligneEcrite: typeof ligne | (Omit<typeof ligne, "donnees"> & { donnees: Record<string, unknown> }) = ligne;
+  let reglePortail: ReglePortail | null = null;
   if (dossierId && missionQuiFacture(ligne)) {
     const cartes = await chargerFacturationPortail(db);
     const regle = cartes ? regleFacturationPortail({ plateformes, mutuelles }, cartes) : null;
     if (regle) {
+      reglePortail = regle;
       ligneEcrite = { ...ligne, instructions: instructionsAvecFacturationPortail(ligne.instructions, regle),
         donnees: donneesAvecReglePortail(ligne.donnees, regle) ?? ligne.donnees };
     }
   }
-  if (apprendre?.sites.length) {
-    ligneEcrite = { ...ligneEcrite, instructions: instructionsAvecSitesAApprendre(ligneEcrite.instructions, apprendre.sites, apprendre.fiches),
-      donnees: { ...ligneEcrite.donnees, sites_a_apprendre: apprendre.sites } };
+  // Portail d'une mutuelle qui n'accepte pas les robots (Ociane Matmut) : ni parmi les sites de la mission, ni parmi
+  // les sites à apprendre, ni réclamé à l'opticien ; la consigne dit de ne jamais l'ouvrir
+  if (portailSansRobot(reglePortail)) {
+    const autresMission = await autresSansPortail(db, ownerId, ligneEcrite.autres_acces_ids ?? [], reglePortail);
+    if (autresMission.join() !== (ligneEcrite.autres_acces_ids ?? []).join()) ligneEcrite = { ...ligneEcrite, autres_acces_ids: autresMission };
+  }
+  const sitesAApprendre = (apprendre?.sites ?? []).filter((s) => !siteAApprendreDuPortail(s, reglePortail));
+  const manquants = (sitesDossier?.manquants ?? []).filter((n) => !portailSansRobot(reglePortail) || !nommeLePortail(n, reglePortail));
+  if (sitesAApprendre.length) {
+    ligneEcrite = { ...ligneEcrite, instructions: instructionsAvecSitesAApprendre(ligneEcrite.instructions, sitesAApprendre, apprendre?.fiches),
+      donnees: { ...ligneEcrite.donnees, sites_a_apprendre: sitesAApprendre } };
   }
   // Tâche à former (créatrice seule) : la consigne d'apprentissage passe en tête, et la mission le garde dans ses données
   if (aFormer) {
@@ -278,7 +289,7 @@ export async function creerMissionTache(
       : prevue ? ` ${libellePrevue(prevue)}.` : "";
     await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "opticien", texte: `Tâche confiée à Miya : ${titre}.${quand}` });
     // Le site du dossier que le magasin n'a pas : dit une seule fois dans la conversation
-    if (sitesDossier?.manquants.length) await prevenirAccesManquants(db, ownerId, dossierId, sitesDossier.manquants);
+    if (manquants.length) await prevenirAccesManquants(db, ownerId, dossierId, manquants);
     await retenirReponses(db, ownerId, dossierId, demande, titre, (o.maintenant ?? new Date()).toISOString().slice(0, 10));
   }
   return { genre: "creee", missionId: data.id as string, prevue: prevue ? libellePrevue(prevue) : null };

@@ -7,7 +7,7 @@
 // Fonctions pures : aucune lecture de base ici (utilisées par worker/robot.ts et le banc du robot).
 import type { DocumentationMission } from "./catalogue-mission";
 import { siteAApprendreSous, type SiteAApprendre } from "./robot-confirmation";
-import { estBoutonFacturationPortail, surSiteDeLaPlateforme, type ReglePortail } from "./facturation-portail";
+import { deNom, estBoutonFacturationPortail, OPERATIONS_FACTURATION_PORTAIL, portailSansRobot, surSiteDeLaPlateforme, type ReglePortail } from "./facturation-portail";
 import { memeSite, type VersionAction } from "./versions-action";
 import { versionDeSite } from "./sites-dossier";
 import { rangCompte } from "./robot-sites-magasin";
@@ -46,12 +46,25 @@ export const messagerieOuvrable = (o: { facturation: boolean; envoiFacture: bool
 
 export type DecisionOuverture = { action: "ouvrir"; ajout: boolean } | { action: "refuser"; message: string };
 
+/** Ce que le robot répond à l'IA quand elle veut ouvrir un portail qui n'accepte pas les robots. */
+export const messagePortailSansRobot = (r: ReglePortail, nom?: string | null) =>
+  `« ${(nom ?? "").trim() || r.plateforme} » est le portail ${deNom(r.plateforme)}, qui n'accepte pas les robots : ne l'ouvre pas, ` +
+  "même pour consulter, et ne cherche aucun autre chemin pour y aller. Relève ce qu'il faut dans le logiciel du magasin et le " +
+  "dossier ; une valeur absente s'écrit « non relevé ». L'opticien facture lui-même sur ce portail.";
+
 /**
  * Ouvrir ce site ? Un site de la mission : oui. Un autre site du magasin : oui, tout de suite, sans demander (« ajout » :
  * il rejoint la mission). Jamais l'accès d'un autre magasin, ni un accès « Je ne l'utilise pas », ni la messagerie du
- * magasin quand « messagerie » est faux (messagerieOuvrable : facturation dont l'envoi de la facture n'est pas permis).
+ * magasin quand « messagerie » est faux (messagerieOuvrable : facturation dont l'envoi de la facture n'est pas permis),
+ * ni le portail d'une mutuelle qui n'accepte pas les robots (règle « sans_portail » de la mission), même s'il est parmi
+ * les sites de la mission.
  */
-export function decisionOuvrirSite(o: { cible: SiteMin; mission: readonly { id: string }[]; ownerId: string; messagerie: boolean }): DecisionOuverture {
+export function decisionOuvrirSite(o: {
+  cible: SiteMin; mission: readonly { id: string }[]; ownerId: string; messagerie: boolean; reglePortail?: ReglePortail | null;
+}): DecisionOuverture {
+  if (o.reglePortail && portailSansRobot(o.reglePortail) && surSiteDeLaPlateforme(o.cible, null, o.reglePortail)) {
+    return { action: "refuser", message: messagePortailSansRobot(o.reglePortail, o.cible.nom) };
+  }
   if (o.mission.some((s) => s.id === o.cible.id)) return { action: "ouvrir", ajout: false };
   if (o.cible.owner_id && o.cible.owner_id !== o.ownerId) return { action: "refuser", message: "Site inconnu : ce n'est pas un site de ce magasin." };
   if (o.cible.indisponible) {
@@ -66,9 +79,11 @@ export function decisionOuvrirSite(o: { cible: SiteMin; mission: readonly { id: 
 }
 
 /** Les sites que ouvrir_site accepte, pour le message « Site inconnu » (sans accès indisponible ni messagerie refusée). */
-export function sitesOuvrables<T extends SiteMin>(mission: readonly T[], magasin: readonly T[], o: { ownerId: string; messagerie: boolean }): string[] {
+export function sitesOuvrables<T extends SiteMin>(mission: readonly T[], magasin: readonly T[], o: {
+  ownerId: string; messagerie: boolean; reglePortail?: ReglePortail | null;
+}): string[] {
   const tous = [...mission, ...magasin.filter((x) => !mission.some((s) => s.id === x.id))];
-  const noms = tous.filter((s) => decisionOuvrirSite({ cible: s, mission, ownerId: o.ownerId, messagerie: o.messagerie }).action === "ouvrir").map((s) => s.nom);
+  const noms = tous.filter((s) => decisionOuvrirSite({ cible: s, mission, ...o }).action === "ouvrir").map((s) => s.nom);
   return [...new Set(noms)];
 }
 
@@ -246,7 +261,9 @@ export type DecisionDuSite = { action: "refuser_portail"; regle: ReglePortail } 
 
 /**
  * Le premier garde-fou du clic, dans l'ordre du robot (garde, worker/robot.ts), pour le site où il se trouve, qu'il soit
- * là dès le départ ou ouvert en route : plateforme facturée par l'opticien → aucun clic de facturation sur son portail.
+ * là dès le départ ou ouvert en route : plateforme facturée par l'opticien → aucun clic de facturation ni de dépôt de
+ * pièces sur son portail, ni aucun geste que les réglages du magasin classent « facturer » ou « envoyer la facture »
+ * (« operations », gesteEngageant). Portail qui n'accepte pas les robots (Ociane Matmut) : aucun geste du tout.
  * Ensuite viennent les réglages du magasin (deciderGeste, lib/robot-garde.ts). Un site pas encore appris n'ajoute rien :
  * aucun clic n'est retenu, aucune question n'est posée pour cela.
  */
@@ -254,9 +271,32 @@ export function gardeDuSite(o: {
   reglePortail: ReglePortail | null;
   site: { nom?: string | null; url?: string | null; type?: string | null }; pageUrl: string | null | undefined;
   cible: { libelle: string; ecran?: string | null };
+  operations?: readonly string[] | null;
 }): DecisionDuSite {
-  if (o.reglePortail && surSiteDeLaPlateforme(o.site, o.pageUrl, o.reglePortail) && estBoutonFacturationPortail(o.cible.libelle, o.cible.ecran)) {
+  if (!o.reglePortail || !surSiteDeLaPlateforme(o.site, o.pageUrl, o.reglePortail)) return { action: "continuer" };
+  if (portailSansRobot(o.reglePortail) || estBoutonFacturationPortail(o.cible.libelle, o.cible.ecran)
+    || (o.operations ?? []).some((op) => (OPERATIONS_FACTURATION_PORTAIL as readonly string[]).includes(op))) {
     return { action: "refuser_portail", regle: o.reglePortail };
   }
   return { action: "continuer" };
+}
+
+/** Outils qui agissent sur la page ouverte (clic, saisie, touche, connexion, pièces jointes, adresse enregistrée). */
+const AGIT_SUR_LE_PORTAIL = new Set([
+  "left_click", "right_click", "middle_click", "double_click", "triple_click", "left_click_drag", "left_mouse_down", "left_mouse_up",
+  "scroll", "type", "key", "hold_key", "cliquer", "remplir", "choisir", "saisir_identifiant", "saisir_mot_de_passe",
+  "choisir_pieces", "enregistrer_adresse_site",
+]);
+
+/**
+ * Portail qui n'accepte pas les robots (règle « sans_portail ») : l'outil demandé agit-il sur ce portail ? Rend la
+ * règle (l'outil est refusé, rien n'est fait), ou null. Changer d'onglet, ouvrir un autre site, une capture ou la
+ * fin de mission restent permis : Miya peut toujours repartir du portail.
+ */
+export function actionSurPortailSansRobot(o: {
+  reglePortail: ReglePortail | null; outil: string;
+  site: { nom?: string | null; url?: string | null; type?: string | null }; pageUrl: string | null | undefined;
+}): ReglePortail | null {
+  if (!o.reglePortail || !portailSansRobot(o.reglePortail) || !AGIT_SUR_LE_PORTAIL.has(o.outil)) return null;
+  return surSiteDeLaPlateforme(o.site, o.pageUrl, o.reglePortail) ? o.reglePortail : null;
 }

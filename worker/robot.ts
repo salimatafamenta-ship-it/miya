@@ -52,7 +52,7 @@ import {
 import { estFacture, factureDejaJointe, factureFournie, idsDuLogiciel, ouvreNouveauMessage, refusAbandonSansFacture, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
 import { piecesALaReprise } from "../lib/pieces-reprise";
 import { departPasEncore } from "../lib/pas-avant";
-import { journalRefusFacturationPortail, messageRefusFacturationPortail, regleDeMission } from "../lib/facturation-portail";
+import { accesHorsPortail, journalRefusFacturationPortail, messageRefusFacturationPortail, portailSansRobot, regleDeMission, surSiteDeLaPlateforme } from "../lib/facturation-portail";
 import { factureEnvoyeeParMission } from "../lib/facture-logiciel";
 import {
   confirmationAuDemarrage, confirmationDe, confirmationEnFin, confirmationUtilisee, siteAApprendreSous, sitesAApprendreDe, valideeAncienne,
@@ -64,7 +64,7 @@ import { documentationEnTexte, savoirsCatalogue } from "../lib/catalogue-mission
 import { CONSIGNE_CONSULTER_FICHE, consulterFiche } from "../lib/robot-consulter-fiche";
 import { accesDuMagasinMarques, autresSitesDuMagasin, texteAutresSites } from "../lib/robot-sites-magasin";
 import {
-  decisionOuvrirSite, gardeDuSite, messagerieOuvrable, sitesOuvrables, trouverSite, type DejaRecu,
+  actionSurPortailSansRobot, decisionOuvrirSite, gardeDuSite, messagePortailSansRobot, messagerieOuvrable, sitesOuvrables, trouverSite, type DejaRecu,
 } from "../lib/robot-site-en-route";
 import { ajouterSiteEnRoute, type EtatEnRoute } from "../lib/robot-site-en-route-chargement";
 import { nomsDuDossier } from "../lib/contexte-dossier";
@@ -739,6 +739,8 @@ async function executerMission(m: MissionAvecBail) {
   const facturation = estMissionDeFacturation(m);
   // Plateforme où l'opticien facture lui-même (« Qui facture sur le portail », La norme) : écrite par le site dans
   // donnees.facturation_portail (ou lue dans la consigne des instructions). Sur son portail, aucun clic de facturation.
+  // Portail d'une mutuelle qui n'accepte pas les robots (Ociane Matmut, règle « sans_portail ») : jamais ouvert, ni au
+  // départ, ni en route (ouvrir_site, ouvrir_url), et aucun geste si une page de ce portail s'affiche quand même
   const reglePortail = regleDeMission(donnees, m.instructions);
   // Site pas encore appris (aucune version utilisable pour la plateforme du dossier) : écrit par le site dans
   // donnees.sites_a_apprendre (ou lu dans la consigne). Miya y fait l'opération elle-même, selon les seuls réglages du
@@ -820,7 +822,8 @@ async function executerMission(m: MissionAvecBail) {
   const { data: autres } = m.autres_acces_ids?.length
     ? await db.from("acces").select(COLONNES_ACCES).in("id", m.autres_acces_ids).eq("owner_id", m.owner_id)
     : { data: [] as typeof acces[] };
-  const sites = [acces, ...(autres ?? [])];
+  // (sans le portail qui n'accepte pas les robots, même si une ancienne mission le porte encore)
+  const sites = [acces, ...accesHorsPortail(autres ?? [], reglePortail)];
   // Autres comptes du magasin sur les mêmes sites (ex. MyEasy : compte magasin + compte utilisateur)
   const hoteDe = (u: string) => { try { return new URL(u).hostname.split(".").slice(-2).join("."); } catch { return ""; } };
   const hotes = new Set(sites.map((x) => hoteDe(x.url)));
@@ -1219,23 +1222,26 @@ async function executerMission(m: MissionAvecBail) {
    * pour l'IA (le geste n'est PAS fait). Un geste autorisé qui engage le magasin est noté dans la mission avant d'être fait.
    */
   const garde = async (cible: CibleEcran, clics = 1): Promise<string | null> => {
-    if (!cible.libelle) return null;
-    // Plateforme facturée par l'opticien : « Facturer », « Facturer PEC », la confirmation de facturation… ne se cliquent
-    // jamais sur son portail, quels que soient les réglages. Le refus ne rend pas la mission « préparée » : elle se
-    // termine avec les valeurs relevées. Même décision pour un site présent dès le départ et pour un site ouvert en
-    // route (lib/robot-site-en-route.ts). Un site pas encore appris ne retient aucun clic : seuls les réglages jugent.
-    const portail = gardeDuSite({ reglePortail, site, pageUrl: page.url(), cible });
+    // Comment les réglages du magasin classent ce geste (rien pour un geste sans libellé)
+    const geste = cible.libelle ? gesteEngageant({
+      libelle: cible.libelle, ecran: cible.ecran, connexion: cible.connexion, apresMotDePasse,
+      typeSite: site.type, typeMission: m.type, parcours, titreMission: m.titre, modification, facturation,
+    }) : null;
+    // Plateforme facturée par l'opticien : « Facturer », « Facturer PEC », la confirmation de facturation, un dépôt de
+    // pièces, tout geste classé « facturer » ou « envoyer la facture »… ne se font jamais sur son portail, quels que
+    // soient les réglages. Portail qui n'accepte pas les robots : aucun geste, même sans libellé. Le refus ne rend pas
+    // la mission « préparée » : elle se termine avec les valeurs relevées. Même décision pour un site présent dès le
+    // départ et pour un site ouvert en route (lib/robot-site-en-route.ts). Un site pas encore appris ne retient aucun
+    // clic : seuls les réglages jugent.
+    const portail = gardeDuSite({ reglePortail, site, pageUrl: page.url(), cible, operations: geste?.operations });
     if (portail.action === "refuser_portail") {
       journal.push({ t: new Date().toISOString(), texte: journalRefusFacturationPortail(portail.regle, cible.libelle) });
       await diffuser();
       return messageRefusFacturationPortail(portail.regle, cible.libelle);
     }
+    if (!cible.libelle) return null;
     // Nouveau message dans la messagerie : il n'a pas encore la facture, il faudra la joindre avant « Envoyer »
     if (factureJointe && site.type === "email" && ouvreNouveauMessage(cible.libelle)) noterFactureJointe(false);
-    const geste = gesteEngageant({
-      libelle: cible.libelle, ecran: cible.ecran, connexion: cible.connexion, apresMotDePasse,
-      typeSite: site.type, typeMission: m.type, parcours, titreMission: m.titre, modification, facturation,
-    });
     // Ancienne mission : un « Valider » déjà donné à « Je valide ? » vaut validation de cet envoi, une fois (jamais
     // contre « Jamais Miya » ni « Préparer sans envoyer »)
     const ancienValider = valideeAncienne({ confirmation, site, cible, apresMotDePasse, engage: !!geste?.sur });
@@ -1985,7 +1991,7 @@ connexion appelle enregistrer_adresse_site. Chrome remplit ensuite l'identifiant
 Comptes enregistrés (pour saisir_identifiant / saisir_mot_de_passe, donne le nom du compte quand un site en a plusieurs) : ${comptes.map((c) => `« ${c.nom} »${c.identifiant && !messageriesAjoutees.some((x) => x.id === c.id) ? ` (${c.identifiant})` : ""}${c.interface ? ` [interface ${c.interface} : ${c.interface === 1 ? "écran magasin" : "écran utilisateur"}]` : ""} sur ${hoteDe(c.url)}`).join(" ; ")}.
 Logiciel à deux écrans de connexion : sur le 1er écran (magasin) utilise compte="interface 1", sur le 2e écran (utilisateur) compte="interface 2".
 Sites de cette mission (passe de l'un à l'autre avec ouvrir_site) : ${sites.map((s) => `« ${s.nom} » (${s.type === "logiciel" ? "logiciel du magasin" : s.type === "portail_mutuelle" ? "plateforme de tiers payant" : s.type === "email" ? "messagerie du magasin" : s.type}) : ${s.url}`).join(" ; ")}.
-${texteAutresSites(autresSitesDuMagasin({ tous: tous ?? [], mission: sites, ownerId: m.owner_id, dossier: nomsDossier, connaissances: parametresMagasin?.connaissances, messagerie: messagerieOuvrable({ facturation, envoiFacture }) }))}
+${texteAutresSites(autresSitesDuMagasin({ tous: accesHorsPortail(tous ?? [], reglePortail), mission: sites, ownerId: m.owner_id, dossier: nomsDossier, connaissances: parametresMagasin?.connaissances, messagerie: messagerieOuvrable({ facturation, envoiFacture }) }))}
 L'opticien regarde ton écran en direct : va droit au but, sans commentaire inutile.
 Pour voir la page : utilise D'ABORD lire_page (texte, rapide, peu coûteux) puis agis avec cliquer / remplir / choisir.
 Ne prends une capture d'écran que si le texte ne suffit pas : image ou document scanné à lire, élément introuvable dans le
@@ -2249,6 +2255,15 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
               resultats.push({ type: "tool_result", tool_use_id: a.id, toolset_name: "computer", is_error: true, content: avecAvis(NON_EXECUTEE, signal) });
               continue;
             }
+            // Page d'un portail qui n'accepte pas les robots : aucun clic, aucune saisie, aucune touche
+            const portailInterdit = actionSurPortailSansRobot({ reglePortail, outil: a.name, site, pageUrl: page.url() });
+            if (portailInterdit) {
+              echecPrecedent = true;
+              journal.push({ t: new Date().toISOString(), texte: journalRefusFacturationPortail(portailInterdit, "") });
+              resultats.push({ type: "tool_result", tool_use_id: a.id, toolset_name: "computer", is_error: true,
+                content: avecAvis(messageRefusFacturationPortail(portailInterdit, ""), signal) });
+              continue;
+            }
             const etape = decrire(a.name, a.input);
             // Relevé AVANT l'action : ce qui se trouve sous le curseur (clic) ou l'élément actif (touche Entrée)
             const clic = /click|mouse_up/.test(a.name);
@@ -2292,6 +2307,13 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         if (bascule) ongletChange = true;
         if (ongletChange && agitSurLaPage(a.name)) {
           resultats.push({ type: "tool_result", tool_use_id: a.id, is_error: true, content: avecAvis(NON_EXECUTEE, signal) });
+          continue;
+        }
+        // Page d'un portail qui n'accepte pas les robots : aucun clic, aucune saisie, aucune connexion, aucune pièce
+        const portailInterdit = actionSurPortailSansRobot({ reglePortail, outil: a.name, site, pageUrl: page.url() });
+        if (portailInterdit) {
+          journal.push({ t: new Date().toISOString(), texte: journalRefusFacturationPortail(portailInterdit, "") });
+          resultats.push({ type: "tool_result", tool_use_id: a.id, is_error: true, content: avecAvis(messageRefusFacturationPortail(portailInterdit, ""), signal) });
           continue;
         }
         if (signal) signaux.set(resultats.length, signal);
@@ -2350,7 +2372,9 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
           case "ouvrir_url": {
             const url = String(a.input.url);
             const hote = new URL(url).hostname;
-            if (![...domaines].some((d) => hote === d || hote.endsWith(`.${d}`))) { texte = `Refusé : seules les adresses des sites de la mission sont autorisées.`; erreur = true; }
+            // Portail qui n'accepte pas les robots : jamais ouvert, même par son adresse
+            if (portailSansRobot(reglePortail) && surSiteDeLaPlateforme({}, url, reglePortail)) { texte = messagePortailSansRobot(reglePortail!); erreur = true; }
+            else if (![...domaines].some((d) => hote === d || hote.endsWith(`.${d}`))) { texte = `Refusé : seules les adresses des sites de la mission sont autorisées.`; erreur = true; }
             else await page.goto(url, { waitUntil: "domcontentloaded" });
             break;
           }
@@ -2358,7 +2382,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             // Un site de la mission, ou un autre site du magasin : ouvert tout de suite, sans rien demander à l'opticien
             // (jamais un accès « Je ne l'utilise pas », ni la messagerie dans une facturation dont l'envoi de la facture n'est pas permis)
             const tousCandidats = accesDuMagasinMarques(tous ?? [], { ownerId: m.owner_id, connaissances: parametresMagasin?.connaissances });
-            const ouvrable = { ownerId: m.owner_id, messagerie: messagerieOuvrable({ facturation, envoiFacture }) };
+            const ouvrable = { ownerId: m.owner_id, messagerie: messagerieOuvrable({ facturation, envoiFacture }), reglePortail };
             const cible = trouverSite(String(a.input.nom ?? ""), sites, tousCandidats);
             if (!cible) { texte = `Site inconnu. Sites disponibles dans le magasin : ${sitesOuvrables(sites, tousCandidats, ouvrable).join(", ")}.`; erreur = true; break; }
             const ouverture = decisionOuvrirSite({ cible, mission: sites, ...ouvrable });

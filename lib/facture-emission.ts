@@ -9,7 +9,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { numeroValable } from "./robot-resultat";
 import { numeroDuResultat } from "./numero-resultat";
 import { ETAPES_AVANT_FACTURE, plateformeAFacturer, retrouverFacturesLogiciel, TRANSMISSION_PORTAIL_OPTICIEN } from "./facture-logiciel";
-import { accordPropose, donneesAvecReglePortail, instructionsAvecFacturationPortail, regleFacturationPortail, type ReglePortail } from "./facturation-portail";
+import { accordPropose, donneesAvecReglePortail, idsHorsPortail, instructionsAvecFacturationPortail, portailSansRobot, regleFacturationPortail, type ReglePortail } from "./facturation-portail";
 import { chargerFacturationPortail } from "./cartes-plateformes";
 import { nomsDuDossier, type PecMission } from "./contexte-dossier";
 
@@ -175,14 +175,28 @@ async function emettreBrouillons(db: SupabaseClient, ownerId: string | null, dos
   return emises;
 }
 
-/** Consigne et règle « Qui facture sur le portail » ajoutées à une mission pas encore commencée, du magasin `ownerId`. */
+/**
+ * Consigne et règle « Qui facture sur le portail » ajoutées à une mission pas encore commencée, du magasin `ownerId`.
+ * Portail d'une mutuelle qui n'accepte pas les robots (Ociane Matmut) : il est aussi retiré des sites de la mission
+ * (jamais le logiciel ni la messagerie ; lecture des accès impossible : les sites restent, la consigne le protège).
+ */
 async function ajouterReglePortail(db: SupabaseClient, ownerId: string, missionId: string, regle: ReglePortail): Promise<void> {
   const PAS_COMMENCEE = ["a_valider", "en_attente"];
-  const { data: m } = await db.from("missions").select("instructions, donnees, statut").eq("id", missionId).eq("owner_id", ownerId).maybeSingle();
+  const { data: m } = await db.from("missions").select("instructions, donnees, statut, autres_acces_ids").eq("id", missionId).eq("owner_id", ownerId).maybeSingle();
   if (!m || !PAS_COMMENCEE.includes(m.statut as string)) return;
+  let sites: { autres_acces_ids: string[] } | Record<string, never> = {};
+  const avant = Array.isArray(m.autres_acces_ids) ? (m.autres_acces_ids as string[]) : [];
+  if (portailSansRobot(regle) && avant.length) {
+    const { data: acces, error } = await db.from("acces").select("id, nom, type, url").eq("owner_id", ownerId).in("id", avant);
+    if (!error && Array.isArray(acces)) {
+      const apres = idsHorsPortail(avant, acces as { id: string; nom: string | null; type: string | null; url: string | null }[], regle);
+      if (apres.length !== avant.length) sites = { autres_acces_ids: apres };
+    }
+  }
   await db.from("missions").update({
     instructions: instructionsAvecFacturationPortail(m.instructions as string | null, regle),
     donnees: donneesAvecReglePortail(m.donnees, regle) ?? m.donnees,
+    ...sites,
   }).eq("id", missionId).eq("owner_id", ownerId).in("statut", PAS_COMMENCEE);
 }
 

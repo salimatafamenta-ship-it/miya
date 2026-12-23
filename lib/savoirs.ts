@@ -10,7 +10,7 @@ import { instructionsAvecSitesAApprendre, lignesDeLaFiche, methodesSansSitesAApp
 import { memePlateforme } from "@/lib/facturation-portail";
 import { avecReglagesDeBase, demanderSiNouveau, type Connaissances } from "@/lib/connaissances-serveur";
 import { cartesSansMutuelles, chargerDefautsPlateformes, chargerFacturationPortail } from "@/lib/cartes-plateformes";
-import { donneesAvecReglePortail, instructionsAvecFacturationPortail, regleDeMission, regleFacturationPortail, type ReglePortail } from "@/lib/facturation-portail";
+import { donneesAvecReglePortail, idsHorsPortail, instructionsAvecFacturationPortail, nommeLePortail, portailSansRobot, regleDeMission, regleFacturationPortail, siteAApprendreDuPortail, type ReglePortail } from "@/lib/facturation-portail";
 import { estMissionFacturation, portailALaReprise } from "@/lib/facture-logiciel";
 import { contexteDossier, MAX_PIECES_MISSION, nomsDuDossier, venteDuDossier, type PecMission } from "@/lib/contexte-dossier";
 import { gardeMission, instructionsSavoir, messageDejaEnCours, messagePecDejaEnvoyee, operationsDuSavoir, pecDejaEnvoyee, type OperationsMission } from "@/lib/garde-mission";
@@ -178,6 +178,23 @@ export async function sitesAApprendrePourMission(db: SupabaseClient, nonAppris: 
   return { sites, fiches };
 }
 
+/**
+ * Les accès d'une mission sans ceux du portail d'une mutuelle qui n'accepte pas les robots (règle « sans_portail »,
+ * lib/facturation-portail.ts) : ni le logiciel ni la messagerie ne sont jamais retirés. Lecture limitée au magasin
+ * `ownerId` : noms, types et adresses, jamais un identifiant ni un mot de passe. Règle sans cette marque, liste vide ou
+ * lecture impossible : la liste telle quelle (la consigne de la mission et le garde-fou du robot restent en place).
+ */
+export async function autresSansPortail(db: SupabaseClient, ownerId: string, ids: readonly string[], regle: ReglePortail | null | undefined): Promise<string[]> {
+  if (!portailSansRobot(regle) || !ids.length) return [...ids];
+  try {
+    const { data, error } = await db.from("acces").select("id, nom, type, url").eq("owner_id", ownerId).in("id", [...ids]);
+    if (error || !Array.isArray(data)) return [...ids];
+    return idsHorsPortail(ids, data as { id: string; nom: string | null; type: string | null; url: string | null }[], regle);
+  } catch {
+    return [...ids];
+  }
+}
+
 /** « Ajoutez l'accès … dans Sites & accès » dans la conversation du dossier, une seule fois par site et par dossier. */
 export async function prevenirAccesManquants(db: SupabaseClient, ownerId: string, dossierId: string, manquants: readonly string[]) {
   for (const site of manquants) {
@@ -310,26 +327,31 @@ export async function missionDepuisSavoir(
   const donneesFacture = { savoir_faire_id: sf.id, ...(choixVente ? { vente: choixVente } : {}) };
   const portail = missionQuiFacture({ type: "executer_savoir_faire", titre: sf.titre, donnees: donneesFacture })
     ? regleFacturationPortail(noms, (await chargerFacturationPortail(db)) ?? []) : null;
+  // Portail d'une mutuelle qui n'accepte pas les robots (Ociane Matmut) : ni parmi les sites de la mission, ni parmi
+  // les sites à apprendre, ni réclamé à l'opticien (« Ajoutez l'accès … ») ; la consigne dit de ne jamais l'ouvrir
+  const autresMission = await autresSansPortail(db, ownerId, autres, portail);
+  const aApprendre = apprendre ? { ...apprendre, sites: apprendre.sites.filter((s) => !siteAApprendreDuPortail(s, portail)) } : null;
+  const manquants = (sitesDossier?.manquants ?? []).filter((n) => !portailSansRobot(portail) || !nommeLePortail(n, portail));
   const statut = garde ? garde.statut : "en_attente";
   // Vente confiée à Miya : le délai du magasin est posé dès l'insertion, le robot ne peut pas la prendre avant
   const pasAvant = pasAvantALaCreation({ origine, statut, vente: choixVente, parametres, maintenant: new Date() });
   const { data, error } = await db.from("missions").insert({
     ...(options.id ? { id: options.id } : {}),
-    owner_id: ownerId, acces_id: sf.acces_id, autres_acces_ids: autres, type: "executer_savoir_faire", dossier_id: dossierId,
+    owner_id: ownerId, acces_id: sf.acces_id, autres_acces_ids: autresMission, type: "executer_savoir_faire", dossier_id: dossierId,
     document_ids: pieces,
     titre: sf.titre,
     instructions: (options.aFormer ? `${CONSIGNE_A_FORMER}\n\n` : "") + instructionsAvecSitesAApprendre(instructionsAvecFacturationPortail(instructionsSavoir({
       titre: sf.titre, procedure: [options.pointDeDepart?.consigne, complete?.procedure || sf.procedure].filter(Boolean).join("\n"), contexte: texte, source: contexte ? "opticien" : "dossier",
-      autorisations: garde?.consignes, methodes: methodesSansSitesAApprendre(complete?.methodes, apprendre?.sites ?? []),
-    }), portail), apprendre?.sites ?? [], apprendre?.fiches),
+      autorisations: garde?.consignes, methodes: methodesSansSitesAApprendre(complete?.methodes, aApprendre?.sites ?? []),
+    }), portail), aApprendre?.sites ?? [], aApprendre?.fiches),
     donnees: { savoir_faire_id: sf.id, origine, ...(choixVente ? { vente: choixVente } : {}), ...(complete?.versions.length ? { versions: complete.versions } : {}),
-      ...(portail ? { facturation_portail: portail } : {}), ...(apprendre?.sites.length ? { sites_a_apprendre: apprendre.sites } : {}),
+      ...(portail ? { facturation_portail: portail } : {}), ...(aApprendre?.sites.length ? { sites_a_apprendre: aApprendre.sites } : {}),
       ...(options.aFormer ? { a_former: true } : {}), ...(pasAvant ? { pas_avant: pasAvant } : {}) },
     statut,
   }).select("id").single();
   // Deux clics sur la même étape : la mission existe déjà sous cet identifiant, c'est elle qui est suivie
   if (error?.code === "23505" && options.id) return options.id;
-  if (data?.id && dossierId && sitesDossier?.manquants.length) await prevenirAccesManquants(db, ownerId, dossierId, sitesDossier.manquants);
+  if (data?.id && dossierId && manquants.length) await prevenirAccesManquants(db, ownerId, dossierId, manquants);
   return (data?.id as string) ?? null;
 }
 
@@ -452,10 +474,13 @@ export async function accesDeLaTacheDuMoment(db: SupabaseClient, ownerId: string
 
 /**
  * Les sites d'une mission qui repart (relance, reprise depuis la conversation, « vérifié, reprendre ») : ceux qu'elle
- * avait, plus ceux que sa tâche donne aujourd'hui au magasin, plus la messagerie d'une facturation. Rien n'est retiré.
+ * avait, plus ceux que sa tâche donne aujourd'hui au magasin, plus la messagerie d'une facturation. Rien n'est retiré,
+ * sauf le portail d'une mutuelle qui n'accepte pas les robots quand la facturation de la mission y est faite par
+ * l'opticien (règle relue aujourd'hui, sinon celle de la mission : autresSansPortail).
  */
 export async function autresALaReprise(db: SupabaseClient, ownerId: string, m: {
   type: string; titre: string; donnees?: unknown; dossier_id?: string | null; acces_id?: string | null; autres_acces_ids?: readonly string[] | null;
+  instructions?: string | null;
 }): Promise<string[]> {
   const principal = m.acces_id ?? null;
   const avant = [...(m.autres_acces_ids ?? [])];
@@ -468,7 +493,9 @@ export async function autresALaReprise(db: SupabaseClient, ownerId: string, m: {
     ]);
     const siens = lus.error ? avant : avant.filter((id) => (lus.data ?? []).some((a: { id: string }) => a.id === id));
     const union = [...new Set([...siens, ...deLaTache])].filter((id) => id && id !== principal);
-    return await autresAvecMessagerie(db, ownerId, { type: m.type, titre: m.titre, donnees: m.donnees }, { autres: union, principal });
+    const autres = await autresAvecMessagerie(db, ownerId, { type: m.type, titre: m.titre, donnees: m.donnees }, { autres: union, principal });
+    const relue = await facturationPortailALaRelance(db, ownerId, { ...m, instructions: m.instructions ?? null }).catch(() => null);
+    return await autresSansPortail(db, ownerId, autres, relue ? relue.regle : regleDeMission(m.donnees, m.instructions));
   } catch {
     return avant;
   }

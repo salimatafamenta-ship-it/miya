@@ -28,7 +28,8 @@ const cartes: CarteFacturationPortail[] = [
   { mutuelle_id: "m-mgen", nom: "MGEN", reponses: { facturation_portail: MIYA } },
   { mutuelle_id: "m-matmut", nom: "Matmut", reponses: { donnees_facture: "N° d'adhérent" } },
 ];
-const REGLE_OCIANE = { par: "opticien" as const, plateforme: "Ociane Matmut", noms: ["Ociane Matmut", "OCIANE"] };
+// Règle venue de la carte d'une mutuelle : son portail n'accepte pas les robots (« sans_portail »)
+const REGLE_OCIANE = { par: "opticien" as const, plateforme: "Ociane Matmut", noms: ["Ociane Matmut", "OCIANE"], sans_portail: true as const };
 
 test("noms : « OCIANE », « Ociane Matmut » et « OCIANE MATMUT » désignent la même mutuelle, pas « Matmut »", () => {
   for (const [a, b] of [["OCIANE", "Ociane Matmut"], ["Ociane Matmut", "OCIANE MATMUT"], ["ociane", "OCIANE MATMUT"], ["Ociane Matmut", "Ociane-Matmut"]]) {
@@ -167,11 +168,11 @@ test("consigne, garde-fou, messages, liste et PDF : avec le nom de la mutuelle, 
   assert.match(c, /Sur « Ociane Matmut », c'est l'opticien qui facture lui-même/);
   assert.match(c, /non facturée sur Ociane Matmut/);
   assert.match(c, /anti-robot/);
-  assert.match(c, /ne cherche aucun moyen de passer/);
+  assert.match(c, /Ne cherche aucun moyen de passer/);
   assert.doesNotMatch(c, /plateforme « ?Ociane/i);
   assert.doesNotMatch(c, /part de la plateforme\)/);
-  assert.match(messageRefusFacturationPortail(REGLE_OCIANE, "Facturer"), /« Ociane Matmut » est facturée par l'opticien/);
-  assert.match(journalRefusFacturationPortail(REGLE_OCIANE, "Facturer"), /sur Ociane Matmut, c'est vous qui facturez/);
+  assert.match(messageRefusFacturationPortail(REGLE_OCIANE, "Facturer"), /le portail « Ociane Matmut » n'accepte pas les robots/);
+  assert.match(journalRefusFacturationPortail(REGLE_OCIANE, "Facturer"), /« Facturer » non cliqué : le portail Ociane Matmut n'accepte pas les robots, Miya n'y fait rien\. C'est vous qui facturez sur ce portail/);
   // Le portail d'Ociane (accès du magasin « portail_mutuelle ») : garde-fou actif ; le logiciel du magasin : non
   const portail = { nom: "espace-professionnels-sante.ociane.matmut.fr", type: "portail_mutuelle", url: "https://espace-professionnels-sante.ociane.matmut.fr" };
   assert.equal(surSiteDeLaPlateforme(portail, "https://espace-professionnels-sante.ociane.matmut.fr/factures", REGLE_OCIANE), true);
