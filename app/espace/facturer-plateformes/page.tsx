@@ -13,8 +13,9 @@ import { BoutonFactureSurPlateforme } from "./BoutonFactureSurPlateforme";
 
 /**
  * « À facturer sur les plateformes » : les factures faites dans le logiciel du magasin que l'opticien doit encore
- * facturer lui-même sur le site d'une plateforme (Mercer Pro Santé…), regroupées par plateforme. À télécharger en PDF
- * ou à imprimer ; « Facturé sur <Plateforme> » sur chaque ligne une fois fait. Magasin connecté seulement.
+ * facturer lui-même sur le site d'une plateforme (Mercer Pro Santé…) ou sur le portail d'une mutuelle (Ociane Matmut…),
+ * regroupées par plateforme. À télécharger en PDF ou à imprimer ; « Facturé sur <Plateforme> » sur chaque ligne une
+ * fois fait. Magasin connecté seulement.
  */
 export default async function FacturerPlateformes() {
   const { supabase, user } = await requireUser();
@@ -35,7 +36,7 @@ export default async function FacturerPlateformes() {
       <header className="page-tete">
         <div>
           <h1>À facturer sur les plateformes</h1>
-          <p className="page-sous">Factures faites dans le logiciel du magasin, à facturer par vous sur le site de la plateforme. Cochez « Fait » sur la liste imprimée, puis cliquez sur « Facturé sur … » ici.</p>
+          <p className="page-sous">Factures faites dans le logiciel du magasin, à facturer par vous sur le site de la plateforme ou de la mutuelle. Cochez « Fait » sur la liste imprimée, puis cliquez sur « Facturé sur … » ici.</p>
           <p className="imprime-seulement">{String(magasin?.nom ?? "")} · liste du {dateFr(aujourdhui)}</p>
         </div>
         {total > 0 && <div className="facturer-actions pas-imprime">
@@ -47,7 +48,7 @@ export default async function FacturerPlateformes() {
       {!groupes ? <p className="error" role="alert">La liste n’a pas pu être lue. Rechargez la page dans un instant.</p>
         : !groupes.length ? <section className="carte etat">
           <h2>Rien à facturer sur une plateforme</h2>
-          <p className="muted">Quand une facture est faite dans le logiciel et que c’est vous qui la facturez sur la plateforme (par exemple Mercer Pro Santé), elle apparaît ici.</p>
+          <p className="muted">Quand une facture est faite dans le logiciel et que c’est vous qui la facturez sur la plateforme ou sur le portail de la mutuelle (par exemple Mercer Pro Santé ou Ociane Matmut), elle apparaît ici.</p>
           <Link href="/espace/dossiers" className="btn secondaire">Voir les dossiers</Link>
         </section>
         : groupes.map((g) => {

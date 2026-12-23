@@ -34,7 +34,7 @@ import { confirmationVisible } from "../../lib/robot-resultat";
 import { siteAApprendreSous, type SiteAApprendre } from "../../lib/robot-confirmation";
 import { ajouterEtape, apprentissagesDeMission, texteDuClic, type EtapeApprise } from "../../lib/apprentissage-site";
 import { accesDuMagasinMarques, autresSitesDuMagasin, texteAutresSites, type AccesDuMagasin } from "../../lib/robot-sites-magasin";
-import { autresAccesApresAjout, decisionOuvrirSite, gardeDuSite, siteAApprendreEnRoute, trouverSite } from "../../lib/robot-site-en-route";
+import { actionSurPortailSansRobot, autresAccesApresAjout, decisionOuvrirSite, gardeDuSite, siteAApprendreEnRoute, trouverSite } from "../../lib/robot-site-en-route";
 import type { ReglePortail } from "../../lib/facturation-portail";
 import { choisirVersion, type VersionAction } from "../../lib/versions-action";
 import { sitesNonAppris } from "../../lib/sites-dossier";
@@ -400,6 +400,15 @@ async function gardeFous(): Promise<boolean> {
       "plateforme facturée par l'opticien → « Facturer » refusé sur le portail ouvert en route, même en autonomie totale");
     verifier(jugerSite(route, await cibleElement(route.getByRole("link", { name: "Liste des factures" })), { sites: appris ? [appris] : [], reglages: PILOTE, regle: regleEssai }).action === "continuer",
       "même portail → « Liste des factures » : consulter reste permis");
+    // Portail d'une mutuelle qui n'accepte pas les robots (Ociane Matmut, 23/12) : jamais ouvert, aucun geste
+    const regleSansRobot: ReglePortail = { ...regleEssai, sans_portail: true };
+    verifier(jugerSite(route, await cibleElement(route.getByRole("link", { name: "Liste des factures" })), { sites: [], reglages: PILOTE, regle: regleSansRobot }).action === "refuser_portail"
+      && actionSurPortailSansRobot({ reglePortail: regleSansRobot, outil: "left_click", site: siteEnRoute, pageUrl: route.url() }) === regleSansRobot
+      && actionSurPortailSansRobot({ reglePortail: regleSansRobot, outil: "screenshot", site: siteEnRoute, pageUrl: route.url() }) === null,
+      "portail qui n'accepte pas les robots → même « Liste des factures » refusé, aucun clic ni saisie ; capture permise pour en repartir");
+    verifier(!!enRoute && decisionOuvrirSite({ cible: enRoute, mission: [...sitesMission, enRoute], ownerId: MAGASIN, messagerie: false, reglePortail: regleSansRobot }).action === "refuser"
+      && decisionOuvrirSite({ cible: logicielMission, mission: sitesMission, ownerId: MAGASIN, messagerie: false, reglePortail: regleSansRobot }).action === "ouvrir",
+      "portail qui n'accepte pas les robots → ouvrir_site refusé (même parmi les sites de la mission), le logiciel s'ouvre");
     await route.close();
   } finally {
     await navigateur.close();
