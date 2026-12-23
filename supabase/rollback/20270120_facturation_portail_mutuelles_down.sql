@@ -1,4 +1,4 @@
--- Retour arrière de 20261223_facturation_portail_mutuelles.sql : retire le champ « Qui facture sur le portail » du
+-- Retour arrière de 20270120_facturation_portail_mutuelles.sql : retire le champ « Qui facture sur le portail » du
 -- genre « mutuelle » et la réponse posée par la migration dans la carte d'Ociane Matmut (seulement si elle n'a pas été
 -- changée depuis). Les autres réponses de la carte restent telles quelles ; la carte elle-même est gardée. Le champ
 -- des plateformes (Mercer Pro Santé) n'est pas touché.

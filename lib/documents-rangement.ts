@@ -4,7 +4,7 @@
 // - pas de doublon : un fichier identique (même empreinte sha256) déjà dans le même dossier du même magasin n'est ni
 //   recréé ni envoyé dans le stockage, son identifiant est rendu ;
 // - inscription de ce que Miya en a fait (documents.utilisations, lib/utilisations-document.ts).
-// Marche avant la migration 20261223_documents_noms_utilisations.sql : une colonne inconnue de la base fait réessayer
+// Marche avant la migration 20270121_documents_noms_utilisations.sql : une colonne inconnue de la base fait réessayer
 // sans les nouvelles colonnes (genre, nom_origine, empreinte, utilisations). Toute lecture ou écriture est limitée au
 // magasin (owner_id). Utilisé par le site et par le robot (aucun import propre au site ici).
 import { createHash, randomUUID } from "node:crypto";

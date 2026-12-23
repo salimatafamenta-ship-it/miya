@@ -6,7 +6,7 @@
 -- - utilisations : ce que Miya en a fait (joint, envoyé, lu, déposé dans le logiciel), liste ajoutée au fil de l'eau.
 -- Ajouts seulement : aucune donnée existante n'est modifiée ni effacée, les documents déjà enregistrés gardent leur nom.
 -- Avant cette migration, le site et le robot écrivent et lisent sans ces colonnes (repli sur colonne absente).
--- Retour arrière : supabase/rollback/20261223_documents_noms_utilisations_down.sql.
+-- Retour arrière : supabase/rollback/20270121_documents_noms_utilisations_down.sql.
 
 alter table public.documents add column if not exists genre text;
 alter table public.documents add column if not exists nom_origine text;

@@ -206,7 +206,7 @@ test("consigne, garde-fou, messages, liste et PDF : avec le nom de la mutuelle, 
 });
 
 test("migration : additive, champ « mutuelle » rangé près de la facturation, carte d'Ociane fusionnée et confirmée", () => {
-  const sql = readFileSync(path.join(process.cwd(), "supabase/migrations/20261223_facturation_portail_mutuelles.sql"), "utf8");
+  const sql = readFileSync(path.join(process.cwd(), "supabase/migrations/20270120_facturation_portail_mutuelles.sql"), "utf8");
   const code = sql.split("\n").filter((l) => !l.trim().startsWith("--")).join("\n");
   assert.doesNotMatch(code, /\b(delete|drop|truncate|alter)\b/i);
   assert.match(code, /'mutuelle', 'facturation_portail', 'Qui facture sur le portail'/);
