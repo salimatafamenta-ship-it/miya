@@ -10,9 +10,11 @@ import { lancerTacheMiya, releverMaintenant, supprimerDoublons } from "../action
 import { ETAPE_LIBELLE } from "@/lib/dossiers";
 import { libellesFactureNonEnvoyee } from "@/lib/facture-logiciel";
 import { confirmerFacturesEmises } from "@/lib/facture-emission";
+import { facturesDuTableau, texteADeposer } from "@/lib/tableau-factures";
 import { messageTacheSansAcces } from "@/lib/acces-tableau";
 import { chercherDossiers, RESULTATS_RECHERCHE } from "../confier/recherche";
 import "./tableau.css";
+import "./a-deposer.css";
 
 const euros = (n: number) => n.toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
 
@@ -40,7 +42,7 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
 
   const [{ data: taches, count: totalTaches, error: erreurTaches }, { data: impayes }, { data: stock }, { count: emailsATraiter }, { data: boite }, { data: enCours }] = await Promise.all([
     supabase.from("taches").select("id, titre, detail, type, lien, created_at, dossier_id", { count: "exact" }).eq("statut", "a_faire").order("created_at", { ascending: false }).limit(30),
-    supabase.from("factures").select("montant_ttc, montant_paye, statut").in("statut", ["emise", "payee_partiel", "en_retard"]),
+    supabase.from("factures").select("montant_ttc, montant_paye, statut, part_mutuelle, details").in("statut", ["emise", "payee_partiel", "en_retard"]),
     supabase.from("montures").select("quantite"),
     supabase.from("emails").select("id", { count: "exact", head: true }).eq("statut", "a_traiter"),
     supabase.from("boites_mail").select("email").maybeSingle(),
@@ -49,8 +51,11 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
 
   // Accès absent ou non utilisé : le message exact, si l'adresse donne le motif et la tâche (sinon le message d'avant)
   const messageManque = manque ? messageTacheSansAcces(motif, tachesMiya?.find((t) => t.id === tache)) : null;
-  const du = (impayes ?? []).reduce((s, f) => s + Number(f.montant_ttc) - Number(f.montant_paye), 0);
-  const retard = (impayes ?? []).filter((f) => f.statut === "en_retard");
+  // Pas de paiement attendu avant le dépôt : une facture pas encore déposée sur la plateforme (ou pas encore envoyée)
+  // n'est ni « en attente de paiement » ni « en retard » ; celles à déposer par vous sont montrées à part
+  const { attente, aDeposer } = facturesDuTableau(impayes ?? []);
+  const du = attente.reduce((s, f) => s + Number(f.montant_ttc) - Number(f.montant_paye), 0);
+  const retard = attente.filter((f) => f.statut === "en_retard");
   const pieces = (stock ?? []).reduce((s, m) => s + m.quantite, 0);
 
   const I = { size: 20, strokeWidth: 1.75, "aria-hidden": true } as const;
@@ -139,7 +144,10 @@ export default async function TableauDeBord({ searchParams }: { searchParams: Pr
 
       <section className="stats" aria-label="Chiffres du jour">
         <Link href="/espace/a-traiter" className="stat"><span className="stat-libelle"><ListTodo size={16} strokeWidth={1.75} aria-hidden />Tâches à faire</span><span className="stat-valeur">{erreurTaches ? "—" : totalTaches ?? taches?.length ?? 0}</span></Link>
-        <Link href="/espace/factures" className="stat"><span className="stat-libelle"><Euro size={16} strokeWidth={1.75} aria-hidden />En attente de paiement</span><span className="stat-valeur">{euros(du)}</span></Link>
+        <div className="stat stat-double">
+          <Link href="/espace/factures" className="stat-lien"><span className="stat-libelle"><Euro size={16} strokeWidth={1.75} aria-hidden />En attente de paiement</span><span className="stat-valeur">{euros(du)}</span></Link>
+          {aDeposer.nombre > 0 && <Link href="/espace/facturer-plateformes" className="stat-sous">{texteADeposer(aDeposer)}</Link>}
+        </div>
         <Link href="/espace/factures" className={`stat${retard.length ? " attention" : ""}`}><span className="stat-libelle"><AlarmClock size={16} strokeWidth={1.75} aria-hidden />Factures en retard</span><span className="stat-valeur">{retard.length}</span></Link>
         <Link href="/espace/emails" className="stat"><span className="stat-libelle"><Mail size={16} strokeWidth={1.75} aria-hidden />E-mails à traiter</span><span className="stat-valeur">{emailsATraiter ?? 0}</span></Link>
         <Link href="/espace/stock" className="stat"><span className="stat-libelle"><Glasses size={16} strokeWidth={1.75} aria-hidden />Montures en stock</span><span className="stat-valeur">{pieces}</span></Link>

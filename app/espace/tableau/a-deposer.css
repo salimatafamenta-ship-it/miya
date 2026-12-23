@@ -1,0 +1,7 @@
+/* Carte « En attente de paiement » : le montant attendu (lien vers Factures) et, dessous, les factures encore à
+   déposer sur les plateformes (lien vers « À facturer sur les plateformes »). Même carte, mêmes couleurs. */
+.stat.stat-double { gap: 4px; }
+.stat-double .stat-lien { display: flex; flex-direction: column; gap: 6px; color: inherit; text-decoration: none; border-radius: 10px; }
+.stat-double .stat-lien:hover .stat-valeur { text-decoration: underline; text-underline-offset: 3px; }
+.stat-double .stat-sous { font-size: 13px; font-weight: 600; color: var(--text); text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; line-height: 1.35; }
+.stat-double .stat-sous:hover { color: var(--muted); }

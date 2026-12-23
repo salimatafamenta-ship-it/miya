@@ -17,9 +17,12 @@ export async function jobRelances(db: SupabaseClient, ownerId: string) {
     .eq("owner_id", ownerId).in("statut", ["emise", "payee_partiel"]).lt("echeance", aujourdhui()).gt("montant_ttc", 0)
     .or("details->>envoi_mutuelle.is.null,details->>envoi_mutuelle.neq.a_faire");
 
+  // Une facture pas encore déposée sur la plateforme (ou pas encore envoyée) n'est jamais relancée, même si elle avait
+  // été passée en retard avant ce réglage : le suivi du paiement ne part que du dépôt
   const { data: retards } = await db.from("factures")
     .select("id, numero, client_nom, montant_ttc, montant_paye")
-    .eq("owner_id", ownerId).eq("statut", "en_retard").gt("montant_ttc", 0).limit(10);
+    .eq("owner_id", ownerId).eq("statut", "en_retard").gt("montant_ttc", 0)
+    .or("details->>envoi_mutuelle.is.null,details->>envoi_mutuelle.neq.a_faire").limit(10);
 
   for (const f of retards ?? []) {
     const { count } = await db.from("taches").select("id", { count: "exact", head: true })

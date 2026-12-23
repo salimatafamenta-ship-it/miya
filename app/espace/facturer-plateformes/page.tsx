@@ -6,6 +6,7 @@ import { jourParis } from "@/lib/facture-logiciel";
 import { confirmerFacturesEmises } from "@/lib/facture-emission";
 import { accesDuMagasin } from "@/lib/acces-magasin";
 import { documentsAFacturer, lireAFacturer, type DocumentsAvecLiens } from "@/lib/liste-facturer-plateformes-serveur";
+import { infosLignes, type InfoLigne } from "@/lib/classement-portail-passage";
 import { adressePlateforme, dateFr, infoBulleDocument, montantFr } from "@/lib/liste-facturer-plateformes";
 import { marquerFactureeSurPlateforme } from "../dossiers/[id]/facture-actions";
 import { BoutonImprimer } from "./BoutonImprimer";
@@ -31,6 +32,8 @@ export default async function FacturerPlateformes() {
   ]);
   // Accord, facture et ordonnance de chaque ligne : une seule lecture des documents de la page, liens signés courts
   const documents = groupes?.length ? await documentsAFacturer(supabase, user.id, groupes).catch(() => null) : new Map<string, DocumentsAvecLiens>();
+  // « Préparée par Miya, pas encore déposée » et l'accord comparé à la part mutuelle de la facture (au centime)
+  const infos = groupes?.length ? await infosLignes(supabase, user.id, groupes.flatMap((g) => g.lignes.map((l) => l.factureId))) : new Map<string, InfoLigne>();
   const aujourdhui = jourParis(new Date());
   const total = (groupes ?? []).reduce((s, g) => s + g.lignes.length, 0);
 
@@ -75,12 +78,14 @@ export default async function FacturerPlateformes() {
               </thead>
               <tbody>
                 {g.lignes.map((l) => <tr key={l.factureId}>
-                  <th scope="row" data-label="Client"><Link href={`/espace/dossiers/${l.dossierId}#facturation`}>{l.client}</Link></th>
+                  <th scope="row" data-label="Client"><Link href={`/espace/dossiers/${l.dossierId}#facturation`}>{l.client}</Link>
+                    {infos.get(l.factureId)?.preparee && <><br /><Link href={`/espace/dossiers/${l.dossierId}#facturation`} className="chip pas-imprime">{infos.get(l.factureId)?.preparee}</Link></>}</th>
                   <td data-label="Naissance" className={l.naissance ? undefined : "valeur-absente"}>{dateFr(l.naissance) || "—"}</td>
                   <td data-label="N° d’accord" className={l.accord ? undefined : "valeur-absente"}>{l.accord || "non relevé"}</td>
                   <td data-label="Délivrance" className={l.delivrance ? undefined : "valeur-absente"}>{dateFr(l.delivrance) || "—"}</td>
                   <td data-label="N° de facture">{l.numero}</td>
-                  <td data-label="Montant" className={`montant${l.montant == null ? " valeur-absente" : ""}`}>{l.montant == null ? "non relevé" : montantFr(l.montant)}</td>
+                  <td data-label="Montant" className={`montant${l.montant == null ? " valeur-absente" : ""}`}>{l.montant == null ? "non relevé" : montantFr(l.montant)}
+                    {infos.get(l.factureId)?.accord && <><br /><span className="chip attention">{infos.get(l.factureId)?.accord?.texte}</span></>}</td>
                   <td data-label="Fait" className="fait"><span className="case-papier" aria-label="À cocher sur papier" /></td>
                   <td data-label="Documents" className="pas-imprime"><DocumentsDeLaLigne documents={documents?.get(l.factureId)} client={l.client} /></td>
                   <td data-label="" className="pas-imprime facturer-ligne-actions">
