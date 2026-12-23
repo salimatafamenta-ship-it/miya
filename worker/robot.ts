@@ -39,7 +39,7 @@ import {
 } from "../lib/robot-garde";
 import { cibleDuClic, cibleElement, cibleEntree, type CibleEcran } from "../lib/robot-ecran";
 import {
-  avecNumeroPourLeSite, champsDeFin, confirmationVisible, documentsAArchiver, documentsDePreuve, estMissionDeCommande, etapeApresMission, etatEnvoiApres, majPecApresMission,
+  avecMontantsFacture, avecNumeroPourLeSite, champsDeFin, CONSIGNE_MONTANTS_FACTURE, confirmationVisible, documentsAArchiver, documentsDePreuve, estMissionDeCommande, etapeApresMission, etatEnvoiApres, majPecApresMission,
   numeroDePreuve, numerosDeFin, numerosEnTexte, operationsDejaEngagees, pecDuDossier, preuveDeDepot, preuvePourLaPec, type LignePec, type MajPec, type NumerosFin, type Preuve,
 } from "../lib/robot-resultat";
 import { lireNotesOutil, noterDossier, notesSiRienParti, suivreEtapeDossier, texteChampsPourRobot } from "../lib/robot-champs";
@@ -332,6 +332,8 @@ type Fin = {
   montant_accorde: number | null; date_validite: string | null; motif: string | null;
   // Numéros précis : chacun à sa place (lib/robot-resultat.ts, numerosDeFin). `numero` reste pour les anciens comptes rendus.
   numero_pec?: string | null; numero_facture?: string | null; numero_commande?: string | null; numero_vente?: string | null;
+  // Facturation : les montants lus sur la facture faite dans le logiciel (relus par avecMontantsFacture avant d'être gardés)
+  montants_facture?: unknown;
 };
 
 // ---------------------------------------------------------------------------
@@ -523,6 +525,15 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
         montant_accorde: { type: ["number", "null"] },
         date_validite: { type: ["string", "null"], description: "AAAA-MM-JJ" },
         motif: { type: ["string", "null"], description: "Motif de refus ou d'annulation" },
+        montants_facture: {
+          type: ["object", "null"],
+          description: "Mission de facturation : les montants écrits sur la facture que tu viens de faire dans le logiciel, en euros " +
+            "(null pour une part absente de la facture). Jamais calculés ni devinés. null hors facturation ou si la facture n'a pas pu être lue.",
+          properties: {
+            total_ttc: { type: ["number", "null"] }, part_mutuelle: { type: ["number", "null"] },
+            part_secu: { type: ["number", "null"] }, reste_a_charge: { type: ["number", "null"] },
+          },
+        },
       },
       required: ["succes", "resume", "numero", "numero_pec", "numero_facture", "numero_commande", "numero_vente", "statut_pec", "montant_accorde", "date_validite", "motif"],
       additionalProperties: false,
@@ -2079,7 +2090,9 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
     }
     const messages: Anthropic.MessageParam[] = [{
       role: "user",
-      content: `Mission : ${m.titre}\n\n${m.instructions}\n\n${ficheDossier}${rappels}${facturation ? `${piecesPourIA()}\n` : ""}${choixDeLaVente(donnees.vente, m.instructions)}Documents fournis pour dépôt : ${(docs ?? []).map((d) => d.nom).join(", ") || "aucun"}.\n` +
+      content: `Mission : ${m.titre}\n\n${m.instructions}\n\n${ficheDossier}${rappels}${facturation ? `${piecesPourIA()}\n` : ""}${
+        // Facturation : relever les montants sur la facture faite (le site s'en sert pour la facture enregistrée dans Miya)
+        facturation && !sansEnvoi ? `${CONSIGNE_MONTANTS_FACTURE}\n\n` : ""}${choixDeLaVente(donnees.vente, m.instructions)}Documents fournis pour dépôt : ${(docs ?? []).map((d) => d.nom).join(", ") || "aucun"}.\n` +
         // Facturation dont la facture peut partir : depuis la messagerie du magasin, dans un onglet à côté du logiciel
         (envoiFacture ? phraseMessagerie(sites.filter((s) => s.type === "email").map((s) => String(s.nom))) : "") +
         // Ancienne mission déjà validée : pas de rappel de la question (le bloc « ENVOI VALIDÉ » dit de faire le clic)
@@ -2824,6 +2837,8 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
     const preuveSansNumero = finRetenue && !rienParti ? preuveDeDepot({ documents: documentsSite, captureConfirmee: capturePreuve }, maintenant) : null;
     // Le site lit encore `numero` (factures, n° de PEC) : celui du genre de la mission, jamais un autre (numéros déjà triés)
     finRetenue = avecNumeroPourLeSite(finRetenue, { ...genreMission, rienParti });
+    // Montants lus sur la facture : relus, et gardés seulement pour une facturation où quelque chose est parti
+    finRetenue = avecMontantsFacture(finRetenue, { facturation, rienParti });
     const annonceEnvoi = !!finRetenue?.succes && (pecAvecDocument || ["envoyee", "accordee", "refusee", "annulee"].includes(String(finRetenue.statut_pec ?? "")));
     // Mission « préparée » après d'autres gestes : l'état de l'envoi est porté par la demande elle-même, pas par la mission
     const etatEnvoi = prepare && !rienParti ? null : etatEnvoiApres({
