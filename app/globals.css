@@ -2204,6 +2204,8 @@ main .encaissement-detail .encaisser :is(input,select) { width:100%; min-width:0
 #norme .nm-mu { color: var(--nm-gris); font-size: 14px; }
 #norme .nm-col, #norme .nm-cote { background: var(--nm-carte); border: 1px solid var(--nm-bord); border-radius: 18px; overflow: auto; }
 #norme .nm-col { padding: 14px 16px; }
+/* Panneau de droite (fiche, ce que Miya lit, ce que l'opticien reçoit) : jamais plus haut que l'écran, il défile */
+#norme .nm-deux > .nm-cote { max-height: 100%; min-height: 0; box-sizing: border-box; }
 #norme .nm-grp { margin: 12px 0 6px; font-size: 12.5px; font-weight: 600; color: var(--nm-gris); }
 #norme .nm-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
 #norme .nm-rub { margin: 8px 0 1px; font-size: 12px; font-weight: 700; letter-spacing: .02em; color: var(--nm-gris); }
@@ -2243,7 +2245,7 @@ main .encaissement-detail .encaisser :is(input,select) { width:100%; min-width:0
   .nm { height: auto !important; overflow: visible; }
   .nm-plateau { grid-template-columns: 1fr; }
   .nm-deux { flex-direction: column; }
-  #norme .nm-cote { width: auto !important; max-width: none !important; margin: 0 !important; align-self: stretch !important; }
+  #norme .nm-cote { width: auto !important; max-width: none !important; max-height: none !important; margin: 0 !important; align-self: stretch !important; }
   #norme .nm-fleche, .nm-jauge { display: none; }
   .nm-pied { flex-wrap: wrap; }
 }
@@ -2464,9 +2466,10 @@ i.version-point, .version-point.ecrite, .version-point.prete { display: inline-b
 .pa .commun-lignes li { flex-wrap: nowrap; padding: 8px 10px 8px 14px; }
 .pa .commun-lignes li > strong { width: auto; }
 .pa .commun-lignes li > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pa-main > .versions-carte { flex: 1 1 0; min-height: 260px; }
-.versions-carte .versions-liste { flex: 1 1 0; min-height: 0; overflow: auto; align-content: start; padding: 2px; }
-.pa .versions-liste { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+/* Ses versions : la liste se montre en entier (plus de petite fenêtre qui défile) ; c'est l'écran qui défile s'il le faut */
+.pa-main > .versions-carte { flex: none; min-height: 0; }
+.versions-carte .versions-liste { flex: none; min-height: 0; overflow: visible; align-content: start; padding: 2px; }
+.pa .versions-liste { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px 12px; }
 .pa .version-ligne { min-height: 50px; }
 .pa .version-ligne .btn.fantome { display: none; }
 .pa .version-ligne:hover .btn.fantome, .pa .version-ligne:focus-within .btn.fantome { display: inline-flex; }
@@ -2514,7 +2517,9 @@ i.version-point, .version-point.ecrite, .version-point.prete { display: inline-b
 .pa .version-ligne { gap: 6px; padding: 6px 8px 6px 12px; min-width: 0; }
 .pa .version-ligne .btn { min-height: 36px; padding: 6px 10px; font-size: 13px; }
 .pa .version-nom { min-width: 0; font-size: 14px; }
-.pa .version-nom, .pa .version-nom .version-etat { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Nom de la version en entier (sur deux lignes s'il le faut), jamais coupé */
+.pa .version-nom { overflow-wrap: anywhere; line-height: 1.3; }
+.pa .version-nom .version-etat { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pa button.versions-onglet small { white-space: nowrap; }
 
 /* Page d'un parcours : ses actions alignées, puis une étape à la fois */
