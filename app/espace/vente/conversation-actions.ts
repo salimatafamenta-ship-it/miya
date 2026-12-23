@@ -7,10 +7,10 @@ import { requireUser } from "@/lib/supabase/server";
 import { fichierDepuisFile, type Fichier } from "@/lib/agents/run";
 import { departsDuMagasin } from "@/lib/departs-serveur";
 import { estUneReprise, instructionsDeReprise } from "@/lib/reprise-mission";
-import { lireReponse, messageEchec, repriseAutorisee, type ClientCompris, type MissionCandidate } from "@/lib/vente-conversation";
+import { lireReponse, messageEchec, MISSIONS_A_REPRENDRE, repriseAutorisee, type ClientCompris, type MissionCandidate } from "@/lib/vente-conversation";
 import { existantsDuClient, lireAvecMiya, signalerPanne, type ExistantVente } from "@/lib/vente-conversation-serveur";
 import { donneesSansReglee } from "@/lib/missions-reglees";
-import { idsMissionsReglees, sansRepriseReglee, type MissionMarquee } from "@/lib/reprise-vente";
+import { idsMissionsReglees, repriseSansReglee, type MissionMarquee } from "@/lib/reprise-vente";
 
 export type ClientConversation = ClientCompris & { existants: ExistantVente[] | null };
 export type ReponseConversation =
@@ -64,7 +64,13 @@ export async function comprendreVente(form: FormData): Promise<ReponseConversati
     ? await supabase.from("missions").select("id, updated_at, reglee:donnees->reglee").eq("owner_id", user.id).in("id", idsMissions)
     : { data: [] as MissionMarquee[] };
   const reglees = idsMissionsReglees((marquees ?? []) as MissionMarquee[]);
-  const clients = trouves.map((c) => ({ ...c, existants: sansRepriseReglee(c.existants, reglees) }));
+  // À sa place : la mission arrêtée suivante du même dossier, si elle n'est pas réglée elle aussi
+  const dossiersReglees = [...new Set(trouves.flatMap((c) => (c.existants ?? []).flatMap((e) => (e.mission && reglees.has(e.mission.id) ? [e.id] : []))))];
+  const { data: suivantes } = dossiersReglees.length
+    ? await supabase.from("missions").select("id, titre, type, statut, dossier_id, updated_at, donnees")
+      .eq("owner_id", user.id).in("dossier_id", dossiersReglees).in("statut", [...MISSIONS_A_REPRENDRE])
+    : { data: [] as MissionCandidate[] };
+  const clients = trouves.map((c) => ({ ...c, existants: repriseSansReglee(c.existants, reglees, (suivantes ?? []) as MissionCandidate[]) }));
   // Rappel pour la relecture : la lecture ne touche à aucun dossier ; la recherche filtre sur eq("owner_id", user.id)
   return {
     ok: true, clients, piecesACLasser: compris.piecesACLasser, ecartees: compris.ecartees,

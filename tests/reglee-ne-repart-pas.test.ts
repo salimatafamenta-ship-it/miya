@@ -7,7 +7,7 @@ import Module from "node:module";
 import path from "node:path";
 import { readFileSync } from "node:fs";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { idsMissionsReglees, sansRepriseReglee } from "../lib/reprise-vente";
+import { idsMissionsReglees, repriseSansReglee } from "../lib/reprise-vente";
 
 // lib/attente.ts et lib/missions.ts sont réservés au serveur : le marqueur « server-only » est remplacé par sa version
 // vide (comme tests/sites-dossier.test.ts) pour les lire ici.
@@ -89,9 +89,30 @@ test("Nouvelle vente : une mission réglée n'est plus proposée à « Reprendre
     { id: 4, reglee: { par: "opticien" } },
   ]);
   assert.deepEqual([...reglees], ["m1"]);
-  const existants = [{ id: "d1", mission: { id: "m1" } }, { id: "d2", mission: { id: "m3" } }, { id: "d3", mission: null }];
-  assert.deepEqual(sansRepriseReglee(existants, reglees), [{ id: "d1", mission: null }, { id: "d2", mission: { id: "m3" } }, { id: "d3", mission: null }]);
-  assert.equal(sansRepriseReglee(null, reglees), null);
+  const p = (id: string) => ({ id, titre: "Mission fictive", statut: "echec" });
+  const existants = [{ id: "d1", mission: p("m1") }, { id: "d2", mission: p("m3") }, { id: "d3", mission: null }];
+  assert.deepEqual(repriseSansReglee(existants, reglees, []), [{ id: "d1", mission: null }, { id: "d2", mission: p("m3") }, { id: "d3", mission: null }]);
+  assert.equal(repriseSansReglee(null, reglees, []), null);
+});
+
+test("Nouvelle vente : la mission arrêtée suivante du dossier, non réglée, est proposée à la place", () => {
+  const reglees = new Set(["m-fact"]);
+  const existants = [{ id: "d1", mission: { id: "m-fact", titre: "Facturer", statut: "echec" } }, { id: "d2", mission: { id: "m-x", titre: "X", statut: "echec" } }];
+  const missions = [
+    { id: "m-fact", titre: "Facturer", type: "facturation", statut: "echec", dossier_id: "d1", updated_at: "2027-01-03T10:00:00Z", donnees: { reglee: { par: "opticien", le: "2027-01-03T10:00:00Z" } } },
+    { id: "m-cmd", titre: "Commander les verres", type: "commande", statut: "echec", dossier_id: "d1", updated_at: "2027-01-01T10:00:00Z", donnees: {} },
+    // Plus récente mais réglée elle aussi : écartée
+    { id: "m-autre", titre: "Autre", type: "commande", statut: "besoin_humain", dossier_id: "d1", updated_at: "2027-01-02T10:00:00Z", donnees: { reglee: { par: "opticien", le: "2027-01-02T10:00:00Z" } } },
+    // Autre dossier : jamais proposée pour d1
+    { id: "m-ail", titre: "Ailleurs", type: "commande", statut: "echec", dossier_id: "d9", updated_at: "2027-01-04T10:00:00Z", donnees: {} },
+  ];
+  assert.deepEqual(repriseSansReglee(existants, reglees, missions), [
+    { id: "d1", mission: { id: "m-cmd", titre: "Commander les verres", statut: "echec" } },
+    // Une mission non réglée déjà proposée ne change pas
+    { id: "d2", mission: { id: "m-x", titre: "X", statut: "echec" } },
+  ]);
+  // Plus rien d'arrêté et non réglé : aucune reprise
+  assert.deepEqual(repriseSansReglee(existants.slice(0, 1), reglees, missions.filter((m) => m.id !== "m-cmd")), [{ id: "d1", mission: null }]);
 });
 
 test("code : la reprise depuis Nouvelle vente retire donnees.reglee ; « Reprendre d'où on s'est arrêté » est secondaire", () => {
@@ -101,7 +122,8 @@ test("code : la reprise depuis Nouvelle vente retire donnees.reglee ; « Reprend
   assert.match(reprise, /\.\.\.\(sansReglee \? \{ donnees: sansReglee \} : \{\}\)/);
   const comprendre = actions.slice(actions.indexOf("export async function comprendreVente"), actions.indexOf("export async function reprendreMissionVente"));
   assert.match(comprendre, /from\("missions"\)\.select\("id, updated_at, reglee:donnees->reglee"\)\.eq\("owner_id", user\.id\)/);
-  assert.match(comprendre, /sansRepriseReglee\(c\.existants, reglees\)/);
+  assert.match(comprendre, /repriseSansReglee\(c\.existants, reglees, \(suivantes \?\? \[\]\) as MissionCandidate\[\]\)/);
+  assert.match(comprendre, /\.eq\("owner_id", user\.id\)\.in\("dossier_id", dossiersReglees\)\.in\("statut", \[\.\.\.MISSIONS_A_REPRENDRE\]\)/);
   const direct = readFileSync(new URL("../components/MissionDirect.tsx", import.meta.url), "utf8");
   assert.match(direct, /<button className="btn secondaire" disabled=\{envoi\} onClick=\{reprendre\}>\s*<Play[^>]*\/>Reprendre d’où on s’est arrêté/);
 });
