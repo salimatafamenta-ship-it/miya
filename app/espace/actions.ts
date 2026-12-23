@@ -55,7 +55,7 @@ import { champsAvecFaitsDuMoment } from "@/lib/etape-manuelle";
 import { faitsPourEtapeManuelle } from "@/lib/etape-manuelle-serveur";
 import { champsPourDuplicata, texteDossierDuplique } from "@/lib/dossier-duplique";
 import { pagesVisibles } from "@/lib/vente-formulaire";
-import { CLE_SAISIES, appliquerSaisies, saisiesDeLaVente, valeurAffichee } from "@/lib/champs-dossier";
+import { CLE_SAISIES, appliquerSaisies, saisiesDeLaVente, valeurAffichee, venteAuFormat, type ChampDossier } from "@/lib/champs-dossier";
 import { lireChampsDossier } from "@/lib/champs-dossier-serveur";
 import { valeursReprises } from "@/lib/detail-dossier";
 
@@ -319,12 +319,14 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     ...(changement ? { changement: { id, le: new Date().toISOString(), depuis: changement.tacheActuelle } } : {}),
   };
   const verificationDocuments = processus !== null && exigences.documents.length > 0;
-  // Ce que l'opticien tape ici (mutuelle, n° PEC, monture, prix, verres…) est SA saisie, marquée comme dans la fiche
-  const valeursTapees: Record<string, string> = {
+  // Ce que l'opticien tape ici (mutuelle, n° PEC, monture, prix, verres…) est SA saisie, marquée comme dans la fiche,
+  // et écrite comme Miya l'écrit (« 189,90 » et non « 189.90 ») : la même valeur relue n'est pas une autre valeur
+  const listeChamps = (await lireChampsDossier(supabase)).champs;
+  const valeursTapees: Record<string, string> = venteAuFormat({}, {
     ...Object.fromEntries(Object.entries({ mutuelle: v.mutuelle, transition: v.transition, couleur: v.transition === "Oui" ? v.couleur : "" }).filter(([, x]) => x)),
     ...champsDepuisFiche(fiche),
-  };
-  const saisiesVente = saisiesDeLaVente({}, valeursTapees, new Date());
+  }, listeChamps);
+  const saisiesVente = saisiesDeLaVente({}, valeursTapees, new Date(), listeChamps);
   const champs = {
     ...valeursTapees,
     ...(Object.keys(saisiesVente).length ? { [CLE_SAISIES]: saisiesVente } : {}),
@@ -336,7 +338,7 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
   let champsEcrits: Record<string, unknown> = champs;
   let remplacement: { annulees: string[]; parties: string[] } | null = null;
   if (changement) {
-    const r = await changerTacheDuDossier(supabase, ownerId, changement.dossier.id, { id, titre, type, etape: etapeEntree, champs, nom: nomDepart });
+    const r = await changerTacheDuDossier(supabase, ownerId, changement.dossier.id, { id, titre, type, etape: etapeEntree, champs, nom: nomDepart, liste: listeChamps });
     if ("erreur" in r) return { erreur: r.erreur };
     if ("deja" in r) return { dossierId: changement.dossier.id, deja: true, aller: `/espace/dossiers/${changement.dossier.id}`, message: "Ce changement de tâche était déjà enregistré : rien n’a été refait." };
     data = r.dossier;
@@ -531,7 +533,7 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
  * Les missions arrêtées ou terminées restent telles quelles.
  */
 async function changerTacheDuDossier(supabase: Db, ownerId: string, dossierId: string,
-  nouvelle: { id: string; titre: string; type: string; etape?: string; champs: Record<string, unknown>; nom: string },
+  nouvelle: { id: string; titre: string; type: string; etape?: string; champs: Record<string, unknown>; nom: string; liste: readonly ChampDossier[] },
 ): Promise<{ erreur: string } | { deja: true } | { dossier: { id: string; updated_at: string }; champs: Record<string, unknown>; annulees: string[]; parties: string[] }> {
   const lire = () => supabase.from("dossiers").select("id, champs, updated_at, supprime_le").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
   const dejaFait = (champs: unknown) => ((champs as { vente?: { changement?: { id?: unknown } } } | null)?.vente?.changement?.id === nouvelle.id);
@@ -548,9 +550,11 @@ async function changerTacheDuDossier(supabase: Db, ownerId: string, dossierId: s
   // Le parcours démarré depuis la fiche (« points de départ ») passe avant la vente : il part avec l'ancienne vente
   const { parcours_points: parcoursAvant, ...garde } = avant;
   // Les valeurs tapées dans la vente sont marquées par rapport au dossier tel qu'il est : les marques de l'opticien
-  // sur les autres champs restent, une valeur qui ne change pas n'est pas remarquée
-  const { [CLE_SAISIES]: _marquesVente, ...valeursVente } = nouvelle.champs;
-  const saisies = saisiesDeLaVente(avant, valeursVente, new Date(maintenant));
+  // sur les autres champs restent, une valeur qui ne change pas (même écrite autrement : « 189.90 » pour « 189,90 »)
+  // garde l'écriture du dossier et n'est pas remarquée
+  const { [CLE_SAISIES]: _marquesVente, ...tapees } = nouvelle.champs;
+  const valeursVente = venteAuFormat(avant, tapees, nouvelle.liste);
+  const saisies = saisiesDeLaVente(avant, valeursVente, new Date(maintenant), nouvelle.liste);
   const champs: Record<string, unknown> = {
     ...garde, ...valeursVente,
     ...(Object.keys(saisies).length ? { [CLE_SAISIES]: saisies } : {}),
@@ -833,11 +837,12 @@ export async function enregistrerChampsDossier(form: FormData): Promise<IssueCha
     if (!maj?.length) continue;
     for (const c of r.changements) {
       const champ = liste.find((x) => x.cle === c.cle)!;
-      // Une valeur de Miya que l'opticien voyait puis a changée = correction, dont Miya tire une leçon ; ni sa propre
-      // valeur changée, ni un ajout simple, ni une valeur qu'il n'a pas vue n'en sont
+      // Une valeur écrite par Miya dans ce champ, que l'opticien voyait puis a changée = correction, dont Miya tire une
+      // leçon ; ni sa propre valeur changée, ni un ajout simple, ni une valeur qu'il n'a pas vue, ni une valeur seulement
+      // reprise de la demande ou de la facture n'en sont
       // Une valeur reprise de la demande ou de la facture, effacée : notée dans la conversation, sans leçon pour Miya
       if (!c.avant && !c.apres) await supabase.from("observations").insert({ dossier_id: id, auteur: "opticien", texte: `${c.nom} : effacé (la valeur reprise d’ailleurs ne s’affiche plus).` });
-      else if (c.avant && c.refusee) await corrigerMiya(supabase, user.id, id, c.nom, valeurAffichee(champ, c.refusee), c.apres ? valeurAffichee(champ, c.apres) : "vide");
+      else if (c.avant && c.refusee && c.deMiya) await corrigerMiya(supabase, user.id, id, c.nom, valeurAffichee(champ, c.refusee), c.apres ? valeurAffichee(champ, c.apres) : "vide");
       else await supabase.from("observations").insert({ dossier_id: id, auteur: "opticien", texte: `${c.nom} : ${c.apres ? valeurAffichee(champ, c.apres) : "effacé"}.` });
     }
     revalidatePath(`/espace/dossiers/${id}`);

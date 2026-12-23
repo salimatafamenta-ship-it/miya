@@ -12,7 +12,7 @@
 // Les fonctions pures sont testées dans tests/robot-champs.test.ts, les écritures avec un faux client.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  CLE_HISTORIQUE, champPourDossier, cleReservee, depasserSaisie, ecritureMiya, lireSaisie, saisieEnPlace, valeurAffichee, TYPES_CHAMP_DOSSIER,
+  CLE_HISTORIQUE, champPourDossier, cleReservee, depasserSaisie, ecritureMiya, lireSaisie, memeValeur, saisieEnPlace, valeurAffichee, TYPES_CHAMP_DOSSIER,
   type ChampDossier,
 } from "./champs-dossier";
 import { lireChampsDossier } from "./champs-dossier-lecture";
@@ -120,7 +120,8 @@ export function noterDansChamps(avant: unknown, liste: readonly ChampDossier[], 
     const lue = lireSaisie(c, brut, actuelle);
     if (!lue.ok) { r.refus.push(lue.message); continue; }
     if (!lue.valeur) continue;
-    if (lue.valeur === actuelle) { r.inchanges.push(c.nom); continue; }
+    // La même valeur, même écrite autrement (« 189,90 » lu, « 189.90 » en place) : rien à écrire
+    if (lue.valeur === actuelle || memeValeur(c, lue.valeur, actuelle)) { r.inchanges.push(c.nom); continue; }
     const decision = ecritureMiya(champs, c, lue.valeur, o.source);
     if (!decision.ecrire) { r.corriges.push(c.nom); continue; }
     const opticien = decision.note !== null;

@@ -5,7 +5,7 @@
 // - message de l'opticien dans la conversation : c'est SA valeur, elle s'écrit et elle est marquée comme saisie par lui.
 // Fonction pure, testée dans tests/champs-appris.test.ts.
 import {
-  CHAMPS_ORIGINE, CLE_HISTORIQUE, CLE_SAISIES, champPourDossier, cleReservee, depasserSaisie, ecritureMiya, lireSaisie, nouvelleSaisie,
+  CHAMPS_ORIGINE, CLE_HISTORIQUE, CLE_SAISIES, champPourDossier, cleReservee, depasserSaisie, ecritureMiya, lireSaisie, memeValeur, nouvelleSaisie,
   saisieEnPlace, type ChampDossier, type TypeChampDossier,
 } from "./champs-dossier";
 import { HISTORIQUE_MAX, ressembleSecret, type EntreeHistorique } from "./robot-champs";
@@ -108,9 +108,10 @@ export function champsAppris(avant: unknown, liste: readonly ChampDossier[], app
     }
     if (ressembleSecret(cle, valeur)) continue;
     const ancienne = typeof actuels[cle] === "string" ? (actuels[cle] as string).trim() : typeof actuels[cle] === "number" ? String(actuels[cle]) : "";
-    if (valeur === ancienne) continue;
+    // La même valeur, même écrite autrement (« 189,90 » et « 189.90 ») : rien ne change
+    if (valeur === ancienne || memeValeur(c, valeur, ancienne)) continue;
     if (o.parOpticien) {
-      saisies[cle] = nouvelleSaisie(actuels, cle, valeur, ancienne, quand);
+      saisies[cle] = nouvelleSaisie(actuels, cle, valeur, ancienne, quand, c);
       marques = true;
     } else {
       if (o.garderSaisies && saisieEnPlace(actuels, cle)) continue;

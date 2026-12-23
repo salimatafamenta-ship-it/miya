@@ -20,6 +20,7 @@ import { BLOC_REPRISE, ENTETE_REPRISE, instructionsDeReprise } from "./reprise-m
 import { CONSIGNE_RESULTAT } from "./tache-confier";
 import { remplacerAutorisations } from "./tache-mission";
 import { CONSIGNE_SANS_ENVOI, MODE_SANS_ENVOI, QUI_FAIT, SUITES_APRES_ACCORD } from "./vente";
+import { ecrireSurChampsRelus } from "./champs-ecriture";
 
 type Objet = Record<string, unknown>;
 type LignesBloc = Parameters<typeof blocAutorisationsVente>[0];
@@ -457,13 +458,14 @@ export async function accorderEnvoi(db: Db, ownerId: string, userId: string, mis
   if (m.dossier_id) {
     await db.from("observations").insert({ owner_id: ownerId, dossier_id: m.dossier_id, auteur: "opticien", texte: `${NOTE_ENVOI_ACCORDE} Miya reprend « ${texte(m.titre) || "la mission"} ».` });
     // La fiche du dossier ne dit plus « Préparé sans envoi… confier l'envoi à Miya » (etatDuDossier lit champs.vente.mode),
-    // et les missions confiées ensuite sur ce dossier ne reprennent plus ce mode : seul vente.mode change, le reste est gardé
-    const { data: dos } = await db.from("dossiers").select("champs").eq("id", m.dossier_id).eq("owner_id", ownerId).maybeSingle();
-    const champs = objet(dos?.champs);
-    const venteDossier = objet(champs.vente);
-    await db.from("dossiers").update({
-      updated_at: le, ...(venteDossier.mode === MODE_SANS_ENVOI ? { champs: { ...champs, vente: { ...venteDossier, mode: "confier" } } } : {}),
-    }).eq("id", m.dossier_id).eq("owner_id", ownerId);
+    // et les missions confiées ensuite sur ce dossier ne reprennent plus ce mode : seul vente.mode change, le reste est
+    // gardé. Le dossier est relu juste avant d'écrire, et l'écriture ne passe que s'il n'a pas bougé (ecrireSurChampsRelus) :
+    // une saisie de l'opticien ou une note de Miya faite entre-temps n'est pas effacée
+    await ecrireSurChampsRelus(db, ownerId, m.dossier_id, (lus) => {
+      const champs = objet(lus);
+      const venteDossier = objet(champs.vente);
+      return { maj: venteDossier.mode === MODE_SANS_ENVOI ? { champs: { ...champs, vente: { ...venteDossier, mode: "confier" } } } : {}, resultat: null };
+    });
   }
   return { ok: true, message: "C’est parti : Miya reprend la mission et envoie ce qui a été préparé.", dossierId: m.dossier_id ?? null };
 }

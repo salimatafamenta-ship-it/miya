@@ -35,6 +35,7 @@ import { concilierReponses } from "@/lib/tache-questions";
 import { CLE_DOSSIER_QUESTIONS, fusionnerReponsesDossier } from "@/lib/formulaire-taches";
 import { libellePrevue, lireLancement, maintenantParis, aLancer, prochainJour, type Lancement } from "@/lib/tache-lancement";
 import { creerTache } from "@/lib/taches-ecriture";
+import { ecrireSurChampsRelus } from "@/lib/champs-ecriture";
 
 type Db = SupabaseClient;
 
@@ -293,16 +294,18 @@ async function retenirReponses(db: Db, ownerId: string, dossierId: string, deman
   const reponses = demande.reponses;
   const ajoutees = demande.questionsAjoutees ?? [];
   if (!Object.keys(reponses).length && !ajoutees.length) return;
-  const { data: d } = await db.from("dossiers").select("champs").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
-  if (!d) return;
-  const champs = (d.champs && typeof d.champs === "object" ? d.champs : {}) as Record<string, unknown>;
-  const suite: Record<string, unknown> = { ...champs };
-  if (Object.keys(reponses).length) {
-    const avant = (champs.reponses_taches && typeof champs.reponses_taches === "object" ? champs.reponses_taches : {}) as Record<string, unknown>;
-    suite.reponses_taches = { ...avant, ...Object.fromEntries(Object.entries(reponses).map(([k, valeur]) => [k, { valeur, date }])) };
-  }
-  if (ajoutees.length) suite[CLE_DOSSIER_QUESTIONS] = fusionnerReponsesDossier(champs[CLE_DOSSIER_QUESTIONS], ajoutees, titre, date);
-  await db.from("dossiers").update({ champs: suite }).eq("id", dossierId).eq("owner_id", ownerId);
+  // Relu juste avant d'écrire, écrit seulement si le dossier n'a pas bougé (ecrireSurChampsRelus) : une saisie de
+  // l'opticien ou une note de Miya faite entre-temps n'est pas effacée, et ces réponses ne sont pas perdues
+  await ecrireSurChampsRelus(db, ownerId, dossierId, (lus) => {
+    const champs = (lus && typeof lus === "object" ? lus : {}) as Record<string, unknown>;
+    const suite: Record<string, unknown> = { ...champs };
+    if (Object.keys(reponses).length) {
+      const avant = (champs.reponses_taches && typeof champs.reponses_taches === "object" ? champs.reponses_taches : {}) as Record<string, unknown>;
+      suite.reponses_taches = { ...avant, ...Object.fromEntries(Object.entries(reponses).map(([k, valeur]) => [k, { valeur, date }])) };
+    }
+    if (ajoutees.length) suite[CLE_DOSSIER_QUESTIONS] = fusionnerReponsesDossier(champs[CLE_DOSSIER_QUESTIONS], ajoutees, titre, date);
+    return { maj: { champs: suite }, resultat: null };
+  });
 }
 
 // ------------------------------------------------------------------ Le départ des missions prévues

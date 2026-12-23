@@ -290,13 +290,39 @@ export function saisieEnPlace(champs: unknown, cle: string): SaisieOpticien | nu
  * remplace (celle qu'il voyait dans la case, au format de Miya), "" pour n'en refuser aucune. Elle rejoint les valeurs
  * refusées si ce n'était pas sa propre saisie encore en place (une lecture de Miya, une valeur reprise d'ailleurs) ; les
  * refusées d'avant sont gardées ; sa nouvelle valeur en sort.
+ * `c` : le champ, pour reconnaître la même valeur écrite autrement (memeValeur : « 189.90 » = « 189,90 ») ; sans lui,
+ * seul le même texte compte.
  */
-export function nouvelleSaisie(avant: unknown, cle: string, valeur: string, remplacee: string, quand: Date): SaisieOpticien {
+export function nouvelleSaisie(avant: unknown, cle: string, valeur: string, remplacee: string, quand: Date, c?: Pick<ChampDossier, "type">): SaisieOpticien {
   const prec = saisieOpticien(avant, cle);
   const v = texte(valeur), r = texte(remplacee).slice(0, 500);
-  const sienne = !!r && saisieEnPlace(avant, cle)?.valeur === r;
-  const refusees = [...new Set([...(prec?.refusees ?? []), ...(r && !sienne ? [r] : [])])].filter((x) => x !== v).slice(-REFUSEES_MAX);
+  const pareil = (a: string, b: string) => (c ? memeValeur(c, a, b) : a === b);
+  const enPlace = saisieEnPlace(avant, cle);
+  const sienne = !!r && !!enPlace && pareil(enPlace.valeur, r);
+  const refusees = [...new Set([...(prec?.refusees ?? []), ...(r && !sienne ? [r] : [])])].filter((x) => !pareil(x, v)).slice(-REFUSEES_MAX);
   return { le: quand.toISOString(), valeur: v, ...(refusees.length ? { refusees } : {}) };
+}
+
+/**
+ * Les valeurs tapées dans « Nouvelle vente », écrites comme Miya les écrit (valeurAuFormat : le prix « 189.90 » de la
+ * vente devient « 189,90 », « 180.00 » devient « 180 ») : la même valeur relue par Miya, ou revue par l'opticien dans la
+ * fiche, est alors reconnue comme la sienne. Une valeur égale à celle du dossier (memeValeur) garde l'écriture du
+ * dossier. Les clés qui ne sont pas des champs de la liste (vente, réponses…) et les valeurs qui ne sont pas du texte
+ * passent telles quelles.
+ */
+export function venteAuFormat<T extends Record<string, unknown>>(avant: unknown, valeurs: T, liste: readonly ChampDossier[]): T {
+  const actuels = objet(avant);
+  const r: Record<string, unknown> = { ...valeurs };
+  for (const [cle, brut] of Object.entries(valeurs)) {
+    const c = liste.find((x) => x.cle === cle);
+    if (!c || cleReservee(cle) || (typeof brut !== "string" && typeof brut !== "number")) continue;
+    const v = texte(brut);
+    if (!v) continue;
+    const actuelle = texte(actuels[cle]);
+    const f = valeurAuFormat(c, v, actuelle);
+    r[cle] = actuelle && memeValeur(c, f, actuelle) ? actuelle : f;
+  }
+  return r as T;
 }
 
 /**
@@ -304,14 +330,18 @@ export function nouvelleSaisie(avant: unknown, cle: string, valeur: string, remp
  * comme dans la fiche : la marque `saisies_opticien` du dossier, avec celles d'avant gardées (changement de tâche sur un
  * dossier existant). Seule une valeur qui change est marquée, sans valeur refusée : Miya dira « vous aviez mis … » si
  * elle la remplace, et sa valeur précédente n'est jamais prise pour une lecture corrigée.
+ * Les valeurs sont celles à écrire, déjà mises au format de Miya (venteAuFormat). `liste` : les champs, pour qu'une
+ * même valeur écrite autrement (« 189.90 » et « 189,90 ») ne soit pas marquée comme une valeur changée.
  */
-export function saisiesDeLaVente(avant: unknown, valeurs: Readonly<Record<string, unknown>>, quand: Date): Record<string, unknown> {
+export function saisiesDeLaVente(avant: unknown, valeurs: Readonly<Record<string, unknown>>, quand: Date, liste: readonly ChampDossier[] = []): Record<string, unknown> {
   const actuels = objet(avant);
   const saisies: Record<string, unknown> = { ...objet(actuels[CLE_SAISIES]) };
   for (const [cle, brut] of Object.entries(valeurs)) {
     const v = texte(brut);
-    if (!v || !CLE_CHAMP.test(cle) || cleReservee(cle) || v === texte(actuels[cle])) continue;
-    saisies[cle] = nouvelleSaisie(actuels, cle, v, "", quand);
+    if (!v || !CLE_CHAMP.test(cle) || cleReservee(cle)) continue;
+    const c = liste.find((x) => x.cle === cle);
+    if (c ? memeValeur(c, v, actuels[cle]) : v === texte(actuels[cle])) continue;
+    saisies[cle] = nouvelleSaisie(actuels, cle, v, "", quand, c);
   }
   return saisies;
 }
@@ -330,6 +360,11 @@ export type ChangementChamp = {
   cle: string; nom: string; avant: string; apres: string;
   /** La valeur que l'opticien voyait dans la case et qu'il a remplacée ou vidée, retenue comme refusée (au format de Miya). */
   refusee?: string;
+  /**
+   * La valeur refusée a été écrite par Miya dans ce champ (c'est la valeur en base, ou elle est dans l'historique des
+   * champs) : la correction est une leçon pour elle. Absent quand elle ne venait que de la demande ou de la facture.
+   */
+  deMiya?: true;
 };
 export type IssueSaisies = { champs: Record<string, unknown>; changements: ChangementChamp[]; erreurs: string[] };
 
@@ -343,7 +378,8 @@ function ecritesParMiya(champs: unknown, cle: string): string[] {
  * Ce que l'opticien a saisi dans un formulaire de la fiche, appliqué aux champs du dossier : seules les clés de la
  * liste PRÉSENTES dans le formulaire sont lues (un champ non présenté garde sa valeur), chaque valeur est vérifiée
  * selon son type, et chaque valeur changée est marquée dans `saisies_opticien` (nouvelleSaisie). Une valeur restée
- * identique n'est ni réécrite ni marquée. Avec une erreur, rien n'est appliqué. La saisie de l'opticien s'applique
+ * identique, même écrite autrement (« 189,90 » pour « 189.90 »), n'est ni réécrite ni marquée. Avec une erreur, rien
+ * n'est appliqué. La saisie de l'opticien s'applique
  * toujours, même si le dossier a changé depuis l'ouverture de la case.
  * `vus` : pour chaque case changée ou vidée, la valeur que l'opticien y voyait en ouvrant la saisie (la fiche l'envoie).
  * Seule cette valeur, mise au format de Miya, devient une valeur refusée (Miya ne la lui réimpose jamais), et seulement
@@ -366,9 +402,12 @@ export function appliquerSaisies(avant: unknown, liste: readonly ChampDossier[],
   };
   const marquer = (c: ChampDossier, valeur: string, ancien: string) => {
     const refusee = vueRetenue(c, ancien);
-    const marque = nouvelleSaisie(avant, c.cle, valeur, refusee, quand);
+    const marque = nouvelleSaisie(avant, c.cle, valeur, refusee, quand, c);
     saisies[c.cle] = marque;
-    changements.push({ cle: c.cle, nom: c.nom, avant: ancien, apres: valeur, ...(refusee && marque.refusees?.includes(refusee) ? { refusee } : {}) });
+    const retenue = !!refusee && !!marque.refusees?.includes(refusee);
+    // Écrite par Miya : la valeur en base, ou une valeur de l'historique ; pas une valeur seulement reprise de la demande
+    const deMiya = retenue && [ancien, ...ecritesParMiya(avant, c.cle)].some((x) => x && memeValeur(c, x, refusee));
+    changements.push({ cle: c.cle, nom: c.nom, avant: ancien, apres: valeur, ...(retenue ? { refusee } : {}), ...(deMiya ? { deMiya: true as const } : {}) });
   };
   for (const c of liste) {
     if (!formulaire.has(c.cle) || cleReservee(c.cle)) continue;
@@ -385,7 +424,8 @@ export function appliquerSaisies(avant: unknown, liste: readonly ChampDossier[],
     if (brut === ancien || brut === valeurDeSaisie(c, ancien)) continue;
     const lue = lireSaisie(c, brut, ancien);
     if (!lue.ok) { erreurs.push(lue.message); continue; }
-    if (lue.valeur === ancien) continue;
+    // La même valeur écrite autrement (« 189,90 » pour « 189.90 ») : rien ne change
+    if (lue.valeur === ancien || memeValeur(c, lue.valeur, ancien)) continue;
     if (lue.valeur) champs[c.cle] = lue.valeur; else delete champs[c.cle];
     marquer(c, lue.valeur, ancien);
   }
@@ -411,12 +451,13 @@ export type EcritureMiya = { ecrire: boolean; note: string | null };
  * (« J'ai lu 14265 dans le document, vous aviez mis 14256 : j'ai mis 14265. Si c'est une erreur, corrigez-le dans la
  * fiche. »). Une seule exception : une lecture que l'opticien a corrigée (lecturesCorrigees) n'est jamais réimposée,
  * rien n'est écrit ni dit. Quand elle écrit sur la valeur de l'opticien, l'appelant marque sa saisie dépassée
- * (depasserSaisie).
+ * (depasserSaisie). La même valeur écrite autrement (« 189,90 » lu, « 189.90 » en place) n'est pas une autre valeur :
+ * rien n'est écrit ni dit, la saisie de l'opticien reste la sienne.
  */
 export function ecritureMiya(champs: unknown, c: Pick<ChampDossier, "cle" | "type">, lue: string, ou = "dans le logiciel"): EcritureMiya {
   const actuelle = texte(objet(champs)[c.cle]);
   const v = texte(lue);
-  if (v === actuelle || lecturesCorrigees(champs, c.cle).some((r) => memeValeur(c, r, v))) return { ecrire: false, note: null };
+  if (v === actuelle || memeValeur(c, v, actuelle) || lecturesCorrigees(champs, c.cle).some((r) => memeValeur(c, r, v))) return { ecrire: false, note: null };
   if (!saisieEnPlace(champs, c.cle)) return { ecrire: true, note: null };
   const lueAffichee = valeurAffichee(c, v);
   return {

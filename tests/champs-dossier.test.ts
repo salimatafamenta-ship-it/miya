@@ -354,7 +354,8 @@ test("fiche ouverte avant une note de Miya : seule la valeur que l'opticien voya
   c = robot(c, [{ cle: "montant_total", valeur: "320" }]).champs;
   const r = fiche(c, { montant_total: "310" }, { montant_total: "300" });
   // Sa saisie s'applique ; c'est 300 (écrit par Miya, vu par lui) qui est refusé, pas 320 qu'il n'a jamais vu
-  assert.deepEqual(r.changements, [{ cle: "montant_total", nom: "Total TTC", avant: "320", apres: "310", refusee: "300" }]);
+  // 300 a été écrit par Miya dans ce champ (historique) : sa correction est une leçon pour elle
+  assert.deepEqual(r.changements, [{ cle: "montant_total", nom: "Total TTC", avant: "320", apres: "310", refusee: "300", deMiya: true }]);
   assert.equal(r.champs.montant_total, "310");
   assert.deepEqual(lecturesCorrigees(r.champs, "montant_total"), ["300"]);
   // 320 relu : passe devant, et c'est dit ; 300 relu : jamais remis
@@ -375,6 +376,8 @@ test("case vidée qui montrait la valeur de la demande, alors que Miya vient de 
   assert.equal("numero_pec" in r.champs, false);
   assert.deepEqual(lecturesCorrigees(r.champs, "numero_pec"), ["10001"]);
   assert.equal(r.changements[0].refusee, "10001");
+  // 10001 ne vient que de la demande : pas une leçon pour Miya
+  assert.equal(r.changements[0].deMiya, undefined);
   // 10002, qu'il n'a jamais vu : relu, il est remis, et c'est dit
   const relu = robot(r.champs, [{ cle: "numero_pec", valeur: "10002" }]);
   assert.equal(relu.champs.numero_pec, "10002");

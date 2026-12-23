@@ -189,8 +189,9 @@ test("branchements : la lecture d'un document et la conversation passent par cha
   assert.match(enregistrer, /from\("factures"\)[^;]*\.eq\("dossier_id", id\)\.eq\("owner_id", user\.id\)/);
   assert.match(enregistrer, /valeursReprises\(\{ champs: d\.champs, pecs: lp\?\.data \?\? \[\], factures: lf\?\.data \?\? \[\] \}, \[\.\.\.vus\.keys\(\)\]\)/);
   assert.match(enregistrer, /appliquerSaisies\(d\.champs, liste, saisie, new Date\(\), vus, reprises\)/);
-  // Une leçon pour Miya seulement quand l'opticien corrige une valeur qu'il voyait et qui n'était pas la sienne
-  assert.match(enregistrer, /else if \(c\.avant && c\.refusee\) await corrigerMiya\(supabase, user\.id, id, c\.nom, valeurAffichee\(champ, c\.refusee\)/);
+  // Une leçon pour Miya seulement quand l'opticien corrige une valeur qu'il voyait, qui n'était pas la sienne et que
+  // Miya avait écrite dans ce champ (pas une valeur seulement reprise de la demande)
+  assert.match(enregistrer, /else if \(c\.avant && c\.refusee && c\.deMiya\) await corrigerMiya\(supabase, user\.id, id, c\.nom, valeurAffichee\(champ, c\.refusee\)/);
 });
 
 test("« Nouvelle vente » : ce que l'opticien y tape est sa saisie, comme dans la fiche", () => {
@@ -229,10 +230,14 @@ test("« Nouvelle vente » sur un dossier existant (changement de tâche) : les 
   // Le code de la vente s'en sert, pour un nouveau dossier comme pour un changement de tâche
   const actions = readFileSync(new URL("../app/espace/actions.ts", import.meta.url), "utf8");
   const creer = actions.slice(actions.indexOf("async function creerVente"), actions.indexOf("async function changerTacheDuDossier"));
-  assert.match(creer, /const saisiesVente = saisiesDeLaVente\(\{\}, valeursTapees, new Date\(\)\);/);
+  assert.match(creer, /const listeChamps = \(await lireChampsDossier\(supabase\)\)\.champs;/);
+  assert.match(creer, /const valeursTapees: Record<string, string> = venteAuFormat\(\{\}, \{[^;]*\.\.\.champsDepuisFiche\(fiche\),\s+\}, listeChamps\);/);
+  assert.match(creer, /const saisiesVente = saisiesDeLaVente\(\{\}, valeursTapees, new Date\(\), listeChamps\);/);
+  assert.match(creer, /changerTacheDuDossier\([^;]*liste: listeChamps \}\);/);
   assert.match(creer, /\.\.\.valeursTapees,\s+\.\.\.\(Object\.keys\(saisiesVente\)\.length \? \{ \[CLE_SAISIES\]: saisiesVente \} : \{\}\),/);
   const changer = actions.slice(actions.indexOf("async function changerTacheDuDossier"), actions.indexOf("async function enTeteSansEnvoi"));
-  assert.match(changer, /const saisies = saisiesDeLaVente\(avant, valeursVente, new Date\(maintenant\)\);/);
+  assert.match(changer, /const valeursVente = venteAuFormat\(avant, tapees, nouvelle\.liste\);/);
+  assert.match(changer, /const saisies = saisiesDeLaVente\(avant, valeursVente, new Date\(maintenant\), nouvelle\.liste\);/);
   assert.match(changer, /\.\.\.garde, \.\.\.valeursVente,\s+\.\.\.\(Object\.keys\(saisies\)\.length \? \{ \[CLE_SAISIES\]: saisies \} : \{\}\),/);
   assert.equal(saisieOpticien({ ...avant, saisies_opticien: marques, monture: "MONTURE B" }, "monture")?.valeur, "MONTURE B");
 });
