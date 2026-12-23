@@ -5,7 +5,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
 import { champsActifs } from "@/lib/champs-dossier-serveur";
-import { champsAppris, champsPourAssistant, champsProteges, clesPourAssistant } from "@/lib/champs-appris";
+import { champsAppris, champsPourAssistant, clesPourAssistant } from "@/lib/champs-appris";
+import { CHAMPS_NON_NOTES_MESSAGE, ecrireSurChampsRelus } from "@/lib/champs-ecriture";
 import { accesDeLaTacheDuMoment, autresALaReprise, missionDepuisSavoir } from "@/lib/savoirs";
 import { chercherAcces } from "@/lib/missions";
 import { messageAccesManquant } from "@/lib/versions-action";
@@ -57,8 +58,6 @@ En plus, si le commentaire le dit clairement : mets à jour les champs du dossie
 change l'étape, ajoute une tâche « À faire » pour l'opticien (au plus une : plusieurs étapes vont dans la même
 liste ; seulement pour CE dossier et CE client, jamais pour un autre client ; rien qui soit déjà dans « Tâches à faire »).
 Une valeur de champ s'écrit comme le champ l'attend (un choix de sa liste, un montant en chiffres, une date JJ/MM/AAAA).
-Un champ de « Champs saisis par l'opticien » ne change pas par la conversation : ne le mets pas dans la liste, ne dis
-pas que tu l'as noté, et dis à l'opticien de corriger lui-même la valeur dans la fiche.
 Une mission marquée « (déjà réglée par l'opticien) » : ne la relance jamais et ne lui envoie aucune consigne, sauf si
 l'opticien le demande clairement dans son commentaire.
 
@@ -139,7 +138,7 @@ export async function reagirAuCommentaire(
     db.from("missions").select("id, titre, statut, type, created_at, updated_at, acces_id, autres_acces_ids, document_ids, reglee:donnees->reglee, savoir_faire_id:donnees->>savoir_faire_id, pause:resultat->>pause, pause_raison:resultat->>raison").eq("dossier_id", dossierId).eq("owner_id", ownerId)
       .order("created_at", { ascending: false }).limit(10),
     db.from("taches").select("titre, detail, type").eq("dossier_id", dossierId).eq("statut", "a_faire"),
-    db.from("documents").select("nom, type, chemin").eq("dossier_id", dossierId).order("created_at", { ascending: false }).limit(10),
+    db.from("documents").select("nom, type, chemin, created_at").eq("dossier_id", dossierId).order("created_at", { ascending: false }).limit(10),
     // Avec les noms de leurs sites complémentaires (première étape) : la conversation ne dit plus qu'une tâche « n'ouvre
     // que » son site principal quand elle en ouvre d'autres
     createur
@@ -178,7 +177,6 @@ export async function reagirAuCommentaire(
     `Résumé : ${d.resume || "—"}`,
     `Champs : ${JSON.stringify(champsPourAssistant(d.champs))}`,
     `Champs de la fiche (clés possibles de « champs_a_modifier », avec ce que chacun attend) :\n${clesPourAssistant(listeChamps, (d.type as string | null) ?? null) || "—"}`,
-    `Champs saisis par l'opticien, que tu ne peux pas changer : ${champsProteges(d.champs, listeChamps) || "aucun"}`,
     `Fil (du plus récent au plus ancien) :\n${(obs ?? []).map((o) => `- ${o.created_at.slice(0, 16)} ${o.auteur === "ia" ? `Miya (${o.agent_id ?? ""})` : "Opticien"} : ${o.texte}`).join("\n") || "—"}`,
     `Missions du robot :\n${(missions ?? []).map((m) => `- id ${m.id} · ${m.titre} · statut ${m.statut}${m.statut !== STATUT_EN_PAUSE && estEnPause({ statut: m.statut, resultat: { pause: m.pause, raison: m.pause_raison } }) ? " (mise en pause par l'opticien)" : ""}${m.reglee ? " (déjà réglée par l'opticien)" : ""} · maj ${String(m.updated_at ?? m.created_at).slice(0, 16)}`).join("\n") || "aucune"}`,
     blocMoyensMissions(moyens, accesNommes, (piecesMissions ?? []) as PieceNommee[]),
@@ -224,31 +222,36 @@ export async function reagirAuCommentaire(
   }
 
   // Champs, étape, tâches : ce que le commentaire dit clairement
-  const maj: Record<string, unknown> = { updated_at: new Date().toISOString() };
-  if (r.nouvelle_etape && r.nouvelle_etape !== d.etape) maj.etape = r.nouvelle_etape;
-  // Les champs sont relus juste avant d'écrire : la réponse de l'IA prend plusieurs secondes, pendant lesquelles
-  // l'opticien a pu enregistrer des informations, le suivi de la vente ou changer de tâche
-  let champsFrais: unknown = d.champs;
-  if (r.champs_a_modifier.some((c) => c.valeur.trim()) || typeof maj.etape === "string") {
-    const { data: relu } = await db.from("dossiers").select("champs").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
-    if (relu) champsFrais = relu.champs;
-  }
-  // Même règle que la lecture d'un document : une valeur saisie par l'opticien dans la fiche n'est pas écrasée
-  const { ecrire: appris, notes: gardees } = champsAppris(champsFrais, listeChamps, r.champs_a_modifier, "dans votre message");
-  if (Object.keys(appris).length) maj.champs = { ...((champsFrais as Record<string, string>) ?? {}), ...appris };
-  // Étape changée sur un dossier qui a une vente : noté (la fiche propose la tâche qui entre à cette étape), et la
-  // réponse le propose en une phrase. Miya ne lance rien elle-même : l'opticien choisit « Changer de tâche ».
+  const nouvelleEtape = r.nouvelle_etape && r.nouvelle_etape !== d.etape ? r.nouvelle_etape : null;
   let proposition = "";
-  if (typeof maj.etape === "string") {
-    const champsNotes = champsAvecEtapeChangee(maj.champs ?? champsFrais, d.etape as string | null, maj.etape, "conversation", new Date());
-    if (champsNotes) {
-      maj.champs = champsNotes;
-      const p = propositionTache(champsNotes, maj.etape, await departsDuMagasin(ownerId));
-      if (p) proposition = phraseProposition(p, ETAPE_LIBELLE[maj.etape] ?? maj.etape);
-    }
+  if (r.champs_a_modifier.some((c) => c.valeur.trim()) || nouvelleEtape) {
+    // Les champs sont relus juste avant d'écrire (la réponse de l'IA prend plusieurs secondes, pendant lesquelles
+    // l'opticien a pu enregistrer des informations, le suivi de la vente ou changer de tâche), et l'écriture ne passe
+    // que si le dossier n'a pas bougé depuis : sinon relu et recalculé, rien d'écrit entre-temps n'est perdu
+    const ecriture = await ecrireSurChampsRelus(db, ownerId, dossierId, (champsFrais) => {
+      // Ce que l'opticien écrit dans son message est SA valeur : elle s'écrit, même sur une valeur saisie avant dans la
+      // fiche, et elle est marquée comme saisie par lui
+      const { ecrire: appris, notes, champs: champsDuMessage } = champsAppris(champsFrais, listeChamps, r.champs_a_modifier,
+        "dans votre message", { parOpticien: true });
+      let champs: Record<string, unknown> | null = Object.keys(appris).length ? champsDuMessage : null;
+      // Étape changée sur un dossier qui a une vente : noté (la fiche propose la tâche qui entre à cette étape), et la
+      // réponse le propose en une phrase. Miya ne lance rien elle-même : l'opticien choisit « Changer de tâche ».
+      const champsNotes = nouvelleEtape ? champsAvecEtapeChangee(champs ?? champsFrais, d.etape as string | null, nouvelleEtape, "conversation", new Date()) : null;
+      if (champsNotes) champs = champsNotes;
+      const maj = { ...(champs ? { champs } : {}), ...(nouvelleEtape ? { etape: nouvelleEtape } : {}) };
+      return { maj: Object.keys(maj).length ? maj : null, resultat: { notes, champsNotes } };
+    });
+    if (ecriture.ok) {
+      if (ecriture.resultat.notes.length) await dire(ecriture.resultat.notes.join("\n"));
+      if (ecriture.ecrit && nouvelleEtape && ecriture.resultat.champsNotes) {
+        const p = propositionTache(ecriture.resultat.champsNotes, nouvelleEtape, await departsDuMagasin(ownerId));
+        if (p) proposition = phraseProposition(p, ETAPE_LIBELLE[nouvelleEtape] ?? nouvelleEtape);
+      }
+      if (!ecriture.ecrit) await db.from("dossiers").update({ updated_at: new Date().toISOString() }).eq("id", dossierId).eq("owner_id", ownerId);
+    } else if (ecriture.raison !== "absent") await dire(CHAMPS_NON_NOTES_MESSAGE);
+  } else {
+    await db.from("dossiers").update({ updated_at: new Date().toISOString() }).eq("id", dossierId).eq("owner_id", ownerId);
   }
-  await db.from("dossiers").update(maj).eq("id", dossierId).eq("owner_id", ownerId);
-  if (gardees.length) await dire(gardees.join("\n"));
   // Au plus UNE tâche par réponse, rattachée à ce dossier, sans reprendre une tâche déjà ouverte du dossier ;
   // « Pour information » sauf si l'opticien a demandé un rappel (lib/taches-conversation.ts)
   // « C'est réglé » dit dans la conversation : pas de nouvelle tâche pour ça
@@ -389,12 +392,15 @@ async function estCreatrice(db: SupabaseClient, ownerId: string): Promise<boolea
   }
 }
 
-/** Documents du dossier lisibles par Claude (photos, PDF), pour relancer un assistant. */
-async function documentsDuDossier(db: SupabaseClient, docs: { nom: string; type: string; chemin: string }[]): Promise<Fichier[]> {
+/**
+ * Documents du dossier lisibles par Claude (photos, PDF), pour relancer un assistant. Chacun garde sa date d'arrivée
+ * dans le dossier : une relecture de documents déjà là n'est pas un fait nouveau pour un état que l'opticien a corrigé.
+ */
+async function documentsDuDossier(db: SupabaseClient, docs: { nom: string; type: string; chemin: string; created_at?: string | null }[]): Promise<Fichier[]> {
   const fichiers: Fichier[] = [];
   for (const doc of docs.filter((x) => LISIBLES.includes(x.type)).slice(0, 4)) {
     const { data } = await db.storage.from("documents").download(doc.chemin);
-    if (data && data.size < 8_000_000) fichiers.push({ nom: doc.nom, type: doc.type, base64: Buffer.from(await data.arrayBuffer()).toString("base64") });
+    if (data && data.size < 8_000_000) fichiers.push({ nom: doc.nom, type: doc.type, base64: Buffer.from(await data.arrayBuffer()).toString("base64"), arriveLe: doc.created_at ?? "" });
   }
   return fichiers;
 }

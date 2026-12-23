@@ -111,9 +111,13 @@ test("code : l'étape changée est notée par « Changer d'étape », le glisser
   assert.match(changer, /champsAvecEtapeChangee\(d\.champs, d\.etape, etape, "opticien"/);
   assert.match(changer, /deplacerDossier[\s\S]*changerEtape\(f\)/);
   const conv = lire("lib/agents/commentaire.ts");
-  assert.match(conv, /champsAvecEtapeChangee\(maj\.champs \?\? champsFrais, [^)]*"conversation"/);
-  // Les champs sont relus juste avant d'écrire (la réponse de l'IA prend plusieurs secondes), dans le magasin seulement
-  assert.match(conv, /select\("champs"\)\.eq\("id", dossierId\)\.eq\("owner_id", ownerId\)/);
+  assert.match(conv, /champsAvecEtapeChangee\(champs \?\? champsFrais, [^)]*"conversation"/);
+  // Les champs sont relus juste avant d'écrire (la réponse de l'IA prend plusieurs secondes), dans le magasin seulement,
+  // et l'écriture ne passe que si le dossier n'a pas bougé depuis (lib/champs-ecriture.ts)
+  assert.match(conv, /ecrireSurChampsRelus\(db, ownerId, dossierId, \(champsFrais\) =>/);
+  const ecriture = lire("lib/champs-ecriture.ts");
+  assert.match(ecriture, /select\("champs, updated_at"\)\.eq\("id", dossierId\)\.eq\("owner_id", ownerId\)/);
+  assert.match(ecriture, /\.eq\("id", dossierId\)\.eq\("owner_id", ownerId\)\.eq\("updated_at", d\.updated_at\)/);
   assert.match(conv, /phraseProposition\(/);
   // « Non, garder » : dossier du magasin seulement, corbeille exclue
   const garder = lire("app/espace/dossiers/[id]/proposition-actions.ts");

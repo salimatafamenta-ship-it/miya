@@ -520,8 +520,8 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
     name: "noter_dossier",
     description: "Note dans la fiche du dossier ce que tu as lu (logiciel, plateforme, document) : des paires clé → valeur, avec les clés " +
       "de la liste « FICHE DU DOSSIER » du message de mission, et d'où viennent les valeurs. Utilise-le dès que tu lis une information, " +
-      "pendant toute la mission. N'invente rien, ne note jamais rien de secret (identifiant, mot de passe, code). Une valeur saisie par " +
-      "l'opticien est gardée : Miya lui signale ce que tu as lu. Les montants s'écrivent 300,50 ; les dates JJ/MM/AAAA.",
+      "pendant toute la mission. N'invente rien, ne note jamais rien de secret (identifiant, mot de passe, code). Ce que tu lis passe " +
+      "devant une valeur saisie par l'opticien, qui en est prévenu (une lecture qu'il a déjà corrigée n'est pas reprise). Les montants s'écrivent 300,50 ; les dates JJ/MM/AAAA.",
     input_schema: {
       type: "object",
       properties: {
@@ -2803,7 +2803,9 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
           }
           case "noter_dossier": {
             // Écrit dans la fiche du dossier : mission encore en cours, dossier du même magasin, clés de la liste active,
-            // valeurs du bon type, rien de secret ; une valeur saisie par l'opticien est gardée (lib/robot-champs.ts)
+            // valeurs du bon type, rien de secret ; la lecture passe devant une valeur saisie par l'opticien, sauf une
+            // lecture qu'il a déjà corrigée (un état corrigé ne revient qu'avec un fait nouveau, décidé côté serveur à
+            // partir des faits, jamais suggéré au robot) (lib/robot-champs.ts)
             const lues = lireNotesOutil(a.input);
             // « Préparer sans envoyer » ou opération refusée par les réglages : rien n'est parti, un n° de PEC, de
             // commande ou de facture (ou une commande dite passée) ne se note pas, il ferait avancer l'étape à tort
@@ -3420,8 +3422,8 @@ async function appliquerResultatBrut(m: Mission, statut: string, fin: Fin | null
       ...(suite.numeros ? { numeroPec: suite.numeros.pec } : {}),
     });
   }
-  // Les numéros et l'accord du compte rendu remplissent aussi la fiche du dossier (mêmes contrôles que noter_dossier ;
-  // une valeur saisie par l'opticien est gardée et Miya le dit dans la conversation)
+  // Les numéros et l'accord du compte rendu remplissent aussi la fiche du dossier (mêmes contrôles et même règle que
+  // noter_dossier : la lecture passe devant une valeur de l'opticien, et Miya le dit dans la conversation)
   if (m.dossier_id && suite.numeros) {
     const notes = champsDeFin(fin, suite.numeros, { rienParti });
     if (notes.length) await noterDossier(db, m, notes, "dans le compte rendu de la mission", { statuts: ["terminee"] }).catch(console.error);

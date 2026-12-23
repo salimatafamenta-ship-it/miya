@@ -11,6 +11,7 @@ import { creerTache } from "@/lib/taches-ecriture";
 import { verifierOperationVente } from "@/lib/vente-garde";
 import { champsActifs } from "@/lib/champs-dossier-serveur";
 import { champsAppris, clesPourAssistant, type ChampAppris } from "@/lib/champs-appris";
+import { CHAMPS_NON_NOTES_ASSISTANT, ecrireSurChampsRelus } from "@/lib/champs-ecriture";
 import { valideFactureSansTiersPayant } from "@/lib/vente-suivi";
 import { SERVICE_INDISPONIBLE, alerterCreateur } from "@/lib/alerte-createur";
 import { connaissancesEnTexte, demanderSiNouveau, sansConnaissances } from "@/lib/connaissances-serveur";
@@ -28,7 +29,14 @@ let client: Anthropic | null = null;
 const anthropic = () => (client ??= new Anthropic());
 const MODELE = "claude-opus-5-5";
 
-export type Fichier = { nom: string; type: string; base64: string };
+export type Fichier = {
+  nom: string; type: string; base64: string;
+  /**
+   * Document déjà rangé dans le dossier : sa date d'arrivée (`documents.created_at`, "" si inconnue). Absent : document
+   * qui arrive maintenant (scan, dépôt, pièce jointe d'un courriel).
+   */
+  arriveLe?: string;
+};
 export type Resultat =
   | { ok: true; agentId: string; output: Record<string, unknown>; runId: string | null; dossierId: string | null; missionId?: string | null }
   | { ok: false; agentId: string; error: string };
@@ -329,17 +337,31 @@ export async function executerAgent(
     }).select("id").single();
 
     if (dossierId) {
-      const { data: dos } = await db.from("dossiers").select("champs").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
-      // Une valeur saisie par l'opticien n'est jamais écrasée : si le document dit autre chose, l'observation le dit
-      const { ecrire: appris, notes } = champsAppris(dos?.champs, listeChamps, (output.champs_dossier ?? []) as ChampAppris[], "dans le document");
+      // Ce que Miya lit dans un document passe devant une valeur saisie par l'opticien (sauf une lecture qu'il a déjà
+      // corrigée ; un état corrigé revient avec un fait nouveau, par exemple des documents tous arrivés après la
+      // correction) : quand elle la remplace, l'observation le dit. Sans document, ce n'est pas une lecture : une valeur
+      // saisie par l'opticien est gardée
+      const avecDocument = fichiers.length > 0;
+      const arrivesMaintenant = new Date().toISOString();
+      const documents = fichiers.map((f) => ({ nom: f.nom, le: f.arriveLe ?? arrivesMaintenant }));
+      const resume = String(output.observation ?? "").slice(0, 500);
+      // Champs relus juste avant d'écrire, écriture seulement si le dossier n'a pas bougé (sinon relu et recalculé) :
+      // une saisie, une marque ou l'historique écrits pendant la lecture du document ne sont jamais perdus
+      const ecriture = await ecrireSurChampsRelus(db, ownerId, dossierId, (champs) => {
+        const lus = champsAppris(champs, listeChamps, (output.champs_dossier ?? []) as ChampAppris[],
+          avecDocument ? "dans le document" : "par l'assistant", { garderSaisies: !avecDocument, documents });
+        return { maj: Object.keys(lus.ecrire).length ? { champs: lus.champs, resume } : null, resultat: lus.notes };
+      });
+      // Écriture impossible : rien n'a été noté, aucune phrase « j'ai mis … » ; la conversation le dit
+      const notes = ecriture.ok ? ecriture.resultat : ecriture.raison === "absent" ? [] : [CHAMPS_NON_NOTES_ASSISTANT];
+      // Rien à écrire dans les champs (ou écriture impossible) : le résumé du dossier est mis à jour seul
+      if (!ecriture.ok || !ecriture.ecrit) {
+        await db.from("dossiers").update({ updated_at: new Date().toISOString(), resume }).eq("id", dossierId).eq("owner_id", ownerId);
+      }
       await db.from("observations").insert({
         owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: agentId,
         texte: [String(output.observation ?? ""), ...notes].filter(Boolean).join("\n"),
       });
-      await db.from("dossiers").update({
-        updated_at: new Date().toISOString(), resume: String(output.observation ?? "").slice(0, 500),
-        champs: { ...((dos?.champs as Record<string, string>) ?? {}), ...appris },
-      }).eq("id", dossierId);
     }
     // Les ordonnances ne sont jamais stockées : lues par Claude puis oubliées
     const contientOrdonnance = agent.conserverDocuments === false || output.contient_ordonnance === true;

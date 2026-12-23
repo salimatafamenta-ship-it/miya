@@ -4,6 +4,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CLES_NON_DUPLIQUEES, champsPourDuplicata, texteDossierDuplique } from "../lib/dossier-duplique";
+import { CHAMPS_DEPART, appliquerSaisies, saisieEnPlace } from "../lib/champs-dossier";
+import { noterDansChamps } from "../lib/robot-champs";
+import { champsAppris } from "../lib/champs-appris";
 
 test("dossier dupliqué : l'équipement et la mutuelle sont repris, pas la vente ni ses suites", () => {
   const ancien: Record<string, unknown> = {
@@ -13,8 +16,10 @@ test("dossier dupliqué : l'équipement et la mutuelle sont repris, pas la vente
     montant_accorde: "120,00", date_validite: "2027-04-02", saisies_opticien: { mutuelle: { le: "x", valeur: "MUTUELLE FICTIVE" } },
     historique_champs: [{ cle: "numero_facture" }], etape_suivie: { vus: ["facture:n:F-1"] }, vente_suivi: { commande: "C-1" },
   };
+  // La saisie de l'opticien sur un champ repris (la mutuelle) le suit ; rien d'autre des marques internes
   assert.deepEqual(champsPourDuplicata(ancien), {
     mutuelle: "MUTUELLE FICTIVE", monture: "MONTURE FICTIVE", verres: "VERRES FICTIFS", montant_total: "300,00", vente: { choix: "pec" },
+    saisies_opticien: { mutuelle: { le: "x", valeur: "MUTUELLE FICTIVE" } },
   });
   assert.equal(CLES_NON_DUPLIQUEES.length, 15);
   // L'ancien dossier n'est pas modifié
@@ -30,4 +35,40 @@ test("dossier dupliqué : le texte de la conversation dit ce qui n'est pas repri
   const dupliquer = actions.slice(actions.indexOf("export async function dupliquerDossier"), actions.indexOf("export async function ajouterObservation"));
   assert.match(dupliquer, /const champs = champsPourDuplicata\(d\.champs\)/);
   assert.match(dupliquer, /texte: texteDossierDuplique\(d\.type\)/);
+});
+
+test("dossier dupliqué : la lecture que l'opticien avait corrigée ne lui est pas réimposée dans la copie", () => {
+  const liste = CHAMPS_DEPART;
+  const noter = (c: unknown, v: string, h: string) =>
+    noterDansChamps(c, liste, "Lunettes", [{ cle: "mutuelle", valeur: v }], { source: "dans le logiciel", quand: new Date(h) }).champs;
+  // Le robot lit « MUTUELLE A », l'opticien la corrige (la case montrait MUTUELLE A) en « MUTUELLE B », puis il duplique
+  let c = noter({}, "MUTUELLE A", "2027-01-05T10:00:00.000Z");
+  c = appliquerSaisies(c, liste, new Map([["mutuelle", "MUTUELLE B"], ["numero_vente", "10001"]]), new Date("2027-01-05T11:00:00.000Z"),
+    new Map([["mutuelle", "MUTUELLE A"]])).champs;
+  const copie = champsPourDuplicata(c);
+  assert.deepEqual(copie, {
+    mutuelle: "MUTUELLE B",
+    saisies_opticien: { mutuelle: { le: "2027-01-05T11:00:00.000Z", valeur: "MUTUELLE B", refusees: ["MUTUELLE A"] } },
+  });
+  // « Saisi par vous » dans la copie ; un document y relit la lecture corrigée : rien n'est remplacé, rien n'est dit
+  assert.ok(saisieEnPlace(copie, "mutuelle"));
+  const doc = champsAppris(copie, liste, [{ champ: "mutuelle", valeur: "MUTUELLE A" }], "dans le document", { quand: new Date("2027-01-06T10:00:00.000Z") });
+  assert.equal(doc.champs.mutuelle, "MUTUELLE B");
+  assert.deepEqual(doc.notes, []);
+  // Une lecture nouvelle passe devant, et Miya le dit
+  assert.equal(champsAppris(copie, liste, [{ champ: "mutuelle", valeur: "MUTUELLE C" }], "dans le document").notes.length, 1);
+});
+
+test("dossier dupliqué : une saisie déjà remplacée par Miya reste « dépassée » dans la copie", () => {
+  const liste = CHAMPS_DEPART;
+  // L'opticien met MUTUELLE B ; le robot lit MUTUELLE C (sa saisie est dépassée), puis il duplique
+  let c = appliquerSaisies({}, liste, new Map([["mutuelle", "MUTUELLE B"]]), new Date("2027-01-05T10:00:00.000Z")).champs;
+  c = noterDansChamps(c, liste, "Lunettes", [{ cle: "mutuelle", valeur: "MUTUELLE C" }], { source: "dans le logiciel", quand: new Date("2027-01-05T11:00:00.000Z") }).champs;
+  const copie = champsPourDuplicata(c);
+  assert.deepEqual(copie.saisies_opticien, { mutuelle: { le: "2027-01-05T10:00:00.000Z", valeur: "MUTUELLE B", depassee: "2027-01-05T11:00:00.000Z" } });
+  // Miya relit MUTUELLE B dans la copie : ce n'est pas « Saisi par vous »
+  const relu = noterDansChamps(copie, liste, "Lunettes", [{ cle: "mutuelle", valeur: "MUTUELLE B" }], { source: "sur la plateforme", quand: new Date("2027-01-06T10:00:00.000Z") });
+  assert.equal(relu.champs.mutuelle, "MUTUELLE B");
+  assert.equal(saisieEnPlace(relu.champs, "mutuelle"), null);
+  assert.equal(relu.ecrits[0]?.opticien, undefined);
 });

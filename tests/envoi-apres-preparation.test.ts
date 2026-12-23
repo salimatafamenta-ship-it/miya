@@ -432,6 +432,37 @@ test("après le clic, la fiche du dossier ne dit plus « préparé sans envoi »
   assert.deepEqual(autres.dossiers[0].champs, { nom: "DURAND", vente: { mode: "confier" } });
 });
 
+test("après le clic : ce que Miya ou l'opticien écrit dans le dossier au même moment n'est pas effacé", async () => {
+  const tables = tablesDeTest();
+  tables.dossiers = [{ id: "d1", owner_id: MAGASIN, updated_at: "t0", champs: { nom: "MARTIN", vente: { mode: MODE_SANS_ENVOI } } }];
+  const { db } = base(tables);
+  // Juste après la lecture des champs du dossier, le robot y note un n° de vente (et change updated_at)
+  let note = false;
+  const espion = {
+    from(table: string) {
+      const q = db.from(table) as unknown as { select: (c?: string) => unknown; maybeSingle: () => Promise<unknown> };
+      if (table !== "dossiers") return q;
+      let colonnes = "";
+      const select = q.select, maybeSingle = q.maybeSingle;
+      q.select = (c?: string) => { colonnes = c ?? ""; return select(c); };
+      q.maybeSingle = async () => {
+        const r = await maybeSingle();
+        if (!note && /^champs\b/.test(colonnes)) {
+          note = true;
+          const d = tables.dossiers[0];
+          Object.assign(d, { champs: { ...(d.champs as Ligne), numero_vente: "10001" }, updated_at: "t1" });
+        }
+        return r;
+      };
+      return q;
+    },
+  } as unknown as SupabaseClient;
+  assert.equal((await accorderEnvoi(espion, MAGASIN, "u1", "m1")).ok, true);
+  assert.ok(note);
+  // Le dossier relu après la note : le n° de vente reste, seul vente.mode change
+  assert.deepEqual(tables.dossiers[0].champs, { nom: "MARTIN", vente: { mode: "confier" }, numero_vente: "10001" });
+});
+
 test("« C'est bon, envoyer » : les documents actuels du dossier rejoignent les pièces de la mission, rien n'est retiré", async () => {
   const tables = tablesDeTest() as ReturnType<typeof tablesDeTest> & { documents: Ligne[] };
   tables.missions[0].document_ids = ["ordonnance"];
