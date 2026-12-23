@@ -29,7 +29,14 @@ let client: Anthropic | null = null;
 const anthropic = () => (client ??= new Anthropic());
 const MODELE = "claude-opus-5-5";
 
-export type Fichier = { nom: string; type: string; base64: string };
+export type Fichier = {
+  nom: string; type: string; base64: string;
+  /**
+   * Document déjà rangé dans le dossier : sa date d'arrivée (`documents.created_at`, "" si inconnue). Absent : document
+   * qui arrive maintenant (scan, dépôt, pièce jointe d'un courriel).
+   */
+  arriveLe?: string;
+};
 export type Resultat =
   | { ok: true; agentId: string; output: Record<string, unknown>; runId: string | null; dossierId: string | null; missionId?: string | null }
   | { ok: false; agentId: string; error: string };
@@ -331,15 +338,18 @@ export async function executerAgent(
 
     if (dossierId) {
       // Ce que Miya lit dans un document passe devant une valeur saisie par l'opticien (sauf une lecture qu'il a déjà
-      // corrigée) : quand elle la remplace, l'observation le dit. Sans document, ce n'est pas une lecture : une valeur
+      // corrigée ; un état corrigé revient avec un fait nouveau, par exemple des documents tous arrivés après la
+      // correction) : quand elle la remplace, l'observation le dit. Sans document, ce n'est pas une lecture : une valeur
       // saisie par l'opticien est gardée
       const avecDocument = fichiers.length > 0;
+      const arrivesMaintenant = new Date().toISOString();
+      const documents = fichiers.map((f) => ({ nom: f.nom, le: f.arriveLe ?? arrivesMaintenant }));
       const resume = String(output.observation ?? "").slice(0, 500);
       // Champs relus juste avant d'écrire, écriture seulement si le dossier n'a pas bougé (sinon relu et recalculé) :
       // une saisie, une marque ou l'historique écrits pendant la lecture du document ne sont jamais perdus
       const ecriture = await ecrireSurChampsRelus(db, ownerId, dossierId, (champs) => {
         const lus = champsAppris(champs, listeChamps, (output.champs_dossier ?? []) as ChampAppris[],
-          avecDocument ? "dans le document" : "par l'assistant", { garderSaisies: !avecDocument });
+          avecDocument ? "dans le document" : "par l'assistant", { garderSaisies: !avecDocument, documents });
         return { maj: Object.keys(lus.ecrire).length ? { champs: lus.champs, resume } : null, resultat: lus.notes };
       });
       // Écriture impossible : rien n'a été noté, aucune phrase « j'ai mis … » ; la conversation le dit

@@ -165,7 +165,9 @@ test("branchements : la lecture d'un document et la conversation passent par cha
   assert.match(run, /const avecDocument = fichiers\.length > 0;/);
   // Champs relus juste avant d'écrire, écriture seulement si le dossier n'a pas bougé (lib/champs-ecriture.ts)
   assert.match(run, /ecrireSurChampsRelus\(db, ownerId, dossierId, \(champs\) =>/);
-  assert.match(run, /champsAppris\(champs, listeChamps, \(output\.champs_dossier \?\? \[\]\) as ChampAppris\[\],\s+avecDocument \? "dans le document" : "par l'assistant", \{ garderSaisies: !avecDocument \}\)/);
+  assert.match(run, /champsAppris\(champs, listeChamps, \(output\.champs_dossier \?\? \[\]\) as ChampAppris\[\],\s+avecDocument \? "dans le document" : "par l'assistant", \{ garderSaisies: !avecDocument, documents \}\)/);
+  // Les documents lus et leur date d'arrivée (maintenant pour un document qui arrive, la sienne pour un document du dossier)
+  assert.match(run, /const documents = fichiers\.map\(\(f\) => \(\{ nom: f\.nom, le: f\.arriveLe \?\? arrivesMaintenant \}\)\);/);
   assert.match(run, /maj: Object\.keys\(lus\.ecrire\)\.length \? \{ champs: lus\.champs, resume \} : null/);
   assert.match(run, /texte: \[String\(output\.observation \?\? ""\), \.\.\.notes\]/);
   assert.doesNotMatch(run, /champs: champsLus/);
@@ -173,6 +175,9 @@ test("branchements : la lecture d'un document et la conversation passent par cha
   assert.match(com, /ecrireSurChampsRelus\(db, ownerId, dossierId, \(champsFrais\) =>/);
   assert.match(com, /champsAppris\(champsFrais, listeChamps, r\.champs_a_modifier,\s+"dans votre message", \{ parOpticien: true \}\)/);
   assert.doesNotMatch(com, /update\(maj\)/);
+  // Relancer un assistant sur les documents du dossier : chacun garde sa date d'arrivée (pas un fait nouveau à lui seul)
+  assert.match(com, /from\("documents"\)\.select\("nom, type, chemin, created_at"\)/);
+  assert.match(com, /arriveLe: doc\.created_at \?\? ""/);
   assert.match(com, /Champs : \$\{JSON\.stringify\(champsPourAssistant\(d\.champs\)\)\}/);
   const page = readFileSync(new URL("../app/espace/dossiers/[id]/page.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(page, /peut encore la remplacer/);

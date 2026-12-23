@@ -485,7 +485,9 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
     description: "Note dans la fiche du dossier ce que tu as lu (logiciel, plateforme, document) : des paires clé → valeur, avec les clés " +
       "de la liste « FICHE DU DOSSIER » du message de mission, et d'où viennent les valeurs. Utilise-le dès que tu lis une information, " +
       "pendant toute la mission. N'invente rien, ne note jamais rien de secret (identifiant, mot de passe, code). Ce que tu lis passe " +
-      "devant une valeur saisie par l'opticien, qui en est prévenu (une lecture qu'il a déjà corrigée n'est pas reprise). Les montants s'écrivent 300,50 ; les dates JJ/MM/AAAA.",
+      "devant une valeur saisie par l'opticien, qui en est prévenu (une lecture qu'il a déjà corrigée n'est pas reprise ; un état qu'il a " +
+      "corrigé — statut, Oui / Non — revient seulement avec un fait nouveau noté en même temps, comme un autre n° ou une autre date). " +
+      "Les montants s'écrivent 300,50 ; les dates JJ/MM/AAAA.",
     input_schema: {
       type: "object",
       properties: {
@@ -2629,7 +2631,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
           case "noter_dossier": {
             // Écrit dans la fiche du dossier : mission encore en cours, dossier du même magasin, clés de la liste active,
             // valeurs du bon type, rien de secret ; la lecture passe devant une valeur saisie par l'opticien, sauf une
-            // lecture qu'il a déjà corrigée (lib/robot-champs.ts)
+            // lecture qu'il a déjà corrigée (un état corrigé revient avec un fait nouveau) (lib/robot-champs.ts)
             const lues = lireNotesOutil(a.input);
             // « Préparer sans envoyer » ou opération refusée par les réglages : rien n'est parti, un n° de PEC, de
             // commande ou de facture (ou une commande dite passée) ne se note pas, il ferait avancer l'étape à tort

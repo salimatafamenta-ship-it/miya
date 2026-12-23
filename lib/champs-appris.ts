@@ -1,12 +1,13 @@
 // Ce qu'un assistant du site (lecture d'un document : lib/agents/run.ts ; réponse dans la conversation :
 // lib/agents/commentaire.ts) a appris pour les champs du dossier, avant de l'écrire dans `dossiers.champs`.
 // - lecture d'un document : la même règle que le robot (lib/robot-champs.ts) : ce que Miya lit passe devant une valeur
-//   saisie par l'opticien, avec une phrase qui le dit, sauf une lecture qu'il a déjà corrigée (ecritureMiya) ;
+//   saisie par l'opticien, avec une phrase qui le dit, sauf une lecture qu'il a déjà corrigée ; un état (statut,
+//   Oui / Non…) corrigé revient seulement avec un fait nouveau (ecritureMiya) ;
 // - message de l'opticien dans la conversation : c'est SA valeur, elle s'écrit et elle est marquée comme saisie par lui.
 // Fonction pure, testée dans tests/champs-appris.test.ts.
 import {
-  CHAMPS_ORIGINE, CLE_HISTORIQUE, CLE_SAISIES, champPourDossier, cleReservee, depasserSaisie, ecritureMiya, lireSaisie, memeValeur, nouvelleSaisie,
-  saisieEnPlace, type ChampDossier, type TypeChampDossier,
+  CHAMPS_ORIGINE, CLE_HISTORIQUE, CLE_SAISIES, champPourDossier, cleReservee, depasserSaisie, ecritureMiya, estChampEtat, leverRefus, lireSaisie,
+  memeValeur, nouvelleSaisie, saisieEnPlace, type ChampDossier, type DocumentLu, type EcritureMiya, type TypeChampDossier,
 } from "./champs-dossier";
 import { HISTORIQUE_MAX, ressembleSecret, type EntreeHistorique } from "./robot-champs";
 import { CLE_ETAPE_SUIVIE } from "./etape-suivie";
@@ -27,6 +28,8 @@ export type OptionsAppris = {
   /** Ce n'est pas une lecture (assistant lancé sans document) : une valeur saisie par l'opticien est gardée, sans rien
    * dire ; seuls les champs qu'il n'a pas saisis se remplissent. */
   garderSaisies?: boolean;
+  /** Les documents lus, avec leur date d'arrivée dans le dossier : un état corrigé avant leur arrivée peut revenir. */
+  documents?: readonly DocumentLu[];
   quand?: Date;
 };
 
@@ -73,7 +76,9 @@ export function noteRefus(c: Pick<ChampDossier, "nom" | "type" | "options">, bru
  * - une valeur refusée est dite dans la conversation (noteRefus), sauf un secret, qui n'est jamais répété ;
  * - une valeur vide n'efface rien ;
  * - lecture de Miya (document) : elle passe devant une valeur saisie par l'opticien, avec la phrase d'ecritureMiya, sauf
- *   une lecture qu'il a déjà corrigée ; chaque valeur changée entre dans l'historique des champs ;
+ *   une lecture qu'il a déjà corrigée ; un état corrigé (statut, Oui / Non…) est décidé en dernier et revient avec un
+ *   fait nouveau (autre valeur nouvelle de cette lecture, ou `documents` tous arrivés après sa correction), et c'est
+ *   dit ; chaque valeur changée entre dans l'historique des champs ;
  * - message de l'opticien (`parOpticien`) : la valeur s'écrit, même sur une valeur saisie avant, et elle est marquée
  *   comme saisie par lui (nouvelleSaisie : une valeur de Miya qu'elle remplace ne lui sera pas réimposée) ;
  * - assistant sans document (`garderSaisies`) : ce n'est pas une lecture, une valeur saisie par l'opticien est gardée.
@@ -89,6 +94,29 @@ export function champsAppris(avant: unknown, liste: readonly ChampDossier[], app
   const historique: unknown[] = Array.isArray(actuels[CLE_HISTORIQUE]) ? [...actuels[CLE_HISTORIQUE] as unknown[]] : [];
   let marques = false, trace = false;
   const noter = (n: string) => { if (!r.notes.includes(n)) r.notes.push(n); };
+  // Une lecture de Miya écrite : phrase, saisie de l'opticien dépassée, refus levé (état remis), historique
+  const ecrireLecture = (c: Pick<ChampDossier, "cle" | "type">, valeur: string, ancienne: string, decision: EcritureMiya) => {
+    const opticien = !!saisieEnPlace(actuels, c.cle);
+    if (decision.note) noter(decision.note);
+    if (opticien || decision.remise) {
+      // La valeur de l'opticien est remplacée : sa saisie est dépassée (plus « Saisi par vous », ses refus restent) ;
+      // un état remis grâce à un fait nouveau sort de ses refus
+      const copie: Record<string, unknown> = { ...actuels, [CLE_SAISIES]: saisies };
+      depasserSaisie(copie, c.cle, quand);
+      if (decision.remise) leverRefus(copie, c, valeur);
+      Object.assign(saisies, objet(copie[CLE_SAISIES]));
+      marques = true;
+    }
+    const remise = decision.remise ? { refusee: decision.remise.refusee, raison: decision.remise.raison, corrigee_le: decision.remise.corrigeeLe } : null;
+    historique.push({ cle: c.cle, avant: ancienne, apres: valeur, par: "miya", source: ou, le, ...(opticien ? { opticien: true } : {}),
+      ...(remise ? { remise } : {}) } satisfies EntreeHistorique);
+    trace = true;
+    r.ecrire[c.cle] = valeur;
+    r.champs[c.cle] = valeur;
+  };
+  // Les états que l'opticien a corrigés, décidés quand toutes les autres valeurs de cette lecture sont connues
+  const etatsCorriges: { c: ChampDossier; valeur: string; ancienne: string }[] = [];
+  const lectures: { c: ChampDossier; valeur: string }[] = [];
   for (const a of appris ?? []) {
     const cle = typeof a?.champ === "string" ? a.champ.trim() : "";
     const brut = typeof a?.valeur === "string" ? a.valeur.trim() : "";
@@ -116,20 +144,24 @@ export function champsAppris(avant: unknown, liste: readonly ChampDossier[], app
     } else {
       if (o.garderSaisies && saisieEnPlace(actuels, cle)) continue;
       const decision = ecritureMiya(actuels, c, valeur, ou);
-      if (!decision.ecrire) continue;
-      if (decision.note) {
-        noter(decision.note);
-        // La valeur de l'opticien est remplacée : sa saisie est dépassée (plus « Saisi par vous », ses refus restent)
-        const copie: Record<string, unknown> = { ...actuels, [CLE_SAISIES]: saisies };
-        depasserSaisie(copie, cle, quand);
-        Object.assign(saisies, objet(copie[CLE_SAISIES]));
-        marques = true;
+      if (!decision.ecrire) {
+        if (estChampEtat(c)) etatsCorriges.push({ c, valeur, ancienne });
+        continue;
       }
-      historique.push({ cle, avant: ancienne, apres: valeur, par: "miya", source: ou, le, ...(decision.note ? { opticien: true } : {}) } satisfies EntreeHistorique);
-      trace = true;
+      ecrireLecture(c, valeur, ancienne, decision);
+      lectures.push({ c, valeur });
+      continue;
     }
     r.ecrire[cle] = valeur;
     r.champs[cle] = valeur;
+  }
+  if (etatsCorriges.length) {
+    // Fait nouveau : une autre valeur nouvelle écrite par cette lecture, ou des documents arrivés après la correction
+    const contexte = { autres: lectures.map((l) => ({ ...l.c, valeur: l.valeur })), documents: o.documents ?? [] };
+    for (const { c, valeur, ancienne } of etatsCorriges) {
+      const decision = ecritureMiya(actuels, c, valeur, ou, contexte);
+      if (decision.ecrire) ecrireLecture(c, valeur, ancienne, decision);
+    }
   }
   if (marques) r.champs[CLE_SAISIES] = saisies;
   if (trace) r.champs[CLE_HISTORIQUE] = historique.slice(-HISTORIQUE_MAX);

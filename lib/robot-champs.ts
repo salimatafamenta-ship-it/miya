@@ -6,14 +6,15 @@
 //   de dossier sont acceptées, avec une valeur du bon type (montant, date, choix de la liste, Oui / Non) ;
 // - rien de secret (identifiant, mot de passe, code) n'entre dans le dossier ;
 // - ce que Miya lit passe devant une valeur saisie par l'opticien, et elle le dit dans la conversation ; elle ne lui
-//   réimpose jamais une lecture qu'il a déjà corrigée (ecritureMiya, lib/champs-dossier.ts) ;
+//   réimpose pas une lecture qu'il a déjà corrigée, sauf un état (statut, Oui / Non…) remis grâce à un fait nouveau
+//   (ecritureMiya, lib/champs-dossier.ts) ;
 // - chaque écriture est gardée dans `champs.historique_champs`, et une note courte part dans la conversation ;
 // - puis l'étape du dossier suit les faits (lib/etape-suivie.ts).
 // Les fonctions pures sont testées dans tests/robot-champs.test.ts, les écritures avec un faux client.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  CLE_HISTORIQUE, champPourDossier, cleReservee, depasserSaisie, ecritureMiya, lireSaisie, memeValeur, saisieEnPlace, valeurAffichee, TYPES_CHAMP_DOSSIER,
-  type ChampDossier,
+  CLE_HISTORIQUE, champPourDossier, cleReservee, depasserSaisie, ecritureMiya, estChampEtat, leverRefus, lireSaisie, memeValeur, saisieEnPlace,
+  valeurAffichee, TYPES_CHAMP_DOSSIER, type ChampDossier, type ContexteLecture, type DocumentLu, type EcritureMiya,
 } from "./champs-dossier";
 import { lireChampsDossier } from "./champs-dossier-lecture";
 import { CLE_ETAPE_SUIVIE, etapeSelonFaits, type DemandeFait, type EtapeSuivie, type FactureFait } from "./etape-suivie";
@@ -29,6 +30,11 @@ export type EntreeHistorique = {
   gardee?: boolean;
   /** La valeur remplacée était celle que l'opticien avait saisie. */
   opticien?: boolean;
+  /**
+   * Champ d'état : la valeur que l'opticien avait corrigée (`refusee`, le `corrigee_le`) est remise grâce à un fait
+   * nouveau (`raison`). Sa correction reste ainsi lisible dans l'historique.
+   */
+  remise?: { refusee: string; raison: string; corrigee_le: string };
 };
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
@@ -79,6 +85,8 @@ export type ChampNote = {
   cle: string; nom: string; avant: string; apres: string;
   /** La valeur remplacée était celle que l'opticien avait saisie (ou il avait vidé le champ) : la note le dit. */
   opticien?: boolean;
+  /** Un état que l'opticien avait corrigé, remis grâce à un fait nouveau : la phrase qui le dit, avec la raison. */
+  remise?: string;
 };
 export type IssueNotes = {
   /** Les champs du dossier après les notes (toutes les autres clés restent telles quelles). */
@@ -98,9 +106,12 @@ export type IssueNotes = {
  * n'efface rien. Ce que Miya lit passe devant une valeur saisie par l'opticien, sauf une lecture qu'il a déjà corrigée
  * (ecritureMiya) ; la note de la conversation dit quelle valeur de l'opticien a été remplacée. Chaque écriture entre
  * dans l'historique.
+ * Champs d'état (statut, Oui / Non…) dont la lecture a été corrigée : décidés en dernier, quand toutes les autres
+ * valeurs de cette lecture sont connues ; un fait nouveau (autre valeur nouvelle de cette lecture, de la même mission
+ * créée après la correction, ou documents arrivés après : `missionCreeeLe`, `documents`) remet la valeur, et c'est dit.
  */
 export function noterDansChamps(avant: unknown, liste: readonly ChampDossier[], typeDossier: string | null | undefined, notes: readonly NoteChamp[],
-  o: { source: string; quand: Date; mission?: string }): IssueNotes {
+  o: { source: string; quand: Date; mission?: string; missionCreeeLe?: string | null; documents?: readonly DocumentLu[] }): IssueNotes {
   const champs: Record<string, unknown> = { ...objet(avant) };
   const historique: EntreeHistorique[] = (Array.isArray(champs[CLE_HISTORIQUE]) ? champs[CLE_HISTORIQUE] as unknown[] : [])
     .map(objet).filter((h) => typeof h.cle === "string") as EntreeHistorique[];
@@ -109,6 +120,21 @@ export function noterDansChamps(avant: unknown, liste: readonly ChampDossier[], 
   const trace = (h: Omit<EntreeHistorique, "par" | "source" | "le" | "mission">) =>
     historique.push({ ...h, par: "miya", source: o.source, le, ...(o.mission ? { mission: o.mission } : {}) });
   let historiqueChange = false;
+  const ecrire = (c: ChampDossier, valeur: string, decision: EcritureMiya) => {
+    const actuelle = texte(champs[c.cle]);
+    const opticien = !!saisieEnPlace(champs, c.cle);
+    // La valeur de l'opticien est remplacée : sa saisie est dépassée (plus « Saisi par vous », ses refus restent)
+    if (opticien) depasserSaisie(champs, c.cle, o.quand);
+    // État remis grâce à un fait nouveau : la valeur sort de ses refus, sa correction reste dans l'historique
+    if (decision.remise) leverRefus(champs, c, valeur);
+    champs[c.cle] = valeur;
+    const remise = decision.remise ? { refusee: decision.remise.refusee, raison: decision.remise.raison, corrigee_le: decision.remise.corrigeeLe } : null;
+    trace({ cle: c.cle, avant: actuelle, apres: valeur, ...(opticien ? { opticien: true } : {}), ...(remise ? { remise } : {}) });
+    historiqueChange = true;
+    r.ecrits.push({ cle: c.cle, nom: c.nom, avant: actuelle, apres: valeur, ...(opticien ? { opticien: true } : {}),
+      ...(decision.remise && decision.note ? { remise: decision.note } : {}) });
+  };
+  const etatsCorriges: { c: ChampDossier; valeur: string }[] = [];
   for (const n of notes) {
     const c = liste.find((x) => x.cle === n.cle && x.actif);
     if (!c || cleReservee(n.cle)) { r.refus.push(`« ${n.cle} » : ce champ n'existe pas dans la fiche du dossier.`); continue; }
@@ -123,14 +149,24 @@ export function noterDansChamps(avant: unknown, liste: readonly ChampDossier[], 
     // La même valeur, même écrite autrement (« 189,90 » lu, « 189.90 » en place) : rien à écrire
     if (lue.valeur === actuelle || memeValeur(c, lue.valeur, actuelle)) { r.inchanges.push(c.nom); continue; }
     const decision = ecritureMiya(champs, c, lue.valeur, o.source);
-    if (!decision.ecrire) { r.corriges.push(c.nom); continue; }
-    const opticien = decision.note !== null;
-    // La valeur de l'opticien est remplacée : sa saisie est dépassée (plus « Saisi par vous », ses refus restent)
-    if (opticien) depasserSaisie(champs, c.cle, o.quand);
-    champs[c.cle] = lue.valeur;
-    trace({ cle: c.cle, avant: actuelle, apres: lue.valeur, ...(opticien ? { opticien: true } : {}) });
-    historiqueChange = true;
-    r.ecrits.push({ cle: c.cle, nom: c.nom, avant: actuelle, apres: lue.valeur, ...(opticien ? { opticien: true } : {}) });
+    if (!decision.ecrire) {
+      // Lecture déjà corrigée : un champ d'état attend la fin de la lecture (fait nouveau ?), les autres restent corrigés
+      if (estChampEtat(c)) etatsCorriges.push({ c, valeur: lue.valeur }); else r.corriges.push(c.nom);
+      continue;
+    }
+    ecrire(c, lue.valeur, decision);
+  }
+  if (etatsCorriges.length) {
+    // Les autres valeurs nouvelles de cette lecture (déjà écrites ci-dessus), la mission et les documents d'où elle vient
+    const contexte: ContexteLecture = {
+      autres: r.ecrits.map((e) => ({ ...liste.find((x) => x.cle === e.cle)!, valeur: e.apres })),
+      mission: o.mission ? { id: o.mission, creeeLe: o.missionCreeeLe ?? null } : null,
+      documents: o.documents ?? [], liste,
+    };
+    for (const { c, valeur } of etatsCorriges) {
+      const decision = ecritureMiya(champs, c, valeur, o.source, contexte);
+      if (decision.ecrire) ecrire(c, valeur, decision); else r.corriges.push(c.nom);
+    }
   }
   if (historiqueChange) champs[CLE_HISTORIQUE] = historique.slice(-HISTORIQUE_MAX);
   return r;
@@ -140,17 +176,27 @@ export function noterDansChamps(avant: unknown, liste: readonly ChampDossier[], 
  * « Miya a noté : N° de vente 14265, Total TTC 300,00 € (lu dans le logiciel). » Une valeur déjà remplie qui change
  * est citée (« Reste à charge 0,00 € (avant : 120,00 €) ») : l'opticien voit ce qui a été remplacé. Quand c'était SA
  * valeur, une phrase le dit à la fin : « Vous aviez mis 14256 pour « N° de vente » : si c'est une erreur, corrigez-le
- * dans la fiche. »
+ * dans la fiche. » Un état que l'opticien avait corrigé, remis grâce à un fait nouveau, a sa propre phrase, avec la
+ * raison : « J'ai remis « Commandée » dans Statut de la commande : nouveau n° de commande 1234 (vous aviez mis
+ * « Annulée »). Si c'est une erreur, corrigez-le dans la fiche. »
  */
 export function noteConversation(ecrits: readonly ChampNote[], liste: readonly ChampDossier[], source: string): string | null {
   if (!ecrits.length) return null;
   const vue = (e: ChampNote, v: string) => { const c = liste.find((x) => x.cle === e.cle); return c ? valeurAffichee(c, v) : v; };
-  const parties = ecrits.map((e) => `${e.nom} ${vue(e, e.apres)}${e.avant && !e.opticien ? ` (avant : ${vue(e, e.avant)})` : ""}`);
-  const vos = ecrits.filter((e) => e.opticien)
+  const notes = ecrits.filter((e) => !e.remise);
+  const remises = ecrits.map((e) => e.remise).filter((p): p is string => !!p);
+  const parties = notes.map((e) => `${e.nom} ${vue(e, e.apres)}${e.avant && !e.opticien ? ` (avant : ${vue(e, e.avant)})` : ""}`);
+  const vos = notes.filter((e) => e.opticien)
     .map((e) => (e.avant ? `vous aviez mis ${vue(e, e.avant)} pour « ${e.nom} »` : `vous aviez vidé « ${e.nom} »`));
   const fin = vos.length ? ` ${vos.join(" ; ").replace(/^v/, "V")} : si c'est une erreur, corrigez-le dans la fiche.` : "";
-  return `Miya a noté : ${parties.join(", ")}${source ? ` (${/^(lu|vu|relev|trouv|pendant|d'apr|selon)/i.test(source) ? source : `lu ${source}`})` : ""}.${fin}`;
+  const note = parties.length
+    ? `Miya a noté : ${parties.join(", ")}${source ? ` (${/^(lu|vu|relev|trouv|pendant|d'apr|selon)/i.test(source) ? source : `lu ${source}`})` : ""}.${fin}`
+    : "";
+  return [note, ...remises].filter(Boolean).join(" ");
 }
+
+/** La lecture vient-elle d'un document (« dans le document joint », « sur le bon de commande PDF »…) ? */
+export const lectureDansUnDocument = (source: string) => /document|pi[eè]ce jointe|\bpdf\b|bon de commande|\bscan|\bphoto|fichier/i.test(source);
 
 const DESCRIPTION_TYPE: Record<keyof typeof TYPES_CHAMP_DOSSIER, (c: ChampDossier) => string> = {
   texte: () => "texte", nombre: () => "nombre", montant: () => "montant en euros (ex. 300,50)", date: () => "date JJ/MM/AAAA",
@@ -174,7 +220,8 @@ export function texteChampsPourRobot(liste: readonly ChampDossier[], typeDossier
     "(clé → valeur, et où tu l'as lue). N'invente rien et ne note jamais rien de secret (identifiant, mot de passe, code). " +
     "Un numéro va dans SON champ : un n° de facture n'est jamais un n° de prise en charge, ni un n° de vente ou de commande. " +
     "Si tu lis une valeur différente de celle de la fiche, même saisie par l'opticien, note-la : ta lecture passe devant et " +
-    "l'opticien est prévenu (une valeur qu'il a déjà corrigée n'est pas reprise). " +
+    "l'opticien est prévenu (une valeur qu'il a déjà corrigée n'est pas reprise ; un état — liste de choix, Oui / Non — " +
+    "qu'il a corrigé n'est repris que si tu notes en même temps un fait nouveau, comme un autre n° ou une autre date). " +
     "Une règle « Noter dans le champ « … » (clé) » se fait avec noter_dossier, sur cette clé.\n" +
     `${lignes.join("\n")}\n\n`;
 }
@@ -199,22 +246,40 @@ async function ecrireNote(db: SupabaseClient, ownerId: string, dossierId: string
 }
 
 /**
+ * Les documents de la mission (même magasin), avec leur date d'arrivée dans le dossier, quand la lecture dit venir d'un
+ * document : un état que l'opticien a corrigé peut être remis si TOUS sont arrivés après sa correction (faitNouveau).
+ * Lecture impossible : aucun document (rien n'est remis à ce titre).
+ */
+async function documentsDeLaMission(db: SupabaseClient, ownerId: string, ids: unknown, source: string): Promise<DocumentLu[]> {
+  const liste = [...new Set((Array.isArray(ids) ? ids : []).filter((x): x is string => typeof x === "string" && !!x))];
+  if (!liste.length || !lectureDansUnDocument(source)) return [];
+  const { data, error } = await db.from("documents").select("nom, created_at").eq("owner_id", ownerId).in("id", liste);
+  const lus = !error && Array.isArray(data) ? data as { nom?: unknown; created_at?: unknown }[] : [];
+  // Un document de la mission qui manque (supprimé, autre magasin) : on ne sait pas d'où vient la lecture
+  if (lus.length !== liste.length) return [];
+  return lus.map((d) => ({ le: typeof d.created_at === "string" ? d.created_at : "", ...(typeof d.nom === "string" && d.nom ? { nom: d.nom } : {}) }));
+}
+
+/**
  * « noter_dossier » : contrôle la mission (en cours, ou parmi `statuts`) et le dossier (même magasin), écrit les valeurs
  * acceptées dans `dossiers.champs` (le dossier est relu au moment d'écrire : ce que l'opticien a saisi entre-temps n'est
  * jamais perdu), ajoute la note dans la conversation, puis fait suivre l'étape. Rien n'est écrit si un contrôle échoue.
+ * La date de création de la mission et ses documents servent à reconnaître un fait nouveau sur un état corrigé.
  */
 export async function noterDossier(db: SupabaseClient, m: MissionDuDossier, notes: readonly NoteChamp[], source: string,
   o: { statuts?: readonly string[]; liste?: readonly ChampDossier[]; quand?: Date } = {}): Promise<IssueNoterDossier> {
   const vide = (t: string): IssueNoterDossier => ({ ok: false, texte: t, ecrits: [], notes: [], etape: null });
   if (!m.dossier_id) return vide("Cette mission n'est liée à aucun dossier : rien n'est noté.");
   if (!notes.length) return vide("Aucune valeur à noter : donne des paires clé → valeur.");
-  const { data: mission } = await db.from("missions").select("statut").eq("id", m.id).eq("owner_id", m.owner_id).maybeSingle();
+  const { data: mission } = await db.from("missions").select("statut, created_at, document_ids").eq("id", m.id).eq("owner_id", m.owner_id).maybeSingle();
   if (!mission || !(o.statuts ?? MISSION_EN_COURS).includes(String(mission.statut))) return vide("La mission n'est plus en cours : rien n'est noté.");
   const liste = o.liste ?? (await lireChampsDossier(db)).champs.filter((c) => c.actif);
+  const missionCreeeLe = typeof mission.created_at === "string" ? mission.created_at : null;
+  const documents = await documentsDeLaMission(db, m.owner_id, mission.document_ids, source).catch(() => []);
   for (let essai = 0; essai < 3; essai++) {
     const { data: d } = await db.from("dossiers").select("type, champs, updated_at").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle();
     if (!d) return vide("Ce dossier n'est pas accessible : rien n'est noté.");
-    const r = noterDansChamps(d.champs, liste, d.type as string | null, notes, { source, quand: o.quand ?? new Date(), mission: m.id });
+    const r = noterDansChamps(d.champs, liste, d.type as string | null, notes, { source, quand: o.quand ?? new Date(), mission: m.id, missionCreeeLe, documents });
     const aEcrire = r.ecrits.length > 0;
     if (aEcrire) {
       const { data: maj, error } = await db.from("dossiers").update({ champs: r.champs, updated_at: new Date().toISOString() })
@@ -229,7 +294,7 @@ export async function noterDossier(db: SupabaseClient, m: MissionDuDossier, note
     const reponse = [
       r.ecrits.length ? `Noté : ${r.ecrits.map((e) => e.nom).join(", ")}.` : "",
       r.inchanges.length ? `Déjà noté : ${r.inchanges.join(", ")}.` : "",
-      r.corriges.length ? `Gardé tel que l'opticien l'a corrigé (il avait déjà corrigé cette lecture, ne la note plus) : ${r.corriges.join(", ")}.` : "",
+      r.corriges.length ? `Gardé tel que l'opticien l'a corrigé (il avait déjà corrigé cette lecture, ne la note plus ; un état ne revient qu'avec un fait nouveau noté en même temps) : ${r.corriges.join(", ")}.` : "",
       r.refus.length ? `Pas noté : ${r.refus.join(" ")}` : "",
       etape?.note ?? "",
     ].filter(Boolean).join(" ");

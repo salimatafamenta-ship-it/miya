@@ -444,20 +444,140 @@ export function lecturesCorrigees(champs: unknown, cle: string): string[] {
   return (marque.refusees ?? []).filter((v) => v && v !== marque.valeur);
 }
 
-export type EcritureMiya = { ecrire: boolean; note: string | null };
+// ---------------------------------------------------------------- Champs d'état : un fait nouveau lève la correction
+
+/**
+ * Les champs d'ÉTAT : une liste de choix (« Statut de la commande », « Offre »…) ou Oui / Non. Une valeur que l'opticien
+ * y a corrigée peut être remise par Miya si elle voit un fait nouveau (faitNouveau) ; les champs texte, nombre, montant
+ * et date gardent la règle simple : seule une valeur différente remplace sa correction.
+ */
+export const estChampEtat = (c: Pick<ChampDossier, "type">) => c.type === "choix" || c.type === "oui_non";
+
+/** Une autre valeur que Miya écrit dans la MÊME lecture (elle s'applique et diffère de ce que la fiche avait). */
+export type ValeurNouvelle = Pick<ChampDossier, "cle" | "nom" | "type"> & { valeur: string };
+/** Un document d'où vient la lecture : sa date d'arrivée dans le dossier (`documents.created_at`) et son nom. */
+export type DocumentLu = { le: string; nom?: string };
+/** Ce que Miya sait de la lecture en cours, pour reconnaître un fait nouveau (faitNouveau). Tout est facultatif. */
+export type ContexteLecture = {
+  /** Les autres valeurs nouvelles écrites par cette même lecture (n° de commande, date, n° de PEC, n° de facture…). */
+  autres?: readonly ValeurNouvelle[];
+  /** La mission d'où vient la lecture, et sa date de création. */
+  mission?: { id: string; creeeLe?: string | null } | null;
+  /** Les documents d'où vient la lecture, avec leur date d'arrivée dans le dossier. */
+  documents?: readonly DocumentLu[];
+  /** Les champs, pour lire dans l'historique ce que la mission a déjà noté (nom et type de chaque champ). */
+  liste?: readonly Pick<ChampDossier, "cle" | "nom" | "type">[];
+};
+
+const instant = (v: unknown): number | null => {
+  const t = typeof v === "string" && v ? Date.parse(v) : NaN;
+  return Number.isNaN(t) ? null : t;
+};
+const sansAccents = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+// Premier mot féminin ou pluriel d'un nom de champ, pour écrire « nouvelle date de commande », « nouveaux verres »
+const FEMININS = /^(date|part|quantite|plateforme|mutuelle|monture|couleur|offre|reference|remise|valeur|teinte|livraison|facture|commande|duree|adresse|ordonnance|lentilles?|marque|garantie|prise|demande|options)$/;
+const PLURIELS = /^(verres|lentilles|traitements|frais|options)$/;
+/** « nouveau n° de commande 1234 », « nouvelle date de commande 05/01/2027 » : l'autre valeur nouvelle, en clair. */
+function phraseValeurNouvelle(a: ValeurNouvelle): string {
+  const nom = a.nom.trim().replace(/\s+/g, " ");
+  const premier = sansAccents(nom.split(" ")[0] ?? "");
+  const nouveau = PLURIELS.test(premier) ? (FEMININS.test(premier) ? "nouvelles" : "nouveaux") : FEMININS.test(premier) ? "nouvelle" : "nouveau";
+  // « N° de commande » → « n° de commande » ; un sigle (« TTC ») garde ses majuscules
+  const debut = nom.split(" ")[0] ?? "";
+  const minuscule = /^[A-ZÀ-Ý]{2,}$/.test(debut) ? nom : nom.charAt(0).toLowerCase() + nom.slice(1);
+  return `${nouveau} ${minuscule} ${valeurAffichee(a, a.valeur)}`;
+}
+
+/**
+ * Un champ d'état que l'opticien a corrigé : Miya voit-elle un FAIT NOUVEAU depuis sa correction (la date de sa marque) ?
+ * Rend la raison en clair (« nouveau n° de commande 1234 ») ou null. Un fait nouveau, c'est :
+ * 1. dans la même lecture, une AUTRE valeur nouvelle qui s'applique (`autres` : n° de commande, date, n° de PEC, n° de
+ *    facture… ; jamais un autre champ d'état, qui ne prouve rien à lui seul) ;
+ * 2. une mission créée APRÈS la correction, qui a déjà noté une autre valeur nouvelle, toujours en place (historique) ;
+ * 3. une lecture faite dans des documents tous arrivés dans le dossier APRÈS la correction.
+ * Relire la même information (même mission, même document, aucune autre valeur nouvelle) n'en est pas un.
+ */
+export function faitNouveau(champs: unknown, c: Pick<ChampDossier, "cle">, contexte: ContexteLecture = {}): string | null {
+  const corrigeeLe = instant(saisieOpticien(champs, c.cle)?.le);
+  if (corrigeeLe === null) return null;
+  const autre = (contexte.autres ?? []).find((a) => a.cle !== c.cle && !estChampEtat(a) && texte(a.valeur));
+  if (autre) return phraseValeurNouvelle(autre);
+  const m = contexte.mission;
+  const creee = instant(m?.creeeLe);
+  if (m?.id && creee !== null && creee > corrigeeLe && contexte.liste?.length) {
+    const valeurs = objet(champs);
+    const h = objet(champs)[CLE_HISTORIQUE];
+    const notees = (Array.isArray(h) ? h : []).map(objet).reverse();
+    for (const e of notees) {
+      const champ = contexte.liste.find((x) => x.cle === e.cle);
+      if (e.mission !== m.id || e.gardee === true || !champ || champ.cle === c.cle || estChampEtat(champ)) continue;
+      const apres = texte(e.apres);
+      if (apres && memeValeur(champ, apres, valeurs[champ.cle])) return phraseValeurNouvelle({ ...champ, valeur: apres });
+    }
+  }
+  const docs = contexte.documents ?? [];
+  if (docs.length && docs.every((d) => (instant(d.le) ?? -Infinity) > corrigeeLe)) {
+    const recent = [...docs].sort((a, b) => (instant(b.le) ?? 0) - (instant(a.le) ?? 0))[0];
+    const nom = texte(recent.nom).replace(/\s+/g, " ").slice(0, 80);
+    const d = lireDate(recent.le);
+    return nom ? `nouveau document « ${nom} »` : `nouveau document reçu${d ? ` le ${jjmmaaaa(d)}` : ""}`;
+  }
+  return null;
+}
+
+/**
+ * Miya remet une valeur d'état que l'opticien avait corrigée : elle sort de ses valeurs refusées (même écrite autrement).
+ * Sa marque garde sa date et sa valeur ; sa correction reste lisible dans l'historique des champs. `champs` est la copie
+ * à enregistrer.
+ */
+export function leverRefus(champs: Record<string, unknown>, c: Pick<ChampDossier, "cle" | "type">, valeur: string): void {
+  const saisies = objet(champs[CLE_SAISIES]);
+  const s = objet(saisies[c.cle]);
+  if (!Array.isArray(s.refusees)) return;
+  const { refusees: _avant, ...reste } = s;
+  const refusees = s.refusees.map(texte).filter((r) => r && !memeValeur(c, r, valeur));
+  champs[CLE_SAISIES] = { ...saisies, [c.cle]: refusees.length ? { ...reste, refusees } : reste };
+}
+
+export type EcritureMiya = {
+  ecrire: boolean; note: string | null;
+  /**
+   * Champ d'état : la valeur que l'opticien avait corrigée est remise grâce à un fait nouveau. L'appelant la retire de
+   * ses valeurs refusées (leverRefus) et garde dans l'historique sa correction (date) et la raison.
+   */
+  remise?: { refusee: string; raison: string; corrigeeLe: string };
+};
 /**
  * Miya a lu une valeur pour un champ (dans un document, le logiciel, une plateforme…). Sa lecture passe devant, même
  * sur une valeur saisie par l'opticien : elle l'écrit et, quand elle remplace la valeur de l'opticien, elle le dit
  * (« J'ai lu 14265 dans le document, vous aviez mis 14256 : j'ai mis 14265. Si c'est une erreur, corrigez-le dans la
- * fiche. »). Une seule exception : une lecture que l'opticien a corrigée (lecturesCorrigees) n'est jamais réimposée,
- * rien n'est écrit ni dit. Quand elle écrit sur la valeur de l'opticien, l'appelant marque sa saisie dépassée
- * (depasserSaisie). La même valeur écrite autrement (« 189,90 » lu, « 189.90 » en place) n'est pas une autre valeur :
- * rien n'est écrit ni dit, la saisie de l'opticien reste la sienne.
+ * fiche. »). Une seule exception : une lecture que l'opticien a corrigée (lecturesCorrigees) n'est pas réimposée,
+ * rien n'est écrit ni dit. Pour un champ d'ÉTAT (estChampEtat), et seulement avec `contexte`, cette exception tombe
+ * quand Miya voit un fait nouveau (faitNouveau) : elle remet la valeur et le dit, avec la raison (« J'ai remis
+ * « Commandée » dans Statut de la commande : nouveau n° de commande 1234 (vous aviez mis « Annulée »). … »).
+ * Quand elle écrit sur la valeur de l'opticien encore en place, l'appelant marque sa saisie dépassée (depasserSaisie).
+ * La même valeur écrite autrement (« 189,90 » lu, « 189.90 » en place) n'est pas une autre valeur : rien n'est écrit
+ * ni dit, la saisie de l'opticien reste la sienne.
+ * C'est la seule décision, partout où Miya écrit ce qu'elle a lu : robot (noter_dossier et compte rendu de mission,
+ * lib/robot-champs.ts) et assistants du site (lib/champs-appris.ts).
  */
-export function ecritureMiya(champs: unknown, c: Pick<ChampDossier, "cle" | "type">, lue: string, ou = "dans le logiciel"): EcritureMiya {
+export function ecritureMiya(champs: unknown, c: Pick<ChampDossier, "cle" | "type"> & { nom?: string }, lue: string, ou = "dans le logiciel",
+  contexte?: ContexteLecture): EcritureMiya {
   const actuelle = texte(objet(champs)[c.cle]);
   const v = texte(lue);
-  if (v === actuelle || memeValeur(c, v, actuelle) || lecturesCorrigees(champs, c.cle).some((r) => memeValeur(c, r, v))) return { ecrire: false, note: null };
+  if (v === actuelle || memeValeur(c, v, actuelle)) return { ecrire: false, note: null };
+  const refusee = lecturesCorrigees(champs, c.cle).find((r) => memeValeur(c, r, v));
+  if (refusee !== undefined) {
+    const raison = contexte && estChampEtat(c) ? faitNouveau(champs, c, contexte) : null;
+    const marque = saisieOpticien(champs, c.cle);
+    if (!raison || !marque) return { ecrire: false, note: null };
+    const vous = marque.valeur ? `vous aviez mis « ${valeurAffichee(c, marque.valeur)} »` : "vous aviez vidé ce champ";
+    return {
+      ecrire: true,
+      note: `J'ai remis « ${valeurAffichee(c, v)} » dans ${c.nom || c.cle} : ${raison} (${vous}). Si c'est une erreur, corrigez-le dans la fiche.`,
+      remise: { refusee, raison, corrigeeLe: marque.le },
+    };
+  }
   if (!saisieEnPlace(champs, c.cle)) return { ecrire: true, note: null };
   const lueAffichee = valeurAffichee(c, v);
   return {
