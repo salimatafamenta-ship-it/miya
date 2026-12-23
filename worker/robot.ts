@@ -48,7 +48,8 @@ import { choixDeLaVente } from "../lib/robot-message";
 import {
   agitSurLaPage, choisirOnglet, domaineAffiche, ongletDuSitePrincipal, ongletDeReprise, ongletDEntrainement, ouvertureDuSite,
   repriseDeLaMemeMission, PHRASE_ONGLET_REPRIS, PHRASE_REPRISE_ECRAN_CHANGE, PHRASE_REPRISE_ECRAN_ROUVERT, type ChoixOnglet,
-  ecranDUneAutreMission, gardePourUneAutre, garderOnglet, memoireDesOnglets, ongletEncoreGarde, ongletsAFermer, REFUS_ONGLET_GARDE, envoiFacturePossible, estMissionDeFacturation, fichiersAJoindre, trouverPieces, listeOnglets, messageEnvoyeVisible,
+  ecranDUneAutreMission, gardePourUneAutre, garderOnglet, memoireDesOnglets, ongletEncoreGarde, ongletsAFermer, REFUS_ONGLET_GARDE, envoiFacturePossible,
+  aTourneAilleurs, siteARetenirEnFin, siteDeLOnglet, type SiteRetenu, estMissionDeFacturation, fichiersAJoindre, trouverPieces, listeOnglets, messageEnvoyeVisible,
   messageriesAAjouter, nomDuFichier, ongletDuRaccourci, phraseBascule, phraseMessagerie, raccourciEnvoi, refusFermeture, siteDeLAdresse,
 } from "../lib/robot-onglets";
 import { estFacture, factureDejaJointe, factureFournie, idsDuLogiciel, ouvreNouveauMessage, refusAbandonSansFacture, refusEnvoiSansFacture, textePieces } from "../lib/facture-pdf";
@@ -174,6 +175,13 @@ let contexteLocalPersistant: BrowserContext | null = null;
 const derniereMissionDeLOnglet = new WeakMap<Page, string>();
 const ongletsGardes = new Map<string, Page>();
 const memoireOnglets = memoireDesOnglets(ongletsGardes, derniereMissionDeLOnglet);
+// Le site retenu pour chaque onglet (ouvrir_site, dernier écran d'une mission) : à sa reprise, la mission juge les boutons
+// de son onglet pour ce site (ex. « Envoyer » de la messagerie, jamais comme un geste du logiciel ; lib/robot-onglets.ts,
+// siteDeLOnglet). Et la fin de la dernière exécution ici de chaque mission : revenue d'un autre poste du magasin, son
+// écran resté ici est périmé (aTourneAilleurs). Au plus MAX_FINS_ICI missions retenues.
+const siteRetenuDeLOnglet = new WeakMap<Page, SiteRetenu>();
+const finDesMissionsIci = new Map<string, string>();
+const MAX_FINS_ICI = 200;
 async function fermerContexteLocalPersistant() {
   const ctx = contexteLocalPersistant;
   contexteLocalPersistant = null;
@@ -182,15 +190,15 @@ async function fermerContexteLocalPersistant() {
 }
 /**
  * Début d'une mission dans le Chrome du magasin : les gardes qui ne servent plus sont levées (onglet fermé, mission
- * annulée, en échec, terminée ou introuvable ; lib/robot-onglets.ts, ongletEncoreGarde). Lecture seule ; si la lecture
- * échoue, rien n'est levé.
+ * annulée, en échec, terminée, réglée par l'opticien ou introuvable ; lib/robot-onglets.ts, ongletEncoreGarde). Lecture
+ * seule ; si la lecture échoue, rien n'est levé.
  */
 async function leverGardesPerimees(missionEnCours: string) {
   for (const [id, p] of ongletsGardes) if (p.isClosed()) ongletsGardes.delete(id);
   const ids = [...ongletsGardes.keys()].filter((id) => id !== missionEnCours);
   if (!ids.length) return;
   try {
-    const { data, error } = await db.from("missions").select("id, statut, donnees").in("id", ids);
+    const { data, error } = await db.from("missions").select("id, statut, donnees, updated_at").in("id", ids);
     if (error || !data) return;
     const lues = new Map(data.map((x) => [String(x.id), x]));
     for (const id of ids) if (!ongletEncoreGarde(lues.get(id))) ongletsGardes.delete(id);
@@ -350,6 +358,8 @@ type Mission = {
   id: string; owner_id: string; dossier_id: string | null; pec_id: string | null; acces_id: string | null;
   type: string; titre: string; instructions: string; donnees: Record<string, unknown>;
   document_ids: string[]; tentatives: number; autres_acces_ids?: string[];
+  /** Journal enregistré au moment où le robot prend la mission (lib/robot-onglets.ts, aTourneAilleurs). */
+  journal?: unknown;
 };
 type Fin = {
   succes: boolean; resume: string; numero: string | null; statut_pec: string | null;
@@ -1005,11 +1015,15 @@ async function executerMission(m: MissionAvecBail) {
   detacher.push(() => contexte.off("page", surNouvelOnglet));
   // Onglets où le robot est passé, du plus ancien au plus récent : pour revenir au précédent quand l'actuel se ferme
   const historiqueOnglets: Page[] = [page];
-  // Site ouvert par ouvrir_site dans chaque onglet : retrouvé au retour sur l'onglet même si son adresse a changé
-  // (ex. accès enregistré « gmail.com », onglet sur « mail.google.com »)
-  // Le site retenu sert tant que l'onglet reste sur la même adresse d'hôte ; ailleurs, l'adresse décide d'abord.
-  const siteDeOnglet = new WeakMap<Page, { site: typeof site; hote: string }>();
+  // Site retenu pour chaque onglet (siteRetenuDeLOnglet, gardé d'une mission à l'autre) : retrouvé au retour sur l'onglet,
+  // et à la reprise de la mission, même si son adresse ne le dit pas (ex. accès enregistré « outlook.com », onglet sur
+  // « outlook.live.com »). Il sert tant que l'onglet reste sur le même hôte ; ailleurs, l'adresse décide d'abord.
   const hoteDeOnglet = (p: Page) => { try { return new URL(p.url()).hostname.toLowerCase(); } catch { return ""; } };
+  /** Le site retenu pour cet onglet, parmi les sites de la mission puis les accès de son magasin (null : aucun). */
+  const siteRetenuPour = (p: Page) => {
+    const r = siteRetenuDeLOnglet.get(p);
+    return r ? [...sites, ...(tous ?? [])].find((s) => s.id === r.acces) ?? null : null;
+  };
   // À dire à l'IA dans le résultat de l'action suivante (fichiers joints, changement d'onglet pendant une prise en main)
   const avis: string[] = [];
   // Reprise après une pause de budget : les documents déjà récupérés et le journal sont repris tels quels
@@ -1186,9 +1200,8 @@ async function executerMission(m: MissionAvecBail) {
     await p.bringToFront().catch(() => {});
     await p.waitForLoadState("domcontentloaded", { timeout: 10_000 }).catch(() => {});
     // Onglet d'un site de la mission (ex. la messagerie) : les garde-fous jugent ses boutons pour ce site.
-    // Aperçu ou PDF hors des sites connus : le site où le robot était reste le même.
-    const retenu = siteDeOnglet.get(p);
-    const s = (retenu && retenu.hote === hoteDeOnglet(p) ? retenu.site : null) ?? siteDeLAdresse(p.url(), sites) ?? retenu?.site;
+    // Aperçu ou PDF hors des sites connus : le site retenu pour cet onglet, sinon le site où le robot était.
+    const s = siteDeLOnglet({ url: p.url(), retenu: siteRetenuDeLOnglet.get(p), sites, accesDuMagasin: tous ?? [] });
     if (s) site = s;
   };
   // Début de mission sur un onglet laissé par une autre mission (ex. MyEasy resté connecté), ou reprise dont l'écran a
@@ -1245,7 +1258,8 @@ async function executerMission(m: MissionAvecBail) {
   /** Ctrl+Tab, Ctrl+Maj+Tab, Ctrl+PageSuivante, Ctrl+1… : le robot change d'onglet lui-même (null : autre touche). */
   const raccourciOnglet = async (combo: string): Promise<string | null> => {
     const ouverts = contexte.pages().filter((p) => !p.isClosed());
-    const i = ongletDuRaccourci(combo, ouverts.indexOf(page), ouverts.length);
+    // Ctrl+Tab, Ctrl+PageSuivante… passent par-dessus l'onglet gardé pour une autre mission ; Ctrl+1… y sont refusés
+    const i = ongletDuRaccourci(combo, ouverts.indexOf(page), ouverts.length, (n) => gardePourUneAutre(memoireOnglets, ouverts[n], m.id));
     if (i === null) return null;
     if (gardePourUneAutre(memoireOnglets, ouverts[i], m.id)) return `Onglet n° ${i + 1} : ${REFUS_ONGLET_GARDE}`;
     if (ouverts[i] !== page) await allerSurOnglet(ouverts[i]);
@@ -1640,6 +1654,8 @@ async function executerMission(m: MissionAvecBail) {
             documentPrincipal: req.isNavigationRequest() && req.frame() === page.mainFrame(),
           }) ? route.continue() : route.abort();
         });
+        // Le rejeu travaille dans l'onglet actuel : noté, comme tout onglet où passe une mission
+        travailleDans(page);
         await page.goto(plan.session.origine + plan.session.chemin, { waitUntil: "domcontentloaded" });
         await attendreStabilisationPage(page);
         if (await estPageBlanche(page)) {
@@ -1744,6 +1760,9 @@ async function executerMission(m: MissionAvecBail) {
           await page.goto(acces.url, { waitUntil: "domcontentloaded" });
         }
       }
+      // L'essai travaille dans cet onglet, même quand c'était déjà l'onglet actuel (ex. MyEasy) : une mission en attente
+      // qui reprendra sur cet onglet saura qu'il a servi entre-temps (ÉCRAN CHANGÉ)
+      travailleDans(page);
       await attendreStabilisationPage(page, 15_000);
       if (await estPageEnChargement(page)) {
         await priseEnMain("Le logiciel met du temps à ouvrir son accueil ou demande une connexion. Connectez-vous ou attendez l’accueil, puis cliquez sur « Rendre la main ».", { maxMin: 15, apprendreApres: false });
@@ -1814,6 +1833,8 @@ async function executerMission(m: MissionAvecBail) {
           return new URL(requete.url()).origin === pilote.origine && requete.method() === "GET"
             ? route.continue() : route.abort();
         });
+        // Le parcours fictif travaille dans l'onglet actuel : noté, comme tout onglet où passe une mission
+        travailleDans(page);
         await page.goto(acces.url, { waitUntil: "domcontentloaded" });
         await diffuser();
         return navigateurProcedure(page, pilote.origine,
@@ -1872,16 +1893,21 @@ async function executerMission(m: MissionAvecBail) {
       } else if (repriseDeSaMission) {
         // L'onglet de son dernier écran (gardé pour elle), sinon un onglet sur l'un de ses sites, repris sans le recharger.
         // S'il a servi depuis à une autre mission (ex. le logiciel, partagé), ou si son écran n'est plus ouvert, l'IA le
-        // sait : elle retrouve la demande et vérifie le client avant le geste validé (lib/robot-onglets.ts).
+        // sait : elle retrouve la demande et vérifie le client avant le geste validé (lib/robot-onglets.ts). De même si la
+        // mission a continué sur un autre poste du magasin depuis sa dernière exécution ici (son écran ici est périmé).
+        const ailleurs = aTourneAilleurs(m.journal, finDesMissionsIci.get(m.id));
         const repris = ongletDeReprise({
           mission: m.id, adressesSites: sites.map((s) => s.url), actuel: page, ouverts: ouvertsAuDebut, adresseDe: (p) => p.url(), memoire: memoireOnglets,
+          ailleurs,
         });
         if (repris) {
-          if (repris.onglet !== page) await allerSurOnglet(repris.onglet);
+          // Toujours par allerSurOnglet, même si c'est déjà l'onglet actuel : le site de l'onglet est retrouvé (site retenu,
+          // puis adresse), et les garde-fous jugent le geste validé pour ce site (ex. « Envoyer » de la messagerie)
+          await allerSurOnglet(repris.onglet);
           if (repris.ecranChange) phraseOngletDebut = PHRASE_REPRISE_ECRAN_CHANGE;
-          journal.push({ t: new Date().toISOString(), texte: repris.ecranChange
-            ? `Reprise : onglet ${domaineAffiche(page.url())} repris sans le recharger ; il a servi depuis à une autre mission, Miya vérifie la demande avant tout geste.`
-            : `Reprise : onglet ${domaineAffiche(page.url())} retrouvé tel quel, sans le recharger.` });
+          journal.push({ t: new Date().toISOString(), texte: !repris.ecranChange
+            ? `Reprise : onglet ${domaineAffiche(page.url())} retrouvé tel quel, sans le recharger.`
+            : `Reprise : onglet ${domaineAffiche(page.url())} repris sans le recharger ; ${ailleurs ? "la mission a continué depuis sur un autre poste" : "il a servi depuis à une autre mission"}, Miya vérifie la demande avant tout geste.` });
         } else {
           await ongletNeufSiOccupe();
           await page.goto(acces.url, { waitUntil: "domcontentloaded" });
@@ -2512,7 +2538,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             }
             site = cible;
             await attendreStabilisationPage(page, 10_000);
-            siteDeOnglet.set(page, { site: cible, hote: hoteDeOnglet(page) });
+            siteRetenuDeLOnglet.set(page, { acces: cible.id, hote: hoteDeOnglet(page) });
             journal.push({ t: new Date().toISOString(), texte: ecranDUneAutre
               ? `🌐 Ouvre ${cible.nom} (onglet laissé par une autre mission : Miya revient d'abord à l'accueil)` : `🌐 Ouvre ${cible.nom}` });
             noterEtapeApprise(`Ouvrir le site ${cible.nom}`);
@@ -2545,7 +2571,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             if (action === "fermer") {
               // Jamais le dernier onglet, ni le dernier onglet du logiciel du magasin
               const logiciels = sites.filter((s) => s.type === "logiciel");
-              const refusOnglet = refusFermeture(ouverts.map((p) => ({ logiciel: !!siteDeLAdresse(p.url(), logiciels) || siteDeOnglet.get(p)?.site.type === "logiciel" })), n - 1);
+              const refusOnglet = refusFermeture(ouverts.map((p) => ({ logiciel: !!siteDeLAdresse(p.url(), logiciels) || siteRetenuPour(p)?.type === "logiciel" })), n - 1);
               if (refusOnglet) { texte = refusOnglet; erreur = true; break; }
               const titre = await titreDe(cible);
               const etaitActuel = cible === page;
@@ -3005,6 +3031,18 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         // déconnecterait) : à la reprise, s'il a servi entre-temps, l'IA en est prévenue (PHRASE_REPRISE_ECRAN_CHANGE).
         ongletsGardes.delete(m.id);
         if (garderLOnglet && !page.isClosed() && !estLogicielDuMagasin(page.url())) garderOnglet(ongletsGardes, m.id, page);
+        if (!page.isClosed()) {
+          // Le dernier écran est celui de cette mission (quel que soit le chemin qui l'y a menée : essai, parcours fictif…)
+          travailleDans(page);
+          // Écran que son adresse ne rattache à aucun site de la mission (PDF, portail atteint par connexion unique) : le
+          // site où le robot était est retenu pour cet onglet, et la mission le retrouve à sa reprise
+          const aRetenir = siteARetenirEnFin({ url: page.url(), retenu: siteRetenuDeLOnglet.get(page), sites, site });
+          if (aRetenir) siteRetenuDeLOnglet.set(page, aRetenir);
+        }
+        // Fin de cette exécution ici : revenue plus tard d'un autre poste du magasin, son écran resté ici sera périmé
+        finDesMissionsIci.delete(m.id);
+        finDesMissionsIci.set(m.id, new Date().toISOString());
+        while (finDesMissionsIci.size > MAX_FINS_ICI) finDesMissionsIci.delete(finDesMissionsIci.keys().next().value as string);
         // Onglets ouverts par les sites pendant la mission qui ne servent plus (PDF, aperçus, doublons) : refermés
         const sitesDuMagasin = [...sites, ...(tous ?? [])];
         const aFermer = ongletsAFermer({

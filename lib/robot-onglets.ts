@@ -5,6 +5,7 @@
 // mission de facturation garde la facture du logiciel et peut l'envoyer depuis la messagerie du magasin.
 import { autorisationsDeLaVente, deciderGeste, estSansEnvoi } from "./robot-garde";
 import { PARCOURS } from "./departs";
+import { regleeEnregistree } from "./fiche-dossier";
 
 // ---------------------------------------------------------------------------
 // Mission de facturation
@@ -175,8 +176,8 @@ const VERIFIER_LA_DEMANDE = "Retrouve sur le site où en est ce que tu faisais (
  * servi depuis à une autre mission (ex. le logiciel du magasin, partagé par toutes les missions).
  */
 export const PHRASE_REPRISE_ECRAN_CHANGE = "ÉCRAN CHANGÉ DEPUIS TON ARRÊT : cet onglet a servi depuis à une autre mission, peut-être pour un " +
-  "autre client, et ce qui est affiché n'est peut-être plus ta demande. Ne recharge pas la page et ne rouvre pas l'adresse de connexion. " +
-  `${VERIFIER_LA_DEMANDE}\n\n`;
+  "autre client, ou ta mission a continué sur un autre poste du magasin, et ce qui est affiché n'est peut-être plus où en est ta demande. " +
+  `Ne recharge pas la page et ne rouvre pas l'adresse de connexion. ${VERIFIER_LA_DEMANDE}\n\n`;
 
 /** Reprise d'une mission en attente : l'onglet de son dernier écran n'est plus ouvert, le site vient d'être rouvert. */
 export const PHRASE_REPRISE_ECRAN_ROUVERT = "ÉCRAN ROUVERT : l'onglet où tu t'étais arrêté n'est plus ouvert, le site vient d'être rouvert. " +
@@ -215,8 +216,13 @@ function hoteDuService(url: string): string {
 function ongletSurLeSite(adresseSite: string, adresseOnglet: string): boolean {
   const domaine = domaineDeLAdresse(adresseSite);
   if (!domaine || estMoteurGoogle(adresseSite)) return false;
-  if (estAdresseGoogle(adresseSite) || domaine === "gmail.com") return hoteDuService(adresseOnglet) === hoteDuService(adresseSite);
+  if (estServiceGoogle(adresseSite)) return hoteDuService(adresseOnglet) === hoteDuService(adresseSite);
   return domaineDeLAdresse(adresseOnglet) === domaine;
+}
+
+/** Adresse d'un service Google, messagerie enregistrée « gmail.com » comprise : reconnu sur son hôte seulement. */
+function estServiceGoogle(url: string): boolean {
+  return estAdresseGoogle(url) || domaineDeLAdresse(url) === "gmail.com";
 }
 
 // ---------------------------------------------------------------------------
@@ -265,15 +271,33 @@ export function garderOnglet<T>(gardes: Map<string, T>, mission: string, onglet:
 /**
  * L'onglet gardé pour une mission l'est-il encore, d'après la mission enregistrée ? Oui tant qu'elle peut reprendre sur
  * cet écran : à valider, question, pause, relancée (en file ou en cours), ou « Préparer sans envoyer » terminée sans que
- * l'opticien ait encore cliqué « C'est bon, envoyer ». Non si elle est annulée, en échec, terminée autrement ou introuvable.
+ * l'opticien ait encore cliqué « C'est bon, envoyer ». Non si elle est annulée, en échec, terminée autrement ou introuvable,
+ * ni si l'opticien l'a réglée lui-même (« C'est réglé » : `donnees.reglee`, statut inchangé, lib/missions-reglees.ts), tant
+ * qu'elle n'est pas repartie depuis (même règle que la fiche du dossier : lib/fiche-dossier.ts, regleeEnregistree).
  */
-export function ongletEncoreGarde(mission: { statut?: string | null; donnees?: unknown } | null | undefined): boolean {
+export function ongletEncoreGarde(mission: { statut?: string | null; donnees?: unknown; updated_at?: string | null } | null | undefined): boolean {
   if (!mission) return false;
   const statut = String(mission.statut ?? "");
   if (statut === "annulee" || statut === "echec") return false;
-  if (statut !== "terminee") return true;
   const d = objet(mission.donnees);
+  if (regleeEnregistree(d.reglee, mission.updated_at)) return false;
+  if (statut !== "terminee") return true;
   return estSansEnvoi(d) && Object.keys(objet(d.envoi_accorde)).length === 0;
+}
+
+/**
+ * Magasin à plusieurs postes : la garde est propre au Chrome d'un poste, mais une mission validée peut repartir sur un
+ * autre poste puis revenir. A-t-elle tourné ailleurs depuis la fin de sa dernière exécution ici (`finIci`) ? Oui si son
+ * journal enregistré (missions.journal, tel qu'au moment où ce poste la reprend) a une étape plus récente : le robot
+ * écrit le journal de chaque exécution, le site jamais. Rien de connu ici (robot redémarré) : non.
+ */
+export function aTourneAilleurs(journal: unknown, finIci: string | null | undefined): boolean {
+  const fin = Date.parse(String(finIci ?? ""));
+  if (!Number.isFinite(fin) || !Array.isArray(journal)) return false;
+  return journal.some((j) => {
+    const t = Date.parse(String(objet(j).t ?? ""));
+    return Number.isFinite(t) && t > fin;
+  });
 }
 
 /** Réponse de l'outil onglets (ou d'un raccourci) qui viserait l'onglet gardé d'une autre mission. */
@@ -335,12 +359,13 @@ export function ongletDeLaMission<T>(e: { adressesSites: readonly string[]; actu
  * arrêtée en attente, repris exactement, où qu'il soit. Sinon (onglet du logiciel, jamais gardé car partagé ; garde
  * levée), un onglet sur l'un de ses sites où elle a travaillé en dernier, puis n'importe quel onglet sur l'un de ses
  * sites, jamais celui gardé pour une autre mission. `ecranChange` : l'onglet a servi depuis à une autre mission (ou à
- * aucune mission connue) ; l'IA en est alors prévenue (PHRASE_REPRISE_ECRAN_CHANGE). null : aucun onglet, le robot
- * rouvre le site dans un nouvel onglet (PHRASE_REPRISE_ECRAN_ROUVERT).
+ * aucune mission connue), ou la mission a tourné depuis sur un autre poste (`ailleurs`, voir aTourneAilleurs) ; l'IA en
+ * est alors prévenue (PHRASE_REPRISE_ECRAN_CHANGE). null : aucun onglet, le robot rouvre le site dans un nouvel onglet
+ * (PHRASE_REPRISE_ECRAN_ROUVERT).
  */
 export function ongletDeReprise<T>(e: {
   mission: string; adressesSites: readonly string[]; actuel: T | null; ouverts: readonly T[]; adresseDe: (onglet: T) => string;
-  memoire: MemoireOnglets<T>;
+  memoire: MemoireOnglets<T>; ailleurs?: boolean;
 }): { onglet: T; ecranChange: boolean } | null {
   const sien = e.ouverts.find((o) => e.memoire.gardePar(o) === e.mission);
   let onglet: T | null = sien ?? null;
@@ -349,7 +374,7 @@ export function ongletDeReprise<T>(e: {
     const ouSaMission = libres.ouverts.filter((o) => e.memoire.derniereMission(o) === e.mission);
     onglet = ongletDeLaMission({ ...e, actuel: libres.actuel, ouverts: ouSaMission }) ?? ongletDeLaMission({ ...e, ...libres });
   }
-  return onglet === null ? null : { onglet, ecranChange: ecranDUneAutreMission(e.memoire, onglet, e.mission) };
+  return onglet === null ? null : { onglet, ecranChange: e.ailleurs === true || ecranDUneAutreMission(e.memoire, onglet, e.mission) };
 }
 
 /** Où ouvrir un site : onglet déjà sur le site (« garder » l'actuel, « aller » sur un autre), onglet neuf, ou onglet actuel vide. */
@@ -414,7 +439,8 @@ export function ongletDEntrainement<T>(e: {
  * fenêtres) et qui ne servent plus sont refermés, pour qu'ils ne s'empilent pas d'une mission à l'autre. Un onglet ouvert
  * par le site est refermé s'il n'est sur aucun site du magasin, ou si un autre onglet resté ouvert est déjà sur le même
  * site. Jamais : un onglet du logiciel du magasin, un onglet gardé pour la reprise d'une mission en attente, l'onglet du
- * dernier écran quand il est sur un site du magasin, un onglet ouvert par le robot ou avant la mission, ni tous les onglets.
+ * dernier écran, quel que soit son site (ex. fenêtre de connexion e-CPS ou portail atteint par connexion unique, que
+ * l'opticien doit regarder ou terminer), un onglet ouvert par le robot ou avant la mission, ni tous les onglets.
  */
 export function ongletsAFermer<T>(e: {
   ouverts: readonly T[]; ouvertsParLeSite: readonly T[]; actuel: T | null;
@@ -422,9 +448,8 @@ export function ongletsAFermer<T>(e: {
 }): T[] {
   const fermer: T[] = [];
   for (const o of e.ouvertsParLeSite) {
-    if (!e.ouverts.includes(o) || fermer.includes(o) || e.garde(o) || e.logiciel(o)) continue;
+    if (o === e.actuel || !e.ouverts.includes(o) || fermer.includes(o) || e.garde(o) || e.logiciel(o)) continue;
     const site = e.siteDe(o);
-    if (site !== null && o === e.actuel) continue;
     const doublon = site !== null && e.ouverts.some((x) => x !== o && !fermer.includes(x) && e.siteDe(x) === site);
     if (site === null || doublon) fermer.push(o);
   }
@@ -452,18 +477,27 @@ export function phraseBascule(raison: "nouveau" | "ferme", titre: string, url: s
  * Raccourcis clavier de changement d'onglet (Ctrl+Tab, Ctrl+Maj+Tab, Ctrl+PageSuivante, Ctrl+PagePrécédente,
  * Ctrl+1 à Ctrl+8, Ctrl+9 = dernier) : l'index (à partir de 0) de l'onglet visé, ou null si ce n'est pas un tel raccourci.
  * Envoyés à la page, ils ne changeraient pas d'onglet : le robot change d'onglet lui-même.
+ * `garde(i)` : l'onglet n° i est gardé pour une autre mission. Ctrl+Tab, Ctrl+PageSuivante et Ctrl+PagePrécédente passent
+ * par-dessus (l'onglet libre suivant, ou l'actuel s'il n'y en a aucun) ; Ctrl+1 à Ctrl+9 visent leur numéro tel quel
+ * (le robot refuse alors d'y aller).
  */
-export function ongletDuRaccourci(combo: string, actuel: number, nombre: number): number | null {
+export function ongletDuRaccourci(combo: string, actuel: number, nombre: number, garde: (i: number) => boolean = () => false): number | null {
   const k = combo.toLowerCase().split("+").map((x) => x.trim()).filter(Boolean);
   if (k.length < 2 || nombre < 1) return null;
   const mods = new Set(k.slice(0, -1).map((x) => (x === "control" ? "ctrl" : x === "cmd" || x === "meta" || x === "super" ? "meta" : x)));
   const touche = k[k.length - 1];
   const ctrl = mods.has("ctrl"), meta = mods.has("meta"), shift = mods.has("shift"), alt = mods.has("alt");
   if (alt || !(ctrl || meta)) return null;
-  const suivant = (actuel + 1) % nombre, precedent = (actuel - 1 + nombre) % nombre;
-  if (ctrl && touche === "tab") return shift ? precedent : suivant;
-  if (ctrl && !shift && ["pagedown", "page_down", "next"].includes(touche)) return suivant;
-  if (ctrl && !shift && ["pageup", "page_up", "prior"].includes(touche)) return precedent;
+  const voisin = (sens: 1 | -1) => {
+    for (let pas = 1; pas < nombre; pas++) {
+      const i = (((actuel + sens * pas) % nombre) + nombre) % nombre;
+      if (!garde(i)) return i;
+    }
+    return ((actuel % nombre) + nombre) % nombre;
+  };
+  if (ctrl && touche === "tab") return voisin(shift ? -1 : 1);
+  if (ctrl && !shift && ["pagedown", "page_down", "next"].includes(touche)) return voisin(1);
+  if (ctrl && !shift && ["pageup", "page_up", "prior"].includes(touche)) return voisin(-1);
   if (!shift && /^[1-9]$/.test(touche)) {
     const n = Number(touche);
     if (n === 9) return nombre - 1;
@@ -481,15 +515,55 @@ export function refusFermeture(onglets: readonly { logiciel: boolean }[], i: num
 }
 
 /**
- * Le site de la mission qui correspond à l'adresse d'un onglet : même nom d'hôte d'abord, sinon même domaine.
+ * Le site de la mission qui correspond à l'adresse d'un onglet : même nom d'hôte d'abord, sinon même domaine. Comme
+ * pour ongletSurLeSite, un service Google (messagerie, y compris enregistrée sous son adresse courte « gmail.com », qui
+ * est sur « mail.google.com » ; site « à trouver ») n'est reconnu que sur son hôte : jamais une recherche Google ni le
+ * compte Google pour la messagerie.
  * null : l'onglet n'est sur aucun site connu (aperçu, PDF…) ; le robot garde alors le site où il était.
  */
 export function siteDeLAdresse<T extends { url: string }>(url: string, sites: readonly T[]): T | null {
-  const hote = (u: string) => { try { return new URL(u).hostname.toLowerCase(); } catch { return ""; } };
-  const domaine = (h: string) => h.split(".").slice(-2).join(".");
-  const h = hote(url);
+  const h = hoteDuService(url);
   if (!h) return null;
-  return sites.find((s) => hote(s.url) === h) ?? sites.find((s) => { const x = hote(s.url); return !!x && domaine(x) === domaine(h); }) ?? null;
+  const domaine = domaineDeLAdresse(url);
+  return sites.find((s) => hoteDuService(s.url) === h)
+    ?? sites.find((s) => !estServiceGoogle(s.url) && domaineDeLAdresse(s.url) === domaine) ?? null;
+}
+
+/**
+ * Site retenu pour un onglet du Chrome du magasin, d'une mission à l'autre (worker/robot.ts) : l'accès ouvert dans cet
+ * onglet par ouvrir_site, ou celui où le robot était quand une mission s'est arrêtée sur un écran que son adresse ne dit
+ * pas (PDF, portail atteint par connexion unique), avec l'hôte de l'onglet à ce moment-là.
+ */
+export type SiteRetenu = { acces: string; hote: string };
+
+/**
+ * Le site d'un onglet où le robot arrive, pour que les garde-fous jugent ses boutons pour ce site (ex. « Envoyer » de la
+ * messagerie, jamais comme un geste du logiciel) : le site retenu pour cet onglet tant qu'il reste sur le même hôte
+ * (« outlook.com » enregistré, onglet sur « outlook.live.com » ; reprise d'une mission sur l'onglet gardé pour elle), sinon
+ * celui de son adresse parmi les sites de la mission, sinon le site retenu. Le site retenu n'est cherché que parmi les
+ * sites de la mission puis les accès de son magasin. null : rien de connu, le robot garde le site où il était.
+ */
+export function siteDeLOnglet<T extends { id: string; url: string }>(e: {
+  url: string; retenu?: SiteRetenu | null; sites: readonly T[]; accesDuMagasin?: readonly T[];
+}): T | null {
+  const r = e.retenu;
+  const retenu = r ? e.sites.find((s) => s.id === r.acces) ?? (e.accesDuMagasin ?? []).find((s) => s.id === r.acces) ?? null : null;
+  if (retenu && r && r.hote === hoteDeLAdresse(e.url)) return retenu;
+  return siteDeLAdresse(e.url, e.sites) ?? retenu;
+}
+
+/**
+ * Fin de mission : le site à retenir pour l'onglet du dernier écran quand son adresse ne le rattache à aucun site de la
+ * mission (PDF, portail atteint par connexion unique) : celui où le robot était (`site`), pour que la mission le retrouve
+ * à sa reprise. null : rien à retenir (onglet vide ou du navigateur, site déjà retenu pour ce même hôte, adresse suffisante).
+ */
+export function siteARetenirEnFin<T extends { id: string; url: string }>(e: {
+  url: string; retenu?: SiteRetenu | null; sites: readonly T[]; site: T;
+}): SiteRetenu | null {
+  if (!/^(https?|blob|data|file):/i.test(e.url)) return null;
+  const hote = hoteDeLAdresse(e.url);
+  if ((e.retenu && e.retenu.hote === hote) || siteDeLAdresse(e.url, e.sites)) return null;
+  return { acces: e.site.id, hote };
 }
 
 // ---------------------------------------------------------------------------
