@@ -5,7 +5,7 @@
 // lib/liste-facturer-plateformes-serveur.ts.
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import { clientDuTitre, plateformeAFacturer } from "./facture-logiciel";
-import { surSiteDeLaPlateforme } from "./facturation-portail";
+import { memePlateforme, motsCles, surSiteDeLaPlateforme } from "./facturation-portail";
 import { naissanceDuDossier } from "./vente-conversation";
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
@@ -73,17 +73,28 @@ export type AccesSite = { nom?: string | null; url?: string | null; type?: strin
 
 /**
  * L'adresse du site de la plateforme, prise dans les accès du magasin (jamais d'identifiant) : l'accès qui porte son
- * nom, ou dont l'adresse la nomme. Seulement une adresse http(s) ; sinon null (pas de bouton).
+ * nom, ou dont l'adresse la nomme. Seulement une adresse http(s) ; sinon null (pas de bouton). Un accès qui la nomme
+ * entièrement passe avant un accès qui n'en a qu'un mot : pour « Ociane Matmut », le portail d'Ociane plutôt que
+ * celui de la mutuelle Matmut.
  */
 export function adressePlateforme(plateforme: string, acces: readonly AccesSite[]): string | null {
   const regle = { par: "opticien" as const, plateforme, noms: [plateforme] };
+  const cles = motsCles(plateforme);
+  const lieu = (a: AccesSite, url: string) => {
+    let hote = "";
+    try { hote = new URL(url).hostname.toLowerCase(); } catch { /* adresse déjà vérifiée */ }
+    return `${texte(a.nom)} ${hote}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  };
+  let premiere: string | null = null;
   for (const a of acces) {
     const url = texte(a.url);
     if (!/^https?:\/\//i.test(url)) continue;
     try { new URL(url); } catch { continue; }
-    if (surSiteDeLaPlateforme({ nom: a.nom, url, type: a.type }, null, regle)) return url;
+    if (!surSiteDeLaPlateforme({ nom: a.nom, url, type: a.type }, null, regle)) continue;
+    if (memePlateforme(a.nom, plateforme) || cles.every((c) => lieu(a, url).includes(c))) return url;
+    premiere ??= url;
   }
-  return null;
+  return premiere;
 }
 
 /** JJ/MM/AAAA, ou "" */

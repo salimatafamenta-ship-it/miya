@@ -9,8 +9,8 @@ import { accesDesSitesDuDossier, emporteSitesDuDossier, messageAccesDossierManqu
 import { instructionsAvecSitesAApprendre, lignesDeLaFiche, methodesSansSitesAApprendre, type SiteAApprendre } from "@/lib/robot-confirmation";
 import { memePlateforme } from "@/lib/facturation-portail";
 import { avecReglagesDeBase, demanderSiNouveau, type Connaissances } from "@/lib/connaissances-serveur";
-import { chargerDefautsPlateformes, chargerFacturationPortail } from "@/lib/cartes-plateformes";
-import { donneesAvecReglePortail, instructionsAvecFacturationPortail, regleFacturationPortail, type ReglePortail } from "@/lib/facturation-portail";
+import { cartesSansMutuelles, chargerDefautsPlateformes, chargerFacturationPortail } from "@/lib/cartes-plateformes";
+import { donneesAvecReglePortail, instructionsAvecFacturationPortail, regleDeMission, regleFacturationPortail, type ReglePortail } from "@/lib/facturation-portail";
 import { estMissionFacturation, portailALaReprise } from "@/lib/facture-logiciel";
 import { contexteDossier, MAX_PIECES_MISSION, nomsDuDossier, venteDuDossier, type PecMission } from "@/lib/contexte-dossier";
 import { gardeMission, instructionsSavoir, messageDejaEnCours, messagePecDejaEnvoyee, operationsDuSavoir, pecDejaEnvoyee, type OperationsMission } from "@/lib/garde-mission";
@@ -363,7 +363,10 @@ export async function facturationPortailALaRelance(db: SupabaseClient, ownerId: 
   if (error || !dossier) return null;
   const cartes = await chargerFacturationPortail(db);
   if (!cartes) return null;
-  return { regle: regleFacturationPortail(nomsDuDossier(dossier.champs, ((pecs ?? [])[0] as PecMission | undefined) ?? null), cartes) };
+  const regle = regleFacturationPortail(nomsDuDossier(dossier.champs, ((pecs ?? [])[0] as PecMission | undefined) ?? null), cartes);
+  // Cartes des mutuelles illisibles aujourd'hui : une règle déjà posée (pour Ociane Matmut…) n'est pas retirée pour autant
+  if (!regle && cartesSansMutuelles(cartes) && regleDeMission(m.donnees, m.instructions)) return null;
+  return { regle };
 }
 
 /**

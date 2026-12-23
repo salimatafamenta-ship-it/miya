@@ -59,7 +59,7 @@ import { confirmerFacturesEmises, MISSIONS_ARRETEES } from "@/lib/facture-emissi
 import { confirmerFactureDansLogiciel, enregistrerFactureDejaFaite, enregistrerFactureSansPlateforme, marquerFactureEnvoyee, marquerFactureeSurPlateforme, passerFactureSurPlateforme } from "./facture-actions";
 import { FormulaireAFacturer } from "./FormulaireAFacturer";
 import { dernierNumeroFacturation, envoiMutuelle, factureNonEnvoyee, factureParPortailOpticien, jourParis, libelleEtapeDossier, libelleFactureNonEnvoyee, MONTANT_A_COMPLETER, montantACompleter, peutPasserSurPlateforme, plateformeAFacturer } from "@/lib/facture-logiciel";
-import { accordPropose, plateformeProposee } from "@/lib/facturation-portail";
+import { accordPropose, deNom, plateformeProposee } from "@/lib/facturation-portail";
 import { chargerFacturationPortail } from "@/lib/cartes-plateformes";
 import { nomsDuDossier, type PecMission } from "@/lib/contexte-dossier";
 import "./facture-logiciel.css";
@@ -795,7 +795,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             {/* Étape 2 : l'opticien a facturé lui-même sur la plateforme */}
             {f.id && aFacturerSur && <details className="facture-confirmer facture-envoyee facture-portail">
               <summary>Facturé sur {aFacturerSur}</summary>
-              <p className="muted">À cocher une fois la facture faite par vous sur le site de {aFacturerSur}. Elle sort alors de la liste <Link href="/espace/facturer-plateformes">« À facturer sur les plateformes »</Link>.</p>
+              <p className="muted">À cocher une fois la facture faite par vous sur le site {deNom(aFacturerSur)}. Elle sort alors de la liste <Link href="/espace/facturer-plateformes">« À facturer sur les plateformes »</Link>.</p>
               <FormulaireAFacturer action={marquerFactureeSurPlateforme.bind(null, id, f.id)} libelle="Enregistrer la facturation" attente="Enregistrement…">
                 <label>Date de facturation sur la plateforme
                   <input name="envoyee_le" type="date" required defaultValue={aujourdhui} max={aujourdhui} />

@@ -1,12 +1,14 @@
 // Plateformes où l'opticien facture lui-même sur le portail (22/12 : Mercer Pro Santé refuse la facturation depuis le
 // Chrome piloté par Miya, erreur 403). Réglage de « La norme », par plateforme : « Qui facture sur le portail »,
 // rangé dans cartes_catalogue.reponses.facturation_portail. Vide ou « Miya facture sur le portail » : comme avant.
+// Même réglage pour une mutuelle qui a son propre portail (23/12 : Ociane Matmut n'accepte pas les robots), sur la
+// carte de la mutuelle : il vaut quand le dossier ne nomme aucune plateforme, ou nomme le portail de cette mutuelle.
 // Pour une telle plateforme, Miya fait et vérifie la facture dans le logiciel, relève ce qu'il faut pour facturer
 // sur le portail, ne clique jamais sur « Facturer » du portail et termine la mission : l'opticien facture ensuite.
 // Fonctions pures (testées dans tests/facturation-portail.test.ts), utilisées par le site et par le robot.
 import { ENTETE_REPRISE } from "./reprise-mission";
 
-/** Clé du réglage dans cartes_catalogue.reponses (et champ de « La norme », genre plateforme). */
+/** Clé du réglage dans cartes_catalogue.reponses (et champ de « La norme », genres plateforme et mutuelle). */
 export const CLE_FACTURATION_PORTAIL = "facturation_portail";
 /** Les choix proposés dans « La norme » (le premier est aussi le fonctionnement quand rien n'est réglé). */
 export const CHOIX_FACTURATION_PORTAIL = ["Miya facture sur le portail", "L'opticien facture lui-même sur le portail"] as const;
@@ -14,14 +16,20 @@ export const CHOIX_FACTURATION_PORTAIL = ["Miya facture sur le portail", "L'opti
 /** La règle d'une mission, gardée dans missions.donnees.facturation_portail. */
 export type ReglePortail = {
   par: "opticien";
-  /** Nom de la plateforme, tel que le catalogue le donne (sinon tel que le dossier le donne). */
+  /**
+   * Nom de la plateforme (ou de la mutuelle qui a son propre portail), tel que le catalogue le donne (sinon tel que
+   * le dossier le donne).
+   */
   plateforme: string;
   /** Tous les noms sous lesquels la plateforme peut apparaître (catalogue, dossier) : pour reconnaître son site. */
   noms: string[];
 };
 
-/** Ce qu'il faut d'une carte de plateforme : son identifiant, son nom au catalogue et ses réponses. */
-export type CarteFacturationPortail = { plateforme_id?: string | null; nom?: string | null; reponses?: unknown };
+/**
+ * Ce qu'il faut d'une carte du catalogue : l'identifiant de sa plateforme (ou de sa mutuelle), son nom au catalogue
+ * et ses réponses.
+ */
+export type CarteFacturationPortail = { plateforme_id?: string | null; mutuelle_id?: string | null; nom?: string | null; reponses?: unknown };
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 const texte = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -38,8 +46,9 @@ export function valeurFactureParOpticien(v: unknown): boolean {
 }
 
 /**
- * Deux noms désignent-ils la même plateforme ? Tolérant : « Mercer » et « Mercer Pro Santé », « Mercer ProSanté »
- * et « Mercer Pro-Santé ». Un nom de moins de 3 lettres ne reconnaît rien d'autre que lui-même.
+ * Deux noms désignent-ils la même plateforme (ou la même mutuelle) ? Tolérant : « Mercer » et « Mercer Pro Santé »,
+ * « Mercer ProSanté » et « Mercer Pro-Santé », « OCIANE » et « Ociane Matmut ». Un nom de moins de 3 lettres ne
+ * reconnaît rien d'autre que lui-même ; la fin d'un nom ne reconnaît rien (« Matmut » n'est pas « Ociane Matmut »).
  */
 export function memePlateforme(a: string | null | undefined, b: string | null | undefined): boolean {
   const x = slugP(a ?? ""), y = slugP(b ?? "");
@@ -50,8 +59,8 @@ export function memePlateforme(a: string | null | undefined, b: string | null | 
 }
 
 /**
- * La plateforme est-elle réglée « L'opticien facture lui-même sur le portail » ? Reconnue par son identifiant, sinon
- * par son nom (correspondance tolérante). Plateforme inconnue ou sans réglage : non (Miya facture, comme avant).
+ * La plateforme (ou la mutuelle) est-elle réglée « L'opticien facture lui-même sur le portail » ? Reconnue par son
+ * identifiant, sinon par son nom (correspondance tolérante). Inconnue ou sans réglage : non (Miya facture, comme avant).
  */
 export function factureParOpticien(
   plateforme: string | { id?: string | null; nom?: string | null } | null | undefined, cartes: readonly CarteFacturationPortail[],
@@ -59,19 +68,23 @@ export function factureParOpticien(
   return !!carteDe(plateforme, cartes);
 }
 
-/** La carte « opticien » qui correspond à cette plateforme, ou undefined. */
+/**
+ * La carte « opticien » qui correspond à cette plateforme (ou mutuelle), ou undefined. Par le nom, les cartes des
+ * plateformes passent avant celles des mutuelles (l'ordre de la liste, voir chargerFacturationPortail).
+ */
 function carteDe(plateforme: string | { id?: string | null; nom?: string | null } | null | undefined, cartes: readonly CarteFacturationPortail[]) {
   if (!plateforme) return undefined;
   const p = typeof plateforme === "string" ? { id: plateforme, nom: plateforme } : plateforme;
   const opticien = cartes.filter((c) => valeurFactureParOpticien(objet(c.reponses)[CLE_FACTURATION_PORTAIL]));
-  return (p.id ? opticien.find((c) => c.plateforme_id && c.plateforme_id === p.id) : undefined)
+  return (p.id ? opticien.find((c) => (c.plateforme_id && c.plateforme_id === p.id) || (c.mutuelle_id && c.mutuelle_id === p.id)) : undefined)
     ?? (p.nom ? opticien.find((c) => memePlateforme(c.nom, p.nom)) : undefined);
 }
 
 /**
  * La règle d'une mission d'après les noms que le dossier donne (nomsDuDossier) : la première plateforme nommée réglée
  * « opticien », ou null. Les mutuelles ne comptent que si le dossier ne nomme aucune plateforme : une demande faite
- * sur Almerys pour la mutuelle « Mercer » se facture sur Almerys.
+ * sur Almerys pour la mutuelle « Mercer » (ou « Ociane Matmut ») se facture sur Almerys, comme avant. Une mutuelle qui
+ * a son propre portail et réglée « opticien » (Ociane Matmut) vaut aussi quand la plateforme nommée est ce portail.
  */
 export function regleFacturationPortail(
   noms: { plateformes: readonly string[]; mutuelles?: readonly string[] }, cartes: readonly CarteFacturationPortail[],
@@ -93,16 +106,17 @@ export function regleFacturationPortail(
 const DEBUT = "CONSIGNE PRIORITAIRE — facturation sur le portail";
 const FIN = "FIN DE LA CONSIGNE DE FACTURATION SUR LE PORTAIL.";
 
-/** Le bloc de consigne pour une mission de facturation sur une plateforme réglée « opticien ». */
+/** Le bloc de consigne pour une mission de facturation sur une plateforme (ou le portail d'une mutuelle) réglée « opticien ». */
 export function consigneFacturationPortail(r: ReglePortail): string {
   const p = `« ${r.plateforme} »`;
   return [
     `${DEBUT} ${p} (règle de Miya : elle passe avant les étapes de la procédure ci-dessous).`,
     `Sur ${p}, c'est l'opticien qui facture lui-même. Tu ne factures JAMAIS sur ce portail.`,
     "1. Fais la facture dans le logiciel du magasin comme d'habitude, vérifie-la, puis télécharge-la pour qu'elle reste dans le dossier.",
-    "2. Relève : le numéro de la facture dans le logiciel, sa date, le montant pris en charge (part de la plateforme), et le numéro " +
+    "2. Relève : le numéro de la facture dans le logiciel, sa date, le montant pris en charge (part payée par la plateforme ou la mutuelle), et le numéro " +
       "d'accord de prise en charge (dans le dossier, ou sur le portail en consultant la demande, sans rien modifier). " +
-      "La date de délivrance est la date de la facture.",
+      "La date de délivrance est la date de la facture. Si le portail refuse l'accès (blocage, vérification anti-robot, " +
+      "erreur 403), n'insiste pas et ne cherche aucun moyen de passer : la valeur s'écrit « non relevé ».",
     `3. Sur ${p}, ne clique sur aucun bouton de facturation (« Facturer », « Facturer PEC », « Valider la facture », ` +
       "« Transmettre la facture »…) et ne confirme aucune facturation.",
     "4. Termine la mission avec terminer_mission : succes = true ; numero = le numéro de la facture dans le logiciel ; " +
@@ -170,8 +184,11 @@ export function donneesAvecReglePortail(donnees: unknown, r: ReglePortail | null
 const GENERIQUES = new Set(["sante", "pro", "plateforme", "portail", "tiers", "payant", "mutuelle", "mutuelles", "optique", "groupe",
   "service", "services", "espace", "professionnel", "professionnels", "www", "net", "com", "connexion"]);
 
-/** Les mots qui reconnaissent la plateforme dans le nom d'un accès ou une adresse (« mercer » pour « Mercer Pro Santé »). */
-function motsCles(nom: string): string[] {
+/**
+ * Les mots qui reconnaissent la plateforme dans le nom d'un accès ou une adresse (« mercer » pour « Mercer Pro Santé »,
+ * « ociane » et « matmut » pour « Ociane Matmut »).
+ */
+export function motsCles(nom: string): string[] {
   const mots = slugP(nom).split("-").filter((m) => m.length >= 4 && !GENERIQUES.has(m));
   return mots.length ? mots : [slugP(nom).replace(/-/g, "")].filter((m) => m.length >= 4);
 }
@@ -301,6 +318,12 @@ export function accordPropose(pecs: readonly PecProposee[], plateforme: string):
   return texte(p?.numero_pec);
 }
 
+/** « de Mercer Pro Santé », « d’Ociane Matmut » : pour écrire « sur le site de … » sans faute. */
+export function deNom(nom: string): string {
+  const n = nom.trim();
+  return /^[aeiouyàâäéèêëîïôöùûü]/i.test(n) ? `d’${n}` : `de ${n}`;
+}
+
 /**
  * Ce que l'opticien saisit pour une facture faite dans le logiciel et à facturer par lui sur la plateforme :
  * la plateforme (obligatoire), le n° d'accord (facultatif), la date de délivrance (= date de la facture) et le
@@ -308,7 +331,7 @@ export function accordPropose(pecs: readonly PecProposee[], plateforme: string):
  */
 export function portailSaisi(v: { plateforme: unknown; accord: unknown; date: string; montant: number | null }): ValeursPortail | { erreur: string } {
   const plateforme = texte(v.plateforme).replace(/\s+/g, " ");
-  if (plateforme.length < 2 || plateforme.length > 120) return { erreur: "Indiquez la plateforme où vous facturerez (par exemple Mercer Pro Santé)." };
+  if (plateforme.length < 2 || plateforme.length > 120) return { erreur: "Indiquez la plateforme ou le portail où vous facturerez (par exemple Mercer Pro Santé ou Ociane Matmut)." };
   const accord = texte(v.accord).replace(/\s+/g, " ");
   if (accord.length > 80) return { erreur: "Le n° d’accord est trop long (80 caractères au plus)." };
   return { plateforme, accord, date_delivrance: v.date, montant: v.montant != null && v.montant > 0 ? v.montant : null };
