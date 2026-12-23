@@ -15,6 +15,7 @@ import { OPERATIONS } from "./inscription";
 import { estSansEnvoi, gestesFaits } from "./robot-garde";
 import { numeroDuResultat } from "./numero-resultat";
 import { piecesALaReprise } from "./pieces-reprise";
+import { sitesAJourALaReprise } from "./sites-reprise";
 import { BLOC_REPRISE, ENTETE_REPRISE, instructionsDeReprise } from "./reprise-mission";
 import { CONSIGNE_RESULTAT } from "./tache-confier";
 import { remplacerAutorisations } from "./tache-mission";
@@ -47,6 +48,8 @@ export type MissionLue = {
   instructions?: string | null; donnees?: unknown; resultat?: unknown; dossier_id?: string | null; updated_at?: string | null;
   /** Les pièces de la mission : complétées par les documents actuels du dossier quand elle repart (piecesALaReprise). */
   document_ids?: string[] | null;
+  /** Ses sites : complétés par ceux que sa tâche donne aujourd'hui au magasin quand elle repart (sitesAJourALaReprise). */
+  acces_id?: string | null; autres_acces_ids?: string[] | null;
 };
 /** Ce qui est lu du magasin et du dossier pour décider. */
 export type ContexteEnvoi = {
@@ -372,7 +375,7 @@ export function propsBouton(m: Pick<MissionLue, "id" | "resultat">, e: Evaluatio
 // ------------------------------------------------------------------ Lecture et écriture en base (magasin du compte)
 
 type Db = SupabaseClient;
-const COLONNES = "id, statut, type, titre, instructions, donnees, resultat, dossier_id, updated_at, document_ids";
+const COLONNES = "id, statut, type, titre, instructions, donnees, resultat, dossier_id, updated_at, document_ids, acces_id, autres_acces_ids";
 
 /**
  * Le magasin et le dossier, lus pour décider. Toute lecture est limitée au magasin (owner_id). Une lecture en erreur
@@ -440,9 +443,12 @@ export async function accorderEnvoi(db: Db, ownerId: string, userId: string, mis
   // Les documents actuels du dossier rejoignent les pièces de la mission (la facture rangée pendant la préparation,
   // une pièce ajoutée depuis) : rien n'est retiré ; une lecture en erreur ne bloque pas l'envoi accordé
   const pieces = await piecesALaReprise(db, ownerId, m, maintenant);
+  // Les sites que sa tâche donne aujourd'hui au magasin la rejoignent (comme relancerMission) ; rien n'est retiré, une
+  // lecture impossible les laisse tels quels
+  const sites = await sitesAJourALaReprise(db, ownerId, { ...m, donnees });
   let q = db.from("missions").update({
     statut: "en_attente", tentatives: 0, instructions, donnees, resultat: resume ? { preparation: resume } : {}, updated_at: le,
-    ...(pieces ? { document_ids: pieces } : {}),
+    ...(pieces ? { document_ids: pieces } : {}), ...sites,
   }).eq("id", m.id).eq("owner_id", ownerId).eq("statut", "terminee");
   if (m.updated_at) q = q.eq("updated_at", m.updated_at);
   const { data: partie, error } = await q.select("id").maybeSingle();
