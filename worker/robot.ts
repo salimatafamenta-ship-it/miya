@@ -184,6 +184,8 @@ async function fermerChromeDuRobot() {
 // Miya Desktop (PC du magasin) : « Redémarrer », « Quitter », « Mettre en pause » et « Reprendre » (worker/controle-desktop.ts)
 const controleDesktop = creerControleDesktop({
   repertoire: MODE === "local" ? process.env.MIYA_DESKTOP_CONTROL : undefined, version: VERSION_ROBOT, avantArret: fermerChromeDuRobot,
+  // Redémarrage automatique d'un robot en pause (Miya Desktop) : la pause du poste est gardée
+  enPause: process.env.MIYA_DESKTOP_EN_PAUSE === "1",
 });
 // Arrêt du robot fait depuis l'extérieur de la mission (aucun geste sûr atteint à temps) : plus rien de la mission en
 // cours ne s'exécute ni ne s'écrit, le robot s'arrête dès qu'elle est mise de côté.

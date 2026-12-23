@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { creerControleDesktop, demandePendantMission } from "../worker/controle-desktop";
 
 test("Desktop traite l'arrêt seulement après la mission et ignore les commandes d'une autre instance", async () => {
@@ -125,4 +125,33 @@ test("demandePendantMission : la dernière commande l'emporte et le délai part 
   // Commande déjà accusée, ou fichier absent : rien ne change
   assert.equal(demandePendantMission({ id: "a", action: "stop" }, "a", null, 9_000), null);
   assert.equal(demandePendantMission(null, null, d1, 9_000), d1);
+});
+
+test("hors mission, l'état est publié toutes les 3 s même si la boucle du robot est longue (dossiers du bureau, abonnement inactif)", async () => {
+  const repertoire = await mkdtemp(join(tmpdir(), "miya-controle-"));
+  mock.timers.enable({ apis: ["setInterval"] });
+  try {
+    const controle = creerControleDesktop({ repertoire, version: "essai" });
+    assert.equal(await controle.actualiser(), "disponible");
+    const lire = async () => JSON.parse(await readFile(join(repertoire, "state.json"), "utf8")) as { etat: string; vuLe: string };
+    const premier = await lire();
+    await new Promise((r) => setTimeout(r, 20));
+    // Aucun nouvel appel de la boucle : la publication régulière suffit à montrer que le robot vit
+    mock.timers.tick(3_000);
+    await new Promise((r) => setTimeout(r, 50));
+    const second = await lire();
+    assert.equal(second.etat, "disponible");
+    assert.ok(second.vuLe > premier.vuLe);
+  } finally { mock.timers.reset(); await rm(repertoire, { recursive: true, force: true }); }
+});
+
+test("robot relancé par Miya Desktop alors que le poste était en pause : il démarre en pause jusqu'à « Reprendre »", async () => {
+  const repertoire = await mkdtemp(join(tmpdir(), "miya-controle-"));
+  try {
+    const controle = creerControleDesktop({ repertoire, version: "essai", enPause: true });
+    assert.equal(await controle.actualiser(), "pause");
+    assert.equal(JSON.parse(await readFile(join(repertoire, "state.json"), "utf8")).etat, "pause");
+    await writeFile(join(repertoire, "command.json"), JSON.stringify({ id: randomUUID(), pid: process.pid, action: "resume" }));
+    assert.equal(await controle.actualiser(), "disponible");
+  } finally { await rm(repertoire, { recursive: true, force: true }); }
 });

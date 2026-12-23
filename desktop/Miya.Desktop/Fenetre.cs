@@ -29,6 +29,11 @@ internal sealed class Fenetre : Form
     private bool ancien, chrome, autoDemarrage;
     // Le robot doit tourner (démarré ici ou trouvé en marche) : s'il s'arrête seul ou se bloque, Miya le relance
     private bool robotVoulu;
+    /// <summary>
+    /// « Mettre en pause » du menu demandé et pas encore levé par « Reprendre » : un redémarrage fait par Miya d'elle-même
+    /// (robot planté, mise à jour du moteur) ne doit jamais relancer les missions mises en pause.
+    /// </summary>
+    private bool pauseVoulue;
     private int constatsPanne;
     private DateTimeOffset prochaineSurveillance;
     private readonly Queue<DateTimeOffset> relancesAuto = new();
@@ -76,7 +81,7 @@ internal sealed class Fenetre : Form
             await SynchroniserTheme();
             Rafraichir();
             await SurveillerRobot();
-            if (moteurMajEnAttente && !syncMoteurEnCours && robot.Actif && robot.Lire()?.Etat != "occupe")
+            if (moteurMajEnAttente && !syncMoteurEnCours && robot.Actif && !PauseOuMission)
                 _ = SynchroniserMoteurSilencieuse();
         };
         horlogeMoteur.Tick += async (_, _) => await SynchroniserMoteurSilencieuse();
@@ -535,6 +540,7 @@ internal sealed class Fenetre : Form
         if (!robot.RepriseAControler || Confirmer("Le robot s’est arrêté pendant une mission. Vérifiez l’état de cette mission dans Miya avant de relancer le poste."))
         {
             moteurMajEnAttente = false;
+            pauseVoulue = false;
             robot.Demarrer(poste);
             robotVoulu = true;
         }
@@ -551,14 +557,18 @@ internal sealed class Fenetre : Form
         if (!robot.Actif) return;
         var occupe = MissionEnCours;
         if (await robot.CommanderAsync("pause", occupe ? TimeSpan.FromSeconds(20) : TimeSpan.FromSeconds(75)))
+        {
+            pauseVoulue = true;
             retour = occupe ? "Robot en pause. La mission en cours est mise de côté : elle repartira quand vous cliquerez sur « Reprendre »." : null;
-        else if (occupe) retour = PauseAuProchainGeste;
+        }
+        else if (occupe) { pauseVoulue = true; retour = PauseAuProchainGeste; }
         else throw new OperationCanceledException();
     }
 
     /// <summary>« Reprendre » : relance le robot (démarré s'il était arrêté) et les missions qu'il avait mises en pause.</summary>
     private async Task Reprendre()
     {
+        pauseVoulue = false;
         if (!robot.Actif) { await Demarrer(); return; }
         var occupe = MissionEnCours;
         if (await robot.CommanderAsync("resume", occupe ? TimeSpan.FromSeconds(10) : TimeSpan.FromSeconds(75))) retour = null;
@@ -568,6 +578,9 @@ internal sealed class Fenetre : Form
     }
 
     private bool MissionEnCours => robot.Actif && robot.Lire()?.Etat == "occupe";
+
+    /// <summary>Mission en cours, ou poste en pause : Miya ne redémarre pas le robot d'elle-même pour une mise à jour.</summary>
+    private bool PauseOuMission => pauseVoulue || robot.Lire()?.Etat is "occupe" or "pause";
 
     /// <summary>
     /// Arrête le robot : il met la mission en cours de côté (elle reprendra au prochain démarrage) ; sans réponse en 45 s,
@@ -598,6 +611,7 @@ internal sealed class Fenetre : Form
         await ArreterRobot();
         await robot.SynchroniserMoteurAsync();
         moteurMajEnAttente = false;
+        pauseVoulue = false;
         robot.Demarrer(poste);
         robotVoulu = true;
         retour = "Robot redémarré.";
@@ -631,10 +645,12 @@ internal sealed class Fenetre : Form
         if (relancesAuto.Count >= 3) { retour = RedemarreMal; return; }
         relancesAuto.Enqueue(maintenant);
         action = true;
+        // Robot en pause avant de planter : il repart en pause, les missions mises en pause attendent « Reprendre »
+        var enPause = pauseVoulue || robot.Lire()?.Etat == "pause";
         try
         {
             if (!arrete) await robot.ArreterAsync();
-            robot.Demarrer(poste);
+            robot.Demarrer(poste, enPause);
             if (retour == RedemarreMal) retour = null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException
@@ -662,8 +678,9 @@ internal sealed class Fenetre : Form
             var nouvelleVersion = await robot.SynchroniserMoteurAsync();
             if (nouvelleVersion) moteurMajEnAttente = true;
             if (!moteurMajEnAttente || !robot.Actif) return;
-            // Ne jamais couper une mission en cours : on redémarre uniquement entre deux missions.
-            if (robot.Lire()?.Etat == "occupe") return;
+            // Ne jamais couper une mission en cours : on redémarre uniquement entre deux missions. Ni un poste en pause :
+            // le redémarrage relancerait les missions mises en pause ; la mise à jour attend « Reprendre ».
+            if (PauseOuMission) return;
             if (action) return;
             moteurMajEnAttente = false;
             action = true;

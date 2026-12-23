@@ -151,7 +151,8 @@ internal sealed class Robot
         if (File.Exists(RaccourciAncien)) File.Move(RaccourciAncien, RaccourciAncien + ".avant-desktop");
     }
 
-    internal void Demarrer(Poste? poste)
+    /// <param name="enPause">Redémarrage fait par Miya d'elle-même alors que le poste était en pause : le robot démarre en pause.</param>
+    internal void Demarrer(Poste? poste, bool enPause = false)
     {
         if (poste is null) throw new InvalidOperationException("Connectez ce poste à votre magasin.");
         if (Actif) return;
@@ -175,6 +176,7 @@ internal sealed class Robot
         lancement.Environment["MIYA_JETON"] = poste.Jeton;
         lancement.Environment["MIYA_DESKTOP_CONTROL"] = controle;
         lancement.Environment["MIYA_DESKTOP_VERSION"] = MisesAJour.Locale.ToString();
+        if (enPause) lancement.Environment["MIYA_DESKTOP_EN_PAUSE"] = "1";
         lancement.Environment.Remove("NODE_OPTIONS");
         lancement.Environment.Remove("NODE_PATH");
         lancement.Environment["CHROME_PROFIL"] = Path.Combine(Program.Racine, "chrome-profil");

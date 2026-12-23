@@ -26,23 +26,29 @@ export function demandePendantMission(
  * accusée aussitôt. Pendant une mission, la commande est lue toutes les 3 s : un arrêt ou une pause devient une demande
  * (demande()) que la mission applique au prochain geste sûr ; l'accusé de réception n'est écrit qu'ensuite.
  * avantArret : fait juste avant d'accuser un arrêt (fermer le Chrome du robot).
+ * enPause : robot relancé par Miya Desktop alors que le poste était en pause (redémarrage automatique) : il démarre en
+ * pause, et les missions mises en pause par le poste attendent « Reprendre ».
+ * L'état est publié toutes les 3 s en permanence (aussi pendant un long passage dans les dossiers du bureau ou un
+ * abonnement inactif) : Miya Desktop ne prend jamais pour planté un robot qui travaille.
  */
-export function creerControleDesktop({ repertoire, version, avantArret }: {
-  repertoire?: string; version: string; avantArret?: () => Promise<void>;
+export function creerControleDesktop({ repertoire, version, avantArret, enPause }: {
+  repertoire?: string; version: string; avantArret?: () => Promise<void>; enPause?: boolean;
 }) {
   // Sans Miya Desktop, les robots cloud et historiques conservent leur comportement.
   const chemin = repertoire && path.isAbsolute(repertoire) ? repertoire : null;
-  let etat: Etat = "disponible";
+  let etat: Etat = enPause ? "pause" : "disponible";
   let accuse: string | null = null;
   let mission: string | null = null;
   let connecte = false;
   let demande: DemandeMission | null = null;
   let file = Promise.resolve();
   let intervalle: ReturnType<typeof setInterval> | undefined;
+  let battement: ReturnType<typeof setInterval> | undefined;
 
-  const publier = async () => {
+  // creer : faux pour la publication régulière (un dossier de contrôle retiré n'est pas recréé)
+  const publier = async (creer = true) => {
     if (!chemin) return;
-    await mkdir(chemin, { recursive: true, mode: 0o700 });
+    if (creer) await mkdir(chemin, { recursive: true, mode: 0o700 });
     const temporaire = path.join(chemin, `state-${process.pid}.tmp`);
     try {
       await writeFile(temporaire, JSON.stringify({
@@ -73,6 +79,15 @@ export function creerControleDesktop({ repertoire, version, avantArret }: {
     }
   };
 
+  /** Hors mission : publication seule (aucune commande lue ni accusée ici), toutes les 3 s, dès le premier passage. */
+  const battre = () => {
+    if (battement || !chemin) return;
+    battement = setInterval(() => {
+      void programmer(async () => { if (etat === "disponible" || etat === "pause") await publier(false); }).catch(() => {});
+    }, 3_000);
+    battement.unref();
+  };
+
   /** Pendant une mission : lit la commande (sans l'accuser) puis publie l'état, toutes les 3 s. */
   const surveiller = async () => {
     if (etat !== "occupe") return;
@@ -88,6 +103,7 @@ export function creerControleDesktop({ repertoire, version, avantArret }: {
     actualiser(): Promise<Etat> {
       if (!repertoire) return Promise.resolve("disponible");
       if (!chemin) return Promise.resolve("pause");
+      battre();
       return programmer(async () => {
         if (etat === "occupe") { await surveiller(); return etat; }
         try {
