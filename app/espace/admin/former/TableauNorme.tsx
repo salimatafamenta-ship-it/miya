@@ -43,6 +43,10 @@ const AIDE: Record<string, string> = {
   detourage: "Chaque opticien le précise pour ce verrier.",
   controle_facture: "Miya compare chaque facture reçue à la commande passée.",
   role: "Miya saura quand l’ouvrir.", consigne: "Facultatif.",
+  infos_portail: "« À facturer sur les plateformes » montre ces informations avec un bouton Copier. Une option ajoutée est reliée à la fiche du dossier par son nom.",
+  pieces_portail: "« À facturer sur les plateformes » prépare ces pièces à télécharger. Une mutuelle derrière une plateforme peut seulement en ajouter.",
+  presentation_pieces: "Un seul PDF : Miya assemble les pièces dans un fichier à déposer.",
+  delai_paiement_jours: "Miya compte l’échéance à partir du jour où la facture est déposée sur le portail (30 jours si rien n’est réglé).",
 };
 const EXEMPLE: Record<string, string> = {
   "plateforme.canal": "Autre façon de faire", simulation: "Autre : précisez", "plateforme.pieces": "Autre pièce", verriers_imposes: "Autre : précisez",
@@ -51,6 +55,7 @@ const EXEMPLE: Record<string, string> = {
   "mutuelle.habitudes": "Ex. toujours joindre l’ancienne ordonnance", "verrier.canal": "Autre façon de commander", compte: "Ex. 104523",
   prix: "Ex. 20 % sur les progressifs", delai: "Autre délai", detourage: "Autre : précisez", controle_facture: "Autre : précisez", role: "Autre usage",
   consigne: "Ex. ne jamais commander sans mon accord", facturation: "Ex. portail : n° et date de facture",
+  infos_portail: "Autre information : écrivez le nom du champ de la fiche du dossier", pieces_portail: "Autre pièce", delai_paiement_jours: "Ex. 20 jours",
 };
 const PRECISION: Record<string, string> = {
   "Sur son site (portail)": "Demande en ligne, accord récupéré en PDF", "Depuis mon logiciel (PEC électronique)": "La demande part du logiciel",
@@ -61,7 +66,8 @@ const PRECISION: Record<string, string> = {
 const SEULS = ["Aucune", "Rien de particulier"];
 const HORS_LISTE = ["Je ne l'utilise pas", "Je ne l’utilise pas", "Je ne commande pas chez eux"];
 /** Champs dont le vrai Miya se sert déjà : on peut les renommer ou changer qui répond, pas les supprimer. */
-const UTILISES = ["canal", "simulation", "pieces", "consignes", "verriers_imposes", "reglement", "facturation", "facturation_portail", "habitudes", "via"];
+const UTILISES = ["canal", "simulation", "pieces", "consignes", "verriers_imposes", "reglement", "facturation", "facturation_portail", "habitudes", "via",
+  "donnees_facture", "infos_portail", "pieces_portail", "presentation_pieces", "delai_paiement_jours"];
 const IDEES: Record<GenreFiche, string[]> = {
   logiciel: ["Téléphone du support", "Version du logiciel"],
   plateforme: ["Règle commune à tous les opticiens", "Téléphone du service optique", "Délai de réponse habituel", "Contact en cas de blocage"],

@@ -78,7 +78,8 @@ test("préparation : dossier Mercer réglé « L'opticien facture lui-même », 
   const ligne = appels.find((a) => a.table === "factures" && a.op === "insert")!.valeur as Record<string, unknown>;
   assert.equal(ligne.echeance, null);
   assert.deepEqual(ligne.details, { ...donnees, envoi_mutuelle: "a_faire", transmission: "portail_opticien",
-    portail: { plateforme: "Mercer Pro Santé", accord: "MPS-2026-4471", date_delivrance: "", montant: 300 } });
+    // fiche_id : la fiche de La norme qui règle ce portail (« p:<id de la plateforme> »), pour la liste « À facturer »
+    portail: { plateforme: "Mercer Pro Santé", accord: "MPS-2026-4471", date_delivrance: "", montant: 300, fiche_id: `p:${MERCER}` } });
   const maj = appels.find((a) => a.table === "missions" && a.op === "update")!;
   const v = maj.valeur as { instructions: string; donnees: Record<string, unknown> };
   assert.match(v.instructions, /^CONSIGNE PRIORITAIRE — facturation sur le portail « Mercer Pro Santé »/);

@@ -11,7 +11,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { numeroValable } from "./robot-resultat";
 import { numeroDuResultat } from "./numero-resultat";
 import { ETAPES_AVANT_FACTURE, plateformeAFacturer, retrouverFacturesLogiciel, TRANSMISSION_PORTAIL_OPTICIEN } from "./facture-logiciel";
-import { accordPropose, donneesAvecReglePortail, idsHorsPortail, instructionsAvecFacturationPortail, portailSansRobot, regleFacturationPortail, type ReglePortail } from "./facturation-portail";
+import { accordPropose, donneesAvecReglePortail, ficheIdDeRegle, idsHorsPortail, instructionsAvecFacturationPortail, portailSansRobot, regleFacturationPortail, type ReglePortail } from "./facturation-portail";
 import { chargerFacturationPortail } from "./cartes-plateformes";
 import { nomsDuDossier, type PecMission } from "./contexte-dossier";
 
@@ -87,11 +87,13 @@ export function emissionDe(f: FactureBrouillon, numeroLogiciel: string, aujourdh
  * « À facturer sur les plateformes ». N° d'accord : celui de la demande du dossier ; montant : la part mutuelle prévue ;
  * date de délivrance : celle de l'émission (vide tant que la facture n'est pas émise). Sans règle : inchangés.
  */
-export function detailsAvecPortail(details: Record<string, unknown>, regle: ReglePortail | null, accord: string, emiseLe: string | null): Record<string, unknown> {
+export function detailsAvecPortail(details: Record<string, unknown>, regle: ReglePortail | null, accord: string, emiseLe: string | null,
+  /** La fiche de La norme qui a donné la règle (ficheIdDeRegle) : la liste rattache la facture à cette fiche. */ ficheId: string | null = null): Record<string, unknown> {
   if (!regle) return details;
   const part = Number(details.part_mutuelle);
   return { ...details, envoi_mutuelle: "a_faire", transmission: TRANSMISSION_PORTAIL_OPTICIEN,
-    portail: { plateforme: regle.plateforme, accord, date_delivrance: emiseLe ?? "", montant: Number.isFinite(part) && part > 0 ? part : null } };
+    portail: { plateforme: regle.plateforme, accord, date_delivrance: emiseLe ?? "", montant: Number.isFinite(part) && part > 0 ? part : null,
+      ...(ficheId ? { fiche_id: ficheId } : {}) } };
 }
 
 /**
@@ -262,6 +264,7 @@ export async function preparerFacture(db: SupabaseClient, ownerId: string, p: {
   // Plateforme du dossier réglée « L'opticien facture lui-même sur le portail » (La norme) : règle et n° d'accord
   let portail: ReglePortail | null = null;
   let accord = "";
+  let ficheId: string | null = null;
   if (dossierId) {
     const [{ data: brouillons }, { data: missions }, { data: dossier }, { data: pecs }, emises] = await Promise.all([
       db.from("factures").select("numero").eq("owner_id", ownerId).eq("dossier_id", dossierId).eq("statut", "brouillon"),
@@ -292,6 +295,7 @@ export async function preparerFacture(db: SupabaseClient, ownerId: string, p: {
       const cartes = await chargerFacturationPortail(db);
       portail = regleFacturationPortail(nomsDuDossier(dossier.champs, ((pecs ?? [])[0] as PecMission | undefined) ?? null), cartes ?? []);
       if (portail) accord = accordPropose((pecs ?? []) as Parameters<typeof accordPropose>[0], portail.plateforme);
+      ficheId = ficheIdDeRegle(portail, cartes ?? []);
     }
   }
   const annee = new Date().getFullYear();
@@ -303,7 +307,7 @@ export async function preparerFacture(db: SupabaseClient, ownerId: string, p: {
     owner_id: ownerId, dossier_id: dossierId, numero, client_nom: String(o.client_nom ?? p.client),
     montant_ttc: o.total_ttc, part_secu: o.part_secu, part_mutuelle: o.part_mutuelle,
     reste_a_charge: o.reste_a_charge, echeance: portail ? null : echeance,
-    details: detailsAvecPortail(o, portail, accord, garanties ? new Date().toISOString().slice(0, 10) : null),
+    details: detailsAvecPortail(o, portail, accord, garanties ? new Date().toISOString().slice(0, 10) : null, ficheId),
     statut: garanties ? "emise" : "brouillon",
   }).select("id").single();
   if (!facture) return null;
