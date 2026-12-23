@@ -1,0 +1,769 @@
+// « À facturer sur les plateformes », travail à la chaîne (validé par l'opticienne le 23/12) : ce que Miya décide pour
+// chaque ligne d'après la fiche du portail dans « La norme » (genres plateforme et mutuelle, rubrique « Facture et
+// paiement ») : les informations à avoir sous les yeux, les pièces à déposer, la présentation des pièces, le délai de
+// paiement. Une option ajoutée par la créatrice marche sans code : Miya la relie à un champ de la fiche du dossier
+// par son nom (informations) ou à un genre de document par ses mots (pièces) ; ce qu'elle ne sait pas relier est dit
+// sur la ligne (« à trouver par vous », « à vérifier par vous ») et la ligne n'est jamais « Prêt ».
+// Fonctions pures, sans lecture de base (testées dans tests/facturer-chaine.test.ts), utilisables par le site et le robot.
+import { memePlateforme, motsCles, valeurFactureParOpticien, CLE_FACTURATION_PORTAIL } from "./facturation-portail";
+import { DELAI_PAIEMENT_JOURS, echeanceApresEnvoi } from "./facture-logiciel";
+import { lireDate, lireNombre } from "./champs-dossier";
+import { equipementDuDossier } from "./nom-document";
+import { lignes as lignesEtapes } from "./norme";
+import { CLE_PIECES_PORTAIL } from "./ordonnance-portail";
+import {
+  documentsDeLaLigne, genreDuDocument, groupesAFacturer, porteLeNumero, reperesDesLignes,
+  type DocumentChoisi, type DocumentLu, type DossierLu, type FactureLue, type GroupeAFacturer, type LigneAFacturer, type RepereLigne,
+} from "./liste-facturer-plateformes";
+
+// ---------------------------------------------------------------------------
+// Clés des champs de « La norme » (migration 20270122_facturer_portail_chaine.sql)
+// ---------------------------------------------------------------------------
+/** « Informations à avoir sous les yeux » (choix, plusieurs réponses). */
+export const CLE_INFOS_PORTAIL = "infos_portail";
+/** « Pièces à déposer » (choix, plusieurs réponses) : la même clé que la garde des ordonnances (lib/ordonnance-portail.ts). */
+export { CLE_PIECES_PORTAIL };
+/** « Présentation des pièces » (choix) : un fichier par pièce, ou toutes les pièces dans un seul PDF. */
+export const CLE_PRESENTATION_PIECES = "presentation_pieces";
+/** « Délai de paiement » (choix « 15 jours »…) : Miya lit le nombre écrit dans le choix. */
+export const CLE_DELAI_PAIEMENT_JOURS = "delai_paiement_jours";
+/** Les clés que Miya lit : protégées contre la suppression dans « La norme ». */
+export const CLES_FACTURER_PORTAIL = [CLE_INFOS_PORTAIL, CLE_PIECES_PORTAIL, CLE_PRESENTATION_PIECES, CLE_DELAI_PAIEMENT_JOURS] as const;
+
+const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
+const texte = (v: unknown) => (typeof v === "string" ? v.trim() : typeof v === "number" && Number.isFinite(v) ? String(v) : "");
+/** Texte comparable : minuscules, sans accents, apostrophes droites, « n° » / « numéro » lus « n », espaces simples. */
+export function comparable(v: unknown): string {
+  return String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[’‘`]/g, "'").replace(/\bnumeros?\b|\bn\s*°|\bno\b(?=\s)/g, "n").replace(/[^a-z0-9']+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Les réponses d'un champ « plusieurs réponses » de La norme : rangées « A ; B ; C » (lib/norme.ts, SEP), une par ligne,
+ * ou en liste. Les doublons et les vides sont retirés.
+ */
+export function reponsesListe(v: unknown): string[] {
+  const brutes = Array.isArray(v) ? v.map((x) => String(x ?? "")) : typeof v === "string" ? v.split(/\s;\s|\r?\n|;/) : [];
+  const vues = new Set<string>();
+  return brutes.map((x) => x.trim()).filter((x) => {
+    const c = comparable(x);
+    if (!c || vues.has(c)) return false;
+    vues.add(c);
+    return true;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// La fiche du portail
+// ---------------------------------------------------------------------------
+/** Une fiche de La norme (carte du catalogue commun) : « p:<uuid> » plateforme, « m:<uuid> » mutuelle. */
+export type FichePortail = {
+  id: string; genre: "plateforme" | "mutuelle"; nom: string; reponses: Record<string, unknown>;
+  /** Les étapes « Où cliquer » de la fiche (colonne consignes de la carte). */ consignes?: string | null;
+};
+
+/** La fiche réglée « L'opticien facture lui-même sur le portail » ? */
+const parOpticien = (f: FichePortail) => valeurFactureParOpticien(f.reponses[CLE_FACTURATION_PORTAIL]);
+
+/**
+ * La fiche du portail d'une facture : par son identifiant quand il est enregistré (`details.portail.fiche_id`), sinon
+ * par son nom (comparaison souple déjà en place : « Mercer » = « Mercer Pro Santé »), les plateformes avant les
+ * mutuelles ; enfin une fiche réglée « l'opticien facture » dont le premier mot-clé est dans le nom (« Portail
+ * Ociane » pour « Ociane Matmut »). null : aucune fiche ne reconnaît ce portail.
+ */
+export function ficheDuPortail(portail: { nom: string; ficheId?: string | null }, fiches: readonly FichePortail[]): FichePortail | null {
+  if (portail.ficheId) {
+    const f = fiches.find((x) => x.id === portail.ficheId);
+    if (f) return f;
+  }
+  const nom = portail.nom.trim();
+  if (!nom) return null;
+  const parNom = (g: FichePortail["genre"]) => fiches.find((x) => x.genre === g && memePlateforme(x.nom, nom));
+  const direct = parNom("plateforme") ?? parNom("mutuelle");
+  if (direct) return direct;
+  const plat = comparable(nom).replace(/ /g, "");
+  return fiches.find((x) => parOpticien(x) && (() => { const k = motsCles(x.nom)[0]; return !!k && plat.includes(k); })()) ?? null;
+}
+
+/** Ce que la fiche du portail règle pour une ligne. */
+export type RegleLigne = {
+  /** La fiche qui décide (celle du portail), ou null : portail inconnu. */
+  fiche: FichePortail | null;
+  /** La fiche de la mutuelle du dossier, quand elle passe par cette plateforme : elle peut seulement ajouter des pièces. */
+  mutuelle: FichePortail | null;
+  /** « Informations à avoir sous les yeux », dans l'ordre de la fiche. */
+  infos: string[];
+  /** « Pièces à déposer » ; `enPlus` : ajoutée par la fiche de la mutuelle (« en plus pour cette mutuelle »). */
+  pieces: { libelle: string; enPlus?: string }[];
+  /** « Toutes les pièces dans un seul PDF ». */
+  unSeulPdf: boolean;
+  /** Le délai de paiement en jours lu dans la fiche, ou null (le repli de 30 jours s'applique). */
+  delaiJours: number | null;
+  /** « Comment faire » : le texte « À saisir pour facturer » et les étapes « Où cliquer » de la fiche. */
+  commentFaire: { texte: string; etapes: string[] };
+  /** La fiche ne dit encore ni quoi saisir ni quoi déposer : Miya montre les informations habituelles. */
+  nonReglee: boolean;
+};
+
+/** Les informations montrées quand la fiche n'en règle aucune : les colonnes de la liste d'avant (repli existant). */
+export const INFOS_HABITUELLES = ["N° PEC", "Date de naissance", "Date de délivrance", "N° de facture", "Part mutuelle"] as const;
+/**
+ * Les pièces montrées quand la fiche n'en règle aucune (ni informations ni pièces), ou quand le portail est inconnu : celles
+ * que la liste d'avant proposait sur chaque ligne (accord, ordonnance, facture). La garde des ordonnances fait de même
+ * (lib/ordonnance-portail.ts : fiche sans « Pièces à déposer » = ordonnance gardée).
+ */
+export const PIECES_HABITUELLES = ["Accord de prise en charge", "Ordonnance de chaque équipement facturé", "Facture"] as const;
+
+/**
+ * La règle d'une ligne. Mutuelle derrière une plateforme : la fiche de la PLATEFORME décide (informations, pièces,
+ * présentation, délai, étapes) ; celle de la mutuelle du dossier peut seulement AJOUTER des pièces. Mutuelle qui a son
+ * propre portail (Ociane) : sa fiche décide. Fiche sans rien de réglé : les informations et pièces habituelles. Portail
+ * inconnu : pas de fiche (la ligne est « À vérifier »), les informations et pièces habituelles à titre indicatif.
+ */
+export function regleDeLaLigne(portail: { nom: string; ficheId?: string | null }, mutuelleDuDossier: string | null | undefined, fiches: readonly FichePortail[]): RegleLigne {
+  const fiche = ficheDuPortail(portail, fiches);
+  const habituelles = PIECES_HABITUELLES.map((libelle) => ({ libelle }));
+  if (!fiche) return { fiche: null, mutuelle: null, infos: [...INFOS_HABITUELLES], pieces: habituelles, unSeulPdf: false, delaiJours: null, commentFaire: { texte: "", etapes: [] }, nonReglee: true };
+  const r = fiche.reponses;
+  const propres = reponsesListe(r[CLE_PIECES_PORTAIL]).map((libelle) => ({ libelle }));
+  const mut = fiche.genre === "plateforme" && texte(mutuelleDuDossier)
+    ? fiches.find((x) => x.genre === "mutuelle" && memePlateforme(x.nom, texte(mutuelleDuDossier))) ?? null : null;
+  const deja = new Set(propres.map((p) => comparable(p.libelle)));
+  const enPlus = mut ? reponsesListe(mut.reponses[CLE_PIECES_PORTAIL]).filter((p) => !deja.has(comparable(p))).map((libelle) => ({ libelle, enPlus: mut.nom })) : [];
+  const infos = reponsesListe(r[CLE_INFOS_PORTAIL]);
+  const nonReglee = !infos.length && !propres.length;
+  const donnees = r.donnees_facture;
+  return {
+    fiche, mutuelle: mut,
+    infos: nonReglee ? [...INFOS_HABITUELLES] : infos,
+    pieces: nonReglee ? [...habituelles, ...enPlus] : [...propres, ...enPlus],
+    unSeulPdf: /seul pdf|un seul|unique/.test(comparable(texte(r[CLE_PRESENTATION_PIECES]))),
+    delaiJours: joursDuDelai(r[CLE_DELAI_PAIEMENT_JOURS]),
+    commentFaire: {
+      texte: (Array.isArray(donnees) ? donnees.map(texte).filter(Boolean).join(" ; ") : texte(donnees)).replace(/\s+/g, " "),
+      etapes: lignesEtapes(texte(fiche.consignes) || texte(r.consignes)),
+    },
+    nonReglee,
+  };
+}
+
+/** Badges du bloc d'un portail : « Saisie » si des informations sont réglées, « Dépôt » si des pièces le sont. */
+export function badgesDuPortail(fiche: FichePortail | null): { saisie: boolean; depot: boolean } {
+  if (!fiche) return { saisie: false, depot: false };
+  return { saisie: reponsesListe(fiche.reponses[CLE_INFOS_PORTAIL]).length > 0, depot: reponsesListe(fiche.reponses[CLE_PIECES_PORTAIL]).length > 0 };
+}
+
+// ---------------------------------------------------------------------------
+// Délai de paiement et échéance
+// ---------------------------------------------------------------------------
+/**
+ * Le nombre de jours écrit dans un choix de délai : « 15 jours » → 15, « 2 semaines » → 14, « 1 mois » → 30. Une
+ * option ajoutée par la créatrice (« 20 jours ») marche sans code. Rien de lisible (ou hors 1 à 365 jours) : null.
+ */
+export function joursDuDelai(v: unknown): number | null {
+  const t = comparable(Array.isArray(v) ? v[0] : v);
+  const m = /(\d{1,3})\s*(jours?|j\b|semaines?|mois)?/.exec(t);
+  if (!m) return null;
+  const n = Number(m[1]) * (m[2]?.startsWith("semaine") ? 7 : m[2] === "mois" ? 30 : 1);
+  return n >= 1 && n <= 365 ? n : null;
+}
+
+/** L'échéance après « Facturé sur X » : date du dépôt + délai de la fiche, sinon le repli de 30 jours. */
+export const echeanceApresDepot = (depot: string, delaiJours: number | null | undefined) =>
+  echeanceApresEnvoi(depot, delaiJours ?? DELAI_PAIEMENT_JOURS);
+
+// ---------------------------------------------------------------------------
+// Informations reliées aux champs de la fiche du dossier
+// ---------------------------------------------------------------------------
+/** Les valeurs que Miya calcule elle-même (elles ne sont pas des champs de la fiche du dossier). */
+export const INFOS_CALCULEES: Record<string, "naissance" | "delivrance" | "numero_logiciel"> = {
+  "date de naissance": "naissance", "date de delivrance": "delivrance", "n de facture du logiciel": "numero_logiciel",
+};
+/** Un champ de la fiche du dossier (table champs_dossier) : sa clé, son nom, son type. */
+export type ChampConnu = { cle: string; nom: string; type?: string };
+export type LienInformation =
+  | { libelle: string; source: "calcul"; cle: "naissance" | "delivrance" | "numero_logiciel" }
+  | { libelle: string; source: "champ"; cle: string; type: string }
+  | { libelle: string; source: "inconnu" };
+
+/** Le n° de sécurité sociale n'est jamais affiché ni copié par Miya, même si une option le demande. */
+export const estSecuriteSociale = (libelle: string) => /securite sociale|\bnir\b|\bn ss\b|\bnss\b/.test(comparable(libelle));
+
+/**
+ * Relie une option de « Informations à avoir sous les yeux » à ce que Miya sait : une valeur calculée (date de
+ * naissance, date de délivrance, n° de facture du logiciel), sinon un champ de la fiche du dossier par son nom
+ * (« Montant accordé ») ou sa clé (« montant_accorde »). Sinon « inconnu » (affiché « à trouver par vous »).
+ */
+export function relierInformation(libelle: string, champs: readonly ChampConnu[]): LienInformation {
+  const c = comparable(libelle);
+  if (INFOS_CALCULEES[c]) return { libelle, source: "calcul", cle: INFOS_CALCULEES[c] };
+  const cleDuLibelle = c.replace(/'/g, " ").trim().replace(/ /g, "_");
+  const champ = champs.find((x) => comparable(x.nom) === c) ?? champs.find((x) => x.cle === cleDuLibelle || comparable(x.cle.replace(/_/g, " ")) === c);
+  if (champ) return { libelle, source: "champ", cle: champ.cle, type: champ.type ?? "texte" };
+  // Sans champ de ce nom dans la fiche du dossier : les valeurs que la facture ou l'accord donnent (valeurDuChamp)
+  const connue = CHAMPS_CONNUS[c];
+  return connue ? { libelle, source: "champ", cle: connue.cle, type: connue.type } : { libelle, source: "inconnu" };
+}
+
+/** Les informations que Miya lit sur la facture ou l'accord même quand la fiche du dossier n'a pas de champ à ce nom. */
+const CHAMPS_CONNUS: Record<string, { cle: string; type: string }> = {
+  "n pec": { cle: "numero_pec", type: "texte" }, "n d'accord": { cle: "numero_pec", type: "texte" }, "n accord": { cle: "numero_pec", type: "texte" },
+  "n de prise en charge": { cle: "numero_pec", type: "texte" },
+  "n de facture": { cle: "numero_facture", type: "texte" }, "n facture": { cle: "numero_facture", type: "texte" },
+  "date de facture": { cle: "date_facture", type: "date" }, "date de la facture": { cle: "date_facture", type: "date" },
+  "part mutuelle": { cle: "part_mutuelle", type: "montant" }, "montant total": { cle: "montant_total", type: "montant" },
+  "montant accorde": { cle: "montant_accorde", type: "montant" },
+  "date de validite": { cle: "date_validite", type: "date" }, "fin de validite": { cle: "date_validite", type: "date" },
+};
+
+/** La date de naissance du client : celle de la vente, sinon un champ « date_naissance » du dossier. */
+export const naissanceDeLaLigne = (naissance: string | null | undefined, champs: unknown): string =>
+  lireDate(naissance) ?? lireDate(objet(champs).date_naissance) ?? lireDate(objet(champs).naissance) ?? "";
+
+/** Ce que Miya sait d'une ligne, d'où elle tire les valeurs des informations. */
+export type SourcesLigne = {
+  /** dossiers.champs */ champs: unknown;
+  facture: {
+    numero: string; numeroLogiciel?: string | null; dateEmission?: string | null;
+    montantTtc?: number | null; partMutuelle?: number | null;
+    /** factures.details.portail : n° d'accord et date de délivrance relevés, montant pris en charge relevé dans le logiciel. */
+    portail?: { accord?: string | null; date_delivrance?: string | null; montant?: number | null } | null;
+  };
+  /** La prise en charge enregistrée du dossier (accordée de préférence). */
+  pec?: { numero?: string | null; montantAccorde?: number | null; dateValidite?: string | null } | null;
+  /** Date de naissance du client (AAAA-MM-JJ), si connue. */ naissance?: string | null;
+};
+
+/** Une information de la ligne : `affichee` à l'écran, `copie` ce que le bouton « Copier » met dans le presse-papiers. */
+export type InfoLigne = { libelle: string; affichee: string; copie: string; manque: boolean; inconnue: boolean; cle: string | null };
+
+const jjmmaaaa = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+const nombrePositif = (v: unknown): number | null => {
+  const n = typeof v === "number" ? v : lireNombre(v);
+  return n != null && Number.isFinite(n) && n > 0 ? n : null;
+};
+/** « 1 234,50 » (sans le signe €) : ce qui se colle dans un portail. */
+export const montantACopier = (n: number) => {
+  const [ent, dec] = n.toFixed(2).split(".");
+  return `${ent.replace(/\B(?=(\d{3})+(?!\d))/g, " ")},${dec}`;
+};
+
+/** Le montant accordé par l'accord : le champ du dossier, sinon la prise en charge enregistrée. Jamais la facture. */
+export const montantAccorde = (s: SourcesLigne): number | null =>
+  nombrePositif(objet(s.champs).montant_accorde) ?? nombrePositif(s.pec?.montantAccorde);
+/** La part mutuelle de la facture : celle de la facture, sinon le montant pris en charge relevé dans le logiciel. */
+export const partMutuelleFacture = (s: SourcesLigne): number | null =>
+  nombrePositif(s.facture.partMutuelle) ?? nombrePositif(s.facture.portail?.montant);
+/** Le n° d'accord : le champ « N° PEC » du dossier, sinon celui relevé pour le portail, sinon la prise en charge. */
+export const numeroAccord = (s: SourcesLigne): string =>
+  texte(objet(s.champs).numero_pec) || texte(s.facture.portail?.accord) || texte(s.pec?.numero);
+/** La fin de validité de l'accord (AAAA-MM-JJ) : le champ du dossier, sinon la prise en charge enregistrée. */
+export const finValidite = (s: SourcesLigne): string =>
+  lireDate(objet(s.champs).date_validite) ?? lireDate(s.pec?.dateValidite) ?? "";
+
+/** La valeur brute (texte) d'un champ, avec les replis connus pour les champs que la facture ou l'accord donnent mieux. */
+function valeurDuChamp(cle: string, s: SourcesLigne): string | number | null {
+  const champs = objet(s.champs);
+  const f = s.facture;
+  switch (cle) {
+    case "numero_pec": return numeroAccord(s) || null;
+    case "numero_facture": return texte(f.numeroLogiciel) || texte(f.numero) || texte(champs.numero_facture) || null;
+    case "date_facture": return lireDate(f.dateEmission) ?? lireDate(champs.date_facture);
+    case "part_mutuelle": return partMutuelleFacture(s) ?? nombrePositif(champs.part_mutuelle);
+    case "montant_total": return nombrePositif(f.montantTtc) ?? nombrePositif(champs.montant_total);
+    case "montant_accorde": return montantAccorde(s);
+    case "date_validite": return finValidite(s) || null;
+    default: {
+      const v = champs[cle];
+      return typeof v === "number" ? v : texte(v) || null;
+    }
+  }
+}
+
+/** La valeur d'une information pour une ligne, mise en forme (dates JJ/MM/AAAA, montants en euros). */
+export function valeurInformation(lien: LienInformation, s: SourcesLigne): InfoLigne {
+  const base = { libelle: lien.libelle, cle: lien.source === "inconnu" ? null : lien.cle };
+  if (lien.source === "inconnu") return { ...base, affichee: "à trouver par vous", copie: "", manque: true, inconnue: true };
+  let brut: string | number | null;
+  let type = lien.source === "champ" ? lien.type : "texte";
+  if (lien.source === "calcul") {
+    if (lien.cle === "naissance") { brut = naissanceDeLaLigne(s.naissance, s.champs) || null; type = "date"; }
+    else if (lien.cle === "delivrance") { brut = lireDate(s.facture.portail?.date_delivrance) ?? lireDate(s.facture.dateEmission); type = "date"; }
+    else brut = texte(s.facture.numeroLogiciel) || texte(s.facture.numero) || null;
+  } else brut = valeurDuChamp(lien.cle, s);
+  if (brut == null || brut === "") return { ...base, affichee: "manque", copie: "", manque: true, inconnue: false };
+  if (type === "montant") {
+    const n = typeof brut === "number" ? brut : lireNombre(brut);
+    if (n != null) return { ...base, affichee: `${montantACopier(n)} €`, copie: montantACopier(n), manque: false, inconnue: false };
+  }
+  if (type === "date") {
+    const d = lireDate(brut);
+    if (d) return { ...base, affichee: jjmmaaaa(d), copie: jjmmaaaa(d), manque: false, inconnue: false };
+  }
+  const t = String(brut);
+  return { ...base, affichee: t, copie: t, manque: false, inconnue: false };
+}
+
+/**
+ * Les informations d'une ligne, dans l'ordre de la fiche, le n° d'accord en premier. Jamais le n° de sécurité sociale.
+ */
+export function informationsDeLaLigne(infos: readonly string[], champs: readonly ChampConnu[], s: SourcesLigne): InfoLigne[] {
+  const liees = infos.filter((x) => !estSecuriteSociale(x)).map((x) => valeurInformation(relierInformation(x, champs), s));
+  const accord = liees.filter((x) => x.cle === "numero_pec");
+  return [...accord, ...liees.filter((x) => x.cle !== "numero_pec")];
+}
+
+// ---------------------------------------------------------------------------
+// Équipement facturé
+// ---------------------------------------------------------------------------
+export type Equipement = "LUNETTES" | "LENTILLES";
+const MOTS_EQUIPEMENT = (nom: string): Equipement[] => {
+  const c = comparable(nom);
+  return [...(/\blunettes?\b/.test(c) ? ["LUNETTES" as const] : []), ...(/\blentilles?\b/.test(c) ? ["LENTILLES" as const] : [])];
+};
+
+/**
+ * L'équipement facturé : lu sur l'accord et la facture du dossier quand leur nom le dit (« … ACCORD PEC LENTILLES
+ * 2026.pdf »), sinon les champs remplis de la fiche du dossier quand ils disent les deux (verres ou monture, et
+ * lentilles : vente mixte), sinon l'équipement de la vente, sinon le type du dossier.
+ */
+export function equipementsDeLaLigne(o: { docs: readonly DocumentLu[]; champs?: unknown; venteEquipement?: unknown; typeDossier?: string | null }): Equipement[] {
+  const lus = new Set<Equipement>();
+  for (const d of o.docs) {
+    const g = genreDuDocument(d);
+    if (g === "Accord PEC" || g === "Facture") for (const e of MOTS_EQUIPEMENT(d.nom)) lus.add(e);
+  }
+  if (lus.size) return [...lus].sort();
+  const rempli = (re: RegExp) => Object.entries(objet(o.champs)).some(([k, v]) => re.test(k) && texte(v) !== "");
+  if (rempli(/lentille/) && rempli(/^(monture|verres?|verre_(droit|gauche)|prix_(monture|des_verres))$/)) return ["LENTILLES", "LUNETTES"];
+  const e = equipementDuDossier(o.typeDossier, o.venteEquipement);
+  return e ? [e] : [];
+}
+/** « Lunettes », « Lentilles », « Lunettes + lentilles », ou "" si inconnu. */
+export function libelleEquipement(eqs: readonly Equipement[]): string {
+  const l = eqs.includes("LUNETTES"), n = eqs.includes("LENTILLES");
+  return l && n ? "Lunettes + lentilles" : l ? "Lunettes" : n ? "Lentilles" : "";
+}
+
+// ---------------------------------------------------------------------------
+// Pièces attendues et documents du dossier
+// ---------------------------------------------------------------------------
+/** Le genre de document que Miya sait relier à une pièce (libellé de la fiche du dossier, lib/fiche-dossier.ts). */
+export type GenrePiece = "Accord PEC" | "Ordonnance" | "Facture" | "Devis signé" | "Carte mutuelle";
+export type PieceAttendue = {
+  /** Ce que la ligne affiche (« Ordonnance lentilles » pour l'ordonnance de chaque équipement). */ libelle: string;
+  /** L'option de la fiche. */ option: string;
+  genre: GenrePiece | null; signee?: boolean; equipement?: Equipement; enPlus?: string;
+};
+
+/**
+ * Relie une option de « Pièces à déposer » à un genre de document par ses mots : accord / ordonnance / facture /
+ * devis / carte ou attestation de mutuelle / signé. « Ordonnance de chaque équipement facturé » : l'ordonnance
+ * lunettes, lentilles, ou les deux (mixte). Une option que Miya ne comprend pas : genre null (« à vérifier par vous »).
+ */
+export function piecesAttendues(pieces: readonly { libelle: string; enPlus?: string }[], equipements: readonly Equipement[]): PieceAttendue[] {
+  const sortie: PieceAttendue[] = [];
+  for (const p of pieces) {
+    const c = comparable(p.libelle);
+    const signee = /\bsign/.test(c);
+    const plus = p.enPlus ? { enPlus: p.enPlus } : {};
+    if (/ordonnance|\bordos?\b|prescription/.test(c)) {
+      const dits = MOTS_EQUIPEMENT(p.libelle);
+      const eqs = dits.length ? dits.filter((e) => !equipements.length || equipements.includes(e)) : [...equipements];
+      if (!eqs.length) { if (!dits.length) sortie.push({ libelle: "Ordonnance", option: p.libelle, genre: "Ordonnance", ...plus }); continue; }
+      for (const e of eqs) sortie.push({ libelle: `Ordonnance ${e === "LUNETTES" ? "lunettes" : "lentilles"}`, option: p.libelle, genre: "Ordonnance", equipement: e, ...plus });
+      continue;
+    }
+    const genre: GenrePiece | null = /\baccord\b|prise en charge|\bpec\b/.test(c) ? "Accord PEC"
+      : /\bfactures?\b/.test(c) ? "Facture"
+      : /\bdevis\b/.test(c) ? "Devis signé"
+      : /\b(carte|attestation)\b/.test(c) && /mutuelle|tiers payant|complementaire/.test(c) ? "Carte mutuelle"
+      : null;
+    sortie.push({ libelle: p.libelle, option: p.libelle, genre, ...(signee && genre !== "Devis signé" ? { signee: true } : {}), ...plus });
+  }
+  return sortie;
+}
+
+/** Une pièce de la ligne : le document retenu (téléchargeable d'un clic), ou ce qui manque. */
+export type PieceLigne = {
+  piece: PieceAttendue;
+  document: DocumentChoisi | null;
+  /** Pas dans Miya : pourquoi (info-bulle). */ manque?: string;
+  /** Rond orange : le document est peut-être le bon, à ouvrir avant de le déposer. */ aVerifier?: string;
+  /** Miya ne sait pas quel document c'est (option de la fiche qu'elle ne comprend pas). */ inconnue?: boolean;
+};
+
+const signe = (nom: string) => /\bsign(e|ee|es|ees)?\b/.test(comparable(nom));
+const choisi = (d: DocumentLu, autres: readonly DocumentLu[], o: { parNumero?: string; aVerifier?: string } = {}): DocumentChoisi => ({
+  id: d.id, nom: d.nom, chemin: d.chemin, autres: autres.filter((x) => x.id !== d.id).map((x) => x.nom),
+  ...(o.parNumero ? { parNumero: o.parNumero } : {}), ...(o.aVerifier ? { aVerifier: o.aVerifier } : {}),
+});
+
+/**
+ * Le document de chaque pièce attendue, parmi ceux du dossier (déjà limités au dossier et au magasin). Accord, facture
+ * et ordonnance seule : le même choix que la liste d'avant (documentsDeLaLigne : n° de la facture ou de l'accord dans le
+ * nom, jamais une facture d'un autre numéro, jamais une demande ou un refus pris pour l'accord). En plus :
+ *  - accord ou facture « signé(e) par le client » : un document dont le nom dit « signé » ; sinon celui trouvé, « à vérifier » ;
+ *  - ordonnance d'un équipement : celle dont le nom dit lunettes ou lentilles ; sans indice, la plus récente, « à
+ *    vérifier » quand le dossier facture les deux équipements ;
+ *  - devis signé, carte de mutuelle : le plus récent de ce genre.
+ */
+export function piecesDeLaLigne(attendues: readonly PieceAttendue[], docs: readonly DocumentLu[], repere: RepereLigne = { numeros: [] }): PieceLigne[] {
+  const base = documentsDeLaLigne(docs, repere);
+  const deBase = (g: "Accord PEC" | "Facture" | "Ordonnance") => base.find((x) => x.genre === g)!;
+  const recents = [...docs].sort((a, b) => b.created_at.localeCompare(a.created_at) || a.nom.localeCompare(b.nom, "fr"));
+  const duGenre = (g: string) => recents.filter((d) => genreDuDocument(d) === g);
+  const mixte = new Set(attendues.filter((p) => p.genre === "Ordonnance" && p.equipement).map((p) => p.equipement)).size > 1;
+
+  return attendues.map((piece): PieceLigne => {
+    if (!piece.genre) return { piece, document: null, inconnue: true, aVerifier: `Miya ne sait pas quel document est « ${piece.option} » : à vérifier par vous.` };
+    if (piece.genre === "Accord PEC" || piece.genre === "Facture") {
+      const b = deBase(piece.genre);
+      if (!piece.signee) return { piece, document: b.document, ...(b.document?.aVerifier ? { aVerifier: b.document.aVerifier } : {}), ...(b.manque ? { manque: b.manque.raison } : {}) };
+      // Signé(e) par le client : un document du même genre dont le nom dit « signé », celui du bon n° d'abord
+      const signes = duGenre(piece.genre).filter((d) => signe(d.nom));
+      const numero = piece.genre === "Facture" ? repere.numeros.find((n) => signes.some((d) => porteLeNumero(d.nom, n))) : repere.accord?.trim();
+      const bon = (numero ? signes.find((d) => porteLeNumero(d.nom, numero)) : undefined) ?? (signes.length === 1 || !b.document ? signes[0] : undefined)
+        ?? signes.find((d) => d.id === b.document?.id);
+      if (bon) return { piece, document: choisi(bon, signes, numero && porteLeNumero(bon.nom, numero) ? { parNumero: numero } : {}) };
+      if (b.document) {
+        const raison = `son nom ne dit pas qu’${piece.genre === "Facture" ? "elle est signée" : "il est signé"} par le client : vérifiez la signature avant de le déposer.`;
+        return { piece, document: { ...b.document, aVerifier: raison }, aVerifier: raison };
+      }
+      return { piece, document: null, manque: b.manque?.raison ?? "Pas dans les documents du dossier." };
+    }
+    if (piece.genre === "Ordonnance") {
+      const b = deBase("Ordonnance");
+      if (!piece.equipement) return { piece, document: b.document, ...(b.manque ? { manque: b.manque.raison } : {}) };
+      const ordos = duGenre("Ordonnance");
+      const dites = ordos.filter((d) => MOTS_EQUIPEMENT(d.nom).includes(piece.equipement!));
+      if (dites.length) return { piece, document: choisi(dites[0], dites) };
+      const sansIndice = ordos.filter((d) => !MOTS_EQUIPEMENT(d.nom).length);
+      if (sansIndice.length) {
+        if (!mixte) return { piece, document: choisi(sansIndice[0], sansIndice) };
+        const raison = "son nom ne dit pas lunettes ou lentilles et le dossier facture les deux : ouvrez-la avant de la déposer.";
+        return { piece, document: choisi(sansIndice[0], sansIndice, { aVerifier: raison }), aVerifier: raison };
+      }
+      return { piece, document: null, manque: ordos.length ? `Les ordonnances du dossier sont pour un autre équipement.` : "Pas d’ordonnance dans les documents du dossier." };
+    }
+    const docsGenre = duGenre(piece.genre);
+    if (docsGenre.length) return { piece, document: choisi(docsGenre[0], docsGenre) };
+    return { piece, document: null, manque: `Pas de ${piece.genre === "Devis signé" ? "devis signé" : "carte de mutuelle"} dans les documents du dossier.` };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Contrôle du montant, date limite
+// ---------------------------------------------------------------------------
+export type ControleMontant = { ok: true } | { ok: false; raison: string; ecart?: number };
+
+/**
+ * La part mutuelle de la facture doit être ÉGALE au montant accordé, au centime près (décision de l'opticienne : « ni
+ * en dessous ni au dessus »). Sinon l'écart est écrit ; un montant inconnu est aussi « à vérifier ».
+ */
+export function controleMontant(accorde: number | null | undefined, facture: number | null | undefined): ControleMontant {
+  if (accorde == null || !Number.isFinite(accorde)) return { ok: false, raison: "montant de l’accord inconnu" };
+  if (facture == null || !Number.isFinite(facture)) return { ok: false, raison: "part mutuelle de la facture inconnue" };
+  const ecart = Math.round(facture * 100) - Math.round(accorde * 100);
+  if (ecart === 0) return { ok: true };
+  return { ok: false, ecart: ecart / 100,
+    raison: `Écart de ${montantACopier(Math.abs(ecart) / 100)} € : la facture ${ecart > 0 ? "dépasse l’accord" : "est en dessous de l’accord"}` };
+}
+
+const JOUR_MS = 86_400_000;
+/** Jours entre deux dates AAAA-MM-JJ (b - a). */
+export const joursEntre = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / JOUR_MS);
+/** Le lendemain d'une date AAAA-MM-JJ. */
+export const lendemain = (jour: string) => new Date(Date.parse(`${jour}T00:00:00Z`) + JOUR_MS).toISOString().slice(0, 10);
+
+/** Rouge à partir de ce nombre de jours avant la fin de validité de l'accord. */
+export const JOURS_URGENT = 7;
+export type DateLimite = { date: string; jours: number; urgent: boolean; expire: boolean };
+/** « À faire avant le JJ/MM » : la fin de validité de l'accord ; urgent à 7 jours ou moins ; expiré la veille passée. */
+export function dateLimite(validite: string | null | undefined, aujourdhui: string): DateLimite | null {
+  const d = lireDate(validite);
+  if (!d) return null;
+  const jours = joursEntre(aujourdhui, d);
+  return { date: d, jours, urgent: jours <= JOURS_URGENT, expire: jours < 0 };
+}
+
+// ---------------------------------------------------------------------------
+// État d'une ligne
+// ---------------------------------------------------------------------------
+export type EtatLigne = "pret" | "incomplet" | "a_verifier";
+/**
+ * Une raison écrite sur la ligne. `forte` : à vérifier même si quelque chose manque (portail inconnu, accord expiré,
+ * refus du portail, écart de montant) ; `manque` : la ligne est incomplète ; `faible` : à vérifier quand rien ne manque.
+ */
+export type RaisonLigne = { texte: string; poids: "forte" | "manque" | "faible"; action?: "lire_accord" };
+
+export type EntreeEtat = {
+  portail: string; ficheConnue: boolean;
+  infos: readonly InfoLigne[]; pieces: readonly PieceLigne[];
+  montant: ControleMontant; limite: DateLimite | null;
+  /** L'accord : un document accord dans le dossier, et ce que Miya en a lu (n°, fin de validité, montant). */
+  accord: { document: boolean; numero: boolean; validite: boolean; montant: boolean };
+  /** « Le portail refuse » noté par l'opticien. */ refus?: { motif: string; le?: string } | null;
+};
+
+const lePiece = (p: PieceAttendue) => {
+  const l = p.libelle.charAt(0).toLowerCase() + p.libelle.slice(1);
+  return /^[aeiouyhéèê]/i.test(l) ? `l’${l}` : `${p.genre === "Facture" || p.genre === "Carte mutuelle" || p.genre === "Ordonnance" ? "la" : "le"} ${l}`;
+};
+
+/**
+ * L'état d'une ligne et ses raisons, nommées : « Prêt » (tout est là et vérifié), « Incomplet » (pièce ou information
+ * manquante), « À vérifier » (portail inconnu, accord expiré, refus du portail, montant différent de l'accord ou
+ * inconnu, pièce à vérifier, accord pas encore lu). Jamais « Prêt » avec un accord expiré ou un portail inconnu.
+ */
+export function etatDeLaLigne(e: EntreeEtat): { etat: EtatLigne; raisons: RaisonLigne[] } {
+  const raisons: RaisonLigne[] = [];
+  if (!e.ficheConnue) raisons.push({ texte: `Portail inconnu : aucune fiche de La norme ne reconnaît « ${e.portail} »`, poids: "forte" });
+  if (e.limite?.expire) raisons.push({ texte: `Accord expiré le ${jjmmaaaa(e.limite.date)} : refaire la demande`, poids: "forte" });
+  if (e.refus) raisons.push({ texte: `Le portail refuse${e.refus.motif ? ` : ${e.refus.motif}` : ""}`, poids: "forte" });
+  if (!e.montant.ok && e.montant.ecart != null) raisons.push({ texte: e.montant.raison, poids: "forte" });
+
+  // L'accord : à scanner par vous s'il n'y en a aucun ; pas encore lu par Miya s'il manque son n°, sa date ou son montant
+  const accordAttendu = e.pieces.some((p) => p.piece.genre === "Accord PEC") || e.infos.some((i) => i.cle === "numero_pec");
+  const sansAccord = !e.accord.document && !e.accord.numero;
+  if (sansAccord && accordAttendu) raisons.push({ texte: "Accord à scanner par vous", poids: "manque" });
+  const accordNonLu = e.accord.document && (!e.accord.numero || !e.accord.validite || !e.accord.montant);
+  if (accordNonLu) raisons.push({ texte: "Miya n’a pas encore lu l’accord", poids: "faible", action: "lire_accord" });
+
+  for (const i of e.infos) {
+    if (i.inconnue) raisons.push({ texte: `${i.libelle} : à trouver par vous`, poids: "manque" });
+    else if (i.manque && !(sansAccord && i.cle === "numero_pec") && !(accordNonLu && ["numero_pec", "montant_accorde", "date_validite"].includes(i.cle ?? ""))) {
+      raisons.push({ texte: `il manque ${i.libelle}`, poids: "manque" });
+    }
+  }
+  for (const p of e.pieces) {
+    if (p.inconnue) raisons.push({ texte: `« ${p.piece.option} » : pièce à vérifier par vous`, poids: "faible" });
+    else if (!p.document) { if (!(sansAccord && p.piece.genre === "Accord PEC")) raisons.push({ texte: `il manque ${lePiece(p.piece)}`, poids: "manque" }); }
+    else if (p.aVerifier) raisons.push({ texte: `${p.piece.libelle} à vérifier`, poids: "faible" });
+  }
+  if (!e.montant.ok && e.montant.ecart == null && !accordNonLu && !sansAccord) raisons.push({ texte: e.montant.raison.charAt(0).toUpperCase() + e.montant.raison.slice(1), poids: "faible" });
+
+  const etat: EtatLigne = raisons.some((r) => r.poids === "forte") ? "a_verifier"
+    : raisons.some((r) => r.poids === "manque") ? "incomplet"
+    : raisons.length ? "a_verifier" : "pret";
+  return { etat, raisons };
+}
+
+/** La phrase de l'état : « Incomplet : il manque l'ordonnance lentilles, N° PEC ». */
+export function phraseEtat(etat: EtatLigne, raisons: readonly RaisonLigne[]): string {
+  if (etat === "pret") return "Prêt";
+  const utiles = etat === "incomplet" ? raisons.filter((r) => r.poids === "manque") : raisons.filter((r) => r.poids !== "manque");
+  const t = utiles.map((r) => r.texte).join(" ; ");
+  return `${etat === "incomplet" ? "Incomplet" : "À vérifier"}${t ? ` : ${t}` : ""}`;
+}
+
+/** Ce que Miya a vérifié sur une ligne prête (montré dans « Travailler à la chaîne »). */
+export function verificationsDeLaLigne(o: { limite: DateLimite | null; montant: ControleMontant; pieces: readonly PieceLigne[] }): string[] {
+  return [
+    ...(o.limite && !o.limite.expire ? [`Accord valable jusqu’au ${jjmmaaaa(o.limite.date)}`] : []),
+    ...(o.montant.ok ? ["Part mutuelle de la facture égale au montant accordé, au centime près"] : []),
+    ...(o.pieces.length && o.pieces.every((p) => p.document && !p.aVerifier) ? ["Toutes les pièces réglées sont dans le dossier"] : []),
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// Tri, filtres, réglages par ligne
+// ---------------------------------------------------------------------------
+/** « Reporter à demain » : la ligne descend en bas jusqu'à cette date (details.reporte_au), puis revient à sa place. */
+export const estReportee = (details: unknown, aujourdhui: string) => {
+  const d = lireDate(objet(details).reporte_au);
+  return !!d && d > aujourdhui;
+};
+/** « Le portail refuse » noté sur la facture (details.portail_refus), ou null. */
+export function refusDuPortail(details: unknown): { motif: string; le: string } | null {
+  const r = objet(objet(details).portail_refus);
+  const le = lireDate(r.le);
+  return le || texte(r.motif) ? { motif: texte(r.motif).slice(0, 300), le: le ?? "" } : null;
+}
+
+/** Tri d'un bloc : les lignes reportées en bas, puis par date limite (la plus proche d'abord ; sans date à la fin), puis par client. */
+export function trierLignes<T extends { limite: DateLimite | null; reportee: boolean; client: string }>(lignes: readonly T[]): T[] {
+  return [...lignes].sort((a, b) => Number(a.reportee) - Number(b.reportee)
+    || (a.limite?.date ?? "9999-12-31").localeCompare(b.limite?.date ?? "9999-12-31")
+    || a.client.localeCompare(b.client, "fr"));
+}
+
+/** Les compteurs du haut : Tous, Prêts, Incomplets, À vérifier, et « À faire avant le … » (la date urgente la plus proche). */
+export function compteurs(lignes: readonly { etat: EtatLigne; limite: DateLimite | null }[]): {
+  tous: number; pret: number; incomplet: number; a_verifier: number; avant: { date: string; nombre: number } | null;
+} {
+  const urgentes = lignes.filter((l) => l.limite?.urgent && !l.limite.expire);
+  const date = urgentes.map((l) => l.limite!.date).sort()[0];
+  return {
+    tous: lignes.length,
+    pret: lignes.filter((l) => l.etat === "pret").length,
+    incomplet: lignes.filter((l) => l.etat === "incomplet").length,
+    a_verifier: lignes.filter((l) => l.etat === "a_verifier").length,
+    avant: date ? { date, nombre: urgentes.length } : null,
+  };
+}
+
+/** L'assuré, quand il est connu et différent du client (bénéficiaire) : « Assuré : … · Bénéficiaire : … ». */
+export function assureDuDossier(champs: unknown, client: string): string | null {
+  const a = texte(objet(objet(objet(objet(champs).vente).fiche).client).assure);
+  if (!a || comparable(a) === comparable(client)) return null;
+  return `Assuré : ${a} · Bénéficiaire : ${client}`;
+}
+
+// ---------------------------------------------------------------------------
+// La page entière : blocs par portail et lignes, d'après ce que le serveur a lu (magasin connecté seulement)
+// ---------------------------------------------------------------------------
+/** Une prise en charge du dossier (table prises_en_charge). */
+export type PecLue = {
+  dossier_id: string | null; numero_pec?: string | null; montant_accorde?: number | string | null; date_validite?: string | null;
+  statut?: string | null; organisme?: string | null; created_at?: string | null;
+};
+export type DossierChaine = DossierLu & { type?: string | null };
+
+/** Une pièce telle que la page la montre (le lien signé est ajouté par le serveur). */
+export type PieceVue = {
+  libelle: string; enPlus?: string; genre: GenrePiece | null;
+  document: { id: string; nom: string; chemin: string; autres: string[]; parNumero?: string } | null;
+  aVerifier?: string; manque?: string; inconnue?: boolean;
+};
+export type LigneChaine = {
+  factureId: string; dossierId: string; portail: string; client: string; assure: string | null; naissance: string; equipement: string;
+  numero: string; infos: InfoLigne[]; pieces: PieceVue[];
+  etat: EtatLigne; phrase: string; raisons: RaisonLigne[];
+  /** Le document accord que « Miya lit l'accord » lirait (accord présent, pas encore lu), ou null. */ accordALire: string | null;
+  limite: DateLimite | null; reportee: boolean; refus: { motif: string; le: string } | null; verifications: string[];
+  /** Ce que la liste imprimée d'un bloc « Saisie » montre (colonnes d'avant). */ papier: { accord: string; delivrance: string; montant: number | null };
+};
+export type BlocChaine = {
+  /** Le nom du portail (ou « À vérifier : portail inconnu »). */ portail: string; inconnu: boolean;
+  ficheId: string | null; badges: { saisie: boolean; depot: boolean };
+  commentFaire: { texte: string; etapes: string[] }; unSeulPdf: boolean; delaiJours: number | null; nonReglee: boolean;
+  lignes: LigneChaine[];
+};
+export const TITRE_PORTAIL_INCONNU = "À vérifier : portail inconnu";
+
+const nombreLu = (v: unknown): number | null => {
+  const n = typeof v === "number" ? v : typeof v === "string" ? lireNombre(v) : null;
+  return n != null && Number.isFinite(n) && n > 0 ? n : null;
+};
+/** La prise en charge qui parle du dossier : accordée d'abord, puis la plus récente ; jamais une annulée ou refusée. */
+function pecDuDossier(pecs: readonly PecLue[]): PecLue | null {
+  const utiles = pecs.filter((p) => !["annulee", "refusee", "annulation_demandee"].includes(String(p.statut ?? "")));
+  return [...utiles].sort((a, b) => Number(b.statut === "accordee") - Number(a.statut === "accordee")
+    || String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))[0] ?? null;
+}
+
+/**
+ * Tous les blocs de la page. Groupes par portail comme la liste d'avant (groupesAFacturer : deux noms du même portail
+ * font un seul bloc), chaque bloc rattaché à sa fiche de La norme (identifiant enregistré sur la facture, sinon nom) ;
+ * les portails qu'aucune fiche ne reconnaît sont réunis dans un bloc « À vérifier : portail inconnu ». Dans chaque
+ * bloc, les lignes sont triées par date limite (reportées en bas).
+ */
+export function construireChaine(o: {
+  factures: readonly FactureLue[]; dossiers: readonly DossierChaine[]; documents: readonly DocumentLu[]; pecs: readonly PecLue[];
+  champs: readonly ChampConnu[]; fiches: readonly FichePortail[]; aujourdhui: string;
+}): BlocChaine[] {
+  const facturesParId = new Map(o.factures.map((f) => [f.id, f]));
+  const dossiersParId = new Map(o.dossiers.map((d) => [d.id, d]));
+  const docsParDossier = new Map<string, DocumentLu[]>();
+  for (const d of o.documents) if (d.dossier_id) docsParDossier.set(d.dossier_id, [...(docsParDossier.get(d.dossier_id) ?? []), d]);
+  const pecsParDossier = new Map<string, PecLue[]>();
+  for (const p of o.pecs) if (p.dossier_id) pecsParDossier.set(p.dossier_id, [...(pecsParDossier.get(p.dossier_id) ?? []), p]);
+
+  const groupes = groupesAFacturer(o.factures, o.dossiers);
+  // Les sources de chaque ligne, et son n° d'accord le plus sûr (il sert aussi à choisir l'accord parmi les documents)
+  const sourcesDe = (l: LigneAFacturer): SourcesLigne => {
+    const f = facturesParId.get(l.factureId)!;
+    const d = objet(f.details);
+    const portail = objet(d.portail);
+    const pec = pecDuDossier(pecsParDossier.get(l.dossierId) ?? []);
+    return {
+      champs: dossiersParId.get(l.dossierId)?.champs,
+      facture: {
+        numero: f.numero, numeroLogiciel: texte(d.numero_logiciel) || null, dateEmission: f.date_emission ?? null,
+        montantTtc: nombreLu(f.montant_ttc), partMutuelle: nombreLu(f.part_mutuelle),
+        portail: { accord: texte(portail.accord) || null, date_delivrance: texte(portail.date_delivrance) || null, montant: nombreLu(portail.montant) },
+      },
+      pec: pec ? { numero: texte(pec.numero_pec) || null, montantAccorde: nombreLu(pec.montant_accorde), dateValidite: pec.date_validite ?? null } : null,
+      naissance: l.naissance || null,
+    };
+  };
+  const sources = new Map(groupes.flatMap((g) => g.lignes.map((l) => [l.factureId, sourcesDe(l)] as const)));
+  const reperes = reperesDesLignes(groupes.flatMap((g) => g.lignes.map((l) => ({ ...l, accord: numeroAccord(sources.get(l.factureId)!) || l.accord }))));
+
+  const blocs: BlocChaine[] = [];
+  const inconnus: LigneChaine[] = [];
+  for (const g of groupes) {
+    const ficheId = g.lignes.map((l) => texte(objet(objet(facturesParId.get(l.factureId)?.details).portail).fiche_id)).find(Boolean) || null;
+    const lignes: LigneChaine[] = [];
+    let regleBloc: RegleLigne | null = null;
+    for (const l of g.lignes) {
+      const f = facturesParId.get(l.factureId)!;
+      const dossier = dossiersParId.get(l.dossierId);
+      const s = sources.get(l.factureId)!;
+      const champsDossier = objet(dossier?.champs);
+      const pec = pecDuDossier(pecsParDossier.get(l.dossierId) ?? []);
+      const mutuelle = texte(champsDossier.mutuelle) || texte(pec?.organisme);
+      const regle = regleDeLaLigne({ nom: g.plateforme, ficheId }, mutuelle, o.fiches);
+      regleBloc ??= regle;
+      const docs = docsParDossier.get(l.dossierId) ?? [];
+      const vente = objet(champsDossier.vente);
+      const equipements = equipementsDeLaLigne({ docs, champs: champsDossier, venteEquipement: vente.equipement, typeDossier: dossier?.type ?? null });
+      const repere = reperes.get(l.factureId);
+      const pieces = piecesDeLaLigne(piecesAttendues(regle.pieces, equipements), docs, repere);
+      const infos = informationsDeLaLigne(regle.infos, o.champs, s);
+      const accordDoc = documentsDeLaLigne(docs, repere).find((x) => x.genre === "Accord PEC")?.document ?? null;
+      const limite = dateLimite(finValidite(s), o.aujourdhui);
+      const montant = controleMontant(montantAccorde(s), partMutuelleFacture(s));
+      const refus = refusDuPortail(f.details);
+      const accord = { document: !!accordDoc, numero: !!numeroAccord(s), validite: !!finValidite(s), montant: montantAccorde(s) != null };
+      const { etat, raisons } = etatDeLaLigne({ portail: g.plateforme, ficheConnue: !!regle.fiche, infos, pieces, montant, limite, accord, refus });
+      lignes.push({
+        factureId: l.factureId, dossierId: l.dossierId, portail: g.plateforme, client: l.client,
+        assure: assureDuDossier(dossier?.champs, l.client), naissance: naissanceDeLaLigne(l.naissance, dossier?.champs), equipement: libelleEquipement(equipements), numero: l.numero,
+        infos, etat, phrase: phraseEtat(etat, raisons), raisons, limite, refus,
+        pieces: pieces.map((p) => ({
+          libelle: p.piece.libelle, genre: p.piece.genre, ...(p.piece.enPlus ? { enPlus: p.piece.enPlus } : {}),
+          document: p.document ? { id: p.document.id, nom: p.document.nom, chemin: p.document.chemin, autres: p.document.autres, ...(p.document.parNumero ? { parNumero: p.document.parNumero } : {}) } : null,
+          ...(p.aVerifier ? { aVerifier: p.aVerifier } : {}), ...(p.manque ? { manque: p.manque } : {}), ...(p.inconnue ? { inconnue: true } : {}),
+        })),
+        accordALire: raisons.some((r) => r.action === "lire_accord") && accordDoc ? accordDoc.id : null,
+        reportee: estReportee(f.details, o.aujourdhui),
+        verifications: etat === "pret" ? verificationsDeLaLigne({ limite, montant, pieces }) : [],
+        papier: { accord: numeroAccord(s) || l.accord, delivrance: l.delivrance, montant: l.montant },
+      });
+    }
+    if (!regleBloc?.fiche) { inconnus.push(...lignes); continue; }
+    blocs.push({
+      portail: g.plateforme, inconnu: false, ficheId: regleBloc.fiche.id, badges: badgesDuPortail(regleBloc.fiche),
+      commentFaire: regleBloc.commentFaire, unSeulPdf: regleBloc.unSeulPdf, delaiJours: regleBloc.delaiJours, nonReglee: regleBloc.nonReglee,
+      lignes: trierLignes(lignes),
+    });
+  }
+  if (inconnus.length) blocs.push({
+    portail: TITRE_PORTAIL_INCONNU, inconnu: true, ficheId: null, badges: { saisie: false, depot: false }, commentFaire: { texte: "", etapes: [] },
+    unSeulPdf: false, delaiJours: null, nonReglee: true, lignes: trierLignes(inconnus),
+  });
+  return blocs;
+}
+
+/** Les lignes prêtes d'un bloc, dans l'ordre de la page : celles que « Travailler à la chaîne » propose. */
+export const lignesPretes = (b: Pick<BlocChaine, "lignes">) => b.lignes.filter((l) => l.etat === "pret" && !l.reportee);
+
+/** Un bloc se présente en « Dépôt » sur papier quand sa fiche règle des pièces sans rien à saisir. */
+export const blocDepot = (b: Pick<BlocChaine, "badges">) => b.badges.depot && !b.badges.saisie;
+
+/**
+ * La liste imprimée (PDF et impression de la page) : les blocs « Saisie » avec les colonnes d'avant, les blocs
+ * « Dépôt » avec Client, Équipement, Pièces (dans Miya ou « manque ») et Fait. Jamais de n° de sécurité sociale.
+ */
+export function groupesPourPapier(blocs: readonly Pick<BlocChaine, "portail" | "badges" | "lignes">[]): GroupeAFacturer[] {
+  return blocs.map((b) => ({
+    plateforme: b.portail, ...(blocDepot(b) ? { depot: true } : {}),
+    lignes: b.lignes.map((l) => ({
+      factureId: l.factureId, dossierId: l.dossierId, client: l.client, naissance: l.naissance, numero: l.numero,
+      accord: l.papier.accord, delivrance: l.papier.delivrance, montant: l.papier.montant,
+      depot: { equipement: l.equipement, pieces: l.pieces.map((p) => ({ libelle: `${p.libelle}${p.enPlus ? " (en plus)" : ""}`, ok: !!p.document })) },
+    })),
+  }));
+}
