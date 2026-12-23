@@ -60,11 +60,18 @@ export function nomDuClient(client: { nom?: string | null; prenom?: string | nul
   return t ? t.slice(0, 60).trim() : "CLIENT";
 }
 
-/** LUNETTES ou LENTILLES d'après le type du dossier (« Renouvellement adapté (RA) » : lunettes) ; inconnu : null. */
-export function equipementDuDossier(type: unknown): "LUNETTES" | "LENTILLES" | null {
+/**
+ * LUNETTES ou LENTILLES d'après l'équipement de la vente quand il est connu (champs.vente.equipement), sinon d'après le
+ * type du dossier : « Lentilles » ; « Lunettes », « Renouvellement adapté (RA) », « Dérogation » (une dérogation est
+ * toujours une vente de lunettes), « Deuxième paire » et « Solaire » : lunettes. Inconnu (« Autre ») : null.
+ */
+export function equipementDuDossier(type: unknown, equipementVente?: unknown): "LUNETTES" | "LENTILLES" | null {
+  const e = comparable(equipementVente).trim();
+  if (e === "lentilles") return "LENTILLES";
+  if (e === "lunettes") return "LUNETTES";
   const t = comparable(type).trim();
   if (t === "lentilles") return "LENTILLES";
-  if (t === "lunettes" || t.startsWith("renouvellement adapte")) return "LUNETTES";
+  if (t === "lunettes" || /^renouvellement (adapte|avec adaptation)|^derogation\b|^deuxieme paire\b|^solaires?\b/.test(t)) return "LUNETTES";
   return null;
 }
 
@@ -139,9 +146,16 @@ export function nomLibre(nom: string, existants: readonly (string | null | undef
   return `${base} (${Date.now()})${ext}`;
 }
 
+/** Un refus ou un rejet (« refus », « refusé », « refusée », « rejet », « rejetée »…) : jamais un accord. */
+const REFUS = /\brefus(e|ee|es|ees)?\b|\brejet(e|ee|es|ees)?\b/;
+/** Une demande ou un accusé de dépôt de prise en charge. */
+const DEMANDE = /\bdemande (de )?(pec|prise en charge)\b|\baccuse (de )?(depot|reception)\b/;
+
 /**
- * Le genre d'un document d'après son nom (anciens noms et nouveaux noms), ou null. Une facture reste une facture
- * même si son nom contient « PEC » ; « ORDOS » est une ordonnance ; un refus ou une demande n'est pas un accord.
+ * Le genre d'un document DÉJÀ ENREGISTRÉ d'après son nom (anciens noms et nouveaux noms), ou null : sert à le classer
+ * dans la fiche (règle large, comme avant le 23/12 : « PEC » ou « prise en charge » seuls font un accord). Une facture
+ * reste une facture même si son nom contient « PEC » ; « ORDOS » est une ordonnance ; un refus (« refusée » compris) ou
+ * une demande n'est pas un accord. Pour NOMMER un nouveau document, voir genreAffirmeParLeNom (règle stricte).
  */
 export function genreDuNom(nom: unknown): GenreDocument | null {
   const n = comparable(nom);
@@ -149,8 +163,8 @@ export function genreDuNom(nom: unknown): GenreDocument | null {
   return /fiche[ -]?atelier/.test(n) ? "fiche_atelier"
     : /\bdevis\b/.test(n) ? (signe ? "devis_signe" : "devis")
     : /\bfactures?\b/.test(n) ? "facture"
-    : /\brefus\b/.test(n) ? "refus_pec"
-    : /\bdemande (de )?(pec|prise en charge)\b|\baccuse (de )?(depot|reception)\b/.test(n) ? "demande_pec"
+    : REFUS.test(n) ? "refus_pec"
+    : DEMANDE.test(n) ? "demande_pec"
     : /\baccord\b|\bpec\b|prise en charge/.test(n) ? "accord_pec"
     : /ordonnance|\bordos?\b|prescri/.test(n) ? "ordonnance"
     : /vitale|attestation/.test(n) ? "attestation_vitale"
@@ -158,6 +172,44 @@ export function genreDuNom(nom: unknown): GenreDocument | null {
     : /\bbons? de commande\b/.test(n) ? "bon_commande"
     : /\bmandat\b/.test(n) ? "mandat"
     : null;
+}
+
+/**
+ * Le genre qu'un nom de fichier AFFIRME, pour nommer un nouveau document (téléchargement du robot, pièce jointe
+ * d'e-mail, scan, pièce déposée en « Autre »), ou null (le document sera « DOCUMENT ») : jamais un type sans indice
+ * clair. « accord » doit être écrit (« PEC », « Réponse PEC » ou « prise en charge » seuls ne disent pas si c'est un
+ * accord) ; un refus passe avant ; une attestation n'est « Vitale » que si le nom le dit (« Attestation C2S » : non) ;
+ * une carte mutuelle doit être dite « carte » (ou tiers payant), pas seulement « mutuelle » (un courrier de mutuelle).
+ */
+export function genreAffirmeParLeNom(nom: unknown): GenreDocument | null {
+  // Tirets et points lus comme des espaces (« carte-mutuelle.jpg », « bon-de-commande.pdf »)
+  const n = comparable(nom).replace(/[-.]+/g, " ");
+  const signe = /\bsigne(e|s|es)?\b/.test(n);
+  return /fiche[ -]?atelier/.test(n) ? "fiche_atelier"
+    : /\bdevis\b/.test(n) ? (signe ? "devis_signe" : "devis")
+    : /\bfactures?\b/.test(n) ? "facture"
+    : REFUS.test(n) ? "refus_pec"
+    : DEMANDE.test(n) ? "demande_pec"
+    : /\baccord(e|ee|es|ees|s)?\b/.test(n) ? "accord_pec"
+    : /ordonnance|\bordos?\b|prescri/.test(n) ? "ordonnance"
+    : /\bvitale\b/.test(n) ? "attestation_vitale"
+    : /\bcartes? (de |d')?(mutuelle|tiers ?payant)\b|\btiers ?payant\b/.test(n) ? "carte_mutuelle"
+    : /\bbons? de commande\b/.test(n) ? "bon_commande"
+    : /\bmandat\b/.test(n) ? "mandat"
+    : null;
+}
+
+/** Un nom écrit par Miya depuis le 23/12 : « NOM PRENOM TYPE [LUNETTES|LENTILLES] ANNEE[ (2)].ext ». */
+export const NOM_CLAIR = /^[A-Z0-9][A-Z0-9 -]* (19|20)\d\d( \(\d+\))?(\.[a-z0-9]{1,5})?$/;
+
+/**
+ * Ce nom clair dit-il ce type de pièce ? (« MARTIN SOPHIE ATTESTATION C2S LUNETTES 2026.pdf » dit « Attestation
+ * C2S » : le TYPE est juste avant l'équipement et l'année.) Faux pour un nom qui n'est pas un nom clair.
+ */
+export function nomClairDit(nom: unknown, typePiece: unknown): boolean {
+  const n = String(nom ?? "").trim(), t = majuscules(typePiece);
+  if (!t || !NOM_CLAIR.test(n)) return false;
+  return new RegExp(`(^| )${t}( LUNETTES| LENTILLES)? (19|20)\\d\\d( \\(\\d+\\))?(\\.[a-z0-9]{1,5})?$`).test(n);
 }
 
 /**
@@ -185,6 +237,51 @@ export function sujetDuTypePiece(label: unknown): SujetNom {
   return genre ? { genre } : { genre: "autre", type: brut };
 }
 
+/**
+ * Le sujet du nom d'une pièce déposée par l'opticienne : le type qu'elle a choisi ; « Autre » : ce que le nom du
+ * fichier affirme (« Facture_5409.pdf » reste une facture, « Courrier PEC refusée.pdf » un refus), sinon DOCUMENT.
+ */
+export function sujetDuDepot(typeChoisi: unknown, nomFichier: unknown): SujetNom {
+  const n = comparable(typeChoisi).trim();
+  return !n || n === "autre" ? { genre: genreAffirmeParLeNom(nomFichier) ?? "autre" } : sujetDuTypePiece(typeChoisi);
+}
+
+/**
+ * Le genre d'un fichier lu par l'assistant « Lire une ordonnance » : ce que son nom affirme ; sans indice, une
+ * ordonnance seulement s'il est seul (dépôt groupé « ordonnance, carte mutuelle… » : les autres restent DOCUMENT).
+ */
+export function genreDuFichierLu(nomFichier: unknown, seul: boolean): GenreDocument {
+  return genreAffirmeParLeNom(nomFichier) ?? (seul ? "ordonnance" : "autre");
+}
+
+/** Les types proposés pour une pièce dans l'onglet Documents d'un dossier (components/PiecesJointes.tsx). */
+export type TypePieceDossier = "Ordonnance" | "Carte mutuelle" | "Attestation Vitale" | "Devis signé" | "Accord PEC" | "Facture" | "Autre";
+
+const TYPE_PROPOSE: Partial<Record<GenreDocument, TypePieceDossier>> = {
+  ordonnance: "Ordonnance", carte_mutuelle: "Carte mutuelle", attestation_vitale: "Attestation Vitale",
+  devis: "Devis signé", devis_signe: "Devis signé", accord_pec: "Accord PEC", facture: "Facture",
+  refus_pec: "Autre", demande_pec: "Autre", bon_commande: "Autre", mandat: "Autre", fiche_atelier: "Autre",
+};
+
+/**
+ * Le type proposé pour un fichier ajouté dans l'onglet Documents (l'opticienne peut le changer) : d'après ce que le
+ * nom affirme (« Facture_5409.pdf » : Facture ; « MARTIN SOPHIE ORDOS LUNETTES 2026.jpg » : Ordonnance), sinon quelques
+ * indices simples ; « PEC », « prise en charge » ou « attestation » seuls : Autre ; le premier fichier inconnu :
+ * Ordonnance, les suivants : Autre.
+ */
+export function typeProposePourFichier(nom: string, dejaOrdonnance: boolean): TypePieceDossier {
+  const connu = genreAffirmeParLeNom(nom);
+  if (connu && TYPE_PROPOSE[connu]) return TYPE_PROPOSE[connu];
+  const n = nom.toLowerCase();
+  if (/ordo|prescri/.test(n)) return "Ordonnance";
+  if (/mutuel|tiers|carte/.test(n)) return "Carte mutuelle";
+  if (/vitale/.test(n)) return "Attestation Vitale";
+  if (/devis/.test(n)) return "Devis signé";
+  if (/accord/.test(n)) return "Accord PEC";
+  if (/pec|prise.en.charge|attest/.test(n)) return "Autre";
+  return dejaOrdonnance ? "Autre" : "Ordonnance";
+}
+
 /** Ce que Miya sait du dossier pour nommer un document. */
 export type ContexteNom = {
   client: string; equipement: "LUNETTES" | "LENTILLES" | null;
@@ -206,7 +303,7 @@ export function contexteNom(dossier: { titre?: string | null; type?: string | nu
   const fiche = objet(objet(champs.vente).fiche);
   return {
     client: nomDuClient(client, dossier?.titre ?? null),
-    equipement: equipementDuDossier(dossier?.type),
+    equipement: equipementDuDossier(dossier?.type, objet(champs.vente).equipement),
     annees: {
       accord: anneeDe(champs.date_accord) ?? anneeDe(objet(fiche.accord).date),
       facture: anneeDe(champs.date_facture) ?? anneeDe(objet(fiche.facture).date),

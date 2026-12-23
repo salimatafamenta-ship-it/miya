@@ -8,7 +8,7 @@ import { getAgent, ROUTEUR_SCHEMA, ROUTEUR_SYSTEM, SYSTEM_COMMUN } from "./defin
 import type { Contexte } from "./types";
 import { missionDemo, missionsApresAgent } from "@/lib/missions";
 import { inscrireUtilisation, rangerDocumentNomme } from "@/lib/documents-rangement";
-import { genreDuNom } from "@/lib/nom-document";
+import { genreAffirmeParLeNom } from "@/lib/nom-document";
 import { utilisation } from "@/lib/utilisations-document";
 import { creerTache } from "@/lib/taches-ecriture";
 import { verifierOperationVente } from "@/lib/vente-garde";
@@ -205,8 +205,9 @@ async function dossierPour(db: SupabaseClient, ownerId: string, nom: string | nu
 }
 
 /**
- * Conserve scans, photos et pièces jointes dans le stockage privé + le dossier, sous un nom clair (genre lu dans le nom
- * d'origine, sinon DOCUMENT : jamais un type affirmé sans indice). Un fichier identique déjà dans le dossier n'est pas
+ * Conserve scans, photos et pièces jointes dans le stockage privé + le dossier, sous un nom clair (genre que le nom
+ * d'origine affirme, sinon DOCUMENT : jamais un type sans indice ; « Courrier PEC refusée.pdf » : REFUS PEC,
+ * « Reponse_PEC.pdf » : DOCUMENT). Un fichier identique déjà dans le dossier n'est pas
  * recréé. « lu » : le titre de l'assistant qui vient de lire ces fichiers (inscription « Lu par Miya »).
  */
 export async function conserverFichiers(
@@ -217,7 +218,7 @@ export async function conserverFichiers(
   for (const f of fichiers) {
     const doc = await rangerDocumentNomme(db, {
       ownerId, dossierId, contenu: Buffer.from(f.base64, "base64"), mime: f.type || "application/octet-stream", nomOrigine: f.nom, source,
-      sujet: { genre: genreDuNom(f.nom) ?? "autre" }, utilisation: o.lu ? utilisation("lu", { missionTitre: o.lu }) : null,
+      sujet: { genre: genreAffirmeParLeNom(f.nom) ?? "autre" }, utilisation: o.lu ? utilisation("lu", { missionTitre: o.lu }) : null,
     });
     if (doc && !ids.includes(doc.id)) ids.push(doc.id);
   }

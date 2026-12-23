@@ -5,6 +5,7 @@ import { COUVERTURES, EQUIPEMENTS_VENTE, RESPONSABLES_VERRES, SUITES_APRES_ACCOR
 import { cleExigence, DOCS_DEPART, INFOS_DEPART } from "./points-depart";
 import { choixDepart, etapeDuChoix, etapeDuDepart, PREFIXE_POINT, type ChoixPropose } from "./departs";
 import { nomQuestion } from "./formulaire-vente";
+import { estGenreDocument, genreDuNom, libelleGenre, NOM_CLAIR, nomClairDit, sujetDuTypePiece } from "./nom-document";
 
 /** Valeurs du formulaire « Nouvelle vente » par nom d'envoi (« nom », « mutuelle », « equipements »…). */
 export type ValeursDossier = Record<string, string | string[]>;
@@ -157,12 +158,28 @@ export function completerFormulaire(form: FormData, valeurs: ValeursDossier, vis
   return repris;
 }
 
-/** Le type des pièces déjà rangées dans le dossier, lu dans leur nom (« Carte mutuelle - carte.pdf »). */
-export function typesDesDocuments(noms: readonly string[]): string[] {
-  const connus = new Set<string>([...TYPES_PIECE_VENTE, ...DOCS_DEPART, "Ordonnance"]);
-  return [...new Set(noms.flatMap((n) => {
+/**
+ * Le type des pièces déjà rangées dans le dossier : ancien nom « Carte mutuelle - carte.pdf » (le type choisi écrit
+ * devant), genre enregistré (documents rangés depuis le 23/12), sinon nom clair « MARTIN SOPHIE CARTE MUTUELLE LUNETTES
+ * 2026.jpg » (genre ou type libre « ATTESTATION C2S » écrit dans le nom). Un nom quelconque (« photo.jpg ») ne compte pas.
+ */
+export function typesDesDocuments(docs: readonly (string | { nom: string; genre?: string | null })[]): string[] {
+  const connus = [...new Set<string>([...TYPES_PIECE_VENTE, ...DOCS_DEPART, "Ordonnance"])];
+  // Les types qui ne sont pas un genre de la table : écrits tels quels dans le nom (« ATTESTATION C2S », « DECOMPTE »)
+  const libres = connus.filter((t) => t !== "Autre" && sujetDuTypePiece(t).genre === "autre");
+  return [...new Set(docs.flatMap((d) => {
+    const n = typeof d === "string" ? d : String(d.nom ?? "");
+    const enregistre = typeof d === "string" ? null : d.genre ?? null;
     const t = n.split(" - ")[0]?.trim() ?? "";
-    return n.includes(" - ") && connus.has(t) ? [t] : [];
+    if (n.includes(" - ") && connus.includes(t)) return [t];
+    const genre = estGenreDocument(enregistre) ? enregistre : null;
+    const clair = NOM_CLAIR.test(n.trim());
+    if (clair && (!genre || genre === "autre")) {
+      const libre = libres.find((x) => nomClairDit(n, x));
+      if (libre) return [libre];
+    }
+    const libelle = libelleGenre(genre ?? (clair ? genreDuNom(n) : null));
+    return libelle && connus.includes(libelle) ? [libelle] : [];
   }))];
 }
 

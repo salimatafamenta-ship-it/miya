@@ -2,9 +2,10 @@
 import { FileText, Upload, X } from "lucide-react";
 
 import { useEffect, useRef, useState } from "react";
-import { genreDuNom, type GenreDocument } from "@/lib/nom-document";
+import { typeProposePourFichier, type TypePieceDossier } from "@/lib/nom-document";
 
-export const TYPES_PIECE = ["Ordonnance", "Carte mutuelle", "Attestation Vitale", "Devis signé", "Accord PEC", "Autre"] as const;
+// « Facture » : une facture ajoutée dans l'onglet Documents reste reconnue comme la facture (nom et genre « facture »)
+export const TYPES_PIECE = ["Ordonnance", "Carte mutuelle", "Attestation Vitale", "Devis signé", "Accord PEC", "Facture", "Autre"] as const satisfies readonly TypePieceDossier[];
 
 type Piece = { id: string; fichier: File; type: string; apercu: string };
 
@@ -31,24 +32,11 @@ async function alleger(f: File): Promise<File> {
 
 const taille = (o: number) => (o > 1024 * 1024 ? `${(o / 1024 / 1024).toFixed(1)} Mo` : `${Math.max(1, Math.round(o / 1024))} Ko`);
 
-/** Type proposé pour un fichier déjà nommé par Miya (« MARTIN SOPHIE ORDOS LUNETTES 2026.jpg ») : d'après son genre. */
-const TYPE_DU_GENRE: Partial<Record<GenreDocument, (typeof TYPES_PIECE)[number]>> = {
-  ordonnance: "Ordonnance", carte_mutuelle: "Carte mutuelle", attestation_vitale: "Attestation Vitale",
-  devis: "Devis signé", devis_signe: "Devis signé", accord_pec: "Accord PEC",
-  facture: "Autre", refus_pec: "Autre", demande_pec: "Autre", bon_commande: "Autre", mandat: "Autre", fiche_atelier: "Autre",
-};
-
-function typeParDefaut(nom: string, dejaOrdonnance: boolean) {
-  const connu = genreDuNom(nom);
-  if (connu && TYPE_DU_GENRE[connu]) return TYPE_DU_GENRE[connu];
-  const n = nom.toLowerCase();
-  if (/ordo|prescri/.test(n)) return "Ordonnance";
-  if (/mutuel|tiers|carte/.test(n)) return "Carte mutuelle";
-  if (/vitale|attest/.test(n)) return "Attestation Vitale";
-  if (/devis/.test(n)) return "Devis signé";
-  if (/accord|pec/.test(n)) return "Accord PEC";
-  return dejaOrdonnance ? "Autre" : "Ordonnance";
-}
+/**
+ * Type proposé d'après ce que le nom du fichier affirme (« Facture_5409.pdf » : Facture ; « MARTIN SOPHIE ORDOS
+ * LUNETTES 2026.jpg » : Ordonnance) ; « PEC » ou « attestation » seuls : Autre (lib/nom-document.ts).
+ */
+const typeParDefaut = (nom: string, dejaOrdonnance: boolean): string => typeProposePourFichier(nom, dejaOrdonnance);
 
 /**
  * Pièces jointes à ajouter en plusieurs fois : aperçu, type de chaque pièce, retrait avant l'envoi.

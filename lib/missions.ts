@@ -10,20 +10,26 @@ import { choisirAcces, marquerNonUtilises, reponsesDesFiches, siteNomme, type Ac
 import { preparerFacture } from "@/lib/facture-emission";
 import { regleeEnregistree } from "@/lib/fiche-dossier";
 import { rangerDocumentNomme, type DocumentRange } from "@/lib/documents-rangement";
-import { genreDuNom, sujetDuTypePiece, type SujetNom } from "@/lib/nom-document";
+import { anneeDe, genreAffirmeParLeNom, genreDuFichierLu, sujetDuTypePiece, type SujetNom } from "@/lib/nom-document";
 import { utilisation as entreeUtilisation, type Utilisation } from "@/lib/utilisations-document";
 import { blocAutorisations, gardeMission, messageDejaEnCours, messagePecDejaEnvoyee, missionMemeOperation, operationDuType, pecDejaEnvoyee, STATUTS_EN_COURS } from "@/lib/garde-mission";
 
 type TypeAcces = "logiciel" | "portail_mutuelle" | "verrier";
 
-/** Ce qui nomme un document rangé : son genre (TYPE du nom), l'équipement s'il est dit, ce que Miya en a fait. */
-export type NommageDocument = { sujet?: SujetNom; equipement?: "LUNETTES" | "LENTILLES" | null; utilisation?: Utilisation | null };
+/**
+ * Ce qui nomme un document rangé : son genre (TYPE du nom), l'équipement s'il est dit, l'année du document si elle est
+ * lue (date de l'ordonnance), ce que Miya en a fait ; corriger : dépôt de l'opticienne avec un type choisi (un fichier
+ * identique déjà dans le dossier prend ce type).
+ */
+export type NommageDocument = {
+  sujet?: SujetNom; equipement?: "LUNETTES" | "LENTILLES" | null; annee?: number | null; utilisation?: Utilisation | null; corriger?: boolean;
+};
 
 /**
  * Range un fichier (généré ou scanné) dans le stockage privé et le dossier client, sous son nom clair
  * (« MARTIN SOPHIE DEVIS LUNETTES 2026.pdf », lib/nom-document.ts). Un fichier identique déjà dans le dossier n'est
- * pas recréé : son identifiant est rendu (`existant`). Sans genre donné, le genre est lu dans le nom d'origine
- * (« Facture 1234.pdf »), sinon DOCUMENT.
+ * pas recréé : son identifiant est rendu (`existant`). Sans genre donné, le genre que le nom d'origine affirme
+ * (« Facture 1234.pdf »), sinon DOCUMENT : jamais un type sans indice.
  */
 export async function rangerDocumentDetail(
   db: SupabaseClient, ownerId: string, dossierId: string | null,
@@ -31,7 +37,8 @@ export async function rangerDocumentDetail(
 ): Promise<DocumentRange | null> {
   return rangerDocumentNomme(db, {
     ownerId, dossierId, contenu: f.contenu, mime: f.type, nomOrigine: f.nom, source, temporaire,
-    sujet: nommage.sujet ?? { genre: genreDuNom(f.nom) ?? "autre" }, equipement: nommage.equipement ?? null, utilisation: nommage.utilisation ?? null,
+    sujet: nommage.sujet ?? { genre: genreAffirmeParLeNom(f.nom) ?? "autre" }, equipement: nommage.equipement ?? null,
+    annee: nommage.annee ?? null, utilisation: nommage.utilisation ?? null, corriger: nommage.corriger ?? false,
   });
 }
 
@@ -334,11 +341,15 @@ export async function missionsApresAgent(db: SupabaseClient, ownerId: string, ct
   // Ordonnance : déposée dans le logiciel puis supprimée de la plateforme
   if (ctx.contientOrdonnance && ctx.fichiers.length) {
     const ids: string[] = [];
+    // Année de l'ordonnance lue par l'assistant (sinon l'année du jour)
+    const anneeOrdonnance = anneeDe(o.date_ordonnance);
     for (const f of ctx.fichiers) {
-      // Lue par l'assistant : nommée ORDOS et inscrite « Lu par Miya »
+      // Lu par l'assistant et inscrit « Lu par Miya ». Nommé d'après ce que dit le nom du fichier ; sans indice, ORDOS
+      // seulement s'il est seul (dépôt groupé « ordonnance, carte mutuelle… » : les autres restent DOCUMENT)
+      const genre = genreDuFichierLu(f.nom, ctx.fichiers.length === 1);
       const id = await rangerDocument(db, ownerId, dossierId,
         { nom: f.nom, type: f.type, contenu: Buffer.from(f.base64, "base64") }, "scan", true,
-        { sujet: { genre: "ordonnance" }, utilisation: entreeUtilisation("lu") });
+        { sujet: { genre }, annee: genre === "ordonnance" ? anneeOrdonnance : null, utilisation: entreeUtilisation("lu") });
       if (id && !ids.includes(id)) ids.push(id);
     }
     if (ids.length) {

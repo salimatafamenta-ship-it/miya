@@ -56,14 +56,21 @@ export async function nomsDuDossier(db: SupabaseClient, ownerId: string, dossier
   }
 }
 
+/** Un document déjà dans le dossier, avec ce qui peut être corrigé quand l'opticienne le redépose. */
+export type DocumentExistant = { id: string; nom: string; genre: string | null; temporaire: boolean; nomOrigine: string | null };
+
 /** Le document déjà dans ce dossier avec la même empreinte, ou null (colonne absente : null, on ne sait pas). */
-export async function documentIdentique(db: SupabaseClient, ownerId: string, dossierId: string | null, empreinte: string): Promise<{ id: string; nom: string } | null> {
+export async function documentIdentique(db: SupabaseClient, ownerId: string, dossierId: string | null, empreinte: string): Promise<DocumentExistant | null> {
   if (!dossierId) return null;
   try {
-    const { data, error } = await db.from("documents").select("id, nom").eq("owner_id", ownerId).eq("dossier_id", dossierId)
+    const { data, error } = await db.from("documents").select("id, nom, genre, temporaire, nom_origine").eq("owner_id", ownerId).eq("dossier_id", dossierId)
       .eq("empreinte", empreinte).order("created_at", { ascending: true }).limit(1);
     if (error || !Array.isArray(data) || !data.length) return null;
-    return { id: String(data[0].id), nom: String(data[0].nom ?? "") };
+    const d = data[0] as Record<string, unknown>;
+    return {
+      id: String(d.id), nom: String(d.nom ?? ""), genre: typeof d.genre === "string" ? d.genre : null,
+      temporaire: d.temporaire === true, nomOrigine: typeof d.nom_origine === "string" ? d.nom_origine : null,
+    };
   } catch {
     return null;
   }
@@ -92,28 +99,62 @@ export async function inscrireUtilisation(db: SupabaseClient, ownerId: string, d
   return false;
 }
 
-export type DocumentRange = { id: string; nom: string; existant: boolean; empreinte: string };
+/** corrige : document déjà là, dont le type (et le caractère temporaire) vient d'être corrigé par l'opticienne. */
+export type DocumentRange = { id: string; nom: string; existant: boolean; empreinte: string; corrige?: boolean };
+
+type OptionsRangement = {
+  ownerId: string; dossierId: string | null; contenu: Buffer; mime: string; nomOrigine: string;
+  source: string; temporaire?: boolean; sujet: SujetNom; equipement?: "LUNETTES" | "LENTILLES" | null;
+  /** Année du document quand elle est lue ailleurs (date de l'ordonnance lue par l'assistant). */
+  annee?: number | null;
+  utilisation?: Utilisation | null; contexte?: ContexteNom; existants?: readonly string[];
+  /**
+   * Dépôt par l'opticienne avec un type choisi : un fichier identique déjà dans le dossier prend ce type (genre, nom
+   * et caractère temporaire de l'ordonnance), au lieu de garder l'ancien. Jamais pour le robot ni les assistants.
+   */
+  corriger?: boolean;
+};
+
+/**
+ * Le fichier redéposé par l'opticienne est déjà dans le dossier sous un autre type (ou l'ordonnance n'y est pas
+ * temporaire) : la ligne existante prend le genre choisi, le nom qui va avec (sans collision) et le caractère
+ * temporaire, seulement si elle porte encore le nom lu (garde) et appartient au magasin. Rend le nom, ou null.
+ */
+async function corrigerExistant(db: SupabaseClient, o: OptionsRangement, deja: DocumentExistant): Promise<string | null> {
+  const genreChange = deja.genre !== o.sujet.genre;
+  const temporaire = !!o.temporaire;
+  if (!genreChange && deja.temporaire === temporaire) return null;
+  let nom = deja.nom;
+  if (genreChange) {
+    const contexte = o.contexte ?? await lireContexteNom(db, o.ownerId, o.dossierId);
+    const autres = (await nomsDuDossier(db, o.ownerId, o.dossierId)).filter((n) => n.toLowerCase() !== deja.nom.toLowerCase());
+    nom = nomPourDocument(contexte, o.sujet, { nomOrigine: deja.nomOrigine || o.nomOrigine, mime: o.mime, existants: autres, equipement: o.equipement ?? null, annee: o.annee ?? null });
+  }
+  // Plus temporaire : la date de suppression éventuelle (ordonnance gardée 5 jours) ne vaut plus
+  const valeurs: Record<string, unknown> = { nom, genre: o.sujet.genre, temporaire, ...(temporaire ? {} : { expire_le: null }) };
+  const { data, error } = await db.from("documents").update(valeurs).eq("id", deja.id).eq("owner_id", o.ownerId).eq("nom", deja.nom).select("id");
+  return !error && Array.isArray(data) && data.length ? nom : null;
+}
 
 /**
  * Range un fichier dans le stockage privé et le dossier, sous son nom clair. Un fichier identique déjà dans le dossier :
- * rien n'est créé ni envoyé, son identifiant est rendu (`existant`), l'utilisation éventuelle y est inscrite.
+ * rien n'est créé ni envoyé, son identifiant est rendu (`existant`), l'utilisation éventuelle y est inscrite ; redéposé
+ * par l'opticienne sous un autre type (`corriger`), il prend ce type (`corrige`).
  * « contexte » et « existants » peuvent être donnés s'ils sont déjà lus (robot : une lecture par mission).
+ * Le chemin du stockage garde le nom d'origine du fichier (trace gardée même avant la migration qui ajoute nom_origine).
  */
-export async function rangerDocumentNomme(db: SupabaseClient, o: {
-  ownerId: string; dossierId: string | null; contenu: Buffer; mime: string; nomOrigine: string;
-  source: string; temporaire?: boolean; sujet: SujetNom; equipement?: "LUNETTES" | "LENTILLES" | null;
-  utilisation?: Utilisation | null; contexte?: ContexteNom; existants?: readonly string[];
-}): Promise<DocumentRange | null> {
+export async function rangerDocumentNomme(db: SupabaseClient, o: OptionsRangement): Promise<DocumentRange | null> {
   const empreinte = empreinteDe(o.contenu);
   const deja = await documentIdentique(db, o.ownerId, o.dossierId, empreinte);
   if (deja) {
     if (o.utilisation) await inscrireUtilisation(db, o.ownerId, deja.id, o.utilisation);
-    return { ...deja, existant: true, empreinte };
+    const corrige = o.corriger ? await corrigerExistant(db, o, deja).catch(() => null) : null;
+    return { id: deja.id, nom: corrige ?? deja.nom, existant: true, empreinte, ...(corrige ? { corrige: true } : {}) };
   }
   const contexte = o.contexte ?? await lireContexteNom(db, o.ownerId, o.dossierId);
   const existants = o.existants ?? await nomsDuDossier(db, o.ownerId, o.dossierId);
-  const nom = nomPourDocument(contexte, o.sujet, { nomOrigine: o.nomOrigine, mime: o.mime, existants, equipement: o.equipement ?? null });
-  const chemin = `${o.ownerId}/${randomUUID()}-${cheminSur(nom)}`;
+  const nom = nomPourDocument(contexte, o.sujet, { nomOrigine: o.nomOrigine, mime: o.mime, existants, equipement: o.equipement ?? null, annee: o.annee ?? null });
+  const chemin = `${o.ownerId}/${randomUUID()}-${cheminSur(String(o.nomOrigine ?? "").trim() || nom)}`;
   const { error } = await db.storage.from("documents").upload(chemin, o.contenu, { contentType: o.mime || "application/octet-stream" });
   if (error) return null;
   const base = { owner_id: o.ownerId, dossier_id: o.dossierId, nom, type: o.mime, chemin, source: o.source, temporaire: !!o.temporaire };
