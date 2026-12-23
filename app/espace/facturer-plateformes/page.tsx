@@ -1,12 +1,12 @@
 import "./facturer-plateformes.css";
 import Link from "next/link";
-import { ChevronRight, Download, ExternalLink } from "lucide-react";
+import { ChevronRight, Download, ExternalLink, FileText, Glasses, Receipt, ShieldCheck } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { jourParis } from "@/lib/facture-logiciel";
 import { confirmerFacturesEmises } from "@/lib/facture-emission";
 import { accesDuMagasin } from "@/lib/acces-magasin";
-import { lireAFacturer } from "@/lib/liste-facturer-plateformes-serveur";
-import { adressePlateforme, dateFr, montantFr } from "@/lib/liste-facturer-plateformes";
+import { documentsAFacturer, lireAFacturer, type DocumentsAvecLiens } from "@/lib/liste-facturer-plateformes-serveur";
+import { adressePlateforme, dateFr, infoBulleDocument, montantFr } from "@/lib/liste-facturer-plateformes";
 import { marquerFactureeSurPlateforme } from "../dossiers/[id]/facture-actions";
 import { BoutonImprimer } from "./BoutonImprimer";
 import { BoutonFactureSurPlateforme } from "./BoutonFactureSurPlateforme";
@@ -15,7 +15,8 @@ import { BoutonFactureSurPlateforme } from "./BoutonFactureSurPlateforme";
  * « À facturer sur les plateformes » : les factures faites dans le logiciel du magasin que l'opticien doit encore
  * facturer lui-même sur le site d'une plateforme (Mercer Pro Santé…) ou sur le portail d'une mutuelle (Ociane Matmut…),
  * regroupées par plateforme. À télécharger en PDF ou à imprimer ; « Facturé sur <Plateforme> » sur chaque ligne une
- * fois fait. Magasin connecté seulement.
+ * fois fait. Magasin connecté seulement. Sur chaque ligne (écran seulement), un petit rond par document télécharge
+ * l'accord de prise en charge, la facture et l'ordonnance du dossier quand ils sont dans Miya.
  */
 export default async function FacturerPlateformes() {
   const { supabase, user } = await requireUser();
@@ -28,6 +29,8 @@ export default async function FacturerPlateformes() {
     // Adresse des sites seulement : ni identifiant ni mot de passe ne sortent de cette lecture
     accesDuMagasin(user.id).catch(() => []),
   ]);
+  // Accord, facture et ordonnance de chaque ligne : une seule lecture des documents de la page, liens signés courts
+  const documents = groupes?.length ? await documentsAFacturer(supabase, user.id, groupes).catch(() => null) : new Map<string, DocumentsAvecLiens>();
   const aujourdhui = jourParis(new Date());
   const total = (groupes ?? []).reduce((s, g) => s + g.lignes.length, 0);
 
@@ -51,7 +54,10 @@ export default async function FacturerPlateformes() {
           <p className="muted">Quand une facture est faite dans le logiciel et que c’est vous qui la facturez sur la plateforme ou sur le portail de la mutuelle (par exemple Mercer Pro Santé ou Ociane Matmut), elle apparaît ici.</p>
           <Link href="/espace/dossiers" className="btn secondaire">Voir les dossiers</Link>
         </section>
-        : groupes.map((g) => {
+        : <>{!documents && <p className="notice attention pas-imprime" role="status">
+          <span className="notice-texte">Les documents des dossiers n’ont pas pu être lus : rechargez la page dans un instant pour les télécharger.</span>
+        </p>}
+        {groupes.map((g) => {
           const site = adressePlateforme(g.plateforme, acces);
           return <section key={g.plateforme} className="carte facturer-groupe" aria-label={`À facturer sur ${g.plateforme}`}>
             <div className="section-tete">
@@ -63,6 +69,7 @@ export default async function FacturerPlateformes() {
                 <tr>
                   <th scope="col">Client</th><th scope="col">Naissance</th><th scope="col">N° d’accord</th><th scope="col">Délivrance</th>
                   <th scope="col">N° de facture</th><th scope="col" className="montant">Montant</th><th scope="col" className="fait">Fait</th>
+                  <th scope="col" className="pas-imprime">Documents</th>
                   <th scope="col" className="pas-imprime"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
@@ -75,6 +82,7 @@ export default async function FacturerPlateformes() {
                   <td data-label="N° de facture">{l.numero}</td>
                   <td data-label="Montant" className={`montant${l.montant == null ? " valeur-absente" : ""}`}>{l.montant == null ? "non relevé" : montantFr(l.montant)}</td>
                   <td data-label="Fait" className="fait"><span className="case-papier" aria-label="À cocher sur papier" /></td>
+                  <td data-label="Documents" className="pas-imprime"><DocumentsDeLaLigne documents={documents?.get(l.factureId)} client={l.client} /></td>
                   <td data-label="" className="pas-imprime facturer-ligne-actions">
                     <BoutonFactureSurPlateforme action={marquerFactureeSurPlateforme.bind(null, l.dossierId, l.factureId)} plateforme={g.plateforme}
                       client={l.client} numero={l.numero} date={aujourdhui} dateAffichee={dateFr(aujourdhui)} />
@@ -84,8 +92,43 @@ export default async function FacturerPlateformes() {
               </tbody>
             </table>
           </section>;
-        })}
-      {total > 0 && <p className="muted pas-imprime">« Facturé sur … » enregistre la date du jour ; pour une autre date, utilisez le bouton du dossier.</p>}
+        })}</>}
+      {total > 0 && <p className="muted pas-imprime">« Facturé sur … » enregistre la date du jour ; pour une autre date, utilisez le bouton du dossier.
+        Les flèches téléchargent l’accord, la facture et l’ordonnance du dossier ; les liens restent valables 30 minutes, rechargez la page au-delà.
+        « À vérifier » : le nom du fichier ne suffit pas à en être sûr, ouvrez-le avant de le déposer. « Voir le dossier » : le document est peut-être
+        dans le dossier sous un autre nom, ou ses fichiers portent un autre numéro.</p>}
     </div>
   );
+}
+
+/**
+ * L'accord de prise en charge, la facture et l'ordonnance du dossier de la ligne : un petit rond par document, avec son
+ * icône (bouclier = accord, ticket = facture, lunettes = ordonnance). Un clic le télécharge tout de suite, sans ouvrir
+ * le dossier. Rond orange : à vérifier (nom non reconnu, ou sans le numéro de la facture). Rond gris en pointillé :
+ * pas dans Miya. Le nom du fichier et la raison sont dans l'info-bulle.
+ */
+function DocumentsDeLaLigne({ documents, client }: { documents: DocumentsAvecLiens | undefined; client: string }) {
+  if (!documents) return <span className="valeur-absente">—</span>;
+  return <ul className="facturer-docs">
+    {documents.map(({ genre, document: d, manque }) => <li key={genre}>
+      {d?.lien
+        ? <a className={`facturer-doc${d.aVerifier ? " a-verifier" : ""}`} href={d.lien} download={d.nom} title={`${genre} : ${infoBulleDocument(d)}`}
+          aria-label={`Télécharger ${LIBELLE_DOCUMENT[genre] ?? genre} de ${client}${d.aVerifier ? ", à vérifier" : ""}`}>
+          <IconeDocument genre={genre} />
+        </a>
+        : <span className="facturer-doc absent" role="img" title={d ? `${genre} : « ${d.nom} », lien indisponible, rechargez la page.` : `${genre} : pas dans Miya. ${manque?.raison ?? ""}`.trim()}
+          aria-label={`${LIBELLE_DOCUMENT[genre] ?? genre} de ${client} : ${d ? "lien indisponible" : "pas dans Miya"}`}>
+          <IconeDocument genre={genre} />
+        </span>}
+    </li>)}
+  </ul>;
+}
+
+const LIBELLE_DOCUMENT: Record<string, string> = { "Accord PEC": "l'accord de prise en charge", Facture: "la facture", Ordonnance: "l'ordonnance" };
+
+/** L'icône qui dit quel document c'est, sans lire le mot : un bouclier coché pour l'accord, un ticket pour la facture, des lunettes pour l'ordonnance. */
+function IconeDocument({ genre }: { genre: string }) {
+  const g = genre.toLowerCase();
+  const Icone = g.startsWith("accord") ? ShieldCheck : g.startsWith("facture") ? Receipt : g.startsWith("ordonnance") ? Glasses : FileText;
+  return <Icone size={15} strokeWidth={1.25} aria-hidden />;
 }

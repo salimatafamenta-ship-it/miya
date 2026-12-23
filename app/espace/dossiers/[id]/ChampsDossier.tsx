@@ -9,6 +9,8 @@ import { useRouter } from "next/navigation";
 import { Pencil } from "lucide-react";
 import { enregistrerChampsDossier, type IssueChampsDossier } from "@/app/espace/actions";
 import type { TypeChampDossier } from "@/lib/champs-dossier";
+import type { MutuelleProposee } from "@/lib/mutuelles-liste";
+import { ChoixMutuelle } from "@/components/ChoixMutuelle";
 
 /** Un champ tel que la fiche le montre : valeur affichée, valeur dans la case de saisie, marque de l'opticien. */
 export type ChampVu = {
@@ -18,6 +20,8 @@ export type ChampVu = {
   saisiLe: string | null;
   /** Champ vide dont la valeur est connue ailleurs (demande, facture, suivi de la vente) : d'où vient la valeur affichée. */
   source?: string | null;
+  /** Champ « Mutuelle » en texte : la liste déroulante des mutuelles répertoriées (« Autre (l'écrire) » reste possible). */
+  mutuelles?: MutuelleProposee[];
 };
 /** Une ligne en lecture seule autour des champs (état de la demande, paires de la vente, envoi de la facture…). */
 export type LigneVue = { label: string; valeur: string; absent?: boolean; detail?: string };
@@ -33,6 +37,8 @@ const AIDE_SAISIE: Partial<Record<TypeChampDossier, string>> = { date: "JJ/MM/AA
 
 /** `depart` : la valeur montrée à l'ouverture de la saisie (elle ne bouge plus si la page se rafraîchit entre-temps). */
 function Saisie({ c, depart }: { c: ChampVu; depart: string }) {
+  // Même nom d'envoi et même valeur (le nom de la mutuelle) ; une valeur hors liste reste choisie telle quelle
+  if (c.mutuelles) return <ChoixMutuelle name={c.cle} mutuelles={c.mutuelles} depart={depart} vide="—" />;
   if (c.type === "choix" || c.type === "oui_non") {
     const options = c.type === "oui_non" ? ["Oui", "Non"] : c.options;
     return <select name={c.cle} defaultValue={depart}>

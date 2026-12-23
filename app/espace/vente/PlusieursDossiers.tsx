@@ -8,6 +8,8 @@ import { bilanLot, controlerLot, EQUIPEMENTS_LOT, formulaireDeLigne, lignesAEnvo
 import { reglagesDuChoix } from "@/lib/departs";
 import { exigencesPoints, facultativesPoints } from "@/lib/points-depart";
 import { typePieceDevine } from "@/lib/vente-formulaire";
+import { ChoixMutuelle } from "@/components/ChoixMutuelle";
+import { mutuelleDeLaListe } from "@/lib/mutuelles-liste";
 import { pagesDeLaVente, questionsDuLot, questionsSansReponse, questionVisible } from "@/lib/formulaire-vente";
 import { lancerVente } from "../actions";
 import { ChampVente } from "./ChampVente";
@@ -35,7 +37,10 @@ const MODES_LOT = [
 export function PlusieursDossiers({ donnees, initial = null }: { donnees: DonneesVente; initial?: LotPrerempli | null }) {
   const { departs, habitudes: h, organismes: o, apercu = false } = donnees;
   const [lot] = useState(() => crypto.randomUUID());
-  const [lignes, setLignes] = useState<LigneLot[]>(() => (initial?.lignes.length ? initial.lignes : [nouvelleLigne(1)]));
+  // Un nom lu par Miya (« mgen ») prend l'écriture de la liste (« MGEN ») pour y être choisi ; un nom hors liste reste tel quel
+  const [lignes, setLignes] = useState<LigneLot[]>(() => (initial?.lignes.length
+    ? initial.lignes.map((l) => ({ ...l, mutuelle: mutuelleDeLaListe(l.mutuelle ?? "", o.mutuelles)?.nom ?? l.mutuelle }))
+    : [nouvelleLigne(1)]));
   const [resultats, setResultats] = useState<Record<string, ResultatLigne>>({});
   const [enCours, setEnCours] = useState<string | null>(null);
   const [choix, setChoix] = useState(() => (!initial ? "pec" : departs.some((d) => d.id === initial.choix && d.disponible) ? initial.choix : ""));
@@ -198,7 +203,6 @@ export function PlusieursDossiers({ donnees, initial = null }: { donnees: Donnee
           <h2>Une ligne par dossier</h2>
           <span className="chip">{lignes.length} ligne(s) · {prets} prête(s) à partir</span>
         </div>
-        <datalist id="lot-mutuelles">{o.mutuelles.map((m) => <option key={m.nom} value={m.nom} />)}</datalist>
         <ol className="vente-lot-lignes">
           {lignes.map((l) => {
             const r = resultats[l.id], e = etats.get(l.numero), cree = !!r?.dossierId;
@@ -217,12 +221,12 @@ export function PlusieursDossiers({ donnees, initial = null }: { donnees: Donnee
                   </select>
                 </ChampVente>
                 <ChampVente id="lot.mutuelle">
-                  <input value={l.mutuelle} list="lot-mutuelles" autoComplete="off" onChange={(ev) => {
+                  <ChoixMutuelle court mutuelles={o.mutuelles} valeur={l.mutuelle ?? ""} changer={(nom) => {
                     // La plateforme suit la mutuelle tant que l'opticien ne l'a pas choisie lui-même : une mutuelle hors
                     // catalogue la remet à « À identifier », jamais la plateforme déduite d'une autre carte
-                    const m = o.mutuelles.find((x) => cle(x.nom) === cle(ev.target.value));
+                    const m = o.mutuelles.find((x) => cle(x.nom) === cle(nom));
                     const suit = !l.plateforme || l.plateforme === o.inconnue || l.plateforme === avant;
-                    modifier(l.id, { mutuelle: ev.target.value, ...(suit ? { plateforme: m?.plateforme ?? "" } : {}) });
+                    modifier(l.id, { mutuelle: nom, ...(suit ? { plateforme: m?.plateforme ?? "" } : {}) });
                   }} />
                 </ChampVente>
                 <ChampVente id="lot.plateforme">

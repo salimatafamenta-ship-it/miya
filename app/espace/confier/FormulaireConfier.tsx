@@ -12,6 +12,8 @@ import {
   cleDuGenre, habillageTache, introEtape, ordonner, questionTacheVisible, questionsTacheSansReponse, titreEtape, type TacheReglee,
 } from "@/lib/formulaire-taches";
 import type { Decision } from "@/lib/autorisations";
+import { ChoixMutuelle } from "@/components/ChoixMutuelle";
+import { mutuellesDepuisNoms, type MutuelleProposee } from "@/lib/mutuelles-liste";
 
 export type TacheVue = {
   id: string; cle: CleParcours | null; titre: string; etat: "prete" | "a_former" | "a_vous"; raison: string; conseillee: boolean;
@@ -30,7 +32,11 @@ export type DonneesConfier = {
   decisions: Record<string, Decision>;
   /** Toutes les opérations (pour une demande libre). */
   toutes: string[];
-  listes?: { plateformes: string[]; mutuelles: string[]; fournisseurs: string[] };
+  listes?: {
+    plateformes: string[]; mutuelles: string[]; fournisseurs: string[];
+    /** Toutes les mutuelles répertoriées (catalogue et magasin), avec leur plateforme et les accès du magasin. Absente : `mutuelles`. */
+    mutuellesListe?: MutuelleProposee[];
+  };
   programmees?: { titre: string; quand: string }[];
   aujourdhui: string;
   logiciel: string;
@@ -264,7 +270,7 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
             {FILTRES.some((id) => !h(id).masque) && <div className="conf-grille">
               {ordonner(reglee, FILTRES).map((id) => champ(id, {
                 "perimetre.plateforme": <select name="p_plateforme" defaultValue=""><option value="">Toutes</option>{d.listes?.plateformes.map((x) => <option key={x}>{x}</option>)}</select>,
-                "perimetre.mutuelle": <select name="p_mutuelle" defaultValue=""><option value="">Toutes</option>{d.listes?.mutuelles.map((x) => <option key={x}>{x}</option>)}</select>,
+                "perimetre.mutuelle": <ChoixMutuelle name="p_mutuelle" vide="Toutes" mutuelles={d.listes?.mutuellesListe ?? mutuellesDepuisNoms(d.listes?.mutuelles ?? [])} />,
                 "perimetre.fournisseur": <select name="p_fournisseur" defaultValue=""><option value="">Tous</option>{d.listes?.fournisseurs.map((x) => <option key={x}>{x}</option>)}</select>,
                 "perimetre.type": <select name="p_type" defaultValue={TYPES_PERIMETRE[0]}>{TYPES_PERIMETRE.map((x) => <option key={x}>{x}</option>)}</select>,
                 "perimetre.etat": <input name="p_etat" maxLength={120} placeholder="Par exemple : en attente de réponse" />,

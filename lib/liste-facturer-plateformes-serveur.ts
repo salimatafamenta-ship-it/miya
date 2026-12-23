@@ -2,7 +2,10 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { plateformeAFacturer, TRANSMISSION_PORTAIL_OPTICIEN } from "./facture-logiciel";
-import { groupesAFacturer, type DossierLu, type FactureLue, type GroupeAFacturer } from "./liste-facturer-plateformes";
+import {
+  cheminsDesLignes, documentsDeLaLigne, documentsParDossier, groupesAFacturer, lienDeTelechargement, reperesDesLignes,
+  type DocumentChoisi, type DocumentLu, type DocumentManquant, type DossierLu, type FactureLue, type GenreAFacturer, type GroupeAFacturer,
+} from "./liste-facturer-plateformes";
 
 /** Au plus ce nombre de factures est lu (bien au-delà d'une journée de travail). */
 export const LIMITE_A_FACTURER = 500;
@@ -39,4 +42,61 @@ export async function compterAFacturer(db: SupabaseClient, ownerId: string): Pro
   if (error) return 0;
   const lignes = (data ?? []) as { dossier_id: string | null; statut: string; details?: unknown }[];
   return new Set(lignes.filter((f) => f.dossier_id && plateformeAFacturer(f)).map((f) => f.dossier_id)).size;
+}
+
+/** Durée des liens de téléchargement de la liste, en secondes (liens signés courts du stockage privé). */
+export const DUREE_LIENS_DOCUMENTS = 30 * 60;
+
+/** Les documents d'une ligne, avec leur lien signé (null : lien indisponible, le document reste nommé). */
+export type DocumentsAvecLiens = { genre: GenreAFacturer; document: (DocumentChoisi & { lien: string | null }) | null; manque?: DocumentManquant }[];
+
+/**
+ * Lecture des documents par paquets de dossiers, page par page : la base coupe sans erreur une réponse trop longue
+ * (1000 lignes par défaut), ce qui ferait écrire « pas dans Miya » à tort. Au-delà de PAGES_DOCUMENTS pages pour un
+ * paquet, la lecture est déclarée incomplète (l'écran le dit).
+ */
+export const DOSSIERS_PAR_LECTURE = 50, DOCUMENTS_PAR_PAGE = 500, PAGES_DOCUMENTS = 20;
+
+/**
+ * L'accord de prise en charge, la facture et l'ordonnance de chaque ligne (clé : identifiant de la facture), avec un
+ * lien signé court du stockage privé « documents ». Les documents des dossiers de la page sont lus ensemble (par
+ * paquets, page par page), limités au magasin `ownerId`, puis une seule demande de liens pour tous les fichiers
+ * retenus. null si la lecture des documents échoue ou reste incomplète (l'écran le dit, au lieu d'écrire « pas dans
+ * Miya » à tort).
+ */
+export async function documentsAFacturer(db: SupabaseClient, ownerId: string, groupes: readonly GroupeAFacturer[]): Promise<Map<string, DocumentsAvecLiens> | null> {
+  const lignes = groupes.flatMap((g) => g.lignes);
+  const ids = [...new Set(lignes.map((l) => l.dossierId))];
+  const docs: DocumentLu[] = [];
+  for (let i = 0; i < ids.length; i += DOSSIERS_PAR_LECTURE) {
+    for (let page = 0; ; page++) {
+      if (page >= PAGES_DOCUMENTS) return null;
+      const { data, error } = await db.from("documents").select("id, dossier_id, nom, chemin, source, created_at")
+        .eq("owner_id", ownerId).in("dossier_id", ids.slice(i, i + DOSSIERS_PAR_LECTURE))
+        .order("created_at", { ascending: false }).order("id", { ascending: true })
+        .range(page * DOCUMENTS_PAR_PAGE, (page + 1) * DOCUMENTS_PAR_PAGE - 1);
+      if (error) return null;
+      const lus = (data ?? []) as DocumentLu[];
+      docs.push(...lus);
+      if (lus.length < DOCUMENTS_PAR_PAGE) break;
+    }
+  }
+  const parDossier = documentsParDossier(docs);
+  // Chaque ligne choisit ses documents d'après ses numéros et ceux des autres lignes du même dossier
+  const reperes = reperesDesLignes(lignes);
+  const choix = new Map(lignes.map((l) => [l.factureId, documentsDeLaLigne(parDossier.get(l.dossierId) ?? [], reperes.get(l.factureId))]));
+  // Liens temporaires vers le stockage privé (le stockage ne signe que les fichiers du magasin connecté)
+  const chemins = cheminsDesLignes([...choix.values()]);
+  const liens = new Map<string, string>();
+  if (chemins.length) {
+    try {
+      const { data } = await db.storage.from("documents").createSignedUrls(chemins, DUREE_LIENS_DOCUMENTS);
+      data?.forEach((x, i) => { if (x.signedUrl && !x.error) liens.set(x.path ?? chemins[i], x.signedUrl); });
+    } catch { /* liens indisponibles : les documents restent nommés, sans lien */ }
+  }
+  return new Map([...choix].map(([factureId, l]) => [factureId, l.map((x) => ({
+    genre: x.genre,
+    document: x.document ? { ...x.document, lien: liens.has(x.document.chemin) ? lienDeTelechargement(liens.get(x.document.chemin)!, x.document.nom) : null } : null,
+    ...(x.manque ? { manque: x.manque } : {}),
+  }))]));
 }
