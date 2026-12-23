@@ -101,3 +101,22 @@ test("Prochaine action : textes courts, et ce que l'étape laisse à faire", () 
   assert.equal(prochaineAction({ etape: "commande" }).texte, "Aucune action en attente.");
   assert.equal(prochaineAction({}).texte, "Aucune action en attente.");
 });
+
+test("Prochaine action : un dossier passé « Clos » dont la facture reste à facturer sur la plateforme le dit (comme la ligne « État »)", () => {
+  const aFacturer = { ...envoyee, numero: "9001", details: { envoi_mutuelle: "a_faire", transmission: "portail_opticien", portail: { plateforme: "Mutuelle Exemple" } } };
+  for (const etape of ["clos", "sans_suite", "paye"]) {
+    assert.equal(prochaineAction({ etape, factures: [aFacturer] }).texte, "Facturer la facture n° 9001 sur Mutuelle Exemple.", etape);
+  }
+  // La ligne « État » et la « Prochaine action » disent la même chose
+  assert.equal(etatDuDossier({ etape: "clos", factures: [aFacturer] }), "Clos · facture n° 9001 du 22/12/2026, à facturer sur Mutuelle Exemple.");
+  // Facturée sur la plateforme, payée, annulée ou encore en brouillon : rien à faire sur un dossier clos, comme avant
+  const facturee = { ...aFacturer, details: { ...aFacturer.details, envoi_mutuelle: "envoyee", envoyee_le: "2026-12-23" } };
+  assert.equal(prochaineAction({ etape: "clos", factures: [facturee] }).texte, "Rien à faire.");
+  assert.equal(prochaineAction({ etape: "clos", factures: [{ ...aFacturer, statut: "annulee" }] }).texte, "Rien à faire.");
+  assert.equal(prochaineAction({ etape: "clos", factures: [{ ...aFacturer, statut: "brouillon" }] }).texte, "Rien à faire.");
+  assert.equal(prochaineAction({ etape: "clos", factures: [envoyee] }).texte, "Rien à faire.");
+  // Facture à envoyer par courriel sur un dossier clos : la même phrase qu'à l'étape « Facturé »
+  assert.equal(prochaineAction({ etape: "clos", factures: [{ ...envoyee, details: { envoi_mutuelle: "a_faire" } }] }).texte, "Envoyer la facture n° 7781 à la mutuelle.");
+  // Une question ou une mission bloquée passe toujours avant
+  assert.equal(prochaineAction({ question: "Quel verrier ?", etape: "clos", factures: [aFacturer] }).cible, "conversation");
+});

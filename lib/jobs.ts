@@ -4,6 +4,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { appelerClaude, executerAgent } from "@/lib/agents/run";
 import { releverEmails } from "@/lib/mail";
 import { creerTache } from "@/lib/taches-ecriture";
+import { TRANSMISSION_PORTAIL_OPTICIEN } from "@/lib/facture-logiciel";
+import { chargerFacturationPortail } from "@/lib/cartes-plateformes";
+import { cleDossier, dossiersOrdonnanceGardee, type FacturePortailLue } from "@/lib/ordonnance-portail";
 
 const JOUR = 24 * 3600 * 1000;
 const aujourdhui = () => new Date().toISOString().slice(0, 10);
@@ -124,6 +127,27 @@ de naissance, montant d'un cas précis). Ne répète pas une leçon déjà exist
 // Compte rendu du robot qui dit que le scan de l'ordonnance n'a pas pu être fait
 const SCAN_RATE = /(scan|numéris)[^.]{0,60}(pas|impossible|échou|non fait)|(pas pu|impossible|n'ai pas|échec)[^.]{0,60}(scan|numéris)/i;
 
+/**
+ * Les ordonnances temporaires à garder pour l'instant : leur dossier a une facture « à facturer par vous sur X » dont la
+ * fiche demande l'ordonnance (lib/ordonnance-portail.ts). Elles restent jusqu'au clic « Facturé sur X », puis la règle
+ * d'habitude reprend au passage suivant. Lecture des factures impossible : rien n'est supprimé à ce passage (au
+ * suivant, si elle réussit). Factures lues dossier par dossier du même magasin seulement.
+ */
+async function ordonnancesGardees(admin: SupabaseClient, docs: readonly { owner_id?: unknown; dossier_id?: unknown }[]): Promise<(d: { owner_id?: unknown; dossier_id?: unknown }) => boolean> {
+  const ids = [...new Set(docs.map((d) => d.dossier_id).filter((x): x is string => typeof x === "string" && !!x))];
+  if (!ids.length) return () => false;
+  const factures: FacturePortailLue[] = [];
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await admin.from("factures").select("owner_id, dossier_id, statut, details").in("dossier_id", ids.slice(i, i + 200))
+      .eq("details->>transmission", TRANSMISSION_PORTAIL_OPTICIEN).eq("details->>envoi_mutuelle", "a_faire");
+    if (error) return (d) => typeof d.dossier_id === "string" && !!d.dossier_id;
+    factures.push(...((data ?? []) as FacturePortailLue[]));
+  }
+  if (!factures.length) return () => false;
+  const gardes = dossiersOrdonnanceGardee(factures, await chargerFacturationPortail(admin));
+  return (d) => gardes.has(cleDossier(d.owner_id, d.dossier_id));
+}
+
 export async function ordonnancesTemporaires(admin: SupabaseClient) {
   const ECHECS = ["echec", "besoin_humain", "annulee", "attente_document"];
   let alertes = 0, supprimees = 0;
@@ -131,6 +155,7 @@ export async function ordonnancesTemporaires(admin: SupabaseClient) {
   // 1. Pas archivées : mission échouée, ou aucune mission depuis 24 h → 5 jours de garde + alerte
   const { data: docs } = await admin.from("documents")
     .select("id, owner_id, dossier_id, nom, created_at").eq("temporaire", true).is("expire_le", null).limit(200);
+  const garderEtape1 = await ordonnancesGardees(admin, docs ?? []);
   for (const d of docs ?? []) {
     const { data: missions } = await admin.from("missions").select("type, statut, resultat")
       .eq("owner_id", d.owner_id).contains("document_ids", [d.id]);
@@ -141,6 +166,8 @@ export async function ordonnancesTemporaires(admin: SupabaseClient) {
     const scannee = (missions ?? []).some((x) => venteFinie(x)
       && !SCAN_RATE.test(String((x.resultat as { resume?: string } | null)?.resume ?? "")));
     if (scannee) {
+      // Facture encore à facturer sur un portail qui demande l'ordonnance : gardée jusqu'au clic « Facturé sur X »
+      if (garderEtape1(d)) continue;
       const { data: doc } = await admin.from("documents").select("chemin").eq("id", d.id).maybeSingle();
       if (doc) await admin.storage.from("documents").remove([doc.chemin as string]);
       await admin.from("documents").delete().eq("id", d.id);
@@ -172,7 +199,10 @@ export async function ordonnancesTemporaires(admin: SupabaseClient) {
   // 2. Délai dépassé : suppression du fichier et note dans le dossier
   const { data: expires } = await admin.from("documents")
     .select("id, owner_id, dossier_id, nom, chemin").eq("temporaire", true).lt("expire_le", new Date().toISOString()).limit(200);
+  const garderEtape2 = await ordonnancesGardees(admin, expires ?? []);
   for (const d of expires ?? []) {
+    // Facture encore à facturer sur un portail qui demande l'ordonnance : gardée jusqu'au clic « Facturé sur X »
+    if (garderEtape2(d)) continue;
     await admin.storage.from("documents").remove([d.chemin as string]);
     await admin.from("documents").delete().eq("id", d.id);
     if (d.dossier_id) {

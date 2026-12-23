@@ -68,3 +68,22 @@ test("facturation : une lecture en échec bloque avec un message clair (jamais d
   const r = await verifierOperationVente(base({ dossiers: [dossier], factures: [brouillon], missions: [] }, { erreur: "missions" }), MAGASIN, "d1", "facturation");
   assert.equal(r.erreur, "Impossible de vérifier si une facture est déjà préparée pour ce dossier.");
 });
+
+test("facturation : refusée dès qu'une facture est émise sur le dossier, avec ou sans tiers payant (pas de seconde facture)", async () => {
+  const { verifierOperationVente, MESSAGE_FACTURE_EMISE } = await import("../lib/vente-garde");
+  assert.equal(MESSAGE_FACTURE_EMISE, "Une facture a déjà été émise pour ce dossier. Vérifiez son état dans Miya Finance.");
+  const essai = (factures: Ligne[], d: Ligne = dossier) =>
+    verifierOperationVente(base({ dossiers: [d], factures, missions: [mission("terminee")] }), MAGASIN, "d1", "facturation");
+  const emise = { owner_id: MAGASIN, dossier_id: "d1", numero: "9001", statut: "emise" };
+  // Vente en tiers payant (sans garanties) déjà facturée, facture encore à facturer sur une plateforme : refusée
+  for (const statut of ["emise", "envoyee", "payee_partiel", "payee", "en_retard"]) {
+    assert.equal((await essai([{ ...emise, statut }])).erreur, MESSAGE_FACTURE_EMISE, statut);
+  }
+  // Facture annulée, ou d'un autre magasin, ou d'un autre dossier : rien n'empêche
+  assert.equal((await essai([{ ...emise, statut: "annulee" }])).erreur, undefined);
+  assert.equal((await essai([{ ...emise, owner_id: "autre" }])).erreur, undefined);
+  assert.equal((await essai([{ ...emise, dossier_id: "d2" }])).erreur, undefined);
+  // La commande des verres ne regarde pas les factures
+  const commande = await verifierOperationVente(base({ dossiers: [dossier], factures: [emise], missions: [] }), MAGASIN, "d1", "commande_verres");
+  assert.equal(commande.erreur, undefined);
+});

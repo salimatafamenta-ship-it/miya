@@ -181,3 +181,27 @@ test("émission : confirmerFacturesEmises n'écrit que dans le magasin de la fac
   assert.equal(await confirmerFacturesEmises(second.db, "o1", "d1"), 0);
   assert.ok(!second.appels.some((a) => a.table === "dossiers" || a.table === "observations"));
 });
+
+test("préparation : un dossier qui a déjà une facture émise n'en reçoit pas une seconde (ni mission « Facturer et télétransmettre »)", async () => {
+  for (const [emises, erreur, attendu] of [
+    [[{ numero: "9001", statut: "emise" }], null, /^Une facture a déjà été émise pour ce dossier \(n° 9001\)\. Vérifiez son état dans Miya Finance\. Aucune nouvelle facture n'a été préparée\.$/],
+    [null, { message: "panne" }, /^Je n'ai pas pu vérifier si ce dossier a déjà une facture/],
+  ] as const) {
+    const { db, appels } = fauxClient((a) => {
+      if (a.table === "factures" && a.op === "select" && a.colonnes === "numero, statut") return { data: emises, error: erreur };
+      if (a.table === "factures" && a.op === "insert") return { data: { id: "f2" } };
+      return { data: [] };
+    });
+    let lancee = false;
+    const mission = await preparerFacture(db, "o1", { dossierId: "d1", client: "EXEMPLE Client", donnees }, async () => { lancee = true; return "m2"; });
+    assert.equal(mission, null);
+    assert.equal(lancee, false);
+    assert.ok(!appels.some((a) => a.table === "factures" && a.op === "insert"));
+    const lecture = appels.find((a) => a.table === "factures" && a.colonnes === "numero, statut")!;
+    assert.equal(filtre(lecture, "owner_id"), "o1");
+    assert.equal(filtre(lecture, "dossier_id"), "d1");
+    assert.deepEqual(filtre(lecture, "statut"), ["in", "(brouillon,annulee)"]);
+    const note = appels.find((a) => a.table === "observations" && a.op === "insert")!;
+    assert.match(String((note.valeur as { texte: string }).texte), attendu);
+  }
+});

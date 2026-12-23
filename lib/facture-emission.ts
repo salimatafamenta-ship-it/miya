@@ -219,6 +219,12 @@ export function factureEnAttente(
   return null;
 }
 
+/**
+ * Refus d'une nouvelle facture pour un dossier qui a déjà une facture émise (ni brouillon, ni annulée), avec ou sans
+ * tiers payant. Une facture refaite dans le logiciel s'enregistre par « Facture déjà faite dans le logiciel ».
+ */
+export const MESSAGE_FACTURE_EMISE = "Une facture a déjà été émise pour ce dossier. Vérifiez son état dans Miya Finance.";
+
 /** Ce que Miya écrit dans le dossier quand une facture préparée attend encore et qu'aucune autre n'est créée. */
 export function messageFactureEnAttente(numero: string, statutMission: string): string {
   const debut = `${FACTURE_PREPAREE} : la facture ${numero} n'a pas encore le numéro du logiciel, aucune nouvelle facture n'a été créée.`;
@@ -257,18 +263,28 @@ export async function preparerFacture(db: SupabaseClient, ownerId: string, p: {
   let portail: ReglePortail | null = null;
   let accord = "";
   if (dossierId) {
-    const [{ data: brouillons }, { data: missions }, { data: dossier }, { data: pecs }] = await Promise.all([
+    const [{ data: brouillons }, { data: missions }, { data: dossier }, { data: pecs }, emises] = await Promise.all([
       db.from("factures").select("numero").eq("owner_id", ownerId).eq("dossier_id", dossierId).eq("statut", "brouillon"),
       db.from("missions").select("statut, numero:donnees->>numero").eq("owner_id", ownerId).eq("dossier_id", dossierId)
         .eq("type", "facturer_logiciel").neq("statut", "annulee"),
       db.from("dossiers").select("champs").eq("owner_id", ownerId).eq("id", dossierId).maybeSingle(),
       db.from("prises_en_charge").select("organisme, plateforme, numero_pec, statut, created_at").eq("owner_id", ownerId).eq("dossier_id", dossierId)
         .order("created_at", { ascending: false }).limit(20),
+      db.from("factures").select("numero, statut").eq("owner_id", ownerId).eq("dossier_id", dossierId).not("statut", "in", "(brouillon,annulee)"),
     ]);
     const attente = factureEnAttente((brouillons ?? []) as { numero: string }[], (missions ?? []) as { statut: string; numero: string | null }[]);
     if (attente) {
       await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot",
         texte: messageFactureEnAttente(attente.numero, attente.statutMission) });
+      return null;
+    }
+    // Une facture déjà émise : ni seconde facture ni seconde mission « Facturer et télétransmettre » (lecture en échec :
+    // rien n'est créé non plus, jamais de facture à l'aveugle)
+    const dejaEmise = ((emises.data ?? []) as { numero?: string | null }[])[0];
+    if (emises.error || dejaEmise) {
+      await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot",
+        texte: emises.error ? "Je n'ai pas pu vérifier si ce dossier a déjà une facture : aucune nouvelle facture n'a été préparée. Réessayez dans un instant."
+          : `${MESSAGE_FACTURE_EMISE.replace("pour ce dossier", `pour ce dossier${dejaEmise?.numero ? ` (n° ${dejaEmise.numero})` : ""}`)} Aucune nouvelle facture n'a été préparée.` });
       return null;
     }
     garanties = venteAvecGaranties(dossier?.champs);

@@ -29,6 +29,36 @@ export type FiltresDossiers = { nom?: string; q?: string; etape?: string; clos?:
 
 const nettoyer = (s: string) => s.replace(/[%_,()*"\\]/g, "").trim();
 
+/** Les deux recherches (nom du client, recherche libre), mêmes règles pour la liste et pour le compte des clos. */
+type Recherchable = { ilike(col: string, motif: string): Recherchable; or(filtres: string): Recherchable };
+function avecRecherche<Q>(req: Q, f: FiltresDossiers): Q {
+  let r = req as unknown as Recherchable;
+  if (nettoyer(f.nom ?? "")) r = r.ilike("titre", `%${nettoyer(f.nom ?? "")}%`);
+  if (nettoyer(f.q ?? "")) {
+    const m = nettoyer(f.q ?? "");
+    r = r.or(`titre.ilike.%${m}%,resume.ilike.%${m}%,type.ilike.%${m}%,champs->>mutuelle.ilike.%${m}%,champs->>numero_pec.ilike.%${m}%`);
+  }
+  return r as unknown as Q;
+}
+
+/**
+ * Une recherche par nom ou par mot, sans « Afficher les clos et sans suite » ni étape choisie : le nombre de dossiers
+ * clos ou sans suite du magasin qui y répondent aussi (la liste les cache). 0 sans recherche, ou si la lecture échoue
+ * (rien n'est alors ajouté à l'écran).
+ */
+export async function compterClosCaches(db: SupabaseClient, ownerId: string, f: FiltresDossiers): Promise<number> {
+  if (!closCachesPossibles(f)) return 0;
+  try {
+    const req = avecRecherche(db.from("dossiers").select("id", { count: "exact", head: true })
+      .eq("owner_id", ownerId).in("etape", ["clos", "sans_suite"]), f);
+    const { count, error } = await req;
+    return error ? 0 : count ?? 0;
+  } catch { return 0; }
+}
+
+/** La recherche peut-elle cacher des dossiers clos ? Un nom ou un mot cherché, sans les clos affichés ni étape choisie. */
+export const closCachesPossibles = (f: FiltresDossiers) => !f.clos && !f.etape && !!(nettoyer(f.nom ?? "") || nettoyer(f.q ?? ""));
+
 /**
  * Les dossiers du magasin, les plus récents d'abord. `suivi` ajoute la dernière demande, les missions et les tâches ;
  * sans lui, c'est la lecture d'origine (dossiers et nombre de tâches à faire). Avec `suivi`, chaque mission arrêtée
@@ -44,11 +74,7 @@ export async function lireDossiers(db: SupabaseClient, ownerId: string, f: Filtr
       .order("created_at", { referencedTable: "missions", ascending: false }).limit(MISSIONS_PAR_DOSSIER, { referencedTable: "missions" });
   }
   if (!f.clos && !f.etape) req = req.not("etape", "in", "(clos,sans_suite)");
-  if (nettoyer(f.nom ?? "")) req = req.ilike("titre", `%${nettoyer(f.nom ?? "")}%`);
-  if (nettoyer(f.q ?? "")) {
-    const m = nettoyer(f.q ?? "");
-    req = req.or(`titre.ilike.%${m}%,resume.ilike.%${m}%,type.ilike.%${m}%,champs->>mutuelle.ilike.%${m}%,champs->>numero_pec.ilike.%${m}%`);
-  }
+  req = avecRecherche(req, f);
   if (f.etape) req = req.eq("etape", f.etape);
   const { data, error } = await req;
   const lus = (data ?? []) as unknown as DossierLu[];

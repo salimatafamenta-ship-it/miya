@@ -555,18 +555,18 @@ export type ProchaineAction = { texte: string; cible: "conversation" | "document
 const ACTION_MAX = 90;
 
 /**
- * Quand rien n'attend l'opticien : ce que l'étape du dossier laisse à faire. Facturé : la facture à finir (sur la
- * plateforme, ou à envoyer), sinon attendre le paiement ; payé ou clos : rien.
+ * Quand rien n'attend l'opticien : ce que l'étape du dossier laisse à faire. Une facture à finir (sur la plateforme,
+ * ou à envoyer) passe avant l'étape, quelle qu'elle soit : un dossier passé « Clos » alors que sa facture reste à
+ * facturer sur la plateforme le dit (même phrase que la ligne « État »). Sinon : facturé, attendre le paiement ; payé
+ * ou clos : rien.
  */
 function actionDeLEtape(etape: string | undefined, factures: readonly FactureEtat[]): string {
-  if (etape === "facture") {
-    const actives = recentes(factures).filter((f) => !["brouillon", "annulee"].includes(f.statut));
-    const surPlateforme = actives.find((f) => plateformeAFacturer(f));
-    if (surPlateforme) return `Facturer la facture n° ${surPlateforme.numero} sur ${plateformeAFacturer(surPlateforme)}.`;
-    const aEnvoyer = actives.find((f) => factureNonEnvoyee([f]));
-    if (aEnvoyer) return `Envoyer la facture n° ${aEnvoyer.numero} à la mutuelle.`;
-    return "Attendre le paiement de la mutuelle.";
-  }
+  const actives = recentes(factures).filter((f) => !["brouillon", "annulee"].includes(f.statut));
+  const surPlateforme = actives.find((f) => plateformeAFacturer(f));
+  if (surPlateforme) return `Facturer la facture n° ${surPlateforme.numero} sur ${plateformeAFacturer(surPlateforme)}.`;
+  const aEnvoyer = actives.find((f) => factureNonEnvoyee([f]));
+  if (aEnvoyer) return `Envoyer la facture n° ${aEnvoyer.numero} à la mutuelle.`;
+  if (etape === "facture") return "Attendre le paiement de la mutuelle.";
   if (etape && DOSSIER_FINI.includes(etape)) return "Rien à faire.";
   return "Aucune action en attente.";
 }

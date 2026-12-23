@@ -12,6 +12,7 @@ import { genreAffirmeParLeNom } from "@/lib/nom-document";
 import { utilisation } from "@/lib/utilisations-document";
 import { creerTache } from "@/lib/taches-ecriture";
 import { verifierOperationVente } from "@/lib/vente-garde";
+import { dossierDuClient } from "@/lib/dossier-clos-serveur";
 import { champsActifs } from "@/lib/champs-dossier-serveur";
 import { champsAppris, clesPourAssistant, type ChampAppris } from "@/lib/champs-appris";
 import { CHAMPS_NON_NOTES_ASSISTANT, ecrireSurChampsRelus } from "@/lib/champs-ecriture";
@@ -256,13 +257,13 @@ export async function executerAgent(
   if (!agent) return { ok: false, agentId, error: "Assistant inconnu." };
   const operationSensible = agentId === "facturation" || agentId === "commande_verres" ? agentId : null;
   let dossierVerifie = opts.dossierId;
-  // Rattacher le nom à un dossier existant sans en créer un avant la vérification.
+  // Rattacher le nom à un dossier existant sans en créer un avant la vérification. Facture pour un client dont le seul
+  // dossier est clos avec une facture en cours : refusée en nommant ce dossier (pas de second dossier ni de doublon)
   if (operationSensible && !dossierVerifie && input.client?.trim()) {
-    const titre = input.client.trim().replace(/[\\%_]/g, "\\$&");
-    const { data: trouve, error } = await db.from("dossiers").select("id").eq("owner_id", ownerId)
-      .ilike("titre", titre).is("parent_id", null).is("supprime_le", null).neq("etape", "clos").order("updated_at", { ascending: false }).limit(1).maybeSingle();
-    if (error) return { ok: false, agentId, error: "Impossible de vérifier le dossier client." };
-    if (trouve) dossierVerifie = trouve.id;
+    const trouve = await dossierDuClient(db, ownerId, input.client);
+    if (trouve.erreur) return { ok: false, agentId, error: "Impossible de vérifier le dossier client." };
+    if (trouve.id) dossierVerifie = trouve.id;
+    else if (operationSensible === "facturation" && trouve.refus) return { ok: false, agentId, error: trouve.refus };
   }
   const garde = operationSensible && dossierVerifie ? await verifierOperationVente(db, ownerId, dossierVerifie, operationSensible) : null;
   if (garde?.erreur) return { ok: false, agentId, error: garde.erreur };
@@ -335,6 +336,12 @@ export async function executerAgent(
       }
     }
 
+    // Le nom lu par l'assistant peut différer de celui saisi : même contrôle avant de créer un dossier pour une facture
+    if (operationSensible === "facturation" && !dossierVerifie && String(output.client_dossier ?? "").trim()) {
+      const lu = await dossierDuClient(db, ownerId, String(output.client_dossier));
+      if (lu.erreur) return { ok: false, agentId, error: "Impossible de vérifier le dossier client." };
+      if (!lu.id && lu.refus) return { ok: false, agentId, error: lu.refus };
+    }
     const dossierId = await dossierPour(db, ownerId, output.client_dossier as string | null, dossierVerifie);
     if (operationSensible && dossierId) {
       // Relire la décision après le modèle : l’opticien peut retirer son accord pendant l’attente.
