@@ -7,6 +7,7 @@
 // Testé dans tests/facture-emission.test.ts.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { numeroValable } from "./robot-resultat";
+import { numeroDuResultat } from "./numero-resultat";
 import { ETAPES_AVANT_FACTURE, plateformeAFacturer, retrouverFacturesLogiciel, TRANSMISSION_PORTAIL_OPTICIEN } from "./facture-logiciel";
 import { accordPropose, donneesAvecReglePortail, instructionsAvecFacturationPortail, regleFacturationPortail, type ReglePortail } from "./facturation-portail";
 import { chargerFacturationPortail } from "./cartes-plateformes";
@@ -22,14 +23,14 @@ const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "objec
 const compact = (s: string) => s.replace(/\s+/g, "").toUpperCase();
 
 /**
- * Numéro de facture du logiciel, lu dans le compte rendu de la mission (`resultat.numero`, champ de terminer_mission
- * des deux robots). Un numéro vide, une formule d'attente ou la simple recopie de la référence Miya ne prouvent pas
- * que le logiciel a créé la facture.
+ * Numéro de facture du logiciel, lu dans le compte rendu de la mission : d'abord `resultat.numero_facture` (robot
+ * actuel), puis `resultat.numero` (champ de terminer_mission des deux robots, seul rendu par l'ancien). Un numéro vide,
+ * une formule d'attente ou la simple recopie de la référence Miya ne prouvent pas que le logiciel a créé la facture.
  */
 export function numeroFactureLogiciel(resultat: unknown, numeroMiya: string): string | null {
   const r = objet(resultat);
   if (r.succes === false) return null;
-  const n = numeroValable(typeof r.numero === "string" ? r.numero : null);
+  const n = numeroDuResultat(resultat, "numero_facture")?.numero ?? null;
   if (!n) return null;
   return compact(n) === compact(numeroMiya) ? null : n;
 }

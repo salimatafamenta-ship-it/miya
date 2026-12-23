@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   dateEmissionDeMission, dernierNumeroFacturation, enregistrerFactureLogiciel, estMissionFacturation, facturesRetrouvees,
-  ligneFactureLogiciel, montantSaisi, numeroFactureDeMission, retrouverFacturesLogiciel, STATUTS_FACTURE_RETROUVEE, type MissionLueFacture,
+  FILTRE_NUMERO_RENDU, ligneFactureLogiciel, montantSaisi, numeroFactureDeMission, retrouverFacturesLogiciel, STATUTS_FACTURE_RETROUVEE, type MissionLueFacture,
 } from "../lib/facture-logiciel";
 import { confirmerFacturesEmises, ETAPES_AVANT_FACTURE } from "../lib/facture-emission";
 import { PARCOURS } from "../lib/departs";
@@ -194,6 +194,29 @@ test("retrouver : deux passages = une seule facture ; autre magasin, brouillon, 
   // confirmerFacturesEmises (passage horaire, ouverture de la fiche) fait aussi ce travail
   const viaConfirmer = base();
   assert.equal(await confirmerFacturesEmises(viaConfirmer.db, "o1", "d1"), 1);
+});
+
+test("retrouver : le n° de facture rangé à sa place (resultat.numero_facture) est lu, la lecture l'accepte aussi", async () => {
+  const m = mission5409({ resultat: { succes: false, numero: "PEC-77881", numero_facture: "5410", resume: "PDF introuvable." } });
+  const { db, appels } = base({ missions: [m] });
+  assert.equal(await retrouverFacturesLogiciel(db, null), 1);
+  const lecture = appels.find((a) => a.table === "missions")!;
+  assert.ok(lecture.filtres.some(([k, , v]) => k === "or" && v === FILTRE_NUMERO_RENDU));
+  assert.ok(!lecture.filtres.some(([k]) => k === "resultat->>numero"));
+  // Lecture d'avant (filtre refusé par la base) : un numéro dans resultat.numero, comme avant
+  let premiere = true;
+  const repli = fauxClient((a) => {
+    if (a.table === "missions") {
+      if (premiere) { premiere = false; return { error: { message: "filtre illisible" } }; }
+      return { data: [] };
+    }
+    return { data: [] };
+  });
+  assert.equal(await retrouverFacturesLogiciel(repli.db, null), 0);
+  const relue = repli.appels.filter((a) => a.table === "missions")[1];
+  assert.deepEqual(relue.filtres.find(([k]) => k === "resultat->>numero"), ["resultat->>numero", "not", ["is", null]]);
+  assert.ok(!relue.filtres.some(([k]) => k === "or"));
+  assert.equal((appels.find((a) => a.table === "factures" && a.op === "insert")!.valeur as { numero: string }).numero, "5410");
 });
 
 test("enregistrement par l'opticien : numéro obligatoire, doublon refusé, montant gardé", async () => {

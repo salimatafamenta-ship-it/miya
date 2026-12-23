@@ -13,7 +13,7 @@ import { factureEnAttente } from "./facture-emission";
 import { missionMemeOperation, operationsDuSavoir, pecDejaEnvoyee, type OperationsMission } from "./garde-mission";
 import { OPERATIONS } from "./inscription";
 import { estSansEnvoi, gestesFaits } from "./robot-garde";
-import { numeroValable } from "./robot-resultat";
+import { numeroDuResultat } from "./numero-resultat";
 import { piecesALaReprise } from "./pieces-reprise";
 import { BLOC_REPRISE, ENTETE_REPRISE, instructionsDeReprise } from "./reprise-mission";
 import { CONSIGNE_RESULTAT } from "./tache-confier";
@@ -150,7 +150,8 @@ const STATUTS_PEC_PARTIS = ["envoyee", "accordee", "refusee", "annulee"];
 /** Ce que le résultat de la préparation montre d'un envoi : une phrase si quelque chose est peut-être parti, sinon null. */
 export function traceDEnvoi(resultat: unknown, donnees: unknown): string | null {
   const r = objet(resultat);
-  const numero = numeroValable(typeof r.numero === "string" ? r.numero : null);
+  // D'abord `resultat.numero_pec` (robot actuel), puis l'ancien `resultat.numero`
+  const numero = numeroDuResultat(r, "numero_pec")?.numero ?? null;
   if (numero) return `un numéro de dépôt est noté sur cette mission (n° ${numero})`;
   if (ETATS_PARTIS.includes(texte(r.etat_envoi)) || Object.keys(objet(r.preuve)).length) return "un envoi est noté sur cette mission";
   if (STATUTS_PEC_PARTIS.includes(texte(r.statut_pec))) return "un statut de prise en charge est noté sur cette mission";
@@ -185,7 +186,7 @@ export function dossierAvance(m: MissionLue, principale: string | null, c: Conte
   }
   // Une autre mission du même parcours a déjà abouti avec une preuve d'envoi
   const faite = sf && autres.find((x) => x.statut === "terminee" && texte(objet(x.donnees).savoir_faire_id) === sf
-    && (numeroValable(texte(objet(x.resultat).numero)) || texte(objet(x.resultat).etat_envoi) === "envoye"));
+    && (numeroDuResultat(x.resultat, "numero_pec") || texte(objet(x.resultat).etat_envoi) === "envoye"));
   if (faite) return "une autre mission a déjà fait cet envoi pour ce dossier";
   return null;
 }
