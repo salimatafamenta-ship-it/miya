@@ -143,7 +143,7 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
                       )}
                       <form action={annulerMission.bind(null, m.id)}>
                         <button className="btn fantome">
-                          {m.statut === "en_cours" || m.statut === "prise_en_main" || m.statut === STATUT_EN_PAUSE ? "Arrêter" : "Supprimer"}
+                          {m.statut === "en_cours" || m.statut === "prise_en_main" || enPause ? "Arrêter" : "Supprimer"}
                         </button>
                       </form>
                       {m.dossier_id && <Link href={`/espace/dossiers/${m.dossier_id}`} className="btn fantome"><FolderOpen size={18} strokeWidth={1.75} aria-hidden />Voir le dossier</Link>}

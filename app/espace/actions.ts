@@ -1936,17 +1936,19 @@ const COMMANDES = ["prendre", "rendre", "pause", "terminer", "clic", "double_cli
 /** Mission en double ou plus utile : supprimée si elle n'a pas démarré, arrêtée proprement sinon. */
 export async function annulerMission(id: string) {
   const { supabase, user } = await requireUser();
-  const { data: m } = await supabase.from("missions").select("statut").eq("id", id).maybeSingle();
+  const { data: m } = await supabase.from("missions").select("statut, resultat").eq("id", id).maybeSingle();
   if (!m) return;
-  // Une mission en pause a déjà avancé : elle est arrêtée (son journal reste lisible), pas supprimée
-  const { STATUT_EN_PAUSE } = await import("@/lib/mission-pause");
-  if (m.statut === "en_cours" || m.statut === "prise_en_main" || m.statut === STATUT_EN_PAUSE) {
-    if (m.statut !== STATUT_EN_PAUSE) await supabase.from("commandes_mission").insert({ mission_id: id, type: "arreter" });
+  // Une mission en pause (ou son repli « besoin de vous » avant la migration) a déjà avancé : elle est arrêtée (son
+  // journal reste lisible), pas supprimée
+  const { pauseDeLaMission, STATUT_EN_PAUSE } = await import("@/lib/mission-pause");
+  const enPause = pauseDeLaMission(m) !== null;
+  if (m.statut === "en_cours" || m.statut === "prise_en_main" || enPause) {
+    if (!enPause) await supabase.from("commandes_mission").insert({ mission_id: id, type: "arreter" });
     await supabase.from("missions").update({
       statut: "annulee",
       resultat: { raison: "Arrêtée par l’opticien." },
       updated_at: new Date().toISOString(),
-    }).eq("id", id).in("statut", ["en_attente", "en_cours", "prise_en_main", STATUT_EN_PAUSE]);
+    }).eq("id", id).in("statut", ["en_attente", "en_cours", "prise_en_main", STATUT_EN_PAUSE, ...(enPause ? [m.statut as string] : [])]);
     // Les tâches de la mission (échec, aide, prise en main) n'ont plus lieu d'être : fermées, pas supprimées
     await fermerTachesDeMission(supabase, user.id, id, "La mission a été arrêtée.");
   } else {
@@ -1962,16 +1964,17 @@ export async function annulerMission(id: string) {
 export async function envoyerCommande(missionId: string, type: (typeof COMMANDES)[number], donnees: Record<string, unknown> = {}) {
   if (!COMMANDES.includes(type)) return { ok: false };
   const { supabase, user } = await requireUser();
-  const { data: mission } = await supabase.from("missions").select("statut")
+  const { data: mission } = await supabase.from("missions").select("statut, resultat")
     .eq("id", missionId).eq("owner_id", user.id).maybeSingle();
   if (!mission) return { ok: false };
   const { statut } = mission;
   const autorise = type === "arreter" || type === "consigne" || type === "pause" || type === "terminer"
     ? ["en_attente", "en_cours", "prise_en_main"].includes(statut)
     : type === "prendre" ? statut === "en_cours" : statut === "prise_en_main";
-  const { STATUT_EN_PAUSE } = await import("@/lib/mission-pause");
-  // Mission en pause : « Arrêter » la ferme (aucun robot n'y travaille, aucune commande à lui laisser)
-  const arretEnPause = type === "arreter" && statut === STATUT_EN_PAUSE;
+  const { pauseDeLaMission, STATUT_EN_PAUSE } = await import("@/lib/mission-pause");
+  // Mission en pause (ou son repli « besoin de vous » avant la migration) : « Arrêter » la ferme (aucun robot n'y
+  // travaille, aucune commande à lui laisser)
+  const arretEnPause = type === "arreter" && pauseDeLaMission(mission) !== null;
   if (!autorise && !arretEnPause) return { ok: false };
   // Mission pas encore partie : mise en pause tout de suite (rien n'est fait, le robot ne la prend plus). Avant la
   // migration « en_pause », ou si le robot vient de la prendre, la commande lui est laissée : il s'arrête au prochain geste.
@@ -1987,7 +1990,7 @@ export async function envoyerCommande(missionId: string, type: (typeof COMMANDES
       statut: "annulee",
       resultat: { raison: "Arrêtée par l’opticien." },
       updated_at: new Date().toISOString(),
-    }).eq("id", missionId).eq("owner_id", user.id).in("statut", ["en_attente", "en_cours", "prise_en_main", STATUT_EN_PAUSE]);
+    }).eq("id", missionId).eq("owner_id", user.id).in("statut", ["en_attente", "en_cours", "prise_en_main", STATUT_EN_PAUSE, ...(arretEnPause ? [statut] : [])]);
     await fermerTachesDeMission(supabase, user.id, missionId, "La mission a été arrêtée.");
     revalidatePath("/espace/missions");
     revalidatePath(`/espace/missions/${missionId}`);

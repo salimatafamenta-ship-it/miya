@@ -187,7 +187,10 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
   const mettreEnPause = async () => {
     // Pendant une prise en main, la pause garde son rôle : elle met la session en pause
     const pendantLeTravail = etat.statut !== "prise_en_main";
-    if (!(await commande("pause"))) return;
+    if (!(await commande("pause"))) {
+      if (pendantLeTravail) setErreurCommande("Miya n’a pas pu recevoir la pause. Réessayez dans un instant, ou arrêtez la mission.");
+      return;
+    }
     if (pendantLeTravail) setPauseDemandee(true);
     // Mission pas encore partie : elle est déjà en pause
     if (etat.statut === "en_attente") {
@@ -231,7 +234,7 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
               <Play size={16} strokeWidth={1.75} aria-hidden />{pause ? "Reprendre" : "Reprendre d’où on s’est arrêté"}
             </button>
           )}
-          {(ACTIF.includes(etat.statut) || etat.statut === STATUT_EN_PAUSE) && (
+          {(ACTIF.includes(etat.statut) || pause) && (
             <button className="btn secondaire" disabled={envoi} onClick={arreter}><Square size={16} strokeWidth={1.75} aria-hidden />Arrêter</button>
           )}
           <button type="button" className="icone-btn" aria-label={journalOuvert ? "Masquer le journal" : "Afficher le journal"} title={journalOuvert ? "Masquer le journal" : "Afficher le journal"}
