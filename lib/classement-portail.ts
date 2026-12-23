@@ -14,7 +14,8 @@
 //     pas déjà cette règle (créée ou reprise avant le réglage) bloque le classement jusqu'à sa fin (pas de double dépôt) ;
 //     une mission arrêtée que l'opticien a dite réglée (« C'est réglé ») ne repart pas seule et ne bloque plus ;
 //   - ET la dernière mission de facturation de Miya ne dit pas l'avoir déjà déposée (envoyé, envoi à vérifier, en
-//     attente de vérification) sans connaître la règle : jamais de double dépôt.
+//     attente de vérification) sans connaître la règle : jamais de double dépôt ; sauf si l'opticien a vérifié sur le
+//     portail qu'elle n'y est pas (« Pas déposée », lib/envoi-par-miya.ts).
 // Rien d'autre n'y fait entrer une facture : une mission arrêtée, échouée, annulée ou en pause, une facture « préparée
 // sans envoyer », un accès absent laissent la facture à Miya (le motif le dit, pour le rapport du rattrapage).
 // Toutes les plateformes et mutuelles : aucun nom n'est écrit ici, tout vient des fiches de « La norme » et du dossier.
@@ -40,6 +41,17 @@ export const MISSION_EN_ROUTE = ["en_attente", "a_valider", "en_cours", "prise_e
 
 /** États d'envoi rendus par une mission qui dit avoir déposé la facture (preuve à vérifier) : jamais à redéposer. */
 const ENVOI_DIT = ["envoye", "envoi_a_verifier", "attente_verification"];
+
+/**
+ * L'opticien a vérifié sur le portail que la facture n'y est pas, alors que cette mission disait l'avoir déposée
+ * (« Pas déposée », lib/envoi-par-miya.ts : `details.envoi_miya.verification`) : ce que la mission disait ne compte plus.
+ */
+export function verifieePasDeposee(details: unknown, missionId: string | null | undefined): boolean {
+  const v = objet(objet(objet(details).envoi_miya).verification);
+  return v.resultat === "pas_deposee" && !!missionId && v.mission === missionId;
+}
+/** La mission dit avoir déposé la facture, et l'opticien ne l'a pas démentie. */
+const ditDeposee = (f: FactureAClasser, m: MissionDuDossier | null) => !!m && ENVOI_DIT.includes(texte(m.etat_envoi)) && !verifieePasDeposee(f.details, m.id);
 
 /** Une facture telle que le passage la lit. */
 export type FactureAClasser = {
@@ -191,7 +203,7 @@ function motifMiya(f: FactureAClasser, missions: readonly MissionDuDossier[], or
   if (missionEnRoute(f, missions)) return `à Miya${sur} : une de ses missions est en route ou attend une réponse pour cette facture`;
   const m = derniereFacturation(f, missions);
   if (m && missionSansEnvoi(m)) return `à envoyer par Miya${sur} : préparée sans envoyer (jamais à déposer par vous)`;
-  if (m && m.statut === "terminee" && ENVOI_DIT.includes(texte(m.etat_envoi))) return `Miya dit l'avoir envoyée${sur} : envoi à vérifier, pas à déposer par vous`;
+  if (m && ditDeposee(f, m)) return `Miya dit l'avoir envoyée${sur} : envoi à vérifier, pas à déposer par vous`;
   if (m && ["echec", "annulee"].includes(m.statut)) return `à envoyer par Miya${sur} : sa mission s'est arrêtée, elle est à relancer (jamais à déposer par vous)`;
   return `à envoyer par Miya${sur} : aucune règle ne laisse ce portail à l'opticien`;
 }
@@ -213,7 +225,7 @@ export function decisionClassement(f: FactureAClasser, c: {
   }
   // La dernière mission de facturation (sans la règle) dit avoir déposé la facture : à vérifier, jamais à redéposer
   const derniere = derniereFacturation(f, c.missions);
-  if (derniere && ENVOI_DIT.includes(texte(derniere.etat_envoi)) && !missionPorteLaRegle(derniere, c.regle)) {
+  if (derniere && ditDeposee(f, derniere) && !missionPorteLaRegle(derniere, c.regle)) {
     return { classer: false, motif: `Miya dit l'avoir déposée sur ${c.regle.plateforme} : envoi à vérifier, pas à déposer par vous (pas de double dépôt)` };
   }
   return { classer: true, plateforme: c.regle.plateforme, fiche: c.ficheRegle ?? null, raison: portailSansRobot(c.regle) ? "sans_robot" : "opticien" };
@@ -268,9 +280,14 @@ export function declassement(f: FactureAClasser, regleActuelle: ReglePortail | n
   return { ...reste, classement: { ...cl, retiree_le: quand, retiree_car: cl.raison === "preparee" ? "préparée sans envoyer : à envoyer par Miya" : "plus réglée « l'opticien facture lui-même » : à envoyer par Miya" } };
 }
 
-/** La note du dossier quand une facture est remise à Miya (une seule fois). */
+/**
+ * La note du dossier quand une facture est remise à Miya (une seule fois). La facture prend alors son état « À envoyer
+ * par Miya sur X » (lib/envoi-par-miya.ts) : « Relancer l'envoi » dans le dossier et sur la page Factures, relance
+ * automatique au passage horaire après une panne passagère de sa mission.
+ */
 export const noteRemiseAMiya = (numero: string, plateforme: string) =>
-  `Facture n° ${numero} : retirée de « À facturer sur les plateformes ». ${plateforme ? `${plateforme} est facturée par Miya` : "Ce portail est facturé par Miya"} : c'est Miya qui l'envoie, pas vous.`;
+  `Facture n° ${numero} : retirée de « À facturer sur les plateformes ». ${plateforme ? `${plateforme} est facturée par Miya` : "Ce portail est facturé par Miya"} : c'est Miya qui l'envoie, pas vous. `
+  + "Son état est dans le dossier (« Relancer l'envoi » pour que Miya la dépose) ; si vous l'avez déjà déposée vous-même, notez-le avec « Envoyée à la mutuelle ».";
 
 /** La phrase de la tâche quand une facture qui doit être dans la liste n'y est pas (même titre : pas de doublon). */
 export const titreAbsenceListe = (numero: string, plateforme: string) =>

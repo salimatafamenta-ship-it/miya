@@ -4,7 +4,9 @@
 //   forme normale, et une consigne de reprise prudente est écrite en tête (le robot en service ne lit que ce texte) ;
 // - les autorisations du magasin sont relues : le clic vaut validation de l'opticien, pour cette mission seulement,
 //   des opérations réglées sur « Miya prépare, je valide » ; « Je m'en occupe » reste refusé ;
-// - rien ne repart si le dossier a avancé depuis (demande déjà envoyée, facture déjà émise, même opération en cours).
+// - rien ne repart si le dossier a avancé depuis (demande déjà envoyée, facture déjà émise, même opération en cours),
+//   sauf une facture déjà faite que Miya doit encore envoyer : la mission repart pour la déposer seulement, avec la
+//   consigne de ne pas en refaire une (lib/envoi-par-miya.ts, 23/12).
 // Les fonctions pures sont testées dans tests/envoi-apres-preparation.test.ts ; l'écriture en base est à la fin.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { consigneDecision, decisionPour, libelleOperation, reponseOperation, type Decision } from "./autorisations";
@@ -21,6 +23,8 @@ import { CONSIGNE_RESULTAT } from "./tache-confier";
 import { remplacerAutorisations } from "./tache-mission";
 import { CONSIGNE_SANS_ENVOI, MODE_SANS_ENVOI, QUI_FAIT, SUITES_APRES_ACCORD } from "./vente";
 import { ecrireSurChampsRelus } from "./champs-ecriture";
+import { decisionDoubleFacture, type FactureGardee } from "./double-facture";
+import { instructionsAvecDepot } from "./envoi-par-miya";
 
 type Objet = Record<string, unknown>;
 type LignesBloc = Parameters<typeof blocAutorisationsVente>[0];
@@ -60,6 +64,11 @@ export type ContexteEnvoi = {
   pecs?: readonly { statut?: string | null; numero_pec?: string | null; organisme?: string | null; details?: unknown }[];
   /** Nombre de factures du dossier ni brouillon ni annulées. */
   facturesEmises?: number;
+  /**
+   * Le n° de la facture déjà faite dans le logiciel que Miya doit encore envoyer (lib/double-facture.ts, « envoi
+   * seul ») : la mission repart pour la déposer, sans en refaire une (lib/envoi-par-miya.ts).
+   */
+  envoiSeul?: string | null;
   facturesBrouillon?: readonly { numero: string }[];
   /** Les autres missions du dossier (celle-ci peut y figurer : elle est écartée). */
   missionsDossier?: readonly { id: string; type: string; statut: string; donnees?: unknown; resultat?: unknown }[];
@@ -151,15 +160,24 @@ export function decisionsPourEnvoi(m: MissionLue, c: Pick<ContexteEnvoi, "parame
 const ETATS_PARTIS = ["attente_verification", "envoi_a_verifier", "envoye"];
 const STATUTS_PEC_PARTIS = ["envoyee", "accordee", "refusee", "annulee"];
 
-/** Ce que le résultat de la préparation montre d'un envoi : une phrase si quelque chose est peut-être parti, sinon null. */
-export function traceDEnvoi(resultat: unknown, donnees: unknown): string | null {
+/** Gestes faits dans le logiciel pour la facture elle-même : rien n'est parti vers la mutuelle. */
+const GESTES_DE_LA_FACTURE = ["auto.facture", "auto.vente"];
+const compact = (s: string) => s.replace(/\s+/g, "").toUpperCase();
+
+/**
+ * Ce que le résultat de la préparation montre d'un envoi : une phrase si quelque chose est peut-être parti, sinon null.
+ * `factureFaite` : le n° de la facture déjà faite dans le logiciel que Miya doit encore envoyer ; ni ce numéro (ancien
+ * champ `numero` du compte rendu) ni les gestes faits pour la facture elle-même ne sont un envoi.
+ */
+export function traceDEnvoi(resultat: unknown, donnees: unknown, factureFaite?: string | null): string | null {
   const r = objet(resultat);
   // D'abord `resultat.numero_pec` (robot actuel), puis l'ancien `resultat.numero`
   const numero = numeroDuResultat(r, "numero_pec")?.numero ?? null;
-  if (numero) return `un numéro de dépôt est noté sur cette mission (n° ${numero})`;
+  if (numero && !(factureFaite && compact(numero) === compact(factureFaite))) return `un numéro de dépôt est noté sur cette mission (n° ${numero})`;
   if (ETATS_PARTIS.includes(texte(r.etat_envoi)) || Object.keys(objet(r.preuve)).length) return "un envoi est noté sur cette mission";
   if (STATUTS_PEC_PARTIS.includes(texte(r.statut_pec))) return "un statut de prise en charge est noté sur cette mission";
-  if (gestesFaits(objet(donnees)).length) return "un bouton d'envoi a déjà été cliqué pendant la préparation";
+  const gestes = gestesFaits(objet(donnees)).filter((g) => !factureFaite || g.operations.some((op) => !GESTES_DE_LA_FACTURE.includes(op)));
+  if (gestes.length) return "un bouton d'envoi a déjà été cliqué pendant la préparation";
   return null;
 }
 
@@ -177,7 +195,8 @@ export function dossierAvance(m: MissionLue, principale: string | null, c: Conte
     }
   }
   if (principale === "auto.facture") {
-    if ((c.facturesEmises ?? 0) > 0) return "une facture a déjà été émise pour ce dossier";
+    // La facture déjà faite que Miya doit encore envoyer : la mission repart pour la déposer, pas pour en refaire une
+    if ((c.facturesEmises ?? 0) > 0 && !c.envoiSeul) return "une facture a déjà été émise pour ce dossier";
     const facturation = (c.missionsDossier ?? []).filter((x) => x.id !== m.id && x.type === "facturer_logiciel")
       .map((x) => ({ statut: x.statut, numero: texte(objet(x.donnees).numero) || null }));
     if (factureEnAttente(c.facturesBrouillon ?? [], facturation)) return "une facture est déjà préparée pour ce dossier et attend sa création dans le logiciel";
@@ -214,7 +233,7 @@ export function evaluerEnvoi(m: MissionLue, c: ContexteEnvoi): Evaluation {
   if (texte(demandeTache(d)?.resultat) === "analyser") {
     return bloque("Cette tâche a été confiée pour analyser et rendre compte : il n’y a rien à envoyer.");
   }
-  const trace = traceDEnvoi(m.resultat, d);
+  const trace = traceDEnvoi(m.resultat, d, c.envoiSeul);
   if (trace) return bloque(`Miya ne renvoie rien : ${trace}. Vérifiez sur le site ce qui est déjà parti.`);
   if (principale && aVous.includes(principale)) {
     return bloque(`Vous avez répondu « Je m’en occupe » pour « ${libelleOperation(principale)} » : Miya ne l’envoie pas. Le dossier est prêt pour que vous le fassiez.`);
@@ -391,15 +410,18 @@ export async function lireContexteEnvoi(db: Db, ownerId: string, m: MissionLue):
     db.from("magasins").select("parametres, autonomie").eq("owner_id", ownerId).maybeSingle(),
     sf ? db.from("savoir_faire").select("declencheur").eq("id", sf).maybeSingle() : Promise.resolve({ data: null, error: null }),
     dossier ? db.from("prises_en_charge").select("statut, numero_pec, organisme, details").eq("owner_id", ownerId).eq("dossier_id", dossier) : vide,
-    dossier ? db.from("factures").select("id").eq("owner_id", ownerId).eq("dossier_id", dossier).not("statut", "in", "(brouillon,annulee)") : vide,
+    dossier ? db.from("factures").select("id, numero, statut, details").eq("owner_id", ownerId).eq("dossier_id", dossier).not("statut", "in", "(brouillon,annulee)") : vide,
     dossier ? db.from("factures").select("numero").eq("owner_id", ownerId).eq("dossier_id", dossier).eq("statut", "brouillon") : vide,
     dossier ? db.from("missions").select("id, type, statut, donnees, resultat").eq("owner_id", ownerId).eq("dossier_id", dossier) : vide,
   ]);
   const illisible = !mag.data || [mag, savoir, pecs, emises, brouillons, missions].some((r) => !!r.error);
+  // Factures déjà faites, toutes à envoyer par Miya (pas sur un portail où l'opticien facture lui-même) : envoi seul
+  const doubleFacture = emises.error ? null : decisionDoubleFacture((emises.data ?? []) as FactureGardee[]);
   return {
     parametres: (mag.data?.parametres as Objet | null) ?? null, autonomie: (mag.data?.autonomie as string | null) ?? null,
     declencheur: (savoir.data as { declencheur?: string | null } | null)?.declencheur ?? null,
     pecs: (pecs.data ?? []) as ContexteEnvoi["pecs"], facturesEmises: (emises.data ?? []).length,
+    ...(doubleFacture?.genre === "envoi_seul" ? { envoiSeul: doubleFacture.numero } : {}),
     facturesBrouillon: (brouillons.data ?? []) as { numero: string }[],
     missionsDossier: (missions.data ?? []) as ContexteEnvoi["missionsDossier"],
     ...(illisible ? { illisible: true } : {}),
@@ -436,10 +458,13 @@ export async function accorderEnvoi(db: Db, ownerId: string, userId: string, mis
   const le = maintenant.toISOString();
   const resume = texte(objet(m.resultat).resume);
   // Les réglages déjà relus pour décider (evaluerMission) : pas de seconde lecture qui pourrait échouer en silence
-  const instructions = instructionsPourEnvoi(m.instructions, m, e, {
+  const pourEnvoi = instructionsPourEnvoi(m.instructions, m, e, {
     parametres: lu.contexte?.parametres ?? null,
     preparation: m.updated_at ? `préparation terminée le ${new Intl.DateTimeFormat("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" }).format(new Date(m.updated_at))}` : null,
   });
+  // Facture déjà faite dans le logiciel : la mission la dépose, sans en refaire une (consigne juste après la reprise)
+  const envoiSeul = lu.contexte?.envoiSeul ?? null;
+  const instructions = envoiSeul ? instructionsAvecDepot(pourEnvoi, envoiSeul, null) : pourEnvoi;
   const donnees = donneesPourEnvoi(m.donnees, e, { le, par: userId, resultatAvant: m.resultat });
   // Les documents actuels du dossier rejoignent les pièces de la mission (la facture rangée pendant la préparation,
   // une pièce ajoutée depuis) : rien n'est retiré ; une lecture en erreur ne bloque pas l'envoi accordé

@@ -90,7 +90,8 @@ test("préparée sans envoyer sur un portail où Miya dépose : jamais dans la l
   assert.equal(f.details.transmission, undefined);
   assert.equal(f.details.envoi_mutuelle, "a_faire");
   assert.deepEqual([...(await dansLaListe(db2.client, "o1", ["f02"]) ?? [])], []);
-  assert.deepEqual(db2.lignes("observations").map((x) => x.texte), ["Facture n° 7702 : retirée de « À facturer sur les plateformes ». Plateforme Gamma est facturée par Miya : c'est Miya qui l'envoie, pas vous."]);
+  assert.deepEqual(db2.lignes("observations").map((x) => x.texte), ["Facture n° 7702 : retirée de « À facturer sur les plateformes ». Plateforme Gamma est facturée par Miya : c'est Miya qui l'envoie, pas vous. "
+    + "Son état est dans le dossier (« Relancer l'envoi » pour que Miya la dépose) ; si vous l'avez déjà déposée vous-même, notez-le avec « Envoyée à la mutuelle »."]);
   // Pas reclassée, pas de seconde note
   const r3 = await passageClassement(db2.client, "o1");
   assert.equal(r3.classees.length, 0);

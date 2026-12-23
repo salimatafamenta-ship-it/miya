@@ -550,7 +550,7 @@ export function etatDuDossier(o: {
   return phraseCourte(phrase, o.max ?? 160);
 }
 
-export type ProchaineAction = { texte: string; cible: "conversation" | "documents" | "parcours" | "taches" | null };
+export type ProchaineAction = { texte: string; cible: "conversation" | "documents" | "parcours" | "taches" | "facturation" | null };
 /** Longueur d'une question ou d'un motif d'arrêt dans « Prochaine action » (une ligne sur un écran de bureau). */
 const ACTION_MAX = 90;
 
@@ -572,12 +572,17 @@ function actionDeLEtape(etape: string | undefined, factures: readonly FactureEta
 }
 
 /**
- * La prochaine action, dans cet ordre : question en attente, document manquant, mission bloquée, parcours, ce que
- * les champs imposent (commande à passer ou attendue, facture à faire), tâche, puis ce que l'étape laisse à faire.
- * Toujours une phrase courte (phraseCourte) : le détail est ailleurs sur la fiche.
+ * La prochaine action, dans cet ordre : question en attente, document manquant, mission bloquée, facture que Miya doit
+ * envoyer elle-même, parcours, ce que les champs imposent (commande à passer ou attendue, facture à faire), tâche, puis
+ * ce que l'étape laisse à faire. Toujours une phrase courte (phraseCourte) : le détail est ailleurs sur la fiche.
  */
 export function prochaineAction(o: {
   question?: string | null; blocage?: Blocage | null; manquants?: string[];
+  /**
+   * Une facture laissée à Miya (lib/envoi-par-miya.ts) : « Miya doit envoyer la facture n° … sur X. », « Vérifier sur X
+   * que la facture n° … est bien déposée. », « Ajouter l'accès X dans « Sites & accès » … ».
+   */
+  envoiMiya?: string | null;
   etapeSuivante?: string | null; premiereTache?: string | null;
   /** Ce que les champs du dossier imposent (« Commander les lentilles : l'accord est reçu. », lib/detail-dossier.ts). */
   selonChamps?: string | null;
@@ -588,6 +593,7 @@ export function prochaineAction(o: {
   if (o.question) return { texte: phraseCourte(`Répondre à Miya : ${o.question}`, ACTION_MAX), cible: "conversation" };
   if (o.manquants?.length) return { texte: phraseCourte(`Ajouter ${o.manquants.join(", ")} dans « Documents ».`), cible: "documents" };
   if (o.blocage) return { texte: phraseCourte(o.blocage.motif, ACTION_MAX), cible: o.blocage.commandes.includes("repondre") ? "conversation" : null };
+  if (o.envoiMiya) return { texte: phraseCourte(o.envoiMiya, ACTION_MAX), cible: "facturation" };
   if (o.etapeSuivante) return { texte: phraseCourte(`Étape suivante du parcours : ${o.etapeSuivante}.`), cible: "parcours" };
   if (o.selonChamps) return { texte: phraseCourte(o.selonChamps), cible: null };
   if (o.premiereTache) return { texte: phraseCourte(o.premiereTache), cible: "taches" };
