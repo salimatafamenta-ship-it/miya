@@ -330,15 +330,16 @@ export async function executerAgent(
 
     if (dossierId) {
       const { data: dos } = await db.from("dossiers").select("champs").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
-      // Une valeur saisie par l'opticien n'est jamais écrasée : si le document dit autre chose, l'observation le dit
-      const { ecrire: appris, notes } = champsAppris(dos?.champs, listeChamps, (output.champs_dossier ?? []) as ChampAppris[], "dans le document");
+      // Ce que Miya lit dans le document passe devant une valeur saisie par l'opticien (sauf une lecture qu'il a déjà
+      // corrigée) : quand elle la remplace, l'observation le dit
+      const { champs: champsLus, notes } = champsAppris(dos?.champs, listeChamps, (output.champs_dossier ?? []) as ChampAppris[], "dans le document");
       await db.from("observations").insert({
         owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: agentId,
         texte: [String(output.observation ?? ""), ...notes].filter(Boolean).join("\n"),
       });
       await db.from("dossiers").update({
         updated_at: new Date().toISOString(), resume: String(output.observation ?? "").slice(0, 500),
-        champs: { ...((dos?.champs as Record<string, string>) ?? {}), ...appris },
+        champs: champsLus,
       }).eq("id", dossierId);
     }
     // Les ordonnances ne sont jamais stockées : lues par Claude puis oubliées

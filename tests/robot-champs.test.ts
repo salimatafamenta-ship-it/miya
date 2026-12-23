@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { CHAMPS_DEPART, type ChampDossier } from "../lib/champs-dossier";
+import { CHAMPS_DEPART, appliquerSaisies, type ChampDossier } from "../lib/champs-dossier";
 import {
   CLE_HISTORIQUE, lireNotesOutil, noteConversation, noterDansChamps, noterDossier, notesSiRienParti, ressembleSecret, texteChampsPourRobot,
 } from "../lib/robot-champs";
@@ -59,18 +59,24 @@ test("noter_dossier : une valeur identique n'est pas réécrite, une valeur de M
   assert.deepEqual(r2.ecrits, [{ cle: "numero_vente", nom: "N° de vente du logiciel", avant: "V-14265", apres: "V-14266" }]);
 });
 
-test("noter_dossier : la valeur saisie par l'opticien est gardée, et Miya le dit une seule fois", () => {
+test("noter_dossier : la lecture de Miya passe devant la valeur de l'opticien, la lecture qu'il corrige n'est pas reprise", () => {
   const avant = { numero_vente: "14256", saisies_opticien: { numero_vente: { le: "2027-01-04T09:00:00.000Z", valeur: "14256" } } };
   const r = noter(avant, [{ cle: "numero_vente", valeur: "14265" }]);
-  assert.equal(r.ecrits.length, 0);
-  assert.equal(r.champs.numero_vente, "14256");
-  assert.deepEqual(r.gardes, ["J'ai lu 14265 dans le logiciel, vous aviez mis 14256 : je garde la vôtre."]);
-  // Relu à la mission suivante : la même lecture n'est pas redite
-  const encore = noter(r.champs, [{ cle: "numero_vente", valeur: "14265" }]);
-  assert.deepEqual(encore.gardes, []);
+  assert.deepEqual(r.ecrits, [{ cle: "numero_vente", nom: "N° de vente du logiciel", avant: "14256", apres: "14265", opticien: true }]);
+  assert.equal(r.champs.numero_vente, "14265");
+  assert.deepEqual(r.corriges, []);
+  assert.equal(noteConversation(r.ecrits, liste, "dans le logiciel"),
+    "Miya a noté : N° de vente du logiciel 14265 (lu dans le logiciel). Vous aviez mis 14256 pour « N° de vente du logiciel » : si c'est une erreur, corrigez-le dans la fiche.");
+  // L'opticien remet sa valeur : la même lecture n'est plus reprise, rien n'est écrit
+  const corrige = appliquerSaisies(r.champs, liste, new Map([["numero_vente", "14256"]]), new Date("2027-01-05T09:00:00.000Z")).champs;
+  const encore = noter(corrige, [{ cle: "numero_vente", valeur: "14265" }]);
+  assert.deepEqual(encore.ecrits, []);
+  assert.deepEqual(encore.corriges, ["N° de vente du logiciel"]);
   assert.equal(encore.champs.numero_vente, "14256");
-  // La même valeur que l'opticien : rien à dire
-  assert.deepEqual(noter(avant, [{ cle: "numero_vente", valeur: "14256" }]).gardes, []);
+  // Une valeur nouvelle passe devant
+  assert.equal(noter(corrige, [{ cle: "numero_vente", valeur: "14266" }]).champs.numero_vente, "14266");
+  // La même valeur que l'opticien : rien à faire
+  assert.deepEqual(noter(avant, [{ cle: "numero_vente", valeur: "14256" }]).inchanges, ["N° de vente du logiciel"]);
 });
 
 test("noter_dossier : rien de secret n'entre dans le dossier", () => {
@@ -99,7 +105,9 @@ test("consignes du robot : les champs actifs du dossier, avec type, consigne et 
   const t = texteChampsPourRobot([...liste.filter((c) => c.cle !== "lentilles"), masque], "Lentilles",
     { numero_vente: "14256", saisies_opticien: { numero_vente: { le: "2027-01-04T09:00:00.000Z", valeur: "14256" } } });
   assert.ok(t.startsWith("FICHE DU DOSSIER"));
-  assert.ok(t.includes("- numero_vente · N° de vente du logiciel · texte · actuellement : 14256 (saisi par l'opticien"));
+  assert.ok(t.includes("- numero_vente · N° de vente du logiciel · texte · actuellement : 14256 (saisi par l'opticien)"));
+  assert.ok(t.includes("ta lecture passe devant"));
+  assert.ok(!t.includes("il garde sa valeur"));
   assert.ok(t.includes("- statut_commande · Statut de la commande · un choix parmi : À commander / Commandée / Reçue / Annulée · vide"));
   assert.ok(t.includes("Le numéro de la vente dans le logiciel"));
   assert.ok(!t.includes("- monture ·"), "champ lunettes absent d'un dossier lentilles");

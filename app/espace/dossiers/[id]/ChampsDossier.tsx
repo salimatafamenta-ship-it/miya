@@ -13,7 +13,7 @@ import type { TypeChampDossier } from "@/lib/champs-dossier";
 export type ChampVu = {
   cle: string; nom: string; type: TypeChampDossier; options: string[];
   saisie: string; affichee: string; absent: boolean;
-  /** Date (JJ/MM/AAAA) de la dernière saisie de l'opticien sur ce champ : Miya ne l'écrase plus. */
+  /** Date (JJ/MM/AAAA) de la dernière saisie de l'opticien sur ce champ (toujours en place). */
   saisiLe: string | null;
   /** Champ vide dont la valeur est connue ailleurs (demande, facture, suivi de la vente) : d'où vient la valeur affichée. */
   source?: string | null;

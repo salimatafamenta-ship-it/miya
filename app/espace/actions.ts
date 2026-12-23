@@ -782,7 +782,7 @@ export type IssueChampsDossier = { ok: boolean; message: string; erreurs?: strin
 /**
  * « Enregistrer » sur un bloc de champs de la fiche : seules les clés de la liste des champs actifs (lib/champs-dossier.ts)
  * présentes dans le formulaire sont lues, chaque valeur est vérifiée selon son type (montant avec virgule, date
- * JJ/MM/AAAA…). Une valeur changée est marquée « saisie par l'opticien » (Miya ne l'écrase plus) ; une valeur déjà
+ * JJ/MM/AAAA…). Une valeur changée est marquée « saisie par l'opticien » (Miya ne lui réimpose pas la lecture qu'il a corrigée) ; une valeur déjà
  * remplie puis changée est une correction, dont Miya tire une leçon. Toutes les autres clés du dossier restent.
  * Le dossier est relu au moment d'écrire : ce que Miya a noté entre-temps sur un autre champ n'est pas perdu.
  */

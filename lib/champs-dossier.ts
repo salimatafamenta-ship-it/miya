@@ -161,7 +161,13 @@ export function champPourDossier(c: ChampDossier, typeDossier: string | null | u
 export const A_COMPLETER = "à compléter";
 /** Les valeurs saisies ou corrigées par l'opticien, avec leur date : `dossiers.champs.saisies_opticien[cle]`. */
 export const CLE_SAISIES = "saisies_opticien";
-export type SaisieOpticien = { le: string; valeur: string };
+/** L'historique des valeurs notées par Miya : `dossiers.champs.historique_champs` (les plus récentes à la fin). */
+export const CLE_HISTORIQUE = "historique_champs";
+export type SaisieOpticien = {
+  le: string; valeur: string;
+  /** La valeur que l'opticien a remplacée (souvent une lecture de Miya) : Miya ne la lui réimpose pas. */
+  remplacee?: string;
+};
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 
@@ -238,7 +244,9 @@ export function valeurDeSaisie(c: Pick<ChampDossier, "type">, brut: unknown): st
 /** La marque d'une saisie de l'opticien sur ce champ, ou null. */
 export function saisieOpticien(champs: unknown, cle: string): SaisieOpticien | null {
   const s = objet(objet(objet(champs)[CLE_SAISIES])[cle]);
-  return typeof s.le === "string" && s.le ? { le: s.le, valeur: texte(s.valeur) } : null;
+  if (typeof s.le !== "string" || !s.le) return null;
+  const remplacee = texte(s.remplacee);
+  return { le: s.le, valeur: texte(s.valeur), ...(remplacee ? { remplacee } : {}) };
 }
 
 /**
@@ -257,8 +265,9 @@ export type IssueSaisies = { champs: Record<string, unknown>; changements: Chang
 /**
  * Ce que l'opticien a saisi dans un formulaire de la fiche, appliqué aux champs du dossier : seules les clés de la
  * liste PRÉSENTES dans le formulaire sont lues (un champ non présenté garde sa valeur), chaque valeur est vérifiée
- * selon son type, et chaque valeur changée est marquée (date et valeur) dans `saisies_opticien` : Miya ne l'écrase
- * plus. Une valeur restée identique n'est ni réécrite ni marquée. Avec une erreur, rien n'est appliqué.
+ * selon son type, et chaque valeur changée est marquée (date, valeur et valeur remplacée) dans `saisies_opticien` :
+ * Miya ne réimpose pas la valeur que l'opticien a remplacée (ecritureMiya). Une valeur restée identique n'est ni
+ * réécrite ni marquée. Avec une erreur, rien n'est appliqué.
  * `effaces` : les cases que l'opticien a vidées (voir plus bas, valeur reprise d'ailleurs sur un champ vide).
  * Toutes les autres clés du dossier (vente, parcours, réponses…) restent telles quelles.
  */
@@ -285,7 +294,7 @@ export function appliquerSaisies(avant: unknown, liste: readonly ChampDossier[],
     if (!lue.ok) { erreurs.push(lue.message); continue; }
     if (lue.valeur === ancien) continue;
     if (lue.valeur) champs[c.cle] = lue.valeur; else delete champs[c.cle];
-    saisies[c.cle] = { le: quand.toISOString(), valeur: lue.valeur } satisfies SaisieOpticien;
+    saisies[c.cle] = { le: quand.toISOString(), valeur: lue.valeur, ...(ancien ? { remplacee: ancien } : {}) } satisfies SaisieOpticien;
     changements.push({ cle: c.cle, nom: c.nom, avant: ancien, apres: lue.valeur });
   }
   if (erreurs.length) return { champs: objet(avant), changements: [], erreurs };
@@ -293,21 +302,39 @@ export function appliquerSaisies(avant: unknown, liste: readonly ChampDossier[],
   return { champs, changements, erreurs };
 }
 
+/**
+ * Les lectures de Miya que l'opticien a corrigées sur ce champ (sa correction est toujours en place) : la valeur qu'il a
+ * remplacée, et les valeurs que Miya avait notées avant sa correction (historique). Miya ne les lui réimpose pas.
+ */
+export function lecturesCorrigees(champs: unknown, cle: string): string[] {
+  const marque = saisieEnPlace(champs, cle);
+  if (!marque) return [];
+  const historique = Array.isArray(objet(champs)[CLE_HISTORIQUE]) ? objet(champs)[CLE_HISTORIQUE] as unknown[] : [];
+  const avant = historique.map(objet)
+    .filter((h) => h.cle === cle && h.gardee !== true && typeof h.le === "string" && h.le <= marque.le)
+    .map((h) => texte(h.apres));
+  return [...new Set([marque.remplacee ?? "", ...avant].filter(Boolean))];
+}
+
 export type EcritureMiya = { ecrire: boolean; note: string | null };
 /**
- * Miya a lu une valeur pour un champ (dans le logiciel, sur une plateforme…). Elle l'écrit, sauf si l'opticien a saisi
- * ou corrigé ce champ lui-même : sa valeur est gardée et, si Miya a lu autre chose, elle le dit dans la conversation
- * (« J'ai lu 14265 dans le logiciel, vous aviez mis 14256 : je garde la vôtre. »).
+ * Miya a lu une valeur pour un champ (dans un document, le logiciel, une plateforme…). Sa lecture passe devant, même
+ * sur une valeur saisie par l'opticien : elle l'écrit et, quand elle remplace la valeur de l'opticien, elle le dit
+ * (« J'ai lu 14265 dans le document, vous aviez mis 14256 : j'ai mis 14265. Si c'est une erreur, corrigez-le dans la
+ * fiche. »). Une seule exception : l'opticien a corrigé ce champ APRÈS que Miya l'a lu, et elle relit la même valeur
+ * (lecturesCorrigees) : elle ne la lui réimpose pas, rien n'est écrit ni dit. Une valeur nouvelle passe devant.
  */
 export function ecritureMiya(champs: unknown, c: Pick<ChampDossier, "cle" | "type">, lue: string, ou = "dans le logiciel"): EcritureMiya {
   const marque = saisieEnPlace(champs, c.cle);
   if (!marque) return { ecrire: true, note: null };
   const actuelle = texte(objet(champs)[c.cle]);
-  if (texte(lue) === actuelle) return { ecrire: false, note: null };
-  const lueAffichee = valeurAffichee(c, lue);
+  const v = texte(lue);
+  if (v === actuelle || lecturesCorrigees(champs, c.cle).includes(v)) return { ecrire: false, note: null };
+  const lueAffichee = valeurAffichee(c, v);
   return {
-    ecrire: false,
-    note: actuelle ? `J'ai lu ${lueAffichee} ${ou}, vous aviez mis ${valeurAffichee(c, actuelle)} : je garde la vôtre.`
-      : `J'ai lu ${lueAffichee} ${ou}, vous aviez effacé ce champ : je le laisse vide.`,
+    ecrire: true,
+    note: actuelle
+      ? `J'ai lu ${lueAffichee} ${ou}, vous aviez mis ${valeurAffichee(c, actuelle)} : j'ai mis ${lueAffichee}. Si c'est une erreur, corrigez-le dans la fiche.`
+      : `J'ai lu ${lueAffichee} ${ou}, vous aviez vidé ce champ : je l'ai rempli. Si c'est une erreur, videz-le dans la fiche.`,
   };
 }

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { CHAMPS } from "../lib/dossiers";
 import {
   A_COMPLETER, CHAMPS_AJOUTES, CHAMPS_DEPART, CHAMPS_ORIGINE, CHAMPS_SANS_TABLE, CLE_CHAMP, appliquerSaisies, champDepuisLigne, champPourDossier, cleDepuisNomChamp, cleReservee,
-  ecritureMiya, genreDuDossier, lireDate, lireNombre, lireSaisie, saisieEnPlace, saisieOpticien, trierChamps, valeurAffichee, valeurDeSaisie,
+  ecritureMiya, genreDuDossier, lecturesCorrigees, lireDate, lireNombre, lireSaisie, saisieEnPlace, saisieOpticien, trierChamps, valeurAffichee, valeurDeSaisie,
 } from "../lib/champs-dossier";
 
 test("champs d'origine : les 12 mêmes clés, dans le même ordre, mêmes choix", () => {
@@ -129,7 +129,7 @@ test("enregistrer : seulement les champs présentés, vérifiés, marqués ; le 
   // Effacer = valeur retirée, et marquée
   const efface = appliquerSaisies(avant, CHAMPS_DEPART, new Map([["numero_pec", ""]]), quand);
   assert.equal("numero_pec" in efface.champs, false);
-  assert.deepEqual(saisieOpticien(efface.champs, "numero_pec"), { le: quand.toISOString(), valeur: "" });
+  assert.deepEqual(saisieOpticien(efface.champs, "numero_pec"), { le: quand.toISOString(), valeur: "", remplacee: "P-1" });
   // Une erreur : rien n'est appliqué
   const faux = appliquerSaisies(avant, CHAMPS_DEPART, new Map([["numero_vente", "V-3"], ["date_facture", "32/01/2027"]]), quand);
   assert.equal(faux.changements.length, 0);
@@ -139,13 +139,42 @@ test("enregistrer : seulement les champs présentés, vérifiés, marqués ; le 
   assert.equal("vente" in appliquerSaisies({}, CHAMPS_DEPART, new Map([["vente", "piège"]]), quand).champs, false);
 });
 
-test("Miya ne réécrit pas une valeur de l'opticien, et le dit", () => {
+test("la lecture de Miya passe devant la valeur de l'opticien, sauf la lecture qu'il a corrigée", () => {
   const quand = new Date("2026-12-22T10:00:00Z");
+  // L'opticien corrige 14265 (lu par Miya) en 14256 : la valeur remplacée est retenue
   const { champs } = appliquerSaisies({ numero_vente: "14265" }, CHAMPS_DEPART, new Map([["numero_vente", "14256"]]), quand);
-  assert.deepEqual(ecritureMiya(champs, champ("numero_vente"), "14265"),
-    { ecrire: false, note: "J'ai lu 14265 dans le logiciel, vous aviez mis 14256 : je garde la vôtre." });
+  assert.deepEqual(saisieOpticien(champs, "numero_vente"), { le: quand.toISOString(), valeur: "14256", remplacee: "14265" });
+  assert.deepEqual(lecturesCorrigees(champs, "numero_vente"), ["14265"]);
+  // La même lecture n'est pas réimposée, rien n'est dit
+  assert.deepEqual(ecritureMiya(champs, champ("numero_vente"), "14265"), { ecrire: false, note: null });
+  // Une valeur nouvelle passe devant, et Miya le dit
+  assert.deepEqual(ecritureMiya(champs, champ("numero_vente"), "14266"), {
+    ecrire: true, note: "J'ai lu 14266 dans le logiciel, vous aviez mis 14256 : j'ai mis 14266. Si c'est une erreur, corrigez-le dans la fiche.",
+  });
+  // La même valeur que la sienne : rien à faire
   assert.deepEqual(ecritureMiya(champs, champ("numero_vente"), "14256"), { ecrire: false, note: null });
+  // Sans saisie de l'opticien : Miya écrit, sans rien dire de plus
   assert.deepEqual(ecritureMiya({ numero_vente: "1" }, champ("numero_vente"), "2"), { ecrire: true, note: null });
+  // Saisie sur un champ vide : aucune lecture corrigée, la lecture de Miya passe devant
+  const premier = appliquerSaisies({}, CHAMPS_DEPART, new Map([["numero_vente", "14256"]]), quand).champs;
+  assert.deepEqual(saisieOpticien(premier, "numero_vente"), { le: quand.toISOString(), valeur: "14256" });
+  assert.equal(ecritureMiya(premier, champ("numero_vente"), "14265").ecrire, true);
+});
+
+test("une saisie d'avant cette règle : les lectures de Miya notées avant la correction ne sont pas réimposées", () => {
+  const champs = {
+    numero_vente: "14256", saisies_opticien: { numero_vente: { le: "2026-12-20T10:00:00.000Z", valeur: "14256" } },
+    historique_champs: [
+      { cle: "numero_vente", avant: "", apres: "14265", par: "miya", source: "dans le logiciel", le: "2026-12-19T10:00:00.000Z" },
+      // Lue après la correction (ancienne règle : gardée) : ce n'est pas une lecture corrigée
+      { cle: "numero_vente", avant: "14256", apres: "14270", par: "miya", source: "dans le logiciel", le: "2026-12-21T10:00:00.000Z", gardee: true },
+    ],
+  };
+  assert.deepEqual(lecturesCorrigees(champs, "numero_vente"), ["14265"]);
+  assert.equal(ecritureMiya(champs, champ("numero_vente"), "14265").ecrire, false);
+  assert.equal(ecritureMiya(champs, champ("numero_vente"), "14270").ecrire, true);
+  // Valeur réécrite depuis : plus de correction en place, plus rien de protégé
+  assert.deepEqual(lecturesCorrigees({ ...champs, numero_vente: "999" }, "numero_vente"), []);
 });
 
 test("une valeur reprise de la demande, vidée par l'opticien : son choix est retenu, rien d'autre ne bouge", () => {
@@ -159,14 +188,16 @@ test("une valeur reprise de la demande, vidée par l'opticien : son choix est re
   assert.equal(r.champs.mutuelle, "Mutuelle Exemple");
   // Déjà retenu : pas de nouveau changement
   assert.deepEqual(appliquerSaisies(r.champs, CHAMPS_DEPART, new Map([["numero_pec", ""]]), quand, new Set(["numero_pec"])).changements, []);
-  // Miya ne le remplit pas
-  assert.equal(ecritureMiya(r.champs, champ("numero_pec"), "F-5409").ecrire, false);
+  // Miya le remplit quand elle lit une valeur, et le dit
+  assert.deepEqual(ecritureMiya(r.champs, champ("numero_pec"), "F-5409"), {
+    ecrire: true, note: "J'ai lu F-5409 dans le logiciel, vous aviez vidé ce champ : je l'ai rempli. Si c'est une erreur, videz-le dans la fiche.",
+  });
 });
 
 test("« Saisi par vous » et la protection ne valent que pour la valeur encore en place", () => {
   const quand = new Date("2026-12-22T10:00:00Z");
   const { champs } = appliquerSaisies({ part_mutuelle: "400" }, CHAMPS_DEPART, new Map([["part_mutuelle", "450"]]), quand);
-  assert.deepEqual(saisieEnPlace(champs, "part_mutuelle"), { le: quand.toISOString(), valeur: "450" });
+  assert.deepEqual(saisieEnPlace(champs, "part_mutuelle"), { le: quand.toISOString(), valeur: "450", remplacee: "400" });
   // Un assistant du site a réécrit la valeur depuis : ce n'est plus celle de l'opticien
   const reecrit = { ...champs, part_mutuelle: "400" };
   assert.equal(saisieEnPlace(reecrit, "part_mutuelle"), null);

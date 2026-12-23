@@ -1,18 +1,27 @@
 // Ce qu'un assistant du site (lecture d'un document : lib/agents/run.ts ; réponse dans la conversation :
 // lib/agents/commentaire.ts) a appris pour les champs du dossier, avant de l'écrire dans `dossiers.champs`.
-// La même règle que le robot (lib/robot-champs.ts) : une valeur saisie ou corrigée par l'opticien n'est jamais écrasée ;
-// si l'assistant a lu autre chose, une phrase le dit (« J'ai lu …, vous aviez mis … : je garde la vôtre. »).
+// - lecture d'un document : la même règle que le robot (lib/robot-champs.ts) : ce que Miya lit passe devant une valeur
+//   saisie par l'opticien, avec une phrase qui le dit, sauf une lecture qu'il a déjà corrigée (ecritureMiya) ;
+// - message de l'opticien dans la conversation : c'est SA valeur, elle s'écrit et elle est marquée comme saisie par lui.
 // Fonction pure, testée dans tests/champs-appris.test.ts.
-import { CHAMPS_ORIGINE, CLE_SAISIES, champPourDossier, cleReservee, ecritureMiya, lireSaisie, saisieEnPlace, type ChampDossier, type TypeChampDossier } from "./champs-dossier";
-import { CLE_HISTORIQUE, ressembleSecret } from "./robot-champs";
+import { CHAMPS_ORIGINE, CLE_HISTORIQUE, CLE_SAISIES, champPourDossier, cleReservee, ecritureMiya, lireSaisie, type ChampDossier, type SaisieOpticien, type TypeChampDossier } from "./champs-dossier";
+import { HISTORIQUE_MAX, ressembleSecret, type EntreeHistorique } from "./robot-champs";
 import { CLE_ETAPE_SUIVIE } from "./etape-suivie";
 
 export type ChampAppris = { champ: string; valeur: string };
 export type IssueAppris = {
-  /** Les valeurs à fusionner dans `dossiers.champs` (seulement celles qui peuvent s'écrire). */
+  /** Les valeurs qui changent (seulement celles qui peuvent s'écrire). */
   ecrire: Record<string, string>;
-  /** Phrases pour la conversation : valeur de l'opticien gardée, ou valeur lue qui n'a pas pu être notée. */
+  /** Phrases pour la conversation : valeur de l'opticien remplacée par une lecture, ou valeur qui n'a pas pu être notée. */
   notes: string[];
+  /** Les champs du dossier à enregistrer : les valeurs, et leurs marques (historique des lectures de Miya, saisies de
+   * l'opticien). Toutes les autres clés restent telles quelles. */
+  champs: Record<string, unknown>;
+};
+export type OptionsAppris = {
+  /** Les valeurs viennent du message de l'opticien : elles s'écrivent et sont marquées comme saisies par lui. */
+  parOpticien?: boolean;
+  quand?: Date;
 };
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
@@ -57,14 +66,20 @@ export function noteRefus(c: Pick<ChampDossier, "nom" | "type" | "options">, bru
  *   historique…) ni un secret ;
  * - une valeur refusée est dite dans la conversation (noteRefus), sauf un secret, qui n'est jamais répété ;
  * - une valeur vide n'efface rien ;
- * - un champ dont l'opticien a saisi la valeur (saisieEnPlace) garde la sienne : la phrase d'ecritureMiya est rendue,
- *   suivie de ce qu'il faut faire pour la changer.
- * `ou` : où l'assistant l'a lue (« dans le document », « dans votre message »).
+ * - lecture de Miya (document) : elle passe devant une valeur saisie par l'opticien, avec la phrase d'ecritureMiya, sauf
+ *   une lecture qu'il a déjà corrigée ; chaque valeur changée entre dans l'historique des champs ;
+ * - message de l'opticien (`parOpticien`) : la valeur s'écrit, même sur une valeur saisie avant, et elle est marquée
+ *   comme saisie par lui (avec la valeur qu'elle remplace : Miya ne la lui réimpose pas).
+ * `ou` : où la valeur a été lue (« dans le document », « dans votre message »).
  */
 export function champsAppris(avant: unknown, liste: readonly ChampDossier[], appris: readonly ChampAppris[] | null | undefined,
-  ou = "dans le document"): IssueAppris {
+  ou = "dans le document", o: OptionsAppris = {}): IssueAppris {
   const actuels = objet(avant);
-  const r: IssueAppris = { ecrire: {}, notes: [] };
+  const r: IssueAppris = { ecrire: {}, notes: [], champs: { ...actuels } };
+  const le = (o.quand ?? new Date()).toISOString();
+  const saisies: Record<string, unknown> = { ...objet(actuels[CLE_SAISIES]) };
+  const historique: unknown[] = Array.isArray(actuels[CLE_HISTORIQUE]) ? [...actuels[CLE_HISTORIQUE] as unknown[]] : [];
+  let marques = false, trace = false;
   const noter = (n: string) => { if (!r.notes.includes(n)) r.notes.push(n); };
   for (const a of appris ?? []) {
     const cle = typeof a?.champ === "string" ? a.champ.trim() : "";
@@ -84,16 +99,23 @@ export function champsAppris(avant: unknown, liste: readonly ChampDossier[], app
       valeur = lue.valeur;
     }
     if (ressembleSecret(cle, valeur)) continue;
-    const decision = ecritureMiya(actuels, c, valeur, ou);
-    if (!decision.ecrire) {
-      if (decision.note) {
-        const rempli = typeof actuels[cle] === "string" && (actuels[cle] as string).trim() !== "";
-        noter(`${decision.note} ${rempli ? "Pour la changer, corrigez-la dans la fiche." : "Pour le remplir, saisissez-le dans la fiche."}`);
-      }
-      continue;
+    const ancienne = typeof actuels[cle] === "string" ? (actuels[cle] as string).trim() : typeof actuels[cle] === "number" ? String(actuels[cle]) : "";
+    if (valeur === ancienne) continue;
+    if (o.parOpticien) {
+      saisies[cle] = { le, valeur, ...(ancienne ? { remplacee: ancienne } : {}) } satisfies SaisieOpticien;
+      marques = true;
+    } else {
+      const decision = ecritureMiya(actuels, c, valeur, ou);
+      if (!decision.ecrire) continue;
+      if (decision.note) noter(decision.note);
+      historique.push({ cle, avant: ancienne, apres: valeur, par: "miya", source: ou, le, ...(decision.note ? { opticien: true } : {}) } satisfies EntreeHistorique);
+      trace = true;
     }
     r.ecrire[cle] = valeur;
+    r.champs[cle] = valeur;
   }
+  if (marques) r.champs[CLE_SAISIES] = saisies;
+  if (trace) r.champs[CLE_HISTORIQUE] = historique.slice(-HISTORIQUE_MAX);
   return r;
 }
 
@@ -110,12 +132,6 @@ const DESCRIPTION_TYPE: Record<TypeChampDossier, (c: ChampDossier) => string> = 
 export function clesPourAssistant(liste: readonly ChampDossier[], typeDossier?: string | null): string {
   return liste.filter((c) => c.actif && !cleReservee(c.cle) && (typeDossier === undefined || champPourDossier(c, typeDossier)))
     .map((c) => `- ${c.cle} · ${c.nom} · ${DESCRIPTION_TYPE[c.type](c)}${c.consigne ? ` · ${c.consigne}` : ""}`).join("\n");
-}
-
-/** Les champs dont l'opticien a saisi la valeur (toujours en place) : la conversation ne peut pas les changer. « Nom (cle), … » */
-export function champsProteges(champs: unknown, liste: readonly ChampDossier[]): string {
-  const cles = Object.keys(objet(objet(champs)[CLE_SAISIES])).filter((cle) => saisieEnPlace(champs, cle));
-  return cles.map((cle) => { const c = liste.find((x) => x.cle === cle) ?? CHAMPS_ORIGINE.find((x) => x.cle === cle); return c ? `${c.nom} (${cle})` : cle; }).join(", ");
 }
 
 /** Les champs du dossier tels que l'assistant de la conversation les lit : sans les marques internes (historique des

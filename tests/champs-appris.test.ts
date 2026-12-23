@@ -5,25 +5,59 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { CHAMPS_DEPART, CHAMPS_SANS_TABLE, type ChampDossier } from "../lib/champs-dossier";
-import { champsAppris, champsPourAssistant, champsProteges, clesPourAssistant, rapprocher } from "../lib/champs-appris";
+import { champsAppris, champsPourAssistant, clesPourAssistant, rapprocher } from "../lib/champs-appris";
 
 const liste: ChampDossier[] = CHAMPS_DEPART;
 
-test("assistant : une valeur saisie par l'opticien est gardée, la note le dit", () => {
+const quand = new Date("2027-01-05T10:00:00.000Z");
+
+test("assistant : la lecture d'un document passe devant la valeur de l'opticien, la note le dit", () => {
   const avant = { numero_pec: "14256", mutuelle: "MUTUELLE FICTIVE", saisies_opticien: { numero_pec: { le: "2027-01-02T10:00:00Z", valeur: "14256" } } };
-  const r = champsAppris(avant, liste, [{ champ: "numero_pec", valeur: "14265" }, { champ: "mutuelle", valeur: "AUTRE MUTUELLE" }]);
-  assert.deepEqual(r.ecrire, { mutuelle: "AUTRE MUTUELLE" });
-  assert.deepEqual(r.notes, ["J'ai lu 14265 dans le document, vous aviez mis 14256 : je garde la vôtre. Pour la changer, corrigez-la dans la fiche."]);
-  // Même valeur que la sienne : rien à écrire, rien à dire
+  const r = champsAppris(avant, liste, [{ champ: "numero_pec", valeur: "14265" }, { champ: "mutuelle", valeur: "AUTRE MUTUELLE" }], "dans le document", { quand });
+  assert.deepEqual(r.ecrire, { numero_pec: "14265", mutuelle: "AUTRE MUTUELLE" });
+  assert.deepEqual(r.notes, ["J'ai lu 14265 dans le document, vous aviez mis 14256 : j'ai mis 14265. Si c'est une erreur, corrigez-le dans la fiche."]);
+  assert.equal(r.champs.numero_pec, "14265");
+  assert.equal(r.champs.mutuelle, "AUTRE MUTUELLE");
+  // L'ancienne valeur est gardée dans l'historique, la saisie de l'opticien n'est pas effacée
+  assert.deepEqual(r.champs.historique_champs, [
+    { cle: "numero_pec", avant: "14256", apres: "14265", par: "miya", source: "dans le document", le: quand.toISOString(), opticien: true },
+    { cle: "mutuelle", avant: "MUTUELLE FICTIVE", apres: "AUTRE MUTUELLE", par: "miya", source: "dans le document", le: quand.toISOString() },
+  ]);
+  assert.deepEqual(r.champs.saisies_opticien, avant.saisies_opticien);
+  // Même valeur que la sienne : rien à écrire, rien à dire, rien ne change
   const meme = champsAppris(avant, liste, [{ champ: "numero_pec", valeur: "14256" }]);
-  assert.deepEqual(meme, { ecrire: {}, notes: [] });
+  assert.deepEqual(meme, { ecrire: {}, notes: [], champs: avant });
 });
 
-test("assistant : un champ vidé par l'opticien reste vide", () => {
+test("assistant : une lecture que l'opticien a déjà corrigée n'est pas réimposée", () => {
+  const avant = { numero_pec: "14256", saisies_opticien: { numero_pec: { le: "2027-01-02T10:00:00Z", valeur: "14256", remplacee: "14265" } } };
+  assert.deepEqual(champsAppris(avant, liste, [{ champ: "numero_pec", valeur: "14265" }]), { ecrire: {}, notes: [], champs: avant });
+  // Une valeur nouvelle passe devant
+  assert.deepEqual(champsAppris(avant, liste, [{ champ: "numero_pec", valeur: "14270" }]).ecrire, { numero_pec: "14270" });
+});
+
+test("assistant : un champ vidé par l'opticien est rempli par une lecture, et Miya le dit", () => {
   const avant = { saisies_opticien: { couleur: { le: "2027-01-02T10:00:00Z", valeur: "" } } };
-  const r = champsAppris(avant, liste, [{ champ: "couleur", valeur: "Gris" }], "dans votre message");
-  assert.deepEqual(r.ecrire, {});
-  assert.deepEqual(r.notes, ["J'ai lu Gris dans votre message, vous aviez effacé ce champ : je le laisse vide. Pour le remplir, saisissez-le dans la fiche."]);
+  const r = champsAppris(avant, liste, [{ champ: "couleur", valeur: "Gris" }], "dans le document");
+  assert.deepEqual(r.ecrire, { couleur: "Gris" });
+  assert.deepEqual(r.notes, ["J'ai lu Gris dans le document, vous aviez vidé ce champ : je l'ai rempli. Si c'est une erreur, videz-le dans la fiche."]);
+});
+
+test("conversation : ce que l'opticien écrit est SA valeur, marquée comme saisie par lui", () => {
+  const avant = { numero_vente: "14256", saisies_opticien: { numero_vente: { le: "2027-01-02T10:00:00Z", valeur: "14256" } } };
+  const r = champsAppris(avant, liste, [{ champ: "numero_vente", valeur: "14265" }, { champ: "couleur", valeur: "Gris" }],
+    "dans votre message", { parOpticien: true, quand });
+  assert.deepEqual(r.ecrire, { numero_vente: "14265", couleur: "Gris" });
+  assert.deepEqual(r.notes, []);
+  assert.deepEqual(r.champs.saisies_opticien, {
+    numero_vente: { le: quand.toISOString(), valeur: "14265", remplacee: "14256" },
+    couleur: { le: quand.toISOString(), valeur: "Gris" },
+  });
+  assert.equal(r.champs.historique_champs, undefined);
+  // Une valeur refusée est toujours dite
+  const refus = champsAppris({}, liste, [{ champ: "montant_total", valeur: "trois cents" }], "dans votre message", { parOpticien: true });
+  assert.deepEqual(refus.ecrire, {});
+  assert.equal(refus.notes.length, 1);
 });
 
 test("assistant : une valeur réécrite depuis la saisie n'est plus protégée", () => {
@@ -57,7 +91,7 @@ test("assistant : un champ masqué par la créatrice n'est plus rempli, sauf les
 
 test("assistant : rien de secret n'entre dans le dossier", () => {
   const r = champsAppris({}, liste, [{ champ: "couleur", valeur: "mot de passe : abc" }, { champ: "montant_total", valeur: "mot de passe : abc" }]);
-  assert.deepEqual(r, { ecrire: {}, notes: [] });
+  assert.deepEqual(r, { ecrire: {}, notes: [], champs: {} });
 });
 
 test("conversation : les marques internes ne partent pas à l'assistant", () => {
@@ -102,23 +136,23 @@ test("assistant : une valeur refusée est dite dans la conversation, avec les ch
   ]);
 });
 
-test("conversation : les champs saisis par l'opticien sont nommés à l'assistant", () => {
-  const champs = { reste_a_charge: "50,00", couleur: "Brun", saisies_opticien: { reste_a_charge: { le: "2027-01-02T10:00:00Z", valeur: "50,00" }, couleur: { le: "2027-01-02T10:00:00Z", valeur: "Gris" } } };
-  // « couleur » a été réécrite depuis : elle n'est plus protégée
-  assert.equal(champsProteges(champs, liste), "Reste à charge (reste_a_charge)");
-  assert.equal(champsProteges({}, liste), "");
+test("conversation : l'opticien peut changer n'importe quel champ par son message", () => {
   const com = readFileSync(new URL("../lib/agents/commentaire.ts", import.meta.url), "utf8");
-  assert.match(com, /Champs saisis par l'opticien, que tu ne peux pas changer : \$\{champsProteges\(d\.champs, listeChamps\)/);
+  assert.doesNotMatch(com, /que tu ne peux pas changer/);
+  assert.doesNotMatch(com, /ne change pas par la conversation/);
   assert.match(com, /clesPourAssistant\(listeChamps, \(d\.type as string \| null\) \?\? null\)/);
 });
 
 test("branchements : la lecture d'un document et la conversation passent par champsAppris", () => {
   const run = readFileSync(new URL("../lib/agents/run.ts", import.meta.url), "utf8");
   assert.match(run, /champsAppris\(dos\?\.champs, listeChamps, \(output\.champs_dossier \?\? \[\]\) as ChampAppris\[\], "dans le document"\)/);
+  assert.match(run, /champs: champsLus,/);
   assert.match(run, /texte: \[String\(output\.observation \?\? ""\), \.\.\.notes\]/);
   const com = readFileSync(new URL("../lib/agents/commentaire.ts", import.meta.url), "utf8");
-  assert.match(com, /champsAppris\(champsFrais, listeChamps, r\.champs_a_modifier, "dans votre message"\)/);
+  assert.match(com, /champsAppris\(champsFrais, listeChamps, r\.champs_a_modifier,\s+"dans votre message", \{ parOpticien: true \}\)/);
+  assert.match(com, /maj\.champs = champsDuMessage;/);
   assert.match(com, /Champs : \$\{JSON\.stringify\(champsPourAssistant\(d\.champs\)\)\}/);
   const page = readFileSync(new URL("../app/espace/dossiers/[id]/page.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(page, /peut encore la remplacer/);
+  assert.match(page, /sa lecture passe devant/);
 });

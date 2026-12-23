@@ -5,7 +5,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 import { ETAPES, ETAPE_LIBELLE } from "@/lib/dossiers";
 import { champsActifs } from "@/lib/champs-dossier-serveur";
-import { champsAppris, champsPourAssistant, champsProteges, clesPourAssistant } from "@/lib/champs-appris";
+import { champsAppris, champsPourAssistant, clesPourAssistant } from "@/lib/champs-appris";
 import { accesDeLaTacheDuMoment, autresALaReprise, missionDepuisSavoir } from "@/lib/savoirs";
 import { chercherAcces } from "@/lib/missions";
 import { messageAccesManquant } from "@/lib/versions-action";
@@ -54,8 +54,6 @@ En plus, si le commentaire le dit clairement : mets à jour les champs du dossie
 change l'étape, ajoute une tâche « À faire » pour l'opticien (au plus une : plusieurs étapes vont dans la même
 liste ; seulement pour CE dossier et CE client, jamais pour un autre client ; rien qui soit déjà dans « Tâches à faire »).
 Une valeur de champ s'écrit comme le champ l'attend (un choix de sa liste, un montant en chiffres, une date JJ/MM/AAAA).
-Un champ de « Champs saisis par l'opticien » ne change pas par la conversation : ne le mets pas dans la liste, ne dis
-pas que tu l'as noté, et dis à l'opticien de corriger lui-même la valeur dans la fiche.
 Une mission marquée « (déjà réglée par l'opticien) » : ne la relance jamais et ne lui envoie aucune consigne, sauf si
 l'opticien le demande clairement dans son commentaire.
 
@@ -175,7 +173,6 @@ export async function reagirAuCommentaire(
     `Résumé : ${d.resume || "—"}`,
     `Champs : ${JSON.stringify(champsPourAssistant(d.champs))}`,
     `Champs de la fiche (clés possibles de « champs_a_modifier », avec ce que chacun attend) :\n${clesPourAssistant(listeChamps, (d.type as string | null) ?? null) || "—"}`,
-    `Champs saisis par l'opticien, que tu ne peux pas changer : ${champsProteges(d.champs, listeChamps) || "aucun"}`,
     `Fil (du plus récent au plus ancien) :\n${(obs ?? []).map((o) => `- ${o.created_at.slice(0, 16)} ${o.auteur === "ia" ? `Miya (${o.agent_id ?? ""})` : "Opticien"} : ${o.texte}`).join("\n") || "—"}`,
     `Missions du robot :\n${(missions ?? []).map((m) => `- id ${m.id} · ${m.titre} · statut ${m.statut}${m.reglee ? " (déjà réglée par l'opticien)" : ""} · maj ${String(m.updated_at ?? m.created_at).slice(0, 16)}`).join("\n") || "aucune"}`,
     blocMoyensMissions(moyens, accesNommes, (piecesMissions ?? []) as PieceNommee[]),
@@ -230,9 +227,11 @@ export async function reagirAuCommentaire(
     const { data: relu } = await db.from("dossiers").select("champs").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
     if (relu) champsFrais = relu.champs;
   }
-  // Même règle que la lecture d'un document : une valeur saisie par l'opticien dans la fiche n'est pas écrasée
-  const { ecrire: appris, notes: gardees } = champsAppris(champsFrais, listeChamps, r.champs_a_modifier, "dans votre message");
-  if (Object.keys(appris).length) maj.champs = { ...((champsFrais as Record<string, string>) ?? {}), ...appris };
+  // Ce que l'opticien écrit dans son message est SA valeur : elle s'écrit, même sur une valeur saisie avant dans la
+  // fiche, et elle est marquée comme saisie par lui
+  const { ecrire: appris, notes: gardees, champs: champsDuMessage } = champsAppris(champsFrais, listeChamps, r.champs_a_modifier,
+    "dans votre message", { parOpticien: true });
+  if (Object.keys(appris).length) maj.champs = champsDuMessage;
   // Étape changée sur un dossier qui a une vente : noté (la fiche propose la tâche qui entre à cette étape), et la
   // réponse le propose en une phrase. Miya ne lance rien elle-même : l'opticien choisit « Changer de tâche ».
   let proposition = "";

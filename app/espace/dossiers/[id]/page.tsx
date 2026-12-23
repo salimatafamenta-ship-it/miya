@@ -555,7 +555,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
             {resumeInfos.map((l) => <li key={l.label}><span>{l.label}</span><span className={l.absent ? "valeur-absente" : undefined}>{l.valeur}</span></li>)}
             <li className="infos-fort"><span>Reste à charge</span><span className={champs.reste_a_charge ? undefined : "valeur-absente"}>{euro(champs.reste_a_charge)}</span></li>
           </ul>}>
-            <p className="muted">Remplis par Miya. Si vous corrigez une valeur, elle en tire une leçon pour les prochains dossiers et ne l’écrase plus pendant ses missions.</p>
+            <p className="muted">Remplis par Miya d’après ce qu’elle lit (documents, logiciel, plateformes) : sa lecture passe devant, et elle vous prévient quand elle change une de vos valeurs. Si vous corrigez une valeur, elle en tire une leçon pour les prochains dossiers et ne vous réimpose pas la même lecture.</p>
             <ChampsDossier dossierId={d.id} champs={champsInfos} toujoursOuvert />
             <p className="muted">Les autres champs se lisent et se corrigent dans leur onglet :</p>
             <div className="actions-ligne">
