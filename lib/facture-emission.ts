@@ -1,9 +1,11 @@
 // Une facture préparée par Miya n'est « émise » qu'une fois créée dans le logiciel du magasin (cahier : « Un accord ne
 // vaut ni commande, ni facture »). Elle naît en brouillon (lib/missions.ts, bloc facturation) ; elle passe « émise »
 // quand la mission « Facturer et télétransmettre » est terminée avec le numéro attribué par le logiciel.
-// Ni le robot du 7 décembre ni le nouveau ne touchent à la table `factures` : c'est le site qui le fait, à l'ouverture
-// du dossier et à chaque passage horaire (app/api/cron). Sans numéro du logiciel, l'opticien confirme
-// lui-même la facture depuis la fiche du dossier (app/espace/dossiers/[id]/facture-actions.ts).
+// confirmerFacturesEmises le fait : le robot à jour l'appelle dès la fin de la mission de facturation, pour son dossier
+// et son magasin (lib/facture-fin-mission.ts ; le robot du 7 décembre ne le fait pas) ; le site l'appelle aussi, en
+// secours, à l'ouverture du dossier et de « À facturer sur les plateformes », et à chaque passage de app/api/cron.
+// Sans numéro du logiciel, l'opticien confirme lui-même la facture depuis la fiche du dossier
+// (app/espace/dossiers/[id]/facture-actions.ts).
 // Testé dans tests/facture-emission.test.ts.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { numeroValable } from "./robot-resultat";

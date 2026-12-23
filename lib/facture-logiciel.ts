@@ -1,8 +1,9 @@
 // Une facture faite dans le logiciel du magasin, enregistrée dans Miya (21/12 : la facture n°5409 émise par le robot
 // dans MyEasy restait inconnue de Miya, la mission ayant fini en échec faute de PDF).
 // Deux chemins, un seul enregistrement (enregistrerFactureLogiciel) :
-// - le site retrouve le numéro rendu par une mission de facturation arrêtée (retrouverFacturesLogiciel, appelée par
-//   confirmerFacturesEmises : passage horaire et ouverture du dossier) ;
+// - le numéro rendu par une mission de facturation arrêtée est retrouvé (retrouverFacturesLogiciel, appelée par
+//   confirmerFacturesEmises : dès la fin de la mission par le robot, lib/facture-fin-mission.ts ; puis, en secours,
+//   à l'ouverture du dossier et au passage de app/api/cron) ;
 // - l'opticien indique une facture déjà faite dans son logiciel (« Facture déjà faite dans le logiciel » sur la fiche).
 // Aucun montant n'est deviné : sans montant connu, la facture porte `details.montant_a_completer`.
 // Une facture enregistrée ici n'est pas « envoyée » tant que rien ne le dit (`details.envoi_mutuelle`) : elle n'a pas
