@@ -1,0 +1,117 @@
+// Arrêt et pause d'une mission au prochain geste sûr (robot, worker/robot.ts). Module pur, testé dans
+// tests/robot-arret.test.ts.
+//
+// Trois demandes, un seul mécanisme : « Redémarrer » ou « Quitter » de Miya Desktop (arrêt du robot), « Mettre en
+// pause » de Miya Desktop (pause du poste) et « Mettre en pause » de la page de la mission. Au prochain geste sûr
+// (entre deux tours de l'IA, ou dans une attente), la mission est mise de côté avec ce qui est déjà fait, comme pour
+// une reprise : journal gardé, « déjà réalisé » dit à l'IA, aucun geste refait (lib/ia/reprise.ts).
+import { memoriserReprise, type Reprise } from "./ia/reprise";
+
+export type MotifArret = "redemarrage" | "pause" | "pause_poste";
+
+/** Statut d'une mission mise en pause (supabase/migrations/20270119_mission_en_pause.sql). */
+export const STATUT_EN_PAUSE = "en_pause";
+/** Statuts d'une mission que le robot est en train de faire : seules celles-là sont mises de côté. */
+export const STATUTS_EN_TRAVAIL = ["en_cours", "prise_en_main"];
+/** Arrêt demandé sans geste sûr atteint (robot coincé dans une attente) : fait depuis l'extérieur de la mission. */
+export const DELAI_ARRET_MS = 30_000;
+
+/** La ligne du journal de la mission, telle que l'opticien la lit. */
+export const JOURNAL_ARRET: Record<MotifArret, string> = {
+  redemarrage: "Robot redémarré : Miya reprendra cette mission où elle en était.",
+  pause: "Mise en pause par vous : Miya reprendra d'ici.",
+  pause_poste: "Mise en pause par vous : Miya reprendra d'ici.",
+};
+
+/** Raison montrée quand la base refuse encore « en_pause » : la mission attend « Reprendre ». */
+export const RAISON_PAUSE_REPLI = "Mise en pause par vous. Cliquez sur « Reprendre » pour que Miya continue d'où elle s'est arrêtée.";
+
+/**
+ * Le motif retenu parmi les demandes reçues : l'arrêt du robot l'emporte (la mission reprendra d'elle-même au
+ * prochain démarrage), puis la pause du poste, puis celle de la page de la mission.
+ */
+export function motifArret(desktop: "stop" | "pause" | null | undefined, pausePage: boolean): MotifArret | null {
+  if (desktop === "stop") return "redemarrage";
+  if (desktop === "pause") return "pause_poste";
+  return pausePage ? "pause" : null;
+}
+
+export type MiseDeCote = { statut: string; donnees: Record<string, unknown>; resultat: Record<string, unknown> };
+
+/** Retire la marque d'une pause précédente (donnees.pause_par, donnees.pause_le) ; tout le reste est gardé. */
+export function donneesSansPause(donnees: unknown): Record<string, unknown> {
+  const { pause_par: _par, pause_le: _le, ...reste } = (donnees && typeof donnees === "object" ? donnees : {}) as Record<string, unknown>;
+  return reste;
+}
+
+/**
+ * La mise à jour de la mission mise de côté. Arrêt du robot : elle retourne dans la file (« en_attente ») et repart
+ * d'elle-même au prochain démarrage. Pause : « en_pause », notée « par le poste » ou « par la page » (donnees.pause_par,
+ * resultat.pause) ; seule une pause du poste repart d'elle-même quand le poste reprend.
+ */
+export function miseDeCote(motif: MotifArret, donnees: unknown, reprise: Reprise, maintenant: string, mesures?: unknown): MiseDeCote {
+  const reste = donneesSansPause(donnees);
+  const avecMesures = mesures ? { mesures } : {};
+  if (motif === "redemarrage") {
+    return { statut: "en_attente", donnees: { ...reste, reprise }, resultat: { raison: JOURNAL_ARRET.redemarrage, ...avecMesures } };
+  }
+  const par = motif === "pause_poste" ? "poste" : "page";
+  return {
+    statut: STATUT_EN_PAUSE,
+    donnees: { ...reste, reprise, pause_par: par, pause_le: maintenant },
+    resultat: { raison: JOURNAL_ARRET[motif], pause: par, ...avecMesures },
+  };
+}
+
+/**
+ * La base refuse encore « en_pause » (migration pas encore appliquée) : repli sûr sur « besoin_humain », que le site
+ * sait déjà reprendre (« Reprendre »). La reprise et la marque de pause sont gardées : rien n'est perdu ni refait.
+ */
+export function repliSansEnPause(maj: MiseDeCote): MiseDeCote {
+  if (maj.statut !== STATUT_EN_PAUSE) return maj;
+  return { ...maj, statut: "besoin_humain", resultat: { ...maj.resultat, raison: RAISON_PAUSE_REPLI } };
+}
+
+/** Refus de la contrainte des statuts (Postgres « check_violation ») : le seul cas où le robot se replie. */
+export function estRefusDuStatut(e: { code?: string | null; message?: string | null } | null | undefined): boolean {
+  return !!e && (e.code === "23514" || /missions_statut_check/.test(e.message ?? ""));
+}
+
+/**
+ * Mission mise en pause par le poste, qui repart d'elle-même quand le poste reprend : « en_pause », ou son repli
+ * « besoin_humain » tant que la marque de pause du poste est encore son dernier résultat.
+ */
+export function aRelancerParLePoste(m: { statut: unknown; donnees: unknown; resultat: unknown }): boolean {
+  const d = (m.donnees && typeof m.donnees === "object" ? m.donnees : {}) as Record<string, unknown>;
+  if (d.pause_par !== "poste") return false;
+  if (m.statut === STATUT_EN_PAUSE) return true;
+  const r = (m.resultat && typeof m.resultat === "object" ? m.resultat : {}) as Record<string, unknown>;
+  return m.statut === "besoin_humain" && r.pause === "poste";
+}
+
+/** Arrêt du robot demandé depuis 30 s sans geste sûr atteint : il est fait depuis l'extérieur de la mission. */
+export function arretAForcer(demande: { action: string; depuis: number } | null | undefined, maintenant: number): boolean {
+  return !!demande && demande.action === "stop" && maintenant - demande.depuis >= DELAI_ARRET_MS;
+}
+
+type GesteLu = { t: string; operations: string[]; libelle: string; site: string };
+
+/**
+ * Arrêt fait depuis l'extérieur avant que la mission ait son état en mémoire (préparation, essais sans IA) : la reprise
+ * est reconstruite depuis la mission enregistrée. Un geste qui engage noté depuis le début de cette exécution impose
+ * une vérification avant de reprendre (on ne sait pas s'il a abouti).
+ */
+export function repriseDepuisLaMission(raison: string, mission: { donnees: unknown; journal: unknown }, debut: string): Reprise {
+  const d = (mission.donnees && typeof mission.donnees === "object" ? mission.donnees : {}) as Record<string, unknown> & { reprise?: Partial<Reprise> };
+  const avant = d.reprise && typeof d.reprise === "object" ? d.reprise : {};
+  const journal = (Array.isArray(mission.journal) ? mission.journal : []) as Reprise["journal"];
+  const faits = (Array.isArray(d.gestes_faits) ? d.gestes_faits : []).filter((g): g is GesteLu =>
+    !!g && typeof g === "object" && typeof (g as GesteLu).t === "string" && Array.isArray((g as GesteLu).operations));
+  const nouveaux = faits.filter((g) => g.t >= debut);
+  const r = memoriserReprise(raison, {
+    journal, telecharges: avant.telecharges ?? [], consignes: avant.consignes ?? [], sensibles: avant.sensibles ?? [],
+    // Gestes d'avant une vérification de l'opticien (« J'ai vérifié, reprendre ») : déjà vérifiés, comme dans la mission
+    tours: avant.tours ?? 0, gestes: [...(avant.verifiee ? [] : avant.gestes ?? []), ...nouveaux], du_logiciel: avant.du_logiciel,
+  });
+  return nouveaux.length ? { ...r, attente_verification: true } : r;
+}
