@@ -659,7 +659,9 @@ test("code du robot : onglet gardé à la fin d'une mission en attente, téléch
   assert.match(fin, /if \(garderLOnglet && !page\.isClosed\(\) && !estLogicielDuMagasin\(page\.url\(\)\)\) garderOnglet\(ongletsGardes, m\.id, page\);/);
   assert.match(fin, /ongletsAFermer\(\{[\s\S]*?ouvertsParLeSite: \[\.\.\.ouvertsPendantLaMission\]\.filter\(\(p\) => !ouvertsParLeRobot\.has\(p\)\)/);
   // ouvrir_site : jamais l'onglet gardé ; onglet d'une autre mission : l'avertissement dans le résultat de l'outil
-  const ouvrir = code.slice(code.indexOf("case \"ouvrir_site\": {"), code.indexOf("case \"onglets\": {"));
+  // (l'outil ouvrir_site et la réponse à une question sur le site passent tous deux par ouvrirSite)
+  assert.match(code.slice(code.indexOf("case \"ouvrir_site\": {"), code.indexOf("case \"onglets\": {")), /await ouvrirSite\(String\(a\.input\.nom \?\? ""\)\)/);
+  const ouvrir = code.slice(code.indexOf("const ouvrirSite = async"), code.indexOf("const repondreSurLeSite = async"));
   assert.match(ouvrir, /mission: m\.id, memoire: memoireOnglets/);
   assert.match(ouvrir, /ecranDUneAutre = ecranDUneAutreMission\(memoireOnglets, choixOnglet\.onglet, m\.id\);\s*if \(choixOnglet\.onglet !== page\) await allerSurOnglet/);
   assert.match(ouvrir, /\$\{ecranDUneAutre \? `\$\{PHRASE_ONGLET_REPRIS\.trim\(\)\}\\n` : ""\}/);

@@ -19,10 +19,10 @@ import { OPERATIONS } from "@/lib/inscription";
 import { chercherAcces, missionEnCoursDuDossier } from "@/lib/missions";
 import { accesPropresDuMagasin } from "@/lib/sites-mission";
 import {
-  autresSansPortail, dossierPourMission, missionQuiFacture, prevenirAccesManquants, procedureComplete, repriseAvecFacturationPortail, sitesAApprendrePourMission,
+  autresSansPortail, dossierPourMission, missionQuiFacture, nomsDesSitesDeMission, prevenirAccesManquants, procedureComplete, repriseAvecFacturationPortail, sitesAApprendrePourMission,
   sitesDuDossierPourMission,
 } from "@/lib/savoirs";
-import { emporteSitesDuDossier } from "@/lib/sites-dossier";
+import { emporteSitesDuDossier, instructionsAvecSitesDuDossier, nomsAvecFormulaire } from "@/lib/sites-dossier";
 import { sitesAJourALaReprise } from "@/lib/sites-reprise";
 import { instructionsAvecSitesAApprendre, methodesSansSitesAApprendre } from "@/lib/robot-confirmation";
 import { etapesDe } from "@/lib/taches-miya";
@@ -201,13 +201,18 @@ export async function creerMissionTache(
 
   const duDossier = dossierId ? await dossierPourMission(db, ownerId, dossierId) : null;
   const { data: accesMagasin } = await db.from("acces").select("nom, type").eq("owner_id", ownerId);
-  const plateformes = [...(duDossier?.noms.plateformes ?? []), ...(demande.perimetre?.plateforme ? [demande.perimetre.plateforme] : [])];
-  const mutuelles = [...(duDossier?.noms.mutuelles ?? []), ...(demande.perimetre?.mutuelle ? [demande.perimetre.mutuelle] : [])];
   const reponsesFiches = reponsesDesFiches(avecReglagesDeBase((parametres?.connaissances ?? {}) as Connaissances, await chargerDefautsPlateformes(db)));
+  // La plateforme et la mutuelle du dossier ET celles choisies dans le formulaire, avec ou sans dossier, relues avec le
+  // catalogue (« ALMERYS » tapé comme mutuelle est une plateforme) et les réponses du magasin
+  const { plateformes, mutuelles } = await nomsDesSitesDeMission(db, nomsAvecFormulaire(duDossier?.noms, demande.perimetre), reponsesFiches);
+  // Les accès du magasin à ces sites, lus une fois : une mutuelle dont le magasin a l'accès, sans plateforme nommée, est
+  // traitée comme une plateforme (version du site, ou site à apprendre ; aucune question)
+  const lus = plateformes.length || mutuelles.length
+    ? await sitesDuDossierPourMission(db, ownerId, { noms: { plateformes, mutuelles }, parametres, dejaPris: [], reponses: reponsesFiches }) : null;
   const complete = sf ? await procedureComplete(db, sf.id as string, {
     magasin: ownerId, plateformes, mutuelles, reponses: reponsesFiches,
     acces: (accesMagasin ?? []).map((a) => a.nom as string), logiciels: (accesMagasin ?? []).filter((a) => a.type === "logiciel").map((a) => a.nom as string),
-    vente: estChoixVente(duDossier?.vente) ? duDossier!.vente as never : null,
+    vente: estChoixVente(duDossier?.vente) ? duDossier!.vente as never : null, accessibles: lus?.trouves,
   }) : null;
   const operations = sf ? operationsDuSavoir({ id: sf.id as string, declencheur: complete?.declencheur ?? (sf.declencheur as string | null) })
     : { principale: null, autres: OPERATIONS.map((x) => x.id) };
@@ -231,10 +236,10 @@ export async function creerMissionTache(
   // le sien du même nom) ; un accès d'un autre magasin n'est jamais donné à la mission
   const autres = new Set<string>(await accesPropresDuMagasin(db, ownerId,
     { ids: complete?.accesIds ?? [], noms: complete?.sites ?? [], principal: choix.acces.id, parametres }));
-  // Tâche sur un dossier : les accès du magasin reliés à la plateforme et à la mutuelle du dossier, quand elle peut en avoir besoin
-  const sitesDossier = dossierId && duDossier
-    && emporteSitesDuDossier({ savoirId: (sf?.id as string | undefined) ?? null, operations, versionsParSite: complete?.versionsParSite })
-    ? await sitesDuDossierPourMission(db, ownerId, { noms: duDossier.noms, parametres, dejaPris: [choix.acces.id, ...autres] })
+  // Les accès du magasin reliés à la plateforme et à la mutuelle (dossier et formulaire), quand la tâche peut en avoir besoin
+  const dejaPris = [choix.acces.id, ...autres];
+  const sitesDossier = lus && emporteSitesDuDossier({ savoirId: (sf?.id as string | undefined) ?? null, operations, versionsParSite: complete?.versionsParSite })
+    ? { ...lus, ids: lus.ids.filter((id) => !dejaPris.includes(id)) }
     : null;
   for (const id of sitesDossier?.ids ?? []) autres.add(id);
   // Site du dossier qu'aucune version n'a appris, dont le magasin a l'accès : « suivez sa fiche », Miya fait l'opération elle-même
@@ -251,13 +256,16 @@ export async function creerMissionTache(
   // la consigne en tête des instructions et la règle dans les données, comme pour une vente (lecture impossible : rien ne change)
   let ligneEcrite: typeof ligne | (Omit<typeof ligne, "donnees"> & { donnees: Record<string, unknown> }) = ligne;
   let reglePortail: ReglePortail | null = null;
+  // Le site du dossier (plateforme, ou mutuelle en direct) : où aller, sans rien demander à l'opticien
+  if (sitesDossier?.consigne) ligneEcrite = { ...ligneEcrite, instructions: instructionsAvecSitesDuDossier(ligneEcrite.instructions, sitesDossier.consigne) };
   if (dossierId && missionQuiFacture(ligne)) {
     const cartes = await chargerFacturationPortail(db);
     const regle = cartes ? regleFacturationPortail({ plateformes, mutuelles }, cartes) : null;
+    // Sur la ligne déjà écrite : le bloc du site du dossier posé juste avant est gardé
     if (regle) {
       reglePortail = regle;
-      ligneEcrite = { ...ligne, instructions: instructionsAvecFacturationPortail(ligne.instructions, regle),
-        donnees: donneesAvecReglePortail(ligne.donnees, regle) ?? ligne.donnees };
+      ligneEcrite = { ...ligneEcrite, instructions: instructionsAvecFacturationPortail(ligneEcrite.instructions, regle),
+        donnees: donneesAvecReglePortail(ligneEcrite.donnees, regle) ?? ligneEcrite.donnees };
     }
   }
   // Portail d'une mutuelle qui n'accepte pas les robots (Ociane Matmut) : ni parmi les sites de la mission, ni parmi

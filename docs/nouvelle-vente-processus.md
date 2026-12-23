@@ -85,8 +85,8 @@ Les pièces sont acceptées dès l'ouverture : le nom du client n'est exigé qu'
 | `rechercher_garanties` | `oui`, `non` — requis si « Mutuelle sans tiers payant » | `champs.vente.garanties` |
 | `apres_garanties` | `directe`, `validation` — requis si `rechercher_garanties=oui` | `champs.vente.garanties.apres` |
 | `mutuelle` | nom de l'organisme (texte) | `champs.mutuelle`, `fiche.organisme.mutuelle` |
-| `plateforme` | nom d'une plateforme du catalogue, « Je ne sais pas » (libellé affiché : « Je ne sais pas / À identifier » ; « À identifier » est aussi accepté), « Autre » | `champs.vente.plateforme`, `fiche.organisme.plateforme`. Miya ne choisit jamais un portail pour « Je ne sais pas » ni « Autre ». |
-| `plateforme_autre` | nom lu sur la carte, seulement avec `plateforme=Autre` | `fiche.organisme.plateformeAutre` ; Miya prépare et demande à l'opticien de confirmer le site |
+| `plateforme` | nom d'une plateforme du catalogue, « Je ne sais pas » (libellé affiché : « Je ne sais pas / À identifier » ; « À identifier » est aussi accepté), « Autre » | `champs.vente.plateforme`, `fiche.organisme.plateforme`. « Je ne sais pas » : Miya lit la plateforme sur la carte, sinon elle va sur le site du dossier (la mutuelle dont le magasin a l'accès, consigne « site du dossier » en tête des instructions), sans demander ; jamais un portail au hasard (23/12). |
+| `plateforme_autre` | nom lu sur la carte, seulement avec `plateforme=Autre` | `fiche.organisme.plateformeAutre` ; compte comme la plateforme du dossier (`nomsDuDossier`, `nomsAvecFormulaire`) : Miya ouvre son accès sans demander, ou s'arrête avec « Ajoutez l'accès … » (23/12) |
 | `reseau` | réseau de soins (distinct des plateformes) | `fiche.organisme.reseau` |
 | `mutuelle2`, `plateforme2`, `adherent2` | deuxième mutuelle | `fiche.mutuelle2` |
 | `pec_reference`, `pec_date` | demande déjà faite | `fiche.demande` ; `pec_reference` aussi dans `champs.numero_pec` |

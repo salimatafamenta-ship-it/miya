@@ -4,6 +4,7 @@ import { CHAMPS, ETAPE_LIBELLE } from "./dossiers";
 import { libelleEtapeDossier, plateformeAFacturer } from "./facture-logiciel";
 import { MODE_SANS_ENVOI, consigneCommande, estChoixVente } from "./vente";
 import { siteNomme } from "./versions-action";
+import { plateformeDuFormulaire } from "./sites-dossier";
 import { etatEnvoi } from "./statut-demande";
 import { lignesQuestionsDuDossier } from "./formulaire-vente";
 import { CLE_DOSSIER_QUESTIONS, lignesQuestionsTache, reponsesTacheEnregistrees } from "./formulaire-taches";
@@ -51,7 +52,8 @@ export function nomsDuDossier(champs: unknown, pec?: PecMission | null): { plate
   const infos = informationsDuDepart(c);
   const info = (cle: string) => infos.find(([k]) => k.toLowerCase() === cle)?.[1];
   ajouter(mutuelles, c.mutuelle); ajouter(mutuelles, vente.mutuelle); ajouter(mutuelles, info("mutuelle")); ajouter(mutuelles, pec?.organisme);
-  ajouter(plateformes, vente.plateforme); ajouter(plateformes, info("plateforme"));
+  // « Autre » dans la vente : le nom lu sur la carte est la plateforme du dossier (23/12)
+  ajouter(plateformes, plateformeDuFormulaire(vente)); ajouter(plateformes, info("plateforme"));
   // Une demande à plateforme incertaine garde le nom de la mutuelle à cette place : ce n'est pas une plateforme nommée
   if (!mutuelles.some((m) => m.toLowerCase() === dit(pec?.plateforme).toLowerCase())) ajouter(plateformes, pec?.plateforme);
   return { plateformes, mutuelles };

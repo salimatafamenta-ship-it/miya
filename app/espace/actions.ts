@@ -2170,7 +2170,10 @@ export async function relancerMission(id: string) {
   const { donneesAvecReglePortail, instructionsAvecFacturationPortail } = await import("@/lib/facturation-portail");
   const portail = await facturationPortailALaRelance(supabase, m.owner_id as string, m);
   const instructionsLues = estUneReprise(m) ? instructionsDeReprise(m.instructions as string | null) : (m.instructions as string | null);
-  const instructions = portail ? instructionsAvecFacturationPortail(instructionsLues, portail.regle) : instructionsLues;
+  // Le site du dossier (plateforme, ou mutuelle dont le magasin a l'accès) relu aujourd'hui : où aller, sans rien demander
+  const { instructionsSitesALaReprise } = await import("@/lib/savoirs");
+  const instructionsSites = await instructionsSitesALaReprise(supabase, m.owner_id as string, m, instructionsLues);
+  const instructions = portail ? instructionsAvecFacturationPortail(instructionsSites, portail.regle) : instructionsSites;
   const donneesPrevues = (portail ? donneesAvecReglePortail(accord.donnees ?? donneesLues, portail.regle) : null) ?? accord.donnees;
   // Une mission relancée n'est plus « réglée » (« C'est réglé », facture faite) : donnees.reglee est retiré, rien d'autre
   const { donneesSansReglee } = await import("@/lib/missions-reglees");
@@ -2220,7 +2223,9 @@ export async function verifierEtReprendreMission(id: string) {
   const { facturationPortailALaRelance } = await import("@/lib/savoirs");
   const { donneesAvecReglePortail, instructionsAvecFacturationPortail } = await import("@/lib/facturation-portail");
   const portail = await facturationPortailALaRelance(supabase, m.owner_id as string, m);
-  const instructions = instructionsDeReprise(m.instructions as string | null);
+  // Le site du dossier relu aujourd'hui, comme à la relance
+  const { instructionsSitesALaReprise } = await import("@/lib/savoirs");
+  const instructions = await instructionsSitesALaReprise(supabase, m.owner_id as string, m, instructionsDeReprise(m.instructions as string | null)) ?? "";
   // Les sites que sa tâche donne aujourd'hui au magasin la rejoignent (comme relancerMission) ; rien n'est retiré
   const { autresALaReprise } = await import("@/lib/savoirs");
   const autresAvant = ((m.autres_acces_ids ?? []) as string[]);

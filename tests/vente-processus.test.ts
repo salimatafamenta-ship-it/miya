@@ -62,8 +62,11 @@ test("rien ne reste en texte libre : téléphone, adhérent, corrections et note
   for (const attendu of ["tél. 0611", "n° d'adhérent A-77", "Mutuelle : MGEN, plateforme : Almerys", "Monture : Ray-Ban RB5154, 120 €", "Remarques : Client pressé", "référence PEC-1"])
     assert.ok(lignes.includes(attendu), attendu);
   assert.deepEqual(champsDepuisFiche(f), { mutuelle: "MGEN", numero_pec: "PEC-1", monture: "Ray-Ban RB5154", prix_monture: "120", transition: "Oui", couleur: "Gris" });
-  // « Autre » : le nom lu sur la carte, sans jamais choisir de portail ; inconnue : à identifier
-  assert.match(lignesFiche(fiche({ plateforme: PLATEFORME_AUTRE, plateforme_autre: "MCA" })).join(), /nom lu sur la carte : MCA.*n'en choisis aucun/);
+  // « Autre » : le nom lu sur la carte est la plateforme du dossier (consigne « site du dossier ») ; inconnue : à identifier
+  // sur la carte, sinon le site du dossier. Jamais « faire confirmer le portail par l'opticien » (23/12)
+  const autre = lignesFiche(fiche({ plateforme: PLATEFORME_AUTRE, plateforme_autre: "MCA" })).join();
+  assert.match(autre, /MCA \(nom lu sur la carte par l'opticien\) : c'est la plateforme de ce dossier ; suis la consigne « site du dossier »/);
+  assert.doesNotMatch(autre, /n'en choisis aucun|faire confirmer/);
   assert.match(lignesFiche(fiche({ plateforme: PLATEFORME_INCONNUE })).join(), /à identifier sur la carte/);
   assert.deepEqual(lignesFiche(fiche()), []);
   // Une ordonnance reste rangée comme ordonnance temporaire, sa précision devant le nom du fichier

@@ -104,9 +104,13 @@ export async function reprendreMissionVente(missionId: string): Promise<Resultat
   const { donneesSansMarquePause, resultatSansMarquePause } = await import("@/lib/mission-pause");
   const sansMarque = donneesSansMarquePause(donneesSansReglee(m.donnees) ?? m.donnees);
   const resultat = resultatSansMarquePause(m.resultat);
+  // Le site du dossier relu aujourd'hui (plateforme, ou mutuelle dont le magasin a l'accès) : où aller, sans rien demander
+  const { instructionsSitesALaReprise } = await import("@/lib/savoirs");
+  const instructionsLues = estUneReprise(m) ? instructionsDeReprise(m.instructions as string | null) : (m.instructions as string | null);
+  const instructions = await instructionsSitesALaReprise(supabase, user.id, { donnees: m.donnees, dossier_id: dossierId, acces_id: (m.acces_id as string | null) ?? null }, instructionsLues);
   const { data: reprise, error } = await supabase.from("missions").update({
     statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
-    ...(estUneReprise(m) ? { instructions: instructionsDeReprise(m.instructions as string | null) } : {}),
+    ...(estUneReprise(m) || instructions !== m.instructions ? { instructions } : {}),
     ...(autres.join() !== autresAvant.join() ? { autres_acces_ids: autres } : {}),
     ...(sansMarque !== m.donnees ? { donnees: sansMarque } : {}),
     ...(resultat !== m.resultat ? { resultat } : {}),

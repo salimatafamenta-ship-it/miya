@@ -32,8 +32,12 @@ export function trouverSite<T extends SiteMin>(nom: string, mission: readonly T[
   const autres = magasin.filter((x) => !mission.some((s) => s.id === x.id)).sort((x, y) => rangCompte(x) - rangCompte(y));
   const candidats = [...mission, ...autres];
   const meilleur = (l: T[]) => l.find((s) => !s.indisponible) ?? l[0] ?? null;
+  // 23/12 : le nom de la mutuelle (« SP Santé », « OCIANE ») retrouve aussi un accès enregistré sous son adresse
+  // (« www.spsante.fr », « espace-professionnels-sante.ociane.matmut.fr ») : même reconnaissance que les sites du dossier
+  const hote = (url: string | null | undefined) => (url ?? "").replace(/^https?:\/\//i, "").split(/[/?#]/)[0];
   return meilleur(candidats.filter((s) => s.nom.toLowerCase() === n))
-    ?? meilleur(candidats.filter((s) => s.nom.toLowerCase().includes(n) || n.includes(s.nom.toLowerCase())));
+    ?? meilleur(candidats.filter((s) => s.nom.toLowerCase().includes(n) || n.includes(s.nom.toLowerCase())))
+    ?? meilleur(candidats.filter((s) => memeSite(s.nom, nom) || memeSite(hote(s.url), nom)));
 }
 
 /**

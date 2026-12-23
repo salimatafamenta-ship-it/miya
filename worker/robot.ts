@@ -28,7 +28,6 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { chromium, type BrowserContext, type Download, type FileChooser, type Page, type Response } from "playwright";
 import { dechiffrer } from "../lib/crypto-core";
 import { GUIDE_MYEASY, estMyEasy } from "../lib/guides/myeasy";
-import { reglagesPourRobot } from "../lib/connaissances-serveur";
 import { texteReglesMutuelles } from "../lib/mutuelles-serveur";
 import { ouvrirTicketBlocage } from "../lib/tickets-robot";
 import { libelleOperation } from "../lib/autorisations";
@@ -72,6 +71,13 @@ import {
 } from "../lib/robot-site-en-route";
 import { ajouterSiteEnRoute, type EtatEnRoute } from "../lib/robot-site-en-route-chargement";
 import { nomsDuDossier } from "../lib/contexte-dossier";
+import { messageAccesDossierManquant, nomsDeLaMission, nomsPourLesSites, type CatalogueSites } from "../lib/sites-dossier";
+import { chargerCatalogueSites } from "../lib/catalogue-sites";
+import {
+  CONSIGNE_SITE_SANS_QUESTION, MAX_REFUS_QUESTION_SITE, messageSiteSansReussite, missionChezLesSites, reponseQuestionSite, siteSansAcces,
+} from "../lib/robot-question-site";
+import { reponsesDesFiches } from "../lib/versions-action";
+import { avecReglagesDeBase, reglagesPourRobot, type Connaissances } from "../lib/connaissances-serveur";
 import { chargerDefautsPlateformes } from "../lib/cartes-plateformes";
 import { BUDGET_SORTIE_MINIMALE, BudgetAtteint, categorieMission, estBudgetAtteint, suivreAppel, type Suivi } from "../lib/ia/budget";
 import { compteurs } from "../lib/ia/modeles";
@@ -700,6 +706,14 @@ async function noter(m: Mission, texte: string) {
   await db.from("dossiers").update({ updated_at: new Date().toISOString() }).eq("id", m.dossier_id);
 }
 
+/** Comme noter, mais une seule fois par dossier pour ce texte (« Ajoutez l'accès … », comme prevenirAccesManquants). */
+async function noterUneFois(m: Mission, texte: string) {
+  if (!m.dossier_id) return;
+  const { data: deja, error } = await db.from("observations").select("id").eq("owner_id", m.owner_id).eq("dossier_id", m.dossier_id).eq("texte", texte).limit(1);
+  if (error || deja?.length) return;
+  await noter(m, texte);
+}
+
 /**
  * Tâche « À faire » d'une mission (lib/taches-ecriture.ts) : pas de doublon d'une tâche ouverte identique, et un
  * nouvel état de la mission (échec, aide, à valider…) ferme le précédent (une seule tâche d'état par mission).
@@ -870,19 +884,31 @@ async function executerMission(m: MissionAvecBail) {
   const messageriesAjoutees = messageriesAAjouter({ ownerId: m.owner_id, facturation, envoiPossible: envoiFacture, sites, tous: tous ?? [] });
   // (sans chercher d'autres comptes sur le même domaine : google.com porte aussi les sites « à trouver »)
   sites.push(...messageriesAjoutees);
-  // Plateforme et mutuelle du dossier (champs, vente, dernière demande) : leurs accès passent en tête des autres sites
-  // du magasin dans les instructions. Lecture limitée au magasin de la mission ; illisible : liste sans tête.
+  // Plateforme et mutuelle du dossier (champs, vente, dernière demande) et de la demande de tâche : leurs accès passent
+  // en tête des autres sites du magasin dans les instructions. Relues avec le catalogue (« ALMERYS » tapé comme mutuelle
+  // est une plateforme) et les réponses du magasin. Lecture limitée au magasin de la mission ; illisible : liste sans tête.
   let nomsDossier: { plateformes: string[]; mutuelles: string[] } = { plateformes: [], mutuelles: [] };
-  if (m.dossier_id) {
-    try {
+  // Réponses des fiches (magasin, puis réglages de base) : « passe par une plateforme », « Je ne l'utilise pas »…
+  let reponsesSites: Record<string, string> = reponsesDesFiches(parametresMagasin?.connaissances);
+  // Catalogue de la créatrice (noms des plateformes) : reconnaît aussi une plateforme nommée par une question de l'IA
+  let catalogueSites: CatalogueSites | null = null;
+  try {
+    let duDossier: { plateformes: string[]; mutuelles: string[] } | null = null;
+    if (m.dossier_id) {
       const [{ data: dossierSites }, { data: pecSites }] = await Promise.all([
         db.from("dossiers").select("champs").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle(),
         db.from("prises_en_charge").select("organisme, plateforme").eq("dossier_id", m.dossier_id).eq("owner_id", m.owner_id)
           .order("created_at", { ascending: false }).limit(1),
       ]);
-      if (dossierSites) nomsDossier = nomsDuDossier(dossierSites.champs, (pecSites ?? [])[0] ?? null);
-    } catch { /* sans les noms du dossier, la liste reste complète */ }
-  }
+      if (dossierSites) duDossier = nomsDuDossier(dossierSites.champs, (pecSites ?? [])[0] ?? null);
+    }
+    const lus = nomsDeLaMission(duDossier, donnees);
+    if (lus.plateformes.length || lus.mutuelles.length) {
+      reponsesSites = reponsesDesFiches(avecReglagesDeBase((parametresMagasin?.connaissances ?? {}) as Connaissances, await chargerDefautsPlateformes(db)));
+      catalogueSites = await chargerCatalogueSites(db);
+      nomsDossier = nomsPourLesSites(lus, { catalogue: catalogueSites, reponses: reponsesSites });
+    }
+  } catch { /* sans les noms du dossier, la liste reste complète */ }
   const comptes =[...sites, ...(tous ?? []).filter((a) => hotes.has(hoteDe(a.url)) && !sites.some((x) => x.id === a.id))];
   let site = acces; // site sur lequel le robot travaille en ce moment
   const motsDePasse = new Map<string, string>();
@@ -1634,6 +1660,50 @@ async function executerMission(m: MissionAvecBail) {
   let sortieTronquee = false;
   let manquant: { documents: string[]; raison: string } | null = null;
   let blocageTechnique = false;   // ticket ouvert pour l'équipe Miya : l'opticien n'a rien à faire
+  // Question « sur quel site aller ? » (lib/robot-question-site.ts), seulement pour une mission qui se fait chez la
+  // plateforme ou la mutuelle (même règle qu'à sa création) : le magasin a l'accès → la question est refusée
+  // (MAX_REFUS_QUESTION_SITE fois), puis Miya ouvre elle-même l'accès, puis la mission s'arrête proprement ; aucun accès
+  // à ce nom → la mission s'arrête une fois avec « Ajoutez l'accès … ». Jamais de pause pour demander le site.
+  const chezLesSites = missionChezLesSites({ type: m.type, titre: m.titre, parcours, instructions: m.instructions, donnees });
+  let refusQuestionSite = 0;
+  let accesManquantSite: string | null = null;
+  /** Arrêt propre, sans pause : la mission finit « échec » avec ce compte rendu (« Ajoutez l'accès … »). */
+  const finAccesManquant = (message: string): Fin => ({ succes: false, resume: message, numero: null, statut_pec: null,
+    montant_accorde: null, date_validite: null, motif: null });
+  type QuestionSite = { refus: string } | { ouvrir: string; message: string } | { arret: string; accesManquant: boolean };
+  /**
+   * La question ou la raison d'arrêt porte sur le site du dossier : le texte à renvoyer à l'IA (« refus »), l'accès que
+   * Miya ouvre d'office (« ouvrir »), ou l'arrêt de la mission. Un blocage signalé alors que Miya est déjà sur ce site
+   * est un vrai blocage du site : il suit son chemin (ticket pour l'équipe Miya).
+   */
+  const questionSurLeSite = (texte: string, outil: "question" | "blocage"): QuestionSite | null => {
+    if (demo || !chezLesSites) return null;
+    const r = reponseQuestionSite({ texte, noms: nomsDossier, reponses: reponsesSites, catalogue: catalogueSites,
+      acces: accesDuMagasinMarques(tous ?? [], { ownerId: m.owner_id, connaissances: parametresMagasin?.connaissances }) });
+    if (!r) return null;
+    if (r.action === "ouvrir") {
+      const dejaDessus = site.id === r.accesId;
+      if (outil === "blocage" && dejaDessus) return null;
+      refusQuestionSite++;
+      if (refusQuestionSite <= MAX_REFUS_QUESTION_SITE) {
+        journal.push({ t: new Date().toISOString(), texte: `Site du dossier : ${r.site} → accès « ${r.acces} » (aucune question à l'opticien)` });
+        return { refus: dejaDessus
+          ? `Ne pose pas cette question à l'opticien : tu es déjà sur « ${r.acces} », le site de ${r.site} pour ce dossier. Fais l'opération toi-même sur ce site jusqu'au bout.`
+          : r.message };
+      }
+      if (refusQuestionSite === MAX_REFUS_QUESTION_SITE + 1 && !dejaDessus) {
+        journal.push({ t: new Date().toISOString(), texte: `Site du dossier : Miya ouvre elle-même « ${r.acces} » (${r.site})` });
+        return { ouvrir: r.acces, message: `Miya a ouvert pour toi « ${r.acces} », le site de ${r.site} pour ce dossier. Ne pose plus cette question : ` +
+          "fais l'opération toi-même sur ce site jusqu'au bout." };
+      }
+      const message = messageSiteSansReussite(r.site, r.acces);
+      journal.push({ t: new Date().toISOString(), texte: message });
+      return { arret: message, accesManquant: false };
+    }
+    accesManquantSite = r.site;
+    journal.push({ t: new Date().toISOString(), texte: r.message });
+    return { arret: r.message, accesManquant: true };
+  };
   try {
     if (donnees.entrainement_rejeu) {
       // Ne jamais basculer une demande de replay vers une exécution IA.
@@ -2141,6 +2211,7 @@ Tu t'appelles Miya. Écris toujours en français, y compris tes courtes phrases 
 Règles :
 - Fais exactement la mission, rien d'autre. N'invente aucune donnée.
 ${CONSIGNE_CONSULTER_FICHE}
+${CONSIGNE_SITE_SANS_QUESTION}
 ${createur ? `- Dès que tu ne sais pas où cliquer, qu'une information manque ou que tu as un doute avant une validation,
   appelle demander_prise_en_main : l'opticien te montre en direct et tu apprends pour la prochaine fois.
   N'utilise besoin_humain que s'il est impossible de continuer même avec son aide.` : `- L'opticien n'est PAS là pour te former à naviguer sur les sites. Deux cas seulement :
@@ -2365,6 +2436,80 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       const aLire: { nom: string; contenu: Buffer }[] = [];
       let echecPrecedent = false;
       let relireApres = -1;     // résultat de la dernière action par référence réussie : la page à jour y sera jointe
+      /**
+       * Ouvre un site de la mission, ou un autre site du magasin, tout de suite et sans rien demander à l'opticien (outil
+       * ouvrir_site ; ou d'office pour le site du dossier, quand l'IA repose la question du site : lib/robot-question-site.ts).
+       */
+      const ouvrirSite = async (nom: string): Promise<{ texte: string; erreur: boolean }> => {
+        // Un site de la mission, ou un autre site du magasin : ouvert tout de suite, sans rien demander à l'opticien
+        // (jamais un accès « Je ne l'utilise pas », ni la messagerie dans une facturation dont l'envoi de la facture n'est pas permis)
+        const tousCandidats = accesDuMagasinMarques(tous ?? [], { ownerId: m.owner_id, connaissances: parametresMagasin?.connaissances });
+        const ouvrable = { ownerId: m.owner_id, messagerie: messagerieOuvrable({ facturation, envoiFacture }), reglePortail };
+        const cible = trouverSite(nom, sites, tousCandidats);
+        if (!cible) return { texte: `Site inconnu. Sites disponibles dans le magasin : ${sitesOuvrables(sites, tousCandidats, ouvrable).join(", ")}.`, erreur: true };
+        const ouverture = decisionOuvrirSite({ cible, mission: sites, ...ouvrable });
+        if (ouverture.action === "refuser") return { texte: ouverture.message, erreur: true };
+        // Site ajouté en route : il rejoint la mission avec tout ce que Miya sait de lui
+        const savoirsEnRoute = ouverture.ajout ? await ajouterSiteEnRoute(db, enRoute, cible) : "";
+        if (!sites.some((s) => s.id === cible.id)) sites.push(cible);
+        if (!comptes.some((c) => c.id === cible.id)) {
+          comptes.push(cible);
+          if (JUMELE || cible.mot_de_passe_chiffre) {
+            try {
+              motsDePasse.set(cible.id, JUMELE
+                ? (await serveur<{ mot_de_passe: string }>("mot-de-passe", { acces_id: cible.id })).mot_de_passe
+                : dechiffrer(cible.mot_de_passe_chiffre));
+            } catch { /* Chrome prendra le relais */ }
+          }
+        }
+        try { domaines.add(domaineDe(cible.url)); } catch { /* ignore */ }
+        site = cible; relireApres = -1;
+        // Garde le logiciel principal ouvert : l'onglet actuel s'il est déjà sur ce site, sinon un onglet existant de ce
+        // site, sinon un nouvel onglet. Site « à trouver » (recherche Google) : jamais un onglet Google déjà ouvert (Gmail…).
+        // Jamais l'onglet gardé pour la reprise d'une autre mission en attente (ex. récapitulatif à valider d'un autre
+        // client) : un nouvel onglet s'ouvre alors. Onglet laissé par une autre mission : l'IA en est prévenue.
+        const choixOnglet = ouvertureDuSite({
+          adresseSite: cible.url, actuel: page, ouverts: contexte.pages().filter((p) => !p.isClosed()), adresseDe: (p) => p.url(),
+          mission: m.id, memoire: memoireOnglets,
+        });
+        let ecranDUneAutre = false;
+        if (choixOnglet.action === "garder" || choixOnglet.action === "aller") {
+          ecranDUneAutre = ecranDUneAutreMission(memoireOnglets, choixOnglet.onglet, m.id);
+          if (choixOnglet.onglet !== page) await allerSurOnglet(choixOnglet.onglet);
+        } else if (choixOnglet.action === "nouvel_onglet") {
+          const nouvel = await nouvelOngletDuRobot();
+          // Onglet ouvert par ouvrir_site lui-même : déjà affiché, il n'est pas annoncé une seconde fois
+          ongletsOuverts.splice(0, ongletsOuverts.length, ...ongletsOuverts.filter((p) => p !== nouvel));
+          await allerSurOnglet(nouvel);
+          await page.goto(cible.url, { waitUntil: "domcontentloaded" });
+        } else {
+          await page.goto(cible.url, { waitUntil: "domcontentloaded" });
+        }
+        site = cible;
+        await attendreStabilisationPage(page, 10_000);
+        siteRetenuDeLOnglet.set(page, { acces: cible.id, hote: hoteDeOnglet(page) });
+        journal.push({ t: new Date().toISOString(), texte: ecranDUneAutre
+          ? `🌐 Ouvre ${cible.nom} (onglet laissé par une autre mission : Miya revient d'abord à l'accueil)` : `🌐 Ouvre ${cible.nom}` });
+        noterEtapeApprise(`Ouvrir le site ${cible.nom}`);
+        await diffuser();
+        return { texte: `Site « ${cible.nom} » ouvert (les autres onglets restent ouverts). ${ecranDUneAutre ? `${PHRASE_ONGLET_REPRIS.trim()}\n` : ""}` +
+          `Consignes pour ce site : ${cible.consignes || "aucune"}.` +
+          `${savoirsEnRoute ? `\n${savoirsEnRoute}\n` : " "}Prends une capture d'écran.`, erreur: false };
+      };
+      /**
+       * La réponse à une question sur le site du dossier (questionSurLeSite) : le texte rendu à l'IA. « ouvrir » : Miya
+       * ouvre elle-même l'accès ; « arret » : la mission s'arrête proprement (fin « échec » avec le compte rendu).
+       */
+      const repondreSurLeSite = async (q: QuestionSite): Promise<{ texte: string; erreur: boolean }> => {
+        if ("refus" in q) return { texte: q.refus, erreur: true };
+        if ("ouvrir" in q) {
+          const ouvert = await ouvrirSite(q.ouvrir);
+          return { texte: ouvert.erreur ? ouvert.texte : `${q.message}\n${ouvert.texte}`, erreur: true };
+        }
+        fin = finAccesManquant(q.arret);
+        return { texte: q.accesManquant ? "La mission s'arrête ici : l'opticien est prévenu qu'il faut ajouter l'accès. N'agis plus."
+          : "La mission s'arrête ici : l'opticien est prévenu. N'agis plus.", erreur: false };
+      };
       let reussites = 0, echecs = 0;
       let declencheur: Declencheur | null = null;
       // Le robot est passé tout seul sur un autre onglet pendant ce tour : les actions suivantes du tour, choisies en
@@ -2521,60 +2666,8 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             break;
           }
           case "ouvrir_site": {
-            // Un site de la mission, ou un autre site du magasin : ouvert tout de suite, sans rien demander à l'opticien
-            // (jamais un accès « Je ne l'utilise pas », ni la messagerie dans une facturation dont l'envoi de la facture n'est pas permis)
-            const tousCandidats = accesDuMagasinMarques(tous ?? [], { ownerId: m.owner_id, connaissances: parametresMagasin?.connaissances });
-            const ouvrable = { ownerId: m.owner_id, messagerie: messagerieOuvrable({ facturation, envoiFacture }), reglePortail };
-            const cible = trouverSite(String(a.input.nom ?? ""), sites, tousCandidats);
-            if (!cible) { texte = `Site inconnu. Sites disponibles dans le magasin : ${sitesOuvrables(sites, tousCandidats, ouvrable).join(", ")}.`; erreur = true; break; }
-            const ouverture = decisionOuvrirSite({ cible, mission: sites, ...ouvrable });
-            if (ouverture.action === "refuser") { texte = ouverture.message; erreur = true; break; }
-            // Site ajouté en route : il rejoint la mission avec tout ce que Miya sait de lui
-            const savoirsEnRoute = ouverture.ajout ? await ajouterSiteEnRoute(db, enRoute, cible) : "";
-            if (!sites.some((s) => s.id === cible.id)) sites.push(cible);
-            if (!comptes.some((c) => c.id === cible.id)) {
-              comptes.push(cible);
-              if (JUMELE || cible.mot_de_passe_chiffre) {
-                try {
-                  motsDePasse.set(cible.id, JUMELE
-                    ? (await serveur<{ mot_de_passe: string }>("mot-de-passe", { acces_id: cible.id })).mot_de_passe
-                    : dechiffrer(cible.mot_de_passe_chiffre));
-                } catch { /* Chrome prendra le relais */ }
-              }
-            }
-            try { domaines.add(domaineDe(cible.url)); } catch { /* ignore */ }
-            site = cible; relireApres = -1;
-            // Garde le logiciel principal ouvert : l'onglet actuel s'il est déjà sur ce site, sinon un onglet existant de ce
-            // site, sinon un nouvel onglet. Site « à trouver » (recherche Google) : jamais un onglet Google déjà ouvert (Gmail…).
-            // Jamais l'onglet gardé pour la reprise d'une autre mission en attente (ex. récapitulatif à valider d'un autre
-            // client) : un nouvel onglet s'ouvre alors. Onglet laissé par une autre mission : l'IA en est prévenue.
-            const choixOnglet = ouvertureDuSite({
-              adresseSite: cible.url, actuel: page, ouverts: contexte.pages().filter((p) => !p.isClosed()), adresseDe: (p) => p.url(),
-              mission: m.id, memoire: memoireOnglets,
-            });
-            let ecranDUneAutre = false;
-            if (choixOnglet.action === "garder" || choixOnglet.action === "aller") {
-              ecranDUneAutre = ecranDUneAutreMission(memoireOnglets, choixOnglet.onglet, m.id);
-              if (choixOnglet.onglet !== page) await allerSurOnglet(choixOnglet.onglet);
-            } else if (choixOnglet.action === "nouvel_onglet") {
-              const nouvel = await nouvelOngletDuRobot();
-              // Onglet ouvert par ouvrir_site lui-même : déjà affiché, il n'est pas annoncé une seconde fois
-              ongletsOuverts.splice(0, ongletsOuverts.length, ...ongletsOuverts.filter((p) => p !== nouvel));
-              await allerSurOnglet(nouvel);
-              await page.goto(cible.url, { waitUntil: "domcontentloaded" });
-            } else {
-              await page.goto(cible.url, { waitUntil: "domcontentloaded" });
-            }
-            site = cible;
-            await attendreStabilisationPage(page, 10_000);
-            siteRetenuDeLOnglet.set(page, { acces: cible.id, hote: hoteDeOnglet(page) });
-            journal.push({ t: new Date().toISOString(), texte: ecranDUneAutre
-              ? `🌐 Ouvre ${cible.nom} (onglet laissé par une autre mission : Miya revient d'abord à l'accueil)` : `🌐 Ouvre ${cible.nom}` });
-            noterEtapeApprise(`Ouvrir le site ${cible.nom}`);
-            await diffuser();
-            texte = `Site « ${cible.nom} » ouvert (les autres onglets restent ouverts). ${ecranDUneAutre ? `${PHRASE_ONGLET_REPRIS.trim()}\n` : ""}` +
-              `Consignes pour ce site : ${cible.consignes || "aucune"}.` +
-              `${savoirsEnRoute ? `\n${savoirsEnRoute}\n` : " "}Prends une capture d'écran.`;
+            const ouvert = await ouvrirSite(String(a.input.nom ?? ""));
+            texte = ouvert.texte; erreur = ouvert.erreur;
             break;
           }
           case "onglets": {
@@ -2684,6 +2777,10 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             break;
           }
           case "signaler_blocage_technique": {
+            // « Je ne trouve pas le site de la mutuelle parmi les sites de la mission » : pas un blocage du site, Miya
+            // va elle-même sur l'accès du magasin (ou s'arrête avec « Ajoutez l'accès … ») ; lib/robot-question-site.ts
+            const surLeSiteBlocage = questionSurLeSite(String(a.input.raison ?? ""), "blocage");
+            if (surLeSiteBlocage) { ({ texte, erreur } = await repondreSurLeSite(surLeSiteBlocage)); break; }
             // Magasin : ticket pour l'équipe Miya, l'opticien n'a rien à faire (la mission sera relancée)
             const raison = String(a.input.raison ?? "").slice(0, 1500);
             let numero: number | null = null;
@@ -2702,6 +2799,9 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
           case "demander_prise_en_main": {
             const pasEncore = abandonRefuse();
             if (pasEncore) { texte = pasEncore; erreur = true; break; }
+            // « Sur quel site dois-je aller ? » ne se demande pas à l'opticien (lib/robot-question-site.ts)
+            const surLeSite = questionSurLeSite(String(a.input.raison ?? ""), "question");
+            if (surLeSite) { ({ texte, erreur } = await repondreSurLeSite(surLeSite)); break; }
             // « Préparer sans envoyer » : une fois le bouton d'envoi refusé, prévenir l'opticien n'est pas une aide en direct
             if (sansEnvoi && refus.length) {
               texte = "Inutile : en mode « Préparer sans envoyer », Miya prévient elle-même l'opticien. Prends une capture du dernier écran " +
@@ -2784,8 +2884,12 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             texte = `Attente de ${minutes} min terminée. Prends une capture d'écran pour vérifier si la validation a été faite ; sinon, utilise besoin_humain.`;
             break;
           }
-          case "besoin_humain":
+          case "besoin_humain": {
             if ((texte = abandonRefuse() ?? "OK") !== "OK") { erreur = true; break; }
+            // Arrêt pour « je ne sais pas sur quel site aller » : le site du dossier est ouvert, ou la mission s'arrête
+            // une seule fois avec « Ajoutez l'accès … » (lib/robot-question-site.ts)
+            const surLeSite = questionSurLeSite(String(a.input.raison ?? ""), "question");
+            if (surLeSite) { ({ texte, erreur } = await repondreSurLeSite(surLeSite)); break; }
             // Modèle moins cher : avant d'abandonner, la situation est réexaminée par le modèle suivant
             if (escalade(etat, "abandon")) {
               declencheur = "abandon";
@@ -2793,6 +2897,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
                 "continue ; sinon rappelle besoin_humain avec la raison.";
             } else humain = String(a.input.raison);
             break;
+          }
           case "document_manquant": {
             const pasEncoreDoc = abandonRefuse();
             if (pasEncoreDoc) { texte = pasEncoreDoc; erreur = true; break; }
@@ -3056,6 +3161,15 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       // Pas de « j'ai besoin de vous » : seulement une information, l'équipe Miya s'en occupe
       await noter(m, `Mission « ${m.titre} » en attente : ${humain}`);
       await marquerEnvoiIncertain(m, gestesEngages).catch(console.error);
+    } else if (statut === "echec" && (accesManquantSite ??= siteSansAcces(finRetenue?.resume, nomsDossier))) {
+      // Aucun accès au site du dossier (le robot l'a vu, ou Miya a suivi la consigne du site du dossier) : la mission
+      // s'arrête sans pause ; « Ajoutez l'accès … » une seule fois dans le dossier, une seule tâche ; elle repart quand
+      // l'opticien la relance après avoir ajouté l'accès
+      const message = messageAccesDossierManquant(accesManquantSite);
+      await noterUneFois(m, message).catch(console.error);
+      await tache(m, `${m.titre} : ajoutez l'accès ${accesManquantSite}`, `${message}\nAprès l'avoir ajouté, relancez la mission depuis la page Missions.`);
+      await marquerEnvoiIncertain(m, gestesEngages).catch(console.error);
+      await suivreEtape(m);
     } else await appliquerResultat(m, statut, finRetenue, humain, telecharges, { rienParti, sansEnvoi, refusees, preuve, preuveSansNumero, gestes: gestesEngages, duLogiciel, parcours, numeros });
     // Mission de facturation finie avec le n° de facture du logiciel : la facture est enregistrée dans Miya tout de
     // suite, pour ce dossier et ce magasin seulement (plateforme où l'opticien facture lui-même : le dossier entre aussitôt
