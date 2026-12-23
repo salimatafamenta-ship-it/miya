@@ -5,8 +5,8 @@ import { requireUser } from "@/lib/supabase/server";
 import { jourParis } from "@/lib/facture-logiciel";
 import { confirmerFacturesEmises } from "@/lib/facture-emission";
 import { accesDuMagasin } from "@/lib/acces-magasin";
-import { lireAFacturer } from "@/lib/liste-facturer-plateformes-serveur";
-import { adressePlateforme, dateFr, montantFr } from "@/lib/liste-facturer-plateformes";
+import { documentsAFacturer, lireAFacturer, type DocumentsAvecLiens } from "@/lib/liste-facturer-plateformes-serveur";
+import { adressePlateforme, dateFr, infoBulleDocument, montantFr } from "@/lib/liste-facturer-plateformes";
 import { marquerFactureeSurPlateforme } from "../dossiers/[id]/facture-actions";
 import { BoutonImprimer } from "./BoutonImprimer";
 import { BoutonFactureSurPlateforme } from "./BoutonFactureSurPlateforme";
@@ -15,6 +15,8 @@ import { BoutonFactureSurPlateforme } from "./BoutonFactureSurPlateforme";
  * « À facturer sur les plateformes » : les factures faites dans le logiciel du magasin que l'opticien doit encore
  * facturer lui-même sur le site d'une plateforme (Mercer Pro Santé…), regroupées par plateforme. À télécharger en PDF
  * ou à imprimer ; « Facturé sur <Plateforme> » sur chaque ligne une fois fait. Magasin connecté seulement.
+ * Sur chaque ligne (écran seulement), les flèches téléchargent l'accord de prise en charge, la facture et l'ordonnance
+ * du dossier quand ils sont dans Miya.
  */
 export default async function FacturerPlateformes() {
   const { supabase, user } = await requireUser();
@@ -27,6 +29,8 @@ export default async function FacturerPlateformes() {
     // Adresse des sites seulement : ni identifiant ni mot de passe ne sortent de cette lecture
     accesDuMagasin(user.id).catch(() => []),
   ]);
+  // Accord, facture et ordonnance de chaque ligne : une seule lecture des documents de la page, liens signés courts
+  const documents = groupes?.length ? await documentsAFacturer(supabase, user.id, groupes).catch(() => null) : new Map<string, DocumentsAvecLiens>();
   const aujourdhui = jourParis(new Date());
   const total = (groupes ?? []).reduce((s, g) => s + g.lignes.length, 0);
 
@@ -50,7 +54,10 @@ export default async function FacturerPlateformes() {
           <p className="muted">Quand une facture est faite dans le logiciel et que c’est vous qui la facturez sur la plateforme (par exemple Mercer Pro Santé), elle apparaît ici.</p>
           <Link href="/espace/dossiers" className="btn secondaire">Voir les dossiers</Link>
         </section>
-        : groupes.map((g) => {
+        : <>{!documents && <p className="notice attention pas-imprime" role="status">
+          <span className="notice-texte">Les documents des dossiers n’ont pas pu être lus : rechargez la page dans un instant pour les télécharger.</span>
+        </p>}
+        {groupes.map((g) => {
           const site = adressePlateforme(g.plateforme, acces);
           return <section key={g.plateforme} className="carte facturer-groupe" aria-label={`À facturer sur ${g.plateforme}`}>
             <div className="section-tete">
@@ -62,6 +69,7 @@ export default async function FacturerPlateformes() {
                 <tr>
                   <th scope="col">Client</th><th scope="col">Naissance</th><th scope="col">N° d’accord</th><th scope="col">Délivrance</th>
                   <th scope="col">N° de facture</th><th scope="col" className="montant">Montant</th><th scope="col" className="fait">Fait</th>
+                  <th scope="col" className="pas-imprime">Documents</th>
                   <th scope="col" className="pas-imprime"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
@@ -74,6 +82,7 @@ export default async function FacturerPlateformes() {
                   <td data-label="N° de facture">{l.numero}</td>
                   <td data-label="Montant" className={`montant${l.montant == null ? " valeur-absente" : ""}`}>{l.montant == null ? "non relevé" : montantFr(l.montant)}</td>
                   <td data-label="Fait" className="fait"><span className="case-papier" aria-label="À cocher sur papier" /></td>
+                  <td data-label="Documents" className="pas-imprime"><DocumentsDeLaLigne documents={documents?.get(l.factureId)} client={l.client} /></td>
                   <td data-label="" className="pas-imprime facturer-ligne-actions">
                     <BoutonFactureSurPlateforme action={marquerFactureeSurPlateforme.bind(null, l.dossierId, l.factureId)} plateforme={g.plateforme}
                       client={l.client} numero={l.numero} date={aujourdhui} dateAffichee={dateFr(aujourdhui)} />
@@ -83,8 +92,27 @@ export default async function FacturerPlateformes() {
               </tbody>
             </table>
           </section>;
-        })}
-      {total > 0 && <p className="muted pas-imprime">« Facturé sur … » enregistre la date du jour ; pour une autre date, utilisez le bouton du dossier.</p>}
+        })}</>}
+      {total > 0 && <p className="muted pas-imprime">« Facturé sur … » enregistre la date du jour ; pour une autre date, utilisez le bouton du dossier.
+        Les flèches téléchargent l’accord, la facture et l’ordonnance du dossier ; les liens restent valables 30 minutes, rechargez la page au-delà.</p>}
     </div>
   );
+}
+
+/**
+ * L'accord de prise en charge, la facture et l'ordonnance du dossier de la ligne : une flèche de téléchargement pour
+ * chacun s'il est dans Miya, « pas dans Miya » sinon (aucun lien). Le nom du fichier est dans l'info-bulle.
+ */
+function DocumentsDeLaLigne({ documents, client }: { documents: DocumentsAvecLiens | undefined; client: string }) {
+  if (!documents) return <span className="valeur-absente">—</span>;
+  return <ul className="facturer-docs">
+    {documents.map(({ genre, document: d }) => <li key={genre}>
+      {d?.lien
+        ? <a className="facturer-doc" href={d.lien} download={d.nom} target="_blank" rel="noreferrer" title={infoBulleDocument(d)} aria-label={`Télécharger « ${genre} » de ${client}`}>
+          <Download size={16} strokeWidth={1.75} aria-hidden />{genre}
+        </a>
+        : d ? <span className="facturer-doc absent" title={`« ${d.nom} » : lien indisponible, rechargez la page.`}>{genre} : lien indisponible</span>
+        : <span className="facturer-doc absent">{genre} : pas dans Miya</span>}
+    </li>)}
+  </ul>;
 }

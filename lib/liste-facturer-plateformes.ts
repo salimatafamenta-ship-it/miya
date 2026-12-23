@@ -7,6 +7,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf
 import { clientDuTitre, plateformeAFacturer } from "./facture-logiciel";
 import { surSiteDeLaPlateforme } from "./facturation-portail";
 import { naissanceDuDossier } from "./vente-conversation";
+import { classerDocument } from "./fiche-dossier";
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 const texte = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -84,6 +85,79 @@ export function adressePlateforme(plateforme: string, acces: readonly AccesSite[
     if (surSiteDeLaPlateforme({ nom: a.nom, url, type: a.type }, null, regle)) return url;
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Documents du dossier à télécharger depuis la liste (écran seulement)
+// ---------------------------------------------------------------------------
+
+/** Les documents proposés sur chaque ligne, dans cet ordre (genres de la fiche du dossier, classerDocument). */
+export const DOCUMENTS_A_FACTURER = ["Accord PEC", "Facture", "Ordonnance"] as const;
+export type GenreAFacturer = (typeof DOCUMENTS_A_FACTURER)[number];
+
+/** Un document lu en base (table `documents`) : son nom et son chemin dans le stockage privé, jamais son contenu. */
+export type DocumentLu = { id: string; dossier_id: string | null; nom: string; chemin: string; source?: string | null; created_at: string };
+/**
+ * Le document retenu pour un genre ; `autres` : les noms des autres documents du même genre dans le dossier ;
+ * `parNumero` : facture retenue parce que son nom porte le numéro de la facture de la ligne.
+ */
+export type DocumentChoisi = { id: string; nom: string; chemin: string; autres: string[]; parNumero?: boolean };
+export type DocumentsLigne = { genre: GenreAFacturer; document: DocumentChoisi | null }[];
+
+/** Le genre d'un document d'après son nom, comme la fiche du dossier (« Facture_5409.pdf » : le tiret bas vaut une espace). */
+export const genreDuDocument = (d: { nom: string; source?: string | null }) =>
+  classerDocument({ nom: d.nom.replace(/_+/g, " "), source: d.source }).genre;
+
+/** Les documents de chaque dossier, du plus récent au plus ancien. Un document sans dossier est ignoré. */
+export function documentsParDossier(docs: readonly DocumentLu[]): Map<string, DocumentLu[]> {
+  const parDossier = new Map<string, DocumentLu[]>();
+  for (const d of docs) if (d.dossier_id) parDossier.set(d.dossier_id, [...(parDossier.get(d.dossier_id) ?? []), d]);
+  for (const l of parDossier.values()) l.sort((a, b) => b.created_at.localeCompare(a.created_at) || a.nom.localeCompare(b.nom, "fr"));
+  return parDossier;
+}
+
+const sansAccents = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+/** Le nom du document contient-il ce numéro de facture, entier (« facture-5438.pdf » pour 5438, pas « 54380 ») ? */
+export function porteLeNumero(nom: string, numero: string): boolean {
+  const n = sansAccents(numero.trim());
+  if (!n) return false;
+  const echappe = n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^a-z0-9])${echappe}($|[^a-z0-9])`).test(sansAccents(nom));
+}
+
+/**
+ * Pour une ligne de la liste : l'accord de prise en charge, la facture et l'ordonnance du dossier (`docs`, déjà
+ * limités au dossier de la ligne et au magasin). Plusieurs documents du même genre : le plus récent ; pour la
+ * facture, d'abord celui qui porte le numéro de la facture de la ligne. Aucun document de ce genre : null (« pas dans
+ * Miya »), jamais un document d'un autre genre.
+ */
+export function documentsDeLaLigne(docs: readonly DocumentLu[], numeroFacture = ""): DocumentsLigne {
+  const recents = [...docs].sort((a, b) => b.created_at.localeCompare(a.created_at) || a.nom.localeCompare(b.nom, "fr"));
+  return DOCUMENTS_A_FACTURER.map((genre) => {
+    const candidats = recents.filter((d) => genreDuDocument(d) === genre);
+    const parNumero = genre === "Facture" ? candidats.find((d) => porteLeNumero(d.nom, numeroFacture)) : undefined;
+    const choisi = parNumero ?? candidats[0];
+    return {
+      genre,
+      document: choisi ? { id: choisi.id, nom: choisi.nom, chemin: choisi.chemin, autres: candidats.filter((d) => d !== choisi).map((d) => d.nom),
+        ...(parNumero ? { parNumero: true } : {}) } : null,
+    };
+  });
+}
+
+/** Les chemins à signer pour toute la page (une seule demande au stockage), sans doublon. */
+export const cheminsDesLignes = (lignes: readonly DocumentsLigne[]) =>
+  [...new Set(lignes.flatMap((l) => l.flatMap((x) => (x.document ? [x.document.chemin] : []))))];
+
+/** Le lien signé, qui fait enregistrer le fichier sous son nom au lieu de l'ouvrir (paramètre « download » du stockage). */
+export const lienDeTelechargement = (lienSigne: string, nom: string) =>
+  `${lienSigne}${lienSigne.includes("?") ? "&" : "?"}download=${encodeURIComponent(nom.trim() || "document")}`;
+
+/** L'info-bulle d'un lien : le nom du fichier, et les autres documents du même genre dans le dossier. */
+export function infoBulleDocument(d: DocumentChoisi): string {
+  if (!d.autres.length) return `Télécharger « ${d.nom} »`;
+  return `Télécharger « ${d.nom} » (${d.parNumero ? "son nom porte le numéro de la facture" : "le plus récent"}). ` +
+    `${d.autres.length > 1 ? "Autres" : "Autre"} dans le dossier : ${d.autres.map((n) => `« ${n} »`).join(", ")}.`;
 }
 
 /** JJ/MM/AAAA, ou "" */

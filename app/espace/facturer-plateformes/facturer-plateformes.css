@@ -13,6 +13,13 @@
 .facturer-plateformes .facturer-table .fait { text-align: center; width: 48px; }
 .facturer-plateformes .case-papier { display: inline-block; width: 18px; height: 18px; border: 1.5px solid var(--text); border-radius: 3px; vertical-align: middle; }
 .facturer-plateformes .facturer-ligne-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+/* Documents du dossier (écran seulement) : une flèche de téléchargement par document, « pas dans Miya » grisé sinon */
+.facturer-plateformes .facturer-docs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.facturer-plateformes .facturer-doc { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; line-height: 1.3; white-space: nowrap; }
+.facturer-plateformes a.facturer-doc { color: var(--text); text-decoration: none; padding: 3px 10px 3px 7px; border: 1px solid var(--border); border-radius: 999px; background: var(--card); }
+.facturer-plateformes a.facturer-doc:hover { background: var(--hover); }
+.facturer-plateformes a.facturer-doc:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.facturer-plateformes .facturer-doc.absent { color: var(--muted); font-style: italic; padding: 3px 0; }
 
 /* Téléphone et petites fenêtres : une carte par facture, libellé devant chaque valeur */
 @media (max-width: 900px) {
@@ -27,6 +34,8 @@
   .facturer-plateformes .facturer-table td[data-label]::before { content: attr(data-label); color: var(--muted); font-weight: 400; font-style: normal; text-align: left; flex-shrink: 0; }
   .facturer-plateformes .facturer-table .fait { width: auto; }
   .facturer-plateformes .facturer-ligne-actions { justify-content: flex-start; padding-top: 10px; border-top: 1px solid var(--border); }
+  .facturer-plateformes .facturer-docs { align-items: flex-end; }
+  .facturer-plateformes a.facturer-doc { min-height: 36px; padding: 6px 12px 6px 9px; }
 }
 
 @media print {
