@@ -70,6 +70,23 @@ try {
   assert.equal(await page.getByRole("button", { name: "Reprendre" }).isVisible(), false);
   await saisir("desktop-robot-disponible-chromium");
 
+  // Robot qui ne répond plus : « Redémarrer » et « Arrêter » restent proposés, sans texte d'attente de fin de mission
+  await publier({ ...donnees, etat: "hors-ligne", statut: "Robot hors ligne", retour: "Le robot redémarre mal. Redémarrez l’ordinateur ou contactez-nous." });
+  assert.equal(await page.getByRole("button", { name: "Redémarrer" }).isVisible(), true);
+  assert.equal(await page.getByRole("button", { name: "Arrêter" }).isVisible(), true);
+  assert.equal(await page.getByRole("button", { name: "Mettre en pause" }).isVisible(), false);
+  assert.equal(await page.getByText("Le robot redémarre mal. Redémarrez l’ordinateur ou contactez-nous.").isVisible(), true);
+  assert.equal(await page.getByText("attend la fin de la mission").count(), 0);
+  assert.equal(await page.getByText("Miya met la mission en cours de côté et la reprend ensuite.", { exact: false }).isVisible(), true);
+  await saisir("desktop-robot-bloque-chromium");
+
+  await publier({ ...donnees, etat: "occupe", statut: "Mission en cours", mission: "mission-fictive",
+    retour: "Miya se met en pause au prochain geste. Ce qu’elle a déjà fait est gardé." });
+  assert.equal(await page.getByRole("button", { name: "Mettre en pause" }).isVisible(), true);
+  assert.equal(await page.getByRole("button", { name: "Redémarrer" }).isVisible(), true);
+  assert.equal(await page.getByText("Miya se met en pause au prochain geste.", { exact: false }).isVisible(), true);
+  await saisir("desktop-robot-pause-demandee-chromium");
+
   await publier({ ...donnees, theme: "dark", etat: "pause", statut: "Robot en pause", mission: "mission-fictive" });
   assert.equal(await page.getByRole("button", { name: "Reprendre" }).isVisible(), true);
   assert.equal(await page.getByRole("button", { name: "Ouvrir la mission dans Miya" }).isVisible(), true);
