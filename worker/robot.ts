@@ -2824,6 +2824,12 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
   } finally {
     miseDeCoteEnCours = null;
     if (contexteDeLaMission === contexte) contexteDeLaMission = null;
+    // Une pause demandée sur la page arrivée trop tard (mission déjà finie ou arrêtée d'elle-même) ne vaut pas pour une
+    // relance plus tard : elle est close avec cette exécution
+    if (ecouteArret && !sortieForcee) {
+      await db.from("commandes_mission").update({ traite: true }).eq("mission_id", m.id).eq("traite", false).eq("type", "pause")
+        .then(() => {}, () => {});
+    }
     // Le Chrome du magasin reste ouvert : les écouteurs de cette mission ne doivent pas servir à la suivante
     for (const d of detacher) { try { d(); } catch { /* onglet déjà fermé */ } }
     try {
