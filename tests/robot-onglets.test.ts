@@ -7,7 +7,10 @@ import {
   agitSurLaPage, choisirOnglet, domaineAffiche, envoiFacturePossible, estMissionDeFacturation, fichiersAJoindre, trouverPieces, listeOnglets, messageEnvoyeVisible,
   messageriesAAjouter, nomDuFichier, ongletDEntrainement, ongletDeLaMission, ongletDuRaccourci, ongletDuSitePrincipal, ouvertureDuSite, PHRASE_ONGLET_REPRIS,
   phraseBascule, repriseDeLaMemeMission, phraseMessagerie, raccourciEnvoi, refusFermeture, siteDeLAdresse,
+  ecranDUneAutreMission, gardePourUneAutre, garderOnglet, MAX_ONGLETS_GARDES, memoireDesOnglets, ongletDeReprise, ongletEncoreGarde, ongletsAFermer,
+  PHRASE_REPRISE_ECRAN_CHANGE, PHRASE_REPRISE_ECRAN_ROUVERT, REFUS_ONGLET_GARDE,
 } from "../lib/robot-onglets";
+import { MODE_SANS_ENVOI } from "../lib/vente";
 import { autorisationsDuChoix, PARCOURS, type ChoixDepart } from "../lib/departs";
 
 const SEULE = "Miya le fait seule", VALIDER = "Miya prépare, je valide", JAMAIS = "Jamais Miya";
@@ -286,8 +289,12 @@ test("début de mission : l'onglet déjà ouvert sur le logiciel est repris tel 
   }
   // L'IA est prévenue qu'elle reprend l'écran d'une mission précédente, sans recharger
   assert.match(PHRASE_ONGLET_REPRIS, /mission précédente/);
-  assert.match(PHRASE_ONGLET_REPRIS, /n'y valide rien/);
   assert.match(PHRASE_ONGLET_REPRIS, /sans recharger/);
+  // L'interdiction ne vaut que pour l'écran trouvé en arrivant : la mission (facturer, archiver un document dans la fiche
+  // et l'enregistrer…) se fait ensuite normalement dans cet onglet
+  assert.match(PHRASE_ONGLET_REPRIS, /Sur l'écran affiché en arrivant, ne valide et n'enregistre rien/);
+  assert.match(PHRASE_ONGLET_REPRIS, /puis fais ta mission normalement dans cet onglet/);
+  assert.doesNotMatch(PHRASE_ONGLET_REPRIS, /n'y valide rien|n'y enregistre rien/);
 });
 
 test("reprise de la même mission : son onglet est retrouvé parmi tous les onglets, sans l'avertissement d'une autre mission", () => {
@@ -389,22 +396,278 @@ test("code du robot : au début d'une mission, l'onglet du logiciel n'est jamais
   assert.ok(debut.length > 0, "bloc du début de mission introuvable");
   // Reprise de la même mission : décidée avec la pause, l'envoi accordé et les validations de l'opticien
   assert.match(debut, /repriseDeLaMemeMission\(\{\s*reprise, envoiAccorde: donnees\.envoi_accorde, confirmationValidee: confirmation\?\.etat === "validee", gestesValides: validees\.size/);
-  // Démonstration surveillée : ni onglet remplacé ni rechargement (aucun chemin exigé)
-  assert.match(debut, /if \(cibleOuverture\) \{[\s\S]*?ouvrirPourEntrainement\(ongletDEntrainement\(\{[\s\S]*?cheminExige: false/);
-  // Reprise : son onglet parmi tous les onglets ouverts, jamais l'avertissement d'une autre mission
+  // Démonstration surveillée : ni onglet remplacé ni rechargement (aucun chemin exigé), jamais un onglet gardé
+  assert.match(debut, /if \(cibleOuverture\) \{[\s\S]*?ouvrirPourEntrainement\(ongletDEntrainement\(\{[\s\S]*?cheminExige: false,\s*actuel: page, ouverts: ongletsLibres\(\)/);
+  // Reprise : l'onglet gardé pour elle (mémoire des onglets) ; écran changé ou rouvert : l'IA est prévenue
   const reprise = debut.slice(debut.indexOf("} else if (repriseDeSaMission) {"), debut.indexOf("ongletDuSitePrincipal("));
-  assert.match(reprise, /ongletDeLaMission\(\{ adressesSites: sites\.map\(\(s\) => s\.url\), actuel: page, ouverts: ouvertsAuDebut/);
-  assert.doesNotMatch(reprise, /ongletReprisAuDebut/);
-  // Nouvelle mission : l'onglet du site principal repris (et l'IA prévenue), sinon un onglet neuf avant d'ouvrir le site
-  assert.equal(code.split("ongletReprisAuDebut = true;").length - 1, 1);
-  assert.ok(debut.indexOf("ongletReprisAuDebut = true;") > debut.indexOf("ongletDuSitePrincipal("));
+  assert.match(reprise, /ongletDeReprise\(\{\s*mission: m\.id, adressesSites: sites\.map\(\(s\) => s\.url\), actuel: page, ouverts: ouvertsAuDebut, adresseDe: \(p\) => p\.url\(\), memoire: memoireOnglets/);
+  assert.match(reprise, /if \(repris\.ecranChange\) phraseOngletDebut = PHRASE_REPRISE_ECRAN_CHANGE;/);
+  assert.match(reprise, /await page\.goto\(acces\.url, \{ waitUntil: "domcontentloaded" \}\);\s*phraseOngletDebut = PHRASE_REPRISE_ECRAN_ROUVERT;/);
+  assert.doesNotMatch(reprise, /PHRASE_ONGLET_REPRIS/);
+  // Nouvelle mission : l'onglet du site principal repris (jamais celui gardé pour une autre mission ; l'IA prévenue s'il
+  // a servi à une autre mission, calculé AVANT d'y aller), sinon un onglet neuf avant d'ouvrir le site
+  const nouvelle = debut.slice(debut.indexOf("ongletDuSitePrincipal("));
+  assert.match(nouvelle, /mission: m\.id, memoire: memoireOnglets/);
+  assert.match(nouvelle, /const autreMission = ecranDUneAutreMission\(memoireOnglets, ongletRepris, m\.id\);\s*if \(ongletRepris !== page\) await allerSurOnglet\(ongletRepris\);\s*if \(autreMission\) phraseOngletDebut = PHRASE_ONGLET_REPRIS;/);
+  assert.equal(code.split("phraseOngletDebut = PHRASE_ONGLET_REPRIS;").length - 1, 1);
+  assert.doesNotMatch(code, /ongletReprisAuDebut/);
   assert.doesNotMatch(code, /page\.goto\(sessionMontree/);
   assert.doesNotMatch(code, /page\.goto\(planExistant/);
-  // Essai sur un chemin appris : le même choix d'onglet, avec le chemin exigé
-  assert.match(code, /await ouvrirPourEntrainement\(ongletDEntrainement\(\{\s*adresseVisee: adresseApprise, logiciel: estLogicielDuMagasin\(adresseApprise\), cheminExige: true/);
+  // Essai sur un chemin appris : le même choix d'onglet, avec le chemin exigé, parmi les onglets libres
+  assert.match(code, /await ouvrirPourEntrainement\(ongletDEntrainement\(\{\s*adresseVisee: adresseApprise, logiciel: estLogicielDuMagasin\(adresseApprise\), cheminExige: true,\s*actuel: page, ouverts: ongletsLibres\(\)/);
   // ouvrir_site : le choix d'onglet de lib/robot-onglets.ts (plus de recherche d'onglet par domaine dans le robot)
-  assert.match(code, /const choixOnglet = ouvertureDuSite\(\{ adresseSite: cible\.url, actuel: page/);
+  assert.match(code, /const choixOnglet = ouvertureDuSite\(\{\s*adresseSite: cible\.url, actuel: page/);
   assert.doesNotMatch(code, /domaineDe\(p\.url\(\)\) === cibleDomaine/);
   // Premier message à l'IA
-  assert.match(code, /\(ongletReprisAuDebut \? PHRASE_ONGLET_REPRIS : ""\) \+\s*"Commence par une capture d'écran/);
+  assert.match(code, /phraseOngletDebut \+\s*"Commence par une capture d'écran/);
+});
+
+// ---------------------------------------------------------------------------
+// Mémoire des onglets du Chrome du magasin : onglet gardé pour une mission en attente, dernière mission de chaque onglet
+// ---------------------------------------------------------------------------
+type O = { nom: string; url: string };
+const adresseDe = (o: O) => o.url;
+const ALMERYS = "https://www.plateforme-exemple.fr/connexion";
+const LOGICIEL = "https://login.logiciel-exemple.com/";
+
+/** Le Chrome du magasin, tel que le robot le tient (worker/robot.ts) : onglets ouverts et mémoire. */
+function chromeDuMagasin(...onglets: O[]) {
+  const gardes = new Map<string, O>();
+  const dernieres = new WeakMap<O, string>();
+  return { ouverts: [...onglets], gardes, dernieres, memoire: memoireDesOnglets(gardes, dernieres) };
+}
+
+test("mémoire des onglets : gardé pour une mission, dernière mission, au plus 5 gardes, levées d'après la mission", () => {
+  const a = { nom: "a", url: "https://x.fr/1" }, b = { nom: "b", url: "https://x.fr/2" };
+  const c = chromeDuMagasin(a, b);
+  assert.equal(c.memoire.gardePar(a), undefined);
+  assert.equal(c.memoire.derniereMission(a), undefined);
+  garderOnglet(c.gardes, "m1", a);
+  c.dernieres.set(a, "m1");
+  assert.equal(c.memoire.gardePar(a), "m1");
+  assert.equal(c.memoire.derniereMission(a), "m1");
+  assert.equal(gardePourUneAutre(c.memoire, a, "m2"), true);
+  assert.equal(gardePourUneAutre(c.memoire, a, "m1"), false);
+  assert.equal(gardePourUneAutre(c.memoire, b, "m2"), false);
+  assert.equal(gardePourUneAutre(undefined, a, "m2"), false);
+  assert.equal(ecranDUneAutreMission(c.memoire, a, "m1"), false);
+  assert.equal(ecranDUneAutreMission(c.memoire, a, "m2"), true);
+  // Onglet jamais utilisé par une mission connue (ouvert à la main, robot redémarré) : l'IA est prévenue aussi
+  assert.equal(ecranDUneAutreMission(c.memoire, b, "m2"), true);
+  // Un onglet n'est gardé que pour une mission ; une mission ne garde qu'un onglet
+  garderOnglet(c.gardes, "m2", a);
+  assert.equal(c.memoire.gardePar(a), "m2");
+  assert.equal(c.gardes.has("m1"), false);
+  garderOnglet(c.gardes, "m2", b);
+  assert.equal(c.memoire.gardePar(a), undefined);
+  assert.equal(c.memoire.gardePar(b), "m2");
+  // Au-delà de MAX_ONGLETS_GARDES, la garde la plus ancienne est levée
+  const g = new Map<string, O>();
+  for (let i = 0; i <= MAX_ONGLETS_GARDES; i++) garderOnglet(g, `m${i}`, { nom: String(i), url: "https://x.fr" });
+  assert.equal(g.size, MAX_ONGLETS_GARDES);
+  assert.equal(g.has("m0"), false);
+  assert.equal(g.has(`m${MAX_ONGLETS_GARDES}`), true);
+  // Encore gardé tant que la mission peut reprendre sur cet écran
+  for (const statut of ["a_valider", "besoin_humain", "en_pause", "pause_budget", "en_attente", "en_cours", "prise_en_main"]) {
+    assert.equal(ongletEncoreGarde({ statut, donnees: {} }), true, statut);
+  }
+  assert.equal(ongletEncoreGarde({ statut: "terminee", donnees: { sans_envoi: true } }), true);
+  assert.equal(ongletEncoreGarde({ statut: "terminee", donnees: { vente: { mode: MODE_SANS_ENVOI } } }), true);
+  // « C'est bon, envoyer » déjà cliqué et mission finie, terminée normalement, annulée, en échec, introuvable : garde levée
+  assert.equal(ongletEncoreGarde({ statut: "terminee", donnees: { sans_envoi: true, envoi_accorde: { le: "2026-12-23T10:00:00.000Z", par: "u1" } } }), false);
+  assert.equal(ongletEncoreGarde({ statut: "terminee", donnees: {} }), false);
+  assert.equal(ongletEncoreGarde({ statut: "annulee", donnees: { sans_envoi: true } }), false);
+  assert.equal(ongletEncoreGarde({ statut: "echec", donnees: {} }), false);
+  assert.equal(ongletEncoreGarde(null), false);
+  assert.equal(ongletEncoreGarde(undefined), false);
+});
+
+test("« C'est bon, envoyer » : la mission retrouve SON écran ; la mission suivante sur la même plateforme ouvre un autre onglet", () => {
+  // Magasin réglé sur « Préparer sans envoyer », plateforme comme site principal. Les clients sont fictifs.
+  const logiciel = { nom: "logiciel", url: "https://app.logiciel-exemple.com/accueil" };
+  const recapA = { nom: "plateforme : récapitulatif du client A", url: "https://pro.plateforme-exemple.fr/demande/recap" };
+  const c = chromeDuMagasin(logiciel, recapA);
+  c.dernieres.set(recapA, "mission-A");
+  // La mission A finit « préparée » sur ce récapitulatif : son onglet est gardé pour elle
+  garderOnglet(c.gardes, "mission-A", recapA);
+  // Mission B (client B, même plateforme) : l'onglet gardé n'est jamais repris, ni au début ni par ouvrir_site
+  assert.equal(ongletDuSitePrincipal({ adresseSite: ALMERYS, actuel: recapA, ouverts: c.ouverts, adresseDe, mission: "mission-B", memoire: c.memoire }), null);
+  assert.equal(ongletDuSitePrincipal({ adresseSite: ALMERYS, actuel: logiciel, ouverts: c.ouverts, adresseDe, mission: "mission-B", memoire: c.memoire }), null);
+  assert.deepEqual(ouvertureDuSite({ adresseSite: ALMERYS, actuel: logiciel, ouverts: c.ouverts, adresseDe, mission: "mission-B", memoire: c.memoire }), { action: "nouvel_onglet" });
+  // Sans mémoire (avant ce lot), le récapitulatif du client A aurait été repris pour le client B
+  assert.equal(ongletDuSitePrincipal({ adresseSite: ALMERYS, actuel: logiciel, ouverts: c.ouverts, adresseDe }), recapA);
+  // B travaille donc dans un nouvel onglet ; le robot l'y note
+  const recapB = { nom: "plateforme : récapitulatif du client B", url: "https://pro.plateforme-exemple.fr/demande/recap" };
+  c.ouverts.push(recapB);
+  c.dernieres.set(recapB, "mission-B");
+  garderOnglet(c.gardes, "mission-B", recapB);
+  // L'opticienne clique « C'est bon, envoyer » pour A : A repart exactement sur son récapitulatif, sans avertissement
+  assert.equal(repriseDeLaMemeMission({ envoiAccorde: { le: "2026-12-23T11:00:00.000Z", par: "u1" } }), true);
+  assert.deepEqual(ongletDeReprise({ mission: "mission-A", adressesSites: [ALMERYS], actuel: logiciel, ouverts: c.ouverts, adresseDe, memoire: c.memoire }),
+    { onglet: recapA, ecranChange: false });
+  // Même si l'onglet de B est l'onglet actuel et sur le même site : jamais l'écran de B pour A
+  assert.deepEqual(ongletDeReprise({ mission: "mission-A", adressesSites: [ALMERYS], actuel: recapB, ouverts: c.ouverts, adresseDe, memoire: c.memoire }),
+    { onglet: recapA, ecranChange: false });
+});
+
+test("envoi accordé alors que l'onglet a servi entre-temps à une autre mission : l'IA est prévenue, ou le site est rouvert", () => {
+  const logiciel = { nom: "logiciel", url: "https://app.logiciel-exemple.com/client/2" };
+  const plateforme = { nom: "plateforme", url: "https://pro.plateforme-exemple.fr/demande/recap" };
+  const c = chromeDuMagasin(logiciel, plateforme);
+  // A s'est arrêtée « à valider » sur la plateforme : onglet gardé… puis une autre mission y est quand même passée
+  // (ex. raccourci clavier d'un ancien robot, garde levée au-delà de 5) : le robot l'a noté
+  garderOnglet(c.gardes, "mission-A", plateforme);
+  c.dernieres.set(plateforme, "mission-B");
+  const r = ongletDeReprise({ mission: "mission-A", adressesSites: [ALMERYS], actuel: logiciel, ouverts: c.ouverts, adresseDe, memoire: c.memoire });
+  assert.deepEqual(r, { onglet: plateforme, ecranChange: true });
+  // Garde levée (ou jamais posée, ex. le logiciel du magasin, partagé) et onglet repris par B : repris, l'IA prévenue
+  c.gardes.clear();
+  assert.deepEqual(ongletDeReprise({ mission: "mission-A", adressesSites: [ALMERYS], actuel: logiciel, ouverts: c.ouverts, adresseDe, memoire: c.memoire }),
+    { onglet: plateforme, ecranChange: true });
+  c.dernieres.set(logiciel, "mission-B");
+  assert.deepEqual(ongletDeReprise({ mission: "mission-A", adressesSites: [LOGICIEL], actuel: logiciel, ouverts: c.ouverts, adresseDe, memoire: c.memoire }),
+    { onglet: logiciel, ecranChange: true });
+  // Logiciel resté tel que A l'a laissé : repris sans avertissement
+  c.dernieres.set(logiciel, "mission-A");
+  assert.deepEqual(ongletDeReprise({ mission: "mission-A", adressesSites: [LOGICIEL], actuel: plateforme, ouverts: c.ouverts, adresseDe, memoire: c.memoire }),
+    { onglet: logiciel, ecranChange: false });
+  // Parmi deux onglets sur ses sites, celui où A a travaillé en dernier d'abord
+  const autrePlateforme = { nom: "plateforme 2", url: "https://pro.plateforme-exemple.fr/accueil" };
+  c.ouverts.push(autrePlateforme);
+  c.dernieres.set(autrePlateforme, "mission-A");
+  assert.deepEqual(ongletDeReprise({ mission: "mission-A", adressesSites: [ALMERYS], actuel: logiciel, ouverts: c.ouverts, adresseDe, memoire: c.memoire }),
+    { onglet: autrePlateforme, ecranChange: false });
+  // Jamais l'onglet gardé pour une autre mission en attente
+  garderOnglet(c.gardes, "mission-C", autrePlateforme);
+  assert.deepEqual(ongletDeReprise({ mission: "mission-A", adressesSites: [ALMERYS], actuel: logiciel, ouverts: c.ouverts, adresseDe, memoire: c.memoire }),
+    { onglet: plateforme, ecranChange: true });
+  // Onglet fermé, robot redémarré : aucun onglet, le robot rouvre le site dans un nouvel onglet
+  assert.equal(ongletDeReprise({ mission: "mission-A", adressesSites: [ALMERYS], actuel: logiciel, ouverts: [logiciel, autrePlateforme], adresseDe, memoire: c.memoire }), null);
+  // Les deux phrases disent de retrouver la demande et de vérifier le client avant le geste validé
+  for (const phrase of [PHRASE_REPRISE_ECRAN_CHANGE, PHRASE_REPRISE_ECRAN_ROUVERT]) {
+    assert.match(phrase, /Avant tout geste, surtout avant le geste que l'opticien a validé, vérifie que l'écran est bien celui du client de cette mission : nom, prénom et date de naissance/);
+    assert.match(phrase, /Ne valide et n'envoie jamais ce qui n'est pas à son nom/);
+  }
+  assert.match(PHRASE_REPRISE_ECRAN_CHANGE, /a servi depuis à une autre mission/);
+  assert.match(PHRASE_REPRISE_ECRAN_CHANGE, /Ne recharge pas la page et ne rouvre pas l'adresse de connexion/);
+  assert.match(PHRASE_REPRISE_ECRAN_ROUVERT, /n'est plus ouvert/);
+});
+
+test("ouvrir_site : jamais l'onglet gardé pour une mission en attente ; onglet laissé par une autre mission : l'IA est prévenue", () => {
+  // Dossier PEC complet du client A arrêté « à valider » sur la plateforme (onglet 2) ; le dossier PEC complet du client B
+  // commence sur le logiciel (onglet 1), puis ouvre la plateforme
+  const logiciel = { nom: "logiciel", url: "https://app.logiciel-exemple.com/visite/456" };
+  const recapA = { nom: "plateforme : récapitulatif du client A", url: "https://pro.plateforme-exemple.fr/pec/recap" };
+  const c = chromeDuMagasin(logiciel, recapA);
+  c.dernieres.set(logiciel, "mission-A");
+  c.dernieres.set(recapA, "mission-A");
+  garderOnglet(c.gardes, "mission-A", recapA);
+  // Début de B sur le logiciel : repris (partagé), l'IA prévenue qu'une autre mission l'a laissé
+  const debut = ongletDuSitePrincipal({ adresseSite: LOGICIEL, actuel: logiciel, ouverts: c.ouverts, adresseDe, mission: "mission-B", memoire: c.memoire });
+  assert.equal(debut, logiciel);
+  assert.equal(ecranDUneAutreMission(c.memoire, logiciel, "mission-B"), true);
+  c.dernieres.set(logiciel, "mission-B");
+  // ouvrir_site(plateforme) : un nouvel onglet, jamais le récapitulatif du client A
+  assert.deepEqual(ouvertureDuSite({ adresseSite: ALMERYS, actuel: logiciel, ouverts: c.ouverts, adresseDe, mission: "mission-B", memoire: c.memoire }),
+    { action: "nouvel_onglet" });
+  // Plateforme ouverte dans un onglet non gardé laissé par une autre mission : « aller », et l'IA est prévenue
+  const laisse = { nom: "plateforme laissée", url: "https://pro.plateforme-exemple.fr/accueil" };
+  c.ouverts.push(laisse);
+  c.dernieres.set(laisse, "mission-Z");
+  const choix = ouvertureDuSite({ adresseSite: ALMERYS, actuel: logiciel, ouverts: c.ouverts, adresseDe, mission: "mission-B", memoire: c.memoire });
+  assert.deepEqual(choix, { action: "aller", onglet: laisse });
+  assert.equal(choix.action === "aller" && ecranDUneAutreMission(c.memoire, choix.onglet, "mission-B"), true);
+  // Onglet où B travaille déjà : « garder », sans avertissement
+  c.dernieres.set(laisse, "mission-B");
+  const ici = ouvertureDuSite({ adresseSite: ALMERYS, actuel: laisse, ouverts: c.ouverts, adresseDe, mission: "mission-B", memoire: c.memoire });
+  assert.deepEqual(ici, { action: "garder", onglet: laisse });
+  assert.equal(ecranDUneAutreMission(c.memoire, laisse, "mission-B"), false);
+  // Onglet actuel gardé pour une autre mission (ne devrait pas arriver) : jamais rien n'y est ouvert
+  const vide = { nom: "vide", url: "about:blank" };
+  garderOnglet(c.gardes, "mission-C", vide);
+  assert.deepEqual(ouvertureDuSite({ adresseSite: "https://autre-site.fr/", actuel: vide, ouverts: [vide], adresseDe, mission: "mission-B", memoire: c.memoire }),
+    { action: "nouvel_onglet" });
+  // La mission qui le garde, elle, y revient
+  assert.deepEqual(ouvertureDuSite({ adresseSite: ALMERYS, actuel: logiciel, ouverts: [logiciel, recapA], adresseDe, mission: "mission-A", memoire: c.memoire }),
+    { action: "aller", onglet: recapA });
+  // L'outil onglets marque les onglets gardés et refuse d'y aller
+  assert.match(listeOnglets([{ titre: "Récapitulatif", url: recapA.url, actuel: false, garde: true }]), /gardé pour une autre mission en attente, n'y touche pas/);
+  assert.doesNotMatch(listeOnglets([{ titre: "Accueil", url: logiciel.url, actuel: true }]), /gardé/);
+  assert.match(REFUS_ONGLET_GARDE, /^Refusé : cet onglet garde le dernier écran d'une autre mission/);
+});
+
+test("messagerie enregistrée « gmail.com » : l'onglet Gmail déjà ouvert est repris, pas un nouvel onglet à chaque facture", () => {
+  const logiciel = { nom: "logiciel", url: "https://app.logiciel-exemple.com/ventes/1" };
+  const gmail = { nom: "gmail", url: "https://mail.google.com/mail/u/0/#inbox" };
+  const compte = { nom: "compte", url: "https://accounts.google.com/" };
+  for (const adresse of ["https://gmail.com", "https://www.gmail.com/", "https://mail.google.com/"]) {
+    assert.deepEqual(ouvertureDuSite({ adresseSite: adresse, actuel: logiciel, ouverts: [logiciel, compte, gmail], adresseDe }), { action: "aller", onglet: gmail }, adresse);
+    assert.equal(ongletDeLaMission({ adressesSites: [adresse], actuel: logiciel, ouverts: [logiciel, gmail], adresseDe }), gmail, adresse);
+  }
+  // Jamais l'onglet du compte Google, ni un autre site en « gmail »
+  assert.deepEqual(ouvertureDuSite({ adresseSite: "https://gmail.com", actuel: logiciel, ouverts: [logiciel, compte], adresseDe }), { action: "nouvel_onglet" });
+  const imitation = { nom: "imitation", url: "https://gmail.com.autre-site.net/" };
+  assert.deepEqual(ouvertureDuSite({ adresseSite: "https://gmail.com", actuel: logiciel, ouverts: [logiciel, imitation], adresseDe }), { action: "nouvel_onglet" });
+});
+
+test("fin de mission : les PDF et aperçus ouverts par les sites sont refermés ; logiciel, onglets gardés et écrans utiles restent", () => {
+  const logiciel = { nom: "logiciel", url: "https://app.logiciel-exemple.com/" };
+  const plateforme = { nom: "plateforme", url: "https://pro.plateforme-exemple.fr/accueil" };
+  const pdf = { nom: "pdf", url: "blob:https://pro.plateforme-exemple.fr/1b2c" };
+  const apercu = { nom: "aperçu", url: "https://cdn.documents-exemple.net/apercu/42" };
+  const vide = { nom: "vide", url: "about:blank" };
+  const doublon = { nom: "plateforme 2", url: "https://pro.plateforme-exemple.fr/document/7" };
+  const recap = { nom: "récapitulatif gardé", url: "https://autre-portail.fr/recap" };
+  const logiciel2 = { nom: "logiciel 2", url: "https://app.logiciel-exemple.com/fenetre" };
+  const sites: Record<string, string> = { "pro.plateforme-exemple.fr": "plateforme", "app.logiciel-exemple.com": "logiciel", "autre-portail.fr": "autre" };
+  const siteDe = (o: O) => { try { return sites[new URL(o.url).hostname] ?? null; } catch { return null; } };
+  const base = {
+    garde: (o: O) => o === recap, logiciel: (o: O) => siteDe(o) === "logiciel", siteDe,
+  };
+  const ouverts = [logiciel, plateforme, pdf, apercu, vide, doublon, recap, logiciel2];
+  const fermes = ongletsAFermer({ ...base, ouverts, ouvertsParLeSite: [pdf, apercu, vide, doublon, recap, logiciel2], actuel: logiciel });
+  assert.deepEqual(fermes, [pdf, apercu, vide, doublon]);
+  // Onglets ouverts par le robot (plateforme ouverte par ouvrir_site) ou avant la mission : jamais refermés
+  assert.deepEqual(ongletsAFermer({ ...base, ouverts, ouvertsParLeSite: [], actuel: logiciel }), []);
+  // Fenêtre de la plateforme ouverte par le site : gardée si c'est le seul onglet sur ce site, ou l'écran de fin
+  assert.deepEqual(ongletsAFermer({ ...base, ouverts: [logiciel, doublon], ouvertsParLeSite: [doublon], actuel: logiciel }), []);
+  assert.deepEqual(ongletsAFermer({ ...base, ouverts: [logiciel, plateforme, doublon], ouvertsParLeSite: [doublon], actuel: doublon }), []);
+  // Deux fenêtres du même site ouvertes par le site : une seule reste
+  assert.deepEqual(ongletsAFermer({ ...base, ouverts: [logiciel, plateforme, doublon], ouvertsParLeSite: [plateforme, doublon], actuel: logiciel }), [plateforme]);
+  // Jamais tous les onglets
+  assert.deepEqual(ongletsAFermer({ ...base, ouverts: [pdf], ouvertsParLeSite: [pdf], actuel: null }), []);
+  assert.deepEqual(ongletsAFermer({ ...base, ouverts: [pdf, vide], ouvertsParLeSite: [pdf, vide], actuel: null }), [pdf]);
+});
+
+test("code du robot : onglet gardé à la fin d'une mission en attente, téléchargements toujours rangés, onglets refermés", () => {
+  const code = readFileSync(new URL("../worker/robot.ts", import.meta.url), "utf8");
+  // Mémoire au niveau du robot (comme le Chrome du magasin), vidée quand ce Chrome se ferme
+  assert.match(code, /const derniereMissionDeLOnglet = new WeakMap<Page, string>\(\);\nconst ongletsGardes = new Map<string, Page>\(\);/);
+  assert.match(code, /contexteLocalPersistant = null;\n  ongletsGardes\.clear\(\);/);
+  assert.match(code, /contexte = contexteLocalPersistant;[\s\S]{0,120}await leverGardesPerimees\(m\.id\);/);
+  // L'onglet de départ n'est jamais celui gardé pour une autre mission
+  assert.match(code, /let page = contexte\.pages\(\)\.find\(\(p\) => !p\.isClosed\(\) && !gardePourUneAutre\(memoireOnglets, p, m\.id\)\)/);
+  // Chaque onglet où la mission passe est noté (dernière mission)
+  assert.match(code, /const allerSurOnglet = async \(p: Page\) => \{\s*page = p; ecran\.page = p;\s*travailleDans\(p\);/);
+  // Attente : validation ou question, préparée sans envoi, pause (pas un redémarrage)
+  assert.match(code, /if \(attente \|\| question\) \{\s*garderLOnglet = true;/);
+  assert.match(code, /if \(prepare && sansEnvoi && statut === "terminee"\) garderLOnglet = true;/);
+  assert.match(code, /if \(motif !== "redemarrage"\) garderLOnglet = true;/);
+  // Fin : garde levée puis reposée si la mission attend ; jamais l'onglet du logiciel du magasin
+  const fin = code.slice(code.indexOf("ongletsGardes.delete(m.id);"), code.indexOf("await navigateur.close();"));
+  assert.match(fin, /if \(garderLOnglet && !page\.isClosed\(\) && !estLogicielDuMagasin\(page\.url\(\)\)\) garderOnglet\(ongletsGardes, m\.id, page\);/);
+  assert.match(fin, /ongletsAFermer\(\{[\s\S]*?ouvertsParLeSite: \[\.\.\.ouvertsPendantLaMission\]\.filter\(\(p\) => !ouvertsParLeRobot\.has\(p\)\)/);
+  // ouvrir_site : jamais l'onglet gardé ; onglet d'une autre mission : l'avertissement dans le résultat de l'outil
+  const ouvrir = code.slice(code.indexOf("case \"ouvrir_site\": {"), code.indexOf("case \"onglets\": {"));
+  assert.match(ouvrir, /mission: m\.id, memoire: memoireOnglets/);
+  assert.match(ouvrir, /ecranDUneAutre = ecranDUneAutreMission\(memoireOnglets, choixOnglet\.onglet, m\.id\);\s*if \(choixOnglet\.onglet !== page\) await allerSurOnglet/);
+  assert.match(ouvrir, /\$\{ecranDUneAutre \? `\$\{PHRASE_ONGLET_REPRIS\.trim\(\)\}\\n` : ""\}/);
+  assert.doesNotMatch(ouvrir, /contexte\.newPage\(\)/);
+  // Outil onglets et raccourcis : jamais d'aller ni de fermer sur l'onglet gardé d'une autre mission
+  assert.match(code, /if \(\(action === "aller" \|\| action === "fermer"\) && gardePourUneAutre\(memoireOnglets, cible, m\.id\)\) \{ texte = REFUS_ONGLET_GARDE; erreur = true; break; \}/);
+  assert.match(code, /if \(gardePourUneAutre\(memoireOnglets, ouverts\[i\], m\.id\)\) return `Onglet n° \$\{i \+ 1\} : \$\{REFUS_ONGLET_GARDE\}`;/);
+  // Chrome du magasin : téléchargements acceptés même s'il a été ouvert par un entraînement ; aucune erreur non rattrapée
+  assert.match(code, /acceptDownloads: garderNavigateurOuvert \|\| !parcoursSurveille/);
+  const telechargement = code.slice(code.indexOf("const surTelechargement = async"), code.indexOf("const surReponse = async"));
+  assert.match(telechargement, /try \{\s*const f = path\.join[\s\S]*await dl\.saveAs\(f\);[\s\S]*\} catch \(e\) \{[\s\S]*avis\.push/);
 });

@@ -3,7 +3,7 @@
 // Le robot regarde et agit toujours dans UN onglet : ces règles disent lequel montrer quand un onglet s'ouvre ou se
 // ferme, ce que l'IA peut lire des onglets (jamais l'adresse complète, qui peut contenir des jetons), et quand une
 // mission de facturation garde la facture du logiciel et peut l'envoyer depuis la messagerie du magasin.
-import { autorisationsDeLaVente, deciderGeste } from "./robot-garde";
+import { autorisationsDeLaVente, deciderGeste, estSansEnvoi } from "./robot-garde";
 import { PARCOURS } from "./departs";
 
 // ---------------------------------------------------------------------------
@@ -127,13 +127,14 @@ export function domaineAffiche(url: string | null | undefined): string {
 /** Titre d'onglet lisible et court. */
 const titreCourt = (t: string | null | undefined) => (String(t ?? "").replace(/\s+/g, " ").trim().slice(0, 80) || "sans titre");
 
-export type Onglet = { titre: string; url: string; actuel: boolean };
+export type Onglet = { titre: string; url: string; actuel: boolean; /** Gardé pour la reprise d'une autre mission. */ garde?: boolean };
 
-/** La liste des onglets pour l'IA : numéro, titre, domaine ; l'onglet actuel est marqué. */
+/** La liste des onglets pour l'IA : numéro, titre, domaine ; l'onglet actuel et ceux gardés pour une autre mission sont marqués. */
 export function listeOnglets(onglets: readonly Onglet[]): string {
   if (!onglets.length) return "Aucun onglet ouvert.";
   return "Onglets ouverts :\n" + onglets.map((o, i) =>
-    `${i + 1}. « ${titreCourt(o.titre)} » (${domaineAffiche(o.url)})${o.actuel ? " : onglet actuel" : ""}`).join("\n");
+    `${i + 1}. « ${titreCourt(o.titre)} » (${domaineAffiche(o.url)})${o.actuel ? " : onglet actuel" : ""}` +
+    `${o.garde ? " : gardé pour une autre mission en attente, n'y touche pas" : ""}`).join("\n");
 }
 
 /**
@@ -155,10 +156,31 @@ function hoteDeLAdresse(url: string): string {
   try { return new URL(url).hostname.toLowerCase(); } catch { return ""; }
 }
 
-/** Dit à l'IA qu'elle démarre sur un onglet laissé par une mission précédente (ex. MyEasy resté connecté). */
-export const PHRASE_ONGLET_REPRIS = "L'onglet de ce site est resté tel que l'a laissé une mission précédente, peut-être sur un autre client : " +
-  "n'y valide rien et n'y enregistre rien. Reviens d'abord à l'accueil du site par ses menus, sans recharger la page ni " +
-  "rouvrir l'adresse de connexion (cela déconnecte le logiciel).\n\n";
+/**
+ * Dit à l'IA qu'elle arrive sur un onglet laissé par une autre mission (ex. MyEasy resté connecté), au début de la
+ * mission ou par ouvrir_site. L'interdiction ne vaut que pour l'écran trouvé en arrivant : la mission elle-même se fait
+ * ensuite normalement dans cet onglet (facturer, ajouter un document à la fiche et l'enregistrer…).
+ */
+export const PHRASE_ONGLET_REPRIS = "L'onglet de ce site est resté tel que l'a laissé une mission précédente, peut-être sur un autre client. " +
+  "Sur l'écran affiché en arrivant, ne valide et n'enregistre rien : reviens d'abord à l'accueil du site par ses menus, sans " +
+  "recharger la page ni rouvrir l'adresse de connexion (cela peut déconnecter le site), puis fais ta mission normalement dans cet onglet.\n\n";
+
+/** Ce que l'IA doit vérifier avant tout geste quand elle ne retrouve pas son écran tel qu'elle l'a laissé. */
+const VERIFIER_LA_DEMANDE = "Retrouve sur le site où en est ce que tu faisais (liste ou suivi des demandes, fiche du client). Avant tout " +
+  "geste, surtout avant le geste que l'opticien a validé, vérifie que l'écran est bien celui du client de cette mission : nom, " +
+  "prénom et date de naissance. Ne valide et n'envoie jamais ce qui n'est pas à son nom.";
+
+/**
+ * Reprise d'une mission en attente (validation, question, préparée sans envoi, pause) : l'onglet de son dernier écran a
+ * servi depuis à une autre mission (ex. le logiciel du magasin, partagé par toutes les missions).
+ */
+export const PHRASE_REPRISE_ECRAN_CHANGE = "ÉCRAN CHANGÉ DEPUIS TON ARRÊT : cet onglet a servi depuis à une autre mission, peut-être pour un " +
+  "autre client, et ce qui est affiché n'est peut-être plus ta demande. Ne recharge pas la page et ne rouvre pas l'adresse de connexion. " +
+  `${VERIFIER_LA_DEMANDE}\n\n`;
+
+/** Reprise d'une mission en attente : l'onglet de son dernier écran n'est plus ouvert, le site vient d'être rouvert. */
+export const PHRASE_REPRISE_ECRAN_ROUVERT = "ÉCRAN ROUVERT : l'onglet où tu t'étais arrêté n'est plus ouvert, le site vient d'être rouvert. " +
+  `${VERIFIER_LA_DEMANDE}\n\n`;
 
 /** Domaine d'une adresse (« login.myeasyoptic.com » → « myeasyoptic.com ») ; vide si l'adresse n'est pas lisible. */
 function domaineDeLAdresse(url: string): string {
@@ -178,16 +200,91 @@ function estMoteurGoogle(url: string): boolean {
   return /^(www\.)?google\.[a-z]+(\.[a-z]+)?$/.test(hoteDeLAdresse(url));
 }
 
+/** Hôte d'un service Google ; la messagerie enregistrée sous son adresse courte (« gmail.com ») est « mail.google.com ». */
+function hoteDuService(url: string): string {
+  const h = hoteDeLAdresse(url);
+  return h === "gmail.com" || h === "www.gmail.com" ? "mail.google.com" : h;
+}
+
 /**
  * Un onglet est-il sur ce site ? Même domaine (« login.exemple.com » et « app.exemple.com »). Pour un service Google
- * (messagerie), même hôte seulement. Pour un site « à trouver » (adresse = recherche Google), jamais : un onglet Google
- * déjà ouvert (messagerie, compte, ancienne recherche d'une autre mission) n'est jamais pris pour ce site.
+ * (messagerie, y compris enregistrée « gmail.com »), même hôte seulement. Pour un site « à trouver » (adresse = recherche
+ * Google), jamais : un onglet Google déjà ouvert (messagerie, compte, ancienne recherche d'une autre mission) n'est jamais
+ * pris pour ce site.
  */
 function ongletSurLeSite(adresseSite: string, adresseOnglet: string): boolean {
   const domaine = domaineDeLAdresse(adresseSite);
   if (!domaine || estMoteurGoogle(adresseSite)) return false;
-  if (estAdresseGoogle(adresseSite)) return hoteDeLAdresse(adresseOnglet) === hoteDeLAdresse(adresseSite);
+  if (estAdresseGoogle(adresseSite) || domaine === "gmail.com") return hoteDuService(adresseOnglet) === hoteDuService(adresseSite);
   return domaineDeLAdresse(adresseOnglet) === domaine;
+}
+
+// ---------------------------------------------------------------------------
+// Mémoire des onglets du Chrome du magasin (gardé ouvert d'une mission à l'autre)
+// ---------------------------------------------------------------------------
+/**
+ * Ce que le robot retient de chaque onglet, d'une mission à l'autre (worker/robot.ts) : la dernière mission qui y a
+ * travaillé, et la mission en attente (validation, question, préparée sans envoi, pause) qui le garde pour sa reprise
+ * parce qu'il montre son dernier écran. undefined : aucune (ex. onglet ouvert à la main, ou robot redémarré).
+ */
+export type MemoireOnglets<T> = { derniereMission: (onglet: T) => string | undefined; gardePar: (onglet: T) => string | undefined };
+
+/** La mémoire lue dans ce que garde le robot : onglets gardés (mission → onglet) et dernière mission de chaque onglet. */
+export function memoireDesOnglets<T extends object>(gardes: ReadonlyMap<string, T>, dernieres: WeakMap<T, string>): MemoireOnglets<T> {
+  return {
+    derniereMission: (o) => dernieres.get(o),
+    gardePar: (o) => { for (const [mission, x] of gardes) if (x === o) return mission; return undefined; },
+  };
+}
+
+/** L'onglet est gardé pour la reprise d'une AUTRE mission en attente : aucune mission n'y va, aucune ne le ferme. */
+export function gardePourUneAutre<T>(memoire: MemoireOnglets<T> | undefined, onglet: T, mission: string | undefined): boolean {
+  const g = memoire?.gardePar(onglet);
+  return !!g && g !== mission;
+}
+
+/** L'onglet a servi en dernier à une autre mission (ou à aucune mission connue) : l'IA doit être prévenue en y arrivant. */
+export function ecranDUneAutreMission<T>(memoire: MemoireOnglets<T>, onglet: T, mission: string): boolean {
+  return memoire.derniereMission(onglet) !== mission;
+}
+
+/** Au plus ce nombre d'onglets gardés : au-delà, la garde la plus ancienne est levée (les onglets ne s'empilent pas). */
+export const MAX_ONGLETS_GARDES = 5;
+
+/**
+ * Garde l'onglet du dernier écran d'une mission qui s'arrête en attente, pour qu'elle le retrouve tel quel à sa reprise.
+ * Un onglet n'est gardé que pour une mission ; au-delà de `max`, la garde la plus ancienne est levée.
+ */
+export function garderOnglet<T>(gardes: Map<string, T>, mission: string, onglet: T, max = MAX_ONGLETS_GARDES): void {
+  gardes.delete(mission);
+  for (const [id, o] of gardes) if (o === onglet) gardes.delete(id);
+  gardes.set(mission, onglet);
+  while (gardes.size > max) gardes.delete(gardes.keys().next().value as string);
+}
+
+/**
+ * L'onglet gardé pour une mission l'est-il encore, d'après la mission enregistrée ? Oui tant qu'elle peut reprendre sur
+ * cet écran : à valider, question, pause, relancée (en file ou en cours), ou « Préparer sans envoyer » terminée sans que
+ * l'opticien ait encore cliqué « C'est bon, envoyer ». Non si elle est annulée, en échec, terminée autrement ou introuvable.
+ */
+export function ongletEncoreGarde(mission: { statut?: string | null; donnees?: unknown } | null | undefined): boolean {
+  if (!mission) return false;
+  const statut = String(mission.statut ?? "");
+  if (statut === "annulee" || statut === "echec") return false;
+  if (statut !== "terminee") return true;
+  const d = objet(mission.donnees);
+  return estSansEnvoi(d) && Object.keys(objet(d.envoi_accorde)).length === 0;
+}
+
+/** Réponse de l'outil onglets (ou d'un raccourci) qui viserait l'onglet gardé d'une autre mission. */
+export const REFUS_ONGLET_GARDE = "Refusé : cet onglet garde le dernier écran d'une autre mission, qui attend la validation ou la réponse " +
+  "de l'opticien. N'y va pas et ne le ferme pas : ouvre ton site avec ouvrir_site (un nouvel onglet s'ouvrira si besoin).";
+
+/** Les onglets où cette mission peut aller (jamais celui gardé pour une autre) ; l'onglet actuel seulement s'il en est. */
+function sansLesOngletsGardes<T>(e: { actuel: T | null; ouverts: readonly T[]; mission?: string; memoire?: MemoireOnglets<T> }): { actuel: T | null; ouverts: readonly T[] } {
+  if (!e.memoire) return { actuel: e.actuel, ouverts: e.ouverts };
+  const ouverts = e.ouverts.filter((o) => !gardePourUneAutre(e.memoire, o, e.mission));
+  return { actuel: e.actuel !== null && !gardePourUneAutre(e.memoire, e.actuel, e.mission) ? e.actuel : null, ouverts };
 }
 
 /** L'onglet actuel s'il convient, sinon le premier onglet ouvert qui convient ; null s'il n'y en a aucun. */
@@ -202,11 +299,15 @@ function actuelSinonPremier<T>(e: { actuel: T | null; ouverts: readonly T[]; adr
  * (ex. MyEasy connecté) est repris tel quel, sans recharger ni rouvrir l'adresse de connexion (qui déconnecte MyEasy).
  * L'onglet actuel s'il est sur ce site, sinon le premier onglet ouvert sur ce site ; null s'il n'y en a aucun.
  */
-export function ongletDuSitePrincipal<T>(e: { adresseSite: string; actuel: T | null; ouverts: readonly T[]; adresseDe: (onglet: T) => string }): T | null {
+export function ongletDuSitePrincipal<T>(e: {
+  adresseSite: string; actuel: T | null; ouverts: readonly T[]; adresseDe: (onglet: T) => string;
+  /** Mission en cours et mémoire des onglets : l'onglet gardé pour une autre mission en attente n'est jamais repris. */
+  mission?: string; memoire?: MemoireOnglets<T>;
+}): T | null {
   const domaine = domaineDeLAdresse(e.adresseSite);
   // Site « à trouver » : son adresse est une recherche Google, jamais un onglet Google déjà ouvert (Gmail, compte…)
   if (!domaine || estAdresseGoogle(e.adresseSite)) return null;
-  return actuelSinonPremier(e, (adresse) => domaineDeLAdresse(adresse) === domaine);
+  return actuelSinonPremier({ ...e, ...sansLesOngletsGardes(e) }, (adresse) => domaineDeLAdresse(adresse) === domaine);
 }
 
 /**
@@ -229,6 +330,28 @@ export function ongletDeLaMission<T>(e: { adressesSites: readonly string[]; actu
   return actuelSinonPremier(e, (adresse) => e.adressesSites.some((s) => ongletSurLeSite(s, adresse)));
 }
 
+/**
+ * Reprise de la même mission dans le Chrome du magasin : l'onglet de son dernier écran, gardé pour elle quand elle s'est
+ * arrêtée en attente, repris exactement, où qu'il soit. Sinon (onglet du logiciel, jamais gardé car partagé ; garde
+ * levée), un onglet sur l'un de ses sites où elle a travaillé en dernier, puis n'importe quel onglet sur l'un de ses
+ * sites, jamais celui gardé pour une autre mission. `ecranChange` : l'onglet a servi depuis à une autre mission (ou à
+ * aucune mission connue) ; l'IA en est alors prévenue (PHRASE_REPRISE_ECRAN_CHANGE). null : aucun onglet, le robot
+ * rouvre le site dans un nouvel onglet (PHRASE_REPRISE_ECRAN_ROUVERT).
+ */
+export function ongletDeReprise<T>(e: {
+  mission: string; adressesSites: readonly string[]; actuel: T | null; ouverts: readonly T[]; adresseDe: (onglet: T) => string;
+  memoire: MemoireOnglets<T>;
+}): { onglet: T; ecranChange: boolean } | null {
+  const sien = e.ouverts.find((o) => e.memoire.gardePar(o) === e.mission);
+  let onglet: T | null = sien ?? null;
+  if (onglet === null) {
+    const libres = sansLesOngletsGardes(e);
+    const ouSaMission = libres.ouverts.filter((o) => e.memoire.derniereMission(o) === e.mission);
+    onglet = ongletDeLaMission({ ...e, actuel: libres.actuel, ouverts: ouSaMission }) ?? ongletDeLaMission({ ...e, ...libres });
+  }
+  return onglet === null ? null : { onglet, ecranChange: ecranDUneAutreMission(e.memoire, onglet, e.mission) };
+}
+
 /** Où ouvrir un site : onglet déjà sur le site (« garder » l'actuel, « aller » sur un autre), onglet neuf, ou onglet actuel vide. */
 export type ChoixOnglet<T> =
   | { action: "garder" | "aller"; onglet: T }
@@ -242,9 +365,16 @@ const estVide = (adresse: string) => !adresse || adresse === "about:blank";
  * Site « à trouver » (recherche Google) : jamais un onglet Google déjà ouvert (Gmail…) ; la recherche s'ouvre dans
  * l'onglet actuel s'il est vide ou s'il est lui-même une recherche Google, sinon dans un onglet neuf.
  */
-export function ouvertureDuSite<T>(e: { adresseSite: string; actuel: T; ouverts: readonly T[]; adresseDe: (onglet: T) => string }): ChoixOnglet<T> {
-  const existant = actuelSinonPremier(e, (adresse) => ongletSurLeSite(e.adresseSite, adresse));
+export function ouvertureDuSite<T>(e: {
+  adresseSite: string; actuel: T; ouverts: readonly T[]; adresseDe: (onglet: T) => string;
+  /** Mission en cours et mémoire des onglets : l'onglet gardé pour une autre mission en attente n'est jamais choisi. */
+  mission?: string; memoire?: MemoireOnglets<T>;
+}): ChoixOnglet<T> {
+  const libres = sansLesOngletsGardes(e);
+  const existant = actuelSinonPremier({ ...e, ...libres }, (adresse) => ongletSurLeSite(e.adresseSite, adresse));
   if (existant !== null) return { action: existant === e.actuel ? "garder" : "aller", onglet: existant };
+  // Onglet actuel gardé pour une autre mission (ne devrait pas arriver) : jamais rien n'y est ouvert
+  if (libres.actuel === null) return { action: "nouvel_onglet" };
   const adresse = e.adresseDe(e.actuel);
   if (estVide(adresse)) return { action: "ici" };
   if (estMoteurGoogle(e.adresseSite) && estMoteurGoogle(adresse)) return { action: "ici" };
@@ -277,6 +407,29 @@ export function ongletDEntrainement<T>(e: {
     return { action: existant === e.actuel ? "garder" : "aller", onglet: existant, charger: e.cheminExige && !memePage(e.adresseDe(existant), e.adresseVisee) };
   }
   return { action: estVide(e.adresseDe(e.actuel)) ? "ici" : "nouvel_onglet", charger: true };
+}
+
+/**
+ * Fin de mission, Chrome du magasin gardé ouvert : les onglets que les sites ont ouverts pendant la mission (PDF, aperçus,
+ * fenêtres) et qui ne servent plus sont refermés, pour qu'ils ne s'empilent pas d'une mission à l'autre. Un onglet ouvert
+ * par le site est refermé s'il n'est sur aucun site du magasin, ou si un autre onglet resté ouvert est déjà sur le même
+ * site. Jamais : un onglet du logiciel du magasin, un onglet gardé pour la reprise d'une mission en attente, l'onglet du
+ * dernier écran quand il est sur un site du magasin, un onglet ouvert par le robot ou avant la mission, ni tous les onglets.
+ */
+export function ongletsAFermer<T>(e: {
+  ouverts: readonly T[]; ouvertsParLeSite: readonly T[]; actuel: T | null;
+  garde: (onglet: T) => boolean; logiciel: (onglet: T) => boolean; siteDe: (onglet: T) => string | null;
+}): T[] {
+  const fermer: T[] = [];
+  for (const o of e.ouvertsParLeSite) {
+    if (!e.ouverts.includes(o) || fermer.includes(o) || e.garde(o) || e.logiciel(o)) continue;
+    const site = e.siteDe(o);
+    if (site !== null && o === e.actuel) continue;
+    const doublon = site !== null && e.ouverts.some((x) => x !== o && !fermer.includes(x) && e.siteDe(x) === site);
+    if (site === null || doublon) fermer.push(o);
+  }
+  while (fermer.length && fermer.length >= e.ouverts.length) fermer.pop();
+  return fermer;
 }
 
 // Actions qui agissent sur la page (clic, saisie, touche, défilement, navigation) : choisies en regardant l'onglet
