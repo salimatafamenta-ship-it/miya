@@ -27,6 +27,12 @@ internal sealed class Fenetre : Form
     private VersionPubliee? versionDisponible;
     private string? retour, dernierEtat;
     private bool ancien, chrome, autoDemarrage;
+    // Le robot doit tourner (démarré ici ou trouvé en marche) : s'il s'arrête seul ou se bloque, Miya le relance
+    private bool robotVoulu;
+    private int constatsPanne;
+    private DateTimeOffset prochaineSurveillance;
+    private readonly Queue<DateTimeOffset> relancesAuto = new();
+    private const string RedemarreMal = "Le robot redémarre mal. Redémarrez l’ordinateur ou contactez-nous.";
     private readonly string? repertoireCaptures;
 
     internal Fenetre(string? capture = null)
@@ -66,6 +72,7 @@ internal sealed class Fenetre : Form
         horloge.Tick += async (_, _) => {
             await SynchroniserTheme();
             Rafraichir();
+            await SurveillerRobot();
             if (moteurMajEnAttente && !syncMoteurEnCours && robot.Actif && robot.Lire()?.Etat != "occupe")
                 _ = SynchroniserMoteurSilencieuse();
         };
@@ -83,6 +90,7 @@ internal sealed class Fenetre : Form
                 finally { sortie = true; Close(); }
                 return;
             }
+            robotVoulu = robot.Actif;
             await Executer(InitialiserInterface);
             _ = ChercherMiseAJourSilencieuse();
             _ = SynchroniserMoteurSilencieuse();
@@ -472,6 +480,7 @@ internal sealed class Fenetre : Form
         {
             moteurMajEnAttente = false;
             robot.Demarrer(poste);
+            robotVoulu = true;
         }
     }
 
@@ -492,11 +501,12 @@ internal sealed class Fenetre : Form
     /// </summary>
     private async Task ArreterRobot()
     {
+        robotVoulu = false;
         if (!robot.Actif) return;
         retour = MissionEnCours ? "Miya met la mission en cours de côté, puis le robot s’arrête…" : "Le robot s’arrête…";
         Rafraichir();
         try { await robot.ArreterAsync(); }
-        finally { retour = null; }
+        finally { retour = null; robotVoulu = robot.Actif; }
     }
 
     /// <summary>Bouton « Arrêter » de la fenêtre.</summary>
@@ -515,6 +525,7 @@ internal sealed class Fenetre : Form
         await robot.SynchroniserMoteurAsync();
         moteurMajEnAttente = false;
         robot.Demarrer(poste);
+        robotVoulu = true;
         retour = "Robot redémarré.";
     }
 
@@ -525,6 +536,40 @@ internal sealed class Fenetre : Form
         await ArreterRobot();
         sortie = true;
         Close();
+    }
+
+    /// <summary>
+    /// Robot planté : arrêté tout seul sans qu'on le lui demande, ou vivant mais sans signe de vie depuis 2 min. Miya
+    /// le redémarre d'elle-même (arrêt forcé s'il le faut), au plus 3 fois par heure ; au-delà, une phrase le dit.
+    /// Un arrêt n'est retenu qu'après deux constats à 10 s d'écart (un fichier d'état en cours d'écriture ne suffit pas).
+    /// </summary>
+    private async Task SurveillerRobot()
+    {
+        if (!robotVoulu || action || sortie || syncMoteurEnCours || poste is null || repertoireCaptures is not null) return;
+        var maintenant = DateTimeOffset.UtcNow;
+        if (maintenant < prochaineSurveillance) return;
+        prochaineSurveillance = maintenant.AddSeconds(10);
+        var arrete = !robot.Actif;
+        if (!arrete && !robot.Muet(TimeSpan.FromMinutes(2))) { constatsPanne = 0; return; }
+        if (arrete && ++constatsPanne < 2) return;
+        constatsPanne = 0;
+        while (relancesAuto.Count > 0 && relancesAuto.Peek() < maintenant.AddHours(-1)) relancesAuto.Dequeue();
+        if (relancesAuto.Count >= 3) { retour = RedemarreMal; return; }
+        relancesAuto.Enqueue(maintenant);
+        action = true;
+        try
+        {
+            if (!arrete) await robot.ArreterAsync();
+            robot.Demarrer(poste);
+            if (retour == RedemarreMal) retour = null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException
+            or System.ComponentModel.Win32Exception or System.Management.ManagementException)
+        {
+            // Nouvel essai au prochain passage, dans la limite de 3 par heure
+            if (relancesAuto.Count >= 3) retour = RedemarreMal;
+        }
+        finally { action = false; if (!IsDisposed) Rafraichir(); }
     }
 
     private async Task ChercherMiseAJourSilencieuse()
@@ -552,6 +597,7 @@ internal sealed class Fenetre : Form
             {
                 await ArreterRobot();
                 robot.Demarrer(poste);
+                robotVoulu = true;
                 retour = "Miya s’est mise à jour automatiquement.";
             }
             finally { action = false; }
