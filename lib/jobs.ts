@@ -6,7 +6,7 @@ import { releverEmails } from "@/lib/mail";
 import { creerTache } from "@/lib/taches-ecriture";
 import { TRANSMISSION_PORTAIL_OPTICIEN } from "@/lib/facture-logiciel";
 import { chargerFacturationPortail } from "@/lib/cartes-plateformes";
-import { cleDossier, dossiersOrdonnanceGardee, type FacturePortailLue } from "@/lib/ordonnance-portail";
+import { cleDossier, dossiersOrdonnanceGardee, facturesPortailFaites, noteOrdonnanceSupprimee, type FacturePortailLue } from "@/lib/ordonnance-portail";
 
 const JOUR = 24 * 3600 * 1000;
 const aujourdhui = () => new Date().toISOString().slice(0, 10);
@@ -148,6 +148,19 @@ async function ordonnancesGardees(admin: SupabaseClient, docs: readonly { owner_
   return (d) => gardes.has(cleDossier(d.owner_id, d.dossier_id));
 }
 
+/** Les dossiers de ces documents dont une facture a été facturée par l'opticien sur un portail (vide si la lecture échoue). */
+async function facturesDeposees(admin: SupabaseClient, docs: readonly { owner_id?: unknown; dossier_id?: unknown }[]) {
+  const ids = [...new Set(docs.map((d) => d.dossier_id).filter((x): x is string => typeof x === "string" && !!x))];
+  const factures: FacturePortailLue[] = [];
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await admin.from("factures").select("owner_id, dossier_id, statut, details").in("dossier_id", ids.slice(i, i + 200))
+      .eq("details->>transmission", TRANSMISSION_PORTAIL_OPTICIEN).eq("details->>envoi_mutuelle", "envoyee");
+    if (error) return new Map<string, { plateforme: string; envoyeeLe: string }>();
+    factures.push(...((data ?? []) as FacturePortailLue[]));
+  }
+  return facturesPortailFaites(factures);
+}
+
 export async function ordonnancesTemporaires(admin: SupabaseClient) {
   const ECHECS = ["echec", "besoin_humain", "annulee", "attente_document"];
   let alertes = 0, supprimees = 0;
@@ -198,8 +211,10 @@ export async function ordonnancesTemporaires(admin: SupabaseClient) {
 
   // 2. Délai dépassé : suppression du fichier et note dans le dossier
   const { data: expires } = await admin.from("documents")
-    .select("id, owner_id, dossier_id, nom, chemin").eq("temporaire", true).lt("expire_le", new Date().toISOString()).limit(200);
+    .select("id, owner_id, dossier_id, nom, chemin, expire_le").eq("temporaire", true).lt("expire_le", new Date().toISOString()).limit(200);
   const garderEtape2 = await ordonnancesGardees(admin, expires ?? []);
+  // Gardée au-delà des 5 jours pour un dépôt sur un portail, puis « Facturé sur X » : la note dit pourquoi elle part maintenant
+  const deposees = await facturesDeposees(admin, expires ?? []);
   for (const d of expires ?? []) {
     // Facture encore à facturer sur un portail qui demande l'ordonnance : gardée jusqu'au clic « Facturé sur X »
     if (garderEtape2(d)) continue;
@@ -207,7 +222,7 @@ export async function ordonnancesTemporaires(admin: SupabaseClient) {
     await admin.from("documents").delete().eq("id", d.id);
     if (d.dossier_id) {
       await admin.from("observations").insert({ owner_id: d.owner_id, dossier_id: d.dossier_id, auteur: "ia", agent_id: "robot",
-        texte: `« ${d.nom} » supprimée de Miya après 5 jours (délai de conservation).` });
+        texte: noteOrdonnanceSupprimee(String(d.nom ?? ""), { expireLe: d.expire_le as string | null, facture: deposees.get(cleDossier(d.owner_id, d.dossier_id)) }) });
     }
     supprimees++;
   }
