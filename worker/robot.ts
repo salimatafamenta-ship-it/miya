@@ -105,9 +105,10 @@ import { navigateurProcedure, observerGesteProcedure } from "../lib/procedures/p
 import { COMPTE_PILOTE_FICTIF, origineFictive, piloteFictif } from "../lib/procedures/pilote";
 import { controleReprise, dejaAppliquee, estActionSensible, memoriserReprise, type ActionSensible, type Reprise } from "../lib/ia/reprise";
 import {
-  arretAForcer, ecrireMiseDeCote, JOURNAL_ARRET, miseDeCote, motifArret, relancerPausesDuPoste, repriseDepuisLaMission,
-  STATUTS_EN_TRAVAIL, type MotifArret,
+  arretAForcer, ecrireMiseDeCote, JOURNAL_ARRET, miseDeCote, motifArret, RAISON_ARRET_A_VERIFIER, relancerPausesDuPoste,
+  repriseDepuisLaMission, STATUTS_EN_TRAVAIL, type MotifArret,
 } from "../lib/robot-arret";
+import { resultatSansMarquePause } from "../lib/mission-pause";
 
 const MODELE = "claude-opus-5-5";
 const LARGEUR = 1280;
@@ -2870,6 +2871,8 @@ async function mettreDeCote(
   if (!statut) return;
   console.log(`Mission ${m.id} mise de côté (${statut}).`);
   if (motif !== "redemarrage") await noter(m, `Mission « ${m.titre} » mise en pause par vous : Miya reprendra d'ici.`);
+  // Arrêt juste après un geste qui engage : la mission attend la vérification de l'opticien
+  else if (statut === "besoin_humain") await tache(m, `${m.titre} : vérification nécessaire`, RAISON_ARRET_A_VERIFIER);
 }
 
 /** Arrêt fait depuis l'extérieur avant que la mission ait son état en mémoire : la reprise vient de la mission enregistrée. */
@@ -2890,10 +2893,13 @@ async function mettreDeCoteDepuisLaBase(m: Mission, motif: MotifArret, debut: st
  */
 async function arreterDepuisLExterieur(m: MissionAvecBail, debut: string) {
   console.log("Arrêt demandé : la mission en cours est mise de côté.");
+  // Lue avant de fermer Chrome : la mission interrompue la retire en sortant (finally), et avec elle ce qu'elle avait en
+  // mémoire (actions sensibles, gestes qui engagent)
+  const mettreDeCoteEnMemoire = miseDeCoteEnCours;
   try {
     await fermerChromeDuRobot();
     try {
-      if (miseDeCoteEnCours) await miseDeCoteEnCours("redemarrage");
+      if (mettreDeCoteEnMemoire) await mettreDeCoteEnMemoire("redemarrage");
       else await mettreDeCoteDepuisLaBase(m, "redemarrage", debut);
     } catch (e) { console.error("Mise de côté non enregistrée :", e); }
     // Une demande de prise en main restée ouverte n'a plus lieu d'être : Miya reprendra d'elle-même
@@ -3516,7 +3522,8 @@ async function boucle() {
             gestes: donnees.reprise?.gestes, du_logiciel: donnees.reprise?.du_logiciel,
           });
           const { error } = await db.from("missions").update({
-            statut: "besoin_humain", resultat: { ...((courant.resultat ?? {}) as object), raison }, updated_at: new Date().toISOString(),
+            // Sans marque de pause : une interruption après « Reprendre » attend une vérification, ce n'est pas une pause
+            statut: "besoin_humain", resultat: { ...resultatSansMarquePause((courant.resultat ?? {}) as object), raison }, updated_at: new Date().toISOString(),
             donnees: { ...donnees, reprise: { ...reprise, attente_verification: true } },
           }).eq("id", m.id).eq("statut", courant.statut);
           if (!error) await tache(m, `${m.titre} : vérification nécessaire`, raison);

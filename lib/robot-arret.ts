@@ -7,7 +7,8 @@
 // une reprise : journal gardé, « déjà réalisé » dit à l'IA, aucun geste refait (lib/ia/reprise.ts).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { memoriserReprise, type Reprise } from "./ia/reprise";
-import { STATUT_EN_PAUSE } from "./mission-pause";
+import { RAISON_PAUSE_REPLI, resultatSansMarquePause, STATUT_EN_PAUSE } from "./mission-pause";
+import { regleesDesMissions, type MissionDeListe } from "./missions-reglees";
 
 export type MotifArret = "redemarrage" | "pause" | "pause_poste";
 
@@ -25,8 +26,11 @@ export const JOURNAL_ARRET: Record<MotifArret, string> = {
   pause_poste: "Mise en pause par vous : Miya reprendra d'ici.",
 };
 
-/** Raison montrée quand la base refuse encore « en_pause » : la mission attend « Reprendre ». */
-export const RAISON_PAUSE_REPLI = "Mise en pause par vous. Cliquez sur « Reprendre » pour que Miya continue d'où elle s'est arrêtée.";
+/** Robot arrêté juste après un geste qui engage : rien ne repart avant que l'opticien ait vérifié sur la plateforme. */
+export const RAISON_ARRET_A_VERIFIER = "Robot redémarré pendant un envoi : vérifiez le résultat sur la plateforme avant de reprendre.";
+
+/** Raison montrée quand la base refuse encore « en_pause » : la mission attend « Reprendre » (lib/mission-pause.ts). */
+export { RAISON_PAUSE_REPLI };
 
 /**
  * Le motif retenu parmi les demandes reçues. La pause demandée sur la page de la mission l'emporte : la mission attend
@@ -56,6 +60,11 @@ export function donneesSansPause(donnees: unknown): Record<string, unknown> {
 export function miseDeCote(motif: MotifArret, donnees: unknown, reprise: Reprise, maintenant: string, mesures?: unknown): MiseDeCote {
   const reste = donneesSansPause(donnees);
   const avecMesures = mesures ? { mesures } : {};
+  // Un geste qui engage vient peut-être d'aboutir (arrêt fait depuis l'extérieur) : la base refuse le retour dans la file
+  // tant que l'opticien n'a pas vérifié. La mission attend donc sa vérification (« J'ai vérifié, reprendre »).
+  if (motif === "redemarrage" && reprise.attente_verification && !reprise.verifiee) {
+    return { statut: "besoin_humain", donnees: { ...reste, reprise }, resultat: { raison: RAISON_ARRET_A_VERIFIER, ...avecMesures } };
+  }
   if (motif === "redemarrage") {
     return { statut: "en_attente", donnees: { ...reste, reprise }, resultat: { raison: JOURNAL_ARRET.redemarrage, ...avecMesures } };
   }
@@ -88,9 +97,12 @@ export function estRefusDuStatut(e: { code?: string | null; message?: string | n
 export function aRelancerParLePoste(m: { statut: unknown; donnees: unknown; resultat: unknown }): boolean {
   const d = (m.donnees && typeof m.donnees === "object" ? m.donnees : {}) as Record<string, unknown>;
   if (d.pause_par !== "poste") return false;
+  // « C'est réglé » : l'opticien l'a faite lui-même, elle ne repart jamais d'elle-même (sinon double envoi)
+  if (d.reglee) return false;
   if (m.statut === STATUT_EN_PAUSE) return true;
   const r = (m.resultat && typeof m.resultat === "object" ? m.resultat : {}) as Record<string, unknown>;
-  return m.statut === "besoin_humain" && r.pause === "poste";
+  // Repli : seulement tant que la raison est encore celle de la pause (pas une interruption survenue après une reprise)
+  return m.statut === "besoin_humain" && r.pause === "poste" && r.raison === RAISON_PAUSE_REPLI;
 }
 
 /** Arrêt du robot demandé depuis 30 s sans geste sûr atteint : il est fait depuis l'extérieur de la mission. */
@@ -149,13 +161,21 @@ export async function ecrireMiseDeCote(
  * missions relancées.
  */
 export async function relancerPausesDuPoste(db: SupabaseClient, ownerId: string, maintenant: string): Promise<string[]> {
-  const { data, error } = await db.from("missions").select("id, statut, donnees, resultat").eq("owner_id", ownerId)
-    .in("statut", [STATUT_EN_PAUSE, "besoin_humain"]).eq("donnees->>pause_par", "poste").limit(50);
+  const { data, error } = await db.from("missions").select("id, type, titre, statut, dossier_id, created_at, updated_at, donnees, resultat")
+    .eq("owner_id", ownerId).in("statut", [STATUT_EN_PAUSE, "besoin_humain"]).eq("donnees->>pause_par", "poste").limit(50);
   if (error) throw new Error(error.message);
+  const missions = ((data ?? []) as (MissionDeListe & { donnees: unknown; resultat: unknown })[]).filter(aRelancerParLePoste);
+  if (!missions.length) return [];
+  // Réglée entre-temps (dossier allé plus loin, facture faite) : même règle que la fiche du dossier. Lecture impossible :
+  // rien ne repart d'office, « Reprendre » reste possible sur le site.
+  const reglees = await regleesDesMissions(db, ownerId, missions).catch(() => null);
+  if (!reglees) return [];
   const relancees: string[] = [];
-  for (const x of (data ?? []) as { id: string; statut: string; donnees: unknown; resultat: unknown }[]) {
-    if (!aRelancerParLePoste(x)) continue;
-    const { data: faite } = await db.from("missions").update({ statut: "en_attente", donnees: donneesSansPause(x.donnees), updated_at: maintenant })
+  for (const x of missions) {
+    if (reglees.has(x.id)) continue;
+    const { data: faite } = await db.from("missions").update({
+      statut: "en_attente", donnees: donneesSansPause(x.donnees), resultat: resultatSansMarquePause(x.resultat ?? {}), updated_at: maintenant,
+    })
       .eq("id", x.id).eq("owner_id", ownerId).eq("statut", x.statut).select("id");
     if (Array.isArray(faite) && faite.length) relancees.push(x.id);
   }

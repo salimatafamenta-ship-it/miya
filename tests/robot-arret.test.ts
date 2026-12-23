@@ -8,7 +8,7 @@ import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   aRelancerParLePoste, arretAForcer, DELAI_ARRET_MS, donneesSansPause, ecrireMiseDeCote, estRefusDuStatut, JOURNAL_ARRET, miseDeCote,
-  motifArret, RAISON_PAUSE_REPLI, relancerPausesDuPoste, repliSansEnPause, repriseDepuisLaMission, STATUT_EN_PAUSE,
+  motifArret, RAISON_ARRET_A_VERIFIER, RAISON_PAUSE_REPLI, relancerPausesDuPoste, repliSansEnPause, repriseDepuisLaMission, STATUT_EN_PAUSE,
 } from "../lib/robot-arret";
 import { controleReprise, memoriserReprise } from "../lib/ia/reprise";
 import { creerControleDesktop } from "../worker/controle-desktop";
@@ -65,12 +65,28 @@ test("avant la migration, une pause refusée par la base se replie sur « besoin
 test("seules les missions mises en pause par le poste repartent quand le poste reprend", () => {
   assert.equal(aRelancerParLePoste({ statut: STATUT_EN_PAUSE, donnees: { pause_par: "poste" }, resultat: {} }), true);
   assert.equal(aRelancerParLePoste({ statut: STATUT_EN_PAUSE, donnees: { pause_par: "page" }, resultat: {} }), false);
-  assert.equal(aRelancerParLePoste({ statut: "besoin_humain", donnees: { pause_par: "poste" }, resultat: { pause: "poste" } }), true);
+  assert.equal(aRelancerParLePoste({ statut: "besoin_humain", donnees: { pause_par: "poste" }, resultat: { pause: "poste", raison: RAISON_PAUSE_REPLI } }), true);
+  // Repli dont la raison a changé (interruption après une reprise, marque restée) : elle attend l'opticien
+  assert.equal(aRelancerParLePoste({ statut: "besoin_humain", donnees: { pause_par: "poste" }, resultat: { pause: "poste", raison: "Mission interrompue : vérifiez" } }), false);
+  // « C'est réglé » : jamais relancée d'elle-même
+  assert.equal(aRelancerParLePoste({ statut: STATUT_EN_PAUSE, donnees: { pause_par: "poste", reglee: { par: "opticien", le: "2027-01-19T11:00:00.000Z" } }, resultat: {} }), false);
   // Arrêtée depuis pour une autre raison (son résultat a changé) : elle attend l'opticien
   assert.equal(aRelancerParLePoste({ statut: "besoin_humain", donnees: { pause_par: "poste" }, resultat: { raison: "Vérifiez" } }), false);
   assert.equal(aRelancerParLePoste({ statut: "en_cours", donnees: { pause_par: "poste" }, resultat: null }), false);
   assert.equal(aRelancerParLePoste({ statut: STATUT_EN_PAUSE, donnees: null, resultat: null }), false);
   assert.deepEqual(donneesSansPause({ pause_par: "poste", pause_le: "x", reprise }), { reprise });
+});
+
+test("arrêt juste après un geste qui engage : la mission attend la vérification, elle ne retourne pas dans la file", () => {
+  const aVerifier = { ...reprise, attente_verification: true };
+  const maj = miseDeCote("redemarrage", { vente: 1, pause_par: "poste" }, aVerifier, "t");
+  // La base refuse « en_attente » tant que la vérification n'est pas faite (robot_garder_demarrage)
+  assert.equal(maj.statut, "besoin_humain");
+  assert.equal(maj.resultat.raison, RAISON_ARRET_A_VERIFIER);
+  assert.deepEqual(maj.donnees, { vente: 1, reprise: aVerifier });
+  assert.equal(miseDeCote("redemarrage", {}, { ...aVerifier, verifiee: true }, "t").statut, "en_attente");
+  // Une pause garde « en_pause » (permis par la base même avec une vérification à faire)
+  assert.equal(miseDeCote("pause", {}, aVerifier, "t").statut, STATUT_EN_PAUSE);
 });
 
 test("l'arrêt est fait depuis l'extérieur 30 s après la demande, jamais pour une pause", () => {
@@ -188,6 +204,39 @@ test("séquence Miya Desktop : « Mettre en pause » pendant une mission, puis �
     assert.deepEqual(await relancerPausesDuPoste(db, "o1", "t2"), ["m1"]);
     assert.equal(mission.statut, "en_attente");
     assert.deepEqual(mission.donnees, { vente: 1, reprise });
+    assert.equal((mission.resultat as Record<string, unknown>).pause, undefined);
     assert.equal(pageSeule.statut, STATUT_EN_PAUSE);
   } finally { await controle.liberer(); await rm(repertoire, { recursive: true, force: true }); }
+});
+
+test("relance des pauses du poste : une mission réglée (« C'est réglé », ou dossier classé depuis) ne repart pas", async () => {
+  const ecrites: string[] = [];
+  const missions = [
+    { id: "m1", type: "demande_pec", titre: "PEC", statut: STATUT_EN_PAUSE, dossier_id: "d1", donnees: { pause_par: "poste" }, resultat: { pause: "poste" } },
+    { id: "m2", type: "demande_pec", titre: "PEC", statut: STATUT_EN_PAUSE, dossier_id: "d2", donnees: { pause_par: "poste" }, resultat: { pause: "poste" } },
+    { id: "m3", type: "demande_pec", titre: "PEC", statut: STATUT_EN_PAUSE, dossier_id: null, donnees: { pause_par: "poste", reglee: { par: "opticien", le: "t" } }, resultat: {} },
+  ];
+  const dossiers = [{ id: "d1", etape: "clos" }, { id: "d2", etape: "devis" }];
+  const base = (panne: boolean) => ({
+    from: (table: string) => {
+      let maj: Record<string, unknown> | null = null;
+      let id = "";
+      const q: Record<string, unknown> = {
+        select: () => q, eq: (k: string, v: unknown) => { if (k === "id") id = String(v); return q; }, in: () => q, limit: () => q,
+        update: (v: Record<string, unknown>) => { maj = v; return q; },
+        then: (ok: (v: unknown) => unknown) => {
+          if (maj) { ecrites.push(id); return Promise.resolve({ data: [{ id }], error: null }).then(ok); }
+          if (table === "dossiers") return Promise.resolve(panne ? { data: null, error: { message: "panne" } } : { data: dossiers, error: null }).then(ok);
+          return Promise.resolve({ data: table === "missions" ? missions.map((m) => ({ ...m })) : [], error: null }).then(ok);
+        },
+      };
+      return q;
+    },
+  }) as unknown as SupabaseClient;
+  assert.deepEqual(await relancerPausesDuPoste(base(false), "o1", "t2"), ["m2"]);
+  assert.deepEqual(ecrites, ["m2"]);
+  // Lecture du dossier impossible : rien ne repart d'office (« Reprendre » reste possible)
+  ecrites.length = 0;
+  assert.deepEqual(await relancerPausesDuPoste(base(true), "o1", "t2"), []);
+  assert.deepEqual(ecrites, []);
 });
