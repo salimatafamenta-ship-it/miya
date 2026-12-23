@@ -16,6 +16,7 @@ import { avecReglagesDeBase, demanderSiNouveau, type Connaissances } from "@/lib
 import { cartesSansMutuelles, chargerDefautsPlateformes, chargerFacturationPortail } from "@/lib/cartes-plateformes";
 import { donneesAvecReglePortail, idsHorsPortail, instructionsAvecFacturationPortail, nommeLePortail, portailSansRobot, regleDeMission, regleFacturationPortail, siteAApprendreDuPortail, type ReglePortail } from "@/lib/facturation-portail";
 import { estMissionFacturation, portailALaReprise } from "@/lib/facture-logiciel";
+import { decisionDoubleFacture, refaitUneFacture, type FactureGardee } from "@/lib/double-facture";
 import { contexteDossier, MAX_PIECES_MISSION, nomsDuDossier, venteDuDossier, type PecMission } from "@/lib/contexte-dossier";
 import { gardeMission, instructionsSavoir, messageDejaEnCours, messagePecDejaEnvoyee, operationsDuSavoir, pecDejaEnvoyee, type OperationsMission } from "@/lib/garde-mission";
 import { sujetsDe } from "@/lib/connaissances";
@@ -322,6 +323,18 @@ export async function missionDepuisSavoir(
       return null;
     }
   }
+  // Jamais deux factures pour un dossier (lib/double-facture.ts) : une mission qui refait une facture est refusée si une
+  // facture est déjà émise, sauf pour reprendre l'envoi d'une facture déjà faite (consigne en tête : pas de nouvelle facture)
+  let consigneFactureFaite = "";
+  if (dossierId && refaitUneFacture({ principale: (options.operations ?? operations).principale, titre: sf.titre })) {
+    const { data: fs, error: erreurFactures } = await db.from("factures").select("numero, statut, details").eq("owner_id", ownerId).eq("dossier_id", dossierId);
+    const decision = decisionDoubleFacture(erreurFactures ? null : (fs ?? []) as FactureGardee[]);
+    if (decision.genre === "refus") {
+      await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot", texte: decision.message });
+      return null;
+    }
+    if (decision.genre === "envoi_seul") consigneFactureFaite = `${decision.consigne}\n\n`;
+  }
   // Autorisations du magasin, opération par opération : pour toute mission d'un dossier ou planifiée
   const garde = dossierId || origine === "planifie" || options.autorisations
     ? gardeMission(options.operations ?? operations, parametres, mag?.autonomie as string | null, origine, sf.titre)
@@ -371,7 +384,7 @@ export async function missionDepuisSavoir(
     document_ids: pieces,
     titre: sf.titre,
     // Le site du dossier (plateforme, ou mutuelle en direct) : où aller, sans rien demander à l'opticien
-    instructions: (options.aFormer ? `${CONSIGNE_A_FORMER}\n\n` : "") + instructionsAvecSitesAApprendre(instructionsAvecFacturationPortail(instructionsAvecSitesDuDossier(instructionsSavoir({
+    instructions: (options.aFormer ? `${CONSIGNE_A_FORMER}\n\n` : "") + consigneFactureFaite + instructionsAvecSitesAApprendre(instructionsAvecFacturationPortail(instructionsAvecSitesDuDossier(instructionsSavoir({
       titre: sf.titre, procedure: [options.pointDeDepart?.consigne, complete?.procedure || sf.procedure].filter(Boolean).join("\n"), contexte: texte, source: contexte ? "opticien" : "dossier",
       autorisations: garde?.consignes, methodes: methodesSansSitesAApprendre(complete?.methodes, aApprendre?.sites ?? []),
     }), sitesDossier?.consigne ?? ""), portail), aApprendre?.sites ?? [], aApprendre?.fiches),

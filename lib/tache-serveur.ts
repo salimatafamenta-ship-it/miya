@@ -37,6 +37,7 @@ import { CLE_DOSSIER_QUESTIONS, fusionnerReponsesDossier } from "@/lib/formulair
 import { libellePrevue, lireLancement, maintenantParis, aLancer, prochainJour, type Lancement } from "@/lib/tache-lancement";
 import { creerTache } from "@/lib/taches-ecriture";
 import { ecrireSurChampsRelus } from "@/lib/champs-ecriture";
+import { decisionDoubleFacture, refaitUneFacture, type FactureGardee } from "@/lib/double-facture";
 
 type Db = SupabaseClient;
 
@@ -223,6 +224,15 @@ export async function creerMissionTache(
     const envoyee = pecDejaEnvoyee(pecs ?? []);
     if (envoyee) return { genre: "refus", message: messagePecDejaEnvoyee(envoyee) };
   }
+  // Jamais deux factures pour un dossier (lib/double-facture.ts) : refus si une facture est déjà émise, sauf pour reprendre
+  // l'envoi d'une facture déjà faite dans le logiciel (consigne en tête des instructions : pas de nouvelle facture)
+  let consigneFactureFaite = "";
+  if (dossierId && refaitUneFacture({ principale: operations.principale, titre })) {
+    const { data: fs, error: erreurFactures } = await db.from("factures").select("numero, statut, details").eq("owner_id", ownerId).eq("dossier_id", dossierId);
+    const decision = decisionDoubleFacture(erreurFactures ? null : (fs ?? []) as FactureGardee[]);
+    if (decision.genre === "refus") return { genre: "refus", message: decision.message };
+    if (decision.genre === "envoi_seul") consigneFactureFaite = decision.consigne;
+  }
   // Les autorisations du magasin, un seul bloc (gardeMission) : « Je m'en occupe » sur l'opération principale = pas de mission
   const garde = gardeMission(operations, parametres, autonomie, lancement?.frequence ? "planifie" : "manuel", titre);
   if (!garde.creer) {
@@ -284,6 +294,7 @@ export async function creerMissionTache(
   if (aFormer) {
     ligneEcrite = { ...ligneEcrite, instructions: `${CONSIGNE_A_FORMER}\n\n${ligneEcrite.instructions}`, donnees: { ...ligneEcrite.donnees, a_former: true } };
   }
+  if (consigneFactureFaite) ligneEcrite = { ...ligneEcrite, instructions: `${consigneFactureFaite}\n\n${ligneEcrite.instructions}` };
   const enAttente = demande.mode === "attente";
   const { data, error } = await db.from("missions").insert(ligneEcrite).select("id").single();
   if (error || !data) return { genre: "refus", message: "La mission n’a pas pu être enregistrée. Réessayez dans un instant." };
