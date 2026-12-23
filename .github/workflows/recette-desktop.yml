@@ -63,7 +63,7 @@ jobs:
           $null = $maj.Handle
           if (!$maj.WaitForExit(600000)) { throw 'La mise à jour ne se termine pas.' }
           if ($maj.ExitCode) { throw "Échec de la mise à jour : $($maj.ExitCode)" }
-          if (!(Test-Path (Join-Path $destination 'Miya.Desktop.exe'))) { throw 'La mise à jour ne s’est pas installée dans le dossier précédent.' }
+          if (!(Test-Path (Join-Path $destination 'Miya.Desktop.exe'))) { throw "La mise à jour ne s'est pas installée dans le dossier précédent." }
           foreach ($t in $temoins) { if (!(Test-Path -LiteralPath $t)) { throw "La mise à jour a effacé : $t" } }
           Start-Sleep -Seconds 5
           $ouverte = @(Get-Process -Name 'Miya.Desktop' -ErrorAction SilentlyContinue).Count
