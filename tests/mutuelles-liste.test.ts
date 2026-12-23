@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  accesALaPlateforme, accesAuSiteDeLaMutuelle, accesPourLaListe, aideAccesMutuelle, groupesMutuelles, libelleMutuelle,
+  accesALaPlateforme, accesAuSiteDeLaMutuelle, accesPourLaListe, aideAccesMutuelle, etatDuChoix, groupesMutuelles, libelleMutuelle,
   mutuelleDeLaListe, mutuellesDepuisNoms, type AccesOrganisme, type MutuelleProposee,
 } from "../lib/mutuelles-liste";
 import { organismesVente } from "../lib/vente-habitudes";
@@ -109,4 +109,28 @@ test("Ce que l'opticien lit sous la mutuelle choisie : l'accès à son site, à 
   assert.equal(aideAccesMutuelle({ nom: "CCMO", duMagasin: false, plateforme: null, acces: true }, null), "Accès au site de CCMO enregistré dans « Sites & accès ».");
   assert.equal(aideAccesMutuelle(undefined, null), null);
   assert.equal(aideAccesMutuelle({ nom: "Apivia", duMagasin: true, plateforme: null }), null);
+});
+
+test("Une valeur enregistrée écrite autrement est choisie dans la liste, sans être réécrite ; une valeur inconnue reste affichée", () => {
+  const liste: MutuelleProposee[] = [
+    { nom: "Harmonie Mutuelle", duMagasin: false, plateforme: "Viamedis" },
+    { nom: "MGEN", duMagasin: true, plateforme: "Almerys" },
+  ];
+  // « HARMONIE MUTUELLE » (écrit par un assistant) : l'option « Harmonie Mutuelle » est choisie, pas de ligne « pas dans la liste »
+  const e = etatDuChoix("HARMONIE MUTUELLE", liste);
+  assert.equal(e.reconnue?.nom, "Harmonie Mutuelle");
+  assert.equal(e.horsListe, "");
+  // L'option reconnue porte la valeur enregistrée : rien ne change à l'envoi tant que l'opticien ne choisit rien
+  assert.equal(e.valeurOption(e.reconnue!), "HARMONIE MUTUELLE");
+  assert.equal(e.valeurOption(e.groupes[0].mutuelles[0]), "MGEN");
+  // Même chose sans accents ni majuscules
+  assert.equal(etatDuChoix(" mgen ", liste).valeurOption(liste[1]), " mgen ");
+  // Une mutuelle pas encore répertoriée : gardée telle quelle et choisie
+  const inconnue = etatDuChoix("Mutuelle Fictive du Port", liste);
+  assert.equal(inconnue.reconnue, undefined);
+  assert.equal(inconnue.horsListe, "Mutuelle Fictive du Port");
+  assert.deepEqual(liste.map(inconnue.valeurOption), ["Harmonie Mutuelle", "MGEN"]);
+  // Rien de choisi
+  assert.equal(etatDuChoix("", liste).horsListe, "");
+  assert.equal(etatDuChoix("", liste).reconnue, undefined);
 });

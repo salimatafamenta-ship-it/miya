@@ -1,6 +1,6 @@
 import "./facturer-plateformes.css";
 import Link from "next/link";
-import { ChevronRight, Download, ExternalLink } from "lucide-react";
+import { ChevronRight, Download, ExternalLink, FolderOpen } from "lucide-react";
 import { requireUser } from "@/lib/supabase/server";
 import { jourParis } from "@/lib/facture-logiciel";
 import { confirmerFacturesEmises } from "@/lib/facture-emission";
@@ -82,7 +82,7 @@ export default async function FacturerPlateformes() {
                   <td data-label="N° de facture">{l.numero}</td>
                   <td data-label="Montant" className={`montant${l.montant == null ? " valeur-absente" : ""}`}>{l.montant == null ? "non relevé" : montantFr(l.montant)}</td>
                   <td data-label="Fait" className="fait"><span className="case-papier" aria-label="À cocher sur papier" /></td>
-                  <td data-label="Documents" className="pas-imprime"><DocumentsDeLaLigne documents={documents?.get(l.factureId)} client={l.client} /></td>
+                  <td data-label="Documents" className="pas-imprime"><DocumentsDeLaLigne documents={documents?.get(l.factureId)} client={l.client} dossierId={l.dossierId} /></td>
                   <td data-label="" className="pas-imprime facturer-ligne-actions">
                     <BoutonFactureSurPlateforme action={marquerFactureeSurPlateforme.bind(null, l.dossierId, l.factureId)} plateforme={g.plateforme}
                       client={l.client} numero={l.numero} date={aujourdhui} dateAffichee={dateFr(aujourdhui)} />
@@ -94,25 +94,35 @@ export default async function FacturerPlateformes() {
           </section>;
         })}</>}
       {total > 0 && <p className="muted pas-imprime">« Facturé sur … » enregistre la date du jour ; pour une autre date, utilisez le bouton du dossier.
-        Les flèches téléchargent l’accord, la facture et l’ordonnance du dossier ; les liens restent valables 30 minutes, rechargez la page au-delà.</p>}
+        Les flèches téléchargent l’accord, la facture et l’ordonnance du dossier ; les liens restent valables 30 minutes, rechargez la page au-delà.
+        « À vérifier » : le nom du fichier ne suffit pas à en être sûr, ouvrez-le avant de le déposer. « Voir le dossier » : le document est peut-être
+        dans le dossier sous un autre nom, ou ses fichiers portent un autre numéro.</p>}
     </div>
   );
 }
 
 /**
  * L'accord de prise en charge, la facture et l'ordonnance du dossier de la ligne : une flèche de téléchargement pour
- * chacun s'il est dans Miya, « pas dans Miya » sinon (aucun lien). Le nom du fichier est dans l'info-bulle.
+ * chacun s'il est dans Miya (« à vérifier » quand le nom du fichier ne suffit pas à en être sûr) ; « Voir le dossier »
+ * quand il y est peut-être sous un nom non reconnu ou que ses fichiers portent un autre numéro (rien n'est téléchargé à
+ * sa place) ; « pas dans Miya » sinon. Le nom du fichier et la raison sont dans l'info-bulle.
  */
-function DocumentsDeLaLigne({ documents, client }: { documents: DocumentsAvecLiens | undefined; client: string }) {
+function DocumentsDeLaLigne({ documents, client, dossierId }: { documents: DocumentsAvecLiens | undefined; client: string; dossierId: string }) {
   if (!documents) return <span className="valeur-absente">—</span>;
   return <ul className="facturer-docs">
-    {documents.map(({ genre, document: d }) => <li key={genre}>
+    {documents.map(({ genre, document: d, manque }) => <li key={genre}>
       {d?.lien
-        ? <a className="facturer-doc" href={d.lien} download={d.nom} target="_blank" rel="noreferrer" title={infoBulleDocument(d)} aria-label={`Télécharger « ${genre} » de ${client}`}>
-          <Download size={16} strokeWidth={1.75} aria-hidden />{genre}
+        ? <a className={`facturer-doc${d.aVerifier ? " a-verifier" : ""}`} href={d.lien} download={d.nom} target="_blank" rel="noreferrer" title={infoBulleDocument(d)}
+          aria-label={`Télécharger « ${genre} » de ${client}${d.aVerifier ? ", à vérifier" : ""}`}>
+          <Download size={16} strokeWidth={1.75} aria-hidden />{genre}{d.aVerifier && <span className="facturer-doc-note">à vérifier</span>}
         </a>
         : d ? <span className="facturer-doc absent" title={`« ${d.nom} » : lien indisponible, rechargez la page.`}>{genre} : lien indisponible</span>
-        : <span className="facturer-doc absent">{genre} : pas dans Miya</span>}
+        : manque?.etat === "a_voir"
+          ? <Link className="facturer-doc a-voir" href={`/espace/dossiers/${dossierId}#documents`} title={manque.raison}
+            aria-label={`${genre} de ${client} : voir les documents du dossier. ${manque.raison}`}>
+            <FolderOpen size={16} strokeWidth={1.75} aria-hidden />{genre} : voir le dossier
+          </Link>
+          : <span className="facturer-doc absent" title={manque?.raison}>{genre} : pas dans Miya</span>}
     </li>)}
   </ul>;
 }

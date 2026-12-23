@@ -113,7 +113,10 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
   const [plateforme, setPlateforme] = useState(org?.plateforme ?? o.inconnue);
   const [plateformeTouchee, setPlateformeTouchee] = useState(org?.touchee ?? false);
   const [deuxieme, setDeuxieme] = useState(!!(lu.mutuelle2 || lu.adherent2));
-  const [mutuelle2, setMutuelle2] = useState(() => mutuelleDeLaListe(lu.mutuelle2 ?? "", o.mutuelles)?.nom ?? lu.mutuelle2 ?? "");
+  // Comme la mutuelle principale : un nom lu (« mgen ») prend l'écriture de la liste, aussi dans les valeurs de départ
+  // (la marque « Lu par Miya » compare la valeur affichée à celle-ci)
+  const mutuelle2Lue = lu.mutuelle2 ? mutuelleDeLaListe(lu.mutuelle2, o.mutuelles)?.nom ?? lu.mutuelle2 : "";
+  const [mutuelle2, setMutuelle2] = useState(mutuelle2Lue);
   const selectPlateforme2 = useRef<HTMLSelectElement>(null);
   const [responsable, setResponsable] = useState<string>(lu.responsable_verres ?? h.responsable);
   const [transition, setTransition] = useState(lu.transition ?? "Non");
@@ -143,7 +146,7 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
     if (!prerempli || !f || prerempliPose.current) return;
     prerempliPose.current = true;
     const valeurs: Record<string, string> = { ...prerempli.client.valeurs, ...(org ? { mutuelle: org.mutuelle, plateforme: org.plateforme } : {}),
-      ...(org?.plateformeAutre ? { plateforme_autre: org.plateformeAutre } : {}) };
+      ...(org?.plateformeAutre ? { plateforme_autre: org.plateformeAutre } : {}), ...(mutuelle2Lue ? { mutuelle2: mutuelle2Lue } : {}) };
     setInitiales(valeurs);
     const restes: string[] = [];
     for (const [nom, valeur] of Object.entries(valeurs)) {
@@ -514,7 +517,9 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
                   }} />
                   {accesMutuelle2 && <small className="vente-aide">{accesMutuelle2}</small>}
                 </ChampVente>
-                <ChampVente id="mutuelle2.plateforme"><select ref={selectPlateforme2} name="plateforme2" defaultValue="">{optionsPlateformes("")}</select></ChampVente>
+                {/* À chaque affichage (« Ajouter une deuxième mutuelle » après « Retirer ») : la plateforme de la mutuelle gardée */}
+                <ChampVente id="mutuelle2.plateforme"><select ref={selectPlateforme2} name="plateforme2"
+                  defaultValue={mutuelleDeLaListe(mutuelle2, o.mutuelles)?.plateforme ?? ""}>{optionsPlateformes("")}</select></ChampVente>
                 <ChampVente id="mutuelle2.adherent"><input name="adherent2" autoComplete="off" /></ChampVente>
                 <div className="vente-bas"><button type="button" className="btn secondaire" onClick={() => setDeuxieme(false)}>Retirer la deuxième mutuelle</button></div>
               </Rangee> : <button type="button" className="btn secondaire vente-gauche" onClick={() => setDeuxieme(true)}>Ajouter une deuxième mutuelle</button>}

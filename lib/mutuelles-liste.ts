@@ -105,6 +105,21 @@ export const mutuelleDeLaListe = <T extends { nom: string }>(nom: string, liste:
   nom.trim() ? liste.find((m) => cleMutuelle(m.nom) === cleMutuelle(nom)) : undefined;
 
 /**
+ * Ce que montre la liste déroulante pour la valeur `actuelle` : la mutuelle de la liste qu'elle désigne, même écrite
+ * autrement (« HARMONIE MUTUELLE », « mgen »), ou le nom hors liste à garder tel quel (« pas dans la liste »). La valeur
+ * envoyée ne change pas tant que l'opticien ne choisit rien : l'option reconnue porte la valeur actuelle.
+ */
+export function etatDuChoix(actuelle: string, liste: readonly MutuelleProposee[]) {
+  const groupes = groupesMutuelles(liste);
+  const reconnue = mutuelleDeLaListe(actuelle, groupes.flatMap((g) => g.mutuelles));
+  return {
+    groupes, reconnue,
+    horsListe: actuelle.trim() && !reconnue ? actuelle : "",
+    valeurOption: (m: MutuelleProposee) => (reconnue && m === reconnue ? actuelle : m.nom),
+  };
+}
+
+/**
  * Ce que l'opticien lit sous la mutuelle choisie, sur les sites : l'accès au site de la mutuelle, et celui de sa
  * plateforme quand c'est bien elle qui est choisie (`plateformeChoisie`). Des noms seulement, jamais un identifiant.
  */

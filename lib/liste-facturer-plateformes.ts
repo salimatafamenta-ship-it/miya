@@ -23,6 +23,8 @@ export type DossierLu = { id: string; titre: string; champs?: unknown };
 export type LigneAFacturer = {
   factureId: string; dossierId: string; client: string; naissance: string; accord: string;
   /** AAAA-MM-JJ */ delivrance: string; numero: string; montant: number | null;
+  /** Le n° donné par le logiciel du magasin, quand il diffère du n° de Miya (sert à reconnaître le PDF de la facture). */
+  numeroLogiciel?: string;
 };
 export type GroupeAFacturer = { plateforme: string; lignes: LigneAFacturer[] };
 
@@ -46,6 +48,7 @@ export function groupesAFacturer(factures: readonly FactureLue[], dossiers: read
     const dossier = parId.get(f.dossier_id);
     if (!dossier) continue;
     const portail = objet(objet(f.details).portail);
+    const numeroLogiciel = texte(objet(f.details).numero_logiciel);
     const ligne: LigneAFacturer = {
       factureId: f.id, dossierId: f.dossier_id,
       client: clientDuTitre(dossier.titre || texte(f.client_nom)) || texte(f.client_nom),
@@ -54,6 +57,7 @@ export function groupesAFacturer(factures: readonly FactureLue[], dossiers: read
       delivrance: texte(portail.date_delivrance) || texte(f.date_emission),
       numero: f.numero,
       montant: nombre(portail.montant) ?? nombre(f.part_mutuelle),
+      ...(numeroLogiciel && numeroLogiciel !== f.numero ? { numeroLogiciel } : {}),
     };
     const cle = plateforme.toLocaleLowerCase("fr");
     const g = groupes.get(cle) ?? { plateforme, lignes: [] };
@@ -98,11 +102,39 @@ export type GenreAFacturer = (typeof DOCUMENTS_A_FACTURER)[number];
 /** Un document lu en base (table `documents`) : son nom et son chemin dans le stockage privé, jamais son contenu. */
 export type DocumentLu = { id: string; dossier_id: string | null; nom: string; chemin: string; source?: string | null; created_at: string };
 /**
- * Le document retenu pour un genre ; `autres` : les noms des autres documents du même genre dans le dossier ;
- * `parNumero` : facture retenue parce que son nom porte le numéro de la facture de la ligne.
+ * Le document retenu pour un genre. `autres` : les noms des autres documents du même genre dans le dossier ;
+ * `parNumero` : le n° (de la facture ou de l'accord de la ligne) que porte son nom ; `aVerifier` : pourquoi le choix
+ * n'est pas sûr (l'écran écrit « à vérifier » à côté de la flèche).
  */
-export type DocumentChoisi = { id: string; nom: string; chemin: string; autres: string[]; parNumero?: boolean };
-export type DocumentsLigne = { genre: GenreAFacturer; document: DocumentChoisi | null }[];
+export type DocumentChoisi = { id: string; nom: string; chemin: string; autres: string[]; parNumero?: string; aVerifier?: string };
+/**
+ * Aucun document à télécharger pour ce genre. « absent » : rien dans le dossier ne peut l'être (« pas dans Miya ») ;
+ * « a_voir » : il est peut-être dans le dossier sous un nom non reconnu, ou les fichiers de ce genre portent un autre
+ * numéro (l'écran renvoie vers les documents du dossier, sans rien télécharger à sa place). `raison` : l'info-bulle.
+ */
+export type DocumentManquant = { etat: "absent" | "a_voir"; raison: string };
+export type DocumentsLigne = { genre: GenreAFacturer; document: DocumentChoisi | null; manque?: DocumentManquant }[];
+
+/**
+ * Ce que la ligne sait pour choisir ses documents : ses numéros de facture (celui de Miya, celui du logiciel), son n°
+ * d'accord, et ceux des autres lignes du même dossier sur la page (un dossier peut avoir plusieurs factures à facturer).
+ */
+export type RepereLigne = { numeros: string[]; accord?: string; autresNumeros?: string[]; autresAccords?: string[] };
+
+const numerosDe = (l: Pick<LigneAFacturer, "numero" | "numeroLogiciel">) => [l.numero, l.numeroLogiciel ?? ""].map((x) => x.trim()).filter(Boolean);
+
+/** Les repères de chaque ligne (clé : identifiant de la facture), d'après toutes les lignes de la page. */
+export function reperesDesLignes(lignes: readonly LigneAFacturer[]): Map<string, RepereLigne> {
+  return new Map(lignes.map((l) => {
+    const memeDossier = lignes.filter((x) => x.dossierId === l.dossierId && x.factureId !== l.factureId);
+    const miens = numerosDe(l);
+    return [l.factureId, {
+      numeros: miens, accord: l.accord,
+      autresNumeros: [...new Set(memeDossier.flatMap(numerosDe))].filter((n) => !miens.includes(n)),
+      autresAccords: [...new Set(memeDossier.map((x) => x.accord.trim()).filter((a) => a && a !== l.accord.trim()))],
+    }];
+  }));
+}
 
 /** Le genre d'un document d'après son nom, comme la fiche du dossier (« Facture_5409.pdf » : le tiret bas vaut une espace). */
 export const genreDuDocument = (d: { nom: string; source?: string | null }) =>
@@ -117,7 +149,7 @@ export function documentsParDossier(docs: readonly DocumentLu[]): Map<string, Do
 }
 
 const sansAccents = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-/** Le nom du document contient-il ce numéro de facture, entier (« facture-5438.pdf » pour 5438, pas « 54380 ») ? */
+/** Le nom du document contient-il ce numéro (de facture, d'accord), entier (« facture-5438.pdf » pour 5438, pas « 54380 ») ? */
 export function porteLeNumero(nom: string, numero: string): boolean {
   const n = sansAccents(numero.trim());
   if (!n) return false;
@@ -125,23 +157,104 @@ export function porteLeNumero(nom: string, numero: string): boolean {
   return new RegExp(`(^|[^a-z0-9])${echappe}($|[^a-z0-9])`).test(sansAccents(nom));
 }
 
+/** Dates écrites dans un nom de fichier (2026-12-20, 20/12/2026, 20-12-26, 20261220) : ce ne sont pas des numéros. */
+const DATES = /\d{4}[-_./ ]\d{1,2}[-_./ ]\d{1,2}|\d{1,2}[-_./ ]\d{1,2}[-_./ ]\d{2,4}|(?<!\d)(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d)/g;
+/** Les suites d'au moins trois chiffres, sans zéros de tête (« F-2026-0012 » : 2026 et 12). */
+const chiffres = (s: string) => (s.match(/\d{3,}/g) ?? []).map((r) => r.replace(/^0+(?=\d)/, ""));
+
 /**
- * Pour une ligne de la liste : l'accord de prise en charge, la facture et l'ordonnance du dossier (`docs`, déjà
- * limités au dossier de la ligne et au magasin). Plusieurs documents du même genre : le plus récent ; pour la
- * facture, d'abord celui qui porte le numéro de la facture de la ligne. Aucun document de ce genre : null (« pas dans
- * Miya »), jamais un document d'un autre genre.
+ * Le nom porte-t-il un autre numéro que ceux donnés ? Une suite d'au moins trois chiffres qui n'est ni dans l'un de ces
+ * numéros ni dans une date (« Facture 5409.pdf » pour la facture 5410 : oui ; « Facture client.pdf » : non).
  */
-export function documentsDeLaLigne(docs: readonly DocumentLu[], numeroFacture = ""): DocumentsLigne {
+export function porteUnAutreNumero(nom: string, numeros: readonly string[]): boolean {
+  const connus = new Set(numeros.flatMap(chiffres));
+  return chiffres(nom.replace(/\.[a-z0-9]{2,5}$/i, "").replace(DATES, " ")).some((r) => !connus.has(r));
+}
+
+/** Ce qui est classé « Accord PEC » sans être un accord : une demande, un accusé, un refus, un rejet, une annulation. */
+const PAS_UN_ACCORD = /\bdemande|\baccuse|\brefus|\brejet|\bannul/;
+const estUnAccord = (d: DocumentLu) => !PAS_UN_ACCORD.test(sansAccents(d.nom.replace(/_+/g, " ")));
+
+/**
+ * Les documents au nom non reconnu qui peuvent être de ce genre (« document-2026-12-20-3.pdf » : un PDF qu'une
+ * plateforme a ouvert dans un onglet, rangé par le robot). Ceux du robot (source « portail ») viennent d'une plateforme
+ * ou du logiciel : un accord, un refus, une facture, jamais une ordonnance. Ceux que Miya crée (« genere ») sont nommés.
+ */
+const peutEtre = (genre: GenreAFacturer, d: DocumentLu) =>
+  genreDuDocument(d) === null && d.source !== "genere" && (genre !== "Ordonnance" || d.source !== "portail");
+
+const listeNoms = (docs: readonly { nom: string }[], max = 3) =>
+  docs.slice(0, max).map((d) => `« ${d.nom} »`).join(", ") + (docs.length > max ? ` et ${docs.length - max} autre${docs.length - max > 1 ? "s" : ""}` : "");
+const LE_GENRE: Record<GenreAFacturer, string> = { "Accord PEC": "l’accord", Facture: "la facture", Ordonnance: "l’ordonnance" };
+const UN_GENRE: Record<GenreAFacturer, string> = { "Accord PEC": "un accord", Facture: "une facture", Ordonnance: "une ordonnance" };
+const DE_GENRE: Record<GenreAFacturer, string> = { "Accord PEC": "d’accord de prise en charge", Facture: "de facture", Ordonnance: "d’ordonnance" };
+
+/**
+ * Pour une ligne de la liste : l'accord de prise en charge, la facture et l'ordonnance du dossier (`docs`, déjà limités
+ * au dossier de la ligne et au magasin). Jamais un document d'un autre genre, ni une facture qui porte un autre numéro :
+ *  - Facture : celle dont le nom porte le n° de la ligne. Sinon, quand le dossier n'a qu'une ligne, la plus récente dont
+ *    le nom ne porte aucun autre numéro, marquée « à vérifier » ; sinon rien, avec un renvoi vers les documents du dossier.
+ *  - Accord PEC : celui dont le nom porte le n° d'accord, sinon le plus récent (une demande, un accusé, un refus ou une
+ *    annulation ne sont pas des accords) ; « à vérifier » quand son nom porte un autre numéro ou que le dossier a
+ *    plusieurs accords à facturer.
+ *  - Ordonnance : la plus récente.
+ * Aucun document de ce genre : « pas dans Miya », sauf si le dossier a des documents au nom non reconnu qui peuvent
+ * l'être (renvoi vers les documents du dossier).
+ */
+export function documentsDeLaLigne(docs: readonly DocumentLu[], repere: RepereLigne = { numeros: [] }): DocumentsLigne {
   const recents = [...docs].sort((a, b) => b.created_at.localeCompare(a.created_at) || a.nom.localeCompare(b.nom, "fr"));
+  const numeros = repere.numeros.map((n) => n.trim()).filter(Boolean);
+  const accord = (repere.accord ?? "").trim();
+  const autresNumeros = (repere.autresNumeros ?? []).filter((n) => n.trim() && !numeros.includes(n.trim()));
+  const autresAccords = (repere.autresAccords ?? []).filter((a) => a.trim() && a.trim() !== accord);
+  const leNumero = numeros[0] ? `le n° ${numeros[0]}` : "le numéro de la facture";
+
   return DOCUMENTS_A_FACTURER.map((genre) => {
-    const candidats = recents.filter((d) => genreDuDocument(d) === genre);
-    const parNumero = genre === "Facture" ? candidats.find((d) => porteLeNumero(d.nom, numeroFacture)) : undefined;
-    const choisi = parNumero ?? candidats[0];
-    return {
-      genre,
-      document: choisi ? { id: choisi.id, nom: choisi.nom, chemin: choisi.chemin, autres: candidats.filter((d) => d !== choisi).map((d) => d.nom),
-        ...(parNumero ? { parNumero: true } : {}) } : null,
-    };
+    const duGenre = recents.filter((d) => genreDuDocument(d) === genre);
+    const candidats = genre === "Accord PEC" ? duGenre.filter(estUnAccord) : duGenre;
+    const choisir = (d: DocumentLu, o: { parNumero?: string; aVerifier?: string } = {}) => ({
+      genre, document: { id: d.id, nom: d.nom, chemin: d.chemin, autres: candidats.filter((x) => x !== d).map((x) => x.nom),
+        ...(o.parNumero ? { parNumero: o.parNumero } : {}), ...(o.aVerifier ? { aVerifier: o.aVerifier } : {}) },
+    });
+    const aVoir = (raison: string) => ({ genre, document: null, manque: { etat: "a_voir" as const, raison } });
+
+    if (genre === "Facture" && candidats.length) {
+      const n = numeros.find((x) => candidats.some((d) => porteLeNumero(d.nom, x)));
+      if (n) return choisir(candidats.find((d) => porteLeNumero(d.nom, n))!, { parNumero: n });
+      const sansAutreNumero = candidats.filter((d) => !porteUnAutreNumero(d.nom, numeros) && !autresNumeros.some((x) => porteLeNumero(d.nom, x)));
+      if (!sansAutreNumero.length) {
+        return aVoir(`Aucune facture du dossier ne porte ${leNumero} : ${listeNoms(candidats)} ${candidats.length > 1 ? "portent" : "porte"} un autre numéro.`);
+      }
+      if (autresNumeros.length) {
+        return aVoir(`Aucune facture du dossier ne porte ${leNumero}, et ce dossier a plusieurs factures à facturer : ` +
+          `ouvrez ses documents pour prendre la bonne (${listeNoms(sansAutreNumero)}).`);
+      }
+      return choisir(sansAutreNumero[0], { aVerifier: `son nom ne porte pas ${leNumero} : ouvrez-la avant de la déposer.` });
+    }
+
+    if (genre === "Accord PEC" && candidats.length) {
+      const parNumero = accord ? candidats.find((d) => porteLeNumero(d.nom, accord)) : undefined;
+      if (parNumero) return choisir(parNumero, { parNumero: accord });
+      const libres = candidats.filter((d) => !autresAccords.some((a) => porteLeNumero(d.nom, a)));
+      if (!libres.length) return aVoir(`Les accords du dossier portent le n° d’une autre facture (${listeNoms(candidats)}) : ouvrez ses documents.`);
+      const d = libres[0];
+      const aVerifier = accord && porteUnAutreNumero(d.nom, [accord]) ? `son nom porte un autre numéro que l’accord ${accord} : ouvrez-le avant de le déposer.`
+        : autresAccords.length ? `ce dossier a plusieurs accords à facturer et son nom ne porte pas ${accord ? `le n° ${accord}` : "le numéro de l’accord"} : ouvrez-le avant de le déposer.`
+        : undefined;
+      return choisir(d, { aVerifier });
+    }
+
+    if (candidats.length) return choisir(candidats[0]);
+    const inconnus = recents.filter((d) => peutEtre(genre, d));
+    if (inconnus.length) {
+      return aVoir(`Aucun document du dossier n’est reconnu comme ${UN_GENRE[genre]}. ` + (inconnus.length > 1
+        ? `${inconnus.length} documents ont un nom non reconnu (${listeNoms(inconnus)}) : ${LE_GENRE[genre]} est peut-être parmi eux.`
+        : `Un document a un nom non reconnu (${listeNoms(inconnus)}) : c’est peut-être ${LE_GENRE[genre]}.`));
+    }
+    // Une demande, un accusé, un refus : nommés dans l'info-bulle, jamais proposés comme l'accord
+    const pasUnAccord = genre === "Accord PEC" ? duGenre : [];
+    return { genre, document: null, manque: { etat: "absent" as const, raison: `Pas ${DE_GENRE[genre]} dans les documents du dossier.` +
+      (pasUnAccord.length ? ` ${pasUnAccord.length > 1 ? "Ceux-ci ne sont pas des accords" : "Celui-ci n’est pas un accord"} : ${listeNoms(pasUnAccord)}.` : "") } };
   });
 }
 
@@ -153,11 +266,15 @@ export const cheminsDesLignes = (lignes: readonly DocumentsLigne[]) =>
 export const lienDeTelechargement = (lienSigne: string, nom: string) =>
   `${lienSigne}${lienSigne.includes("?") ? "&" : "?"}download=${encodeURIComponent(nom.trim() || "document")}`;
 
-/** L'info-bulle d'un lien : le nom du fichier, et les autres documents du même genre dans le dossier. */
+/**
+ * L'info-bulle d'un lien : le nom du fichier, pourquoi il est retenu (le numéro que porte son nom, ou le plus récent),
+ * ce qui est à vérifier, et les autres documents du même genre dans le dossier.
+ */
 export function infoBulleDocument(d: DocumentChoisi): string {
-  if (!d.autres.length) return `Télécharger « ${d.nom} »`;
-  return `Télécharger « ${d.nom} » (${d.parNumero ? "son nom porte le numéro de la facture" : "le plus récent"}). ` +
-    `${d.autres.length > 1 ? "Autres" : "Autre"} dans le dossier : ${d.autres.map((n) => `« ${n} »`).join(", ")}.`;
+  const pourquoi = d.parNumero ? `son nom porte le n° ${d.parNumero}` : d.autres.length ? "le plus récent" : "";
+  return `Télécharger « ${d.nom} »${pourquoi ? ` (${pourquoi})` : ""}.` +
+    (d.aVerifier ? ` À vérifier : ${d.aVerifier}` : "") +
+    (d.autres.length ? ` ${d.autres.length > 1 ? "Autres" : "Autre"} dans le dossier : ${d.autres.map((n) => `« ${n} »`).join(", ")}.` : "");
 }
 
 /** JJ/MM/AAAA, ou "" */

@@ -20,6 +20,11 @@
 .facturer-plateformes a.facturer-doc:hover { background: var(--hover); }
 .facturer-plateformes a.facturer-doc:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .facturer-plateformes .facturer-doc.absent { color: var(--muted); font-style: italic; padding: 3px 0; }
+/* Choix pas sûr (« à vérifier ») et renvoi vers les documents du dossier (« voir le dossier ») */
+.facturer-plateformes .facturer-doc-note { color: var(--muted); font-size: 12px; margin-left: 2px; }
+.facturer-plateformes .facturer-doc-note::before { content: "· "; }
+.facturer-plateformes a.facturer-doc.a-voir { border-style: dashed; color: var(--muted); }
+.facturer-plateformes a.facturer-doc.a-voir:hover { color: var(--text); }
 
 /* Téléphone et petites fenêtres : une carte par facture, libellé devant chaque valeur */
 @media (max-width: 900px) {
