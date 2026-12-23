@@ -518,8 +518,10 @@ internal sealed class Fenetre : Form
         retour = "Robot redémarré.";
     }
 
+    /// <summary>« Quitter Miya » : le robot s’arrête comme pour un redémarrage (forcé s’il le faut), puis la fenêtre se ferme.</summary>
     private async Task Quitter()
     {
+        if (MissionEnCours && !Confirmer("Une mission est en cours. Miya la met de côté et la reprendra au prochain démarrage. Quitter ?")) return;
         await ArreterRobot();
         sortie = true;
         Close();
