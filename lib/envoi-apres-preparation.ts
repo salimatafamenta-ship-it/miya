@@ -25,6 +25,8 @@ import { CONSIGNE_SANS_ENVOI, MODE_SANS_ENVOI, QUI_FAIT, SUITES_APRES_ACCORD } f
 import { ecrireSurChampsRelus } from "./champs-ecriture";
 import { decisionDoubleFacture, type FactureGardee } from "./double-facture";
 import { instructionsAvecDepot } from "./envoi-par-miya";
+import { STATUTS_A_DEPOSER, verifieePasDeposee } from "./classement-portail";
+import { estMissionFacturation } from "./facture-logiciel";
 
 type Objet = Record<string, unknown>;
 type LignesBloc = Parameters<typeof blocAutorisationsVente>[0];
@@ -71,7 +73,12 @@ export type ContexteEnvoi = {
   envoiSeul?: string | null;
   facturesBrouillon?: readonly { numero: string }[];
   /** Les autres missions du dossier (celle-ci peut y figurer : elle est écartée). */
-  missionsDossier?: readonly { id: string; type: string; statut: string; donnees?: unknown; resultat?: unknown }[];
+  missionsDossier?: readonly { id: string; type: string; statut: string; titre?: string | null; donnees?: unknown; resultat?: unknown }[];
+  /**
+   * Les missions dont l'opticien a vérifié sur le portail que la facture n'y est pas (« Pas déposée »,
+   * lib/envoi-par-miya.ts), depuis leur dernière exécution : ce qu'elles disent de l'envoi ne compte plus.
+   */
+  dementies?: readonly string[];
   /** Une lecture a échoué (ou le magasin est introuvable) : rien n'est décidé sans avoir relu. */
   illisible?: boolean;
 };
@@ -200,6 +207,14 @@ export function dossierAvance(m: MissionLue, principale: string | null, c: Conte
     const facturation = (c.missionsDossier ?? []).filter((x) => x.id !== m.id && x.type === "facturer_logiciel")
       .map((x) => ({ statut: x.statut, numero: texte(objet(x.donnees).numero) || null }));
     if (factureEnAttente(c.facturesBrouillon ?? [], facturation)) return "une facture est déjà préparée pour ce dossier et attend sa création dans le logiciel";
+  }
+  // Facture à déposer (déjà faite dans le logiciel, ou envoi de la facture) : une autre mission de facturation du dossier
+  // dit l'avoir déjà déposée (quel que soit son statut : terminée, en échec, en attente de vérification), sans démenti de
+  // l'opticien : jamais de second dépôt
+  if (principale === "auto.envoi_facture" || c.envoiSeul) {
+    const partie = (c.missionsDossier ?? []).some((x) => x.id !== m.id && estMissionFacturation(x)
+      && ETATS_PARTIS.includes(texte(objet(x.resultat).etat_envoi)) && !(c.dementies ?? []).includes(x.id));
+    if (partie) return "une autre mission de ce dossier dit avoir déjà déposé la facture (vérifiez d’abord sur le portail)";
   }
   const autres = (c.missionsDossier ?? []).filter((x) => x.id !== m.id);
   const d = objet(m.donnees);
@@ -427,11 +442,16 @@ export async function lireContexteEnvoi(db: Db, ownerId: string, m: MissionLue):
     dossier ? db.from("prises_en_charge").select("statut, numero_pec, organisme, details").eq("owner_id", ownerId).eq("dossier_id", dossier) : vide,
     dossier ? db.from("factures").select("id, numero, statut, details").eq("owner_id", ownerId).eq("dossier_id", dossier).not("statut", "in", "(brouillon,annulee)") : vide,
     dossier ? db.from("factures").select("numero").eq("owner_id", ownerId).eq("dossier_id", dossier).eq("statut", "brouillon") : vide,
-    dossier ? db.from("missions").select("id, type, statut, donnees, resultat").eq("owner_id", ownerId).eq("dossier_id", dossier) : vide,
+    dossier ? db.from("missions").select("id, type, statut, titre, donnees, resultat, created_at, updated_at").eq("owner_id", ownerId).eq("dossier_id", dossier) : vide,
   ]);
   const illisible = !mag.data || [mag, savoir, pecs, emises, brouillons, missions].some((r) => !!r.error);
-  // Factures déjà faites, toutes à envoyer par Miya (pas sur un portail où l'opticien facture lui-même) : envoi seul
-  const doubleFacture = emises.error ? null : decisionDoubleFacture((emises.data ?? []) as FactureGardee[]);
+  // Factures déjà faites, toutes à envoyer par Miya (pas sur un portail où l'opticien facture lui-même) : envoi seul. Une
+  // facture en retard ou déjà payée en partie par le client reste à déposer, comme une facture émise
+  const lues = (emises.data ?? []) as (FactureGardee & { details?: unknown })[];
+  const doubleFacture = emises.error ? null : decisionDoubleFacture(lues.map((f) => (STATUTS_A_DEPOSER.includes(f.statut) ? { ...f, statut: "emise" } : f)));
+  // « Pas déposée » noté par l'opticien sur une facture du dossier pour une mission (tant qu'elle n'est pas repartie)
+  const dementies = ((missions.data ?? []) as { id: string; updated_at?: string | null; created_at?: string | null }[])
+    .filter((x) => lues.some((f) => verifieePasDeposee(f.details, x))).map((x) => x.id);
   return {
     parametres: (mag.data?.parametres as Objet | null) ?? null, autonomie: (mag.data?.autonomie as string | null) ?? null,
     declencheur: (savoir.data as { declencheur?: string | null } | null)?.declencheur ?? null,
@@ -439,6 +459,7 @@ export async function lireContexteEnvoi(db: Db, ownerId: string, m: MissionLue):
     ...(doubleFacture?.genre === "envoi_seul" ? { envoiSeul: doubleFacture.numero } : {}),
     facturesBrouillon: (brouillons.data ?? []) as { numero: string }[],
     missionsDossier: (missions.data ?? []) as ContexteEnvoi["missionsDossier"],
+    ...(dementies.length ? { dementies } : {}),
     ...(illisible ? { illisible: true } : {}),
   };
 }

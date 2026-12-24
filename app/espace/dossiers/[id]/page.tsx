@@ -38,7 +38,7 @@ import { BoutonEnvoi } from "@/components/BoutonEnvoi";
 import { EnvoyerApresPreparation } from "@/components/EnvoyerApresPreparation";
 import { EtatEnvoiMiya, PastilleEnvoiMiya } from "@/components/EtatEnvoiMiya";
 import { relancerEnvoi } from "@/app/espace/factures/envoi-miya-actions";
-import { suivreEnvoisMiya } from "@/lib/envoi-par-miya-serveur";
+import { suivreEnvoisMiya, type EtatAffiche } from "@/lib/envoi-par-miya-serveur";
 import { evaluerEnvoi, lireContexteEnvoi, propsBouton, type MissionLue as MissionEnvoi } from "@/lib/envoi-apres-preparation";
 import { estSansEnvoi } from "@/lib/robot-garde";
 import { ListePaginee } from "@/components/ListePaginee";
@@ -71,7 +71,7 @@ import { ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER } from "@/lib/dossiers";
 import { confirmerFacturesEmises, MISSIONS_ARRETEES } from "@/lib/facture-emission";
 import { confirmerFactureDansLogiciel, enregistrerFactureDejaFaite, enregistrerFactureSansPlateforme, marquerFactureEnvoyee, marquerFactureeSurPlateforme, passerFactureSurPlateforme } from "./facture-actions";
 import { FormulaireAFacturer } from "./FormulaireAFacturer";
-import { dernierNumeroFacturation, envoiMutuelle, factureNonEnvoyee, factureParPortailOpticien, jourParis, libelleEtapeDossier, libelleFactureNonEnvoyee, MONTANT_A_COMPLETER, montantACompleter, peutPasserSurPlateforme, plateformeAFacturer } from "@/lib/facture-logiciel";
+import { dernierNumeroFacturation, envoiMutuelle, estMissionFacturation, factureNonEnvoyee, factureParPortailOpticien, jourParis, libelleEtapeDossier, libelleFactureNonEnvoyee, MONTANT_A_COMPLETER, montantACompleter, peutPasserSurPlateforme, plateformeAFacturer } from "@/lib/facture-logiciel";
 import { ETAPES_FERMEES, factureAFacturerSurPortail, type FactureDuDossier } from "@/lib/dossier-clos-garde";
 import { avertissementClos } from "@/lib/depot-portail";
 import { accordPropose, deNom, plateformeProposee } from "@/lib/facturation-portail";
@@ -136,8 +136,16 @@ function Lignes({ lignes }: { lignes: LigneInfo[] }) {
   </Fragment>)}</dl>;
 }
 
-/** Mission qui attend l'opticien : le motif, l'étape exacte et les commandes qui existent déjà. */
-function MissionBloquee({ b, dossierId, factureAEnvoyer }: { b: Blocage; dossierId: string; factureAEnvoyer?: string | null }) {
+/** La facture laissée à Miya dont cette mission arrêtée porte l'état (lib/envoi-par-miya.ts). */
+type EnvoiDeLaMission = Pick<EtatAffiche, "cas" | "factureId" | "portail" | "accesMotif">;
+
+/**
+ * Mission qui attend l'opticien : le motif, l'étape exacte et les commandes qui existent déjà. `envoiMiya` : la mission
+ * porte l'état d'une facture que Miya doit envoyer ; « Reprendre » (qui la ferait repartir sans la consigne de ne pas
+ * refaire la facture) devient « Relancer l'envoi », « Vérifier le dépôt » (Miya dit l'avoir déposée) ou « Ajouter
+ * l'accès X ».
+ */
+function MissionBloquee({ b, dossierId, envoiMiya }: { b: Blocage; dossierId: string; envoiMiya?: EnvoiDeLaMission | null }) {
   // Une carte courte : le motif en une phrase (deux lignes au plus), le compte rendu complet de Miya sur demande
   const motif = phraseCourte(b.motif, 180);
   const etape = b.etape ? phraseCourte(b.etape, 140) : null;
@@ -170,9 +178,13 @@ function MissionBloquee({ b, dossierId, factureAEnvoyer }: { b: Blocage; dossier
       {b.commandes.includes("valider") && <form action={relancerMission.bind(null, b.id)}>
         <BoutonEnvoi className="btn primaire" attente="Lancement…"><Play size={18} strokeWidth={1.75} aria-hidden />Valider et lancer</BoutonEnvoi>
       </form>}
-      {/* Mission d'envoi d'une facture déjà faite : la reprise passe par « Relancer l'envoi » (consigne de ne jamais refacturer) */}
-      {b.commandes.includes("reprendre") && (factureAEnvoyer ? <FormulaireActionProtegee action={relancerEnvoi.bind(null, factureAEnvoyer)}
+      {/* Mission d'envoi d'une facture déjà faite : la reprise passe par « Relancer l'envoi » (consigne de ne jamais
+          refacturer) ; jamais de reprise quand Miya dit l'avoir déposée (vérification sous la facture) ou que l'accès manque */}
+      {b.commandes.includes("reprendre") && (envoiMiya?.cas === "a_envoyer" ? <FormulaireActionProtegee action={relancerEnvoi.bind(null, envoiMiya.factureId)}
         libelle="Relancer l’envoi" attente="Relance…" className="envoi-miya-form" bouton="btn secondaire" />
+      : envoiMiya?.cas === "a_verifier" ? <VersOnglet onglet="facturation" className="btn secondaire">Vérifier le dépôt de la facture</VersOnglet>
+      : envoiMiya?.cas === "acces_manquant" ? <Link href="/espace/acces" className="btn secondaire">
+        {envoiMiya.accesMotif === "non_utilise" ? "Vérifier" : "Ajouter"} l&apos;accès {envoiMiya.portail}</Link>
       : <form action={relancerMission.bind(null, b.id)}>
         <BoutonEnvoi className="btn secondaire" attente="Reprise…"><Play size={18} strokeWidth={1.75} aria-hidden />Reprendre</BoutonEnvoi>
       </form>)}
@@ -364,9 +376,17 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   // La mission arrêtée de cet envoi : l'état de la facture dit mieux ce qui reste (« Miya doit envoyer … », accès, vérification).
   // Une mission qui attend la réponse de l'opticien garde la priorité (« Miya attend votre réponse sur le dossier »).
   const missionDeLEnvoi = etatMiya && etatMiya.cas !== "attend_opticien" ? etatMiya.mission?.id ?? null : null;
-  // « Relancer l'envoi » à la place de « Reprendre » sur la carte de la mission arrêtée d'une facture à envoyer
-  const relanceDesMissions = new Map([...etatsEnvoi.values()].filter((e) => e?.cas === "a_envoyer" && e.mission)
-    .map((e) => [e!.mission!.id, e!.factureId] as const));
+  // Sur la carte de la mission arrêtée d'une facture que Miya doit envoyer : « Relancer l'envoi », « Vérifier le dépôt de
+  // la facture » ou « Ajouter l'accès X » à la place de « Reprendre »
+  const envoiDesMissions = new Map([...etatsEnvoi.values()]
+    .filter((e): e is EtatAffiche => !!e?.mission && ["a_envoyer", "a_verifier", "acces_manquant"].includes(e.cas))
+    .map((e) => [e.mission!.id, { cas: e.cas, factureId: e.factureId, portail: e.portail, accesMotif: e.accesMotif ?? null }] as const));
+  // « C'est bon, envoyer » en haut de la fiche : pas pour une facturation préparée dont la facture a son état sous
+  // « Facturation » (le bouton y est quand elle est « Préparée par Miya » ; sinon l'état de la facture décide : déposée
+  // à vérifier, accès à ajouter…), pour ne jamais proposer deux fois le même envoi ni un second dépôt
+  const facturationsPreparees = new Set(aEnvoyer.filter((m) => estMissionFacturation({ type: m.type ?? "", titre: m.titre, donnees: m.donnees })).map((m) => m.id));
+  const factureAMiya = [...etatsEnvoi.values()].some((e) => !!e);
+  const envoisEnHaut = envois.filter((p) => !(factureAMiya && facturationsPreparees.has(p.missionId)));
   const action = prochaineAction({ question: question ? sansEmoji(question) : null, blocage: blocages.find((b) => b.id !== missionDeLEnvoi) ?? null, manquants, envoiMiya,
     etapeSuivante: suivante && !suivante.blocage ? suivante.libelle : null, premiereTache: taches[0]?.titre ?? null,
     selonChamps, etape: d.etape, factures: factures ?? [] });
@@ -556,8 +576,8 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
         </div>
       </details>}
 
-      {blocages.slice(0, 3).map((b) => <MissionBloquee key={b.id} b={b} dossierId={d.id} factureAEnvoyer={relanceDesMissions.get(b.id) ?? null} />)}
-      {envois.map((p) => <EnvoyerApresPreparation key={p.missionId} {...p} compact />)}
+      {blocages.slice(0, 3).map((b) => <MissionBloquee key={b.id} b={b} dossierId={d.id} envoiMiya={envoiDesMissions.get(b.id) ?? null} />)}
+      {envoisEnHaut.map((p) => <EnvoyerApresPreparation key={p.missionId} {...p} compact />)}
 
       <OngletsDossier sousDossiers={sousDossiers?.length ?? 0} />
 
@@ -867,8 +887,10 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
                 </label>
               </FormulaireActionProtegee>
             </details>}
-            {/* La même facture, à facturer en fait par l'opticien sur une plateforme (facture retrouvée avant le réglage) */}
-            {f.id && peutPasserSurPlateforme(f) && <details className="facture-confirmer facture-envoyee facture-sans-plateforme">
+            {/* La même facture, à facturer en fait par l'opticien sur une plateforme (facture retrouvée avant le réglage) ;
+                jamais pour une facture qui a un état d'envoi par Miya (Miya l'envoie, dit l'avoir déposée, ou attend une
+                réponse) : elle n'entre jamais dans la liste de l'opticien depuis la fiche (pas de double dépôt) */}
+            {f.id && peutPasserSurPlateforme(f) && !parMiya && <details className="facture-confirmer facture-envoyee facture-sans-plateforme">
               <summary>Facturé sur le logiciel, pas sur la plateforme</summary>
               <p className="muted">Cette facture est faite dans le logiciel, et c’est vous qui la facturerez sur le site de la plateforme (par exemple Mercer Pro Santé). Elle s’ajoute à la liste <Link href="/espace/facturer-plateformes">« À facturer sur les plateformes »</Link>, sans nouvelle facture. Date de délivrance : celle de la facture.</p>
               <FormulaireAFacturer action={passerFactureSurPlateforme.bind(null, id, f.id)} libelle="À facturer sur la plateforme" attente="Enregistrement…">

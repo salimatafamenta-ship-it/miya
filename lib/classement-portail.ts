@@ -13,9 +13,10 @@
 //   - ET aucune mission de Miya en route pour cette facture ne risque de la déposer : une mission en route qui ne porte
 //     pas déjà cette règle (créée ou reprise avant le réglage) bloque le classement jusqu'à sa fin (pas de double dépôt) ;
 //     une mission arrêtée que l'opticien a dite réglée (« C'est réglé ») ne repart pas seule et ne bloque plus ;
-//   - ET la dernière mission de facturation de Miya ne dit pas l'avoir déjà déposée (envoyé, envoi à vérifier, en
-//     attente de vérification) sans connaître la règle : jamais de double dépôt ; sauf si l'opticien a vérifié sur le
-//     portail qu'elle n'y est pas (« Pas déposée », lib/envoi-par-miya.ts).
+//   - ET aucune mission de facturation de la facture (la sienne, ou une lancée depuis pour la déposer) ne dit l'avoir
+//     déjà déposée (envoyé, envoi à vérifier, en attente de vérification) sans connaître la règle : jamais de double
+//     dépôt ; sauf si l'opticien a vérifié sur le portail qu'elle n'y est pas (« Pas déposée », lib/envoi-par-miya.ts),
+//     et seulement tant que cette mission n'est pas repartie depuis.
 // Rien d'autre n'y fait entrer une facture : une mission arrêtée, échouée, annulée ou en pause, une facture « préparée
 // sans envoyer », un accès absent laissent la facture à Miya (le motif le dit, pour le rapport du rattrapage).
 // Toutes les plateformes et mutuelles : aucun nom n'est écrit ici, tout vient des fiches de « La norme » et du dossier.
@@ -42,16 +43,26 @@ export const MISSION_EN_ROUTE = ["en_attente", "a_valider", "en_cours", "prise_e
 /** États d'envoi rendus par une mission qui dit avoir déposé la facture (preuve à vérifier) : jamais à redéposer. */
 const ENVOI_DIT = ["envoye", "envoi_a_verifier", "attente_verification"];
 
+const instant = (v: unknown) => { const t = typeof v === "string" && v ? new Date(v).getTime() : NaN; return Number.isNaN(t) ? null : t; };
+
 /**
  * L'opticien a vérifié sur le portail que la facture n'y est pas, alors que cette mission disait l'avoir déposée
- * (« Pas déposée », lib/envoi-par-miya.ts : `details.envoi_miya.verification`) : ce que la mission disait ne compte plus.
+ * (« Pas déposée », lib/envoi-par-miya.ts : `details.envoi_miya.pas_deposee[<mission>]` = date, et
+ * `details.envoi_miya.verification` pour la dernière) : ce que la mission disait ne compte plus. Seulement tant que la
+ * mission n'est pas repartie depuis (mise à jour après la vérification) : relancée, ce qu'elle dit ensuite compte de
+ * nouveau (jamais de double dépôt).
  */
-export function verifieePasDeposee(details: unknown, missionId: string | null | undefined): boolean {
-  const v = objet(objet(objet(details).envoi_miya).verification);
-  return v.resultat === "pas_deposee" && !!missionId && v.mission === missionId;
+export function verifieePasDeposee(details: unknown, m: { id: string; updated_at?: string | null; created_at?: string | null } | null | undefined): boolean {
+  if (!m?.id) return false;
+  const e = objet(objet(details).envoi_miya);
+  const v = objet(e.verification);
+  const le = texte(objet(e.pas_deposee)[m.id]) || (v.resultat === "pas_deposee" && v.mission === m.id ? texte(v.le) || "?" : "");
+  if (!le) return false;
+  const verifiee = instant(le), maj = instant(m.updated_at ?? m.created_at);
+  return !(verifiee !== null && maj !== null && maj > verifiee);
 }
-/** La mission dit avoir déposé la facture, et l'opticien ne l'a pas démentie. */
-const ditDeposee = (f: FactureAClasser, m: MissionDuDossier | null) => !!m && ENVOI_DIT.includes(texte(m.etat_envoi)) && !verifieePasDeposee(f.details, m.id);
+/** La mission dit avoir déposé la facture, et l'opticien ne l'a pas démentie depuis. */
+const ditDeposee = (f: FactureAClasser, m: MissionDuDossier | null) => !!m && ENVOI_DIT.includes(texte(m.etat_envoi)) && !verifieePasDeposee(f.details, m);
 
 /** Une facture telle que le passage la lit. */
 export type FactureAClasser = {
@@ -197,13 +208,34 @@ function derniereFacturation(f: FactureAClasser, missions: readonly MissionDuDos
     .sort((a, b) => texte(b.updated_at ?? b.created_at).localeCompare(texte(a.updated_at ?? a.created_at)))[0] ?? null;
 }
 
+/**
+ * Les missions de facturation qui ont pu déposer cette facture, les plus récentes d'abord : la sienne, et les
+ * facturations du dossier lancées depuis (relance, nouvelle mission pour la déposer) ; sans la sienne, toutes les
+ * facturations du dossier. Une date inconnue compte (prudence : jamais de double dépôt).
+ */
+export function facturationsDeLaFacture<T extends MissionDuDossier>(f: FactureAClasser, missions: readonly T[]): T[] {
+  const sienne = missionDeLaFacture(f, missions) as T | null;
+  const depuis = sienne ? instant(sienne.created_at) : null;
+  return missions.filter((m) => (sienne && m.id === sienne.id) || (m.dossier_id === f.dossier_id && memeMagasin(m, f) && estMissionFacturation(m)
+    && (depuis === null || (instant(m.created_at) ?? Infinity) >= depuis)))
+    .sort((a, b) => texte(b.updated_at ?? b.created_at).localeCompare(texte(a.updated_at ?? a.created_at)));
+}
+
+/**
+ * La mission de facturation la plus récente qui dit avoir déposé la facture sans démenti de l'opticien (la sienne ou
+ * une facturation lancée depuis), ou null. `filtre` : seulement certaines (le classement écarte celles qui portent la règle).
+ */
+export function depotDitPar<T extends MissionDuDossier>(f: FactureAClasser, missions: readonly T[], filtre: (m: T) => boolean = () => true): T | null {
+  return facturationsDeLaFacture(f, missions).find((m) => ditDeposee(f, m) && filtre(m)) ?? null;
+}
+
 /** Pourquoi une facture sans règle « opticien » reste à Miya (jamais « à déposer par vous »). */
 function motifMiya(f: FactureAClasser, missions: readonly MissionDuDossier[], organisme: Organisme | null): string {
   const sur = organisme ? ` sur ${organisme.nom}` : "";
   if (missionEnRoute(f, missions)) return `à Miya${sur} : une de ses missions est en route ou attend une réponse pour cette facture`;
+  if (depotDitPar(f, missions)) return `Miya dit l'avoir envoyée${sur} : envoi à vérifier, pas à déposer par vous`;
   const m = derniereFacturation(f, missions);
   if (m && missionSansEnvoi(m)) return `à envoyer par Miya${sur} : préparée sans envoyer (jamais à déposer par vous)`;
-  if (m && ditDeposee(f, m)) return `Miya dit l'avoir envoyée${sur} : envoi à vérifier, pas à déposer par vous`;
   if (m && ["echec", "annulee"].includes(m.statut)) return `à envoyer par Miya${sur} : sa mission s'est arrêtée, elle est à relancer (jamais à déposer par vous)`;
   return `à envoyer par Miya${sur} : aucune règle ne laisse ce portail à l'opticien`;
 }
@@ -223,9 +255,9 @@ export function decisionClassement(f: FactureAClasser, c: {
   if (missionsEnRoute(f, c.missions).some((m) => !missionPorteLaRegle(m, c.regle as ReglePortail))) {
     return { classer: false, motif: `une mission de Miya est en route pour cette facture sans connaître la règle de ${c.regle.plateforme} : rien n'est classé avant sa fin (pas de double dépôt)` };
   }
-  // La dernière mission de facturation (sans la règle) dit avoir déposé la facture : à vérifier, jamais à redéposer
-  const derniere = derniereFacturation(f, c.missions);
-  if (derniere && ditDeposee(f, derniere) && !missionPorteLaRegle(derniere, c.regle)) {
+  // Une mission de facturation de la facture (la sienne ou une lancée depuis, sans la règle) dit l'avoir déposée : à
+  // vérifier, jamais à redéposer
+  if (depotDitPar(f, c.missions, (m) => !missionPorteLaRegle(m, c.regle as ReglePortail))) {
     return { classer: false, motif: `Miya dit l'avoir déposée sur ${c.regle.plateforme} : envoi à vérifier, pas à déposer par vous (pas de double dépôt)` };
   }
   return { classer: true, plateforme: c.regle.plateforme, fiche: c.ficheRegle ?? null, raison: portailSansRobot(c.regle) ? "sans_robot" : "opticien" };

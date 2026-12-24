@@ -6,23 +6,26 @@
 // les plateformes ». Ce module dit, sans base, où elle en est (« À envoyer par Miya sur X », « Miya s'en occupe »,
 // « à vérifier », « accès à ajouter », « Préparée par Miya, pas encore envoyée »), si une mission arrêtée peut être
 // relancée automatiquement (une seule fois, panne passagère seulement), et les textes affichés ou écrits pour le robot.
-// Garde-fous : jamais de double dépôt (une mission qui dit avoir déposé n'est jamais relancée d'office), jamais de
+// Garde-fous : jamais de double dépôt (une mission de facturation de la facture qui dit avoir déposé, la sienne ou une
+// lancée depuis, n'est jamais relancée d'office ; « Pas déposée » ne vaut que jusqu'à sa prochaine exécution), jamais de
 // relance d'une mission arrêtée par l'opticien ou qui lui a passé la main, jamais pour un portail où l'opticien facture
 // lui-même ou que les robots ne passent pas (la règle « Qui facture sur le portail » laisse alors la facture au
-// classement), jamais quand le magasin a répondu « Je m'en occupe » pour l'envoi des factures. Le suivi du paiement ne
-// démarre qu'au dépôt (aucune échéance n'est posée ici).
+// classement), jamais quand le magasin, ou la vente, a répondu « Je m'en occupe » pour l'envoi des factures ; une
+// facture que le magasin envoie par télétransmission ou par e-mail n'est pas un dépôt sur le portail (rien ici). Le
+// suivi du paiement ne démarre qu'au dépôt (aucune échéance n'est posée ici).
 // Testé dans tests/envoi-par-miya.test.ts. Le côté base : lib/envoi-par-miya-serveur.ts.
 import { estMissionFacturation } from "./facture-logiciel";
 import { consigneEnvoiSeul } from "./double-facture";
 import {
-  missionDeLaFacture, missionSansEnvoi, missionsEnRoute, STATUTS_A_DEPOSER, verifieePasDeposee, type FactureAClasser, type MissionDuDossier, type Organisme,
+  depotDitPar, missionDeLaFacture, missionSansEnvoi, missionsEnRoute, STATUTS_A_DEPOSER, verifieePasDeposee, type FactureAClasser, type MissionDuDossier, type Organisme,
 } from "./classement-portail";
 import { regleeEnregistree } from "./fiche-dossier";
 import { accesDeLaFiche, siteNomme, type AccesConnu } from "./versions-action";
-import { operationsSurLeSite } from "./sites-dossier";
+import { mutuelleEnDirect, mutuelleParPlateforme, operationsSurLeSite } from "./sites-dossier";
 import { TRANSMISSION_PORTAIL_OPTICIEN } from "./facture-logiciel";
 import type { ReglePortail } from "./facturation-portail";
 import { BLOC_REPRISE, ENTETE_REPRISE } from "./reprise-mission";
+import { autorisationsDeLaVente } from "./robot-garde";
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 const texte = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -39,6 +42,8 @@ export type MissionEnvoi = MissionDuDossier & {
   reprise?: unknown;
   /** `donnees.gestes_faits` : les gestes qui engagent déjà faits pendant la mission. */
   gestes_faits?: unknown;
+  /** `donnees.vente.autorisations` : les choix de la vente (« Transmission à la mutuelle : Je m'en occupe »…). */
+  vente_autorisations?: unknown;
 };
 
 /** États d'envoi rendus par une mission qui dit avoir déposé la facture (la même liste que le classement). */
@@ -74,21 +79,46 @@ export type ContexteEtat = {
   organisme: Organisme | null;
   /** La règle « Qui facture sur le portail » du dossier : l'opticien facture lui-même, ou portail sans robots. */
   regle: ReglePortail | null;
-  /** Le magasin a répondu « Je m'en occupe » pour « Envoyer la facture à la mutuelle » : la facture n'est pas à Miya. */
+  /**
+   * « Je m'en occupe » pour « Envoyer la facture à la mutuelle », réglé pour le magasin ou pour cette vente
+   * (« Transmission à la mutuelle ») : la facture n'est pas à Miya.
+   */
   envoiParOpticien?: boolean;
   /**
-   * Le magasin a-t-il un accès utilisable au portail ? true : oui, ou pas besoin (envoi par e-mail, portail inconnu) ;
-   * false : à ajouter dans « Sites & accès » ; null : lecture impossible (rien n'est affirmé, pas de relance d'office).
+   * Le magasin envoie la facture de ce site autrement que sur le portail (télétransmission depuis son logiciel, e-mail :
+   * réponse « reglement » de sa fiche) : ce n'est pas un dépôt sur le portail, l'affichage d'avant reste (null).
+   */
+  horsPortail?: boolean;
+  /**
+   * Le magasin a-t-il un accès utilisable au portail ? true : oui ; false : à ajouter (ou à remettre en service) ;
+   * null : pas vérifiable (portail inconnu, mutuelle qui passe par une plateforme, lecture impossible) : rien n'est
+   * réclamé, pas de relance d'office.
    */
   acces: boolean | null;
+  /** Accès manquant : « absent » (à ajouter dans « Sites & accès »), « non_utilise » (réponse « Je ne l'utilise pas »). */
+  accesMotif?: MotifAcces | null;
 };
 
-/** La trace écrite sur la facture (`details.envoi_miya`) : relance automatique faite, vérification de l'opticien. */
+/** Pourquoi l'accès au portail manque. */
+export type MotifAcces = "absent" | "non_utilise";
+
+/**
+ * La trace écrite sur la facture (`details.envoi_miya`) : relance automatique faite, vérifications « Pas déposée » de
+ * l'opticien (`pas_deposee` : mission → date ; `verification` : la dernière).
+ */
 export type TraceEnvoi = {
   relance_auto?: { le: string; mission: string | null };
   verification?: { resultat: "pas_deposee"; le: string; mission: string | null };
+  pas_deposee?: Record<string, string>;
 };
 export const traceEnvoi = (details: unknown): TraceEnvoi => objet(objet(details).envoi_miya) as TraceEnvoi;
+
+/** Les détails de la facture après « Pas déposée » : la dernière vérification, et sa date pour cette mission. */
+export function detailsAvecPasDeposee(details: unknown, missionId: string, le: string): Record<string, unknown> {
+  const d = objet(details);
+  const trace = traceEnvoi(d);
+  return { ...d, envoi_miya: { ...trace, verification: { resultat: "pas_deposee", le, mission: missionId }, pas_deposee: { ...objet(trace.pas_deposee), [missionId]: le } } };
+}
 
 /**
  * La facture est-elle laissée à Miya (pas encore envoyée, pas à déposer par l'opticien) ? Émise (ni brouillon, ni
@@ -113,17 +143,34 @@ export function derniereFacturation(f: FactureAClasser, missions: readonly Missi
   return sienne ?? plusRecente;
 }
 
-/** La mission dit-elle avoir déposé la facture (et l'opticien ne l'a pas démentie) ? */
+/** La mission dit-elle avoir déposé la facture (et l'opticien ne l'a pas démentie depuis sa dernière exécution) ? */
 export function ditDeposee(m: MissionEnvoi | null, details: unknown): boolean {
-  return !!m && ENVOI_DIT.includes(texte(m.etat_envoi)) && !verifieePasDeposee(details, m.id);
+  return !!m && ENVOI_DIT.includes(texte(m.etat_envoi)) && !verifieePasDeposee(details, m);
+}
+
+/**
+ * La mission de facturation qui dit avoir déposé la facture, sans démenti de l'opticien : la sienne ou une facturation
+ * du dossier lancée depuis, la plus récente d'abord (la même règle que le classement : jamais de double dépôt).
+ */
+export const depotDit = (f: FactureAClasser, missions: readonly MissionEnvoi[]): MissionEnvoi | null => depotDitPar(f, missions);
+
+/**
+ * « Je m'en occupe » pour l'envoi de la facture, choisi pour cette vente (« Transmission à la mutuelle »), dans les
+ * choix figés du dossier (`champs.vente.autorisations`) ou dans une mission de facturation du dossier.
+ */
+export function venteGardeLEnvoi(champsVente: unknown, missions: readonly MissionEnvoi[]): boolean {
+  const jamais = (vente: unknown) => autorisationsDeLaVente({ vente })["auto.envoi_facture"] === "jamais";
+  return jamais(champsVente) || missions.some((m) => estMissionFacturation(m) && jamais({ autorisations: m.vente_autorisations }));
 }
 
 const sur = (portail: string | null) => (portail ? ` sur ${portail}` : "");
 
 /** La pastille « À envoyer par Miya sur X ». */
 export const libelleAEnvoyer = (portail: string | null) => `À envoyer par Miya${sur(portail)}`;
-/** Le titre de la tâche « accès à ajouter » (une seule par portail et par dossier). */
+/** Le titre de la tâche « accès à ajouter » (une seule par portail pour le magasin). */
 export const titreAccesManquant = (portail: string) => `Ajouter l'accès ${portail} dans Sites & accès`;
+/** Le titre de la tâche quand l'accès existe mais que le magasin a répondu « Je ne l'utilise pas » pour ce site. */
+export const titreAccesNonUtilise = (portail: string) => `Remettre en service l'accès ${portail} (réponse « Je ne l'utilise pas »)`;
 /** Le titre de la tâche de vérification (une seule par facture). */
 export const titreVerification = (numero: string, portail: string | null) =>
   `Vérifier${portail ? ` sur ${portail}` : ""} que la facture n° ${numero} est bien déposée`;
@@ -141,18 +188,20 @@ export const notePasDeposee = (numero: string, portail: string | null) =>
  * Où en est l'envoi d'une facture, ou null quand elle n'est pas laissée à Miya (déjà envoyée, à déposer par
  * l'opticien, annulée, payée…) : l'affichage d'avant reste.
  * Ordre : une mission au travail (« Miya s'en occupe ») ; une mission arrêtée qui attend l'opticien (« Miya attend
- * votre réponse sur le dossier ») ; une mission qui dit avoir déposé (« à vérifier », jamais de redépôt) ; accès
- * manquant ; « Préparer sans envoyer » ; sinon « À envoyer par Miya sur X ».
- * Portail réglé « l'opticien facture lui-même » ou sans robots, ou « Je m'en occupe » pour l'envoi des factures : la
- * facture n'est pas à Miya. Seuls « Miya attend votre réponse » (le classement attend « C'est réglé ») et « à
- * vérifier » (pas de double dépôt) se montrent ; sinon null (le classement, ou l'opticien, s'en charge).
+ * votre réponse sur le dossier ») ; une mission de facturation de la facture (la sienne ou une lancée depuis) qui dit
+ * avoir déposé (« à vérifier », jamais de redépôt) ; accès manquant ; « Préparer sans envoyer » ; sinon « À envoyer
+ * par Miya sur X ».
+ * Portail réglé « l'opticien facture lui-même » ou sans robots, ou « Je m'en occupe » pour l'envoi des factures (magasin
+ * ou vente) : la facture n'est pas à Miya. Seuls « Miya attend votre réponse » (le classement attend « C'est réglé ») et
+ * « à vérifier » (pas de double dépôt) se montrent ; sinon null (le classement, ou l'opticien, s'en charge).
+ * Facture de ce site envoyée par télétransmission ou par e-mail (réponse du magasin) : pas un dépôt sur le portail, null.
  */
 export function etatEnvoi(f: FactureAClasser, c: ContexteEtat): EtatEnvoi | null {
-  if (!factureLaisseeAMiya(f)) return null;
+  if (!factureLaisseeAMiya(f) || c.horsPortail) return null;
   const portail = c.organisme?.nom?.trim() || null;
   const n = f.numero;
-  const base = { portail };
   const pasAMiya = !!c.regle || !!c.envoiParOpticien;
+  const base = { portail };
   const enRoute = missionsEnRoute(f, c.missions) as MissionEnvoi[];
   const auTravail = enRoute.find((m) => MISSION_AU_TRAVAIL.includes(m.statut));
   const attend = auTravail ? null : enRoute[0] ?? null;
@@ -169,23 +218,31 @@ export function etatEnvoi(f: FactureAClasser, c: ContexteEtat): EtatEnvoi | null
         : "Miya attend votre réponse sur le dossier.",
       action: `Miya attend votre réponse sur le dossier pour la facture n° ${n}.` };
   }
-  // Une mission qui dit avoir déposé : à vérifier, même quand le portail est celui de l'opticien (jamais de double dépôt)
-  if (!auTravail && ditDeposee(derniere, f.details)) {
-    return { ...base, cas: "a_verifier", mission: derniere, bouton: null,
+  // Une mission de facturation de la facture (la sienne, ou une lancée depuis) qui dit avoir déposé : à vérifier, même
+  // quand le portail est celui de l'opticien, même si une autre facturation a échoué depuis (jamais de double dépôt)
+  const deposee = auTravail ? null : depotDit(f, c.missions);
+  if (deposee) {
+    return { ...base, cas: "a_verifier", mission: deposee, bouton: null,
       libelle: `Miya dit l'avoir déposée${sur(portail)} : à vérifier`,
       detail: `Vérifiez${portail ? ` sur ${portail}` : " sur le portail"} que la facture est bien déposée : Miya ne la redépose jamais d'elle-même.`,
       action: `${titreVerification(n, portail)}.` };
   }
   if (pasAMiya || auTravail) return null;
   if (c.acces === false && portail) {
-    return { ...base, cas: "acces_manquant", mission: derniere, bouton: null, libelle: `${libelleAEnvoyer(portail)} : accès à ajouter`,
-      detail: `Ajoutez l'accès ${portail} dans « Sites & accès » : Miya enverra ensuite la facture elle-même.`,
-      action: `Ajouter l'accès ${portail} dans « Sites & accès » pour la facture n° ${n}.` };
+    const nonUtilise = c.accesMotif === "non_utilise";
+    return { ...base, cas: "acces_manquant", mission: derniere, bouton: null,
+      libelle: `${libelleAEnvoyer(portail)} : ${nonUtilise ? "accès indiqué non utilisé" : "accès à ajouter"}`,
+      detail: nonUtilise
+        ? `Votre accès ${portail} est indiqué « Je ne l'utilise pas » : changez cette réponse dans « Mes outils » (ou vérifiez l'accès dans « Sites & accès »). Miya enverra ensuite la facture elle-même.`
+        : `Ajoutez l'accès ${portail} dans « Sites & accès » : Miya enverra ensuite la facture elle-même.`,
+      action: nonUtilise
+        ? `Remettre en service l'accès ${portail} pour la facture n° ${n}.`
+        : `Ajouter l'accès ${portail} dans « Sites & accès » pour la facture n° ${n}.` };
   }
   if (derniere && derniere.statut === "terminee" && missionSansEnvoi(derniere) && !Object.keys(objet(derniere.envoi_accorde)).length) {
     return { ...base, cas: "preparee", mission: derniere, bouton: "envoyer", libelle: "Préparée par Miya, pas encore envoyée",
-      detail: "Vous avez demandé de vérifier avant l'envoi : cliquez sur « Envoyer » quand c'est bon.",
-      action: `Miya doit envoyer la facture n° ${n}${sur(portail)} : elle est préparée, cliquez sur « Envoyer ».` };
+      detail: "Vous avez demandé de vérifier avant l'envoi : cliquez sur « C’est bon, envoyer » quand tout est juste.",
+      action: `Facture n° ${n} préparée par Miya : cliquez sur « C’est bon, envoyer ».` };
   }
   const reglee = derniere ? regleeEnregistree(derniere.reglee, derniere.updated_at ?? null) : null;
   return { ...base, cas: "a_envoyer", mission: derniere, bouton: "relancer", libelle: libelleAEnvoyer(portail),
@@ -200,35 +257,68 @@ export function etatEnvoi(f: FactureAClasser, c: ContexteEtat): EtatEnvoi | null
 // ---------------------------------------------------------------- Accès au portail
 
 /**
- * Le magasin a-t-il un accès utilisable au portail où la facture se dépose ? Seulement l'existence d'un accès (nom,
- * type, adresse), jamais un identifiant. Pas besoin d'accès (true) : portail inconnu, ou le magasin envoie la facture
- * de ce site par e-mail ou par télétransmission (réponse « reglement » de sa fiche). Un accès « Je ne l'utilise pas »
- * n'est pas utilisable (marquerNonUtilises l'a marqué).
+ * Le magasin envoie-t-il la facture de ce site autrement qu'en la déposant sur le portail (télétransmission depuis son
+ * logiciel, e-mail : réponse « reglement » de sa fiche) ?
  */
-export function accesPourPortail(liste: readonly AccesConnu[] | null, organisme: Organisme | null, reponses: Readonly<Record<string, string>> = {}): boolean | null {
-  if (!organisme || !siteNomme(organisme.nom)) return true;
-  if (!operationsSurLeSite(reponses, organisme.nom).surLeSite.includes("facture")) return true;
-  if (!liste) return null;
+export const factureHorsPortail = (organisme: Organisme | null, reponses: Readonly<Record<string, string>> = {}): boolean =>
+  !!organisme && siteNomme(organisme.nom) && !operationsSurLeSite(reponses, organisme.nom).surLeSite.includes("facture");
+
+/**
+ * Le magasin a-t-il un accès utilisable au portail où la facture se dépose ? Seulement l'existence d'un accès (nom,
+ * type, adresse), jamais un identifiant. Un accès « Je ne l'utilise pas » n'est pas utilisable (marquerNonUtilises l'a
+ * marqué) : motif « non_utilise ». Rien n'est affirmé ni réclamé (null) : portail inconnu, lecture impossible, ou
+ * mutuelle dont le magasin n'a pas dit qu'elle passe « Par son site, en direct » (elle passe peut-être par une
+ * plateforme : la même règle que accesDesSitesDuDossier). Pas besoin d'accès (true) : facture envoyée par e-mail ou
+ * par télétransmission.
+ */
+export function accesDuPortail(liste: readonly AccesConnu[] | null, organisme: Organisme | null, reponses: Readonly<Record<string, string>> = {}): { acces: boolean | null; motif: MotifAcces | null } {
+  if (!organisme || !siteNomme(organisme.nom)) return { acces: null, motif: null };
+  if (factureHorsPortail(organisme, reponses)) return { acces: true, motif: null };
+  if (!liste) return { acces: null, motif: null };
   const sites = liste.filter((a) => a.type !== "logiciel" && a.type !== "email");
-  return accesDeLaFiche(sites, { cle: organisme.fiche, nom: organisme.nom }).some((a) => !a.indisponible);
+  const trouves = accesDeLaFiche(sites, { cle: organisme.fiche, nom: organisme.nom });
+  if (trouves.some((a) => !a.indisponible)) return { acces: true, motif: null };
+  if (organisme.genre === "mutuelle" && (mutuelleParPlateforme(organisme.nom, reponses) || (!trouves.length && !mutuelleEnDirect(organisme.nom, reponses)))) {
+    return { acces: null, motif: null };
+  }
+  return { acces: false, motif: trouves.length ? "non_utilise" : "absent" };
 }
+
+/** accesDuPortail, sans le motif. */
+export const accesPourPortail = (liste: readonly AccesConnu[] | null, organisme: Organisme | null, reponses: Readonly<Record<string, string>> = {}): boolean | null =>
+  accesDuPortail(liste, organisme, reponses).acces;
 
 // ---------------------------------------------------------------- Relance automatique
 
-/** Ce qui ne se règle pas seul : CAPTCHA, accès, identifiants, sécurité, budget, refus, vérification à faire. */
+/**
+ * Ce qui ne se règle pas seul : CAPTCHA, accès, identifiants, sécurité, budget, refus, vérification à faire, facture
+ * peut-être déjà sur le portail (« a déjà été déposée », « existe déjà », « doublon »…), motif du dossier (adhérent,
+ * bénéficiaire, droits, conditions de prise en charge).
+ */
 const BLOQUANT = new RegExp([
   "captcha", "anti-?robot", "robot (?:d[ée]tect|bloqu)", "identifiant", "mot de passe", "authentif",
   "acc[èe]s (?:manquant|refus|introuvable|absent|bloqu|interdit|non autoris|au compte)", "(?:ajoutez l|pas d|aucun|sans l?)\\W{0,2}acc[èe]s(?![a-z])",
   "s[ée]curit[ée]", "budget", "plafond", "cr[ée]dit", "service miya", "refus(?:é|ée|és|ées|e|ent)?(?![a-z])", "rejet",
-  "interdit", "non autoris", "v[ée]rifie[zr]", "d[ée]j[àa] (?:envoy|d[ée]pos|factur)", "je m.en occupe", "nombre d.[ée]tapes",
+  "interdit", "non autoris", "v[ée]rifie[zr]", "je m.en occupe", "nombre d.[ée]tapes",
+  "d[ée]j[àa]\\s+(?:[ée]t[ée]\\s+)?(?:envoy|d[ée]pos|factur|transmi|pr[ée]sent|enregistr|saisi|cr[ée]|t[ée]l[ée]transmi)",
+  "existe(?:nt)?\\s+d[ée]j[àa]", "doublon", "d[ée]j[àa]\\s+(?:sur|dans)\\s+(?:le|la|ce|cette)\\s+(?:portail|plateforme|site)",
+  "adh[ée]rent", "b[ée]n[ée]ficiaire", "droits", "conditions", "inconnu",
+  // L'opticien en cause (arrêt demandé, réponse attendue) : jamais une panne
+  "opticien",
 ].join("|"), "i");
 
-/** Une panne passagère : site indisponible, délai dépassé, coupure réseau, robot arrêté ou redémarré en chemin. */
+/**
+ * Une panne passagère : site indisponible, délai dépassé, coupure réseau, robot arrêté ou redémarré en chemin. Pas un
+ * motif du dossier : « tiers payant indisponible », « réseau de soins », « ne répond pas aux conditions » n'en sont pas.
+ */
 const PASSAGERE = new RegExp([
-  "indisponible", "maintenance", "ne r[ée]pond (?:pas|plus)", "hors service", "surcharg", "erreur (?:serveur|interne|5\\d\\d)",
+  "(?:site|portail|plateforme|serveur|service|page|application|espace)\\b[^.;:]{0,40}\\bindisponible",
+  "(?:temporairement|momentan[ée]ment)\\s+indisponible", "indisponible pour maintenance",
+  "maintenance", "ne r[ée]pond (?:pas|plus)(?!\\s+(?:aux?\\s|à\\s+(?:la|l['’]|ce|cette|votre|vos|ses)\\b))", "hors service", "surcharg", "erreur (?:serveur|interne|5\\d\\d)",
   "(?:erreur|error|code|http|statut)\\s*:?\\s*50[0234]\\b", "bad gateway", "service unavailable", "time ?out", "timed out", "d[ée]lai (?:d[ée]pass|expir|d.attente)",
-  "net::err", "econn(?:reset|refused|aborted)", "enotfound", "eai_again", "socket hang up", "fetch failed", "network",
-  "r[ée]seau", "connexion (?:perdue|interrompue|coup[ée]e)", "coupure", "navigation (?:failed|interrompue)",
+  "net::err", "econn(?:reset|refused|aborted)", "enotfound", "eai_again", "socket hang up", "fetch failed", "network (?:error|issue|changed)",
+  "(?:erreur|coupure|panne|probl[èe]me|perte)\\s+(?:de\\s+|du\\s+)?r[ée]seau", "r[ée]seau\\s+(?:indisponible|coup[ée]|instable|interrompu)",
+  "connexion (?:perdue|interrompue|coup[ée]e)", "coupure", "navigation (?:failed|interrompue)",
   "target (?:page|closed)", "browser has been closed", "context (?:was destroyed|closed)", "has been closed",
   "red[ée]marr", "robot (?:arr[êe]t|coup|interrompu|relanc)",
 ].join("|"), "i");
@@ -259,16 +349,22 @@ export type DecisionRelance = { relancer: true; mission: MissionEnvoi } | { rela
  * (`details.envoi_miya.relance_auto`, ou la trace sur la mission), seulement pour sa mission de facturation en ÉCHEC
  * pour une raison passagère (causePassagere), facture toujours « à envoyer par Miya » (état « a_envoyer » : aucune
  * mission en route, rien à vérifier ; accès au portail présent et lu), jamais une mission arrêtée ou dite réglée par l'opticien, jamais
- * quand un envoi a peut-être abouti (vérification demandée, geste d'envoi déjà fait).
+ * quand un envoi a peut-être abouti (vérification demandée, geste d'envoi déjà fait), jamais une facture que l'opticien a
+ * vérifiée « Pas déposée » (une mission disait l'avoir déposée : elle repart seulement à sa demande, « Relancer l'envoi »).
  */
 export function relanceAutomatique(f: FactureAClasser, etat: EtatEnvoi | null, c: Pick<ContexteEtat, "acces">): DecisionRelance {
   if (!etat) return { relancer: false, raison: "facture qui n'est pas à envoyer par Miya" };
   if (etat.cas !== "a_envoyer") return { relancer: false, raison: `état « ${etat.libelle} »` };
-  // Accès au portail illisible : rien n'est affirmé, pas de relance d'office (l'opticien peut toujours relancer)
+  // Accès au portail pas vérifié (portail inconnu, illisible) : rien n'est affirmé, pas de relance d'office
+  // (l'opticien peut toujours relancer)
   if (c.acces !== true) return { relancer: false, raison: "accès au portail pas vérifié" };
   const m = etat.mission;
   if (!m) return { relancer: false, raison: "aucune mission de facturation à relancer" };
-  if (traceEnvoi(f.details).relance_auto) return { relancer: false, raison: "déjà relancée une fois automatiquement" };
+  const trace = traceEnvoi(f.details);
+  if (trace.relance_auto) return { relancer: false, raison: "déjà relancée une fois automatiquement" };
+  if (trace.verification || Object.keys(objet(trace.pas_deposee)).length) {
+    return { relancer: false, raison: "vérifiée « Pas déposée » par l'opticien : relance seulement à sa demande" };
+  }
   if (objet(m.relance_envoi).auto === true) return { relancer: false, raison: "sa mission a déjà été relancée automatiquement" };
   if (m.statut !== "echec") return { relancer: false, raison: m.statut === "annulee" ? "mission arrêtée par l'opticien" : `mission « ${m.statut} »` };
   if (regleeEnregistree(m.reglee, m.updated_at ?? null)?.par === "opticien") return { relancer: false, raison: "mission réglée par l'opticien" };

@@ -3,8 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  accesPourPortail, causePassagere, consigneDepot, donneesAvecRelance, ENTETE_ENVOI_SEUL, etatEnvoi, factureLaisseeAMiya,
-  instructionsAvecDepot, relanceAutomatique, titreAccesManquant, titreVerification, type ContexteEtat, type MissionEnvoi,
+  accesDuPortail, accesPourPortail, causePassagere, consigneDepot, detailsAvecPasDeposee, donneesAvecRelance, ENTETE_ENVOI_SEUL, etatEnvoi,
+  factureHorsPortail, factureLaisseeAMiya, instructionsAvecDepot, relanceAutomatique, titreAccesManquant, titreVerification, venteGardeLEnvoi,
+  type ContexteEtat, type MissionEnvoi,
 } from "../lib/envoi-par-miya";
 import { decisionClassement, type FactureAClasser } from "../lib/classement-portail";
 import { BLOC_REPRISE } from "../lib/reprise-mission";
@@ -122,11 +123,60 @@ test("accès au portail : par la fiche, le nom ou l'adresse ; « Je ne l'utilise
   assert.equal(accesPourPortail([{ id: "a1", nom: "Plateforme Alpha", type: "plateforme", indisponible: true }], org), false);
   assert.equal(accesPourPortail([{ id: "a1", nom: "Plateforme Alpha", type: "logiciel" }], org), false);
   assert.equal(accesPourPortail(null, org), null);
-  // Pas besoin d'accès : facture envoyée par e-mail ou par télétransmission, portail inconnu
+  // Pas besoin d'accès : facture envoyée par e-mail ou par télétransmission
   assert.equal(accesPourPortail([], org, { "plateforme-plateforme-alpha.reglement": "Par e-mail" }), true);
   assert.equal(accesPourPortail([], org, { "plateforme-plateforme-alpha.reglement": "Télétransmission depuis mon logiciel" }), true);
-  assert.equal(accesPourPortail([], null), true);
-  assert.equal(accesPourPortail([], { nom: "Je ne sais pas", fiche: null, genre: "mutuelle" }), true);
+  // Portail inconnu : rien n'est affirmé ni réclamé (pas de relance d'office)
+  assert.equal(accesPourPortail([], null), null);
+  assert.equal(accesPourPortail([], { nom: "Je ne sais pas", fiche: null, genre: "mutuelle" }), null);
+  // « Je ne l'utilise pas » : l'accès existe, le motif le dit
+  assert.deepEqual(accesDuPortail([{ id: "a1", nom: "Plateforme Alpha", type: "plateforme", indisponible: true }], org), { acces: false, motif: "non_utilise" });
+  assert.deepEqual(accesDuPortail([], org), { acces: false, motif: "absent" });
+});
+
+test("accès d'une mutuelle : réclamé seulement si elle passe « Par son site, en direct » (comme les sites du dossier)", () => {
+  const mut = { nom: "Mutuelle Une", fiche: "m:ma", genre: "mutuelle" as const };
+  // Pas de réponse, ou « Par une plateforme » / « Selon la carte du client » : elle passe peut-être par une plateforme
+  assert.equal(accesPourPortail([], mut), null);
+  assert.equal(accesPourPortail([], mut, { "plateforme-mutuelle-une.passage": "Par une plateforme" }), null);
+  assert.equal(accesPourPortail([], mut, { "plateforme-mutuelle-une.passage": "Selon la carte du client" }), null);
+  // « Par son site, en direct » sans accès : à ajouter ; avec son accès : oui
+  assert.equal(accesPourPortail([], mut, { "plateforme-mutuelle-une.passage": "Par son site, en direct" }), false);
+  assert.equal(accesPourPortail([{ id: "a1", nom: "Mutuelle Une", type: "mutuelle" }], mut), true);
+  // Rien d'affirmé : ni « accès à ajouter », ni relance d'office ; le bouton reste
+  const e = etatEnvoi(facture(), ctx({ organisme: mut, acces: null }));
+  assert.equal(e?.cas, "a_envoyer");
+  assert.equal(relanceAutomatique(facture(), e, { acces: null }).relancer, false);
+});
+
+test("facture de ce site envoyée par télétransmission ou par e-mail : pas « À envoyer par Miya sur X », pas de relance", () => {
+  const org = { nom: "Plateforme Alpha", fiche: "p:pa", genre: "plateforme" as const };
+  const tele = { "plateforme-plateforme-alpha.reglement": "Par télétransmission depuis mon logiciel" };
+  assert.equal(factureHorsPortail(org, tele), true);
+  assert.equal(factureHorsPortail(org, { "plateforme-plateforme-alpha.reglement": "Par e-mail" }), true);
+  assert.equal(factureHorsPortail(org, {}), false);
+  assert.equal(factureHorsPortail(null, tele), false);
+  const e = etatEnvoi(facture(), ctx({ horsPortail: true, missions: [mission({ erreur: "Timeout" })] }));
+  assert.equal(e, null);
+  assert.equal(relanceAutomatique(facture(), e, { acces: true }).relancer, false);
+});
+
+test("« Je m'en occupe » pour la transmission à la mutuelle, choisi pour cette vente : la facture n'est pas à Miya", () => {
+  const jamais = { autorisations: [{ operation: "auto.envoi_facture", decision: "jamais" }] };
+  assert.equal(venteGardeLEnvoi(jamais, []), true);
+  assert.equal(venteGardeLEnvoi({ autorisations: [{ operation: "auto.envoi_facture", decision: "seule" }] }, []), false);
+  assert.equal(venteGardeLEnvoi(undefined, [mission({ vente_autorisations: jamais.autorisations })]), true);
+  // Une autre mission (pas une facturation) ne compte pas
+  assert.equal(venteGardeLEnvoi(undefined, [mission({ savoir_faire_id: PARCOURS.vente_pec, titre: "Demande de prise en charge", vente_autorisations: jamais.autorisations })]), false);
+  assert.equal(etatEnvoi(facture(), ctx({ envoiParOpticien: venteGardeLEnvoi(jamais, []) })), null);
+});
+
+test("« Je ne l'utilise pas » pour le portail : la réponse à changer, pas un accès à ajouter", () => {
+  const e = etatEnvoi(facture(), ctx({ acces: false, accesMotif: "non_utilise" }));
+  assert.equal(e?.cas, "acces_manquant");
+  assert.equal(e?.libelle, "À envoyer par Miya sur Plateforme Alpha : accès indiqué non utilisé");
+  assert.match(e?.detail ?? "", /« Je ne l'utilise pas » : changez cette réponse dans « Mes outils »/);
+  assert.doesNotMatch(e?.detail ?? "", /Ajoutez l'accès/);
 });
 
 test("préparée sans envoyer : « Préparée par Miya, pas encore envoyée » avec « Envoyer », pas de relance", () => {
@@ -258,4 +308,108 @@ test("« Prochaine action » du dossier : « Miya doit envoyer la facture n° �
   assert.equal(prochaineAction({ envoiMiya: acces?.action }).texte, "Ajouter l'accès Plateforme Alpha dans « Sites & accès » pour la facture n° F-900.");
   const verif = etatEnvoi(facture(), ctx({ missions: [mission({ statut: "terminee", etat_envoi: "envoye" })] }));
   assert.equal(prochaineAction({ envoiMiya: verif?.action }).texte, "Vérifier sur Plateforme Alpha que la facture n° F-900 est bien déposée.");
+});
+
+test("« Pas déposée » puis relancée : si elle dit de nouveau avoir déposé, c'est de nouveau à vérifier (jamais de double dépôt)", () => {
+  // Vérifiée « Pas déposée » le 2 décembre pour m1, qui disait avoir déposé le 1er
+  const f = facture(detailsAvecPasDeposee({ source: "logiciel", envoi_mutuelle: "a_faire", mission_id: "m1" }, "m1", "2026-12-02T10:00:00Z"));
+  const avant = mission({ statut: "echec", etat_envoi: "envoi_a_verifier", erreur: "Timeout 30000ms exceeded" });
+  const e = etatEnvoi(f, ctx({ missions: [avant] }));
+  assert.equal(e?.cas, "a_envoyer");
+  // Jamais de relance d'office après « Pas déposée » : seulement à la demande de l'opticien
+  assert.equal(relanceAutomatique(f, e, { acces: true }).relancer, false);
+  // Relancée (même mission, même id) : elle a tourné depuis la vérification et dit de nouveau avoir déposé
+  const termine = mission({ statut: "terminee", etat_envoi: "envoye", updated_at: "2026-12-05T09:00:00Z", relance_envoi: { par: "opticien", le: "2026-12-03T10:00:00Z" } });
+  const apres = etatEnvoi(f, ctx({ missions: [termine] }));
+  assert.equal(apres?.cas, "a_verifier");
+  assert.equal(apres?.bouton, null);
+  const echec = mission({ statut: "echec", etat_envoi: "envoi_a_verifier", resume: "Délai dépassé sur la page de confirmation", updated_at: "2026-12-05T09:00:00Z" });
+  const e2 = etatEnvoi(f, ctx({ missions: [echec] }));
+  assert.equal(e2?.cas, "a_verifier");
+  assert.equal(relanceAutomatique(f, e2, { acces: true }).relancer, false);
+  // Le classement aussi : ce nouveau dépôt annoncé bloque l'entrée dans la liste de l'opticien
+  const regle = { plateforme: "Plateforme Alpha", noms: ["Plateforme Alpha"], qui: "opticien" } as never;
+  assert.equal(decisionClassement(f, { missions: [avant], regle }).classer, true);
+  assert.equal(decisionClassement(f, { missions: [termine], regle }).classer, false);
+  // Deux missions démenties : chacune garde sa vérification (la seconde n'efface pas la première)
+  const deux = detailsAvecPasDeposee(f.details, "m2", "2026-12-06T10:00:00Z");
+  const m2 = mission({ id: "m2", statut: "terminee", etat_envoi: "envoye", created_at: "2026-12-04T08:00:00Z", updated_at: "2026-12-04T09:00:00Z" });
+  const vieille = mission({ statut: "terminee", etat_envoi: "envoye", updated_at: "2026-12-01T09:00:00Z" });
+  assert.equal(etatEnvoi(facture(deux), ctx({ missions: [vieille, m2] }))?.cas, "a_envoyer");
+});
+
+test("la sienne dit avoir déposé, une facturation lancée depuis échoue : toujours à vérifier, jamais relancée", () => {
+  const m1 = mission({ statut: "terminee", etat_envoi: "envoye", updated_at: "2026-12-01T09:00:00Z" });
+  const m2 = mission({ id: "m2", statut: "echec", erreur: "Timeout", created_at: "2026-12-02T08:00:00Z", updated_at: "2026-12-02T09:00:00Z" });
+  const e = etatEnvoi(facture(), ctx({ missions: [m1, m2] }));
+  assert.equal(e?.cas, "a_verifier");
+  assert.equal(e?.mission?.id, "m1");
+  assert.equal(relanceAutomatique(facture(), e, { acces: true }).relancer, false);
+  // Une facturation plus récente qui dit avoir déposé, la sienne qui n'a rien dit : à vérifier aussi
+  const m1Rien = mission({ statut: "terminee", updated_at: "2026-12-01T09:00:00Z" });
+  const m2Dit = mission({ id: "m2", statut: "echec", etat_envoi: "envoi_a_verifier", created_at: "2026-12-02T08:00:00Z", updated_at: "2026-12-02T09:00:00Z" });
+  assert.equal(etatEnvoi(facture(), ctx({ missions: [m1Rien, m2Dit] }))?.mission?.id, "m2");
+  // Une facturation plus ancienne que la sienne (une autre vente) ne compte pas
+  const ancienne = mission({ id: "m0", statut: "terminee", etat_envoi: "envoye", created_at: "2026-11-01T08:00:00Z", updated_at: "2026-11-01T09:00:00Z" });
+  assert.equal(etatEnvoi(facture(), ctx({ missions: [ancienne, m1Rien] }))?.cas, "a_envoyer");
+  // Le classement suit la même règle
+  const regle = { plateforme: "Plateforme Alpha", noms: ["Plateforme Alpha"], qui: "opticien" } as never;
+  assert.equal(decisionClassement(facture(), { missions: [m1Rien, m2Dit], regle }).classer, false);
+});
+
+test("cause passagère : une facture peut-être déjà sur le portail, ou un motif du dossier, n'en est jamais une", () => {
+  const passe = (erreur: string) => causePassagere({ statut: "echec", erreur });
+  for (const t of [
+    "La facture a déjà été déposée sur le portail ; la page de confirmation n'a pas répondu (timeout).",
+    "La facture existe déjà sur Plateforme Alpha. Délai dépassé à la fermeture.",
+    "Doublon : facture déjà transmise. Erreur 503.",
+    "La facture a déjà été envoyée, timeout",
+    "Facture déjà présente sur le portail, puis coupure",
+    "L'opticien n'est pas adhérent au réseau de soins pour ce bénéficiaire.",
+    "Tiers payant indisponible pour ce bénéficiaire.",
+    "Droits du bénéficiaire indisponibles sur ce contrat.",
+    "La demande ne répond pas aux conditions de prise en charge.",
+    "Réseau de soins non reconnu",
+    "Robot arrêté : l'opticien a demandé l'arrêt.",
+    "Délai d'attente de la réponse de l'opticien dépassé.",
+    "Le patient est inconnu de la mutuelle ; navigation interrompue",
+  ]) assert.equal(passe(t), false, t);
+  // Les vraies pannes restent passagères
+  for (const t of [
+    "Le site est temporairement indisponible",
+    "Le portail Plateforme Alpha est indisponible",
+    "Le site ne répond pas",
+    "Erreur réseau pendant le chargement",
+    "Coupure réseau pendant l'envoi",
+    "net::ERR_NETWORK_CHANGED",
+  ]) assert.equal(passe(t), true, t);
+});
+
+test("préparée sans envoyer : « Prochaine action » courte, avec le libellé exact du bouton", async () => {
+  const { prochaineAction } = await import("../lib/fiche-dossier");
+  const e = etatEnvoi(facture({}, { numero: "F-949" }), ctx({ missions: [mission({ statut: "terminee", sans_envoi: true })], organisme: { nom: "Plateforme au nom assez long", fiche: null, genre: "plateforme" } }));
+  assert.equal(e?.cas, "preparee");
+  assert.ok((e?.action ?? "").length <= 90, e?.action);
+  assert.equal(prochaineAction({ envoiMiya: e?.action }).texte, "Facture n° F-949 préparée par Miya : cliquez sur « C’est bon, envoyer ».");
+  assert.match(e?.detail ?? "", /« C’est bon, envoyer »/);
+});
+
+test("« Envoyer » après « Préparer sans envoyer » : bloqué si une autre facturation du dossier dit avoir déposé", async () => {
+  const { evaluerEnvoi } = await import("../lib/envoi-apres-preparation");
+  const parametres = { connaissances: { "auto.facture": { valeur: "Miya prépare, je valide" }, "auto.envoi_facture": { valeur: "Miya prépare, je valide" } } };
+  const m = { id: "m1", statut: "terminee", type: "executer_savoir_faire", titre: "Facturation", dossier_id: "d1", updated_at: "2026-12-20T10:00:00Z",
+    instructions: "Procédure", donnees: { savoir_faire_id: PARCOURS.facturer, sans_envoi: true }, resultat: { succes: true, numero: "F-900", etat_envoi: "prepare" } };
+  const autre = (statut: string, etat_envoi: string) => ({ id: "m2", type: "executer_savoir_faire", statut, titre: "Facturation", donnees: { savoir_faire_id: PARCOURS.facturer }, resultat: { etat_envoi } });
+  const c = { parametres, autonomie: null, pecs: [], facturesEmises: 1, facturesBrouillon: [], envoiSeul: "F-900" };
+  assert.equal(evaluerEnvoi(m, { ...c, missionsDossier: [] }).cas, "pret");
+  for (const [statut, etat] of [["terminee", "envoi_a_verifier"], ["echec", "envoi_a_verifier"], ["terminee", "attente_verification"], ["echec", "envoye"]]) {
+    const r = evaluerEnvoi(m, { ...c, missionsDossier: [autre(statut, etat)] });
+    assert.equal(r.cas, "bloque", `${statut} ${etat}`);
+    assert.match(r.cas === "bloque" ? r.raison : "", /dit avoir déjà déposé la facture/);
+  }
+  // Démentie par l'opticien (« Pas déposée ») : elle ne bloque plus
+  assert.equal(evaluerEnvoi(m, { ...c, missionsDossier: [autre("echec", "envoi_a_verifier")], dementies: ["m2"] }).cas, "pret");
+  // Une demande de prise en charge envoyée ne compte pas
+  const pec = { id: "m3", type: "executer_savoir_faire", statut: "terminee", titre: "Demande de prise en charge", donnees: { savoir_faire_id: PARCOURS.vente_pec }, resultat: { etat_envoi: "envoye" } };
+  assert.equal(evaluerEnvoi(m, { ...c, missionsDossier: [pec] }).cas, "pret");
 });

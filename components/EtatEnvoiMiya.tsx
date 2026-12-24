@@ -33,8 +33,9 @@ export function EtatEnvoiMiya({ etat, aujourdhui, compact, envoyer }: { etat: Et
       {compact && <span className="muted">Miya attend votre réponse sur le dossier.</span>}
       {mission && <Link href={mission}>Répondre à Miya</Link>}
     </p>}
-    {etat.cas === "acces_manquant" && (compact ? <Link href="/espace/acces">Ajouter l&apos;accès dans Sites &amp; accès</Link>
-      : <Link href="/espace/acces" className="btn secondaire">Ajouter l&apos;accès {etat.portail}</Link>)}
+    {/* « Je ne l'utilise pas » : l'accès existe, c'est la réponse du magasin qui l'écarte */}
+    {etat.cas === "acces_manquant" && (compact ? <Link href="/espace/acces">{etat.accesMotif === "non_utilise" ? "Vérifier" : "Ajouter"} l&apos;accès dans Sites &amp; accès</Link>
+      : <Link href="/espace/acces" className="btn secondaire">{etat.accesMotif === "non_utilise" ? "Vérifier" : "Ajouter"} l&apos;accès {etat.portail}</Link>)}
     {etat.cas === "a_envoyer" && <FormulaireActionProtegee action={relancerEnvoi.bind(null, etat.factureId)} libelle="Relancer l’envoi"
       attente="Relance…" className="envoi-miya-form" bouton={`btn secondaire${petit}`} />}
     {etat.cas === "preparee" && (envoyer ?? <Link href={dossier}>Envoyer depuis le dossier</Link>)}

@@ -1,11 +1,15 @@
 // Le côté base des factures que Miya doit envoyer elle-même (lib/envoi-par-miya.ts, règle du 23/12) :
 // - l'état de chaque facture laissée à Miya, lu pour la fiche du dossier et la page Factures ;
-// - les tâches qui vont avec, sans doublon : « Ajouter l'accès X dans Sites & accès » (fermée quand l'accès existe),
-//   « Vérifier sur X que la facture n° … est bien déposée » (fermée quand la facture est notée déposée ou pas déposée) ;
+// - les tâches qui vont avec, sans doublon : « Ajouter l'accès X dans Sites & accès » (une seule par portail pour le
+//   magasin, fermée quand l'accès existe), « Vérifier sur X que la facture n° … est bien déposée » (fermée quand la
+//   facture est notée déposée ou pas déposée) ; une tâche que l'opticien a marquée faite n'est pas recréée tant que
+//   rien n'a changé (même mission, mêmes factures) ;
 // - « Relancer l'envoi » : la mission de facturation arrêtée repart par le même chemin que « Reprendre »
 //   (relancerMission, app/espace/actions.ts), avec la consigne de ne pas refaire la facture ; sans mission arrêtée,
-//   une nouvelle mission de facturation part avec la consigne d'envoi seul (lib/double-facture.ts) ;
-// - la relance automatique du passage horaire : une seule fois par facture, seulement après une panne passagère ;
+//   une nouvelle mission de facturation part pour l'envoi seulement (opération principale « Envoyer la facture »,
+//   consigne d'envoi seul en tête) ;
+// - la relance automatique du passage horaire : une seule fois par facture, une seule exécution, seulement après une
+//   panne passagère ;
 // - la vérification de l'opticien : « C'est déposé » (envoi noté à la date donnée, le suivi du paiement démarre) ou
 //   « Pas déposée » (la facture redevient à envoyer par Miya ; rien n'est redéposé d'office).
 // Chaque lecture et chaque écriture restent limitées au magasin (owner_id), y compris avec la clé serveur. Des accès du
@@ -28,10 +32,11 @@ import { donneesSansReglee } from "./missions-reglees";
 import { donneesSansMarquePause, resultatSansMarquePause } from "./mission-pause";
 import { piecesALaReprise } from "./pieces-reprise";
 import { PARCOURS } from "./departs";
+import { nomsPourLesSites } from "./sites-dossier";
 import {
-  accesPourPortail, donneesAvecRelance, etatEnvoi, factureLaisseeAMiya, instructionsAvecDepot, MISSION_A_RELANCER, noteRelanceAuto,
-  notePasDeposee, noteRelanceOpticien, phraseDepot, relanceAutomatique, titreAccesManquant, titreVerification, traceEnvoi,
-  type EtatEnvoi, type MissionEnvoi,
+  accesDuPortail, detailsAvecPasDeposee, donneesAvecRelance, etatEnvoi, factureHorsPortail, factureLaisseeAMiya, instructionsAvecDepot,
+  MISSION_A_RELANCER, noteRelanceAuto, notePasDeposee, noteRelanceOpticien, phraseDepot, relanceAutomatique, titreAccesManquant,
+  titreAccesNonUtilise, titreVerification, traceEnvoi, venteGardeLEnvoi, type EtatEnvoi, type MissionEnvoi, type MotifAcces,
 } from "./envoi-par-miya";
 
 type Db = SupabaseClient;
@@ -42,18 +47,20 @@ const texte = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const COLONNES_FACTURE = "id, owner_id, dossier_id, numero, statut, date_emission, echeance, part_mutuelle, details";
 /**
  * Les colonnes lues d'une mission : celles du classement (lib/classement-portail-passage.ts), plus son compte rendu
- * d'arrêt, la trace d'une relance de l'envoi, « Envoyer » déjà cliqué, la reprise à vérifier et les gestes faits.
+ * d'arrêt, la trace d'une relance de l'envoi, « Envoyer » déjà cliqué, la reprise à vérifier, les gestes faits et les
+ * choix de la vente (« Transmission à la mutuelle : Je m'en occupe »).
  */
 const COLONNES_MISSION = "id, owner_id, dossier_id, statut, type, titre, created_at, updated_at, sans_envoi:donnees->sans_envoi, "
   + "vente_mode:donnees->vente->>mode, savoir_faire_id:donnees->>savoir_faire_id, vente_choix:donnees->vente->>choix, "
   + "vente_point:donnees->vente->point->>id, regle_portail:donnees->facturation_portail, etat_envoi:resultat->>etat_envoi, "
   + "reglee:donnees->reglee, erreur:resultat->>erreur, raison:resultat->>raison, resume:resultat->>resume, motif:resultat->>motif, "
-  + "relance_envoi:donnees->relance_envoi, envoi_accorde:donnees->envoi_accorde, reprise:donnees->reprise, gestes_faits:donnees->gestes_faits";
+  + "relance_envoi:donnees->relance_envoi, envoi_accorde:donnees->envoi_accorde, reprise:donnees->reprise, gestes_faits:donnees->gestes_faits, "
+  + "vente_autorisations:donnees->vente->autorisations";
 /** Au plus ce nombre de factures est suivi par magasin et par passage. */
 export const LIMITE_SUIVI = 300;
 
-/** Ce que l'écran montre d'une facture laissée à Miya ; `acces` : l'accès au portail lu (accesPourPortail). */
-export type EtatAffiche = EtatEnvoi & { factureId: string; dossierId: string; numero: string; acces: boolean | null };
+/** Ce que l'écran montre d'une facture laissée à Miya ; `acces` : l'accès au portail lu (accesDuPortail), et son motif. */
+export type EtatAffiche = EtatEnvoi & { factureId: string; dossierId: string; numero: string; acces: boolean | null; accesMotif?: MotifAcces | null };
 /**
  * Les états lus : une entrée par facture décidée (null : pas d'état, l'affichage d'avant reste). Une facture absente
  * n'a pas pu être lue (rien n'est affirmé : ni tâche fermée, ni relance).
@@ -91,18 +98,28 @@ export async function lireEtatsEnvoi(db: Db, ownerId: string, factures: readonly
     const envoiParOpticien = !!mag.data && decisionPour("auto.envoi_facture", parametres, mag.data.autonomie as string | null) === "jamais";
     const reponses = reponsesDesFiches(avecReglagesDeBase((parametres?.connaissances ?? {}) as Connaissances, defauts));
     const liste = ac.error ? null : marquerNonUtilises((ac.data ?? []) as AccesConnu[], reponses);
+    // Le catalogue commun (des noms seulement) : un nom tapé comme mutuelle qui est une plateforme compte comme plateforme
+    const catalogue = { plateformes: fiches.filter((x) => x.genre === "plateforme").map((x) => x.nom), mutuelles: fiches.filter((x) => x.genre === "mutuelle").map((x) => x.nom) };
     for (const f of siennes) {
       const dossier = dossiers.get(f.dossier_id as string);
       if (!dossier) continue;
       const pec = pecs.filter((x) => x.dossier_id === f.dossier_id).sort((a, b) => texte(b.created_at).localeCompare(texte(a.created_at)))[0] ?? null;
       const noms = nomsDuDossier(dossier.champs, pec);
-      const organisme = organismeDuDossier(noms, fiches);
-      // Fiches incomplètes : une règle peut manquer, rien n'est affirmé pour cette facture
-      const regle = regleFacturationPortail(noms, cartes);
+      // Où Miya dépose : les noms relus avec le catalogue et les réponses du magasin (« Par où passe une demande pour
+      // <mutuelle> ? » : « Par une plateforme » amène sa plateforme), comme les sites que la mission reçoit
+      const resolus = nomsPourLesSites(noms, { catalogue, reponses });
+      const organisme = organismeDuDossier(resolus, fiches);
+      // Fiches incomplètes : une règle peut manquer, rien n'est affirmé pour cette facture (la règle se lit comme le
+      // classement ; la plateforme répondue par le magasin compte aussi : jamais « À envoyer par Miya » sur un portail où
+      // l'opticien facture lui-même)
+      const regle = regleFacturationPortail(noms, cartes) ?? regleFacturationPortail(resolus, cartes);
       if (!regle && !cartesCompletes(cartes)) continue;
-      const acces = accesPourPortail(liste, organisme, reponses);
-      const etat = etatEnvoi(f, { missions: missions.filter((x) => x.dossier_id === f.dossier_id), organisme, regle, envoiParOpticien, acces });
-      sortie.set(f.id, etat ? { ...etat, factureId: f.id, dossierId: f.dossier_id as string, numero: f.numero, acces } : null);
+      const duDossier = missions.filter((x) => x.dossier_id === f.dossier_id);
+      const { acces, motif } = accesDuPortail(liste, organisme, reponses);
+      // « Je m'en occupe » pour l'envoi : pour le magasin, ou pour cette vente (« Transmission à la mutuelle »)
+      const parOpticien = envoiParOpticien || venteGardeLEnvoi(objet(objet(dossier.champs).vente), duDossier);
+      const etat = etatEnvoi(f, { missions: duDossier, organisme, regle, envoiParOpticien: parOpticien, horsPortail: factureHorsPortail(organisme, reponses), acces, accesMotif: motif });
+      sortie.set(f.id, etat ? { ...etat, factureId: f.id, dossierId: f.dossier_id as string, numero: f.numero, acces, accesMotif: motif } : null);
     }
   } catch { /* lecture impossible : rien n'est affirmé */ }
   return sortie;
@@ -121,69 +138,147 @@ async function facturesAEnvoyer(db: Db, ownerId: string, dossierId?: string | nu
 // ---------------------------------------------------------------- Tâches
 
 /** Les deux tâches de ce suivi, reconnues par `lien.envoi_miya`. */
-type GenreTache = "acces" | "verification";
 type TacheLue = { id: string; titre: string; type: string; source: string; lien?: unknown; facture_id?: string | null; dossier_id?: string | null; statut?: string | null; detail?: string | null; created_at?: string | null };
 
-const pageDossier = (dossierId: string) => `/espace/dossiers/${dossierId}?onglet=facturation`;
+/** La facture dans l'onglet « Facturation » du dossier (les onglets du dossier suivent le #). */
+const pageDossier = (dossierId: string) => `/espace/dossiers/${dossierId}#facturation`;
+const plat = (x: unknown) => texte(x).toLowerCase().normalize("NFD").replace(/[^a-z0-9]/g, "");
+/** Ce que dit la mission qui a déposé : elle, à sa dernière exécution (une nouvelle exécution est un nouvel état). */
+const cleVerification = (e: EtatAffiche) => `${e.mission?.id ?? ""}@${e.mission?.updated_at ?? e.mission?.created_at ?? ""}`;
+/** Fermée par l'opticien (« Marquer comme fait ») : faite, sans la marque d'une fermeture automatique. */
+const fermeeParVous = (t: TacheLue) => t.statut === "fait" && !objet(t.lien).ferme_auto;
 
-/** La tâche que l'état demande (une au plus par facture), ou null. */
-function tacheDeLEtat(e: EtatAffiche): { genre: GenreTache; titre: string; detail: string; page: string } | null {
-  if (e.cas === "acces_manquant" && e.portail) {
-    return { genre: "acces", titre: titreAccesManquant(e.portail), page: "/espace/acces",
-      detail: `Miya doit envoyer la facture n° ${e.numero} sur ${e.portail}, mais votre magasin n'a pas encore d'accès à ce site. `
-        + "Ajoutez-le dans « Sites & accès » : Miya enverra ensuite la facture elle-même." };
+/** La tâche de vérification que l'état demande (une au plus par facture), ou null. */
+function tacheVerification(e: EtatAffiche): { titre: string; detail: string; page: string; cle: string } | null {
+  if (e.cas !== "a_verifier") return null;
+  return { titre: titreVerification(e.numero, e.portail), page: pageDossier(e.dossierId), cle: cleVerification(e),
+    detail: `Miya dit avoir déposé la facture n° ${e.numero}${e.portail ? ` sur ${e.portail}` : ""}, sans preuve. Vérifiez sur le portail, `
+      + "puis dans le dossier (onglet Facturation) cliquez sur « C'est déposé » ou « Pas déposée ». Miya ne la redépose jamais d'elle-même." };
+}
+
+type TacheAcces = { titre: string; detail: string; portail: string; factures: string[] };
+
+/**
+ * Les tâches « accès » que les états demandent : UNE par portail pour le magasin (l'accès manque pour tout le magasin),
+ * qui liste les factures en attente. « Je ne l'utilise pas » : la réponse à changer, pas un accès à ajouter.
+ */
+function tachesAcces(etats: EtatsLus): Map<string, TacheAcces> {
+  const groupes = new Map<string, { portail: string; motif: MotifAcces; factures: { id: string; numero: string }[] }>();
+  for (const e of etats.values()) {
+    if (!e || e.cas !== "acces_manquant" || !e.portail) continue;
+    const motif: MotifAcces = e.accesMotif === "non_utilise" ? "non_utilise" : "absent";
+    const titre = motif === "non_utilise" ? titreAccesNonUtilise(e.portail) : titreAccesManquant(e.portail);
+    const g = groupes.get(titreNormalise(titre)) ?? { portail: e.portail, motif, factures: [] };
+    if (!g.factures.some((x) => x.id === e.factureId)) g.factures.push({ id: e.factureId, numero: e.numero });
+    groupes.set(titreNormalise(titre), g);
   }
-  if (e.cas === "a_verifier") {
-    return { genre: "verification", titre: titreVerification(e.numero, e.portail), page: pageDossier(e.dossierId),
-      detail: `Miya dit avoir déposé la facture n° ${e.numero}${e.portail ? ` sur ${e.portail}` : ""}, sans preuve. Vérifiez sur le portail, `
-        + "puis dans le dossier cliquez sur « C'est déposé » ou « Pas déposée ». Miya ne la redépose jamais d'elle-même." };
+  const sortie = new Map<string, TacheAcces>();
+  for (const [cle, g] of groupes) {
+    const nums = g.factures.map((x) => x.numero);
+    const quelles = nums.length > 1 ? `les factures n° ${nums.slice(0, 5).join(", ")}${nums.length > 5 ? "…" : ""}` : `la facture n° ${nums[0]}`;
+    const ensuite = `Miya enverra ensuite ${nums.length > 1 ? "les factures" : "la facture"} elle-même.`;
+    sortie.set(cle, {
+      portail: g.portail, factures: g.factures.map((x) => x.id),
+      titre: g.motif === "non_utilise" ? titreAccesNonUtilise(g.portail) : titreAccesManquant(g.portail),
+      detail: g.motif === "non_utilise"
+        ? `Miya doit envoyer ${quelles} sur ${g.portail}, mais votre accès à ce site est indiqué « Je ne l'utilise pas ». `
+          + `Changez cette réponse dans « Mes outils » (ou vérifiez l'accès dans « Sites & accès ») : ${ensuite}`
+        : `Miya doit envoyer ${quelles} sur ${g.portail}, mais votre magasin n'a pas encore d'accès à ce site. `
+          + `Ajoutez-le dans « Sites & accès » : ${ensuite}`,
+    });
   }
-  return null;
+  return sortie;
+}
+
+/** Ferme une tâche de ce suivi (jamais une tâche de l'opticien), avec la raison en clair. Rend vrai si elle l'est. */
+async function fermer(db: Db, ownerId: string, t: TacheLue, raison: string, instant: string): Promise<boolean> {
+  const { data: faite } = await db.from("taches").update({ statut: "fait", lien: { ...objet(t.lien), ferme_auto: true, raison, ferme_le: instant } })
+    .eq("id", t.id).eq("owner_id", ownerId).eq("statut", "a_faire").neq("source", "opticien").select("id");
+  return !!faite?.length;
 }
 
 /**
- * Crée les tâches demandées par les états (sans doublon) et ferme celles de ce suivi qui n'ont plus lieu d'être
- * (accès ajouté, facture déposée ou vérifiée). `factureIds` : les factures suivies (les autres tâches ne sont pas
- * touchées). Rend le nombre de tâches créées et fermées.
+ * Les tâches de vérification (une par facture « à vérifier ») : créées sans doublon, fermées quand la facture n'est
+ * plus à vérifier. `factureIds` : les factures suivies (les autres tâches ne sont pas touchées). Une tâche que
+ * l'opticien a marquée faite n'est pas recréée tant que la même mission, à la même exécution, dit avoir déposé.
  */
-async function suivreTaches(db: Db, ownerId: string, etats: EtatsLus, factureIds: readonly string[], quand: Date): Promise<{ creees: number; fermees: number }> {
+async function suivreTachesVerification(db: Db, ownerId: string, etats: EtatsLus, factureIds: readonly string[], instant: string): Promise<{ creees: number; fermees: number }> {
   const bilan = { creees: 0, fermees: 0 };
   // Seulement les factures décidées (lues) : une facture illisible garde ses tâches
   const decidees = factureIds.filter((id) => etats.has(id));
   if (!decidees.length) return bilan;
-  const voulues = new Map<string, NonNullable<ReturnType<typeof tacheDeLEtat>> & { e: EtatAffiche }>();
-  for (const e of etats.values()) {
-    const t = e ? tacheDeLEtat(e) : null;
-    if (e && t) voulues.set(e.factureId, { ...t, e });
+  const voulues = new Map<string, NonNullable<ReturnType<typeof tacheVerification>> & { e: EtatAffiche }>();
+  for (const id of decidees) {
+    const e = etats.get(id);
+    const t = e ? tacheVerification(e) : null;
+    if (e && t) voulues.set(id, { ...t, e });
   }
-  // Les tâches ouvertes de ce suivi pour ces factures
   const { data, error } = await db.from("taches").select("id, titre, type, source, lien, facture_id, dossier_id, statut, detail, created_at")
-    .eq("owner_id", ownerId).eq("statut", "a_faire").in("facture_id", decidees).limit(500);
+    .eq("owner_id", ownerId).in("statut", ["a_faire", "fait"]).in("facture_id", decidees).limit(1000);
   if (error) return bilan;
-  const ouvertes = ((data ?? []) as TacheLue[]).filter((t) => t.source !== "opticien" && ["acces", "verification"].includes(texte(objet(t.lien).envoi_miya)));
-  const aFermer = ouvertes.filter((t) => {
+  const lues = ((data ?? []) as TacheLue[]).filter((t) => t.source !== "opticien" && texte(objet(t.lien).envoi_miya) === "verification");
+  const ouvertes = lues.filter((t) => t.statut === "a_faire");
+  for (const t of ouvertes) {
     const v = voulues.get(t.facture_id ?? "");
-    return !v || v.genre !== objet(t.lien).envoi_miya || titreNormalise(v.titre) !== titreNormalise(t.titre);
-  });
-  if (aFermer.length) {
-    const instant = quand.toISOString();
-    for (const t of aFermer) {
-      const raison = objet(t.lien).envoi_miya === "acces" ? "L'accès au site est dans « Sites & accès », ou la facture n'est plus à envoyer par Miya."
-        : "La facture a été vérifiée, ou n'est plus à envoyer par Miya.";
-      const { data: faite } = await db.from("taches").update({ statut: "fait", lien: { ...objet(t.lien), ferme_auto: true, raison, ferme_le: instant } })
-        .eq("id", t.id).eq("owner_id", ownerId).eq("statut", "a_faire").neq("source", "opticien").select("id");
-      if (faite?.length) bilan.fermees++;
-    }
+    if (v && titreNormalise(v.titre) === titreNormalise(t.titre)) continue;
+    if (await fermer(db, ownerId, t, "La facture a été vérifiée, ou n'est plus à envoyer par Miya.", instant)) bilan.fermees++;
   }
   for (const [factureId, v] of voulues) {
-    if (ouvertes.some((t) => t.facture_id === factureId && objet(t.lien).envoi_miya === v.genre && titreNormalise(t.titre) === titreNormalise(v.titre))) continue;
+    if (ouvertes.some((t) => t.facture_id === factureId && titreNormalise(t.titre) === titreNormalise(v.titre))) continue;
+    // Marquée faite par l'opticien pour ce même dépôt annoncé : pas recréée
+    if (lues.some((t) => fermeeParVous(t) && t.facture_id === factureId && texte(objet(t.lien).cle) === v.cle)) continue;
     const r = await creerTache(db, ownerId, {
       titre: v.titre, type: "autre", source: "agent", dossier_id: v.e.dossierId, facture_id: factureId, detail: v.detail,
-      lien: { envoi_miya: v.genre, facture_id: factureId, page: v.page },
+      lien: { envoi_miya: "verification", facture_id: factureId, page: v.page, cle: v.cle },
     }, { garder: true }).catch(() => ({ id: null, existante: true }));
     if (r.id && !r.existante) bilan.creees++;
   }
   return bilan;
+}
+
+/**
+ * Les tâches « accès » du magasin (une par portail, sans dossier) : créées sans doublon ; fermées quand plus aucune
+ * facture n'en a besoin (`complet` : toutes les factures du magasin ont été lues), ou dès que ce portail a un accès
+ * utilisable (lu sur une facture). Une tâche que l'opticien a marquée faite n'est pas recréée pour les mêmes factures.
+ * `complet` faux (un dossier seulement) : le détail d'une tâche ouverte n'est pas réécrit avec une liste partielle.
+ */
+async function suivreTachesAcces(db: Db, ownerId: string, etats: EtatsLus, complet: boolean, instant: string): Promise<{ creees: number; fermees: number }> {
+  const bilan = { creees: 0, fermees: 0 };
+  const voulues = tachesAcces(etats);
+  const accessibles = new Set([...etats.values()].filter((e) => !!e?.portail && e.acces === true).map((e) => plat(e!.portail)));
+  const { data, error } = await db.from("taches").select("id, titre, type, source, lien, facture_id, dossier_id, statut, detail, created_at")
+    .eq("owner_id", ownerId).in("statut", ["a_faire", "fait"]).eq("lien->>envoi_miya", "acces").limit(1000);
+  if (error) return bilan;
+  const lues = ((data ?? []) as TacheLue[]).filter((t) => t.source !== "opticien");
+  for (const t of lues.filter((x) => x.statut === "a_faire")) {
+    if (voulues.has(titreNormalise(t.titre))) continue;
+    if (!complet && !accessibles.has(plat(objet(t.lien).portail))) continue;
+    if (await fermer(db, ownerId, t, "L'accès au site est dans « Sites & accès », ou plus aucune facture n'est à envoyer par Miya sur ce site.", instant)) bilan.fermees++;
+  }
+  for (const [cle, v] of voulues) {
+    const ouverte = lues.some((t) => t.statut === "a_faire" && titreNormalise(t.titre) === cle);
+    // Marquée faite par l'opticien alors que ces mêmes factures attendaient déjà : pas recréée
+    if (!ouverte && lues.some((t) => fermeeParVous(t) && titreNormalise(t.titre) === cle
+      && v.factures.every((id) => (Array.isArray(objet(t.lien).factures) ? objet(t.lien).factures as unknown[] : []).includes(id)))) continue;
+    if (ouverte && !complet) continue;
+    const r = await creerTache(db, ownerId, {
+      titre: v.titre, type: "autre", source: "agent", dossier_id: null, detail: v.detail,
+      lien: { envoi_miya: "acces", portail: v.portail, factures: v.factures, page: "/espace/acces" },
+    }).catch(() => ({ id: null, existante: true }));
+    if (r.id && !r.existante) bilan.creees++;
+  }
+  return bilan;
+}
+
+/**
+ * Crée les tâches demandées par les états (sans doublon) et ferme celles de ce suivi qui n'ont plus lieu d'être
+ * (accès ajouté, facture déposée ou vérifiée). Rend le nombre de tâches créées et fermées.
+ */
+async function suivreTaches(db: Db, ownerId: string, etats: EtatsLus, factureIds: readonly string[], quand: Date, complet: boolean): Promise<{ creees: number; fermees: number }> {
+  const instant = quand.toISOString();
+  const v = await suivreTachesVerification(db, ownerId, etats, factureIds, instant);
+  const a = await suivreTachesAcces(db, ownerId, etats, complet, instant);
+  return { creees: v.creees + a.creees, fermees: v.fermees + a.fermees };
 }
 
 /** Écrit la note dans la conversation du dossier, sauf si la même y est déjà. */
@@ -200,6 +295,8 @@ async function noterUneFois(db: Db, ownerId: string, dossierId: string, note: st
  * (relancerMission) : sites, pièces et règle du portail relus, reprise prudente, plus de « réglée » ni de marque de
  * pause, tâches de la mission fermées ; avec en tête la consigne « la facture n° … existe déjà, il reste à la déposer
  * sur X » et la trace de la relance. Écriture conditionnelle (statut lu, magasin) : deux relances n'en font qu'une.
+ * Relance automatique (`par` = « miya ») : une seule exécution (le robot ne la remet pas dans la file après une
+ * erreur technique : `tentatives` à 1, il la passe à 2 en la prenant) ; relance de l'opticien : comme « Reprendre ».
  * Rend vrai si la mission est repartie.
  */
 export async function relancerMissionEnvoi(db: Db, ownerId: string, missionId: string, o: {
@@ -227,7 +324,7 @@ export async function relancerMissionEnvoi(db: Db, ownerId: string, missionId: s
   const donnees = donneesAvecRelance(donneesSansMarquePause(sansReglee), { le: quand.toISOString(), par: o.par, facture: o.factureId, portail: o.portail });
   const resultat = resultatSansMarquePause(m.resultat);
   const { data: relancee } = await db.from("missions").update({
-    statut: "en_attente", tentatives: 0, updated_at: quand.toISOString(), instructions, donnees,
+    statut: "en_attente", tentatives: o.par === "miya" ? 1 : 0, updated_at: quand.toISOString(), instructions, donnees,
     ...(autres.join() !== autresAvant.join() ? { autres_acces_ids: autres } : {}),
     ...(pieces ? { document_ids: pieces } : {}),
     ...(resultat !== m.resultat ? { resultat } : {}),
@@ -251,11 +348,15 @@ export async function etatDeLaFacture(db: Db, ownerId: string, factureId: string
   return { f, etat: etats.get(f.id) };
 }
 
+/** Les opérations d'une mission lancée pour déposer une facture déjà faite : l'envoi, pas la facture ni la vente. */
+const OPERATIONS_ENVOI_SEUL = { principale: "auto.envoi_facture", autres: ["auto.teletransmission"] };
+
 /**
  * « Relancer l'envoi » : seulement pour une facture « À envoyer par Miya ». Une mission déjà en route : rien n'est
  * lancé (« Miya s'en occupe »). Sa mission arrêtée repart (relancerMissionEnvoi) ; sans mission arrêtée, une nouvelle
- * mission de facturation part avec la consigne d'envoi seul (missionDepuisSavoir : jamais deux missions, jamais une
- * nouvelle facture). Lancée par le magasin connecté (`ownerId`).
+ * mission du parcours de facturation part pour l'envoi seulement (missionDepuisSavoir : jamais deux missions ; les
+ * autorisations lues sont celles de l'envoi, pas de « Faire la facture » ; la consigne d'envoi seul en tête : jamais
+ * une nouvelle facture, même payée en partie par le client). Lancée par le magasin connecté (`ownerId`).
  */
 export async function relancerEnvoiFacture(db: Db, ownerId: string, factureId: string, quand = new Date()): Promise<Retour> {
   const lu = await etatDeLaFacture(db, ownerId, factureId);
@@ -268,7 +369,7 @@ export async function relancerEnvoiFacture(db: Db, ownerId: string, factureId: s
   if (etat.cas === "attend_opticien") return { ok: false, message: "Miya attend votre réponse sur le dossier : ouvrez sa mission pour lui répondre.", missionId: etat.mission?.id ?? null, dossierId };
   if (etat.cas === "a_verifier") return { ok: false, message: "Miya dit l'avoir déjà déposée : vérifiez d'abord sur le portail (« C'est déposé » ou « Pas déposée »).", dossierId };
   if (etat.cas === "acces_manquant") return { ok: false, message: `Ajoutez d'abord l'accès ${etat.portail} dans « Sites & accès ».`, dossierId };
-  if (etat.cas === "preparee") return { ok: false, message: "Cette facture est préparée : cliquez sur « Envoyer ».", missionId: etat.mission?.id ?? null, dossierId };
+  if (etat.cas === "preparee") return { ok: false, message: "Cette facture est préparée : cliquez sur « C’est bon, envoyer ».", missionId: etat.mission?.id ?? null, dossierId };
   const m = etat.mission;
   const note = noteRelanceOpticien(f.numero, etat.portail);
   if (m && MISSION_A_RELANCER.includes(m.statut)) {
@@ -283,16 +384,24 @@ export async function relancerEnvoiFacture(db: Db, ownerId: string, factureId: s
   const { chercherAcces } = await import("./missions");
   const choix = await chercherAcces(db, ownerId, { site: (sf.site as string | null) ?? null });
   if (!choix.acces) return { ok: false, message: messageAccesManquant(sf.titre as string, (sf.site as string | null) ?? null, choix.motif), dossierId };
+  // Les missions du dossier avant : une mission déjà là rendue par missionDepuisSavoir (« déjà en cours ») n'est pas touchée
+  const { data: avant, error: erreurAvant } = await db.from("missions").select("id").eq("owner_id", ownerId).eq("dossier_id", dossierId as string);
+  if (erreurAvant) return { ok: false, message: "Impossible de lire les missions du dossier pour l'instant : réessayez dans un instant.", dossierId };
+  const deja = new Set(((avant ?? []) as { id: string }[]).map((x) => x.id));
   const { missionDepuisSavoir } = await import("./savoirs");
   const missionId = await missionDepuisSavoir(db, ownerId,
     { id: sf.id as string, titre: sf.titre as string, procedure: (sf.procedure as string | null) ?? "", acces_id: choix.acces.id },
-    "manuel", dossierId, "", [], undefined, { complement: phraseDepot(f.numero, etat.portail) });
+    "manuel", dossierId, "", [], undefined, { complement: phraseDepot(f.numero, etat.portail), operations: OPERATIONS_ENVOI_SEUL });
   if (!missionId) return { ok: false, message: "Miya n'a pas lancé l'envoi : le motif est écrit dans la conversation du dossier.", dossierId };
-  // La trace de la relance sur la nouvelle mission (sans toucher à ses autres données)
-  const { data: nouvelle } = await db.from("missions").select("donnees").eq("id", missionId).eq("owner_id", ownerId).maybeSingle();
+  if (deja.has(missionId)) return { ok: true, message: "Miya s'en occupe déjà : sa mission est en route.", missionId, dossierId };
+  // La consigne d'envoi seul en tête et la trace de la relance, tant que le robot ne l'a pas prise (jamais sur une
+  // mission au travail : ses données changent pendant qu'elle tourne)
+  const { data: nouvelle } = await db.from("missions").select("instructions, donnees").eq("id", missionId).eq("owner_id", ownerId).maybeSingle();
   if (nouvelle) {
-    await db.from("missions").update({ donnees: donneesAvecRelance(nouvelle.donnees, { le: quand.toISOString(), par: "opticien", facture: f.id, portail: etat.portail }) })
-      .eq("id", missionId).eq("owner_id", ownerId);
+    await db.from("missions").update({
+      instructions: instructionsAvecDepot(nouvelle.instructions as string | null, f.numero, etat.portail),
+      donnees: donneesAvecRelance(nouvelle.donnees, { le: quand.toISOString(), par: "opticien", facture: f.id, portail: etat.portail }),
+    }).eq("id", missionId).eq("owner_id", ownerId).in("statut", ["en_attente", "a_valider"]);
   }
   await noterUneFois(db, ownerId, dossierId as string, note);
   return { ok: true, message: "C'est lancé : Miya dépose la facture, sans la refaire.", missionId, dossierId };
@@ -301,9 +410,10 @@ export async function relancerEnvoiFacture(db: Db, ownerId: string, factureId: s
 // ---------------------------------------------------------------- Vérification par l'opticien
 
 /**
- * « Pas déposée » : l'opticien a vérifié sur le portail que la facture n'y est pas. La mission qui disait l'avoir
- * déposée ne compte plus (`details.envoi_miya.verification`), la facture redevient « À envoyer par Miya » ; rien
- * n'est redéposé d'office : « Relancer l'envoi » la fait partir.
+ * « Pas déposée » : l'opticien a vérifié sur le portail que la facture n'y est pas. Ce que la mission disait ne compte
+ * plus jusqu'à sa prochaine exécution (`details.envoi_miya.pas_deposee[<mission>]`, daté), la facture redevient « À
+ * envoyer par Miya » ; rien n'est redéposé d'office, même après une panne : « Relancer l'envoi » la fait partir.
+ * Écriture conditionnelle : la trace de relance automatique lue n'a pas changé entre-temps (jamais perdue).
  */
 export async function noterPasDeposee(db: Db, ownerId: string, factureId: string, quand = new Date()): Promise<Retour> {
   const lu = await etatDeLaFacture(db, ownerId, factureId);
@@ -311,11 +421,11 @@ export async function noterPasDeposee(db: Db, ownerId: string, factureId: string
   const { f, etat } = lu;
   if (etat === undefined) return { ok: false, message: "Impossible de lire l'état de cette facture pour l'instant : réessayez dans un instant.", dossierId: f.dossier_id };
   if (!etat || etat.cas !== "a_verifier" || !etat.mission) return { ok: false, message: "Cette facture n'est plus à vérifier : rechargez la page.", dossierId: f.dossier_id };
-  const details = objet(f.details);
-  const trace = traceEnvoi(details);
-  const { data: faite } = await db.from("factures").update({
-    details: { ...details, envoi_miya: { ...trace, verification: { resultat: "pas_deposee", le: quand.toISOString(), mission: etat.mission.id } } },
-  }).eq("id", f.id).eq("owner_id", ownerId).eq("details->>envoi_mutuelle", "a_faire").eq("statut", f.statut).select("id");
+  const relanceLue = traceEnvoi(f.details).relance_auto;
+  let maj = db.from("factures").update({ details: detailsAvecPasDeposee(f.details, etat.mission.id, quand.toISOString()) })
+    .eq("id", f.id).eq("owner_id", ownerId).eq("details->>envoi_mutuelle", "a_faire").eq("statut", f.statut);
+  maj = relanceLue?.le ? maj.eq("details->envoi_miya->relance_auto->>le", relanceLue.le) : maj.is("details->envoi_miya->relance_auto", null);
+  const { data: faite } = await maj.select("id");
   if (!faite?.length) return { ok: false, message: "La facture a changé entre-temps : rechargez la page.", dossierId: f.dossier_id };
   await noterUneFois(db, ownerId, f.dossier_id as string, notePasDeposee(f.numero, etat.portail));
   await suivreEnvoisMiya(db, ownerId, { dossierId: f.dossier_id, quand });
@@ -353,22 +463,34 @@ export async function suivreEnvoisMiya(db: Db, ownerId: string, o: { dossierId?:
         }
       }
     }
+    // Toutes les factures du magasin lues et décidées (pas un seul dossier, pas de liste coupée) : une tâche « accès »
+    // qu'aucune facture n'attend plus peut se fermer
+    const complet = !o.dossierId && factures.length < LIMITE_SUIVI && suivies.every((id) => etats.has(id));
     // Les factures sorties du suivi depuis (déposées, annulées, classées pour l'opticien) : leurs tâches se ferment
     const horsSuivi = await fermeturesHorsSuivi(db, ownerId, suivies, o.dossierId);
     for (const id of horsSuivi) etats.set(id, null);
-    bilan.taches = await suivreTaches(db, ownerId, etats, [...suivies, ...horsSuivi], quand);
+    bilan.taches = await suivreTaches(db, ownerId, etats, [...suivies, ...horsSuivi], quand, complet);
   } catch { /* rien n'est affirmé ; le prochain passage reprendra */ }
   return bilan;
 }
 
-/** Les factures dont une tâche de ce suivi est encore ouverte mais qui ne sont plus « envoi à faire » (déposées, annulées…). */
+/**
+ * Les factures dont une tâche de vérification est encore ouverte mais qui ne sont plus « envoi à faire » laissées à
+ * Miya (déposées, annulées, classées pour l'opticien). Chacune est relue : une facture seulement au-delà des
+ * LIMITE_SUIVI plus récentes n'en fait pas partie (sa tâche reste) ; une lecture impossible ne ferme rien.
+ */
 async function fermeturesHorsSuivi(db: Db, ownerId: string, suivies: readonly string[], dossierId?: string | null): Promise<string[]> {
   let q = db.from("taches").select("facture_id, lien").eq("owner_id", ownerId).eq("statut", "a_faire").not("facture_id", "is", null);
   if (dossierId) q = q.eq("dossier_id", dossierId);
   const { data, error } = await q.limit(500);
   if (error || !Array.isArray(data)) return [];
-  return [...new Set((data as { facture_id: string; lien?: unknown }[])
+  const ids = [...new Set((data as { facture_id: string; lien?: unknown }[])
     .filter((t) => ["acces", "verification"].includes(texte(objet(t.lien).envoi_miya)) && !suivies.includes(t.facture_id)).map((t) => t.facture_id))];
+  if (!ids.length) return [];
+  const { data: fs, error: erreur } = await db.from("factures").select(COLONNES_FACTURE).eq("owner_id", ownerId).in("id", ids);
+  if (erreur || !Array.isArray(fs)) return [];
+  const encore = new Set((fs as FactureAClasser[]).filter((f) => f.owner_id === ownerId && factureLaisseeAMiya(f)).map((f) => f.id));
+  return ids.filter((id) => !encore.has(id));
 }
 
 /**
@@ -380,10 +502,12 @@ async function relanceAuto(db: Db, ownerId: string, f: FactureAClasser, e: EtatA
   const details = objet(f.details);
   const trace = traceEnvoi(details);
   if (trace.relance_auto) return false;
+  // Ni relance automatique ni « Pas déposée » noté entre-temps (une vérification de l'opticien n'est jamais écrasée)
   const { data: marquee } = await db.from("factures").update({
     details: { ...details, envoi_miya: { ...trace, relance_auto: { le: quand.toISOString(), mission: m.id } } },
   }).eq("id", f.id).eq("owner_id", ownerId).eq("statut", f.statut).eq("details->>envoi_mutuelle", "a_faire")
-    .is("details->>transmission", null).is("details->envoi_miya->relance_auto", null).select("id");
+    .is("details->>transmission", null).is("details->envoi_miya->relance_auto", null)
+    .is("details->envoi_miya->verification", null).is("details->envoi_miya->pas_deposee", null).select("id");
   if (!marquee?.length) return false;
   const ok = await relancerMissionEnvoi(db, ownerId, m.id, { numero: f.numero, portail: e.portail, factureId: f.id, par: "miya", quand });
   if (ok) await noterUneFois(db, ownerId, e.dossierId, noteRelanceAuto(f.numero, e.portail));
