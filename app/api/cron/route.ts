@@ -9,6 +9,8 @@ import { confirmerFacturesEmises } from "@/lib/facture-emission";
 import { lancerMissionsPrevues } from "@/lib/tache-serveur";
 import { preparerPiecesAFacturer } from "@/lib/pieces-preparation-serveur";
 import { classerAFacturerApresAccord } from "@/lib/a-facturer-apres-accord-serveur";
+import { lancerFacturationsApresClassement } from "@/lib/facturation-apres-classement-serveur";
+import { texteBilanFacturation } from "@/lib/facturation-apres-classement";
 
 export const maxDuration = 300;
 
@@ -46,6 +48,10 @@ export async function GET(req: NextRequest) {
   // fois, seulement pour les magasins (ou les ventes, ou les tâches « Ventes à facturer ») qui ont cette règle, jamais
   // tant qu'une mission du dossier n'est pas finie ou réglée. Aucune facture n'est émise.
   bilan.push(`a facturer apres accord:${await classerAFacturerApresAccord(admin).then((b) => `${b.classes} classe(s) sur ${b.dossiers} dossier(s), ${b.magasins} magasin(s) avec la regle`).catch(() => "erreur")}`);
+  // Dans la foulée, la facturation des dossiers que Miya vient de classer (et seulement eux), selon l'autorisation
+  // « Facturer le dossier » du magasin : une seule fois par dossier, jamais s'il a une facture ou une mission de
+  // facturation, ni s'il a été déplacé à la main ; quelques lancements par passage, le reste au passage suivant.
+  bilan.push(`facturation apres classement:${await lancerFacturationsApresClassement(admin).then(texteBilanFacturation).catch(() => "erreur")}`);
   bilan.push(await ordonnancesTemporaires(admin));
   // « À facturer sur les plateformes » : Miya lit les accords et documents douteux, et cherche les pièces absentes dans
   // le logiciel du magasin (lecture seule), en rattrapage des lignes déjà là (chaque magasin à part)

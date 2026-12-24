@@ -10,13 +10,16 @@
 // - Même écriture que le suivi de l'étape par Miya (suivreEtapeDossier, lib/robot-champs.ts) : étape et champs écrits
 //   seulement si le dossier n'a pas bougé depuis la lecture (même étape, même mise à jour), puis la note « Étape : … →
 //   À facturer (…) » dans la conversation du dossier.
-// - Aucune facture, aucune mission, aucun envoi : seulement l'étape.
+// - Aucune facture, aucune mission, aucun envoi : seulement l'étape. Le classement pose aussi la marque « facturation à
+//   lancer » (champs.facturation_auto, une seule fois par dossier) : la facturation est lancée juste après, au même passage
+//   horaire, selon l'autorisation « Facturer le dossier » du magasin (lib/facturation-apres-classement-serveur.ts).
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   CORRECTION_ETAPE, ETAPES_AVANT_A_FACTURER, champsAvecClassement, decisionAFacturer, regleAFacturer, regleDuMagasin,
   type CorrectionLue, type DemandeAccord, type FactureLue, type MissionLue,
 } from "./a-facturer-apres-accord";
+import { champsAvecFacturationALancer } from "./facturation-apres-classement";
 import { COLONNES_REGLEE } from "./missions-reglees";
 
 /** Dossiers regardés au plus par lecture, classés au plus par passage ; dossiers par lecture des demandes, factures… */
@@ -154,7 +157,7 @@ export async function classerAFacturerApresAccord(db: SupabaseClient, maintenant
     const decision = decisionAFacturer({ etape: texte(lu.etape), champs: lu.champs, ...lus(c) }, regleAFacturer(parametres.get(c.owner_id), lu.champs), maintenant);
     if (!decision.classer) continue;
     const { data: maj, error: ee } = await db.from("dossiers")
-      .update({ etape: "a_facturer", champs: champsAvecClassement(lu.champs, decision.marque), updated_at: maintenant.toISOString() })
+      .update({ etape: "a_facturer", champs: champsAvecFacturationALancer(champsAvecClassement(lu.champs, decision.marque), maintenant), updated_at: maintenant.toISOString() })
       .eq("id", c.id).eq("owner_id", c.owner_id).eq("etape", texte(lu.etape)).eq("updated_at", texte(lu.updated_at)).select("id");
     // Le dossier a bougé entre-temps (l'opticien vient d'enregistrer) : il sera revu au prochain passage
     if (ee || !Array.isArray(maj) || !maj.length) continue;
