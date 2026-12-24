@@ -1173,7 +1173,10 @@ export async function terminerTache(id: string) {
 
 export async function supprimerTache(id: string) {
   const { supabase, user } = await requireUser();
-  await supabase.from("taches").delete().eq("id", id).eq("owner_id", user.id);
+  // Une tâche « À envoyer par Miya » (vérifier un dépôt, ajouter un accès) passe « fait » au lieu d'être effacée : sinon
+  // le passage horaire suivant la recréerait (lib/taches-suppression.ts). Les autres sont effacées comme avant.
+  const { supprimerTacheDuMagasin } = await import("@/lib/taches-suppression");
+  await supprimerTacheDuMagasin(supabase, user.id, id);
   revalidatePath("/espace", "layout");
 }
 
