@@ -155,7 +155,8 @@ export function contexteDossier(d: { dossier: DossierMission; pec?: PecMission |
     `équipement ${v.equipement}`,
     v.typeOptique && `type ${v.typeOptique}`,
     `couverture ${v.couverture}`,
-    v.avecLentilles && "avec un sous-dossier lentilles",
+    // Équipement mixte (lib/pec-mixte.ts) : lunettes et lentilles dans ce seul dossier, pas de sous-dossier lentilles
+    v.avecLentilles && (vente.mixte === true ? "lunettes et lentilles dans ce seul dossier (équipement mixte, une seule demande)" : "avec un sous-dossier lentilles"),
     v.garanties && (v.garanties.apres === "directe"
       ? "recherche des garanties demandée, puis facturation" : "recherche des garanties demandée, puis attendre l'accord de l'opticien avant de facturer"),
   ].filter(Boolean).join(" ; ") : "";

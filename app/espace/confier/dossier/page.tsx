@@ -6,6 +6,7 @@ import { ETAPE_LIBELLE } from "@/lib/dossiers";
 import { OPERATIONS, reponsesDepuis } from "@/lib/inscription";
 import { operationsDuSavoir } from "@/lib/garde-mission";
 import { decisionsDuMagasin, tachesPourDossier } from "@/lib/tache-confier";
+import { attenteFacturationLunettes } from "@/lib/pec-mixte";
 import { QUESTIONS_TACHES, type PecResume } from "@/lib/tache-questions";
 import { maintenantParis } from "@/lib/tache-lancement";
 import { autresTachesDuCatalogue, etatsDesParcours } from "@/lib/tache-serveur";
@@ -56,7 +57,7 @@ export default async function ConfierDossier({ searchParams }: { searchParams: P
     );
   }
 
-  const { data: dossier } = await supabase.from("dossiers").select("id, titre, type, etape, champs, parent_id")
+  const { data: dossier } = await supabase.from("dossiers").select("id, titre, type, etape, champs, parent_id, attente")
     .eq("id", idDossier).eq("owner_id", user.id).maybeSingle();
   if (!dossier) notFound();
   // La créatrice (rôle posé par le serveur, jamais par l'utilisateur) voit aussi ses tâches non publiées, sur son magasin
@@ -75,7 +76,10 @@ export default async function ConfierDossier({ searchParams }: { searchParams: P
   // Seulement les réglages qui répondent à une question du répertoire (rien d'autre du magasin n'est envoyé à l'écran)
   const utiles = Object.fromEntries(QUESTIONS_TACHES.flatMap((qn) => (qn.reglage && reglages[qn.reglage] !== undefined ? [[qn.reglage, reglages[qn.reglage]]] : [])));
   const champs = (dossier.champs ?? {}) as Record<string, unknown>;
-  const groupes = tachesPourDossier(etats, titres, { etape: dossier.etape, pec: (pecs?.[0]?.statut as string | undefined) ?? null }, autres);
+  // Dossier lentilles qui attend la facturation des lunettes (lib/pec-mixte.ts) : rien n'est conseillé, et la demande
+  // est refusée au lancement (creerMissionTache) avec la raison
+  const attenteLunettes = dossier.etape !== "attente_document" && !!attenteFacturationLunettes((dossier as { attente?: unknown }).attente);
+  const groupes = tachesPourDossier(etats, titres, { etape: dossier.etape, pec: (pecs?.[0]?.statut as string | undefined) ?? null, attenteLunettes }, autres);
   const donnees: DonneesConfier = {
     genre: "dossier",
     dossier: { id: dossier.id, titre: dossier.titre, detail: `${dossier.type ?? "Lunettes"}${dossier.parent_id ? " (sous-dossier)" : ""} · ${ETAPE_LIBELLE[dossier.etape] ?? dossier.etape}` },

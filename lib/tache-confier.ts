@@ -113,8 +113,12 @@ export function etatDuParcours(publie: boolean, obstacle: ObstacleTache): EtatTa
   return { etat: "a_former", raison: "Miya n’a pas encore appris toutes les étapes de cette tâche." };
 }
 
-/** Parcours conseillés selon l'étape du dossier et l'état de sa dernière demande de prise en charge. */
-export function parcoursConseilles(d: { etape?: string | null; pec?: string | null }): CleParcours[] {
+/**
+ * Parcours conseillés selon l'étape du dossier et l'état de sa dernière demande de prise en charge. Un dossier lentilles
+ * qui attend la facturation des lunettes (`attenteLunettes`, lib/pec-mixte.ts) : aucun, sa demande ne part pas encore.
+ */
+export function parcoursConseilles(d: { etape?: string | null; pec?: string | null; attenteLunettes?: boolean }): CleParcours[] {
+  if (d.attenteLunettes) return [];
   const pec = d.pec ?? "";
   if (pec === "refusee") return ["refus", "derogation", "refaire_pec"];
   if (pec === "envoyee") return ["suivi_pec"];
@@ -183,7 +187,7 @@ export function autresTachesDossier(
  * « autres » (autresTachesDossier) : « Autres tâches » puis « À former · vous seule », chacun seulement s'il n'est pas vide.
  */
 export function tachesPourDossier(
-  etats: ReadonlyMap<string, EtatTache | null>, titres: ReadonlyMap<string, string>, dossier: { etape?: string | null; pec?: string | null },
+  etats: ReadonlyMap<string, EtatTache | null>, titres: ReadonlyMap<string, string>, dossier: { etape?: string | null; pec?: string | null; attenteLunettes?: boolean },
   autres?: AutresTaches,
 ): GroupeTaches<RubriqueDossierEtendue>[] {
   const conseilles = new Set(parcoursConseilles(dossier));

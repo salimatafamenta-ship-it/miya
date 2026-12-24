@@ -13,6 +13,8 @@ import type { IdPage } from "@/lib/vente-formulaire";
 import { EcranVente } from "./EcranVente";
 import { RetourEnHaut } from "./RetourEnHaut";
 import { DepartDiffere } from "../dossiers/[id]/DepartDiffere";
+import { chargerReglesMixte } from "@/lib/pec-mixte-lecture";
+import { reglesPourLot } from "@/lib/pec-mixte";
 import "./vente.css";
 
 // Miya peut lire les pièces et préparer la suite pendant l'envoi du formulaire
@@ -33,7 +35,7 @@ const PAGES_OUVERTURE: readonly IdPage[] = ["depart.choix", "recapitulatif.lance
 export default async function NouvelleVente({ searchParams }: { searchParams: Promise<{ suivant?: string; dossier?: string; choix?: string; page?: string }> }) {
   const { supabase, user } = await requireUser();
   const { suivant, dossier: dossierDemande, choix: choixDemande, page: pageDemandee } = await searchParams;
-  const [departs, { data: magasin }, catalogue, precedent, formulaire, aChanger, accesLus] = await Promise.all([
+  const [departs, { data: magasin }, catalogue, precedent, formulaire, aChanger, accesLus, cartesMixte] = await Promise.all([
     departsDuMagasin(user.id),
     supabase.from("magasins").select("parametres").eq("owner_id", user.id).maybeSingle(),
     chargerCatalogue(supabase, user.id).catch(() => null),
@@ -46,6 +48,9 @@ export default async function NouvelleVente({ searchParams }: { searchParams: Pr
     // Liste des mutuelles : lesquelles ont leur site (ou leur plateforme) dans « Sites & accès ». Ni identifiant ni mot
     // de passe ne sortent de cette lecture ; une erreur n'empêche pas la vente (la liste reste, sans cette mention)
     accesDuMagasin(user.id).catch(() => []),
+    // « Plusieurs dossiers » : les plateformes réglées pour un même client en lunettes et en lentilles (La norme) ;
+    // lecture impossible : aucune, le lot reste comme avant
+    chargerReglesMixte(supabase).catch(() => null),
   ]);
   const parametres = (magasin?.parametres ?? {}) as Record<string, unknown>;
   const acces = accesPourLaListe(accesLus, parametres.connaissances);
@@ -56,6 +61,7 @@ export default async function NouvelleVente({ searchParams }: { searchParams: Pr
     habitudes: habitudesVente(parametres),
     organismes: organismesVente(catalogue?.disponible ? catalogue : null, parametres, acces),
     formulaire,
+    reglesMixte: cartesMixte ? reglesPourLot(cartesMixte) : [],
     ...(aChanger ? {
       dossier: {
         id: aChanger.dossier.id, titre: aChanger.dossier.titre, tacheActuelle: aChanger.tacheActuelle, choixActuel: aChanger.choixActuel,

@@ -3,6 +3,7 @@
 // Fonctions pures : aucune lecture en base ici. La règle d'or : sans preuve de dépôt, jamais « Envoyé en attente ».
 import { PARCOURS, choixDepuisAncien } from "./departs";
 import { estEnPause } from "./mission-pause";
+import { attenteFacturationLunettes, dossierFerme, libelleAttente, phraseDeblocage } from "./pec-mixte";
 
 export type EtatTraitement = "preparation" | "a_completer" | "pret_a_envoyer" | "envoye_attente" | "accord_recu" | "refus" | "a_reprendre";
 type Ton = "" | "attention" | "succes" | "danger";
@@ -237,7 +238,15 @@ export function etatDuDossier(e: EntreeEtat): EtatDossier {
     }
   }
 
-  // 3. Document manquant : le dossier ou la mission l'attend
+  // 3. Dossier lentilles qui attend la facturation des lunettes (lib/pec-mixte.ts) : aucune demande ne part encore
+  // (jamais pour un dossier « Clos » ou « Sans suite » : sa demande lentilles ne partira pas)
+  const lunettes = e.etape === "attente_document" || dossierFerme(e.etape) ? null : attenteFacturationLunettes(e.attente);
+  if (lunettes) {
+    // Le statut demandé par l'opticienne (« En attente de facturation des lunettes ») ; le filtre le range en préparation
+    return { ...fiche("preparation", `${libelleAttente(lunettes)}${lunettes.plateforme ? ` (${lunettes.plateforme})` : ""} : la demande lentilles ne part pas encore.`,
+      phraseDeblocage(lunettes), null), libelle: libelleAttente(lunettes), ton: "attention" };
+  }
+  // Document manquant : le dossier ou la mission l'attend
   const attente = objet(e.attente);
   if (e.etape === "attente_document" || arretee?.statut === "attente_document") {
     const documents = [attente.documents, res.documents].flatMap((d) => (Array.isArray(d) ? d.map(texte).filter(Boolean) : []));

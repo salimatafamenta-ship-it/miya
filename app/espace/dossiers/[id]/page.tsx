@@ -18,6 +18,7 @@ import { MenuDossier } from "./MenuDossier";
 import { ChangerTache } from "./ChangerTache";
 import { DepartDiffere } from "./DepartDiffere";
 import { PropositionTache } from "./PropositionTache";
+import { AttenteLunettes } from "./AttenteLunettes";
 import { ApercuConversation, FilMiya, SaisieMiya, type MessageFil } from "./ConversationDossier";
 import { FiltresDocuments } from "./FiltresDocuments";
 import { InfosDossier } from "./InfosDossier";
@@ -105,6 +106,7 @@ import { questionsAjouteesDuDossier } from "@/lib/formulaire-vente";
 import { CLE_DOSSIER_QUESTIONS, reponsesTacheEnregistrees } from "@/lib/formulaire-taches";
 import { estPrevue, libellePrevue, lireLancement, maintenantParis } from "@/lib/tache-lancement";
 import { pauseDeLaMission, STATUT_EN_PAUSE } from "@/lib/mission-pause";
+import { attenteFacturationLunettes, dossierFerme, libelleAttente, prochaineActionAttente } from "@/lib/pec-mixte";
 
 type VenteDossier = ChoixVente & {
   point: { id: string; nom: string; dejaRealise?: string };
@@ -392,9 +394,12 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const facturationsPreparees = new Set(aEnvoyer.filter((m) => estMissionFacturation({ type: m.type ?? "", titre: m.titre, donnees: m.donnees })).map((m) => m.id));
   const factureAMiya = [...etatsEnvoi.values()].some((e) => !!e);
   const envoisEnHaut = envois.filter((p) => !(factureAMiya && facturationsPreparees.has(p.missionId)));
+  // Dossier lentilles qui attend la facturation des lunettes (lib/pec-mixte.ts) : la carte « Où en est le dossier » le dit
+  // aussi (jamais pendant l'attente d'un document, ni pour un dossier « Clos » ou « Sans suite »)
+  const attenteLunettesDossier = d.etape === "attente_document" || dossierFerme(d.etape) ? null : attenteFacturationLunettes(d.attente);
   const action = prochaineAction({ question: question ? sansEmoji(question) : null, blocage: blocages.find((b) => b.id !== missionDeLEnvoi) ?? null, manquants, envoiMiya,
     etapeSuivante: suivante && !suivante.blocage ? suivante.libelle : null, premiereTache: taches[0]?.titre ?? null,
-    selonChamps, etape: d.etape, factures: factures ?? [] });
+    selonChamps, etape: d.etape, factures: factures ?? [], attenteLunettes: attenteLunettesDossier ? prochaineActionAttente(attenteLunettesDossier) : null });
   // « Facture déjà faite dans le logiciel » : numéro rendu par la dernière mission de facturation, date du jour
   const numeroPropose = dernierNumeroFacturation(missions.map((m) => ({ ...m, type: m.type ?? "" })), (pecs ?? []).map((p) => String(p.numero_pec ?? "")));
   const aujourdhui = jourParis(new Date());
@@ -411,8 +416,10 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   const aFacturerClos = ETAPES_FERMEES.includes(d.etape as string) ? factureAFacturerSurPortail((factures ?? []) as FactureDuDossier[]) : null;
   const echeance = echeanceDossier({ etape: d.etape, attente: d.attente, pecs: pecs ?? [], factures: factures ?? [] });
   // « Où en est le dossier » : trois lignes courtes calculées ici (état réel, prochaine action, échéance)
-  const etatDossier = etatDuDossier({ etape: d.etape, factures: factures ?? [], pecs: pecs ?? [], resume: d.resume, missions: missions.length,
-    champs: d.champs, type: d.type });
+  const etatDossier = attenteLunettesDossier
+    ? `${libelleAttente(attenteLunettesDossier)}${attenteLunettesDossier.plateforme ? ` (${attenteLunettesDossier.plateforme})` : ""}`
+    : etatDuDossier({ etape: d.etape, factures: factures ?? [], pecs: pecs ?? [], resume: d.resume, missions: missions.length,
+      champs: d.champs, type: d.type });
 
   const type = d.type ?? "Lunettes";
   const vues = vuesEquipement({ type: d.type, champs: d.champs, sousDossiers: sousDossiers ?? [], documents: docs ?? [] });
@@ -515,6 +522,8 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
 
       <DepartDiffere dossierId={d.id} />
       <PropositionTache dossierId={d.id} etape={d.etape} champs={d.champs} />
+      <AttenteLunettes dossierId={d.id} attente={attenteLunettesDossier}
+        titreLunettes={parent && (d.attente as { dossier_lunettes?: string } | null)?.dossier_lunettes === parent.id ? parent.titre : null} />
       {!!choixPoints.length && <PointsDossier id={id} points={choixPoints.map(({ id, nom, requis, documents }) => ({ id, nom, requis, documents }))} documents={docs ?? []} />}
       {(vente?.point || processus) && <details className="carte depliable bandeau-parcours">
         <summary>

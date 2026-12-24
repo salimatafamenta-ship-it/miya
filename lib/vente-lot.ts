@@ -4,6 +4,8 @@
 // créée (double clic, coupure juste après l'envoi) retrouve son dossier au lieu d'en créer un second.
 // Fonctions pures, utilisables par l'écran comme par le serveur et les tests.
 import { nomQuestion } from "./formulaire-vente";
+import { memePlateforme } from "./facturation-portail";
+import { cleBeneficiaire } from "./pec-mixte";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const MAX_LIGNES_LOT = 60;
@@ -82,6 +84,29 @@ export function formulaireDeLigne(commun: Readonly<Record<string, string>>, l: L
 }
 
 export type EtatLigne = { numero: number; etat: "pret" | "a_completer" | "a_verifier"; motifs: string[] };
+
+/**
+ * La règle d'une plateforme pour un même client en lunettes et en lentilles (La norme, lib/pec-mixte.ts), préparée par
+ * la page : les noms qui la désignent (la plateforme, les mutuelles qui ne passent que par elle), et ce qu'elle impose.
+ * Seules les plateformes qui changent quelque chose sont listées ; sans elles, le lot reste exactement comme avant.
+ */
+export type RegleMixteLot = { plateforme: string; noms: string[]; mixte: boolean; attente: boolean };
+
+/** La règle qui s'applique à une ligne : sa plateforme (ou le nom lu sur la carte), sinon sa mutuelle. */
+export function regleMixteDeLaLigne(l: LigneLot, regles: readonly RegleMixteLot[]): RegleMixteLot | null {
+  if (!regles.length) return null;
+  const p = (l.plateforme ?? "").trim();
+  const plateforme = /^autre$/i.test(p) ? (l.plateformeAutre ?? "").trim() : /^(je ne sais pas|[àa] confirmer)$/i.test(p) ? "" : p;
+  const nom = plateforme || (l.mutuelle ?? "").trim();
+  return nom ? regles.find((r) => r.noms.some((n) => memePlateforme(n, nom))) ?? null : null;
+}
+
+/** Ce que l'opticien lit sur les deux lignes d'un même client en lunettes et en lentilles, selon la règle. */
+export function motifMixteLot(r: RegleMixteLot): string {
+  return r.mixte
+    ? `même client en lunettes et en lentilles : ${r.plateforme} accepte une seule demande mixte, faites ce client dans « Un dossier à la fois » (lunettes avec lentilles)`
+    : `même client en lunettes et en lentilles : sur ${r.plateforme}, la demande lentilles attend la facturation des lunettes, faites ce client dans « Un dossier à la fois » (lunettes avec lentilles)`;
+}
 /** Ce que le point de départ du lot exige pour une ligne (exigencesPoints) : noms des informations et des pièces. */
 export type ExigencesLigne = (l: LigneLot) => { informations: readonly string[]; documents: readonly string[] };
 
@@ -113,8 +138,11 @@ function manqueExigences(l: LigneLot, e: ReturnType<ExigencesLigne>, typesVente:
  * Ce que chaque ligne attend avant d'être envoyée. Une ligne « à compléter » ou « à vérifier » n'empêche jamais
  * les autres de partir : elle attend seule. manqueAjouts : les questions ajoutées requises restées sans réponse.
  */
-export function controlerLot(lignes: readonly LigneLot[], exigences?: ExigencesLigne, typesVente: readonly string[] = [], manqueAjouts?: (l: LigneLot) => string[]): EtatLigne[] {
-  const cle = (l: LigneLot) => `${l.beneficiaire.trim().toLocaleLowerCase("fr").replace(/\s+/g, " ")}|${l.equipement}`;
+export function controlerLot(lignes: readonly LigneLot[], exigences?: ExigencesLigne, typesVente: readonly string[] = [], manqueAjouts?: (l: LigneLot) => string[],
+  /** Règles « lunettes et lentilles » des plateformes (La norme) ; absentes : rien ne change. */
+  reglesMixte: readonly RegleMixteLot[] = []): EtatLigne[] {
+  const personne = (l: LigneLot) => l.beneficiaire.trim().toLocaleLowerCase("fr").replace(/\s+/g, " ");
+  const cle = (l: LigneLot) => `${personne(l)}|${l.equipement}`;
   const ids = new Map<string, number>(), personnes = new Map<string, number>();
   for (const l of lignes) {
     ids.set(l.id, (ids.get(l.id) ?? 0) + 1);
@@ -130,6 +158,16 @@ export function controlerLot(lignes: readonly LigneLot[], exigences?: ExigencesL
     if (exigences) manque.push(...manqueExigences(l, exigences(l), typesVente));
     if (manqueAjouts) manque.push(...manqueAjouts(l));
     if (l.beneficiaire.trim() && (personnes.get(cle(l)) ?? 0) > 1) verifier.push("même bénéficiaire et même équipement sur une autre ligne");
+    // Le même client en lunettes sur une ligne et en lentilles sur une autre, sur une plateforme réglée (demande mixte,
+    // ou lentilles après la facturation des lunettes) : ces lignes attendent, rien ne part en deux demandes séparées.
+    // Même client comme le serveur le reconnaît (mots dans n'importe quel ordre, sans accents ni ponctuation) ; deux
+    // plateformes réglées différentes sur les deux lignes : chacune garde sa règle, rien ne les lie
+    if (reglesMixte.length && cleBeneficiaire(l.beneficiaire)) {
+      const autre = lignes.find((x) => x !== l && x.equipement !== l.equipement && cleBeneficiaire(x.beneficiaire) === cleBeneficiaire(l.beneficiaire));
+      const rl = autre ? regleMixteDeLaLigne(l, reglesMixte) : null, ra = autre ? regleMixteDeLaLigne(autre, reglesMixte) : null;
+      const r = rl && ra ? (rl.plateforme === ra.plateforme ? rl : null) : rl ?? ra;
+      if (r) verifier.push(motifMixteLot(r));
+    }
     return { numero: l.numero, etat: manque.length ? "a_completer" : verifier.length ? "a_verifier" : "pret", motifs: [...manque, ...verifier] };
   });
 }
@@ -149,10 +187,13 @@ export type ResultatLigne = {
 /** Les lignes prêtes qui n'ont pas encore de dossier : renvoyer le lot ne renvoie jamais une ligne déjà créée. */
 export function lignesAEnvoyer(
   lignes: readonly LigneLot[], resultats: Readonly<Record<string, ResultatLigne | undefined>>, exigences?: ExigencesLigne, typesVente: readonly string[] = [],
-  manqueAjouts?: (l: LigneLot) => string[],
+  manqueAjouts?: (l: LigneLot) => string[], reglesMixte: readonly RegleMixteLot[] = [],
 ): LigneLot[] {
-  const etats = new Map(controlerLot(lignes, exigences, typesVente, manqueAjouts).map((e) => [e.numero, e.etat]));
-  return lignes.filter((l) => etats.get(l.numero) === "pret" && !resultats[l.id]?.dossierId);
+  const etats = new Map(controlerLot(lignes, exigences, typesVente, manqueAjouts, reglesMixte).map((e) => [e.numero, e.etat]));
+  const prets = lignes.filter((l) => etats.get(l.numero) === "pret" && !resultats[l.id]?.dossierId);
+  // Une plateforme réglée : les lunettes partent avant les lentilles (le serveur met alors une ligne lentilles du même
+  // client en attente au lieu de lancer deux demandes) ; sans règle, l'ordre du tableau, comme avant
+  return reglesMixte.length ? [...prets.filter((l) => l.equipement !== "Lentilles"), ...prets.filter((l) => l.equipement === "Lentilles")] : prets;
 }
 
 /** Bilan du lot : le compteur compte des dossiers distincts, jamais deux fois le même. */

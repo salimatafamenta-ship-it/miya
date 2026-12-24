@@ -435,6 +435,10 @@ export async function reagirAuCommentaire(
     const { noterRepriseEnvoi, repriseEnvoiFacture } = await import("@/lib/envoi-par-miya-serveur");
     const envoi = await repriseEnvoiFacture(db, ownerId, { ...m, id, type: m.type as string, dossier_id: (m.dossier_id as string | null) ?? null });
     if (envoi.genre === "refus") return envoi.message;
+    // Dossier lentilles qui attend la facturation des lunettes (lib/pec-mixte.ts) : une demande de prise en charge ne repart pas
+    const { refusRepriseLunettes } = await import("@/lib/pec-mixte-lecture");
+    const attenteLunettes = await refusRepriseLunettes(db, ownerId, { ...m, dossier_id: (m.dossier_id as string | null) ?? null });
+    if (attenteLunettes) return attenteLunettes;
     // Une mission qui repart n'est plus « réglée » : donnees.reglee est retiré, rien d'autre ; ni « en pause » : la marque
     // de pause est retirée aussi
     const sansRegleeLue = donneesSansReglee(m.donnees);

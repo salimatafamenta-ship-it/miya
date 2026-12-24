@@ -28,6 +28,7 @@ import { CommandeVerres } from "./CommandeVerres";
 import { Mesures } from "./Mesures";
 import { ContexteMiya, type MarqueMiya, type PreremplissageVente } from "./contexte-conversation";
 import { pieceDejaLa, type PaireEnregistree, type ValeursDossier } from "@/lib/changer-tache";
+import type { RegleMixteLot } from "@/lib/vente-lot";
 
 /** Un choix de « Où en est le dossier ? » tel que le magasin le voit (choixPourMagasin : code et lignes de la créatrice). */
 export type DepartVente = ChoixPropose;
@@ -43,6 +44,8 @@ export type DonneesVente = {
   dossier?: DossierAChanger;
   /** Point de départ choisi à l'ouverture (« Changer de tâche » : la tâche actuelle ou celle proposée). */
   choixInitial?: string;
+  /** « Plusieurs dossiers » : les plateformes réglées pour un même client en lunettes et en lentilles (La norme). */
+  reglesMixte?: RegleMixteLot[];
 };
 
 /** Le dossier rouvert par « Changer de tâche » (lib/changer-tache-serveur.ts). */

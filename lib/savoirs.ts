@@ -18,7 +18,7 @@ import { donneesAvecReglePortail, idsHorsPortail, instructionsAvecFacturationPor
 import { estMissionFacturation, portailALaReprise } from "@/lib/facture-logiciel";
 import { decisionDoubleFacture, refaitUneFacture, type FactureGardee } from "@/lib/double-facture";
 import { contexteDossier, MAX_PIECES_MISSION, nomsDuDossier, venteDuDossier, type PecMission } from "@/lib/contexte-dossier";
-import { gardeMission, instructionsSavoir, messageDejaEnCours, messagePecDejaEnvoyee, operationsDuSavoir, pecDejaEnvoyee, type DecisionsVente, type OperationsMission } from "@/lib/garde-mission";
+import { gardeMission, instructionsSavoir, messageDejaEnCours, messagePecDejaEnvoyee, operationsConnues, operationsDuSavoir, pecDejaEnvoyee, type DecisionsVente, type OperationsMission } from "@/lib/garde-mission";
 import { sujetsDe } from "@/lib/connaissances";
 import { etapesPourVente, sansActionsFaites } from "@/lib/points-depart";
 import { consignesPlateformeAJour, estChoixVente, type ChoixVente } from "@/lib/vente";
@@ -26,6 +26,8 @@ import { missionEnCoursDuDossier } from "@/lib/missions";
 import { autresAvecMessagerie } from "@/lib/messagerie-mission";
 import { CONSIGNE_A_FORMER } from "@/lib/tache-confier";
 import { pasAvantALaCreation } from "@/lib/depart-a-la-creation";
+import { donneesPecMixte, engageUnePec, instructionsAvecAttenteLunettes, instructionsAvecPecMixte, messageAttenteLunettes } from "@/lib/pec-mixte";
+import { estBrouillonDeDepart, pecMixteDeLaMission } from "@/lib/pec-mixte-lecture";
 
 type Savoir = { id: string; titre: string; procedure: string; acces_id: string | null };
 
@@ -327,6 +329,23 @@ export async function missionDepuisSavoir(
       return null;
     }
   }
+  // Lunettes et lentilles d'un même client (lib/pec-mixte.ts) : un dossier lentilles qui attend la facturation des
+  // lunettes ne lance aucune demande de prise en charge (vente, lot, planification, lancement à la main) ; sinon la règle
+  // de la plateforme (La norme), si elle en a une, passe en tête des instructions. Sans règle : rien ne change.
+  // Ce que fait CETTE mission : son parcours publié ; une étape lancée seule (options.id) d'après son action (son titre),
+  // jamais d'après tout le parcours d'où elle vient ; un point de départ « déjà commencé » (PEC envoyée, accord reçu,
+  // commande, facture) ne fait jamais de demande
+  const connues = operationsConnues({ id: sf.id, declencheur: complete?.declencheur });
+  const engage = !options.pointDeDepart && !estBrouillonDeDepart(sf.id)
+    && engageUnePec({ operations: connues ?? (options.id ? null : options.operations ?? null), titre: sf.titre });
+  const pecMixte = dossierId ? await pecMixteDeLaMission(db, ownerId, dossierId, noms, { regle: engage }) : null;
+  if (pecMixte?.attente && engage) {
+    await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot", texte: messageAttenteLunettes(pecMixte.attente) });
+    return null;
+  }
+  const reglePecMixte = engage ? pecMixte?.regle ?? null : null;
+  const avecPecMixte = (t: string) => pecMixte?.attente ? instructionsAvecAttenteLunettes(t, pecMixte.attente)
+    : reglePecMixte ? instructionsAvecPecMixte(t, reglePecMixte, pecMixte!.situation, new Date()) : t;
   // Jamais deux factures pour un dossier (lib/double-facture.ts) : une mission qui refait une facture est refusée si une
   // facture est déjà émise, sauf pour reprendre l'envoi d'une facture déjà faite (consigne en tête : pas de nouvelle facture)
   let consigneFactureFaite = "";
@@ -399,12 +418,13 @@ export async function missionDepuisSavoir(
     document_ids: pieces,
     titre: sf.titre,
     // Le site du dossier (plateforme, ou mutuelle en direct) : où aller, sans rien demander à l'opticien
-    instructions: (options.aFormer ? `${CONSIGNE_A_FORMER}\n\n` : "") + consigneFactureFaite + instructionsAvecSitesAApprendre(instructionsAvecFacturationPortail(instructionsAvecSitesDuDossier(instructionsSavoir({
+    instructions: avecPecMixte((options.aFormer ? `${CONSIGNE_A_FORMER}\n\n` : "") + consigneFactureFaite + instructionsAvecSitesAApprendre(instructionsAvecFacturationPortail(instructionsAvecSitesDuDossier(instructionsSavoir({
       titre: sf.titre, procedure: [options.pointDeDepart?.consigne, complete?.procedure || sf.procedure].filter(Boolean).join("\n"), contexte: texte, source: contexte ? "opticien" : "dossier",
       autorisations: garde?.consignes, methodes: methodesSansSitesAApprendre(complete?.methodes, aApprendre?.sites ?? []),
-    }), sitesDossier?.consigne ?? ""), portail), aApprendre?.sites ?? [], aApprendre?.fiches),
+    }), sitesDossier?.consigne ?? ""), portail), aApprendre?.sites ?? [], aApprendre?.fiches)),
     donnees: { savoir_faire_id: sf.id, origine, ...(choixVente ? { vente: choixVente } : {}), ...(complete?.versions.length ? { versions: complete.versions } : {}),
       ...(portail ? { facturation_portail: portail } : {}), ...(aApprendre?.sites.length ? { sites_a_apprendre: aApprendre.sites } : {}),
+      ...(reglePecMixte ? { pec_mixte: donneesPecMixte(reglePecMixte, pecMixte!.situation) } : {}),
       ...(options.aFormer ? { a_former: true } : {}), ...(pasAvant ? { pas_avant: pasAvant } : {}) },
     statut,
   }).select("id").single();

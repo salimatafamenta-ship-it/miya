@@ -13,6 +13,8 @@ import { rangerDocumentNomme, type DocumentRange } from "@/lib/documents-rangeme
 import { anneeDe, genreAffirmeParLeNom, genreDuFichierLu, sujetDuTypePiece, type SujetNom } from "@/lib/nom-document";
 import { utilisation as entreeUtilisation, type Utilisation } from "@/lib/utilisations-document";
 import { blocAutorisations, gardeMission, messageDejaEnCours, messagePecDejaEnvoyee, missionMemeOperation, operationDuType, pecDejaEnvoyee, STATUTS_EN_COURS } from "@/lib/garde-mission";
+import { messageAttenteLunettes } from "@/lib/pec-mixte";
+import { lireAttenteLunettes } from "@/lib/pec-mixte-lecture";
 
 type TypeAcces = "logiciel" | "portail_mutuelle" | "verrier";
 
@@ -116,6 +118,14 @@ export async function creerMission(db: SupabaseClient, ownerId: string, m: {
     if (deja) {
       await db.from("observations").insert({ owner_id: ownerId, dossier_id: m.dossierId, auteur: "ia", agent_id: "robot", texte: messageDejaEnCours(m.titre) });
       return deja;
+    }
+  }
+  // Dossier lentilles qui attend la facturation des lunettes (lib/pec-mixte.ts) : aucune demande de prise en charge
+  if (m.dossierId && m.donnees?.demo !== true && operationDuType(m.type) === "auto.pec") {
+    const attente = await lireAttenteLunettes(db, ownerId, m.dossierId);
+    if (attente) {
+      await db.from("observations").insert({ owner_id: ownerId, dossier_id: m.dossierId, auteur: "ia", agent_id: "robot", texte: messageAttenteLunettes(attente) });
+      return null;
     }
   }
   const sites = [{ acces: m.acces, indice: m.indiceAcces ?? null, incertain: m.indiceIncertain === true }, ...(m.autresAcces ?? [])];
