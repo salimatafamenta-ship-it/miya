@@ -92,9 +92,11 @@ export function PlusieursDossiers({ donnees, initial = null }: { donnees: Donnee
     const vente = lireVente(formulaireDeLigne(communDuLot(""), l, "")).vente ?? undefined;
     return [...exigencesPoints([reglages], vente).informations, ...facultativesPoints([reglages], vente).informations];
   };
-  const etats = new Map(controlerLot(lignes, exigences, TYPES_PIECE_VENTE, manqueAjouts).map((e) => [e.numero, e]));
+  // Même client en lunettes et en lentilles sur une plateforme réglée (La norme) : ces lignes attendent (sans règle : rien)
+  const reglesMixte = donnees.reglesMixte ?? [];
+  const etats = new Map(controlerLot(lignes, exigences, TYPES_PIECE_VENTE, manqueAjouts, reglesMixte).map((e) => [e.numero, e]));
   const bilan = bilanLot(Object.values(resultats));
-  const prets = lignesAEnvoyer(lignes, resultats, exigences, TYPES_PIECE_VENTE, manqueAjouts).length;
+  const prets = lignesAEnvoyer(lignes, resultats, exigences, TYPES_PIECE_VENTE, manqueAjouts, reglesMixte).length;
   const miyaCommande = responsable === RESPONSABLES_VERRES[0] && lignes.some((l) => l.equipement === "Lunettes");
   // Ce que le lot attend encore avant de partir (sinon chaque ligne reviendrait « À reprendre » sans champ pour répondre)
   const manqueCommun = [
@@ -117,7 +119,7 @@ export function PlusieursDossiers({ donnees, initial = null }: { donnees: Donnee
     envoi.current = true;
     const commun = communDuLot(mode);
     try {
-      for (const ligne of lignesAEnvoyer(lignes, resultats, exigences, TYPES_PIECE_VENTE, manqueAjouts)) {
+      for (const ligne of lignesAEnvoyer(lignes, resultats, exigences, TYPES_PIECE_VENTE, manqueAjouts, reglesMixte)) {
         setEnCours(ligne.id);
         let r: ResultatLigne;
         try {

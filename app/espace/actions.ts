@@ -31,6 +31,9 @@ import { libelleOperation } from "@/lib/autorisations";
 import { ecartsHabitudes, habitudesVente } from "@/lib/vente-habitudes";
 import { lireLigneLot, type ResultatLigne } from "@/lib/vente-lot";
 import { lignesQuestionsAjoutees, lireReponsesAjoutees, pagesDeLaVente } from "@/lib/formulaire-vente";
+import { nomsDuDossier } from "@/lib/contexte-dossier";
+import { attenteLunettes, messageAttenteLunettes, naissanceDuDossier } from "@/lib/pec-mixte";
+import { planVenteMixte, type PlanVenteMixte } from "@/lib/pec-mixte-lecture";
 import { departVenteEnClair, lancementDeDebut, libellePrevue, maintenantParis } from "@/lib/tache-lancement";
 import { venteRegleePubliee } from "@/lib/formulaire-vente-serveur";
 import { cleExigence, combinerPlans, conditionsManquantes, departDansParcours, DOCS_DEPART, exigencesPoints, facultativesPoints, INFOS_DEPART, instantaneProcessus, pointSchema, type Methode, type PointDepart, type TacheProcessus } from "@/lib/points-depart";
@@ -229,9 +232,24 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     : nomDuChoix(propose?.label ?? choisi?.choix.label ?? "", { ra: cible?.depart === "ra", commandePartie: choisi?.commandePartie });
   const v = Object.fromEntries(["telephone", "mutuelle", "plateforme", "od", "og", "transition", "couleur", "notes"]
     .map((k) => [k, txt(form, k)]));
+  // Lunettes et lentilles d'un même client (lib/pec-mixte.ts), selon la fiche de la plateforme dans La norme : une seule
+  // demande mixte (un seul dossier), un sous-dossier lentilles qui attend la facturation des lunettes, ou des lentilles
+  // liées au dossier lunettes du client dont la demande n'est pas encore facturée. Sans règle de la plateforme, ou
+  // « À confirmer » : exactement comme avant. Changement de tâche : comme avant, sauf un dossier déjà mixte (sans
+  // sous-dossier lentilles), qui suit la règle du jour au lieu de recevoir un sous-dossier d'office.
+  const dejaMixte = !!changement && (changement.dossier.champs?.vente as { mixte?: unknown } | undefined)?.mixte === true && !changement.sousLentilles;
+  const planLu: PlanVenteMixte = changement && !dejaMixte ? { decision: "comme_avant", regle: null }
+    : await planVenteMixte(supabase, ownerId, {
+      noms: nomsDuDossier({ mutuelle: v.mutuelle, vente: { plateforme: v.plateforme, fiche } }), equipement: vente.equipement,
+      avecLentilles: !!vente.avecLentilles, titre, naissance: naissanceDuDossier({ vente: { fiche } }) || undefined, maintenant: new Date(),
+    });
+  const planMixte: PlanVenteMixte = changement && planLu.decision === "lentilles_en_attente" ? { decision: "comme_avant", regle: planLu.regle } : planLu;
+  const mixte = planMixte.decision === "mixte";
   const pieces = piecesDuFormulaire(form, "pieces");
-  const lentilles = vente.avecLentilles ? piecesDuFormulaire(form, "ordonnance_lentilles").map((p) => ({ ...p, type: "Ordonnance" })) : [];
-  if (vente.avecLentilles) pieces.push(...piecesDuFormulaire(form, "ordonnance_lunettes").map((p) => ({ ...p, type: "Ordonnance" })));
+  const lentilles = vente.avecLentilles ? piecesDuFormulaire(form, "ordonnance_lentilles").map((p) => ({ ...p, type: mixte ? "Ordonnance lentilles" : "Ordonnance" })) : [];
+  if (vente.avecLentilles) pieces.push(...piecesDuFormulaire(form, "ordonnance_lunettes").map((p) => ({ ...p, type: mixte ? "Ordonnance lunettes" : "Ordonnance" })));
+  // Équipement mixte : l'ordonnance lentilles est rangée dans le même dossier que celle des lunettes
+  if (mixte) pieces.push(...lentilles.splice(0));
   // Toute ordonnance (lunettes, lentilles, d'origine) est rangée comme ordonnance temporaire, sa précision devant le nom
   for (const p of pieces) {
     if (![...TYPES_PIECE_VENTE, ...DOCS_DEPART].some((t) => t === p.type)) p.type = "Autre"; // une pièce non reconnue reste à classer
@@ -323,6 +341,8 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     ...(fiche.correction.od ? { od: fiche.correction.od } : {}), ...(fiche.correction.og ? { og: fiche.correction.og } : {}),
     ...(lignesAut ? { autorisations: lignesAut.map(({ operation, decision, exception }) => ({ operation, decision, ...(exception ? { exception } : {}) })) } : {}),
     ...(lot ? { lot } : {}),
+    // Équipement mixte : lunettes et lentilles dans ce seul dossier, une seule demande (lib/pec-mixte.ts)
+    ...(mixte ? { mixte: true } : {}),
     // Réponses aux questions ajoutées, à part des champs d'origine, avec leur libellé et la consigne de la créatrice
     ...(questionsAjoutees.length ? { questionsAjoutees } : {}),
     // Changement de tâche : son identifiant (un second envoi ne refait rien) et la tâche remplacée
@@ -355,7 +375,11 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     champsEcrits = r.champs;
     remplacement = r;
   } else {
-    ({ data, error: erreurDossier } = await supabase.from("dossiers").insert({ id, titre, type, etape: etapeEntree, champs }).select("id, updated_at").single());
+    // Lentilles d'un client dont la demande lunettes, faite à part, n'est pas encore facturée : le dossier est lié au
+    // dossier lunettes et attend (aucune demande ne part tant que l'attente est là)
+    const lie = planMixte.decision === "lentilles_en_attente" ? { parent_id: planMixte.lunettes.id,
+      attente: attenteLunettes({ regle: planMixte.regle, dossierLunettes: planMixte.lunettes.id, source: "lentilles", maintenant: new Date() }) } : {};
+    ({ data, error: erreurDossier } = await supabase.from("dossiers").insert({ id, titre, type, etape: etapeEntree, champs, ...lie }).select("id, updated_at").single());
   }
   if (erreurDossier?.code === "23505") {
     // Double clic, retour arrière ou coupure juste après l'envoi : le dossier existe déjà, rien n'est recréé ni relancé
@@ -411,17 +435,30 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     await noter(supabase, data.id, joints.echecs ? "L’ordonnance lentilles n’a pas pu être rangée : ajoutez-la depuis le sous-dossier lentilles."
       : "Ordonnance lentilles rangée dans le sous-dossier lentilles.");
   }
-  if (vente.avecLentilles && !changement?.sousLentilles) {
+  if (mixte) {
+    await noter(supabase, data.id, `Équipement mixte lunettes et lentilles : ${planMixte.regle.plateforme} accepte une seule demande de prise en charge ` +
+      "pour les deux (réglage de la plateforme). Tout est dans ce dossier : pas de sous-dossier lentilles.", "ia");
+  }
+  if (vente.avecLentilles && !changement?.sousLentilles && !mixte) {
     // La correction, la monture et les verres des lunettes ne sont pas recopiés dans le sous-dossier lentilles
     const ficheLentilles = sansVides({ ...fiche, correction: null, monture: null, verres: null, transition: "", couleur: "" }) ?? {};
+    // Plateforme qui n'accepte ni demande mixte ni deux demandes en même temps : le sous-dossier attend la facturation
+    // des lunettes de ce dossier (il partira tout seul ensuite) ; sans règle, il est créé comme avant
+    const attente = planMixte.decision === "enfant_en_attente"
+      ? attenteLunettes({ regle: planMixte.regle, dossierLunettes: data.id, source: "vente", maintenant: new Date() }) : null;
     const { data: enfant } = await supabase.from("dossiers").insert({
       titre, type: "Lentilles", etape: etapeEntree, parent_id: data.id,
       champs: { mutuelle: v.mutuelle, vente: { ...instantane, equipement: "Lentilles", typeOptique: null, commande: null, avecLentilles: false, processus: null, fiche: ficheLentilles, od: undefined, og: undefined } },
+      ...(attente ? { attente } : {}),
     }).select("id").single();
     if (!enfant) await noter(supabase, data.id, "Le sous-dossier lentilles n’a pas pu être créé.");
     else if (lentilles.length) {
       const joints = await rangerPieces(supabase, ownerId, enfant.id, lentilles);
       if (joints.echecs) await noter(supabase, enfant.id, "Ajoutez à nouveau l’ordonnance lentilles depuis ce sous-dossier.");
+    }
+    if (enfant && attente) {
+      await noter(supabase, enfant.id, messageAttenteLunettes(attente), "ia");
+      await noter(supabase, data.id, `Sous-dossier lentilles créé en attente : sur ${attente.plateforme}, la demande lentilles part après la facturation des lunettes.`, "ia");
     }
   }
 
@@ -430,6 +467,13 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
   if (remplacement?.parties.length) {
     await noter(supabase, data.id, `La mission ${remplacement.parties.map((t) => `« ${t} »`).join(", ")} a démarré pendant le changement de tâche : rien d’autre n’a été lancé. Arrêtez-la depuis la vue en direct si elle ne doit pas continuer, puis confiez la nouvelle tâche.`);
     return { dossierId: data.id, incomplet: true, message: MESSAGE_MIYA_AU_TRAVAIL, aller: `/espace/dossiers/${data.id}` };
+  }
+  // Lentilles liées au dossier lunettes du client : rien ne part, le dossier attend la facturation des lunettes
+  if (planMixte.decision === "lentilles_en_attente") {
+    const attente = attenteLunettes({ regle: planMixte.regle, dossierLunettes: planMixte.lunettes.id, source: "lentilles", maintenant: new Date() });
+    await noter(supabase, data.id, `Dossier lié aux lunettes « ${planMixte.lunettes.titre} ». ${messageAttenteLunettes(attente)}`, "ia");
+    return { dossierId: data.id, aller: `/espace/dossiers/${data.id}`,
+      message: `Dossier lentilles créé et lié aux lunettes du même client : sa demande de prise en charge attend la facturation des lunettes sur ${attente.plateforme}. Rien n’est lancé pour l’instant.` };
   }
   // Le responsable de la commande des verres ne retient plus la demande : elle part vers le robot avec ce choix
   const suite = suiteDeVente(vente, { lancer, parcours, echecsDocuments: docs.echecs });
@@ -469,6 +513,7 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     lignesAut && blocAutorisationsVente(lignesAut),
     choix && consigneApresAccord(choix.id, habitudes.apresAccord),
     `Client : ${titre}`, `Type : ${type}`,
+    mixte && "Équipement mixte : lunettes ET lentilles pour ce client, dans ce seul dossier (les deux ordonnances sont jointes).",
     ...lignesFiche(sansEnvoi ? ficheSansEnvoi(fiche) : fiche),
     lignesQuestionsAjoutees(questionsAjoutees),
     ligneCorrection({ od: fiche.correction.od, og: fiche.correction.og, ra: cible?.depart === "ra", piecesJointes: piecesMission.ids.length > 0 }),
