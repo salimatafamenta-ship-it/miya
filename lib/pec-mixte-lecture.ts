@@ -3,12 +3,14 @@
 // (owner_id). Une lecture impossible ne change jamais rien à ce qui se faisait avant (règles absentes = comme avant).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
-  CLES_PEC_MIXTE, attenteFacturationLunettes, blocageLentilles, cleBeneficiaire, conditionRemplie, decisionVente, dossierLunettes, memeBeneficiaire,
-  naissanceDuDossier, regleEnVigueur, regleMixte, situationDuDossier, type AttenteLunettes, type CarteMixte, type EtatLunettes, type RegleMixte,
-  type SituationMixte,
+  CLES_PEC_MIXTE, attenteFacturationLunettes, attenteLunettes, attenteRequise, blocageLentilles, cleBeneficiaire, conditionRemplie,
+  decisionVente, demandeUnePec, dossierFerme, dossierLunettes, engageUnePec, identiteDuDossier, memeBeneficiaire, messageAttenteLunettes, regleAgit,
+  regleMixte, situationDuDossier, type AttenteLunettes, type CarteMixte, type EtatLunettes, type IdentiteClient, type RegleMixte, type SituationMixte,
 } from "./pec-mixte";
 import { plateformeUniqueVia, viaDeLaMutuelle, type LienMutuellePlateforme } from "./via-mutuelle";
-import { missionMemeOperation, STATUTS_EN_COURS } from "./garde-mission";
+import { operationDuType, operationsConnues, STATUTS_EN_COURS } from "./garde-mission";
+import { BROUILLONS } from "./departs";
+import { nomsDuDossier, type PecMission } from "./contexte-dossier";
 
 type Db = Pick<SupabaseClient, "from">;
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
@@ -61,19 +63,38 @@ export async function lireAttenteLunettes(db: Db, ownerId: string, dossierId: st
   } catch { return null; }
 }
 
+/** Les points de départ « déjà commencé » (PEC envoyée, accord reçu, commande, facture) : jamais une nouvelle demande. */
+const ID_BROUILLONS: readonly string[] = Object.values(BROUILLONS);
+export const estBrouillonDeDepart = (id: string | null | undefined): boolean => !!id && ID_BROUILLONS.includes(id);
+
+/**
+ * Une mission (déjà créée) fait-elle une demande de prise en charge ? D'après ce qu'elle fait : son parcours publié
+ * (« Lentilles seules », « Vente avec PEC »…), sinon le type d'une ancienne mission (« envoyer_pec »), sinon son titre
+ * (action « Demander la prise en charge » et ses versions par plateforme). Jamais un point de départ « déjà commencé ».
+ */
+export function missionFaitUneDemande(m: { type?: string | null; titre?: string | null; donnees?: unknown }): boolean {
+  const sfId = String(objet(m.donnees).savoir_faire_id ?? "");
+  if (estBrouillonDeDepart(sfId)) return false;
+  const ops = sfId ? operationsConnues({ id: sfId }) : null;
+  if (ops) return demandeUnePec(ops);
+  const parType = operationDuType(String(m.type ?? ""));
+  if (parType) return parType === "auto.pec";
+  return engageUnePec({ operations: null, titre: m.titre });
+}
+
 /** Ce que le site sait du dossier lunettes (demandes, mission de demande en cours, factures, étape). null : illisible. */
 export async function etatDesLunettes(db: Db, ownerId: string, dossierId: string, etape?: string | null): Promise<EtatLunettes | null> {
   const [p, m, f] = await Promise.all([
-    sansException(() => db.from("prises_en_charge").select("statut").eq("owner_id", ownerId).eq("dossier_id", dossierId)),
-    sansException(() => db.from("missions").select("id, type, statut, donnees").eq("owner_id", ownerId).eq("dossier_id", dossierId).in("statut", [...STATUTS_EN_COURS])),
+    sansException(() => db.from("prises_en_charge").select("statut, organisme, plateforme").eq("owner_id", ownerId).eq("dossier_id", dossierId)),
+    sansException(() => db.from("missions").select("id, type, titre, statut, donnees").eq("owner_id", ownerId).eq("dossier_id", dossierId).in("statut", [...STATUTS_EN_COURS])),
     sansException(() => db.from("factures").select("statut, details, date_emission").eq("owner_id", ownerId).eq("dossier_id", dossierId)),
   ]);
   if (p.error || m.error || f.error) return null;
-  const missions = (Array.isArray(m.data) ? m.data : []) as { id: string; type: string; statut: string; donnees?: unknown }[];
+  const missions = (Array.isArray(m.data) ? m.data : []) as { id: string; type: string; titre?: string | null; statut: string; donnees?: unknown }[];
   return {
-    pecs: (Array.isArray(p.data) ? p.data : []) as { statut?: string | null }[],
-    // Une mission qui demande la prise en charge, en cours ou qui attend son tour (même opération que « envoyer_pec »)
-    missionPecEnCours: !!missionMemeOperation(missions, { type: "envoyer_pec" }),
+    pecs: (Array.isArray(p.data) ? p.data : []) as { statut?: string | null; organisme?: string | null; plateforme?: string | null }[],
+    // Une mission pas encore terminée qui demande la prise en charge (parcours, ancienne mission, action et ses versions)
+    missionPecEnCours: missions.some(missionFaitUneDemande),
     factures: (Array.isArray(f.data) ? f.data : []) as EtatLunettes["factures"], etape: etape ?? null,
   };
 }
@@ -81,26 +102,39 @@ export async function etatDesLunettes(db: Db, ownerId: string, dossierId: string
 export type DossierLunettesTrouve = { id: string; titre: string; etat: EtatLunettes };
 
 /**
- * Le dossier lunettes du même client, cette année civile, dont la demande de prise en charge fait attendre celle des
+ * Le dossier lunettes du même client (memeBeneficiaire : nom, puis date de naissance, fiche client ou téléphone), cette
+ * année civile, sur la même plateforme que la règle (ses noms relus avec les cartes du catalogue : des lunettes faites
+ * par une autre plateforme ne font jamais attendre), dont la demande de prise en charge fait attendre celle des
  * lentilles (blocageLentilles) : le plus récent. null si aucun, ou si une lecture échoue (rien n'est bloqué au hasard).
  */
 export async function dossierLunettesQuiFaitAttendre(db: Db, ownerId: string, o: {
   titre: string; naissance?: string; regle: RegleMixte; maintenant: Date; sauf?: string | null;
+  /** Ce qui distingue deux clients du même nom (fiche client du logiciel, téléphone). */
+  identite?: IdentiteClient;
+  /** Les cartes du catalogue (chargerReglesMixte) : la plateforme du dossier lunettes doit être celle de la règle. */
+  cartes?: readonly CarteMixte[] | null;
 }): Promise<DossierLunettesTrouve | null> {
   if (!cleBeneficiaire(o.titre)) return null;
   const debutAnnee = `${new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", year: "numeric" }).format(o.maintenant)}-01-01`;
+  const moi = { titre: o.titre, ...(o.identite ?? {}), ...(o.naissance ? { naissance: o.naissance } : {}) };
   try {
     const { data, error } = await db.from("dossiers").select("id, titre, type, etape, champs, created_at")
       .eq("owner_id", ownerId).is("supprime_le", null).gte("created_at", debutAnnee)
       .order("created_at", { ascending: false }).limit(300);
     if (error || !Array.isArray(data)) return null;
     const candidats = (data as { id: string; titre: string; type: string | null; etape: string | null; champs: unknown }[])
-      .filter((d) => d.id !== o.sauf && dossierLunettes(d.type) && !["clos", "sans_suite"].includes(String(d.etape ?? ""))
-        && memeBeneficiaire({ titre: o.titre, naissance: o.naissance }, { titre: d.titre, naissance: naissanceDuDossier(d.champs) }));
+      .filter((d) => d.id !== o.sauf && dossierLunettes(d.type) && !dossierFerme(d.etape)
+        && memeBeneficiaire(moi, { titre: d.titre, ...identiteDuDossier(d.champs) }));
     for (const d of candidats.slice(0, 5)) {
       const etat = await etatDesLunettes(db, ownerId, d.id, d.etape);
       if (!etat) return null;
-      if (blocageLentilles(o.regle, etat)) return { id: d.id, titre: d.titre, etat };
+      if (!blocageLentilles(o.regle, etat)) continue;
+      // Même plateforme : la règle relue sur les noms du dossier lunettes (plateforme nommée, mutuelle, demande)
+      if (o.cartes) {
+        const pec = (etat.pecs.find((x) => (x as PecMission).plateforme || (x as PecMission).organisme) ?? null) as PecMission | null;
+        if (regleMixte(nomsDuDossier(d.champs, pec), o.cartes)?.plateforme !== o.regle.plateforme) continue;
+      }
+      return { id: d.id, titre: d.titre, etat };
     }
     return null;
   } catch { return null; }
@@ -120,6 +154,8 @@ export type PlanVenteMixte =
 export async function planVenteMixte(db: Db, ownerId: string, v: {
   noms: { plateformes: readonly string[]; mutuelles: readonly string[] }; equipement: string; avecLentilles: boolean;
   titre: string; naissance?: string; maintenant: Date;
+  /** Fiche client du logiciel, téléphone : distinguent deux clients du même nom. */
+  identite?: IdentiteClient;
 }): Promise<PlanVenteMixte> {
   const lunettes = v.equipement !== "Lentilles";
   if (!(lunettes && v.avecLentilles) && v.equipement !== "Lentilles") return { decision: "comme_avant", regle: null };
@@ -130,7 +166,7 @@ export async function planVenteMixte(db: Db, ownerId: string, v: {
     const d = decisionVente(regle, { lunettes: true, lentilles: v.avecLentilles });
     return { decision: d, regle } as PlanVenteMixte;
   }
-  const trouve = await dossierLunettesQuiFaitAttendre(db, ownerId, { titre: v.titre, naissance: v.naissance, regle, maintenant: v.maintenant });
+  const trouve = await dossierLunettesQuiFaitAttendre(db, ownerId, { titre: v.titre, naissance: v.naissance, identite: v.identite, regle, maintenant: v.maintenant, cartes });
   return trouve ? { decision: "lentilles_en_attente", regle, lunettes: trouve } : { decision: "comme_avant", regle };
 }
 
@@ -149,21 +185,58 @@ export type PecMixteMission = { attente: AttenteLunettes | null; regle: RegleMix
 
 /**
  * Pour une mission d'un dossier qui peut faire une demande de prise en charge : l'attente « facturation des lunettes »
- * du dossier, et la règle en vigueur de sa plateforme (La norme) avec la situation du dossier (mixte, lentilles,
- * lunettes). null : dossier illisible ; règle null : aucune règle en vigueur (tout reste comme avant). `regle: false` :
+ * du dossier, et la règle de sa plateforme (La norme) qui change quelque chose (regleAgit) avec la situation du dossier
+ * (mixte, lentilles, lunettes). null : dossier illisible ; règle null : aucune règle qui agit (tout reste comme avant),
+ * ou le dossier a déjà sa demande (envoyée ou accordée : la mission ne fait pas de nouvelle demande). `regle: false` :
  * l'attente seulement (mission qui ne fait pas de demande).
+ * Dossier lentilles sans attente (jamais posée, jamais levée), sur une plateforme qui fait attendre : si la demande
+ * lunettes du même client (dossier de Miya, même plateforme) n'est pas encore facturée, l'attente liée est posée ici,
+ * comme à la Nouvelle vente, et rendue (l'appelant refuse alors la demande).
  */
 export async function pecMixteDeLaMission(db: Db, ownerId: string, dossierId: string,
-  noms: { plateformes: readonly string[]; mutuelles: readonly string[] }, o: { regle?: boolean } = {}): Promise<PecMixteMission | null> {
+  noms: { plateformes: readonly string[]; mutuelles: readonly string[] }, o: { regle?: boolean; maintenant?: Date } = {}): Promise<PecMixteMission | null> {
   try {
-    const { data: d, error } = await db.from("dossiers").select("type, attente, champs").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
+    const { data: d, error } = await db.from("dossiers").select("titre, type, etape, attente, champs").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
     if (error || !d) return null;
-    const lu = d as { type?: string | null; attente?: unknown; champs?: unknown };
+    const lu = d as { titre?: string | null; type?: string | null; etape?: string | null; attente?: unknown; champs?: unknown };
     const situation = situationDuDossier({ type: lu.type, vente: objet(lu.champs).vente });
     const attente = attenteFacturationLunettes(lu.attente);
     if (attente || o.regle === false) return { attente, regle: null, situation };
     const cartes = await chargerReglesMixte(db);
     const regle = cartes ? regleMixte(noms, cartes) : null;
-    return { attente: null, regle: regleEnVigueur(regle) ? regle : null, situation };
+    if (!regleAgit(regle)) return { attente: null, regle: null, situation };
+    // Le dossier a déjà sa demande (envoyée ou accordée) : pas de nouvelle demande, pas de consigne
+    const { data: pecs, error: e2 } = await db.from("prises_en_charge").select("statut").eq("owner_id", ownerId).eq("dossier_id", dossierId);
+    if (e2) return { attente: null, regle, situation };
+    if (((pecs ?? []) as { statut?: string | null }[]).some((x) => x.statut === "envoyee" || x.statut === "accordee")) return { attente: null, regle: null, situation };
+    // Dossier lentilles jamais mis en attente : la demande lunettes du même client, pas encore facturée, le fait attendre
+    if (situation === "lentilles" && !lu.attente && attenteRequise(regle) && cartes) {
+      const maintenant = o.maintenant ?? new Date();
+      const trouve = await dossierLunettesQuiFaitAttendre(db, ownerId, { titre: String(lu.titre ?? ""), identite: identiteDuDossier(lu.champs), regle,
+        maintenant, sauf: dossierId, cartes });
+      if (trouve) {
+        const nouvelle = attenteLunettes({ regle, dossierLunettes: trouve.id, source: "lentilles", maintenant });
+        const { data: pose } = await db.from("dossiers").update({ attente: nouvelle, updated_at: maintenant.toISOString() })
+          .eq("id", dossierId).eq("owner_id", ownerId).is("attente", null).select("id").maybeSingle();
+        if (pose) {
+          await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot",
+            texte: `Dossier lié aux lunettes « ${trouve.titre} » du même client, dont la demande n'est pas encore facturée sur ${regle.plateforme}.` });
+          return { attente: nouvelle, regle: null, situation };
+        }
+      }
+    }
+    return { attente: null, regle, situation };
   } catch { return null; }
 }
+
+/**
+ * Relancer une mission déjà créée (« Reprendre », relance depuis la conversation, étape de processus) : refusée si son
+ * dossier attend la facturation des lunettes et qu'elle fait une demande de prise en charge (missionFaitUneDemande).
+ * Rend le message à montrer, ou null (rien ne change). Lecture impossible : null (comme avant).
+ */
+export async function refusRepriseLunettes(db: Db, ownerId: string, m: { dossier_id?: string | null; type?: string | null; titre?: string | null; donnees?: unknown }): Promise<string | null> {
+  if (!m.dossier_id || !missionFaitUneDemande(m)) return null;
+  const a = await lireAttenteLunettes(db, ownerId, m.dossier_id);
+  return a ? messageAttenteLunettes(a) : null;
+}
+

@@ -58,6 +58,8 @@ export function lireReponse3(v: unknown): Reponse3 | null {
   const t = sansAccent(brut(v)).replace(/[’']/g, " ").trim();
   if (!t) return null;
   if (/confirm|a verifier|je ne sais pas/.test(t)) return "a_confirmer";
+  // « Non renseigné », « Non précisé », « Non connu »… : pas une réponse (un choix renommé ne devient jamais « Non »)
+  if (/^non\s+(renseign|precis|connu|applicable|defini|communique|indique)/.test(t)) return null;
   if (/^(oui|yes|true)\b/.test(t)) return "oui";
   if (/^(non|no|false)\b/.test(t)) return "non";
   return null;
@@ -143,6 +145,13 @@ export function regleEnVigueur(r: RegleMixte | null | undefined): r is RegleMixt
 }
 
 /**
+ * La règle change-t-elle vraiment ce que Miya fait ? Seulement « PEC mixtes » = Oui (une seule demande), ou une deuxième
+ * demande qui attend (attenteRequise). « PEC mixtes » = Non ou « PEC simultanées » = Oui décrivent le fonctionnement
+ * d'aujourd'hui : rien ne change, aucune consigne n'est ajoutée aux missions de cette plateforme.
+ */
+export const regleAgit = (r: RegleMixte | null | undefined): r is RegleMixte => regleEnVigueur(r) && (r.mixte === "oui" || attenteRequise(r));
+
+/**
  * La deuxième demande doit-elle attendre ? « PEC simultanées » = Non, et une condition de déblocage autre que « Aucune »
  * (sans condition renseignée, l'attente ne se lève qu'à la main).
  */
@@ -164,8 +173,11 @@ export function decisionVente(r: RegleMixte | null | undefined, v: { lunettes: b
 // ---------------------------------------------------------------------------
 // La condition de déblocage
 // ---------------------------------------------------------------------------
-/** Statuts d'une facture qui ne viennent que d'un envoi fait (même liste que lib/fiche-dossier.ts). */
-const FACTURE_PARTIE = ["envoyee", "payee", "payee_partiel", "en_retard"];
+/**
+ * Statuts d'une facture qui prouvent à eux seuls qu'elle est partie : envoyée, ou entièrement payée. « Payée en partie »
+ * (le reste à charge du client suffit) et « en retard » (l'échéance seule) ne prouvent aucun dépôt sur la plateforme.
+ */
+const FACTURE_PARTIE = ["envoyee", "payee"];
 type FactureLue = { statut?: string | null; details?: unknown; date_emission?: string | null };
 /** Ce que le site sait du dossier lunettes : ses demandes, une demande en cours, ses factures, son étape. */
 export type EtatLunettes = {
@@ -186,13 +198,16 @@ export function dateDeDepot(details: unknown): string | null {
   return d.envoi_mutuelle === "envoyee" && /^\d{4}-\d{2}-\d{2}$/.test(le) ? le : null;
 }
 
-const facturePartie = (f: FactureLue) => !["brouillon", "annulee"].includes(texte(f.statut))
+/** Facture encore « à faire » sur la plateforme ou à envoyer (details.envoi_mutuelle = a_faire, comme lib/fiche-dossier.ts). */
+const factureAFaire = (f: FactureLue) => objet(f.details).envoi_mutuelle === "a_faire";
+const facturePartie = (f: FactureLue) => !["brouillon", "annulee"].includes(texte(f.statut)) && !factureAFaire(f)
   && (!!dateDeDepot(f.details) || FACTURE_PARTIE.includes(texte(f.statut)));
 
 /**
- * La condition de déblocage est-elle remplie ? Facturation : une facture des lunettes partie (déposée sur la plateforme
- * ou envoyée : « émise » dans le logiciel ne suffit pas), ou le dossier « Payé ». Paiement : une facture payée, ou le
- * dossier « Payé ». « Autre condition » ou condition non précisée : jamais toute seule (l'opticien lève l'attente).
+ * La condition de déblocage est-elle remplie ? Facturation : une facture des lunettes partie (dépôt ou envoi noté, statut
+ * « envoyée » ou entièrement « payée » ; jamais une facture encore à faire sur la plateforme, « émise », « payée en
+ * partie » ou « en retard » sans dépôt noté), ou le dossier « Payé ». Paiement : une facture entièrement payée (pas
+ * encore à faire sur la plateforme), ou le dossier « Payé ». « Autre condition » ou condition non précisée : jamais toute seule (l'opticien lève l'attente).
  * « Aucune » : rien à attendre. Un accord ne vaut ni commande ni facture : il ne débloque jamais rien.
  */
 export function conditionRemplie(condition: Deblocage | null, e: Pick<EtatLunettes, "factures" | "etape">): { remplie: boolean; le: string | null } {
@@ -203,7 +218,7 @@ export function conditionRemplie(condition: Deblocage | null, e: Pick<EtatLunett
     const le = parties.map((f) => dateDeDepot(f.details) ?? "").filter(Boolean).sort().pop() ?? null;
     return { remplie: parties.length > 0 || paye, le };
   }
-  if (condition === "paiement") return { remplie: paye || e.factures.some((f) => texte(f.statut) === "payee"), le: null };
+  if (condition === "paiement") return { remplie: paye || e.factures.some((f) => texte(f.statut) === "payee" && !factureAFaire(f)), le: null };
   return { remplie: false, le: null };
 }
 
@@ -268,8 +283,18 @@ export function attenteFacturationLunettes(attente: unknown): AttenteLunettes | 
  * gardée (attente.lunettes), sinon null comme avant.
  */
 export function attenteApresDocument(attente: unknown): AttenteLunettes | null {
-  return lireAttente(objet(attente).lunettes);
+  // Aux deux niveaux : rangée dans l'attente du document, ou en tête (étape changée à la main pendant l'attente)
+  return lireAttente(attente) ?? lireAttente(objet(attente).lunettes);
 }
+
+/**
+ * L'attente du dossier est-elle, en tête, celle des lunettes (et non celle d'un document) ? Une reprise sur document ne
+ * la traite jamais comme une attente de document (dossier passé à la main « Sans suite » ou « En attente de document »).
+ */
+export const attenteLunettesEnTete = (attente: unknown): boolean => !!lireAttente(attente);
+
+/** Un dossier « Clos » ou « Sans suite » : aucune demande lentilles ne part pour lui, son attente ne s'affiche plus. */
+export const dossierFerme = (etape: string | null | undefined): boolean => ["clos", "sans_suite"].includes(texte(etape));
 
 /**
  * L'attente d'un document posée sur un dossier qui attendait déjà la facturation des lunettes : l'attente des lunettes
@@ -299,6 +324,14 @@ export function phraseDeblocage(a: Pick<AttenteLunettes, "condition" | "dossier_
   return a.condition === "paiement"
     ? `La demande lentilles partira toute seule dès que les lunettes seront payées. Vous pouvez aussi cliquer « Les lunettes sont facturées ».`
     : `La demande lentilles partira toute seule dès que les lunettes seront facturées${p}. Vous pouvez aussi cliquer « Les lunettes sont facturées ».`;
+}
+
+/**
+ * La « Prochaine action » de la fiche pendant l'attente (carte « Où en est le dossier », 90 signes au plus : la
+ * plateforme est déjà sur la ligne « État »).
+ */
+export function prochaineActionAttente(a: Pick<AttenteLunettes, "condition">): string {
+  return `Attendre ${a.condition === "paiement" ? "le paiement" : "la facturation"} des lunettes, ou cliquer « Les lunettes sont facturées ».`;
 }
 
 /** Ce que l'opticien lit quand une demande n'est pas lancée sur un dossier en attente. */
@@ -338,11 +371,36 @@ export function naissanceDuDossier(champs: unknown): string {
   return /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : "";
 }
 
-/** Deux dossiers du même bénéficiaire : même nom ; deux dates de naissance connues et différentes, non. */
-export function memeBeneficiaire(a: { titre: string | null | undefined; naissance?: string }, b: { titre: string | null | undefined; naissance?: string }): boolean {
+/** Ce qui distingue deux clients du même nom : date de naissance, n° de la fiche client du logiciel, téléphone. */
+export type IdentiteClient = { naissance?: string; numeroClient?: string; telephone?: string };
+
+/** L'identité connue d'un dossier (fiche de la vente, ou champs du dossier) : seulement les valeurs présentes. */
+export function identiteDuDossier(champs: unknown): IdentiteClient {
+  const c = objet(champs);
+  const client = objet(objet(objet(c.vente).fiche).client);
+  const naissance = naissanceDuDossier(champs);
+  const numeroClient = texte(client.numeroClient) || texte(c.numero_client);
+  const telephone = texte(client.telephone) || texte(c.telephone);
+  return { ...(naissance ? { naissance } : {}), ...(numeroClient ? { numeroClient } : {}), ...(telephone ? { telephone } : {}) };
+}
+
+/** Le téléphone ramené à ses 9 derniers chiffres (« +33 6… » = « 06… ») ; "" s'il en a moins. */
+const neufChiffres = (t: string | undefined) => { const c = (t ?? "").replace(/\D+/g, ""); return c.length >= 9 ? c.slice(-9) : ""; };
+
+/**
+ * Deux dossiers du même bénéficiaire : même nom (dans n'importe quel ordre), puis, dans cet ordre, la première chose
+ * connue des deux côtés décide : date de naissance, n° de fiche client du logiciel, téléphone. Rien de connu des deux
+ * côtés : le nom seul (le robot vérifie ensuite dans le logiciel).
+ */
+export function memeBeneficiaire(a: { titre: string | null | undefined } & IdentiteClient, b: { titre: string | null | undefined } & IdentiteClient): boolean {
   const ka = cleBeneficiaire(a.titre);
   if (!ka || ka !== cleBeneficiaire(b.titre)) return false;
-  return !a.naissance || !b.naissance || a.naissance === b.naissance;
+  if (a.naissance && b.naissance) return a.naissance === b.naissance;
+  const na = sansAccent(texte(a.numeroClient)).replace(/\s+/g, ""), nb = sansAccent(texte(b.numeroClient)).replace(/\s+/g, "");
+  if (na && nb) return na === nb;
+  const ta = neufChiffres(a.telephone), tb = neufChiffres(b.telephone);
+  if (ta && tb) return ta === tb;
+  return true;
 }
 
 /** Le dossier est-il un dossier lunettes (tout type sauf « Lentilles ») ? */
@@ -367,7 +425,11 @@ export function situationDuDossier(d: { type?: string | null; vente?: unknown })
 export const HISTORIQUES = ["aucun", "lunettes_facturees", "lunettes_accordees_non_facturees", "lentilles_faites", "les_deux_faits"] as const;
 export type Historique = (typeof HISTORIQUES)[number];
 
-/** Le bloc de consigne, pour une plateforme qui a une règle en vigueur. */
+/**
+ * Le bloc de consigne, pour une plateforme dont la règle agit (regleAgit). Les cinq cas de l'opticienne sont écrits
+ * selon le dossier : un dossier mixte les reçoit tous ; un dossier lentilles ne fait jamais de demande pour des lunettes,
+ * un dossier lunettes jamais pour des lentilles (aucune demande pour un équipement que le dossier ne contient pas).
+ */
 export function consigneMixte(r: RegleMixte, situation: SituationMixte, maintenant: Date): string {
   const p = `« ${r.plateforme} »`;
   const annee = new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", year: "numeric" }).format(maintenant);
@@ -376,35 +438,54 @@ export function consigneMixte(r: RegleMixte, situation: SituationMixte, maintena
   const attendre = attenteRequise(r);
   const quoiAttendre = r.deblocage === "paiement" ? "tant que les lunettes ne sont pas payées" : r.deblocage === "facturation" ? "tant que les lunettes ne sont pas facturées"
     : "sans l'accord de l'opticien";
+  const terminer = "termine la mission en l'expliquant dans le compte rendu (terminer_mission, succes = true, statut_pec = null)";
+  // « Lunettes accordées mais pas encore facturées » : seulement pour un dossier qui demande des lentilles
+  const lunettesAccordees = attendre
+    ? `- Lunettes accordées mais pas encore facturées : NE fais PAS la demande des lentilles ${quoiAttendre} ; ne refais pas non plus une demande ` +
+      "lunettes déjà accordée. Termine la mission (terminer_mission, succes = true, statut_pec = null) en écrivant dans le compte rendu la visite et " +
+      "l'accord lunettes trouvés, avec historique_equipements = « lunettes_accordees_non_facturees » : Miya met la demande des lentilles en attente."
+    : r.simultanees === "oui"
+      ? `- Lunettes accordées mais pas encore facturées : ${p} permet deux demandes en même temps ; demande de prise en charge des lentilles si elles sont éligibles.`
+      : `- Lunettes accordées mais pas encore facturées : la fiche de ${p} ne dit pas si deux demandes peuvent coexister ; ne fais pas la demande des ` +
+        `lentilles, ${terminer}, avec la visite et l'accord lunettes trouvés.`;
+  const cas = situation === "mixte" ? [
+    `- Aucun équipement fait cette année : si les lunettes et les lentilles sont demandées et éligibles, UNE seule demande de prise en charge mixte sur ${p} (voir 3).`,
+    `- Lunettes déjà facturées sur ${p} : demande de prise en charge des lentilles seules, si elles sont éligibles.`,
+    lunettesAccordees,
+    "- Lentilles déjà faites : vérifie si une demande de prise en charge des lunettes seules est possible, et fais-la seulement si elle l'est.",
+    "- Lunettes et lentilles déjà faites : vérifie les droits restants, un renouvellement possible ou une dérogation ; fais la demande que ces droits " +
+      `permettent, sinon ${terminer}.`,
+  ] : situation === "lentilles" ? [
+    "- Aucun équipement fait cette année : la demande de prise en charge des lentilles prévue par la procédure.",
+    `- Lunettes déjà facturées sur ${p} : demande de prise en charge des lentilles seules, si elles sont éligibles.`,
+    lunettesAccordees,
+    "- Lentilles déjà faites cette année : vérifie les droits restants ou un renouvellement possible des lentilles ; fais la demande des lentilles si " +
+      `ces droits la permettent, sinon ${terminer}.`,
+    "- Ce dossier ne contient que des lentilles : ne fais JAMAIS de demande de prise en charge pour des lunettes depuis ce dossier.",
+  ] : [
+    "- Aucun équipement fait cette année : la demande de prise en charge des lunettes prévue par la procédure.",
+    "- Lentilles déjà faites, sans lunettes : demande de prise en charge des lunettes seules, si elles sont éligibles.",
+    "- Lunettes déjà faites, accordées ou facturées cette année : ne refais jamais une demande déjà accordée ; vérifie les droits restants, un " +
+      `renouvellement possible ou une dérogation ; fais la demande des lunettes si ces droits la permettent, sinon ${terminer}.`,
+    "- Ce dossier ne contient que des lunettes : ne fais JAMAIS de demande de prise en charge pour des lentilles depuis ce dossier.",
+  ];
   const lignes = [
-    `${DEBUT} sur ${p} (règle de la fiche de la plateforme dans Miya : elle passe avant les étapes de la procédure ci-dessous).`,
+    `${DEBUT} sur ${p} (règle de la fiche de la plateforme dans Miya : elle passe avant les étapes de la procédure ci-dessous ; les autorisations ` +
+      "du magasin écrites plus bas, comme « Je m'en occupe », « Préparer sans envoyer » ou « Je valide », restent toujours prioritaires).",
     `Ce dossier : ${ce}.`,
     `1. Avant toute demande de prise en charge, consulte EN LECTURE SEULE les visites de l'année civile en cours (depuis le 1er janvier ${annee}) de ce ` +
       "bénéficiaire dans le logiciel du magasin : sa fiche client, ses visites et leur état (Devis, Vente, Vente facturée), et la liste des prises en " +
       "charge (sur MyEasy : menu Tiers Payant). Note les équipements déjà faits (lunettes, lentilles), les accords et s'ils sont facturés. " +
-      "Ne modifie jamais une ancienne visite.",
+      "La visite, l'accord et les pièces de CE dossier ne sont pas un équipement précédent. Ne modifie jamais une ancienne visite.",
     "2. Puis adapte ce que tu fais :",
-    situation === "mixte"
-      ? `- Aucun équipement fait cette année : si les lunettes et les lentilles sont demandées et éligibles, UNE seule demande de prise en charge mixte sur ${p} (voir 3).`
-      : "- Aucun équipement fait cette année : la demande prévue par la procédure.",
-    `- Lunettes déjà facturées sur ${p} : demande de prise en charge des lentilles seules, si elles sont éligibles.`,
-    attendre
-      ? `- Lunettes accordées mais pas encore facturées : NE fais PAS la demande des lentilles ${quoiAttendre} ; ne refais pas non plus une demande ` +
-        "lunettes déjà accordée. Termine la mission (terminer_mission, succes = true, statut_pec = null) en écrivant dans le compte rendu la visite et " +
-        "l'accord lunettes trouvés, avec historique_equipements = « lunettes_accordees_non_facturees » : Miya met la demande des lentilles en attente."
-      : r.simultanees === "oui"
-        ? `- Lunettes accordées mais pas encore facturées : ${p} permet deux demandes en même temps ; demande de prise en charge des lentilles si elles sont éligibles.`
-        : "- Lunettes accordées mais pas encore facturées : avant toute demande des lentilles, demande l'avis de l'opticien (demander_prise_en_main) en disant ce que tu as trouvé.",
-    "- Lentilles déjà faites : vérifie si une demande de prise en charge des lunettes seules est possible, et fais-la seulement si elle l'est.",
-    "- Lunettes et lentilles déjà faites : vérifie les droits restants, un renouvellement possible ou une dérogation ; ne fais aucune nouvelle " +
-      "demande sans l'avis de l'opticien (demander_prise_en_main, en disant ce que tu as trouvé).",
+    ...cas,
   ];
   if (situation === "mixte") {
     lignes.push(
       "3. Équipement mixte, une seule demande :",
       "- une seule visite lunettes dans le logiciel ; compose normalement l'équipement lunettes ;",
-      "- ajoute les lentilles dans la rubrique Divers de cette visite, avec leurs références, quantités et tarifs (lus sur l'ordonnance lentilles, le " +
-        "dossier ou le logiciel : n'invente aucun tarif, demande à l'opticien s'il manque) ;",
+      "- ajoute les lentilles dans la rubrique Divers de cette visite, avec leurs références, quantités et tarifs (lus sur le devis, la vente ou le " +
+        "catalogue du logiciel : n'invente aucun tarif ; s'il en manque un, demande-le à l'opticien avec demander_prise_en_main) ;",
       `- fais UNE seule demande de prise en charge mixte sur ${p} ;`,
       "- rattache les deux ordonnances et l'accord à cette même visite.",
     );
@@ -420,12 +501,12 @@ export function consigneMixte(r: RegleMixte, situation: SituationMixte, maintena
 }
 
 /**
- * Les instructions avec la consigne (en tête, ou juste après le bloc de reprise), ou sans elle quand la règle n'est
- * pas en vigueur. Rejouable : l'ancien bloc est toujours retiré avant d'écrire le nouveau.
+ * Les instructions avec la consigne (en tête, ou juste après le bloc de reprise), ou sans elle quand la règle ne change
+ * rien (regleAgit : « PEC mixtes » = Non ou « PEC simultanées » = Oui seuls n'ajoutent aucune consigne). Rejouable : l'ancien bloc est toujours retiré avant d'écrire le nouveau.
  */
 export function instructionsAvecPecMixte(instructions: string | null | undefined, r: RegleMixte | null, situation: SituationMixte, maintenant: Date): string {
   const t = retirerBloc(instructions ?? "", DEBUT, FIN);
-  if (!regleEnVigueur(r)) return t;
+  if (!regleAgit(r)) return t;
   return poserEnTete(t, `${consigneMixte(r, situation, maintenant)}\n\n`);
 }
 

@@ -4,7 +4,8 @@ import { instructionsDeReprise } from "./reprise-mission";
 import { missionARelancer } from "./reprise-document";
 import { regleeEnregistree } from "./fiche-dossier";
 import { creerTache, fermerTachesDeMission } from "./taches-ecriture";
-import { attenteApresDocument } from "./pec-mixte";
+import { attenteApresDocument, attenteLunettesEnTete } from "./pec-mixte";
+import { missionFaitUneDemande } from "./pec-mixte-lecture";
 
 type Attente = { documents: string[]; raison?: string; depuis: string; etape_avant?: string; mission_id?: string; relances?: number };
 const JOUR = 86400_000;
@@ -17,6 +18,9 @@ export async function reprendreSiDocument(db: SupabaseClient, dossierId: string,
   const { data: d } = await db.from("dossiers").select("owner_id, etape, attente").eq("id", dossierId).maybeSingle();
   // « Sans suite » garde la liste : un document ajouté plus tard relance aussi le dossier
   if (!d?.attente || !["attente_document", "sans_suite"].includes(d.etape as string)) return false;
+  // L'attente de la facturation des lunettes (lib/pec-mixte.ts), en tête parce que l'étape a été changée à la main :
+  // ce n'est pas l'attente d'un document, rien ne reprend et elle reste en place
+  if (attenteLunettesEnTete(d.attente)) return false;
   const a = (d.attente ?? {}) as Attente;
   let docs = nouveauxDocs;
   if (!docs.length) {
@@ -37,7 +41,10 @@ export async function reprendreSiDocument(db: SupabaseClient, dossierId: string,
     const { data: m } = await db.from("missions").select("document_ids, statut, resultat, instructions, type, titre, donnees, acces_id, autres_acces_ids, updated_at")
       .eq("id", a.mission_id).eq("owner_id", d.owner_id).maybeSingle();
     reglee = !!m && !!regleeEnregistree(((m.donnees ?? {}) as Record<string, unknown>).reglee, m.updated_at as string | null);
-    if (m && !reglee && missionARelancer(m, d.etape as string)) {
+    // Le dossier attend aussi la facturation des lunettes (lib/pec-mixte.ts) : une mission de demande de prise en
+    // charge ne repart pas toute seule (elle partira après le déblocage) ; les autres repartent comme avant
+    const attendLunettes = !!m && !!attenteApresDocument(d.attente) && missionFaitUneDemande(m);
+    if (m && !reglee && !attendLunettes && missionARelancer(m, d.etape as string)) {
       // Les sites que sa tâche donne aujourd'hui au magasin la rejoignent aussi ; rien n'est retiré
       const { autresALaReprise } = await import("./savoirs");
       const autresAvant = ((m.autres_acces_ids ?? []) as string[]);

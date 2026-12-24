@@ -53,8 +53,8 @@ const AIDE: Record<string, string> = {
   "mutuelle.delai_paiement_jours": "Compté à partir du dépôt sur son portail (30 jours si rien n’est réglé). Si elle passe par une plateforme, c’est la fiche de la plateforme qui compte.",
   "mutuelle.pieces_portail": "Sur son propre portail : les pièces à déposer. Si elle passe par une plateforme : des pièces en plus de celles de la plateforme.",
   // Lunettes et lentilles d'un même client (lib/pec-mixte.ts) : réglages de la créatrice, jamais demandés à l'opticien
-  pec_mixte: "Oui : lunettes et lentilles d’un même client partent en une seule demande, dans un seul dossier. Vide ou « À confirmer » : deux dossiers et deux demandes, comme aujourd’hui.",
-  pec_simultanees: "Non : la deuxième demande attend la condition ci-dessous (un sous-dossier lentilles « En attente de facturation des lunettes »). Vide ou « À confirmer » : rien ne change.",
+  pec_mixte: "Oui : lunettes et lentilles d’un même client partent en une seule demande, dans un seul dossier, et Miya vérifie l’historique du client avant chaque demande sur cette plateforme. Non, vide ou « À confirmer » : deux dossiers et deux demandes, comme aujourd’hui.",
+  pec_simultanees: "Non : la deuxième demande attend la condition ci-dessous (un sous-dossier lentilles « En attente de facturation des lunettes »), et Miya vérifie l’historique du client avant chaque demande sur cette plateforme. Oui, vide ou « À confirmer » : rien ne change.",
   deblocage_deuxieme_pec: "Facturation ou paiement : Miya lance la deuxième demande toute seule dès que c’est fait. Autre condition : l’opticien la débloque lui-même.",
   saisie_mixte: "Comment saisir l’équipement mixte dans le logiciel du magasin (selon sa version). Miya le lit avant chaque demande mixte.",
 };

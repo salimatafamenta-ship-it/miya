@@ -13,10 +13,10 @@ import { sujetsDe } from "@/lib/connaissances";
 import { bilanParcours, type ActionCatalogue, type LienVersion } from "@/lib/departs-createur";
 import { PARCOURS } from "@/lib/departs";
 import {
-  STATUTS_EN_COURS, gardeMission, messageDejaEnCours, messagePecDejaEnvoyee, operationDuType, operationsConnues, operationsDuSavoir, pecDejaEnvoyee,
+  STATUTS_EN_COURS, gardeMission, messageDejaEnCours, messagePecDejaEnvoyee, operationsConnues, operationsDuSavoir, pecDejaEnvoyee,
 } from "@/lib/garde-mission";
 import { donneesPecMixte, engageUnePec, instructionsAvecAttenteLunettes, instructionsAvecPecMixte, messageAttenteLunettes } from "@/lib/pec-mixte";
-import { lireAttenteLunettes, pecMixteDeLaMission } from "@/lib/pec-mixte-lecture";
+import { estBrouillonDeDepart, lireAttenteLunettes, missionFaitUneDemande, pecMixteDeLaMission } from "@/lib/pec-mixte-lecture";
 import { OPERATIONS } from "@/lib/inscription";
 import { chercherAcces, missionEnCoursDuDossier } from "@/lib/missions";
 import { accesPropresDuMagasin } from "@/lib/sites-mission";
@@ -229,8 +229,9 @@ export async function creerMissionTache(
   // Lunettes et lentilles d'un même client (lib/pec-mixte.ts) : un dossier lentilles qui attend la facturation des
   // lunettes ne lance aucune demande de prise en charge ; sinon la règle de la plateforme (La norme), si elle en a une,
   // passe en tête des instructions. Sans règle : rien ne change.
-  const engage = engageUnePec({ operations: sf ? operationsConnues({ id: sf.id as string, declencheur: complete?.declencheur ?? (sf.declencheur as string | null) }) : null,
-    titre: sf ? titre : libre });
+  const engage = !(sf && estBrouillonDeDepart(sf.id as string))
+    && engageUnePec({ operations: sf ? operationsConnues({ id: sf.id as string, declencheur: complete?.declencheur ?? (sf.declencheur as string | null) }) : null,
+      titre: sf ? titre : libre });
   const pecMixte = dossierId ? await pecMixteDeLaMission(db, ownerId, dossierId, { plateformes, mutuelles }, { regle: engage }) : null;
   if (pecMixte?.attente && engage) return { genre: "refus", message: messageAttenteLunettes(pecMixte.attente) };
   // Jamais deux factures pour un dossier (lib/double-facture.ts) : refus si une facture est déjà émise, sauf pour reprendre
@@ -504,11 +505,8 @@ export async function demarrerPrevue(db: Db, m: MissionPrevue, quand = new Date(
 
 /** La mission prévue peut-elle demander une prise en charge, sur un dossier lentilles qui attend les lunettes ? */
 async function demandeEnAttenteDesLunettes(db: Db, m: MissionPrevue): Promise<boolean> {
-  const donnees = (m.donnees ?? {}) as Record<string, unknown>;
-  const sfId = typeof donnees.savoir_faire_id === "string" ? donnees.savoir_faire_id : null;
-  const parType = typeof m.type === "string" ? operationDuType(m.type) : null;
-  const operations = sfId ? operationsConnues({ id: sfId }) : parType ? { principale: parType, autres: [] } : null;
-  if (!engageUnePec({ operations, titre: typeof m.titre === "string" ? m.titre : "" })) return false;
+  const titre = typeof m.titre === "string" ? m.titre : "";
+  if (!missionFaitUneDemande({ type: typeof m.type === "string" ? m.type : null, titre, donnees: m.donnees })) return false;
   return !!(await lireAttenteLunettes(db, m.owner_id, m.dossier_id as string));
 }
 

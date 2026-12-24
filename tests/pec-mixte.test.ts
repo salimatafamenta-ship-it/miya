@@ -12,8 +12,9 @@ import {
   cleBeneficiaire, conditionRemplie, consigneMixte, dateDeDepot, decisionHistorique, decisionVente, engageUnePec, HISTORIQUES,
   instructionsAvecAttenteLunettes, instructionsAvecPecMixte, libelleAttente, lireDeblocage, lireHistorique, lireReponse3, memeBeneficiaire,
   messageAttenteLunettes, naissanceDuDossier, ordonnanceLentilles, phraseDeblocage, regleEnVigueur, regleMixte, reglesPourLot, situationDuDossier,
-  CHOIX_DEBLOCAGE, CHOIX_OUI_NON_A_CONFIRMER, CLES_PEC_MIXTE, type CarteMixte, type RegleMixte,
+  CHOIX_DEBLOCAGE, CHOIX_OUI_NON_A_CONFIRMER, CLES_PEC_MIXTE, identiteDuDossier, prochaineActionAttente, regleAgit, type CarteMixte, type RegleMixte,
 } from "../lib/pec-mixte";
+import { prochaineAction } from "../lib/fiche-dossier";
 import { depotDeLaFacture } from "../lib/date-depot";
 import { BLOC_REPRISE, instructionsDeReprise } from "../lib/reprise-mission";
 import { controlerLot, lignesAEnvoyer, regleMixteDeLaLigne, type LigneLot } from "../lib/vente-lot";
@@ -340,7 +341,7 @@ test("lecture des règles : Korelio et la mutuelle qui passe par lui ; lecture i
 test("vente : Korelio = mixte ; lentilles d'un client dont les lunettes sont accordées et pas facturées = liées et en attente ; facturées = comme avant", async () => {
   const { planVenteMixte } = await import("../lib/pec-mixte-lecture");
   const noms = { plateformes: ["Korelio"], mutuelles: [] };
-  const lunettes = { id: "d-lun", owner_id: "o1", titre: "DURAND Léa", type: "Lunettes", etape: "commande", champs: {}, created_at: "2026-11-02T10:00:00Z", supprime_le: null };
+  const lunettes = { id: "d-lun", owner_id: "o1", titre: "DURAND Léa", type: "Lunettes", etape: "commande", champs: { vente: { plateforme: "Korelio" } }, created_at: "2026-11-02T10:00:00Z", supprime_le: null };
   const db = new FausseBase({ ...catalogue(), dossiers: [lunettes, { ...lunettes, id: "d-autre", owner_id: "o2" }],
     prises_en_charge: [{ owner_id: "o1", dossier_id: "d-lun", statut: "accordee" }], missions: [], factures: [] });
   const v = { noms, titre: "Léa DURAND", maintenant: MAINTENANT };
@@ -546,4 +547,355 @@ test("La norme : les quatre réglages sont « utilisés par Miya » (renommables
     assert.ok(utilises.includes(`"${cle}"`), cle);
     assert.match(t, new RegExp(`\\n  ${cle}: "`), cle);
   }
+});
+
+// ---------------------------------------------------------------- Relecture adverse du 24/12 : corrections
+
+test("relecture : « Non renseigné » ou « Non précisé » ne valent jamais « Non »", () => {
+  assert.equal(lireReponse3("Non renseigné"), null);
+  assert.equal(lireReponse3("Non précisé"), null);
+  assert.equal(lireReponse3("non connu"), null);
+  assert.equal(lireReponse3("Non"), "non");
+  assert.equal(lireReponse3("Non, jamais"), "non");
+});
+
+test("relecture : « PEC mixtes : Non » ou « PEC simultanées : Oui » seuls ne changent rien (aucune consigne)", () => {
+  const almerys = (reponses: Record<string, string>): RegleMixte => regleMixte({ plateformes: ["Almerys"] }, [{ plateforme_id: "p-al", nom: "Almerys", reponses }]) as RegleMixte;
+  const proc = "Étape 1 : ouvrir le logiciel.";
+  for (const r of [almerys({ pec_mixte: "Non" }), almerys({ pec_simultanees: "Oui" }), almerys({ pec_mixte: "Non", pec_simultanees: "Oui" }),
+    almerys({ pec_mixte: "Non", pec_simultanees: "Non", deblocage_deuxieme_pec: "Aucune" })]) {
+    assert.equal(regleAgit(r), false, JSON.stringify(r));
+    for (const s of ["lunettes", "lentilles", "mixte"] as const) assert.equal(instructionsAvecPecMixte(proc, r, s, MAINTENANT), proc);
+    assert.equal(decisionVente(r, { lunettes: true, lentilles: true }), "comme_avant");
+  }
+  assert.equal(regleAgit(regle(KORELIO)), true);
+  assert.equal(regleAgit(regle(SANS_MIXTE)), true);
+  // L'aide de La norme le dit
+  const t = lire("app/espace/admin/former/TableauNorme.tsx");
+  assert.match(t, /pec_mixte: ".*Non, vide ou « À confirmer » : deux dossiers et deux demandes, comme aujourd’hui\."/);
+  assert.match(t, /pec_simultanees: ".*Oui, vide ou « À confirmer » : rien ne change\."/);
+});
+
+test("relecture : la consigne ne demande jamais une prise en charge pour un équipement absent du dossier", () => {
+  const r = regle(KORELIO);
+  const lunettes = consigneMixte(r, "lunettes", MAINTENANT), lentilles = consigneMixte(r, "lentilles", MAINTENANT), mixte = consigneMixte(r, "mixte", MAINTENANT);
+  // Dossier lunettes : aucune demande lentilles
+  assert.doesNotMatch(lunettes, /demande de prise en charge des lentilles/);
+  assert.doesNotMatch(lunettes, /NE fais PAS la demande des lentilles/);
+  assert.match(lunettes, /ne fais JAMAIS de demande de prise en charge pour des lentilles depuis ce dossier/);
+  assert.match(lunettes, /Lentilles déjà faites, sans lunettes : demande de prise en charge des lunettes seules, si elles sont éligibles/);
+  // Dossier lentilles : aucune demande lunettes
+  assert.doesNotMatch(lentilles, /demande de prise en charge des lunettes/);
+  assert.match(lentilles, /ne fais JAMAIS de demande de prise en charge pour des lunettes depuis ce dossier/);
+  assert.match(lentilles, /Lunettes déjà facturées sur « Korelio » : demande de prise en charge des lentilles seules/);
+  assert.match(lentilles, /NE fais PAS la demande des lentilles tant que les lunettes ne sont pas facturées/);
+  // Dossier mixte : les cinq cas de l'opticienne
+  for (const cas of [/Aucun équipement fait cette année : si les lunettes et les lentilles/, /Lunettes déjà facturées sur « Korelio »/,
+    /Lunettes accordées mais pas encore facturées/, /Lentilles déjà faites : vérifie si une demande de prise en charge des lunettes seules/,
+    /Lunettes et lentilles déjà faites : vérifie les droits restants/]) assert.match(mixte, cas);
+  // L'accord de CE dossier n'est pas un équipement précédent ; pas d'arrêt pour l'avis de l'opticien quand les droits décident
+  for (const c of [lunettes, lentilles, mixte]) {
+    assert.match(c, /La visite, l'accord et les pièces de CE dossier ne sont pas un équipement précédent/);
+    assert.doesNotMatch(c, /sans l'avis de l'opticien/);
+    assert.match(c, /les autorisations du magasin écrites plus bas, comme « Je m'en occupe », « Préparer sans envoyer » ou « Je valide », restent toujours prioritaires/);
+  }
+  assert.match(mixte, /fais la demande que ces droits permettent, sinon termine la mission en l'expliquant/);
+  // Les tarifs des lentilles : jamais sur l'ordonnance
+  assert.match(mixte, /tarifs \(lus sur le devis, la vente ou le catalogue du logiciel : n'invente aucun tarif/);
+  assert.doesNotMatch(mixte, /lus sur l'ordonnance/);
+  // Deux demandes en même temps inconnues (« PEC simultanées » vide) : pas d'arrêt, la mission se termine en l'expliquant
+  const inconnu = consigneMixte({ ...r, simultanees: null }, "lentilles", MAINTENANT);
+  assert.match(inconnu, /ne dit pas si deux demandes peuvent coexister ; ne fais pas la demande des lentilles, termine la mission en l'expliquant/);
+});
+
+test("relecture : une facture payée en partie, en retard, ou encore à faire sur la plateforme ne vaut pas facturation", () => {
+  const aFaire = { envoi_mutuelle: "a_faire", transmission: "portail_opticien" };
+  assert.equal(conditionRemplie("facturation", { factures: [{ statut: "payee_partiel", details: aFaire }], etape: "facture" }).remplie, false);
+  assert.equal(conditionRemplie("facturation", { factures: [{ statut: "payee_partiel", details: {} }], etape: "facture" }).remplie, false);
+  assert.equal(conditionRemplie("facturation", { factures: [{ statut: "en_retard", details: {} }], etape: "facture" }).remplie, false);
+  assert.equal(conditionRemplie("facturation", { factures: [{ statut: "payee", details: aFaire }], etape: "facture" }).remplie, false);
+  assert.equal(conditionRemplie("facturation", { factures: [{ statut: "envoyee", details: aFaire }], etape: "facture" }).remplie, false);
+  // Avec un dépôt noté, payée en partie ou en retard compte
+  assert.equal(conditionRemplie("facturation", { factures: [{ statut: "payee_partiel", details: facturee.details }], etape: "facture" }).remplie, true);
+  assert.equal(conditionRemplie("facturation", { factures: [{ statut: "en_retard", details: facturee.details }], etape: "facture" }).remplie, true);
+  assert.equal(conditionRemplie("paiement", { factures: [{ statut: "payee", details: aFaire }], etape: "facture" }).remplie, false);
+  assert.equal(conditionRemplie("paiement", { factures: [{ statut: "payee", details: {} }], etape: "facture" }).remplie, true);
+});
+
+const essaiPassage = (o: { etapeLentilles?: string; factures?: Record<string, unknown>[]; pecsLentilles?: Record<string, unknown>[]; missions?: Record<string, unknown>[] } = {}) => {
+  const a = attenteLunettes({ regle: regle(KORELIO), dossierLunettes: "d-lun", source: "vente", maintenant: MAINTENANT });
+  return new FausseBase({
+    ...catalogue(),
+    dossiers: [
+      { id: "d-lun", owner_id: "o1", titre: "DURAND Léa", type: "Lunettes", etape: "facture", supprime_le: null, champs: { vente: { plateforme: "Korelio" } } },
+      { id: "d-len", owner_id: "o1", titre: "DURAND Léa", type: "Lentilles", etape: o.etapeLentilles ?? "pec_a_faire", parent_id: "d-lun", attente: a,
+        updated_at: "2026-12-20T10:00:00Z", supprime_le: null, champs: { vente: { equipement: "Lentilles", plateforme: "Korelio" } } },
+    ],
+    prises_en_charge: [{ owner_id: "o1", dossier_id: "d-lun", statut: "accordee" }, ...(o.pecsLentilles ?? [])],
+    factures: o.factures ?? [],
+    savoir_faire: [{ id: PARCOURS.lentilles, titre: "Lentilles seules", procedure: "Faire la demande", site: "Logiciel Essai", publie: true, owner_id: null, statut: "valide" }],
+    magasins: [{ owner_id: "o1", parametres: {}, autonomie: "totale" }],
+    acces: [{ id: "a1", owner_id: "o1", nom: "Logiciel Essai", type: "logiciel", url: "https://logiciel.example", created_at: "2026-01-01" }],
+    missions: o.missions ?? [], observations: [], documents: [],
+  });
+};
+
+test("relecture : passage horaire, facture des lunettes payée en partie mais encore à facturer sur Korelio = rien ne part", async () => {
+  const { debloquerLentillesEnAttente } = await import("../lib/pec-mixte-serveur");
+  const db = essaiPassage({ factures: [{ owner_id: "o1", dossier_id: "d-lun", statut: "payee_partiel", details: { envoi_mutuelle: "a_faire", transmission: "portail_opticien" } }] });
+  assert.equal(await debloquerLentillesEnAttente(db.client, MAINTENANT), 0);
+  assert.equal(db.lignes("missions").length, 0);
+  assert.equal(attenteFacturationLunettes(db.lignes("dossiers")[1].attente)?.dossier_lunettes, "d-lun");
+});
+
+test("relecture : dossier lentilles « Clos » ou « Sans suite » = attente levée sans aucune demande, et plus affichée", async () => {
+  const { debloquerLentillesEnAttente } = await import("../lib/pec-mixte-serveur");
+  for (const etape of ["clos", "sans_suite"]) {
+    const db = essaiPassage({ etapeLentilles: etape, factures: [{ owner_id: "o1", dossier_id: "d-lun", ...facturee }] });
+    assert.equal(await debloquerLentillesEnAttente(db.client, MAINTENANT), 1, etape);
+    assert.equal(db.lignes("missions").length, 0, etape);
+    assert.equal((db.lignes("dossiers")[1].attente as Record<string, unknown>).genre, "facturation_lunettes_levee");
+    assert.match(String(db.lignes("observations").at(-1)?.texte), /clos ou sans suite : Miya ne lancera pas sa demande/);
+    // Une fois levée, rien ne repart
+    assert.equal(await debloquerLentillesEnAttente(db.client, MAINTENANT), 0);
+  }
+  // Le bouton sur un dossier fermé : l'attente est levée, rien n'est lancé
+  const { leverAttenteLunettes } = await import("../lib/pec-mixte-serveur");
+  const db = essaiPassage({ etapeLentilles: "clos" });
+  const r = await leverAttenteLunettes(db.client, "o1", "d-len", { par: "opticien", motif: "Lunettes facturées.", lancer: true, maintenant: MAINTENANT });
+  assert.equal(r.ok, true);
+  assert.equal(db.lignes("missions").length, 0);
+  assert.match(r.message, /clos ou sans suite/);
+  // L'état du dossier fermé ne parle plus d'attente
+  const a = attenteLunettes({ regle: regle(KORELIO), dossierLunettes: "d-lun", source: "vente", maintenant: MAINTENANT });
+  assert.notEqual(etatDuDossier({ etape: "clos", champs: {}, attente: a, pec: null, missions: [] }).libelle, "En attente de facturation des lunettes");
+});
+
+test("relecture : « Les lunettes sont facturées » ne relance jamais une demande lentilles déjà accordée ou en cours", async () => {
+  const { leverAttenteLunettes } = await import("../lib/pec-mixte-serveur");
+  const accordee = essaiPassage({ pecsLentilles: [{ owner_id: "o1", dossier_id: "d-len", statut: "accordee", organisme: "Korelio" }] });
+  const r = await leverAttenteLunettes(accordee.client, "o1", "d-len", { par: "opticien", motif: "Lunettes facturées.", lancer: true, maintenant: MAINTENANT });
+  assert.equal(r.ok, true);
+  assert.equal(accordee.lignes("missions").length, 0);
+  assert.match(r.message, /Une demande lentilles existe déjà sur ce dossier : Miya n'en lance pas d'autre/);
+  // Une mission « Lentilles seules » encore en file : pareil
+  const enFile = essaiPassage({ missions: [{ id: "m-file", owner_id: "o1", dossier_id: "d-len", type: "executer_savoir_faire", titre: "Lentilles seules",
+    statut: "en_attente", donnees: { savoir_faire_id: PARCOURS.lentilles } }] });
+  await leverAttenteLunettes(enFile.client, "o1", "d-len", { par: "opticien", motif: "", lancer: true, maintenant: MAINTENANT });
+  assert.equal(enFile.lignes("missions").length, 1);
+});
+
+test("relecture : une mission de demande est reconnue à ce qu'elle fait (parcours, ancienne mission, action et ses versions)", async () => {
+  const { missionFaitUneDemande, etatDesLunettes } = await import("../lib/pec-mixte-lecture");
+  const { BROUILLONS } = await import("../lib/departs");
+  assert.equal(missionFaitUneDemande({ type: "executer_savoir_faire", titre: "Lentilles seules", donnees: { savoir_faire_id: PARCOURS.lentilles } }), true);
+  assert.equal(missionFaitUneDemande({ type: "executer_savoir_faire", titre: "Vente avec PEC", donnees: { savoir_faire_id: PARCOURS.vente_pec } }), true);
+  assert.equal(missionFaitUneDemande({ type: "executer_savoir_faire", titre: "Demander la prise en charge (Korelio)", donnees: { savoir_faire_id: "version-inconnue" } }), true);
+  assert.equal(missionFaitUneDemande({ type: "envoyer_pec", titre: "", donnees: {} }), true);
+  assert.equal(missionFaitUneDemande({ type: "executer_savoir_faire", titre: "Commander les lentilles", donnees: { savoir_faire_id: "action-inconnue" } }), false);
+  assert.equal(missionFaitUneDemande({ type: "executer_savoir_faire", titre: "Accord déjà reçu", donnees: { savoir_faire_id: BROUILLONS.accord_recu } }), false);
+  assert.equal(missionFaitUneDemande({ type: "executer_savoir_faire", titre: "Suivre la demande", donnees: { savoir_faire_id: PARCOURS.suivi_pec } }), false);
+  // Le dossier lunettes : une demande en file par une version d'action compte comme une demande en cours
+  const db = new FausseBase({ prises_en_charge: [], factures: [], missions: [{ id: "m", owner_id: "o1", dossier_id: "d-lun", type: "executer_savoir_faire",
+    titre: "Demander la prise en charge (Korelio)", statut: "en_attente", donnees: { savoir_faire_id: "version-inconnue" } }] });
+  assert.equal((await etatDesLunettes(db.client, "o1", "d-lun"))?.missionPecEnCours, true);
+});
+
+test("relecture : lot, même client écrit autrement (ordre, accents, tiret) = les deux lignes attendent ; lunettes avant lentilles", () => {
+  const regles = reglesPourLot(CARTES);
+  const paires: [string, string][] = [["Marie DUPONT", "DUPONT Marie"], ["DUPONT Hélène", "DUPONT Helene"], ["DUPONT-MARTIN Léa", "DUPONT MARTIN Léa"]];
+  for (const [a, b] of paires) {
+    const etats = controlerLot([ligne(1, { beneficiaire: a, equipement: "Lentilles", plateforme: "Korelio" }), ligne(2, { beneficiaire: b, plateforme: "Korelio" })],
+      undefined, [], undefined, regles);
+    assert.deepEqual(etats.map((e) => e.etat), ["a_verifier", "a_verifier"], `${a} / ${b}`);
+  }
+  // Deux plateformes réglées différentes : rien ne lie les deux lignes
+  const deux = controlerLot([ligne(1, { plateforme: "Plateforme Beta" }), ligne(2, { equipement: "Lentilles", plateforme: "Korelio" })], undefined, [], undefined, regles);
+  assert.deepEqual(deux.map((e) => e.etat), ["pret", "pret"]);
+  // Avec une règle : les lunettes partent avant les lentilles ; sans règle : l'ordre du tableau, comme avant
+  const lignes = [ligne(1, { beneficiaire: "MARTIN Paul", equipement: "Lentilles", plateforme: "Korelio" }), ligne(2, { beneficiaire: "DURAND Léa", plateforme: "Korelio" })];
+  assert.deepEqual(lignesAEnvoyer(lignes, {}, undefined, [], undefined, regles).map((l) => l.numero), [2, 1]);
+  assert.deepEqual(lignesAEnvoyer(lignes, {}).map((l) => l.numero), [1, 2]);
+});
+
+test("relecture : l'attente des lunettes en tête (étape changée à la main) n'est jamais prise pour une attente de document", async () => {
+  const { reprendreSiDocument } = await import("../lib/attente");
+  const a = attenteLunettes({ regle: regle(KORELIO), dossierLunettes: "d-lun", source: "vente", maintenant: MAINTENANT });
+  assert.deepEqual(attenteApresDocument(a), a);
+  for (const etape of ["sans_suite", "attente_document"]) {
+    const db = new FausseBase({ dossiers: [{ id: "d-len", owner_id: "o1", titre: "DURAND Léa", type: "Lentilles", etape, attente: a, supprime_le: null }],
+      taches: [], observations: [], missions: [] });
+    assert.equal(await reprendreSiDocument(db.client, "d-len", ["doc-nouveau"]), false, etape);
+    assert.deepEqual(attenteFacturationLunettes(db.lignes("dossiers")[0].attente), a, etape);
+    assert.equal(db.lignes("dossiers")[0].etape, etape);
+  }
+  // Attente d'un document qui garde celle des lunettes : la mission de demande qui attendait le document ne repart pas
+  const doc = attenteDocumentAvecLunettes({ documents: ["Ordonnance"], raison: "illisible", depuis: "2026-12-20T10:00:00Z", etape_avant: "pec_a_faire", mission_id: "m-dem" }, a);
+  const db = new FausseBase({ dossiers: [{ id: "d-len", owner_id: "o1", titre: "DURAND Léa", type: "Lentilles", etape: "attente_document", attente: doc, supprime_le: null }],
+    taches: [], observations: [], missions: [{ id: "m-dem", owner_id: "o1", dossier_id: "d-len", type: "executer_savoir_faire", titre: "Lentilles seules",
+      statut: "attente_document", donnees: { savoir_faire_id: PARCOURS.lentilles }, instructions: "x", document_ids: [] }] });
+  assert.equal(await reprendreSiDocument(db.client, "d-len", ["doc-nouveau"]), true);
+  assert.deepEqual(attenteFacturationLunettes(db.lignes("dossiers")[0].attente), a);
+  assert.equal(db.lignes("missions")[0].statut, "attente_document");
+});
+
+test("relecture : relancer une mission de demande sur un dossier qui attend est refusé ; les autres missions repartent", async () => {
+  const { refusRepriseLunettes } = await import("../lib/pec-mixte-lecture");
+  const a = attenteLunettes({ regle: regle(KORELIO), dossierLunettes: "d-lun", source: "vente", maintenant: MAINTENANT });
+  const db = new FausseBase({ dossiers: [{ id: "d-len", owner_id: "o1", attente: a }, { id: "d-libre", owner_id: "o1", attente: null }] });
+  const lentilles = { dossier_id: "d-len", type: "executer_savoir_faire", titre: "Lentilles seules", donnees: { savoir_faire_id: PARCOURS.lentilles } };
+  assert.match(String(await refusRepriseLunettes(db.client, "o1", lentilles)), /^Ce dossier lentilles attend la facturation des lunettes \(Korelio\)/);
+  assert.equal(await refusRepriseLunettes(db.client, "o1", { ...lentilles, dossier_id: "d-libre" }), null);
+  assert.equal(await refusRepriseLunettes(db.client, "o2", lentilles), null);
+  assert.equal(await refusRepriseLunettes(db.client, "o1", { ...lentilles, titre: "Commander les lentilles", donnees: { savoir_faire_id: "action-inconnue" } }), null);
+  // Les trois chemins de relance le lisent avant de remettre la mission en file
+  for (const [f, avant] of [["app/espace/actions.ts", 'const { data: relancee } = await supabase.from("missions").update({\n    statut: "en_attente", tentatives: 0, updated_at'],
+    ["lib/agents/commentaire.ts", 'const { data: repartie } = await db.from("missions").update({'],
+    ["app/espace/dossiers/[id]/processus-actions.ts", 'const { data: relancee } = await supabase.from("missions").update({']] as const) {
+    const t = lire(f);
+    const i = t.indexOf("await refusRepriseLunettes(");
+    assert.ok(i > 0 && i < t.indexOf(avant), f);
+  }
+});
+
+test("relecture : historique lu par Miya après une attente levée trop tôt = l'attente revient ; pendant un document, elle y est rangée", async () => {
+  const { appliquerHistoriqueEquipements } = await import("../lib/pec-mixte-serveur");
+  const a = attenteLunettes({ regle: regle(KORELIO), dossierLunettes: "d-lun", source: "vente", maintenant: MAINTENANT });
+  const fin = { historique_equipements: "lunettes_accordees_non_facturees" };
+  const champs = { vente: { plateforme: "Korelio", equipement: "Lentilles" } };
+  const db = new FausseBase({
+    ...catalogue(),
+    dossiers: [
+      { id: "d-lev", owner_id: "o1", titre: "DURAND Léa", type: "Lentilles", etape: "pec_a_faire", parent_id: null, supprime_le: null, champs,
+        attente: attenteLevee(a, { le: MAINTENANT, par: "opticien", motif: "Clic trop tôt." }), updated_at: "2026-12-23T10:00:00Z" },
+      { id: "d-doc", owner_id: "o1", titre: "MARTIN Paul", type: "Lentilles", etape: "attente_document", parent_id: null, supprime_le: null, champs,
+        attente: { documents: ["Ordonnance"], depuis: "2026-12-22T10:00:00Z", etape_avant: "pec_a_faire" }, updated_at: "2026-12-23T10:00:00Z" },
+      { id: "d-clos", owner_id: "o1", titre: "PETIT Jean", type: "Lentilles", etape: "clos", parent_id: null, supprime_le: null, champs, attente: null },
+    ],
+    prises_en_charge: [], factures: [], observations: [],
+    missions: ["d-lev", "d-doc", "d-clos"].map((id, i) => ({ id: `m${i}`, owner_id: "o1", dossier_id: id, statut: "terminee", resultat: fin, donnees: {}, updated_at: "2026-12-24T09:00:00Z" })),
+  });
+  assert.equal(await appliquerHistoriqueEquipements(db.client, MAINTENANT), 2);
+  const lu = (id: string) => db.lignes("dossiers").find((d) => d.id === id)!;
+  assert.equal(attenteFacturationLunettes(lu("d-lev").attente)?.source, "historique");
+  const doc = lu("d-doc").attente as Record<string, unknown>;
+  assert.deepEqual(doc.documents, ["Ordonnance"]);
+  assert.equal(attenteApresDocument(doc)?.source, "historique");
+  assert.equal(lu("d-clos").attente, null);
+});
+
+test("relecture : Confier sur un dossier lentilles jamais mis en attente = la demande lunettes non facturée du même client le fait attendre", async () => {
+  const { pecMixteDeLaMission } = await import("../lib/pec-mixte-lecture");
+  const lun = { owner_id: "o1", titre: "DURAND Léa", type: "Lunettes", etape: "commande", supprime_le: null, created_at: "2026-11-02T10:00:00Z" };
+  const db = new FausseBase({
+    ...catalogue(),
+    dossiers: [
+      { ...lun, id: "d-lun", champs: { vente: { plateforme: "Korelio" } } },
+      { id: "d-len", owner_id: "o1", titre: "Léa DURAND", type: "Lentilles", etape: "pec_a_faire", attente: null, supprime_le: null, created_at: "2026-12-01T10:00:00Z",
+        champs: { vente: { equipement: "Lentilles", plateforme: "Korelio" } } },
+      { id: "d-lev", owner_id: "o1", titre: "Léa DURAND", type: "Lentilles", etape: "pec_a_faire", supprime_le: null, created_at: "2026-12-01T10:00:00Z",
+        attente: attenteLevee(attenteLunettes({ regle: regle(KORELIO), dossierLunettes: "d-lun", source: "vente", maintenant: MAINTENANT }), { le: MAINTENANT, par: "opticien", motif: "" }),
+        champs: { vente: { equipement: "Lentilles", plateforme: "Korelio" } } },
+    ],
+    prises_en_charge: [{ owner_id: "o1", dossier_id: "d-lun", statut: "accordee" }], factures: [], missions: [], observations: [],
+  });
+  const noms = { plateformes: ["Korelio"], mutuelles: [] };
+  const r = await pecMixteDeLaMission(db.client, "o1", "d-len", noms, { maintenant: MAINTENANT });
+  assert.equal(r?.attente?.dossier_lunettes, "d-lun");
+  assert.equal(r?.regle, null);
+  assert.equal(attenteFacturationLunettes(db.lignes("dossiers").find((d) => d.id === "d-len")?.attente)?.source, "lentilles");
+  assert.match(String(db.lignes("observations").at(-1)?.texte), /Dossier lié aux lunettes « DURAND Léa »/);
+  // Attente levée par l'opticien : sa décision est respectée, la demande part avec la consigne
+  const levee = await pecMixteDeLaMission(db.client, "o1", "d-lev", noms, { maintenant: MAINTENANT });
+  assert.equal(levee?.attente, null);
+  assert.equal(levee?.regle?.plateforme, "Korelio");
+  // Le dossier a déjà sa demande accordée : ni attente ni consigne
+  db.lignes("prises_en_charge").push({ owner_id: "o1", dossier_id: "d-lev", statut: "accordee" });
+  assert.equal((await pecMixteDeLaMission(db.client, "o1", "d-lev", noms, { maintenant: MAINTENANT }))?.regle, null);
+});
+
+test("relecture : même client = nom, puis date de naissance, fiche client du logiciel ou téléphone ; lunettes d'une autre plateforme ignorées", async () => {
+  assert.equal(memeBeneficiaire({ titre: "MARTIN Paul", telephone: "06 11 22 33 44" }, { titre: "Paul MARTIN", telephone: "+33 6 11 22 33 44" }), true);
+  assert.equal(memeBeneficiaire({ titre: "MARTIN Paul", telephone: "06 11 22 33 44" }, { titre: "Paul MARTIN", telephone: "06 99 88 77 66" }), false);
+  assert.equal(memeBeneficiaire({ titre: "MARTIN Paul", numeroClient: "C 12" }, { titre: "MARTIN Paul", numeroClient: "C13" }), false);
+  assert.equal(memeBeneficiaire({ titre: "MARTIN Paul", numeroClient: "C 12" }, { titre: "MARTIN Paul", numeroClient: "c12" }), true);
+  // La date de naissance passe avant le reste
+  assert.equal(memeBeneficiaire({ titre: "MARTIN Paul", naissance: "1960-01-01", telephone: "0611223344" }, { titre: "MARTIN Paul", naissance: "1960-01-01", telephone: "0699887766" }), true);
+  assert.deepEqual(identiteDuDossier({ vente: { fiche: { client: { naissance: "1990-01-02", telephone: "0611223344", numeroClient: "C12" } } } }),
+    { naissance: "1990-01-02", numeroClient: "C12", telephone: "0611223344" });
+  assert.deepEqual(identiteDuDossier({}), {});
+  const { dossierLunettesQuiFaitAttendre, chargerReglesMixte } = await import("../lib/pec-mixte-lecture");
+  const db = new FausseBase({
+    ...catalogue(),
+    dossiers: [
+      { id: "d-delta", owner_id: "o1", titre: "DURAND Léa", type: "Lunettes", etape: "commande", supprime_le: null, created_at: "2026-11-02T10:00:00Z", champs: { vente: { plateforme: "Plateforme Delta" } } },
+      { id: "d-pere", owner_id: "o1", titre: "MARTIN Paul", type: "Lunettes", etape: "commande", supprime_le: null, created_at: "2026-11-02T10:00:00Z",
+        champs: { vente: { plateforme: "Korelio", fiche: { client: { telephone: "0699887766" } } } } },
+    ],
+    prises_en_charge: [{ owner_id: "o1", dossier_id: "d-delta", statut: "accordee" }, { owner_id: "o1", dossier_id: "d-pere", statut: "accordee" }], factures: [], missions: [],
+  });
+  const cartes = await chargerReglesMixte(db.client);
+  assert.equal(await dossierLunettesQuiFaitAttendre(db.client, "o1", { titre: "DURAND Léa", regle: regle(KORELIO), maintenant: MAINTENANT, cartes }), null);
+  assert.equal(await dossierLunettesQuiFaitAttendre(db.client, "o1", { titre: "MARTIN Paul", identite: { telephone: "0611223344" }, regle: regle(KORELIO), maintenant: MAINTENANT, cartes }), null);
+  assert.equal((await dossierLunettesQuiFaitAttendre(db.client, "o1", { titre: "MARTIN Paul", regle: regle(KORELIO), maintenant: MAINTENANT, cartes }))?.id, "d-pere");
+});
+
+test("relecture : la consigne ne va qu'aux missions qui font une demande (pas une étape « Commander », pas un départ « Accord déjà reçu »)", async () => {
+  const { missionDepuisSavoir } = await import("../lib/savoirs");
+  const { BROUILLONS } = await import("../lib/departs");
+  const { operationsDuParcours } = await import("../lib/garde-mission");
+  const a = attenteLunettes({ regle: regle(KORELIO), dossierLunettes: "d-lun", source: "vente", maintenant: MAINTENANT });
+  const db = new FausseBase({
+    ...catalogue(),
+    dossiers: [
+      { id: "d-len", owner_id: "o1", titre: "DURAND Léa", type: "Lentilles", etape: "pec_a_faire", attente: a, supprime_le: null, champs: { vente: { equipement: "Lentilles", plateforme: "Korelio" } } },
+      { id: "d-ko", owner_id: "o1", titre: "MARTIN Paul", type: "Lunettes", etape: "commande", attente: null, supprime_le: null, champs: { vente: { equipement: "Lunettes", plateforme: "Korelio" } } },
+    ],
+    savoir_faire: [], magasins: [{ owner_id: "o1", parametres: {}, autonomie: "totale" }],
+    acces: [{ id: "a1", owner_id: "o1", nom: "Logiciel Essai", type: "logiciel", url: "https://logiciel.example", created_at: "2026-01-01" }],
+    missions: [], prises_en_charge: [], factures: [], observations: [], documents: [],
+  });
+  // Étape « Commander les lentilles » lancée seule sur le dossier en attente : elle part, avec le rappel de l'attente
+  const etapeLentilles = await missionDepuisSavoir(db.client, "o1", { id: "action-commander-lentilles", titre: "Commander les lentilles", procedure: "Commander", acces_id: "a1" },
+    "manuel", "d-len", "", [], undefined, { id: "11111111-1111-4111-8111-111111111111", operations: operationsDuParcours(PARCOURS.lentilles) });
+  assert.ok(etapeLentilles);
+  const m1 = db.lignes("missions").find((m) => m.id === etapeLentilles)!;
+  assert.match(String(m1.instructions), /^CE DOSSIER LENTILLES ATTEND LA FACTURATION DES LUNETTES/);
+  // Étape « Commander les verres » lancée seule sur un dossier Korelio : pas de consigne lunettes et lentilles
+  const etapeVerres = await missionDepuisSavoir(db.client, "o1", { id: "action-commander-verres", titre: "Commander les verres", procedure: "Commander", acces_id: "a1" },
+    "manuel", "d-ko", "", [], undefined, { id: "22222222-2222-4222-8222-222222222222", operations: operationsDuParcours(PARCOURS.vente_pec) });
+  const m2 = db.lignes("missions").find((m) => m.id === etapeVerres)!;
+  assert.doesNotMatch(String(m2.instructions), /CONSIGNE PRIORITAIRE — lunettes et lentilles/);
+  assert.equal((m2.donnees as Record<string, unknown>).pec_mixte, undefined);
+  // Départ « Accord déjà reçu » (point de départ) : pas de consigne non plus
+  const accord = await missionDepuisSavoir(db.client, "o1", { id: BROUILLONS.accord_recu, titre: "Accord déjà reçu", procedure: "Suivre", acces_id: "a1" },
+    "vente", "d-ko", "Client : MARTIN Paul", [], { plateforme: "Korelio" }, { pointDeDepart: { actionsFaites: 0, consigne: "Point de départ" } });
+  assert.doesNotMatch(String(db.lignes("missions").find((m) => m.id === accord)?.instructions), /CONSIGNE PRIORITAIRE — lunettes et lentilles/);
+  // L'étape « Demander la prise en charge » lancée seule, elle, la reçoit
+  const demande = await missionDepuisSavoir(db.client, "o1", { id: "action-demander", titre: "Demander la prise en charge", procedure: "Demander", acces_id: "a1" },
+    "manuel", "d-ko", "", [], undefined, { id: "33333333-3333-4333-8333-333333333333", operations: operationsDuParcours(PARCOURS.vente_pec) });
+  assert.match(String(db.lignes("missions").find((m) => m.id === demande)?.instructions), /^CONSIGNE PRIORITAIRE — lunettes et lentilles d'un même client sur « Korelio »/);
+});
+
+test("relecture : la fiche du dossier en attente dit l'attente dans « Où en est le dossier »", () => {
+  const a = attenteLunettes({ regle: regle(KORELIO), dossierLunettes: "d-lun", source: "vente", maintenant: MAINTENANT });
+  assert.equal(prochaineActionAttente(a), "Attendre la facturation des lunettes, ou cliquer « Les lunettes sont facturées ».");
+  assert.equal(prochaineActionAttente({ condition: "paiement" }), "Attendre le paiement des lunettes, ou cliquer « Les lunettes sont facturées ».");
+  assert.equal(prochaineAction({ attenteLunettes: prochaineActionAttente(a), etape: "pec_a_faire" }).texte, prochaineActionAttente(a));
+  // Sans attente : exactement comme avant
+  assert.deepEqual(prochaineAction({ etape: "pec_a_faire" }), prochaineAction({ etape: "pec_a_faire", attenteLunettes: null }));
+  const page = lire("app/espace/dossiers/[id]/page.tsx");
+  assert.match(page, /attenteLunettes: attenteLunettesDossier \? prochaineActionAttente\(attenteLunettesDossier\) : null/);
+  assert.match(page, /const attenteLunettesDossier = d\.etape === "attente_document" \|\| dossierFerme\(d\.etape\) \? null : attenteFacturationLunettes\(d\.attente\);/);
+  assert.match(page, /<AttenteLunettes dossierId=\{d\.id\} attente=\{attenteLunettesDossier\}/);
+});
+
+test("relecture : migration, la saisie mixte de Korelio reste « à confirmer » ; retour arrière limité aux champs de la migration", () => {
+  const sql = lire("supabase/migrations/20270127_pec_mixte.sql");
+  const code = sql.split("\n").filter((l) => !l.trim().startsWith("--")).join("\n");
+  assert.doesNotMatch(code, /array_append\(confirmes, 'saisie_mixte'\)/);
+  assert.match(code, /array\['pec_mixte', 'pec_simultanees', 'deblocage_deuxieme_pec'\]\nwhere exists/);
+  for (const cle of ["pec_mixte", "pec_simultanees", "deblocage_deuxieme_pec"]) assert.match(code, new RegExp(`array_append\\(confirmes, '${cle}'\\)`));
+  const bas = lire("supabase/rollback/20270127_pec_mixte_down.sql");
+  assert.match(bas, /and nom in \('PEC mixtes lunettes et lentilles', 'PEC simultanées', 'PEC suivante : condition de déblocage', 'Saisie de l''équipement mixte'\);/);
 });

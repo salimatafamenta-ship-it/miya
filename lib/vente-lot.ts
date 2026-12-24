@@ -5,6 +5,7 @@
 // Fonctions pures, utilisables par l'écran comme par le serveur et les tests.
 import { nomQuestion } from "./formulaire-vente";
 import { memePlateforme } from "./facturation-portail";
+import { cleBeneficiaire } from "./pec-mixte";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const MAX_LIGNES_LOT = 60;
@@ -158,10 +159,13 @@ export function controlerLot(lignes: readonly LigneLot[], exigences?: ExigencesL
     if (manqueAjouts) manque.push(...manqueAjouts(l));
     if (l.beneficiaire.trim() && (personnes.get(cle(l)) ?? 0) > 1) verifier.push("même bénéficiaire et même équipement sur une autre ligne");
     // Le même client en lunettes sur une ligne et en lentilles sur une autre, sur une plateforme réglée (demande mixte,
-    // ou lentilles après la facturation des lunettes) : ces lignes attendent, rien ne part en deux demandes séparées
-    if (reglesMixte.length && l.beneficiaire.trim()) {
-      const autre = lignes.find((x) => x !== l && x.equipement !== l.equipement && personne(x) === personne(l));
-      const r = autre ? regleMixteDeLaLigne(l, reglesMixte) ?? regleMixteDeLaLigne(autre, reglesMixte) : null;
+    // ou lentilles après la facturation des lunettes) : ces lignes attendent, rien ne part en deux demandes séparées.
+    // Même client comme le serveur le reconnaît (mots dans n'importe quel ordre, sans accents ni ponctuation) ; deux
+    // plateformes réglées différentes sur les deux lignes : chacune garde sa règle, rien ne les lie
+    if (reglesMixte.length && cleBeneficiaire(l.beneficiaire)) {
+      const autre = lignes.find((x) => x !== l && x.equipement !== l.equipement && cleBeneficiaire(x.beneficiaire) === cleBeneficiaire(l.beneficiaire));
+      const rl = autre ? regleMixteDeLaLigne(l, reglesMixte) : null, ra = autre ? regleMixteDeLaLigne(autre, reglesMixte) : null;
+      const r = rl && ra ? (rl.plateforme === ra.plateforme ? rl : null) : rl ?? ra;
       if (r) verifier.push(motifMixteLot(r));
     }
     return { numero: l.numero, etat: manque.length ? "a_completer" : verifier.length ? "a_verifier" : "pret", motifs: [...manque, ...verifier] };
@@ -186,7 +190,10 @@ export function lignesAEnvoyer(
   manqueAjouts?: (l: LigneLot) => string[], reglesMixte: readonly RegleMixteLot[] = [],
 ): LigneLot[] {
   const etats = new Map(controlerLot(lignes, exigences, typesVente, manqueAjouts, reglesMixte).map((e) => [e.numero, e.etat]));
-  return lignes.filter((l) => etats.get(l.numero) === "pret" && !resultats[l.id]?.dossierId);
+  const prets = lignes.filter((l) => etats.get(l.numero) === "pret" && !resultats[l.id]?.dossierId);
+  // Une plateforme réglée : les lunettes partent avant les lentilles (le serveur met alors une ligne lentilles du même
+  // client en attente au lieu de lancer deux demandes) ; sans règle, l'ordre du tableau, comme avant
+  return reglesMixte.length ? [...prets.filter((l) => l.equipement !== "Lentilles"), ...prets.filter((l) => l.equipement === "Lentilles")] : prets;
 }
 
 /** Bilan du lot : le compteur compte des dossiers distincts, jamais deux fois le même. */

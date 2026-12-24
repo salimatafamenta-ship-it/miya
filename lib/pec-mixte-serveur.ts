@@ -11,8 +11,8 @@ import { missionDepuisSavoir } from "@/lib/savoirs";
 import { messageAccesManquant } from "@/lib/versions-action";
 import { nomsDuDossier, type PecMission } from "@/lib/contexte-dossier";
 import {
-  attenteFacturationLunettes, attenteLevee, attenteLunettes, decisionHistorique, dossierLunettes, lireHistorique, naissanceDuDossier, ordonnanceLentilles,
-  regleMixte, situationDuDossier, GENRE_ATTENTE_LUNETTES, type AttenteLunettes,
+  attenteFacturationLunettes, attenteLevee, attenteLunettes, decisionHistorique, dossierFerme, dossierLunettes, identiteDuDossier, lireHistorique,
+  ordonnanceLentilles, regleMixte, situationDuDossier, GENRE_ATTENTE_LEVEE, GENRE_ATTENTE_LUNETTES, type AttenteLunettes,
 } from "@/lib/pec-mixte";
 import { attenteLevable, chargerReglesMixte, dossierLunettesQuiFaitAttendre, etatDesLunettes } from "@/lib/pec-mixte-lecture";
 
@@ -59,27 +59,54 @@ export async function lancerDemandeLentilles(db: Db, ownerId: string, dossier: {
 }
 
 /**
+ * Une demande lentilles existe-t-elle déjà sur ce dossier (envoyée ou accordée, ou une mission pas encore terminée qui
+ * la fait) ? null : lecture impossible (rien n'est lancé au hasard).
+ */
+async function demandeLentillesDejaLa(db: Db, ownerId: string, dossierId: string): Promise<boolean | null> {
+  const e = await etatDesLunettes(db, ownerId, dossierId);
+  if (!e) return null;
+  return !!e.missionPecEnCours || e.pecs.some((p) => p.statut === "envoyee" || p.statut === "accordee");
+}
+
+/**
  * Lève l'attente « facturation des lunettes » d'un dossier lentilles (seulement si le dossier n'a pas changé depuis sa
  * lecture : deux clics, ou le passage horaire en même temps, ne la lèvent qu'une fois), puis lance la demande si
- * `lancer`. L'attente levée est gardée sous un autre genre : rien ne la repose.
+ * `lancer`, sauf doublon (une demande lentilles déjà envoyée, accordée ou en cours sur ce dossier : l'attente est
+ * seulement levée, sans nouvelle demande) ou dossier « Clos » / « Sans suite ». L'attente levée est gardée sous un
+ * autre genre : rien ne la repose.
  */
 export async function leverAttenteLunettes(db: Db, ownerId: string, dossierId: string, o: {
   par: "opticien" | "miya"; motif: string; lancer: boolean; maintenant?: Date;
 }): Promise<{ ok: boolean; message: string; missionId?: string | null }> {
-  const { data: d } = await db.from("dossiers").select("id, attente, parent_id, updated_at, supprime_le").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
+  const { data: d } = await db.from("dossiers").select("id, etape, attente, parent_id, updated_at, supprime_le").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
   if (!d || d.supprime_le) return { ok: false, message: "Ce dossier n'existe plus ou n'est pas à votre magasin." };
   const a = attenteFacturationLunettes(d.attente);
   if (!a) return { ok: false, message: "Ce dossier n'attend plus la facturation des lunettes." };
+  // Avant de lancer : jamais une deuxième demande lentilles sur ce dossier, jamais une demande pour un dossier fermé
+  let lancer = o.lancer;
+  let raison = "";
+  if (lancer && dossierFerme(d.etape as string | null)) {
+    lancer = false;
+    raison = " Le dossier est clos ou sans suite : Miya ne lance pas de demande lentilles.";
+  } else if (lancer) {
+    const deja = await demandeLentillesDejaLa(db, ownerId, dossierId);
+    if (deja !== false) {
+      lancer = false;
+      raison = deja ? " Une demande lentilles existe déjà sur ce dossier : Miya n'en lance pas d'autre."
+        : " Miya n'a pas pu vérifier les demandes déjà faites sur ce dossier : rien n'est lancé, confiez la demande depuis le dossier.";
+    }
+  }
   const le = o.maintenant ?? new Date();
-  const levee = attenteLevee(a, { le, par: o.par, motif: o.motif });
+  const levee = attenteLevee(a, { le, par: o.par, motif: `${o.motif}${raison}` });
   // Attente d'un document posée entre-temps : seule l'attente des lunettes qu'elle gardait est retirée
   const brute = objet(d.attente);
   const suite = brute.genre === GENRE_ATTENTE_LUNETTES ? levee : (() => { const { lunettes: _l, ...reste } = brute; return { ...reste, lunettes_levee: levee }; })();
   const { data: ecrit } = await db.from("dossiers").update({ attente: suite, updated_at: le.toISOString() })
     .eq("id", dossierId).eq("owner_id", ownerId).eq("updated_at", d.updated_at).select("id").maybeSingle();
   if (!ecrit) return { ok: false, message: "Le dossier vient de changer : rechargez la page, puis recommencez." };
-  await noter(db, ownerId, dossierId, `${o.motif} L'attente de la demande lentilles est levée.`);
-  if (!o.lancer) return { ok: true, message: "L'attente est levée : rien n'est lancé. Confiez la demande à Miya depuis le dossier quand vous le souhaitez." };
+  await noter(db, ownerId, dossierId, `${o.motif} L'attente de la demande lentilles est levée.${raison}`);
+  if (raison) return { ok: true, message: `L'attente est levée.${raison}` };
+  if (!lancer) return { ok: true, message: "L'attente est levée : rien n'est lancé. Confiez la demande à Miya depuis le dossier quand vous le souhaitez." };
   const r = await lancerDemandeLentilles(db, ownerId, { id: dossierId, parent_id: d.parent_id as string | null });
   if (!r.missionId) await noter(db, ownerId, dossierId, r.message);
   return { ok: true, message: r.missionId ? `L'attente est levée. ${r.message}` : `L'attente est levée. ${r.message}`, missionId: r.missionId };
@@ -92,13 +119,21 @@ export async function leverAttenteLunettes(db: Db, ownerId: string, dossierId: s
  * lunettes faites hors de Miya : jamais tout seul. Rend le nombre de dossiers débloqués.
  */
 export async function debloquerLentillesEnAttente(admin: Db, maintenant = new Date()): Promise<number> {
-  const { data, error } = await admin.from("dossiers").select("id, owner_id, parent_id, attente")
+  const { data, error } = await admin.from("dossiers").select("id, owner_id, parent_id, etape, attente")
     .eq("attente->>genre", GENRE_ATTENTE_LUNETTES).is("supprime_le", null).limit(200);
   if (error || !Array.isArray(data)) return 0;
   let debloques = 0;
-  for (const d of data as { id: string; owner_id: string; parent_id: string | null; attente: unknown }[]) {
+  for (const d of data as { id: string; owner_id: string; parent_id: string | null; etape?: string | null; attente: unknown }[]) {
     const a = attenteFacturationLunettes(d.attente);
-    if (!a?.dossier_lunettes || a.condition === "autre" || !a.condition) continue;
+    if (!a) continue;
+    // Dossier lentilles passé « Clos » ou « Sans suite » : l'attente est levée sans rien lancer, avec une note
+    if (dossierFerme(d.etape)) {
+      const r = await leverAttenteLunettes(admin, d.owner_id, d.id, { par: "miya", lancer: false, maintenant,
+        motif: "Le dossier lentilles est clos ou sans suite : Miya ne lancera pas sa demande de prise en charge." });
+      if (r.ok) debloques++;
+      continue;
+    }
+    if (!a.dossier_lunettes || a.condition === "autre" || !a.condition) continue;
     const cond = await attenteLevable(admin, d.owner_id, a);
     if (!cond?.remplie) continue;
     const enfant = await etatDesLunettes(admin, d.owner_id, d.id);
@@ -138,15 +173,27 @@ export async function appliquerHistoriqueEquipements(admin: Db, maintenant = new
       .eq("id", m.id).eq("owner_id", m.owner_id).is("donnees->historique_traite", null).select("id").maybeSingle();
     if (!marquee) continue;
     const [{ data: d }, { data: pecs }] = await Promise.all([
-      admin.from("dossiers").select("id, titre, type, etape, champs, attente, parent_id, supprime_le").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle(),
+      admin.from("dossiers").select("id, titre, type, etape, champs, attente, parent_id, supprime_le, updated_at").eq("id", m.dossier_id).eq("owner_id", m.owner_id).maybeSingle(),
       admin.from("prises_en_charge").select("statut, organisme, plateforme").eq("owner_id", m.owner_id).eq("dossier_id", m.dossier_id).order("created_at", { ascending: false }),
     ]);
-    if (!d || d.supprime_le || d.attente) continue;
+    if (!d || d.supprime_le || dossierFerme(d.etape as string | null)) continue;
     const regle = regleMixte(nomsDuDossier(d.champs, ((pecs ?? [])[0] as PecMission | undefined) ?? null), cartes);
     const situation = situationDuDossier({ type: d.type as string | null, vente: objet(d.champs).vente });
     const decision = decisionHistorique({ historique: lireHistorique(m.resultat), regle, situation, pecs: (pecs ?? []) as { statut?: string | null }[] });
     if (decision === "rien" || !regle) continue;
     if (decision === "attente_lentilles") {
+      // Déjà en attente des lunettes : rien. Attente levée avant (clic trop tôt, facture mal lue) : Miya a vu dans le
+      // logiciel que les lunettes ne sont pas facturées, l'attente revient. Attente d'un document : l'attente des
+      // lunettes est rangée dedans (elle revient avec le document). Toute autre attente : une note, rien d'écrit.
+      if (attenteFacturationLunettes(d.attente)) continue;
+      const brute = objet(d.attente);
+      const levee = brute.genre === GENRE_ATTENTE_LEVEE;
+      const document = !levee && !!d.attente && Array.isArray(brute.documents);
+      if (d.attente && !levee && !document) {
+        await noter(admin, m.owner_id, d.id as string, "Miya a trouvé dans le logiciel des lunettes accordées mais pas encore facturées : la demande lentilles " +
+          `ne doit partir qu'après leur facturation sur ${regle.plateforme}.`);
+        continue;
+      }
       // Le dossier lunettes de Miya du même client (son dossier principal, sinon un dossier lunettes de l'année) : la
       // facturation de celui-ci débloque ; sinon les lunettes ont été faites hors de Miya, l'opticien débloque lui-même
       let lunettes: string | null = null;
@@ -155,19 +202,23 @@ export async function appliquerHistoriqueEquipements(admin: Db, maintenant = new
         if (p && dossierLunettes(p.type as string | null)) lunettes = p.id as string;
       }
       if (!lunettes) {
-        const trouve = await dossierLunettesQuiFaitAttendre(admin, m.owner_id, { titre: d.titre as string, naissance: naissanceDuDossier(d.champs), regle, maintenant, sauf: d.id as string });
+        const trouve = await dossierLunettesQuiFaitAttendre(admin, m.owner_id, { titre: d.titre as string, identite: identiteDuDossier(d.champs), regle, maintenant,
+          sauf: d.id as string, cartes });
         lunettes = trouve?.id ?? null;
       }
       const attente = attenteLunettes({ regle, dossierLunettes: lunettes, source: "historique", maintenant, missionId: m.id });
-      const { data: pose } = await admin.from("dossiers").update({ attente, updated_at: maintenant.toISOString() })
-        .eq("id", d.id).eq("owner_id", m.owner_id).is("attente", null).select("id").maybeSingle();
+      // Écrite seulement si le dossier n'a pas changé depuis sa lecture
+      const ecrire = admin.from("dossiers").update({ attente: document ? { ...brute, lunettes: attente } : attente, updated_at: maintenant.toISOString() })
+        .eq("id", d.id).eq("owner_id", m.owner_id);
+      const { data: pose } = await (d.attente ? ecrire.eq("updated_at", d.updated_at as string) : ecrire.is("attente", null)).select("id").maybeSingle();
       if (!pose) continue;
       await noter(admin, m.owner_id, d.id as string, `Miya a trouvé dans le logiciel des lunettes accordées mais pas encore facturées : sur ${regle.plateforme}, ` +
         `la demande lentilles attend leur facturation. ${lunettes ? "Elle partira toute seule dès que les lunettes seront facturées." : "Cliquez « Les lunettes sont facturées » quand c'est le cas."}`);
       poses++;
       continue;
     }
-    // Équipement mixte : un sous-dossier lentilles lié, qui attend (jamais deux fois)
+    // Équipement mixte : un sous-dossier lentilles lié, qui attend (jamais deux fois ; l'attente du dossier principal,
+    // document ou autre, ne compte pas : le sous-dossier est nouveau)
     const { data: enfants } = await admin.from("dossiers").select("id, attente").eq("owner_id", m.owner_id).eq("parent_id", d.id).eq("type", "Lentilles").is("supprime_le", null);
     if ((enfants ?? []).some((e) => {
       const at = objet(e.attente);

@@ -588,11 +588,17 @@ export function prochaineAction(o: {
   selonChamps?: string | null;
   /** Étape du dossier et ses factures : ce qui reste quand rien n'attend l'opticien. */
   etape?: string; factures?: readonly FactureEtat[];
+  /**
+   * Dossier lentilles qui attend la facturation des lunettes (lib/pec-mixte.ts, prochaineActionAttente) : « Attendre la
+   * facturation des lunettes (Korelio), ou cliquer « Les lunettes sont facturées ». » Absent : rien ne change.
+   */
+  attenteLunettes?: string | null;
 }): ProchaineAction {
   // Une question ou un motif d'arrêt tient sur une ligne : le texte entier est sur la carte de la mission
   if (o.question) return { texte: phraseCourte(`Répondre à Miya : ${o.question}`, ACTION_MAX), cible: "conversation" };
   if (o.manquants?.length) return { texte: phraseCourte(`Ajouter ${o.manquants.join(", ")} dans « Documents ».`), cible: "documents" };
   if (o.blocage) return { texte: phraseCourte(o.blocage.motif, ACTION_MAX), cible: o.blocage.commandes.includes("repondre") ? "conversation" : null };
+  if (o.attenteLunettes) return { texte: phraseCourte(o.attenteLunettes, ACTION_MAX), cible: null };
   if (o.envoiMiya) return { texte: phraseCourte(o.envoiMiya, ACTION_MAX), cible: "facturation" };
   if (o.etapeSuivante) return { texte: phraseCourte(`Étape suivante du parcours : ${o.etapeSuivante}.`), cible: "parcours" };
   if (o.selonChamps) return { texte: phraseCourte(o.selonChamps), cible: null };

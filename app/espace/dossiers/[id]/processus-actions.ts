@@ -148,6 +148,12 @@ async function lancerEtapeOrdinaire(
     const envoi = m ? await repriseEnvoiFacture(supabase, ownerId, { ...m, id: mission.id, type: m.type as string, dossier_id: (m.dossier_id as string | null) ?? null })
       : { genre: "libre" as const };
     if (envoi.genre === "refus") return { ok: false, message: envoi.message };
+    // Dossier lentilles qui attend la facturation des lunettes (lib/pec-mixte.ts) : une demande de prise en charge ne repart pas
+    if (m) {
+      const { refusRepriseLunettes } = await import("@/lib/pec-mixte-lecture");
+      const attenteLunettes = await refusRepriseLunettes(supabase, ownerId, { ...m, dossier_id: (m.dossier_id as string | null) ?? null });
+      if (attenteLunettes) return { ok: false, message: attenteLunettes };
+    }
     // Plateforme où l'opticien facture lui-même (« Qui facture sur le portail ») : consigne et règle relues, comme à la relance
     const portail = m ? await repriseAvecFacturationPortail(supabase, ownerId, m as Parameters<typeof repriseAvecFacturationPortail>[2], instructionsDeReprise(m.instructions as string | null))
       : { instructions: instructionsDeReprise(null), donnees: null };

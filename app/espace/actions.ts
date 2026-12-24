@@ -32,7 +32,7 @@ import { ecartsHabitudes, habitudesVente } from "@/lib/vente-habitudes";
 import { lireLigneLot, type ResultatLigne } from "@/lib/vente-lot";
 import { lignesQuestionsAjoutees, lireReponsesAjoutees, pagesDeLaVente } from "@/lib/formulaire-vente";
 import { nomsDuDossier } from "@/lib/contexte-dossier";
-import { attenteLunettes, messageAttenteLunettes, naissanceDuDossier } from "@/lib/pec-mixte";
+import { attenteLunettes, identiteDuDossier, messageAttenteLunettes, naissanceDuDossier } from "@/lib/pec-mixte";
 import { planVenteMixte, type PlanVenteMixte } from "@/lib/pec-mixte-lecture";
 import { departVenteEnClair, lancementDeDebut, libellePrevue, maintenantParis } from "@/lib/tache-lancement";
 import { venteRegleePubliee } from "@/lib/formulaire-vente-serveur";
@@ -242,6 +242,8 @@ async function creerVente(supabase: Db, ownerId: string, form: FormData, lot: { 
     : await planVenteMixte(supabase, ownerId, {
       noms: nomsDuDossier({ mutuelle: v.mutuelle, vente: { plateforme: v.plateforme, fiche } }), equipement: vente.equipement,
       avecLentilles: !!vente.avecLentilles, titre, naissance: naissanceDuDossier({ vente: { fiche } }) || undefined, maintenant: new Date(),
+      // Fiche client du logiciel et téléphone : distinguent deux clients du même nom
+      identite: identiteDuDossier({ vente: { fiche } }),
     });
   const planMixte: PlanVenteMixte = changement && planLu.decision === "lentilles_en_attente" ? { decision: "comme_avant", regle: planLu.regle } : planLu;
   const mixte = planMixte.decision === "mixte";
@@ -2225,6 +2227,11 @@ export async function reprendreMission(id: string): Promise<{ ok: false; message
   const { noterRepriseEnvoi, repriseEnvoiFacture } = await import("@/lib/envoi-par-miya-serveur");
   const envoi = await repriseEnvoiFacture(supabase, m.owner_id as string, m);
   if (envoi.genre === "refus") return { ok: false, message: envoi.message, dossierId: (m.dossier_id as string | null) ?? null };
+  // Dossier lentilles qui attend la facturation des lunettes (lib/pec-mixte.ts) : une mission qui fait une demande de
+  // prise en charge ne repart pas (refus, rien n'est écrit) ; les autres repartent comme avant
+  const { refusRepriseLunettes } = await import("@/lib/pec-mixte-lecture");
+  const attenteLunettes = await refusRepriseLunettes(supabase, m.owner_id as string, m);
+  if (attenteLunettes) return { ok: false, message: attenteLunettes, dossierId: (m.dossier_id as string | null) ?? null };
   const accord = m.statut === "a_valider" && geste?.etat === "demandee"
     ? { donnees: { ...donneesLues, validation_geste: { ...geste, etat: "accordee", accordee_le: new Date().toISOString(), accordee_par: user.id } } }
     : {};

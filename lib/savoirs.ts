@@ -27,7 +27,7 @@ import { autresAvecMessagerie } from "@/lib/messagerie-mission";
 import { CONSIGNE_A_FORMER } from "@/lib/tache-confier";
 import { pasAvantALaCreation } from "@/lib/depart-a-la-creation";
 import { donneesPecMixte, engageUnePec, instructionsAvecAttenteLunettes, instructionsAvecPecMixte, messageAttenteLunettes } from "@/lib/pec-mixte";
-import { pecMixteDeLaMission } from "@/lib/pec-mixte-lecture";
+import { estBrouillonDeDepart, pecMixteDeLaMission } from "@/lib/pec-mixte-lecture";
 
 type Savoir = { id: string; titre: string; procedure: string; acces_id: string | null };
 
@@ -328,7 +328,12 @@ export async function missionDepuisSavoir(
   // Lunettes et lentilles d'un même client (lib/pec-mixte.ts) : un dossier lentilles qui attend la facturation des
   // lunettes ne lance aucune demande de prise en charge (vente, lot, planification, lancement à la main) ; sinon la règle
   // de la plateforme (La norme), si elle en a une, passe en tête des instructions. Sans règle : rien ne change.
-  const engage = engageUnePec({ operations: operationsConnues({ id: sf.id, declencheur: complete?.declencheur }) ?? options.operations ?? null, titre: sf.titre });
+  // Ce que fait CETTE mission : son parcours publié ; une étape lancée seule (options.id) d'après son action (son titre),
+  // jamais d'après tout le parcours d'où elle vient ; un point de départ « déjà commencé » (PEC envoyée, accord reçu,
+  // commande, facture) ne fait jamais de demande
+  const connues = operationsConnues({ id: sf.id, declencheur: complete?.declencheur });
+  const engage = !options.pointDeDepart && !estBrouillonDeDepart(sf.id)
+    && engageUnePec({ operations: connues ?? (options.id ? null : options.operations ?? null), titre: sf.titre });
   const pecMixte = dossierId ? await pecMixteDeLaMission(db, ownerId, dossierId, noms, { regle: engage }) : null;
   if (pecMixte?.attente && engage) {
     await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot", texte: messageAttenteLunettes(pecMixte.attente) });
