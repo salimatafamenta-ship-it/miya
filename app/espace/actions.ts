@@ -58,6 +58,8 @@ import { champsPourDuplicata, texteDossierDuplique } from "@/lib/dossier-dupliqu
 import { pagesVisibles } from "@/lib/vente-formulaire";
 import { CLE_SAISIES, appliquerSaisies, saisiesDeLaVente, valeurAffichee, venteAuFormat, type ChampDossier } from "@/lib/champs-dossier";
 import { lireChampsDossier } from "@/lib/champs-dossier-serveur";
+import { CLE_DATE_DEPOT } from "@/lib/date-depot";
+import { reporterDateDepotTapee } from "@/lib/facturer-chaine-serveur";
 import { valeursReprises } from "@/lib/detail-dossier";
 
 export type EtatAgent = Resultat | null;
@@ -853,8 +855,17 @@ export async function enregistrerChampsDossier(form: FormData): Promise<IssueCha
       else if (c.avant && c.refusee && c.deMiya) await corrigerMiya(supabase, user.id, id, c.nom, valeurAffichee(champ, c.refusee), c.apres ? valeurAffichee(champ, c.apres) : "vide");
       else await supabase.from("observations").insert({ dossier_id: id, auteur: "opticien", texte: `${c.nom} : ${c.apres ? valeurAffichee(champ, c.apres) : "effacé"}.` });
     }
+    const message = r.changements.length > 1 ? `${r.changements.length} champs enregistrés.` : `« ${r.changements[0].nom} » enregistré.`;
+    // « Date de dépôt / d'envoi » tapée : reportée tout de suite sur la facture partie (date de dépôt et échéance), ou
+    // refusée et retirée de la fiche (lib/date-depot.ts) ; l'opticien voit pourquoi sous la fiche
+    const depot = r.changements.some((c) => c.cle === CLE_DATE_DEPOT && c.apres)
+      ? await reporterDateDepotTapee(supabase, user.id, id).catch(() => null) : null;
     revalidatePath(`/espace/dossiers/${id}`);
-    return { ok: true, message: r.changements.length > 1 ? `${r.changements.length} champs enregistrés.` : `« ${r.changements[0].nom} » enregistré.` };
+    if (depot && !depot.ok) {
+      const autres = r.changements.filter((c) => c.cle !== CLE_DATE_DEPOT).length;
+      return { ok: false, message: `${autres ? `${autres > 1 ? `${autres} autres champs enregistrés` : "L’autre champ est enregistré"}. ` : ""}${depot.message}` };
+    }
+    return { ok: true, message: depot?.ok ? `${message} ${depot.message}` : message };
   }
   return { ok: false, message: "Le dossier vient de changer. Rechargez la page, puis enregistrez de nouveau." };
 }

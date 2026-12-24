@@ -13,7 +13,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { CLE_SAISIES, saisieEnPlace, type ChampDossier } from "./champs-dossier";
 import { ecrireSurChampsRelus } from "./champs-ecriture";
-import { DELAI_PAIEMENT_JOURS, echeanceApresEnvoi, factureParPortailOpticien, plateformeDeFacture } from "./facture-logiciel";
+import { DELAI_PAIEMENT_JOURS, echeanceApresEnvoi, factureParPortailOpticien, jourParis, plateformeDeFacture } from "./facture-logiciel";
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 const texte = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -65,9 +65,13 @@ export type CorrectionDepot =
  * le dépôt est le plus récent : sa date de dépôt (details.envoyee_le) et son échéance, recalculée avec la même règle
  * qu'au dépôt (date + délai de la fiche du portail, `delaiJours`, 30 jours sinon ; aucune échéance tant que le montant
  * est à compléter). Rien : même date, champ vidé (la date reprise de la facture reste). Refus : date à venir, facture
- * payée, ou aucune facture partie (le dépôt s'enregistre par « Facturé sur … », qui prend la date choisie).
+ * payée, aucune facture partie (le dépôt s'enregistre par « Facturé sur … », qui prend la date choisie ; une facture
+ * laissée à Miya prend la date de son dépôt), ou date tapée AVANT ce dépôt (`tapeeLe`, l'heure de la saisie : le dépôt
+ * enregistré ensuite, par Miya ou par l'opticien, est le vrai ; une vieille saisie ne l'écrase jamais).
  */
-export function correctionDateDepot(factures: readonly FactureDepot[], date: string, o: { aujourdhui: string; delaiJours?: number | null }): CorrectionDepot {
+export function correctionDateDepot(factures: readonly FactureDepot[], date: string, o: {
+  aujourdhui: string; delaiJours?: number | null; tapeeLe?: string | null;
+}): CorrectionDepot {
   const jour = texte(date).slice(0, 10);
   if (!jour) return { action: "rien" };
   if (!JOUR.test(jour)) return { action: "refuser", message: "Date de dépôt illisible : écrivez-la JJ/MM/AAAA." };
@@ -75,11 +79,27 @@ export function correctionDateDepot(factures: readonly FactureDepot[], date: str
   const parties = factures.filter(faite).map((f) => ({ f, depot: depotDeLaFacture(f.details) })).filter((x) => !!x.depot)
     .sort((a, b) => b.depot!.date.localeCompare(a.depot!.date));
   if (!parties.length) {
+    // Une facture laissée à Miya (envoi à faire, pas sur un portail où l'opticien facture lui-même) : c'est son dépôt
+    // qui donnera la date, l'opticien n'a pas de « Facturé sur … » à cliquer
+    const aMiya = factures.filter(faite).find((f) => objet(f.details).envoi_mutuelle === "a_faire" && !factureParPortailOpticien(f.details));
+    const aLuiMeme = factures.filter(faite).some((f) => objet(f.details).envoi_mutuelle === "a_faire" && factureParPortailOpticien(f.details));
+    if (aMiya && !aLuiMeme) {
+      return { action: "refuser", message: `La facture n°${aMiya.numero ?? ""} n’est pas encore déposée : sa date de dépôt sera celle du dépôt fait par Miya ` +
+        "(ou celle que vous noterez dans la partie Facturation). La date tapée n’est pas gardée." };
+    }
     return { action: "refuser", message: "Aucune facture de ce dossier n’est encore déposée ni envoyée : cliquez « Facturé sur … » (ou « Envoyée à la mutuelle ») " +
       "dans la partie Facturation, avec la date du dépôt. La date de dépôt de la fiche vient de là." };
   }
   const { f, depot } = parties[0];
   if (depot!.date === jour) return { action: "rien" };
+  // Tapée un jour d'avant le dépôt enregistré : la saisie date d'avant ce dépôt (un dépôt n'est jamais daté dans le
+  // futur), elle ne le corrige pas
+  const tapee = texte(o.tapeeLe);
+  const jourTape = tapee && Number.isFinite(Date.parse(tapee)) ? jourParis(tapee) : "";
+  if (jourTape && depot!.date > jourTape) {
+    return { action: "refuser", message: `La date tapée le ${jjmmaaaa(jourTape)} n’est pas reportée : la facture n°${f.numero ?? ""} a été ` +
+      `${depot!.mot === "Déposée" ? "déposée" : "envoyée"} ensuite, le ${jjmmaaaa(depot!.date)}. Le suivi du paiement part de cette date.` };
+  }
   if (f.statut === "payee") return { action: "refuser", message: `La facture n°${f.numero ?? ""} est déjà payée : sa date de dépôt ne change plus.` };
   const d = objet(f.details);
   const delai = o.delaiJours && o.delaiJours > 0 ? o.delaiJours : DELAI_PAIEMENT_JOURS;
@@ -97,19 +117,36 @@ export const noteCorrectionDepot = (c: Extract<CorrectionDepot, { action: "corri
  * déjà partie (correctionDateDepot) : sa date de dépôt et son échéance changent (écriture seulement si elle est toujours
  * « partie » avec la même date), la conversation le dit, puis la saisie de la fiche est retirée (la fiche reprend la
  * date de la facture : une seule date de dépôt). `delaiDe` : le délai de paiement de la fiche du
- * portail de la facture (null : 30 jours). Rend le message pour l'opticien, ou null s'il n'y a rien à faire.
+ * portail de la facture (null : 30 jours). `tapeeLe` : l'heure de la saisie (une saisie d'avant le dépôt est refusée).
+ * Refus (date à venir, facture payée, rien de déposé, saisie d'avant le dépôt) ou même date que la facture : la saisie
+ * quitte aussi la fiche (elle n'y reste jamais en attente, pour écraser plus tard le vrai dépôt fait par Miya ou noté
+ * par l'opticien) ; un refus est écrit une fois dans la conversation. Rend le message pour l'opticien, ou null s'il
+ * n'y a rien à faire.
  */
 export async function corrigerDateDepot(db: SupabaseClient, ownerId: string, dossierId: string, date: string, o: {
-  aujourdhui: string; delaiDe?: (details: unknown) => Promise<number | null>;
+  aujourdhui: string; delaiDe?: (details: unknown) => Promise<number | null>; tapeeLe?: string | null;
 }): Promise<{ ok: boolean; message: string } | null> {
   const { data: factures, error } = await db.from("factures").select("id, numero, statut, details, echeance").eq("owner_id", ownerId).eq("dossier_id", dossierId);
   if (error) return { ok: false, message: "La date de dépôt n’a pas pu être reportée sur la facture : réessayez dans un instant." };
   const lues = (factures ?? []) as FactureDepot[];
-  const premiere = correctionDateDepot(lues, date, { aujourdhui: o.aujourdhui });
-  if (premiere.action !== "corriger") return premiere.action === "rien" ? null : { ok: false, message: premiere.message };
+  const premiere = correctionDateDepot(lues, date, { aujourdhui: o.aujourdhui, tapeeLe: o.tapeeLe });
+  const jour = texte(date).slice(0, 10);
+  if (premiere.action === "rien") {
+    // Même date que la facture : la fiche reprend celle de la facture (rien d'autre ne change)
+    if (JOUR.test(jour)) await retirerSaisieDepot(db, ownerId, dossierId, jour);
+    return null;
+  }
+  if (premiere.action === "refuser") {
+    // La saisie refusée quitte la fiche : la date affichée reste celle de la facture (ou rien tant qu'elle n'est pas partie)
+    if (JOUR.test(jour) && await retirerSaisieDepot(db, ownerId, dossierId, jour)) {
+      await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot",
+        texte: `Date de dépôt tapée dans la fiche (${jjmmaaaa(jour)}) non reportée : ${premiere.message}` });
+    }
+    return { ok: false, message: premiere.message };
+  }
   const cible = lues.find((f) => f.id === premiere.factureId)!;
   const delai = o.delaiDe && premiere.portail ? await o.delaiDe(cible.details).catch(() => null) : null;
-  const c = correctionDateDepot(lues, date, { aujourdhui: o.aujourdhui, delaiJours: delai });
+  const c = correctionDateDepot(lues, date, { aujourdhui: o.aujourdhui, delaiJours: delai, tapeeLe: o.tapeeLe });
   if (c.action !== "corriger") return null;
   const { data: faite } = await db.from("factures").update({ details: { ...objet(cible.details), envoyee_le: c.date }, echeance: c.echeance })
     .eq("id", c.factureId).eq("owner_id", ownerId).eq("dossier_id", dossierId).eq("details->>envoi_mutuelle", "envoyee").eq("details->>envoyee_le", c.avant).select("id");
@@ -136,20 +173,24 @@ export function champsSansSaisieDepot(champs: unknown, date: string): Record<str
   }
   return suite;
 }
+/** Rend vrai seulement si la saisie vient d'être retirée (pas si elle n'était plus là : rien n'est écrit deux fois). */
 async function retirerSaisieDepot(db: SupabaseClient, ownerId: string, dossierId: string, date: string): Promise<boolean> {
   const r = await ecrireSurChampsRelus(db, ownerId, dossierId, (champs) => {
     const suite = champsSansSaisieDepot(champs, date);
     return { maj: suite ? { champs: suite } : null, resultat: null };
   });
-  return r.ok;
+  return r.ok && r.ecrit;
 }
 
 /**
- * La date tapée par l'opticien dans le champ, encore à reporter sur la facture (saisie en place, non vide), ou null.
- * Une valeur écrite dans le champ par une version d'avant (au clic) n'est pas une saisie : la fiche montre la reprise.
+ * La date tapée par l'opticien dans le champ, encore à reporter sur la facture (saisie en place, non vide), avec
+ * l'heure de la saisie (`le`), ou null. Une valeur écrite dans le champ par une version d'avant (au clic) n'est pas une
+ * saisie : la fiche montre la reprise.
  */
-export function dateDepotTapee(champs: unknown): string | null {
+export function saisieDateDepot(champs: unknown): { date: string; le: string } | null {
   const s = saisieEnPlace(champs, CLE_DATE_DEPOT);
   const v = texte(objet(champs)[CLE_DATE_DEPOT]).slice(0, 10);
-  return s && v && JOUR.test(v) ? v : null;
+  return s && v && JOUR.test(v) ? { date: v, le: s.le } : null;
 }
+/** La date seule de saisieDateDepot. */
+export const dateDepotTapee = (champs: unknown): string | null => saisieDateDepot(champs)?.date ?? null;

@@ -9,11 +9,11 @@ import { readFileSync } from "node:fs";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import {
   CHAMP_DATE_DEPOT, champsSansSaisieDepot, CLE_DATE_DEPOT, correctionDateDepot, corrigerDateDepot, dateDepotTapee, depotDeLaFacture, dernierDepot,
-  noteCorrectionDepot, phraseDepot,
+  noteCorrectionDepot, phraseDepot, saisieDateDepot,
 } from "../lib/date-depot";
 import { CHAMPS_AJOUTES, CLE_SAISIES, saisieOpticien } from "../lib/champs-dossier";
 import { complementsChamps } from "../lib/detail-dossier";
-import { echeanceApresEnvoi, envoiEnregistre, envoiMutuelle, ligneFactureLogiciel, jourParis } from "../lib/facture-logiciel";
+import { echeanceApresEnvoi, envoiEnregistre, envoiMutuelle, envoiParMiyaEnregistre, ligneFactureLogiciel, jourParis } from "../lib/facture-logiciel";
 import { echeanceApresDepot } from "../lib/facturer-chaine";
 
 const lire = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
@@ -138,12 +138,107 @@ test("correction écrite : facture (date de dépôt, échéance) filtrée par ma
 });
 
 test("aucune facture partie : la date tapée n'est pas reportée, la facture reste « à faire » sans échéance", async () => {
-  const base = fausseBase({ champs: { date_depot: "2026-12-20" }, updated_at: "t0" },
+  const base = fausseBase({ champs: { date_depot: "2026-12-20", [CLE_SAISIES]: { date_depot: { le: "2026-12-24T08:00:00Z", valeur: "2026-12-20" } } }, updated_at: "t0" },
     [{ id: "fa1", numero: "9001", statut: "emise", details: { envoi_mutuelle: "a_faire", transmission: "portail_opticien" }, echeance: null }]);
   const r = await corrigerDateDepot(base.db, "o1", "d1", "2026-12-20", { aujourdhui: "2026-12-24" });
   assert.equal(r?.ok, false);
-  assert.ok(!base.appels.some((a) => a.op !== "select"));
+  assert.match(r!.message, /cliquez « Facturé sur … »/);
+  // La facture n'est jamais touchée
+  assert.ok(!base.appels.some((a) => a.table === "factures" && a.op !== "select"));
   assert.equal(base.factures[0].echeance, null);
+  // La saisie refusée quitte la fiche (elle n'attend pas le dépôt pour l'écraser), le refus est écrit une fois
+  assert.equal(dateDepotTapee(base.dossier.champs), null);
+  assert.equal((base.dossier.champs as Record<string, unknown>).date_depot, undefined);
+  assert.equal(base.appels.filter((a) => a.op === "insert").length, 1);
+  assert.match(String((base.appels.find((a) => a.op === "insert")!.valeur as { texte: string }).texte), /^Date de dépôt tapée dans la fiche \(20\/12\/2026\) non reportée : /);
+  // Rappelée (deux pages ouvertes en même temps) : plus rien à retirer, aucune seconde note
+  await corrigerDateDepot(base.db, "o1", "d1", "2026-12-20", { aujourdhui: "2026-12-24" });
+  assert.equal(base.appels.filter((a) => a.op === "insert").length, 1);
+});
+
+// Facture laissée à Miya (envoi à faire, pas sur un portail où l'opticien facture lui-même) : c'est son dépôt qui
+// donne la date. Une date tapée trop tôt dans la fiche ne doit jamais rester en attente, puis écraser ce vrai dépôt
+// (le suivi du paiement part TOUJOURS de la date de dépôt).
+const LAISSEE_A_MIYA = { id: "fa1", numero: "9001", statut: "emise", details: { source: "logiciel", envoi_mutuelle: "a_faire" }, echeance: null as string | null };
+const tapee = (date: string, le: string) => ({ date_depot: date, [CLE_SAISIES]: { date_depot: { le, valeur: date } } });
+
+test("facture laissée à Miya : une date tapée avant son dépôt est refusée, retirée de la fiche, et le dit (pas de « Facturé sur … »)", async () => {
+  const c = correctionDateDepot([LAISSEE_A_MIYA], "2026-12-18", { aujourdhui: "2026-12-18" });
+  assert.equal(c.action, "refuser");
+  const msg = (c as { message: string }).message;
+  assert.match(msg, /^La facture n°9001 n’est pas encore déposée : sa date de dépôt sera celle du dépôt fait par Miya/);
+  assert.doesNotMatch(msg, /Facturé sur|Envoyée à la mutuelle/);
+  // Le 18/12 : refusée tout de suite, la fiche n'affiche plus de date de dépôt (rien n'est parti)
+  const base = fausseBase({ champs: tapee("2026-12-18", "2026-12-18T09:00:00Z"), updated_at: "t0" }, [{ ...LAISSEE_A_MIYA, details: { ...LAISSEE_A_MIYA.details } }]);
+  const r = await corrigerDateDepot(base.db, "o1", "d1", "2026-12-18", { aujourdhui: "2026-12-18", tapeeLe: "2026-12-18T09:00:00Z" });
+  assert.deepEqual(r, { ok: false, message: msg });
+  assert.equal(dateDepotTapee(base.dossier.champs), null);
+  assert.equal(complementsChamps({ champs: base.dossier.champs, factures: base.factures.map((f) => ({ ...f, statut: f.statut ?? "emise" })) }).date_depot, undefined);
+  // Le 22/12 : Miya dépose (robot) ; le 24/12, la fiche rouverte n'a plus rien à reporter : la facture garde le vrai dépôt
+  Object.assign(base.factures[0], envoiParMiyaEnregistre({ statut: "emise", details: base.factures[0].details }, "2026-12-22"));
+  assert.equal(base.factures[0].echeance, "2027-01-21");
+  assert.equal(await corrigerDateDepot(base.db, "o1", "d1", dateDepotTapee(base.dossier.champs) ?? "", { aujourdhui: "2026-12-24" }), null);
+  assert.equal((base.factures[0].details as { envoyee_le: string }).envoyee_le, "2026-12-22");
+  assert.equal(base.factures[0].echeance, "2027-01-21");
+  assert.equal(complementsChamps({ champs: base.dossier.champs, factures: base.factures.map((f) => ({ ...f, statut: f.statut ?? "emise" })) }).date_depot?.valeur, "2026-12-22");
+});
+
+test("saisie restée en place (page pas rouverte) puis dépôt par Miya ou « C'est déposé » : jamais reportée sur le vrai dépôt", async () => {
+  for (const deposer of [
+    (f: typeof LAISSEE_A_MIYA) => envoiParMiyaEnregistre(f, "2026-12-22"), // le robot de Miya
+    (f: typeof LAISSEE_A_MIYA) => envoiEnregistre(f, "2026-12-22", null), // « C'est déposé » (même enregistrement)
+  ]) {
+    const f = { ...LAISSEE_A_MIYA, details: { ...LAISSEE_A_MIYA.details } };
+    Object.assign(f, deposer(f));
+    assert.equal(f.echeance, "2027-01-21");
+    // Tapée le 18/12, le dépôt est enregistré au 22/12 : la saisie date d'avant le dépôt
+    const c = correctionDateDepot([f], "2026-12-18", { aujourdhui: "2026-12-24", tapeeLe: "2026-12-18T09:00:00Z" });
+    assert.deepEqual(c, { action: "refuser", message: "La date tapée le 18/12/2026 n’est pas reportée : la facture n°9001 a été envoyée ensuite, le 22/12/2026. Le suivi du paiement part de cette date." });
+    const base = fausseBase({ champs: tapee("2026-12-18", "2026-12-18T09:00:00Z"), updated_at: "t0" }, [f]);
+    const r = await corrigerDateDepot(base.db, "o1", "d1", "2026-12-18", { aujourdhui: "2026-12-24", tapeeLe: "2026-12-18T09:00:00Z" });
+    assert.equal(r?.ok, false);
+    // La facture garde son dépôt et son échéance ; la fiche reprend la date de la facture
+    assert.ok(!base.appels.some((a) => a.table === "factures" && a.op !== "select"));
+    assert.equal((f.details as Record<string, unknown>).envoyee_le, "2026-12-22");
+    assert.equal(f.echeance, "2027-01-21");
+    assert.equal(dateDepotTapee(base.dossier.champs), null);
+    assert.equal(complementsChamps({ champs: base.dossier.champs, factures: [f] }).date_depot?.valeur, "2026-12-22");
+  }
+  // Une vraie correction, tapée APRÈS le dépôt, est toujours reportée (même règle qu'avant)
+  const partie = { id: "fa1", numero: "9001", statut: "emise", details: PORTAIL };
+  const ok = correctionDateDepot([partie], "2026-12-20", { aujourdhui: "2026-12-24", delaiJours: 15, tapeeLe: "2026-12-24T08:59:00Z" });
+  assert.equal(ok.action, "corriger");
+  assert.equal((correctionDateDepot([{ id: "fa0", details: EMAIL }], "2026-12-20", { aujourdhui: "2026-12-24", tapeeLe: "2026-12-22T22:30:00Z" })).action, "corriger");
+  // Tapée la veille au soir à Paris (23h30) d'un dépôt du lendemain : refusée (jour de Paris, pas UTC)
+  assert.equal(correctionDateDepot([{ id: "fa0", details: { ...EMAIL, envoyee_le: "2026-12-23" } }], "2026-12-20", { aujourdhui: "2026-12-24", tapeeLe: "2026-12-22T22:30:00Z" }).action, "refuser");
+  // Heure illisible : pas de garde par l'heure (les autres règles restent)
+  assert.equal(correctionDateDepot([partie], "2026-12-20", { aujourdhui: "2026-12-24", tapeeLe: "t" }).action, "corriger");
+});
+
+test("même date que la facture : la saisie quitte la fiche sans note (elle n'écrasera pas un dépôt refait plus tard)", async () => {
+  const base = fausseBase({ champs: tapee("2026-12-24", "2026-12-24T10:00:00Z"), updated_at: "t0" }, [{ id: "fa1", numero: "9001", statut: "emise", details: { ...PORTAIL }, echeance: "2027-01-23" }]);
+  assert.equal(await corrigerDateDepot(base.db, "o1", "d1", "2026-12-24", { aujourdhui: "2026-12-24", tapeeLe: "2026-12-24T10:00:00Z" }), null);
+  assert.equal(dateDepotTapee(base.dossier.champs), null);
+  assert.ok(!base.appels.some((a) => a.op === "insert" || (a.table === "factures" && a.op !== "select")));
+  assert.equal(complementsChamps({ champs: base.dossier.champs, factures: base.factures.map((f) => ({ ...f, statut: f.statut ?? "emise" })) }).date_depot?.valeur, "2026-12-24");
+  // Une case vidée par l'opticien garde sa marque (rien n'est retiré pour une date vide)
+  const vide = fausseBase({ champs: { [CLE_SAISIES]: { date_depot: { le: "2026-12-24T10:00:00Z", valeur: "" } } }, updated_at: "t0" }, []);
+  assert.equal(await corrigerDateDepot(vide.db, "o1", "d1", "", { aujourdhui: "2026-12-24" }), null);
+  assert.ok(!vide.appels.some((a) => a.op !== "select"));
+});
+
+test("la saisie est reportée avec son heure, et dès l'enregistrement du champ (le message s'affiche sous la fiche)", () => {
+  assert.deepEqual(saisieDateDepot(tapee("2026-12-18", "2026-12-18T09:00:00Z")), { date: "2026-12-18", le: "2026-12-18T09:00:00Z" });
+  assert.equal(saisieDateDepot({ date_depot: "2026-12-18" }), null);
+  const serveur = lire("lib/facturer-chaine-serveur.ts");
+  assert.match(serveur, /corrigerDateDepot\(db, ownerId, dossierId, saisie\.date, \{ aujourdhui, tapeeLe: saisie\.le,/);
+  const actions = lire("app/espace/actions.ts");
+  const debut = actions.indexOf("export async function enregistrerChampsDossier(");
+  const corps = actions.slice(debut, actions.indexOf("\nexport async function ", debut + 10));
+  assert.match(corps, /r\.changements\.some\(\(c\) => c\.cle === CLE_DATE_DEPOT && c\.apres\)\s*\? await reporterDateDepotTapee\(supabase, user\.id, id\)/);
+  // Reporté avant le rafraîchissement de la page, et un refus revient à l'écran (ok: false)
+  assert.ok(corps.indexOf("reporterDateDepotTapee(") < corps.indexOf("revalidatePath("));
+  assert.match(corps, /if \(depot && !depot\.ok\) \{/);
 });
 
 test("visible dans le dossier (« Déposée sur … le … », champ repris de la facture) et sur la page Factures", () => {

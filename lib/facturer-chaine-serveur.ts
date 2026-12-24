@@ -12,7 +12,7 @@ import {
   type BlocChaine, type DossierChaine, type FichePortail, type PecLue, type PieceVue, type PreparationMagasin,
 } from "./facturer-chaine";
 import { preparationDuMagasin, statutDeRecherche, TYPE_RECHERCHE_PIECES, type RecherchePieces, lireRecherche } from "./pieces-preparation";
-import { corrigerDateDepot, dateDepotTapee } from "./date-depot";
+import { corrigerDateDepot, saisieDateDepot } from "./date-depot";
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 const texte = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -279,14 +279,17 @@ async function annulerRecherchesEnFile(db: SupabaseClient, ownerId: string, doss
 /**
  * La date de dépôt tapée par l'opticien dans la fiche du dossier (champ « Date de dépôt / d'envoi ») : reportée sur la
  * facture partie le plus récemment, sa date de dépôt et son échéance (corrigerDateDepot, lib/date-depot.ts), puis la
- * fiche reprend la date de la facture. Appelée par la page du dossier avant de lire le dossier (comme
- * confirmerFacturesEmises). Rend le message, ou null s'il n'y a rien à reporter.
+ * fiche reprend la date de la facture. Une saisie refusée (rien de déposé, facture payée, tapée avant le dépôt
+ * enregistré…) quitte la fiche et le refus est écrit dans la conversation : elle n'écrase jamais plus tard le vrai
+ * dépôt (fait par Miya, ou noté par l'opticien). Appelée par la page du dossier avant de lire le dossier (comme
+ * confirmerFacturesEmises), et juste après l'enregistrement du champ (le message s'affiche sous la fiche). Rend le
+ * message, ou null s'il n'y a rien à reporter.
  */
 export async function reporterDateDepotTapee(db: SupabaseClient, ownerId: string, dossierId: string, aujourdhui = jourParis(new Date())) {
   const { data: d } = await db.from("dossiers").select("champs").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
-  const date = d ? dateDepotTapee(d.champs) : null;
-  if (!date) return null;
-  return corrigerDateDepot(db, ownerId, dossierId, date, { aujourdhui, delaiDe: (details) => delaiDeLaFiche(db, details) });
+  const saisie = d ? saisieDateDepot(d.champs) : null;
+  if (!saisie) return null;
+  return corrigerDateDepot(db, ownerId, dossierId, saisie.date, { aujourdhui, tapeeLe: saisie.le, delaiDe: (details) => delaiDeLaFiche(db, details) });
 }
 
 /**

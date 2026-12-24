@@ -205,7 +205,8 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   // « Facturé », avant la lecture du dossier et de ses factures
   await confirmerFacturesEmises(supabase, user.id, id);
   // Date de dépôt corrigée par l'opticien dans la fiche : reportée sur la facture (date de dépôt et échéance), pour
-  // qu'il n'y ait qu'une date de dépôt (lib/date-depot.ts)
+  // qu'il n'y ait qu'une date de dépôt (lib/date-depot.ts). Refusée (rien de déposé, tapée avant le dépôt…) : elle
+  // quitte la fiche et le refus est écrit dans la conversation, jamais gardée pour écraser plus tard le vrai dépôt
   await reporterDateDepotTapee(supabase, user.id, id).catch(() => null);
   // Factures que Miya doit envoyer elle-même (« À envoyer par Miya sur X ») : leur état, et les tâches qui vont avec
   // (accès à ajouter, dépôt à vérifier), avant la lecture des tâches. Une lecture impossible ne montre rien de plus.
