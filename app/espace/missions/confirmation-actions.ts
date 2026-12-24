@@ -8,7 +8,7 @@ import { z } from "zod";
 import { requireUser } from "@/lib/supabase/server";
 import { confirmationDe, donneesAvecReponse, raisonNonValidee, reponsePossible, type Confirmation } from "@/lib/robot-confirmation";
 import { fermerTachesDeMission } from "@/lib/taches-ecriture";
-import { relancerMission } from "@/app/espace/actions";
+import { reprendreMission } from "@/app/espace/actions";
 
 const ACTIF = ["en_attente", "en_cours", "prise_en_main"];
 
@@ -31,7 +31,7 @@ export async function lireConfirmation(id: string): Promise<Pick<Confirmation, "
 export async function repondreConfirmation(id: string, valide: boolean, commentaire: string, demandeeLe?: string): Promise<{ ok: boolean; message: string }> {
   if (!z.uuid().safeParse(id).success) return { ok: false, message: "Mission inconnue." };
   const { supabase, user } = await requireUser();
-  const { data: m } = await supabase.from("missions").select("statut, donnees, dossier_id, titre").eq("id", id).eq("owner_id", user.id).maybeSingle();
+  const { data: m } = await supabase.from("missions").select("statut, donnees, dossier_id, titre, type").eq("id", id).eq("owner_id", user.id).maybeSingle();
   if (!m) return { ok: false, message: "Mission inconnue." };
   if (!reponsePossible(m.statut as string)) return { ok: false, message: "Cette mission est arrêtée ou finie : il n’y a plus rien à valider." };
   // La réponse vaut pour la question affichée, pas pour une question posée depuis (onglet resté ouvert)
@@ -44,6 +44,13 @@ export async function repondreConfirmation(id: string, valide: boolean, commenta
   if ("erreur" in r) return { ok: false, message: r.erreur };
   const actif = ACTIF.includes(String(m.statut));
   const arret = !valide;
+  // « Valider » relancera la mission : la même garde que « Reprendre » (facture que Miya dit avoir déposée, accès
+  // manquant, facture déjà envoyée…), vérifiée AVANT d'écrire la réponse. Refus : rien n'est écrit, la question reste.
+  if (valide && !actif) {
+    const { repriseEnvoiFacture } = await import("@/lib/envoi-par-miya-serveur");
+    const envoi = await repriseEnvoiFacture(supabase, user.id, { id, type: String(m.type ?? ""), titre: m.titre as string | null, donnees: m.donnees, dossier_id: (m.dossier_id as string | null) ?? null });
+    if (envoi.genre === "refus") return { ok: false, message: envoi.message };
+  }
   // Écrite seulement si la question est toujours en attente : deux réponses en même temps, la seconde est refusée
   const { data: ecrite, error } = await supabase.from("missions").update({
     donnees: r.donnees, updated_at: maintenant,
@@ -58,10 +65,12 @@ export async function repondreConfirmation(id: string, valide: boolean, commenta
         : `Je ne valide pas : ${r.confirmation.envoi}${r.confirmation.commentaire ? ` (${r.confirmation.commentaire})` : ""}` });
   }
   if (arret) await fermerTachesDeMission(supabase, user.id, id, actif ? "Envoi non validé : Miya s’arrête." : "Envoi non validé : rien n’est parti.");
-  // Miya avait libéré la file en attendant : « Valider » la relance, elle reprend sur ce dernier écran
-  else if (valide && !actif) await relancerMission(id);
+  // Miya avait libéré la file en attendant : « Valider » la relance, elle reprend sur ce dernier écran (un refus arrivé
+  // entre-temps, le dossier ayant changé, est dit tel quel : la mission reste arrêtée)
+  const refus = valide && !actif ? await reprendreMission(id) : undefined;
   revalidatePath(`/espace/missions/${id}`);
   if (m.dossier_id) revalidatePath(`/espace/dossiers/${m.dossier_id}`);
+  if (refus) return { ok: false, message: `Votre réponse est notée, mais Miya ne reprend pas la mission : ${refus.message}` };
   // Miya avait déjà cliqué un bouton qui engage avant la pause : à la reprise, elle demande d'abord une vérification
   const reprise = (m.donnees as { reprise?: { question?: unknown; gestes?: unknown[]; verifiee?: unknown } } | null)?.reprise;
   const verifier = !actif && !!reprise?.question && !reprise.verifiee && Array.isArray(reprise.gestes) && reprise.gestes.length > 0;

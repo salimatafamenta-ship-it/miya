@@ -231,7 +231,12 @@ export async function creerMissionTache(
     const { data: fs, error: erreurFactures } = await db.from("factures").select("numero, statut, details").eq("owner_id", ownerId).eq("dossier_id", dossierId);
     const decision = decisionDoubleFacture(erreurFactures ? null : (fs ?? []) as FactureGardee[]);
     if (decision.genre === "refus") return { genre: "refus", message: decision.message };
-    if (decision.genre === "envoi_seul") consigneFactureFaite = decision.consigne;
+    if (decision.genre === "envoi_seul") {
+      // L'état de l'envoi relu (lib/envoi-par-miya-serveur.ts) : jamais de double dépôt ; « À envoyer par Miya » : le dépôt
+      const envoi = await gardeFactureFaite(db, ownerId, dossierId, decision.numero);
+      if (envoi.genre === "refus") return { genre: "refus", message: envoi.message };
+      consigneFactureFaite = envoi.consigne || decision.consigne;
+    }
   }
   // Les autorisations du magasin, un seul bloc (gardeMission) : « Je m'en occupe » sur l'opération principale = pas de mission
   const garde = gardeMission(operations, parametres, autonomie, lancement?.frequence ? "planifie" : "manuel", titre);
@@ -348,10 +353,12 @@ type MissionPrevue = {
 
 /**
  * Ce qui est revérifié au départ d'une mission prévue par formulaire (donnees.tache), comme à sa création : les
- * autorisations du magasin du jour (elles ont pu changer depuis), et pour une demande de prise en charge, qu'aucune
- * n'a été envoyée entre-temps. Rend la raison d'un arrêt, ou le statut et le bloc d'autorisations du jour.
+ * autorisations du magasin du jour (elles ont pu changer depuis), pour une demande de prise en charge, qu'aucune
+ * n'a été envoyée entre-temps, et pour une facturation, qu'aucune facture n'a été faite (ou, faite, l'état de son
+ * envoi). Rend la raison d'un arrêt, « attendre » (rien de lisible), ou le statut, le bloc d'autorisations du jour et
+ * la décision pour une facture déjà faite.
  */
-async function revoirAuDepart(db: Db, m: MissionPrevue, l: Lancement): Promise<{ arret: string } | { statut: "en_attente" | "a_valider"; consignes: string[] }> {
+async function revoirAuDepart(db: Db, m: MissionPrevue, l: Lancement): Promise<{ arret: string } | { attendre: string } | { statut: "en_attente" | "a_valider"; consignes: string[]; envoi?: RepriseEnvoi }> {
   const donnees = (m.donnees ?? {}) as Record<string, unknown>;
   const sfId = typeof donnees.savoir_faire_id === "string" ? donnees.savoir_faire_id : null;
   const [{ data: mag }, sf] = await Promise.all([
@@ -376,7 +383,38 @@ async function revoirAuDepart(db: Db, m: MissionPrevue, l: Lancement): Promise<{
     const envoyee = pecDejaEnvoyee(pecs ?? []);
     if (envoyee) return { arret: messagePecDejaEnvoyee(envoyee) };
   }
+  // Jamais deux factures pour un dossier, relu au départ comme à la création (creerMissionTache) : une facture faite
+  // depuis arrête la mission ; une facture déjà faite à envoyer met la consigne d'envoi seul en tête (avec le dépôt, ou
+  // sans), d'après l'état de l'envoi du jour (jamais de double dépôt). Lecture impossible : elle ne part pas maintenant
+  // et reste prévue (le passage suivant réessaie), jamais à l'aveugle ni arrêtée pour une panne.
+  if (dossierId && refaitUneFacture({ principale: operations.principale, titre })) {
+    const { data: fs, error: erreurFactures } = await db.from("factures").select("numero, statut, details").eq("owner_id", m.owner_id).eq("dossier_id", dossierId);
+    if (erreurFactures) return { attendre: "factures illisibles" };
+    const decision = decisionDoubleFacture((fs ?? []) as FactureGardee[]);
+    if (decision.genre === "refus") return { arret: decision.message };
+    if (decision.genre === "envoi_seul") {
+      const faite = await gardeFactureFaite(db, m.owner_id, dossierId, decision.numero, m.id);
+      if (faite.genre === "refus") return faite.illisible ? { attendre: faite.message } : { arret: faite.message };
+      return { statut: garde.statut, consignes: garde.consignes, envoi: faite.envoi };
+    }
+  }
   return { statut: garde.statut, consignes: garde.consignes };
+}
+
+type RepriseEnvoi = import("@/lib/envoi-par-miya").RepriseEnvoi;
+
+/**
+ * Facture déjà faite (decisionDoubleFacture : envoi seul) : l'état de son envoi décide (gardeEnvoiSeul,
+ * lib/envoi-par-miya-serveur.ts ; `depart` : la mission prévue qui part, pas une autre mission). Refus (Miya dit l'avoir
+ * déposée, une de ses missions s'en occupe, accès manquant…), ou la décision et la consigne à mettre en tête (avec le
+ * dépôt pour une facture « À envoyer par Miya »).
+ */
+async function gardeFactureFaite(db: Db, ownerId: string, dossierId: string, numero: string, depart?: string): Promise<{ genre: "refus"; message: string; illisible?: true } | { genre: "envoi"; envoi: RepriseEnvoi; consigne: string }> {
+  const { gardeEnvoiSeul } = await import("@/lib/envoi-par-miya-serveur");
+  const { consigneFactureFaite } = await import("@/lib/envoi-par-miya");
+  const envoi = await gardeEnvoiSeul(db, ownerId, dossierId, numero, { depart });
+  if (envoi.genre === "refus") return envoi;
+  return { genre: "envoi", envoi, consigne: consigneFactureFaite(envoi) };
 }
 
 /**
@@ -393,6 +431,8 @@ export async function demarrerPrevue(db: Db, m: MissionPrevue, quand = new Date(
   const base = (m.donnees ?? {}) as Record<string, unknown>;
   const parFormulaire = !!(base.tache && typeof base.tache === "object");
   const revue = parFormulaire ? await revoirAuDepart(db, m, l) : null;
+  // Rien n'a pu être vérifié (factures illisibles) : elle reste prévue, rien n'est écrit, le passage suivant réessaie
+  if (revue && "attendre" in revue) return false;
   if (revue && "arret" in revue) {
     // Le magasin ne permet plus cette tâche (ou la demande est déjà partie) : rien ne part, l'opticien est prévenu
     const { data: arretee } = await db.from("missions").update({
@@ -418,8 +458,11 @@ export async function demarrerPrevue(db: Db, m: MissionPrevue, quand = new Date(
     : null;
   const donnees: Record<string, unknown> = { ...(portail?.donnees ?? base), lancement };
   const instructionsDuJour = portail ? portail.instructions : lues;
-  const instructions = revue && typeof instructionsDuJour === "string" ? remplacerAutorisations(instructionsDuJour, revue.consignes)
+  const instructionsRevues = revue && typeof instructionsDuJour === "string" ? remplacerAutorisations(instructionsDuJour, revue.consignes)
     : instructionsDuJour !== lues ? instructionsDuJour : null;
+  // Facture déjà faite (revoirAuDepart) : la consigne d'envoi seul en tête, une seule fois (jamais une nouvelle facture)
+  const { instructionsALaReprise } = await import("@/lib/envoi-par-miya");
+  const instructions = revue?.envoi ? instructionsALaReprise(revue.envoi, instructionsRevues ?? lues) : instructionsRevues;
   // Les sites que sa tâche donne au magasin le jour du départ la rejoignent (comme relancerMission) ; rien n'est retiré,
   // lecture impossible : ils restent tels quels
   const sitesLus = m.autres_acces_ids !== undefined ? m

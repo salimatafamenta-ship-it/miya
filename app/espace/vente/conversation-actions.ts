@@ -94,6 +94,12 @@ export async function reprendreMissionVente(missionId: string): Promise<Resultat
   const dossierId = (m.dossier_id as string | null) ?? null;
   const garde = repriseAutorisee(m as MissionCandidate);
   if (!garde.ok) return { ok: false, message: garde.raison, dossierId };
+  // Mission de facturation, facture déjà faite : la même garde que « Reprendre » (lib/envoi-par-miya-serveur.ts). Refus,
+  // rien n'est écrit (Miya dit l'avoir déjà déposée, accès manquant, facture déjà envoyée…) ; sinon la consigne d'envoi
+  // seul en tête, jamais une nouvelle facture
+  const { noterRepriseEnvoi, repriseEnvoiFacture } = await import("@/lib/envoi-par-miya-serveur");
+  const envoi = await repriseEnvoiFacture(supabase, user.id, { ...m, id: m.id as string, type: m.type as string, dossier_id: dossierId });
+  if (envoi.genre === "refus") return { ok: false, message: envoi.message, dossierId };
   // Les sites que sa tâche donne aujourd'hui au magasin la rejoignent (site complémentaire ajouté depuis) ; rien n'est retiré
   const { autresALaReprise } = await import("@/lib/savoirs");
   const autresAvant = ((m.autres_acces_ids ?? []) as string[]);
@@ -107,17 +113,22 @@ export async function reprendreMissionVente(missionId: string): Promise<Resultat
   // Le site du dossier relu aujourd'hui (plateforme, ou mutuelle dont le magasin a l'accès) : où aller, sans rien demander
   const { instructionsSitesALaReprise } = await import("@/lib/savoirs");
   const instructionsLues = estUneReprise(m) ? instructionsDeReprise(m.instructions as string | null) : (m.instructions as string | null);
-  const instructions = await instructionsSitesALaReprise(supabase, user.id, { donnees: m.donnees, dossier_id: dossierId, acces_id: (m.acces_id as string | null) ?? null }, instructionsLues);
+  const instructionsSites = await instructionsSitesALaReprise(supabase, user.id, { donnees: m.donnees, dossier_id: dossierId, acces_id: (m.acces_id as string | null) ?? null }, instructionsLues);
+  // Facture déjà faite : la consigne d'envoi seul en tête, une seule fois (et la trace du dépôt relancé)
+  const { donneesALaReprise, instructionsALaReprise } = await import("@/lib/envoi-par-miya");
+  const instructions = instructionsALaReprise(envoi, instructionsSites);
   const { data: reprise, error } = await supabase.from("missions").update({
     statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
     ...(estUneReprise(m) || instructions !== m.instructions ? { instructions } : {}),
     ...(autres.join() !== autresAvant.join() ? { autres_acces_ids: autres } : {}),
     ...(sansMarque !== m.donnees ? { donnees: sansMarque } : {}),
+    ...(envoi.genre === "depot" ? { donnees: donneesALaReprise(envoi, sansMarque, new Date().toISOString()) } : {}),
     ...(resultat !== m.resultat ? { resultat } : {}),
   }).eq("id", m.id).eq("owner_id", user.id).eq("statut", m.statut).select("id").maybeSingle();
   if (error || !reprise) return { ok: false, message: "La mission a changé entre-temps : ouvrez le dossier pour voir où elle en est.", dossierId };
   // Une demande de pause restée sans suite (même un clic resté sans effet avant) ne remet pas en pause la mission qui repart
   await supabase.from("commandes_mission").update({ traite: true }).eq("mission_id", m.id).eq("type", "pause").eq("traite", false);
+  if (dossierId && envoi.genre === "depot") await noterRepriseEnvoi(supabase, user.id, dossierId, envoi);
   if (dossierId) {
     await supabase.from("observations").insert({
       dossier_id: dossierId, auteur: "opticien", genre: "commentaire", auteur_nom: user.email?.split("@")[0] ?? null,

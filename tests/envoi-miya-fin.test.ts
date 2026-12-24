@@ -88,6 +88,9 @@ function base(o: { plateforme?: string; missions?: Record<string, unknown>[]; fa
     observations: [], taches: o.taches ?? [], commandes_mission: [], documents: [],
   });
 }
+/** Une redirection de Next vers la conversation du dossier (formulaires refusés : Miya y dit pourquoi). */
+const versConversation = (dossier: string) => (e: unknown) =>
+  new RegExp(`^NEXT_REDIRECT;\\w+;/espace/dossiers/${dossier}#conversation;`).test(String((e as { digest?: unknown })?.digest ?? ""));
 const aFaire = (db: FausseBase) => db.lignes("taches").filter((t) => t.statut === "a_faire").map((t) => t.titre);
 type MissionLue = { id: string; statut: string; instructions: string; donnees: Record<string, unknown>; tentatives: number };
 const laMission = (db: FausseBase, id = "m1") => db.lignes("missions").find((m) => m.id === id) as MissionLue;
@@ -300,16 +303,22 @@ test("« Reprendre » une mission de facturation arrêtée : la consigne d'envoi
   assert.equal(db.lignes("observations").length, 1);
 });
 
-test("« Reprendre » refusé, rien d'écrit : Miya dit l'avoir déposée, accès manquant ou indiqué non utilisé", async () => {
+test("« Reprendre » refusé, rien d'écrit sur la mission : Miya dit l'avoir déposée, accès manquant ou indiqué non utilisé", async () => {
   const f = await faux();
   const { reprendreMission, relancerMission } = await actions();
   const cas: [string, Parameters<typeof base>[0], string, RegExp][] = [
     ["une autre facturation dit l'avoir déposée", { missions: [mission({ statut: "terminee", resultat: { etat_envoi: "envoye" } }), mission({ id: "m2", created_at: "2026-12-21T08:00:00Z", updated_at: "2026-12-21T09:00:00Z" })] }, "m2",
       /^Miya dit avoir déjà déposé la facture n° F-900 sur Plateforme Gamma : elle ne la redépose jamais\. Vérifiez sur Plateforme Gamma, puis dans le dossier \(onglet Facturation\) cliquez sur « C’est déposé » ou « Pas déposée »\. La mission n'est pas reprise\.$/],
     ["elle-même dit avoir peut-être déposé", { missions: [mission({ statut: "besoin_humain", resultat: { etat_envoi: "attente_verification" } })] }, "m1", /^Miya dit avoir déjà déposé la facture n° F-900/],
+    // Son dernier geste attend la vérification de l'opticien : le bon bouton est « J'ai vérifié, reprendre » (l'onglet
+    // Facturation montre « Miya attend votre réponse » tant qu'elle attend)
+    ["son dernier geste est à vérifier", { missions: [mission({ statut: "besoin_humain", resultat: { etat_envoi: "attente_verification" },
+      donnees: { savoir_faire_id: PARCOURS.facturer, reprise: { attente_verification: true } } })] }, "m1",
+      /^Miya a peut-être déjà déposé la facture n° F-900 sur Plateforme Gamma à son dernier essai : elle ne la redépose jamais sans vérification\. Vérifiez sur Plateforme Gamma, puis cliquez sur « J’ai vérifié, reprendre » sur la mission \(dans le dossier ou dans Missions\)\. La mission n'est pas reprise\.$/],
     ["accès absent", { acces: [] }, "m1", /^Ajoutez d'abord l'accès Plateforme Gamma dans « Sites & accès » : Miya enverra ensuite la facture n° F-900 elle-même\. La mission n'est pas reprise\.$/],
   ];
   const photo = (db: FausseBase) => JSON.stringify(["missions", "factures", "taches", "observations", "commandes_mission"].map((t) => db.lignes(t)));
+  const sansNotes = (db: FausseBase) => JSON.stringify(["missions", "factures", "taches", "commandes_mission"].map((t) => db.lignes(t)));
   for (const [nom, o, id, message] of cas) {
     const db = base(o);
     f.connecter(db.client as SupabaseClient, "o1");
@@ -319,10 +328,13 @@ test("« Reprendre » refusé, rien d'écrit : Miya dit l'avoir déposée, accè
     assert.match(r?.message ?? "", message, nom);
     assert.equal(photo(db), avant, `${nom} : rien n'est écrit`);
     assert.equal(db.ecritures.length, 0, nom);
-    // Les formulaires (« Reprendre » des listes) : la même règle, sans retour
-    assert.equal(await relancerMission(id), undefined);
-    assert.equal(photo(db), avant, nom);
-    assert.equal(db.ecritures.length, 0, nom);
+    // Les formulaires (« Reprendre » des listes) : la même règle ; aucun message ne revient à l'écran, donc Miya dit
+    // pourquoi dans la conversation du dossier (une seule fois, même après deux clics) et l'opticien y est mené
+    const mission0 = sansNotes(db);
+    await assert.rejects(relancerMission(id), versConversation("d1"));
+    await assert.rejects(relancerMission(id), versConversation("d1"));
+    assert.equal(sansNotes(db), mission0, `${nom} : la mission reste telle quelle`);
+    assert.deepEqual(db.lignes("observations").map((x) => [x.auteur, x.texte]), [["ia", r?.message]], nom);
   }
 });
 
@@ -336,11 +348,16 @@ test("« Reprendre » : la décision lue en base, mission par mission", async ()
   for (const statut of ["payee_partiel", "en_retard"]) {
     assert.deepEqual(await lit(base({ factures: [facture({ statut })] })), { genre: "depot", factureId: "f1", numero: "F-900", portail: "Plateforme Gamma" }, statut);
   }
-  // Déjà envoyée (ou payée) : rien à déposer, rien de plus
-  assert.deepEqual(await lit(base({ factures: [facture({ statut: "payee_partiel" }, { envoi_mutuelle: "envoyee" })] })), { genre: "libre" });
-  assert.deepEqual(await lit(base({ factures: [facture({ statut: "payee" })] })), { genre: "libre" });
-  // Portail où l'opticien facture lui-même : jamais relancée par Miya, la reprise se fait comme avant
-  assert.deepEqual(await lit(base({ plateforme: "Plateforme Alpha", acces: [] })), { genre: "libre" });
+  // Déjà envoyée (ou payée) : la même garde qu'une nouvelle mission de facturation, jamais une seconde facture (relecture)
+  const dejaFaite = /^Une facture a déjà été émise pour ce dossier \(n° F-900\)\. Vérifiez son état dans Miya Finance\. La mission n'est pas reprise\.$/;
+  for (const f of [facture({ statut: "payee_partiel" }, { envoi_mutuelle: "envoyee" }), facture({ statut: "payee" })]) {
+    const r = await lit(base({ factures: [f] }));
+    assert.equal(r.genre, "refus", JSON.stringify(f));
+    assert.match((r as { message: string }).message, dejaFaite);
+  }
+  // Portail où l'opticien facture lui-même, facture pas encore classée : jamais relancée par Miya, mais « ne refais jamais
+  // de facture » en tête (envoi seul, sans dépôt)
+  assert.deepEqual(await lit(base({ plateforme: "Plateforme Alpha", acces: [] })), { genre: "envoi_seul", numero: "F-900" });
   // Une autre mission de facturation en route : jamais deux missions
   const enRoute = await lit(base({ missions: [m1, mission({ id: "m2", statut: "en_attente", created_at: "2026-12-21T08:00:00Z" })] }));
   assert.equal(enRoute.genre, "refus");
@@ -401,15 +418,15 @@ test("« Reprendre » sur l'écran de la mission : le refus s'affiche ; le chemi
   const code = lire("app/espace/actions.ts");
   const corps = code.slice(code.indexOf("export async function reprendreMission("), code.indexOf("export async function relancerMission("));
   // Le refus avant toute écriture
-  const refus = corps.indexOf('if (envoi.genre === "refus") return { ok: false, message: envoi.message };');
+  const refus = corps.indexOf('if (envoi.genre === "refus") return { ok: false, message: envoi.message, dossierId: (m.dossier_id as string | null) ?? null };');
   assert.ok(refus > 0);
   assert.ok(refus < corps.indexOf(".update("));
   assert.ok(corps.indexOf("await repriseEnvoiFacture(supabase, m.owner_id as string, m)") < refus);
   // La consigne après les sites du dossier et la règle du portail, la trace dans les données
-  assert.ok(corps.indexOf("instructionsAvecDepot(instructionsPortail, depot.numero, depot.portail)") > corps.indexOf("await instructionsSitesALaReprise("));
-  assert.match(corps, /donneesAvecRelance\(donneesReprise \?\? donneesLues, \{ le: new Date\(\)\.toISOString\(\), par: "opticien", facture: depot\.factureId, portail: depot\.portail \}\)/);
-  // Les formulaires gardent relancerMission, qui passe par la même reprise
-  assert.match(code, /export async function relancerMission\(id: string\): Promise<void> \{\n  await reprendreMission\(id\);\n\}/);
+  assert.ok(corps.indexOf("instructionsALaReprise(envoi, instructionsPortail)") > corps.indexOf("await instructionsSitesALaReprise("));
+  assert.match(corps, /donneesALaReprise\(envoi, donneesReprise \?\? donneesLues, new Date\(\)\.toISOString\(\)\)/);
+  // Les formulaires gardent relancerMission, qui passe par la même reprise (un refus : la note de Miya, puis le dossier)
+  assert.match(code, /export async function relancerMission\(id: string\): Promise<void> \{\n  const refus = await reprendreMission\(id\);\n  if \(refus\?\.dossierId\) await direLeRefus\(refus\.dossierId, refus\.message\);\n\}/);
   const ecran = lire("components/MissionDirect.tsx");
   assert.match(ecran, /const refus = await reprendreMission\(id\);\n\s+if \(refus\) setErreurCommande\(refus\.message\);/);
 });

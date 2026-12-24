@@ -17,17 +17,23 @@ export type DecisionDoubleFacture =
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 
+/** La fin des refus d'une nouvelle mission ; une reprise refusée la remplace par la sienne (lib/envoi-par-miya-serveur.ts). */
+export const FIN_DOUBLE_FACTURE = "Aucune nouvelle mission de facturation n’a été lancée.";
+
 /** Le message de refus : celui des ventes sans tiers payant, avec le n° de la facture quand il est connu. */
 export function messageDoubleFacture(numero: string | null | undefined): string {
   const n = String(numero ?? "").trim();
-  return `${n ? MESSAGE_FACTURE_EMISE.replace("pour ce dossier", `pour ce dossier (n° ${n})`) : MESSAGE_FACTURE_EMISE} Aucune nouvelle mission de facturation n’a été lancée.`;
+  return `${n ? MESSAGE_FACTURE_EMISE.replace("pour ce dossier", `pour ce dossier (n° ${n})`) : MESSAGE_FACTURE_EMISE} ${FIN_DOUBLE_FACTURE}`;
 }
 
 export const MESSAGE_FACTURES_ILLISIBLES = "Je n’ai pas pu vérifier si ce dossier a déjà une facture : aucune mission de facturation n’a été lancée. Réessayez dans un instant.";
 
+/** Le début de la consigne d'envoi seul : sert à ne pas l'écrire deux fois dans les instructions (lib/envoi-par-miya.ts). */
+export const DEBUT_ENVOI_SEUL = "IMPORTANT — La facture n° ";
+
 /** La consigne en tête d'une mission de facturation lancée pour une facture déjà faite dans le logiciel (envoi à faire). */
 export const consigneEnvoiSeul = (numero: string) =>
-  `IMPORTANT — La facture n° ${numero} de ce dossier est déjà faite dans le logiciel du magasin : ne refais jamais de facture, `
+  `${DEBUT_ENVOI_SEUL}${numero} de ce dossier est déjà faite dans le logiciel du magasin : ne refais jamais de facture, `
   + "ni dans le logiciel ni ailleurs. Reprends seulement ce qui reste à faire pour cette facture, comme son envoi à la mutuelle.";
 
 /**

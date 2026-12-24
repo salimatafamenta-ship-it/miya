@@ -330,7 +330,9 @@ export async function reagirAuCommentaire(
         // Mission réglée par l'opticien : le message automatique des documents ajoutés ne la relance pas
         const retenueReglee = relanceRetenue(mission, commentaire);
         if (retenueReglee) { await dire(retenueReglee); retenue = true; return {}; }
-        await reprendre(mission.id, ARRETEES);
+        // Reprise refusée (facture que Miya dit avoir déposée, accès manquant, facture déjà envoyée…) : Miya dit pourquoi
+        const refusReprise = await reprendre(mission.id, ARRETEES);
+        if (refusReprise) { await dire(refusReprise); retenue = true; return {}; }
         if (r.consigne?.trim()) {
           const { error } = await db.from("commandes_mission").insert({ mission_id: mission.id, type: "consigne", donnees: { texte: r.consigne.trim() } });
           transmise = !error;
@@ -343,7 +345,8 @@ export async function reagirAuCommentaire(
         if (retenueReglee) { await dire(retenueReglee); retenue = true; return {}; }
         const { error } = await db.from("commandes_mission").insert({ mission_id: mission.id, type: "consigne", donnees: { texte: (r.consigne || commentaire).trim() } });
         transmise = !error;
-        if (mission.statut === "besoin_humain") await reprendre(mission.id, ["besoin_humain"]);
+        const refusReprise = mission.statut === "besoin_humain" ? await reprendre(mission.id, ["besoin_humain"]) : null;
+        if (refusReprise) { await dire(refusReprise); retenue = true; return {}; }
         return { missionId: mission.id };
       }
       case "agent": {
@@ -420,11 +423,15 @@ export async function reagirAuCommentaire(
   /**
    * Remet une mission arrêtée dans la file, une seule fois : le statut est relu et revérifié au moment de l'écrire
    * (une réponse, un document ajouté et « Prévenir Miya » arrivant ensemble ne font qu'une reprise). Une mission
-   * déjà commencée reçoit en tête la consigne de reprise prudente.
+   * déjà commencée reçoit en tête la consigne de reprise prudente. Mission de facturation, facture déjà faite : la même
+   * garde que « Reprendre » (lib/envoi-par-miya-serveur.ts) ; rend le refus (rien n'est écrit), sinon null.
    */
-  async function reprendre(id: string, depuis: string[]) {
+  async function reprendre(id: string, depuis: string[]): Promise<string | null> {
     const { data: m } = await db.from("missions").select("statut, instructions, journal, donnees, resultat, type, titre, acces_id, autres_acces_ids, dossier_id").eq("id", id).eq("owner_id", ownerId).maybeSingle();
-    if (!m || !depuis.includes(m.statut as string)) return;
+    if (!m || !depuis.includes(m.statut as string)) return null;
+    const { noterRepriseEnvoi, repriseEnvoiFacture } = await import("@/lib/envoi-par-miya-serveur");
+    const envoi = await repriseEnvoiFacture(db, ownerId, { ...m, id, type: m.type as string, dossier_id: (m.dossier_id as string | null) ?? null });
+    if (envoi.genre === "refus") return envoi.message;
     // Une mission qui repart n'est plus « réglée » : donnees.reglee est retiré, rien d'autre ; ni « en pause » : la marque
     // de pause est retirée aussi
     const sansRegleeLue = donneesSansReglee(m.donnees);
@@ -438,13 +445,17 @@ export async function reagirAuCommentaire(
       dossier_id: (m.dossier_id as string | null) ?? null, acces_id: (m.acces_id as string | null) ?? null, autres_acces_ids: autresAvant });
     // Le site du dossier relu aujourd'hui (plateforme, ou mutuelle dont le magasin a l'accès) : où aller, sans rien demander
     const instructionsLues = estUneReprise(m) ? instructionsDeReprise(m.instructions as string | null) : (m.instructions as string | null);
-    const instructions = await instructionsSitesALaReprise(db, ownerId, { donnees: m.donnees, dossier_id: (m.dossier_id as string | null) ?? null,
+    const instructionsSites = await instructionsSitesALaReprise(db, ownerId, { donnees: m.donnees, dossier_id: (m.dossier_id as string | null) ?? null,
       acces_id: (m.acces_id as string | null) ?? null }, instructionsLues);
+    // Facture déjà faite : la consigne d'envoi seul en tête, une seule fois (et la trace du dépôt relancé)
+    const { donneesALaReprise, instructionsALaReprise } = await import("@/lib/envoi-par-miya");
+    const instructions = instructionsALaReprise(envoi, instructionsSites);
     const { data: repartie } = await db.from("missions").update({
       statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
       ...(estUneReprise(m) || instructions !== m.instructions ? { instructions } : {}),
       ...(autres.join() !== autresAvant.join() ? { autres_acces_ids: autres } : {}),
       ...(sansReglee ? { donnees: sansReglee } : {}),
+      ...(envoi.genre === "depot" ? { donnees: donneesALaReprise(envoi, sansReglee ?? m.donnees, new Date().toISOString()) } : {}),
       ...(resultat !== m.resultat ? { resultat } : {}),
     }).eq("id", id).eq("owner_id", ownerId).eq("statut", m.statut).select("id");
     // Une demande de pause restée sans suite (même un clic resté sans effet avant) ne remet pas en pause la mission qui repart
@@ -453,6 +464,8 @@ export async function reagirAuCommentaire(
     }
     // Mission relancée : ses anciennes tâches (échec, aide, prise en main) sont fermées, pas supprimées
     if (repartie?.length) await fermerTachesDeMission(db, ownerId, id, "La mission a été relancée depuis la conversation du dossier.");
+    if (repartie?.length && envoi.genre === "depot") await noterRepriseEnvoi(db, ownerId, (m.dossier_id as string | null) ?? dossierId, envoi);
+    return null;
   }
 }
 
