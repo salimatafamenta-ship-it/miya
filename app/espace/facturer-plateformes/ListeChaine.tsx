@@ -21,7 +21,7 @@ type Parti = { factureId: string; dossierId: string; client: string; date: strin
 
 const jjmm = (iso: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : "");
 const jjmmaaaa = (iso: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : "");
-/** « Facture n° 5451 du 23/12/2026 » (date inconnue : le n° seul). */
+/** « Facture n° 1234 du 02/01/2027 » (date inconnue : le n° seul). */
 const factureDu = (l: Pick<LigneAvecLiens, "numero" | "dateFacture">) => `Facture n° ${l.numero}${l.dateFacture ? ` du ${jjmmaaaa(l.dateFacture)}` : ""}`;
 type InfoAffichee = LigneAvecLiens["infos"][number];
 /**
@@ -49,7 +49,10 @@ function toutTelecharger(pieces: readonly PieceAvecLien[]) {
   }, i * 600));
 }
 
-export function ListeChaine({ blocs, aujourdhui, sites }: { blocs: BlocAvecLiens[]; aujourdhui: string; sites: Record<string, string | null> }) {
+/** Le jour du clic, à Paris (AAAA-MM-JJ) : seulement pour le message « déposée le … » (le serveur prend le sien). */
+const jourDuClic = () => new Intl.DateTimeFormat("fr-CA", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+
+export function ListeChaine({ blocs, sites }: { blocs: BlocAvecLiens[]; sites: Record<string, string | null> }) {
   const router = useRouter();
   const [filtre, setFiltre] = useState<Filtre>("tous");
   const [partis, setPartis] = useState<Record<string, Parti>>({});
@@ -79,11 +82,14 @@ export function ListeChaine({ blocs, aujourdhui, sites }: { blocs: BlocAvecLiens
   }, []);
   useEffect(() => () => { if (minuteur.current) clearTimeout(minuteur.current); }, []);
 
-  /** « Facturé sur X » : un clic, sans fenêtre ; la date du dépôt est celle du jour (notée aussi dans le dossier). */
-  const facturer = useCallback(async (l: LigneAvecLiens, date: string): Promise<string | null> => {
+  /**
+   * « Facturé sur X » : un clic, sans fenêtre ; la date du dépôt est celle du jour du clic, prise par le serveur (une
+   * page restée ouverte après minuit ne note jamais la veille). La fiche du dossier la reprend de la facture.
+   */
+  const facturer = useCallback(async (l: LigneAvecLiens): Promise<string | null> => {
     const marque = nouvelleMarque();
+    const date = jourDuClic();
     const form = new FormData();
-    form.set("envoyee_le", date);
     form.set("marque", marque);
     try {
       const r = await marquerFactureeSurPlateforme(l.dossierId, l.factureId, form);
@@ -156,23 +162,23 @@ export function ListeChaine({ blocs, aujourdhui, sites }: { blocs: BlocAvecLiens
             {b.unSeulPdf && <p className="fp-note"><FileText size={14} strokeWidth={1.75} aria-hidden /> Toutes les pièces dans un seul PDF</p>}
           </header>
           {lignes.length === 0 ? <p className="muted fp-aucune">Aucun dossier de ce bloc pour ce filtre.</p>
-            : <ul className="fp-lignes">{lignes.map((l) => <Ligne key={l.factureId} l={l} bloc={b} aujourdhui={aujourdhui} facturer={facturer} rafraichir={() => router.refresh()} dire={setMessage} />)}</ul>}
+            : <ul className="fp-lignes">{lignes.map((l) => <Ligne key={l.factureId} l={l} bloc={b} facturer={facturer} rafraichir={() => router.refresh()} dire={setMessage} />)}</ul>}
         </section>;
       })}
 
       {toast && !chaine && <Toast toast={toast} annuler={annuler} />}
 
       {chaine && <Chaine key={chaine.portail} bloc={chaine.bloc} autres={visibles.filter((b) => b.portail !== chaine.portail && !b.inconnu)} site={chaine.site} partis={partis}
-        aujourdhui={aujourdhui} facturer={facturer} fermer={() => { setChaine(null); router.refresh(); }} changer={lancer}
+        facturer={facturer} fermer={() => { setChaine(null); router.refresh(); }} changer={lancer}
         pied={toast ? <Toast toast={toast} annuler={annuler} /> : null} />}
     </div>
   );
 }
 
-/** « NOM : facturé le JJ/MM. Annuler » pendant 10 secondes après « Facturé sur X ». */
+/** « NOM : déposée le JJ/MM. Annuler » pendant 10 secondes après « Facturé sur X ». */
 function Toast({ toast, annuler }: { toast: Parti; annuler: (p: Parti) => void }) {
   return <div className="fp-toast pas-imprime" role="status">
-    <span><strong>{toast.client}</strong> : facturé le {jjmm(toast.date)}.</span>
+    <span><strong>{toast.client}</strong> : déposée le {jjmm(toast.date)}.</span>
     <button type="button" className="btn secondaire petit" onClick={() => annuler(toast)}>Annuler</button>
   </div>;
 }
@@ -182,7 +188,7 @@ function InfoACopier({ libelle, affichee, valeur, grand = false }: { libelle: st
   const [copie, setCopie] = useState(false);
   const Icone = copie ? Check : Copy;
   return <button type="button" className={`btn secondaire ${grand ? "" : "petit "}fp-info${grand ? " grand" : ""}`} aria-label={`Copier ${libelle} : ${affichee}`}
-    onClick={async () => { try { await navigator.clipboard.writeText(valeur); setCopie(true); setTimeout(() => setCopie(false), 1500); } catch { /* presse-papiers refusé */ } }}>
+    title={`${libelle} : ${affichee}`} onClick={async () => { try { await navigator.clipboard.writeText(valeur); setCopie(true); setTimeout(() => setCopie(false), 1500); } catch { /* presse-papiers refusé */ } }}>
     <span className="fp-info-libelle">{libelle}</span>
     <span className="fp-info-valeur">{affichee}</span>
     <span className="fp-info-copier"><Icone size={grand ? 16 : 14} strokeWidth={1.75} aria-hidden /><span className="fp-info-copier-mot">{copie ? "Copié" : "Copier"}</span></span>
@@ -265,9 +271,9 @@ function Message({ l, pending, faire }: { l: LigneAvecLiens; pending: boolean; f
   </p>;
 }
 
-function Ligne({ l, bloc, aujourdhui, facturer, rafraichir, dire }: {
-  l: LigneAvecLiens; bloc: BlocAvecLiens; aujourdhui: string;
-  facturer: (l: LigneAvecLiens, date: string) => Promise<string | null>; rafraichir: () => void; dire: (m: string) => void;
+function Ligne({ l, bloc, facturer, rafraichir, dire }: {
+  l: LigneAvecLiens; bloc: BlocAvecLiens;
+  facturer: (l: LigneAvecLiens) => Promise<string | null>; rafraichir: () => void; dire: (m: string) => void;
 }) {
   const [pending, start] = useTransition();
   const [erreur, setErreur] = useState("");
@@ -324,8 +330,8 @@ function Ligne({ l, bloc, aujourdhui, facturer, rafraichir, dire }: {
         {l.limite && !l.limite.expire && <span className={`fp-limite${l.limite.urgent ? " urgent" : ""}`}><Clock size={12} strokeWidth={1.75} aria-hidden />Avant le {jjmm(l.limite.date)}</span>}
       </span>
       <button type="button" className={`btn ${l.etat === "pret" ? "fp-facture" : "secondaire"} petit fp-bouton-facture`} disabled={pending}
-        onClick={() => start(async () => { setErreur(""); const e = await facturer(l, aujourdhui); if (e) setErreur(e); })}>
-        <CheckCheck size={16} strokeWidth={1.75} aria-hidden />Facturé sur {portail}
+        onClick={() => start(async () => { setErreur(""); const e = await facturer(l); if (e) setErreur(e); })}>
+        <CheckCheck size={16} strokeWidth={1.75} aria-hidden />Facturé<span className="fp-facture-sur"> sur {portail}</span>
       </button>
       <div className="fp-menu" ref={menu}>
         <button type="button" ref={boutonMenu} className="icone-btn fp-menu-bouton" aria-expanded={ouvert === "menu"} aria-controls={`fp-menu-${l.factureId}`} aria-label={`Autres actions pour ${l.client}`}
@@ -373,10 +379,10 @@ async function telechargerPdfUnique(factureId: string): Promise<{ aPart: string[
  * est sur la fenêtre elle-même : sur un bouton ou un lien, Entrée fait ce qu'il fait d'habitude) ; → = passer.
  * À la fin, l'autre portail qui a encore des dossiers prêts est proposé.
  */
-function Chaine({ bloc, autres, site, partis, aujourdhui, facturer, fermer, changer, pied }: {
-  bloc: BlocAvecLiens; autres: BlocAvecLiens[]; site: string | null; aujourdhui: string;
+function Chaine({ bloc, autres, site, partis, facturer, fermer, changer, pied }: {
+  bloc: BlocAvecLiens; autres: BlocAvecLiens[]; site: string | null;
   /** Les factures marquées « Facturé » sur cette page (sans celles annulées depuis) : le compte de l'écran de fin. */ partis: Record<string, Parti>;
-  facturer: (l: LigneAvecLiens, date: string) => Promise<string | null>; fermer: () => void; changer: (portail: string) => void;
+  facturer: (l: LigneAvecLiens) => Promise<string | null>; fermer: () => void; changer: (portail: string) => void;
   /** Le message « facturé … Annuler » : dans la fenêtre, sinon caché derrière elle. */ pied: ReactNode;
 }) {
   const [file] = useState(() => bloc.lignes.filter((l) => l.etat === "pret" && !l.reportee));
@@ -389,8 +395,8 @@ function Chaine({ bloc, autres, site, partis, aujourdhui, facturer, fermer, chan
   const l = file[pos] ?? null;
   const suivant = () => { setErreur(""); setProbleme(null); setHorsPdf([]); setPos((p) => p + 1); };
   const [valides, setValides] = useState<string[]>([]);
-  const valider = (date: string) => { if (!l || pending) return; start(async () => {
-    const e = await facturer(l, date); if (e) setErreur(e); else { setValides((v) => [...v, l.factureId]); suivant(); }
+  const valider = () => { if (!l || pending) return; start(async () => {
+    const e = await facturer(l); if (e) setErreur(e); else { setValides((v) => [...v, l.factureId]); suivant(); }
   }); };
   // Facturés dans cette chaîne, moins ceux annulés depuis (« Annuler » du message) ; les autres ont été passés ou signalés
   const faits = valides.filter((id) => partis[id]).length, annules = valides.length - faits, passes = Math.max(0, file.length - valides.length);
@@ -412,7 +418,7 @@ function Chaine({ bloc, autres, site, partis, aujourdhui, facturer, fermer, chan
       const surLaFenetre = cible === corps.current || cible === dialog.current || cible === document.body;
       if (e.key === "Enter") {
         if (!surLaFenetre) return;
-        e.preventDefault(); valider(aujourdhui);
+        e.preventDefault(); valider();
       } else if (e.key === "ArrowRight" && (surLaFenetre || cible.tagName === "BUTTON" || cible.tagName === "A")) { e.preventDefault(); suivant(); }
     };
     document.addEventListener("keydown", touche);
@@ -466,7 +472,7 @@ function Chaine({ bloc, autres, site, partis, aujourdhui, facturer, fermer, chan
         <button type="submit" className="btn primaire petit" disabled={pending || !probleme.trim()}>Noter et passer</button>
         <button type="button" className="btn secondaire petit" onClick={() => setProbleme(null)}>Retour</button>
       </form> : <div className="fp-chaine-actions">
-        <button type="button" className="btn fp-facture" disabled={pending} onClick={() => valider(aujourdhui)}><CheckCheck size={18} strokeWidth={1.75} aria-hidden />Facturé, suivant</button>
+        <button type="button" className="btn fp-facture" disabled={pending} onClick={() => valider()}><CheckCheck size={18} strokeWidth={1.75} aria-hidden />Facturé, suivant</button>
         <button type="button" className="btn secondaire" disabled={pending} onClick={suivant}>Passer</button>
         <button type="button" className="btn secondaire" disabled={pending} onClick={() => setProbleme("")}>Un problème</button>
       </div>}

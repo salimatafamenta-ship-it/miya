@@ -66,6 +66,7 @@ const LIBELLE_AGENT = new Map<string, string>([
 export const maxDuration = 300;
 import { ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER } from "@/lib/dossiers";
 import { confirmerFacturesEmises, MISSIONS_ARRETEES } from "@/lib/facture-emission";
+import { reporterDateDepotTapee } from "@/lib/facturer-chaine-serveur";
 import { confirmerFactureDansLogiciel, enregistrerFactureDejaFaite, enregistrerFactureSansPlateforme, marquerFactureEnvoyee, marquerFactureeSurPlateforme, passerFactureSurPlateforme } from "./facture-actions";
 import { FormulaireAFacturer } from "./FormulaireAFacturer";
 import { dernierNumeroFacturation, envoiMutuelle, factureNonEnvoyee, factureParPortailOpticien, jourParis, libelleEtapeDossier, libelleFactureNonEnvoyee, MONTANT_A_COMPLETER, montantACompleter, peutPasserSurPlateforme, plateformeAFacturer } from "@/lib/facture-logiciel";
@@ -185,6 +186,9 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   // Facture brouillon dont le logiciel a donné le numéro (mission terminée) : elle devient émise, et le dossier
   // « Facturé », avant la lecture du dossier et de ses factures
   await confirmerFacturesEmises(supabase, user.id, id);
+  // Date de dépôt corrigée par l'opticien dans la fiche : reportée sur la facture (date de dépôt et échéance), pour
+  // qu'il n'y ait qu'une date de dépôt (lib/date-depot.ts)
+  await reporterDateDepotTapee(supabase, user.id, id).catch(() => null);
   const { data: d } = await supabase.from("dossiers").select("*").eq("id", id).maybeSingle();
   if (!d) notFound();
 

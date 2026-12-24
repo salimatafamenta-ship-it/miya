@@ -7,7 +7,7 @@
 import { A_COMPLETER, CLE_SAISIES, genreDuDossier, saisieOpticien, valeurAffichee } from "./champs-dossier";
 import { preuveDeCommande } from "./accord-pec";
 import { envoiMutuelle } from "./facture-logiciel";
-import { CLE_DATE_DEPOT, depotDeLaFacture } from "./date-depot";
+import { CLE_DATE_DEPOT, dernierDepot } from "./date-depot";
 import type { LigneInfo } from "./fiche-dossier";
 
 const texte = (v: unknown) => (typeof v === "string" ? v.trim() : typeof v === "number" && Number.isFinite(v) ? String(v) : "");
@@ -79,9 +79,11 @@ export function complementsChamps(o: { champs: unknown; pecs?: readonly DemandeD
     const d = objet(f.details);
     mettre("numero_facture", texte(d.numero_logiciel) || f.numero, "d’après la facture enregistrée");
     mettre("date_facture", f.date_emission ?? d.emise_le, "d’après la facture enregistrée");
-    // Date de dépôt sur le portail ou d'envoi à la mutuelle (lib/date-depot.ts) : celle enregistrée sur la facture
-    mettre(CLE_DATE_DEPOT, depotDeLaFacture(d)?.date, "d’après la facture enregistrée");
   }
+  // Date de dépôt sur le portail ou d'envoi à la mutuelle (lib/date-depot.ts) : une seule, celle enregistrée sur la
+  // facture partie le plus récemment (d'où part le suivi du paiement), même si l'opticien a vidé la case : c'est un fait
+  const depot = dernierDepot(o.factures ?? []);
+  if (depot && !texte(champs[CLE_DATE_DEPOT]) && !r[CLE_DATE_DEPOT]) r[CLE_DATE_DEPOT] = { valeur: depot, source: "d’après la facture enregistrée" };
   const reference = preuveDeCommande(champs);
   if (reference) {
     mettre("numero_commande", reference, "d’après le suivi de la vente");

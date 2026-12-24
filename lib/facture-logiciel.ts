@@ -682,7 +682,7 @@ export function envoiMutuelle(details: unknown): { valeur: string; detail?: stri
   const d = objet(details);
   if (factureParPortailOpticien(d)) {
     const p = plateformeDeFacture(d);
-    if (d.envoi_mutuelle === "a_faire") return { valeur: `À facturer par vous sur ${p}`, detail: "Faite dans le logiciel. Le délai de paiement et les relances partiront de la date de facturation sur la plateforme" };
+    if (d.envoi_mutuelle === "a_faire") return { valeur: `À facturer par vous sur ${p}`, detail: "Faite dans le logiciel. Le délai de paiement et les relances partiront de la date de dépôt sur la plateforme" };
     if (d.envoi_mutuelle === "envoyee") {
       // « Déposée sur Ociane Matmut le 24/12/2026 » : la date du dépôt, d'où part le suivi du paiement
       const le = texte(d.envoyee_le);

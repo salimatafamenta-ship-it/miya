@@ -11,11 +11,16 @@ import {
 } from "../lib/facturer-chaine";
 import type { DocumentLu } from "../lib/liste-facturer-plateformes";
 import {
-  accordDejaLu, aLireMaintenant, avecLecture, avecRecherche, cleDeLaPiece, etatRecherche, instructionsRecherche, lireLectures, lireRecherche,
+  accordDejaLu, accordIllisible, aLireMaintenant, apresPanneDeLecture, avecLecture, donneesRecherche, ESSAIS_LECTURE, fusionnerRecherches, reserverLecture,
+  personnesDuDossier, sansLecturesIllisibles, TITRE_LECTURE_ACCORD, avecRecherche, cleDeLaPiece, etatRecherche, instructionsRecherche, lireLectures, lireRecherche,
   MESSAGE_PAS_DE_DOCUMENT_MANQUANT, messageLectureSeule, nomAvecSigne, nomDuLogiciel, pieceReconnue, piecesAChercher, preparationDuMagasin,
   RESERVATION_LECTURE_MS, rechercheFinie, statutDeRecherche, TITRE_LECTURE_PIECES, titreRecherche, type LecturePiece, type PieceAChercher,
 } from "../lib/pieces-preparation";
 import { utilisation } from "../lib/utilisations-document";
+import { autorisationsDeLaVente, deciderGeste } from "../lib/robot-garde";
+import { estMissionDeFacturation } from "../lib/robot-onglets";
+import { regleDeMission } from "../lib/facturation-portail";
+import { actionSurPortailSansRobot } from "../lib/robot-site-en-route";
 import { GENRES_NOMMABLES, sujetNomme } from "../lib/documents-rangement";
 
 const lire = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
@@ -125,11 +130,22 @@ test("accord pas encore lu : Miya le lit toute seule (une fois), « Accord illis
   assert.equal(echec.raisons[0].action, "relire_accord");
   assert.equal(echec.accordARelire, "a");
   assert.equal(echec.preparation.accordALire, null);
-  // Déjà lu par l'assistant (« Lu par Miya », relire ou lecture d'un e-mail) sans n° : même note, sans nouvelle lecture
+  // Déjà lu pour ses valeurs (« relire » : assistant « Traiter un email ou un courrier ») sans n° : rien n'a échoué, le
+  // n° est à noter (pas « illisible »), sans nouvelle lecture
   const luAvant = { ...ACCORD, utilisations: [utilisation("lu", { missionTitre: "Traiter un email ou un courrier", le: "2026-12-24T08:00:00Z" })] };
-  const illisible = ligne({ docs: [luAvant, ...docs.slice(1)], champs: sansValeurs, preparation: MYEASY });
-  assert.equal(illisible.phrase, "Incomplet : Accord illisible : notez le n° dans le dossier");
-  assert.equal(illisible.preparation.accordALire, null);
+  const sansNumero = ligne({ docs: [luAvant, ...docs.slice(1)], champs: sansValeurs, preparation: MYEASY });
+  assert.equal(sansNumero.phrase, "Incomplet : N° de l’accord à noter dans le dossier");
+  assert.equal(sansNumero.preparation.accordALire, null);
+  // Lu par Miya pour une autre facture du dossier (« Valeurs de l'accord ») : pas relu
+  const luAutre = { ...ACCORD, utilisations: [utilisation("lu", { missionTitre: TITRE_LECTURE_ACCORD, le: "2026-12-24T08:00:00Z" })] };
+  assert.equal(ligne({ docs: [luAutre, ...docs.slice(1)], champs: sansValeurs, preparation: MYEASY }).preparation.accordALire, null);
+  // Seulement ouvert par un robot dans une autre mission (« Suivre la demande… ») : ses valeurs n'ont pas été notées,
+  // Miya le lit elle-même (jamais « illisible » sans lecture qui a échoué)
+  const ouvert = { ...ACCORD, utilisations: [utilisation("lu", { missionTitre: "Suivre la demande et récupérer l'accord — TEST Client", le: "2026-12-24T08:00:00Z" })] };
+  assert.equal(accordDejaLu(ouvert, {}), false);
+  const aLire = ligne({ docs: [ouvert, ...docs.slice(1)], champs: sansValeurs, preparation: MYEASY });
+  assert.equal(aLire.preparation.accordALire, "a");
+  assert.equal(aLire.phrase, "Incomplet : Miya lit l’accord");
   // Lu avec ses valeurs : la ligne est Prête
   assert.equal(ligne({ docs, preparation: MYEASY }).etat, "pret");
   // Une seule lecture par document : réservation prise, reprise seulement si elle est trop vieille
@@ -174,7 +190,8 @@ test("pièce manquante : une seule recherche par manque, une à la fois par doss
   ["ordonnance:lentilles", "ordonnance:lunettes", "ordonnance", "accord", "facture", null]);
   // Côté serveur : la recherche passe par piecesAChercher, avec la mission en cours du dossier
   const serveur = lire("lib/pieces-preparation-serveur.ts");
-  assert.match(serveur, /piecesAChercher\(manques, \{ recherche: lireRecherche\(f\.details\), missionEnCours: enCours\.has\(l\.dossierId\)/);
+  assert.match(serveur, /piecesAChercher\(manques, \{ recherche: dejaCherchees, missionEnCours: enCours\.has\(l\.dossierId\)/);
+  assert.match(serveur, /const dejaCherchees = fusionnerRecherches\(\[lireRecherche\(f\.details\), \.\.\.\(prep\.recherches\[l\.dossierId\] \?\? \[\]\)\]\);/);
   assert.match(serveur, /autonomie: "totale"/);
   assert.match(serveur, /acces: "logiciel"/);
 });
@@ -249,7 +266,7 @@ test("portail inconnu : Miya ne lit ni ne cherche rien (la plateforme d'abord), 
   const l = blocs.flatMap((b) => b.lignes).find((x) => x.factureId === "fa2")!;
   assert.equal(l.etat, "a_verifier");
   assert.doesNotMatch(l.phrase, /Miya (cherche|lit)/);
-  assert.deepEqual(l.preparation, { accordALire: null, aLire: [], manques: [] });
+  assert.deepEqual(l.preparation, { accordALire: null, aLire: [], manques: [], attendues: [] });
   assert.ok(l.pieces.every((p) => !p.note && !p.recherche));
 });
 
@@ -276,14 +293,24 @@ test("la recherche : robot du magasin seulement, jamais pendant l'essai ; consig
 test("robot : recherche en lecture seule (aucun geste qui engage, aucun autre site, pas de document_manquant), pièces du logiciel rangées, ordonnance nommée", () => {
   const robot = lire("worker/robot.ts");
   assert.match(robot, /const recherchePieces = estRecherchePieces\(m\);/);
-  // Aucun geste qui engage : refusé avant même les réglages du magasin
-  assert.match(robot, /if \(recherchePieces && geste\) \{[\s\S]{0,300}return messageLectureSeule\(cible\.libelle\);/);
+  // Lecture seule : tout bouton qui écrit refusé avant même les réglages du magasin (lib/pieces-lecture-seule.ts), et
+  // saisies, touches et glisser hors d'un champ de recherche refusés avant d'agir
+  assert.match(robot, /if \(recherchePieces\) \{\s*const refus = refusLectureSeule\(\{ outil: "clic"/);
+  assert.equal((robot.match(/const refusLecture = await refusRecherche\(a\.name, a\.input as Record<string, unknown>\);/g) ?? []).length, 2);
   // Aucun autre site que le logiciel (jamais le portail de la plateforme)
   assert.match(robot, /if \(recherchePieces && !sites\.some\(\(s\) => s\.id === cible\.id\)\) return/);
   // Pas de « En attente de document »
   assert.match(robot, /case "document_manquant": \{\s*\/\/[^\n]*\n\s*if \(recherchePieces\) \{ texte = MESSAGE_PAS_DE_DOCUMENT_MANQUANT; erreur = true; break; \}/);
-  // Les pièces téléchargées dans le logiciel sont rangées (et nommées) pendant une recherche
+  // Les pièces téléchargées dans le logiciel sont rangées pour un temps (et nommées) pendant une recherche ; seules la
+  // facture et l'accord nommés sont gardés pour de bon, l'ordonnance reste temporaire, le reste est supprimé à la fin
   assert.equal((robot.match(/site\.type === "logiciel" && !facturation && !recherchePieces/g) ?? []).length, 2);
+  assert.match(robot, /const pourUnTemps = recherchePieces && logiciel;/);
+  assert.match(robot, /\.\.\.\(pourUnTemps \? \{ temporaire: true \} : \{\}\)/);
+  assert.match(robot, /if \(sujet\.genre === "facture" \|\| sujet\.genre === "accord_pec"\) \{\s*await db\.from\("documents"\)\.update\(\{ temporaire: false, expire_le: null \}\)/);
+  assert.match(robot, /for \(const id of \[\.\.\.temporairesIci\]\.filter\(\(x\) => !piecesGardees\.has\(x\)\)\)/);
+  assert.match(robot, /\.eq\("id", id\)\.eq\("owner_id", m\.owner_id\)\.eq\("temporaire", true\)\.maybeSingle\(\)/);
+  // Chaque document ouvert est nommé avant la fin (rappel une fois)
+  assert.match(robot, /if \(sansNom\.length && !rappelNommage\)/);
   // La fin de la recherche est marquée pour le site (introuvable seulement si le robot à jour a cherché)
   assert.match(robot, /recherchePieces && statut === "terminee" \? \{ donnees: \{ \.\.\.donnees, recherche_robot: \{ fin: maintenant/);
   // L'ordonnance : nommable (avec son équipement), seulement dans une recherche, gardée temporaire
@@ -335,9 +362,162 @@ test("plus de « autre date » : un clic « Facturé sur X » = dépôt d'aujour
   assert.doesNotMatch(aide, /autre date/i);
   assert.doesNotMatch(page, /type="date"/);
   assert.doesNotMatch(page, /autreDate/);
-  // Les deux boutons envoient la date du jour
-  assert.match(page, /facturer\(l, aujourdhui\)/);
-  assert.match(page, /onClick=\{\(\) => valider\(aujourdhui\)\}/);
+  // Les deux boutons n'envoient aucune date : le serveur prend le jour du clic
+  assert.match(page, /await facturer\(l\)/);
+  assert.match(page, /onClick=\{\(\) => valider\(\)\}/);
+  assert.doesNotMatch(page, /envoyee_le/);
   // La phrase du bas de page est courte et juste : dépôt d'aujourd'hui, suivi du paiement à partir de ce jour
   assert.match(aide, /« Facturé sur … » note le dépôt d’aujourd’hui\s+dans le dossier ; le suivi du paiement part de ce jour\./);
+});
+
+// ---------------------------------------------------------------- Relectures adverses (24/12)
+
+test("recherche : règles portées par ce que le site écrit (robot d'avant compris) : aucun geste qui engage, portail interdit", () => {
+  const d = donneesRecherche({ factureId: "fa1", pieces: [{ cle: "ordonnance:lunettes", libelle: "Ordonnance lunettes", genre: "Ordonnance", equipement: "LUNETTES" }],
+    portail: "Mutuelle Fictive Ocea", noms: ["Mutuelle Fictive Ocea", "Fictive Ocea"], logiciel: "MyEasy" });
+  // Toutes les opérations qui engagent : « jamais » (facture en tête), lues par le robot d'avant (autorisationsDeLaVente)
+  const decisions = autorisationsDeLaVente(d);
+  for (const op of ["auto.facture", "auto.teletransmission", "auto.commande", "auto.commande_lentilles", "auto.envoi_facture"]) assert.equal(decisions[op], "jamais", op);
+  assert.equal((d.vente as { autorisations: { operation: string }[] }).autorisations[0].operation, "auto.facture");
+  assert.equal(deciderGeste({ operations: ["auto.facture"] } as Parameters<typeof deciderGeste>[0], { parametres: { auto: { facture: "auto" } }, autonomie: "totale", vente: decisions }).action, "refuser");
+  // Ce n'est pas une facturation (pas de règle « facturer » du robot)
+  assert.equal(estMissionDeFacturation({ type: "recuperer_pieces", donnees: d }), false);
+  // Le portail : règle « l'opticien facture lui-même », sans robots, avec ses noms
+  const regle = regleDeMission(d, "");
+  assert.deepEqual(regle, { par: "opticien", plateforme: "Mutuelle Fictive Ocea", noms: ["Mutuelle Fictive Ocea", "Fictive Ocea"], sans_portail: true });
+  // Toute action sur une page du portail est refusée par les gardes déjà en service ; le logiciel reste utilisable
+  assert.ok(actionSurPortailSansRobot({ reglePortail: regle, outil: "left_click", site: { nom: "MyEasy", url: "https://logiciel.exemple.test", type: "logiciel" },
+    pageUrl: "https://www.fictiveocea.exemple.test/accueil" }));
+  assert.equal(actionSurPortailSansRobot({ reglePortail: regle, outil: "left_click", site: { nom: "MyEasy", url: "https://logiciel.exemple.test", type: "logiciel" },
+    pageUrl: "https://logiciel.exemple.test/fiche" }), null);
+  // Le serveur crée la mission avec ces données
+  assert.match(lire("lib/pieces-preparation-serveur.ts"), /donnees: donneesRecherche\(\{ factureId: l\.factureId, pieces: aChercher, portail: l\.portailBloc, noms: \[l\.portail\], logiciel: prep\.logiciel \}\)/);
+});
+
+test("robot d'avant : une recherche mise « En attente de document » est terminée, le dossier reprend son étape, aucune relance", () => {
+  const serveur = lire("lib/pieces-preparation-serveur.ts");
+  assert.match(serveur, /if \(prep\.missionsLues\) for \(const m of prep\.missions\.filter\(\(x\) => x\.brut === "attente_document"\)\) await sortirDeLAttente\(/);
+  assert.match(serveur, /statut: "terminee", updated_at: le, donnees: \{ \.\.\.objet\(m\.donnees\), recherche_robot: \{ fin: le, rangees: \[\], document_manquant: true \} \},\s*\}\)\.eq\("id", m\.id\)\.eq\("owner_id", ownerId\)\.eq\("statut", "attente_document"\)/);
+  assert.match(serveur, /if \(d\?\.etape === "attente_document" && attente\.mission_id === m\.id\)/);
+  assert.match(serveur, /\.eq\("id", m\.dossier_id\)\.eq\("owner_id", ownerId\)\.eq\("etape", "attente_document"\)/);
+  assert.match(serveur, /await fermerTachesDeMission\(db, ownerId, m\.id, /);
+  // La mission ainsi terminée vaut « rien trouvé » : la pièce est notée « pas dans MyEasy »
+  assert.equal(statutDeRecherche({ statut: "terminee", donnees: { recherche_robot: { fin: "2026-12-24T10:00:00Z", rangees: [], document_manquant: true } } }), "terminee");
+});
+
+test("accord : lu en LECTURE SEULE (aucune suite : ni mission « archiver », ni tâche, ni autre champ)", () => {
+  const serveur = lire("lib/pieces-preparation-serveur.ts");
+  assert.doesNotMatch(serveur, /executerAgent|missionsApresAgent|tacheSiBesoin/);
+  assert.match(serveur, /const CLES_ACCORD = \["numero_pec", "montant_accorde", "date_validite"\] as const;/);
+  assert.match(serveur, /\.filter\(\(c\) => \(CLES_ACCORD as readonly string\[\]\)\.includes\(c\.cle\)\)/);
+  assert.match(serveur, /utilisation\("lu", \{ missionTitre: TITRE_LECTURE_ACCORD \}\)/);
+  // Une lecture faite pour une ligne est notée sur les autres lignes du dossier qui attendent le même accord
+  assert.match(serveur, /for \(const autre of lignes\.filter\(\(x\) => x\.dossierId === l\.dossierId && x\.preparation\.accordALire === accordId\)\)/);
+  // « Accord illisible » seulement après une lecture notée en échec
+  assert.equal(accordIllisible({ id: "a" }, lireLectures(avecLecture({}, "a", { le: "x", ok: false, quoi: "accord" }))), true);
+  assert.equal(accordIllisible({ id: "a" }, lireLectures(avecLecture({}, "a", { le: "x", ok: true, quoi: "accord" }))), false);
+  assert.equal(accordIllisible({ id: "a" }, lireLectures(avecLecture({}, "a", { le: "x", ok: false, quoi: "accord", en_cours: true }))), false);
+});
+
+test("jamais deux recherches pour le même manque dans le dossier : les recherches de toutes ses factures comptent", () => {
+  const ordo: PieceAChercher = { cle: "ordonnance:lunettes", libelle: "Ordonnance lunettes", genre: "Ordonnance", equipement: "LUNETTES" };
+  const deA = lireRecherche(rechercheFinie(avecRecherche({}, { pieces: [ordo], missionId: "m1", logiciel: "MyEasy", le: "2026-12-24T09:00:00Z" }),
+    { missions: { m1: "terminee" }, absentes: new Set([ordo.cle]), le: "2026-12-24T10:00:00Z" }));
+  // Facture B du même dossier, rien noté sur elle : la recherche de A compte
+  const fusion = fusionnerRecherches([null, deA]);
+  assert.deepEqual(piecesAChercher([ordo], { recherche: fusion, missionEnCours: false, logiciel: "MyEasy" }), []);
+  // Mission de A en échec : B ne la relance pas toute seule (seulement « chercher à nouveau »)
+  const echec = lireRecherche(rechercheFinie(avecRecherche({}, { pieces: [ordo], missionId: "m2", logiciel: "MyEasy", le: "2026-12-24T09:00:00Z" }),
+    { missions: { m2: "echec" }, absentes: new Set([ordo.cle]), le: "2026-12-24T10:00:00Z" }));
+  assert.deepEqual(piecesAChercher([ordo], { recherche: fusionnerRecherches([echec]), missionEnCours: false, logiciel: "MyEasy" }), []);
+  assert.equal(piecesAChercher([ordo], { recherche: fusionnerRecherches([echec]), missionEnCours: false, logiciel: "MyEasy", relancer: true }).length, 1);
+  // La plus récente compte
+  const vieille = { logiciel: "MyEasy", cherchees: { [ordo.cle]: { libelle: ordo.libelle, le: "2026-12-20T09:00:00Z", mission_id: "m0", resultat: "echec" as const } } };
+  assert.equal(fusionnerRecherches([vieille, deA])!.cherchees[ordo.cle].mission_id, "m1");
+  assert.equal(fusionnerRecherches([]), null);
+  // La ligne B montre « pas dans MyEasy » (la recherche du dossier), pas « Miya cherche »
+  const b = ligne({ docs: [ACCORD, doc("f2", "TEST CLIENT FACTURE 9419 LUNETTES 2026.pdf", 3)], preparation: { ...MYEASY, missions: { m1: "terminee" }, recherches: { d1: [deA!] } } });
+  assert.equal(b.preparation.manques.find((m) => m.cle === ordo.cle)?.etat, "introuvable");
+  assert.match(b.phrase, /Ordonnance lunettes : pas dans MyEasy/);
+  // À la création, la recherche est notée sur chaque facture du dossier qui a le même manque
+  assert.match(lire("lib/pieces-preparation-serveur.ts"), /const memeManque = lignes\.filter\(\(x\) => x\.dossierId === l\.dossierId/);
+});
+
+test("scan au nom non reconnu : proposé (et lu) pour l'ordonnance ; une lecture vaut pour toutes les pièces de la ligne", () => {
+  const scan = doc("s", "scan-0001.pdf", 3, { source: "scan" });
+  const avant = ligne({ docs: [ACCORD, scan], preparation: MYEASY });
+  const ordo = avant.pieces.find((p) => p.libelle === "Ordonnance lunettes")!;
+  assert.equal(ordo.douteux, "scan-0001.pdf");
+  jamaisAVerifier(avant);
+  assert.ok(avant.preparation.aLire.some((a) => a.documentId === "s" && a.libelle === "Ordonnance lunettes"));
+  assert.ok(avant.preparation.attendues.some((a) => a.libelle === "Facture") && avant.preparation.attendues.some((a) => a.libelle === "Ordonnance lunettes"));
+  // Lu pour la facture, c'est l'ordonnance lunettes du même client : retenue pour l'ordonnance, la facture reste à trouver
+  const lecture = avecLecture({}, "s", { le: "2026-12-24T09:00:00Z", ok: true, quoi: "piece", lu: lu("ordonnance", { equipement: "lunettes" }) });
+  const apres = ligne({ docs: [ACCORD, scan], preparation: MYEASY, details: lecture });
+  assert.equal(apres.pieces.find((p) => p.libelle === "Ordonnance lunettes")!.document?.id, "s");
+  assert.equal(apres.pieces.find((p) => p.libelle === "Facture")!.document, null);
+  assert.deepEqual(apres.preparation.manques.map((m) => m.cle), ["facture"]);
+  // Un document d'une plateforme reste exclu pour l'ordonnance… sauf s'il a été rangé par une recherche dans le logiciel
+  const range = doc("r", "TEST CLIENT DOCUMENT 2026.pdf", 3, { source: "portail" });
+  assert.ok(!ligne({ docs: [ACCORD, range], preparation: MYEASY }).preparation.aLire.some((a) => a.documentId === "r" && a.libelle === "Ordonnance lunettes"));
+  assert.ok(ligne({ docs: [ACCORD, range], preparation: { ...MYEASY, rangees: ["r"] } }).preparation.aLire.some((a) => a.documentId === "r" && a.libelle === "Ordonnance lunettes"));
+  // Le passage teste la lecture contre toutes les pièces attendues et nomme selon le vrai genre
+  assert.match(lire("lib/pieces-preparation-serveur.ts"), /const candidates = \[\{ libelle: a\.libelle, attendu: a\.attendu \}, \.\.\.l\.preparation\.attendues\.filter/);
+});
+
+test("lectures : panne passagère relue plus tard (illisible au 3e essai), réservation jamais écrasée, « chercher à nouveau » relit les illisibles", () => {
+  const t0 = new Date("2026-12-24T10:00:00Z");
+  const reserve = reserverLecture({}, "x", "piece", t0)!;
+  assert.equal(lireLectures(reserve).x.en_cours, true);
+  // Une réservation récente, ou une lecture faite : rien n'est écrasé
+  assert.equal(reserverLecture(reserve, "x", "piece", new Date(t0.getTime() + 60_000)), null);
+  assert.equal(reserverLecture(avecLecture({}, "x", { le: t0.toISOString(), ok: true, quoi: "piece", lu: lu("facture") }), "x", "piece", t0), null);
+  // Panne : la réservation reste (relue une fois expirée), essais comptés
+  let d: Record<string, unknown> = apresPanneDeLecture(reserve, "x", "piece", t0);
+  assert.deepEqual([lireLectures(d).x.en_cours, lireLectures(d).x.essais, lireLectures(d).x.ok], [true, 1, false]);
+  assert.equal(aLireMaintenant(lireLectures(d).x, new Date(t0.getTime() + 60_000)), false);
+  const plusTard = new Date(t0.getTime() + RESERVATION_LECTURE_MS + 1000);
+  assert.equal(aLireMaintenant(lireLectures(d).x, plusTard), true);
+  assert.equal(lireLectures(reserverLecture(d, "x", "piece", plusTard)).x.essais, 1);
+  for (let i = 1; i < ESSAIS_LECTURE; i++) d = apresPanneDeLecture(d, "x", "piece", plusTard);
+  assert.deepEqual([lireLectures(d).x.en_cours, lireLectures(d).x.ok], [undefined, false]);
+  // « chercher à nouveau » : les pièces illisibles sont relues, les lectures réussies et l'accord restent
+  const mix = avecLecture(avecLecture(d, "y", { le: "t", ok: true, quoi: "piece", lu: lu("facture") }), "a", { le: "t", ok: false, quoi: "accord" });
+  assert.deepEqual(Object.keys(lireLectures(sansLecturesIllisibles(mix)!)).sort(), ["a", "y"]);
+  assert.equal(sansLecturesIllisibles(avecLecture({}, "y", { le: "t", ok: true, quoi: "piece", lu: lu("facture") })), null);
+  // Le passage : réservation conditionnelle, documents lus une seule fois par passage
+  const serveur = lire("lib/pieces-preparation-serveur.ts");
+  assert.match(serveur, /reserverLecture\(d, a\.documentId, "piece", maintenant\)/);
+  assert.match(serveur, /lusCePassage\.has\(a\.documentId\)/);
+  assert.match(serveur, /if \(lu === "panne"\) \{\s*await patcherDetails\(db, ownerId, l\.factureId, \(d\) => apresPanneDeLecture\(/);
+});
+
+test("lecture d'un document : le client, sa naissance et l'assuré du contrat sont donnés (un enfant sur la facture de son parent)", () => {
+  assert.equal(personnesDuDossier({ client: "TEST Enfant", assure: "TEST Parent", naissance: "2015-03-04" }),
+    "Client du dossier : TEST Enfant (né(e) le 04/03/2015). Assuré (titulaire du contrat de mutuelle) : TEST Parent.");
+  assert.equal(personnesDuDossier({ client: "TEST Client", assure: "TEST Client" }), "Client du dossier : TEST Client.");
+  const serveur = lire("lib/pieces-preparation-serveur.ts");
+  assert.match(serveur, /\{ client: l\.client, assure: l\.assure, naissance: l\.naissance, libelle: a\.libelle, attendu: a\.attendu \}/);
+  assert.match(serveur, /false seulement s'il est au nom d'une autre personne que toutes celles-là/);
+});
+
+test("missions illisibles : rien ne se conclut ; recherche qui attend l'opticien : « Miya attend votre aide » ; « Facturé » annule la recherche en file", () => {
+  const ordo: PieceAChercher = { cle: "ordonnance:lunettes", libelle: "Ordonnance lunettes", genre: "Ordonnance", equipement: "LUNETTES" };
+  const recherche = lireRecherche(avecRecherche({}, { pieces: [ordo], missionId: "m1", logiciel: "MyEasy", le: "2026-12-24T09:00:00Z" }));
+  assert.equal(etatRecherche(ordo.cle, { recherche, missions: {}, logiciel: "MyEasy", missionsLues: false }), "en_cours");
+  assert.equal(etatRecherche(ordo.cle, { recherche, missions: { m1: "besoin_humain" }, logiciel: "MyEasy" }), "attente_aide");
+  assert.equal(etatRecherche(ordo.cle, { recherche, missions: { m1: "prise_en_main" }, logiciel: "MyEasy" }), "attente_aide");
+  const l = ligne({ docs: [ACCORD, doc("f2", "TEST CLIENT FACTURE 9419 LUNETTES 2026.pdf", 3)], preparation: { ...MYEASY, missions: { m1: "besoin_humain" } },
+    details: avecRecherche({}, { pieces: [ordo], missionId: "m1", logiciel: "MyEasy", le: "2026-12-24T09:00:00Z" }) });
+  assert.match(l.phrase, /Miya attend votre aide pour se connecter à MyEasy/);
+  assert.doesNotMatch(l.phrase, /Miya cherche/);
+  // Le passage : rien ne se conclut et aucune recherche ne part sans les missions et les recherches du dossier
+  const serveur = lire("lib/pieces-preparation-serveur.ts");
+  assert.match(serveur, /if \(prep\.missionsLues && await patcherDetails\(db, ownerId, l\.factureId, \(d\) => rechercheFinie\(/);
+  assert.match(serveur, /if \(!prep\.logiciel \|\| !prep\.missionsLues \|\| !prep\.recherchesLues \|\| r\.recherches >= RECHERCHES_PAR_PASSAGE\) continue;/);
+  const chaine = lire("lib/facturer-chaine-serveur.ts");
+  assert.match(chaine, /if \(error\) return null;\s*for \(const m of \(data \?\? \[\]\)/);
+  // « Facturé sur X » : les recherches de cette facture encore en file sont annulées (filtrées par magasin et dossier)
+  assert.match(chaine, /if \(surPortail\) await annulerRecherchesEnFile\(db, ownerId, o\.dossierId, o\.factureId\)/);
+  assert.match(chaine, /\.eq\("owner_id", ownerId\)\.eq\("dossier_id", dossierId\)\.eq\("type", TYPE_RECHERCHE_PIECES\)\.eq\("statut", "en_attente"\)\s*\.eq\("donnees->>facture_id", factureId\)/);
 });

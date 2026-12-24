@@ -7,7 +7,7 @@ import {
   equipementsDeLaLigne, estReportee, estSecuriteSociale, etatDeLaLigne, ficheDuPortail, informationsDeLaLigne, joursDuDelai,
   libelleEquipement, montantACopier, phraseEtat, piecesAttendues, piecesDeLaLigne, refusDuPortail, regleDeLaLigne, relierInformation,
   reponsesListe, trierLignes, valeurInformation, verificationsDeLaLigne,
-  construireChaine, genreDeLOption, groupesPourPapier, mutuelleDuDossier, titrePiecesPapier, unSeulPdf,
+  champDeCetteFacture, construireChaine, dateFactureDuDossier, genreDeLOption, groupesPourPapier, mutuelleDuDossier, titrePiecesPapier, unSeulPdf,
   type ChampConnu, type EntreeEtat, type FichePortail, type InfoLigne, type PieceLigne, type SourcesLigne,
 } from "../lib/facturer-chaine";
 import type { DocumentLu } from "../lib/liste-facturer-plateformes";
@@ -275,10 +275,14 @@ test("accord fait par l'opticien : Miya le lit toute seule (jamais « à vérifi
   assert.equal(nonLu.etat, "incomplet");
   assert.equal(phraseEtat(nonLu.etat, nonLu.raisons), "Incomplet : Miya lit l’accord");
   assert.deepEqual(nonLu.raisons.map((r) => [r.poids, r.action ?? null]), [["miya", null]]);
-  // Lu sans son n° (ou lecture en échec) : « Accord illisible : notez le n° dans le dossier », petit lien « relire »
-  const illisible = etatDeLaLigne(entree({ ...base, accord: { ...accordSansValeurs, lu: true }, lecture: true }));
+  // Lecture en échec : « Accord illisible : notez le n° dans le dossier », petit lien « relire »
+  const illisible = etatDeLaLigne(entree({ ...base, accord: { ...accordSansValeurs, lu: true, illisible: true }, lecture: true }));
   assert.equal(phraseEtat(illisible.etat, illisible.raisons), "Incomplet : Accord illisible : notez le n° dans le dossier");
   assert.equal(illisible.raisons[0].action, "relire_accord");
+  // Lu sans échec mais sans n° : le n° est à noter (rien n'est « illisible »), « relire » reste
+  const luSansNumero = etatDeLaLigne(entree({ ...base, accord: { ...accordSansValeurs, lu: true }, lecture: true }));
+  assert.equal(phraseEtat(luSansNumero.etat, luSansNumero.raisons), "Incomplet : N° de l’accord à noter dans le dossier");
+  assert.equal(luSansNumero.raisons[0].action, "relire_accord");
   // Lu, n° connu, date de fin et montant absents : à noter dans le dossier
   const sansFin = etatDeLaLigne(entree({ ...base, accord: { document: true, numero: true, validite: false, montant: false, lu: true }, lecture: true }));
   assert.equal(phraseEtat(sansFin.etat, sansFin.raisons), "Incomplet : Accord : notez la date de fin et le montant dans le dossier");
@@ -436,4 +440,25 @@ test("Ociane (accord, ordonnance, facture) avec les noms que Miya donne : la lig
   assert.deepEqual(papier.lignes[0].depot?.pieces, [{ libelle: "Bon de livraison", ok: false, aTrouver: true }, { libelle: "Ordonnance lunettes", ok: false, note: "pas dans MyEasy" }]);
   assert.equal(papier.lignes[0].dateFacture, "2026-12-20");
   assert.equal(bloc.lignes[0].dateFacture, "2026-12-20");
+});
+
+test("dossier à deux factures : chaque ligne a SA date de facture (le champ du dossier ne vaut que pour son n°)", () => {
+  const facture = (id: string, numero: string, date: string) => ({ id, dossier_id: "d1", numero, statut: "emise", date_emission: date, montant_ttc: 300, part_mutuelle: 100,
+    client_nom: "TEST Client", details: { envoi_mutuelle: "a_faire", transmission: "portail_opticien", portail: { plateforme: "Plateforme Exemple Santé" } } });
+  const chaine = (champsDossier: Record<string, unknown>) => construireChaine({
+    factures: [facture("fa1", "9001", "2026-12-21"), facture("fa2", "9002", "2026-12-24")],
+    dossiers: [{ id: "d1", titre: "TEST Client", champs: champsDossier, type: "Lunettes" }], documents: [], pecs: [], champs, fiches, aujourdhui: "2026-12-24",
+  }).flatMap((b) => b.lignes).map((l) => [l.numero, l.dateFacture]);
+  // Le dossier a lu la date de la facture 9002 dans le logiciel : la 9001 garde la sienne
+  assert.deepEqual(chaine({ numero_facture: "9002", date_facture: "2026-12-23" }).sort(), [["9001", "2026-12-21"], ["9002", "2026-12-23"]]);
+  // N° écrit autrement (espaces, tirets, zéros) : c'est le même
+  assert.equal(champDeCetteFacture(" 0-9002 ", { numero: "9002" }), true);
+  assert.equal(champDeCetteFacture("FA 9002", { numero: "FA-9002" }), true);
+  assert.equal(champDeCetteFacture("9002", { numero: "M-1", numeroLogiciel: "9002" }), true);
+  assert.equal(champDeCetteFacture("9002", { numero: "9001" }), false);
+  // Sans n° dans le dossier : rien ne dit le contraire, la date lue vaut pour la facture
+  assert.equal(champDeCetteFacture("", { numero: "9001" }), true);
+  assert.equal(dateFactureDuDossier({ date_facture: "2026-12-23" }, { numero: "9001", dateEmission: "2026-12-24" }), "2026-12-23");
+  assert.equal(dateFactureDuDossier({ numero_facture: "9002", date_facture: "2026-12-23" }, { numero: "9001", dateEmission: "2026-12-21" }), "2026-12-21");
+  assert.equal(dateFactureDuDossier(null, { numero: "9001", dateEmission: null }), "");
 });

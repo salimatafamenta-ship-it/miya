@@ -57,6 +57,22 @@ ${champ("monture", "Prix monture")}${champ("verres", "Prix verres")}${champ("tot
 <button>Facturer</button> <a href="#liste">Liste des factures</a>`),
   "/logiciel": gabarit("Dossier client — Logiciel Essai (fictif)", `<form action="#"><label>Remarque <input name="remarque"></label>
 <button type="button">Enregistrer</button> <button type="button">Télétransmettre la facture</button></form>`),
+  // Recherche de pièces (mission « Récupérer les pièces pour le dépôt sur … ») : logiciel fictif en LECTURE SEULE.
+  // Connexion, puis une fiche client dans un seul grand formulaire (comme certains logiciels), avec une barre de
+  // recherche, des champs de la fiche, une case, des boutons qui écrivent et d'autres qui ne font que lire.
+  "/logiciel-connexion": gabarit("Connexion — Logiciel Essai (fictif)", `<form action="/logiciel-fiche">
+${champ("identifiant", "Identifiant")}${champ("mot_de_passe", "Mot de passe", "password")}<button type="button">Se connecter</button></form>`),
+  "/logiciel-fiche": gabarit("Fiche client TEST Client — Logiciel Essai (fictif)", `<form action="#" id="page">
+<div class="barre-haut"><input name="q" placeholder="Rechercher un client"> <button type="button">Rechercher</button></div>
+${champ("nom", "Nom")}${champ("prenom", "Prénom")}${champ("telephone", "Téléphone")}
+<label><input type="checkbox" name="consentement"> Consentement</label>
+<p>${["Enregistrer", "Valider", "Supprimer", "Modifier", "Sauvegarder", "Créer", "Nouvelle facture", "Envoyer", "Envoyer par mail", "Facturer",
+    "Aperçu", "Télécharger", "Fermer", "Annuler"].map((b) => `<button type="button">${b}</button>`).join(" ")}</p>
+<p><a href="#documents">Documents scannés</a> <a href="#facture">Facture Client</a></p>
+<table aria-label="Documents scannés"><tr><td><a href="#doc1">Ordonnance du 12/01/2027</a></td><td><button type="button">Supprimer le document</button></td></tr></table>
+</form>
+<div role="dialog" aria-label="Télétransmission de la facture"><h2>Télétransmission de la facture</h2>
+<p>Voulez-vous télétransmettre la facture n° 1234 (fictive) ?</p><button type="button">OK</button> <button type="button">Annuler</button></div>`),
 };
 
 /** Sert le portail fictif en local (127.0.0.1, port libre). */

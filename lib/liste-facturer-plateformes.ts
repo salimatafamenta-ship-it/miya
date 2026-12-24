@@ -25,7 +25,7 @@ export type LigneAFacturer = {
   /** AAAA-MM-JJ */ delivrance: string; numero: string; montant: number | null;
   /** Le n° donné par le logiciel du magasin, quand il diffère du n° de Miya (sert à reconnaître le PDF de la facture). */
   numeroLogiciel?: string;
-  /** La date de la facture (AAAA-MM-JJ) : imprimée à côté de son n° (« N° 5451 du 23/12/2026 »). */
+  /** La date de la facture (AAAA-MM-JJ) : imprimée à côté de son n° (« N° 1234 du 02/01/2027 »). */
   dateFacture?: string;
   /**
    * Bloc « Dépôt » du PDF : l'équipement facturé et chaque pièce à déposer, dans Miya ou manquante. `aTrouver` : pièce
@@ -217,9 +217,11 @@ const PAS_UN_ACCORD = /\bdemande|\baccuse|\brefus|\brejet|\bannul/;
 const estUnAccord = (d: DocumentLu) => !PAS_UN_ACCORD.test(sansAccents(d.nom.replace(/_+/g, " ")));
 
 /**
- * Les documents au nom non reconnu qui peuvent être de ce genre (« document-2026-12-20-3.pdf » : un PDF qu'une
+ * Les documents au nom non reconnu qui peuvent être de ce genre (« document-2027-01-02-3.pdf » : un PDF qu'une
  * plateforme a ouvert dans un onglet, rangé par le robot). Ceux du robot (source « portail ») viennent d'une plateforme
- * ou du logiciel : un accord, un refus, une facture, jamais une ordonnance. Ceux que Miya crée (« genere ») sont nommés.
+ * ou du logiciel : un accord, un refus, une facture, jamais une ordonnance ; sauf ceux rangés par une recherche de
+ * pièces dans le logiciel du magasin (source « logiciel », lib/facturer-chaine.ts), qui peuvent l'être. Ceux que Miya
+ * crée (« genere ») sont nommés.
  */
 const peutEtre = (genre: GenreAFacturer, d: DocumentLu) =>
   genreDuDocument(d) === null && d.source !== "genere" && (genre !== "Ordonnance" || d.source !== "portail");
@@ -382,7 +384,7 @@ export const COLONNES_DEPOT_PDF = [
   { titre: "Client", largeur: 128 }, { titre: "Facture", largeur: 98 }, { titre: "Équipement", largeur: 70 }, { titre: "Pièces", largeur: 190 },
   { titre: "Fait", largeur: 37.28 },
 ] as const;
-/** « N° 5451 du 23/12/2026 » (ou le n° seul si la date est inconnue). */
+/** « N° 1234 du 02/01/2027 » (ou le n° seul si la date est inconnue). */
 export const factureEtDate = (numero: string, date?: string) => `N° ${numero}${date && dateFr(date) ? ` du ${dateFr(date)}` : ""}`;
 
 /**

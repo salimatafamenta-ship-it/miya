@@ -12,8 +12,8 @@ import { lireDate, lireNombre } from "./champs-dossier";
 import { equipementDuDossier, GENRES_DOCUMENT } from "./nom-document";
 import { lignes as lignesEtapes } from "./norme";
 import {
-  accordDejaLu, cleDeLaPiece, enumeration, etatRecherche, laPiece, lireLectures, lireRecherche, luPourPieces, pieceReconnue,
-  type EtatRecherche, type LectureNotee, type PieceAChercher, type PieceAttendueLecture,
+  accordDejaLu, accordIllisible, cleDeLaPiece, enumeration, etatRecherche, fusionnerRecherches, laPiece, lireLectures, lireRecherche, luPourPieces, pieceReconnue,
+  type EtatRecherche, type LectureNotee, type PieceAChercher, type PieceAttendueLecture, type RecherchePieces,
 } from "./pieces-preparation";
 import {
   documentsDeLaLigne, genreDuDocument, groupesAFacturer, porteLeNumero, porteUnAutreNumero, reperesDesLignes,
@@ -295,10 +295,30 @@ export const finValidite = (s: SourcesLigne): string =>
   lireDate(objet(s.champs).date_validite) ?? lireDate(s.pec?.dateValidite) ?? "";
 
 /**
- * La date de la facture (AAAA-MM-JJ, ou "") : celle lue dans le logiciel (champ « Date de facture » du dossier), sinon
- * la date d'émission de la facture. Montrée sur chaque ligne (« Facture n° 5451 du 23/12/2026 »).
+ * La date de la facture (AAAA-MM-JJ, ou "") : celle lue dans le logiciel (champ « Date de facture » du dossier) quand ce
+ * champ parle de CETTE facture, sinon la date d'émission de la facture. Montrée sur chaque ligne (« Facture n° 1234 du
+ * 02/01/2027 »).
  */
 export const dateDeFacture = (s: SourcesLigne): string => String(valeurDuChamp("date_facture", s) ?? "");
+
+const numeroCompact = (v: unknown) => texte(v).replace(/[\s-]+/g, "").replace(/^0+(?=\d)/, "").toLowerCase();
+/**
+ * Le « N° de facture » du dossier parle-t-il de cette facture ? Vide (rien ne dit le contraire), ou égal à son numéro
+ * (ou à son numéro dans le logiciel), sans tenir compte des espaces, des tirets ni des zéros de tête.
+ */
+export function champDeCetteFacture(numeroDuChamp: unknown, f: { numero?: string | null; numeroLogiciel?: string | null }): boolean {
+  const n = numeroCompact(numeroDuChamp);
+  if (!n) return true;
+  return [f.numero, f.numeroLogiciel].map(numeroCompact).some((x) => x && x === n);
+}
+
+/**
+ * La date d'une facture (AAAA-MM-JJ, ou "") : la « Date de facture » lue dans le logiciel (fiche du dossier) si ce champ
+ * parle de cette facture (champDeCetteFacture), sinon sa date d'émission. La même règle pour la liste « À facturer sur
+ * les plateformes » et la page Factures.
+ */
+export const dateFactureDuDossier = (champs: unknown, f: { numero?: string | null; numeroLogiciel?: string | null; dateEmission?: string | null }): string =>
+  (champDeCetteFacture(objet(champs).numero_facture, f) ? lireDate(objet(champs).date_facture) : null) ?? lireDate(f.dateEmission) ?? "";
 
 /** La valeur brute (texte) d'un champ, avec les replis connus pour les champs que la facture ou l'accord donnent mieux. */
 function valeurDuChamp(cle: string, s: SourcesLigne): string | number | null {
@@ -308,8 +328,9 @@ function valeurDuChamp(cle: string, s: SourcesLigne): string | number | null {
     case "numero_pec": return numeroAccord(s) || null;
     case "numero_facture": return texte(f.numeroLogiciel) || texte(f.numero) || texte(champs.numero_facture) || null;
     // La date lue dans le logiciel d'abord : date_emission est le jour où Miya a confirmé le numéro, pas forcément
-    // la date écrite sur la facture
-    case "date_facture": return lireDate(champs.date_facture) ?? lireDate(f.dateEmission);
+    // la date écrite sur la facture. Le champ du dossier est le même pour toutes ses factures : il ne vaut que si le
+    // « N° de facture » du dossier est vide ou est celui de cette facture (dossier à deux factures : chacune sa date)
+    case "date_facture": return dateFactureDuDossier(champs, f) || null;
     case "part_mutuelle": return partMutuelleFacture(s) ?? nombrePositif(champs.part_mutuelle);
     case "montant_total": return nombrePositif(f.montantTtc) ?? nombrePositif(champs.montant_total);
     case "montant_accorde": return montantAccorde(s);
@@ -555,6 +576,13 @@ export function piecesDeLaLigne(attendues: readonly PieceAttendue[], docs: reado
         const raison = "son nom ne dit pas lunettes ou lentilles et le dossier facture les deux : ouvrez-la avant de la déposer.";
         return { piece, document: choisi(sansIndice[0], sansIndice, { aVerifier: raison }), aVerifier: raison };
       }
+      // Un document au nom non reconnu (scan de l'opticienne, jamais un document d'une plateforme ni un document créé
+      // par Miya) peut être l'ordonnance : proposé, à lire (Miya le lit et le nomme s'il l'est)
+      const inconnus = recents.filter((d) => genreDuDocument(d) === null && d.source !== "genere" && d.source !== "portail");
+      if (inconnus.length) {
+        const raison = "aucun document n’est reconnu comme une ordonnance et son nom n’est pas reconnu : c’est peut-être l’ordonnance, ouvrez-la avant de la déposer.";
+        return { piece, document: choisi(inconnus[0], inconnus, { aVerifier: raison }), aVerifier: raison };
+      }
       return { piece, document: null, manque: ordos.length ? `Les ordonnances du dossier sont pour un autre équipement.` : "Pas d’ordonnance dans les documents du dossier." };
     }
     const docsGenre = duGenre(piece.genre);
@@ -590,7 +618,7 @@ export function piecesPreparees(attendues: readonly PieceAttendue[], docs: reado
   o: { lectures?: Readonly<Record<string, LectureNotee>>; lecture?: boolean } = {}): PieceLigne[] {
   const lectures = o.lectures ?? {};
   const base = piecesDeLaLigne(attendues, docs, repere);
-  return attendues.map((piece, i) => {
+  const pieces = attendues.map((piece, i) => {
     const exclus = new Set<string>();
     let p = base[i];
     for (let tour = 0; tour <= docs.length && p.document && p.aVerifier; tour++) {
@@ -609,6 +637,16 @@ export function piecesPreparees(attendues: readonly PieceAttendue[], docs: reado
       p = piecesDeLaLigne(attendues, docs.filter((d) => !exclus.has(d.id)), repere)[i];
     }
     return p;
+  });
+  // Une lecture vaut pour TOUTES les pièces de la ligne : un document lu pour une pièce (la facture) que Miya a reconnu
+  // comme une autre (l'ordonnance lunettes) est retenu pour celle-ci, si elle n'a pas encore de document
+  return pieces.map((p) => {
+    if (p.document || p.inconnue || !p.piece.genre) return p;
+    const attendu = attenduPourLecture(p.piece, repere);
+    const trouve = docs.find((d) => { const lu = lectures[d.id]; return !!lu?.ok && !!lu.lu && !!pieceReconnue(lu.lu, attendu); });
+    if (!trouve) return p;
+    const { manque: _m, ...reste } = p;
+    return { ...reste, document: choisi(trouve, [trouve]) };
   });
 }
 
@@ -670,7 +708,7 @@ export type EntreeEtat = {
    * (`lu`), et, quand il n'y a ni accord ni n° alors que la fiche attend le n° sans demander l'accord en pièce, où en est
    * sa recherche dans le logiciel (`recherche`).
    */
-  accord: { document: boolean; numero: boolean; validite: boolean; montant: boolean; lu?: boolean; recherche?: EtatRecherche };
+  accord: { document: boolean; numero: boolean; validite: boolean; montant: boolean; lu?: boolean; illisible?: boolean; recherche?: EtatRecherche };
   /** « Le portail refuse » noté par l'opticien. */ refus?: { motif: string; le?: string } | null;
   /** Le logiciel du magasin où Miya cherche les pièces absentes (« MyEasy »). */ logiciel?: string | null;
   /** Miya lit les documents elle-même (pas pendant l'essai sans intelligence artificielle). */ lecture?: boolean;
@@ -700,8 +738,11 @@ export function etatDeLaLigne(e: EntreeEtat): { etat: EtatLigne; raisons: Raison
   // Les pièces que Miya cherche en ce moment dans le logiciel : une seule phrase (« Miya cherche l'ordonnance lunettes
   // et la facture dans MyEasy »)
   const cherchees: string[] = [];
+  let attenteAide = false;
   const noteRecherche = (libelle: string, genre: string | null, etat: EtatRecherche | undefined, sinon: string) => {
     if (etat === "a_lancer" || etat === "en_cours") cherchees.push(laPiece(libelle, genre));
+    // La recherche attend l'opticien (code reçu par SMS, prise en main) : dit une fois, pas « Miya cherche »
+    else if (etat === "attente_aide") attenteAide = true;
     else if (etat === "introuvable") raisons.push({ texte: `${libelle} : pas dans ${logiciel}`, poids: "manque", action: "chercher" });
     else if (etat === "echec") raisons.push({ texte: `${libelle} : Miya n’a pas pu chercher dans ${logiciel}`, poids: "manque", action: "chercher" });
     else raisons.push({ texte: sinon, poids: "manque" });
@@ -721,7 +762,8 @@ export function etatDeLaLigne(e: EntreeEtat): { etat: EtatLigne; raisons: Raison
     if (!e.accord.lu && e.lecture) raisons.push({ texte: "Miya lit l’accord", poids: "miya" });
     else {
       const relire = e.lecture ? { action: "relire_accord" as const } : {};
-      if (!e.accord.numero) raisons.push({ texte: e.accord.lu ? "Accord illisible : notez le n° dans le dossier" : "N° de l’accord à noter dans le dossier", poids: "manque", ...relire });
+      // « Accord illisible » seulement quand la lecture notée a échoué ; lu sans n° : à noter
+      if (!e.accord.numero) raisons.push({ texte: e.accord.illisible ? "Accord illisible : notez le n° dans le dossier" : "N° de l’accord à noter dans le dossier", poids: "manque", ...relire });
       else {
         const manquent = [!e.accord.validite ? "la date de fin" : "", !e.accord.montant ? "le montant" : ""].filter(Boolean);
         raisons.push({ texte: `Accord : notez ${enumeration(manquent)} dans le dossier`, poids: "manque", ...relire });
@@ -751,6 +793,7 @@ export function etatDeLaLigne(e: EntreeEtat): { etat: EtatLigne; raisons: Raison
     }
   }
   if (cherchees.length) raisons.push({ texte: `Miya cherche ${enumeration(cherchees)} dans ${logiciel}`, poids: "miya" });
+  if (attenteAide) raisons.push({ texte: `Miya attend votre aide pour se connecter à ${logiciel}`, poids: "manque" });
   if (!e.montant.ok && e.montant.ecart == null && !accordNonLu && !aScanner) raisons.push({ texte: e.montant.raison.charAt(0).toUpperCase() + e.montant.raison.slice(1), poids: "manque" });
 
   const etat: EtatLigne = raisons.some((r) => r.poids === "forte") ? "a_verifier" : raisons.length ? "incomplet" : "pret";
@@ -859,11 +902,13 @@ export type PreparationLigne = {
   accordALire: string | null;
   aLire: { documentId: string; nom: string; libelle: string; attendu: PieceAttendueLecture }[];
   manques: (PieceAChercher & { etat: EtatRecherche })[];
+  /** Toutes les pièces attendues de la ligne (sauf celles que Miya ne sait pas nommer) : une lecture est testée contre chacune. */
+  attendues: { libelle: string; attendu: PieceAttendueLecture }[];
 };
 export type LigneChaine = {
   factureId: string; dossierId: string; portail: string; client: string; assure: string | null; naissance: string; equipement: string;
   numero: string;
-  /** La date de la facture (AAAA-MM-JJ, ou "") : « Facture n° 5451 du 23/12/2026 ». */ dateFacture: string;
+  /** La date de la facture (AAAA-MM-JJ, ou "") : « Facture n° 1234 du 02/01/2027 ». */ dateFacture: string;
   infos: InfoLigne[]; pieces: PieceVue[];
   etat: EtatLigne; phrase: string; raisons: RaisonLigne[];
   /** Le document accord que « relire » fait relire à Miya (accord lu sans son n°, sa date ou son montant), ou null. */ accordARelire: string | null;
@@ -907,7 +952,15 @@ export const mutuelleDuDossier = (champs: unknown, pecs: readonly Pick<PecLue, "
  * l'essai), chercher dans le logiciel du magasin (`logiciel`, son nom ; null : pas de logiciel où chercher), et le
  * statut des missions de recherche de pièces (identifiant → statut lu par statutDeRecherche).
  */
-export type PreparationMagasin = { lecture: boolean; logiciel: string | null; missions: Readonly<Record<string, string>> };
+export type PreparationMagasin = {
+  lecture: boolean; logiciel: string | null; missions: Readonly<Record<string, string>>;
+  /** false : les missions de recherche n'ont pas pu être lues (rien ne se conclut sur une recherche en cours). */
+  missionsLues?: boolean;
+  /** Les recherches notées sur toutes les factures de chaque dossier (identifiant du dossier), même déjà déposées. */
+  recherches?: Readonly<Record<string, readonly RecherchePieces[]>>;
+  /** Les documents rangés par une recherche de pièces (missions.donnees.recherche_robot.rangees) : venus du logiciel. */
+  rangees?: readonly string[];
+};
 export const SANS_PREPARATION: PreparationMagasin = { lecture: false, logiciel: null, missions: {} };
 
 /** La petite note d'une pièce, d'après sa recherche (écran et papier). */
@@ -916,6 +969,7 @@ function noteDeLaPiece(p: PieceLigne, logiciel: string | null): string | undefin
   if (p.document || p.inconnue) return undefined;
   const ou = logiciel || "le logiciel";
   if (p.recherche === "a_lancer" || p.recherche === "en_cours") return `Miya cherche dans ${ou}`;
+  if (p.recherche === "attente_aide") return `Miya attend votre aide pour ${ou}`;
   if (p.recherche === "introuvable") return `pas dans ${ou}`;
   if (p.recherche === "echec") return `pas cherchée dans ${ou}`;
   return undefined;
@@ -931,7 +985,13 @@ export function construireChaine(o: {
   const facturesParId = new Map(o.factures.map((f) => [f.id, f]));
   const dossiersParId = new Map(o.dossiers.map((d) => [d.id, d]));
   const docsParDossier = new Map<string, DocumentLu[]>();
-  for (const d of o.documents) if (d.dossier_id) docsParDossier.set(d.dossier_id, [...(docsParDossier.get(d.dossier_id) ?? []), d]);
+  // Un fichier rangé par une recherche de pièces vient du logiciel du magasin, pas d'une plateforme : il peut être
+  // l'ordonnance (source « logiciel », pour ce calcul seulement), et Miya le lit s'il n'est pas nommé
+  const duLogiciel = new Set(o.preparation?.rangees ?? []);
+  for (const brut of o.documents) {
+    const d = duLogiciel.has(brut.id) && brut.source === "portail" ? { ...brut, source: "logiciel" } : brut;
+    if (d.dossier_id) docsParDossier.set(d.dossier_id, [...(docsParDossier.get(d.dossier_id) ?? []), d]);
+  }
   const pecsParDossier = new Map<string, PecLue[]>();
   for (const p of o.pecs) if (p.dossier_id) pecsParDossier.set(p.dossier_id, [...(pecsParDossier.get(p.dossier_id) ?? []), p]);
 
@@ -975,11 +1035,12 @@ export function construireChaine(o: {
       const equipements = equipementsDeLaLigne({ docs, champs: champsDossier, venteEquipement: vente.equipement, typeDossier: dossier?.type ?? null });
       const repere = reperes.get(l.factureId) ?? { numeros: [] };
       const lectures = lireLectures(f.details);
-      const recherche = lireRecherche(f.details);
+      // Les pièces déjà cherchées pour ce dossier, toutes factures réunies (jamais deux recherches pour le même manque)
+      const recherche = fusionnerRecherches([lireRecherche(f.details), ...(prep.recherches?.[l.dossierId] ?? [])]);
       // Portail inconnu : Miya ne lit ni ne cherche rien tant que la plateforme n'est pas vérifiée (la ligne ne dit donc
       // pas « Miya cherche … »)
       const prepLigne: PreparationMagasin = regle.fiche ? prep : { ...prep, lecture: false, logiciel: null };
-      const etatDe = (cle: string) => etatRecherche(cle, { recherche, missions: prepLigne.missions, logiciel: prepLigne.logiciel });
+      const etatDe = (cle: string) => etatRecherche(cle, { recherche, missions: prepLigne.missions, logiciel: prepLigne.logiciel, missionsLues: prepLigne.missionsLues });
       const attendues = piecesAttendues(regle.pieces, equipements);
       // Les pièces après le travail de Miya (documents douteux lus), puis, pour chaque pièce absente que Miya sait
       // chercher, l'état de sa recherche dans le logiciel
@@ -1001,6 +1062,7 @@ export function construireChaine(o: {
       const accordLu = !!docAccord && accordDejaLu(docAccord, lectures);
       const sansAccord = !accordDoc && !numeroAccord(s);
       const accord = { document: !!accordDoc, numero: !!numeroAccord(s), validite: !!finValidite(s), montant: montantAccorde(s) != null, lu: accordLu,
+        illisible: !!docAccord && accordIllisible(docAccord, lectures),
         ...(sansAccord && !accordPiece ? { recherche: etatDe("accord") } : {}) };
       const { etat, raisons } = etatDeLaLigne({ portail: g.plateforme, ficheConnue: !!regle.fiche, infos, pieces, montant, limite, accord, refus,
         logiciel: prepLigne.logiciel, lecture: prepLigne.lecture });
@@ -1018,6 +1080,7 @@ export function construireChaine(o: {
         accordALire: regle.fiche && accordNonLu && !accordLu && prepLigne.lecture && accordDoc ? accordDoc.id : null,
         aLire: !regle.fiche ? [] : pieces.flatMap((p) => (p.douteux ? [{ documentId: p.douteux.id, nom: p.douteux.nom, libelle: p.piece.libelle, attendu: attenduPourLecture(p.piece, repere) }] : [])),
         manques,
+        attendues: !regle.fiche ? [] : attendues.filter((p) => !!p.genre).map((p) => ({ libelle: p.libelle, attendu: attenduPourLecture(p, repere) })),
       };
       lignes.push({
         factureId: l.factureId, dossierId: l.dossierId, portail: g.plateforme, client: l.client,

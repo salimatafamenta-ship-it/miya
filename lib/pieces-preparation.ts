@@ -11,6 +11,7 @@
 import { STATUTS_EN_COURS } from "./garde-mission";
 import { lireUtilisations } from "./utilisations-document";
 import { LOGICIELS } from "./former-miya";
+import { OPERATIONS } from "./inscription";
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 const texte = (v: unknown, max = 200) => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -22,6 +23,12 @@ export const TYPE_RECHERCHE_PIECES = "recuperer_pieces";
 export const estRecherchePieces = (m: { type?: string | null } | null | undefined) => m?.type === TYPE_RECHERCHE_PIECES;
 /** Titre écrit dans « Lu par Miya » quand Miya a lu un document pour savoir s'il est une pièce à déposer. */
 export const TITRE_LECTURE_PIECES = "Pièces à déposer";
+/** Titre écrit dans « Lu par Miya » quand Miya a lu l'accord pour ses valeurs (n°, montant, fin de validité). */
+export const TITRE_LECTURE_ACCORD = "Valeurs de l’accord";
+/** Le titre de l'assistant « Traiter un email ou un courrier » (« relire » l'accord) : sa lecture note aussi les valeurs. */
+export const TITRE_ASSISTANT_COURRIER = "Traiter un email ou un courrier";
+/** Lectures en panne passagère (service de lecture, réseau) refaites au plus, avant de dire le document illisible. */
+export const ESSAIS_LECTURE = 3;
 /** Les pièces que Miya va chercher dans le logiciel du magasin (fiche du client : scans, aperçu de la facture). */
 export const GENRES_CHERCHES = ["Accord PEC", "Facture", "Ordonnance"] as const;
 /** Lectures de documents au plus par passage (lecture en arrière-plan : le coût reste borné). */
@@ -92,7 +99,8 @@ export function lireRecherche(details: unknown): RecherchePieces | null {
  * de lire, pour qu'un second passage ne lise pas le même document) ; une réservation plus vieille que
  * RESERVATION_LECTURE_MS est reprise une fois.
  */
-export type LectureNotee = { le: string; ok: boolean; quoi: "accord" | "piece"; lu?: LecturePiece; en_cours?: boolean };
+export type LectureNotee = { le: string; ok: boolean; quoi: "accord" | "piece"; lu?: LecturePiece; en_cours?: boolean;
+  /** Lectures tombées en panne passagère (la réservation reste, la lecture est refaite au passage suivant). */ essais?: number };
 /** Au-delà, une lecture réservée mais jamais finie (passage interrompu) peut être refaite. */
 export const RESERVATION_LECTURE_MS = 15 * 60_000;
 /** Un document à lire maintenant : jamais lu, ou réservé par un passage interrompu depuis longtemps. */
@@ -126,8 +134,9 @@ export function lireLectures(details: unknown): Record<string, LectureNotee> {
     const le = texte(o.le, 40);
     if (!le) continue;
     const lu = o.ok === true ? lecturePropre(o.lu) : null;
+    const essais = typeof o.essais === "number" && o.essais > 0 ? Math.floor(o.essais) : 0;
     r[id] = { le, ok: o.ok === true && (o.quoi === "accord" || !!lu), quoi: o.quoi === "accord" ? "accord" : "piece", ...(lu ? { lu } : {}),
-      ...(o.en_cours === true ? { en_cours: true } : {}) };
+      ...(o.en_cours === true ? { en_cours: true } : {}), ...(essais ? { essais } : {}) };
   }
   return r;
 }
@@ -135,7 +144,42 @@ export function lireLectures(details: unknown): Record<string, LectureNotee> {
 /** Les détails de la facture avec une lecture de plus (les autres lectures et le reste des détails sont gardés). */
 export function avecLecture(details: unknown, documentId: string, l: LectureNotee): Record<string, unknown> {
   const d = objet(details);
-  return { ...d, lectures_pieces: { ...objet(d.lectures_pieces), [documentId]: { le: l.le, ok: l.ok, quoi: l.quoi, ...(l.lu ? { lu: l.lu } : {}), ...(l.en_cours ? { en_cours: true } : {}) } } };
+  return { ...d, lectures_pieces: { ...objet(d.lectures_pieces), [documentId]: { le: l.le, ok: l.ok, quoi: l.quoi, ...(l.lu ? { lu: l.lu } : {}),
+    ...(l.en_cours ? { en_cours: true } : {}), ...(l.essais ? { essais: l.essais } : {}) } } };
+}
+
+/**
+ * La réservation d'une lecture, écrite juste avant de lire : seulement si le document est toujours à lire (jamais lu, ou
+ * réservation abandonnée depuis longtemps) ; null sinon (un autre passage le lit ou l'a lu : rien n'est écrasé).
+ */
+export function reserverLecture(details: unknown, documentId: string, quoi: LectureNotee["quoi"], maintenant: Date): Record<string, unknown> | null {
+  const avant = lireLectures(details)[documentId];
+  if (!aLireMaintenant(avant, maintenant)) return null;
+  return avecLecture(details, documentId, { le: maintenant.toISOString(), ok: false, quoi, en_cours: true, ...(avant?.essais ? { essais: avant.essais } : {}) });
+}
+
+/**
+ * Une lecture tombée en panne passagère (service de lecture indisponible, plafond de dépense, réseau) : la réservation
+ * reste (le document sera relu au passage suivant, une fois la réservation expirée) ; au bout de ESSAIS_LECTURE pannes,
+ * le document est dit illisible. Jamais confondue avec une lecture réussie qui dit « ce n'est pas la pièce ».
+ */
+export function apresPanneDeLecture(details: unknown, documentId: string, quoi: LectureNotee["quoi"], maintenant: Date): Record<string, unknown> {
+  const essais = (lireLectures(details)[documentId]?.essais ?? 0) + 1;
+  const le = maintenant.toISOString();
+  return essais >= ESSAIS_LECTURE ? avecLecture(details, documentId, { le, ok: false, quoi, essais })
+    : avecLecture(details, documentId, { le, ok: false, quoi, en_cours: true, essais });
+}
+
+/**
+ * « chercher à nouveau » : les documents notés illisibles sur cette facture (lecture en échec) sont relus au passage
+ * suivant ; les lectures réussies restent. null : rien à retirer.
+ */
+export function sansLecturesIllisibles(details: unknown): Record<string, unknown> | null {
+  const d = objet(details);
+  const toutes = objet(d.lectures_pieces);
+  const lues = lireLectures(d);
+  const gardees = Object.fromEntries(Object.entries(toutes).filter(([id]) => !(lues[id] && !lues[id].ok && !lues[id].en_cours && lues[id].quoi === "piece")));
+  return Object.keys(gardees).length === Object.keys(toutes).length ? null : { ...d, lectures_pieces: gardees };
 }
 
 /** Où Miya cherche (écrit sur la facture et dans la mission). */
@@ -164,15 +208,26 @@ export const luPourPieces = (d: { utilisations?: unknown }) =>
 /** Un document a-t-il déjà été lu par Miya, pour quoi que ce soit (« Lu par Miya ») ? */
 export const luParMiya = (d: { utilisations?: unknown }) => lireUtilisations(d.utilisations).some((u) => u.quoi === "lu");
 /**
- * L'accord a-t-il déjà été lu pour ses valeurs (n°, fin de validité, montant) ? Une lecture « Lu par Miya » autre que
- * celle des pièces à déposer (qui dit seulement ce qu'est le document), ou une lecture en échec notée sur la facture :
- * Miya ne le relit pas toute seule (« relire » reste possible).
+ * L'accord a-t-il déjà été lu pour ses VALEURS (n°, fin de validité, montant) ? Seulement une lecture qui les note :
+ * celle notée sur la facture (lectures_pieces, quoi « accord », réussie ou en échec), celle de Miya pour une autre
+ * facture du dossier (« Lu par Miya », titre « Valeurs de l'accord »), ou « relire » (assistant « Traiter un email ou un
+ * courrier »). Un robot qui a seulement ouvert l'accord dans une autre mission (« Suivre la demande… ») ne compte pas :
+ * Miya le lit alors elle-même. Déjà lu : Miya ne le relit pas toute seule (« relire » reste possible).
  */
 export const accordDejaLu = (d: { id: string; utilisations?: unknown }, lectures: Readonly<Record<string, LectureNotee>>) =>
-  (lectures[d.id]?.quoi === "accord" && !lectures[d.id].en_cours) || lireUtilisations(d.utilisations).some((u) => u.quoi === "lu" && u.mission_titre !== TITRE_LECTURE_PIECES);
+  (lectures[d.id]?.quoi === "accord" && !lectures[d.id].en_cours)
+  || lireUtilisations(d.utilisations).some((u) => u.quoi === "lu" && (u.mission_titre === TITRE_LECTURE_ACCORD || u.mission_titre === TITRE_ASSISTANT_COURRIER));
+/** La lecture des valeurs de l'accord notée sur la facture a échoué (fichier illisible) : « Accord illisible ». */
+export const accordIllisible = (d: { id: string }, lectures: Readonly<Record<string, LectureNotee>>) =>
+  lectures[d.id]?.quoi === "accord" && !lectures[d.id].ok && !lectures[d.id].en_cours;
 
-/** Où en est la recherche d'une pièce absente. `impossible` : pas de logiciel à fouiller (aucun accès, ou mode démo). */
-export type EtatRecherche = "a_lancer" | "en_cours" | "introuvable" | "echec" | "impossible";
+/**
+ * Où en est la recherche d'une pièce absente. `impossible` : pas de logiciel à fouiller (aucun accès, ou mode démo) ;
+ * `attente_aide` : la mission attend l'opticien (connexion au logiciel : code reçu par SMS, prise en main).
+ */
+export type EtatRecherche = "a_lancer" | "en_cours" | "attente_aide" | "introuvable" | "echec" | "impossible";
+/** Une recherche arrêtée qui attend l'opticien (pour se connecter au logiciel). */
+export const rechercheAttendAide = (statut: string | null | undefined) => statut === "besoin_humain" || statut === "prise_en_main";
 
 /**
  * Le statut d'une mission de recherche tel que la page le lit : « terminee » seulement si le robot a bien rangé ce qu'il
@@ -196,11 +251,17 @@ export const rechercheEnCours = (statut: string | null | undefined) =>
  * mission qui tourne (ou qui attend) → en cours ; finie → introuvable (la pièce n'est toujours pas dans le dossier) ;
  * en échec ou annulée → échec ; jamais cherchée → à lancer, ou impossible sans logiciel.
  */
-export function etatRecherche(cle: string, o: { recherche: RecherchePieces | null; missions: Readonly<Record<string, string>>; logiciel: string | null }): EtatRecherche {
+export function etatRecherche(cle: string, o: {
+  recherche: RecherchePieces | null; missions: Readonly<Record<string, string>>; logiciel: string | null;
+  /** false : les missions n'ont pas pu être lues ; une recherche notée sans résultat reste « en cours » (rien ne se conclut). */
+  missionsLues?: boolean;
+}): EtatRecherche {
   const c = o.recherche?.cherchees[cle];
   if (!c) return o.logiciel ? "a_lancer" : "impossible";
   if (c.resultat) return c.resultat;
   const statut = c.mission_id ? o.missions[c.mission_id] : undefined;
+  if (statut === undefined && o.missionsLues === false) return "en_cours";
+  if (rechercheAttendAide(statut)) return "attente_aide";
   if (rechercheEnCours(statut)) return "en_cours";
   if (statut === "terminee") return "introuvable";
   // Mission en échec, annulée, ou disparue : Miya n'a pas pu chercher (« chercher à nouveau » relance)
@@ -240,6 +301,20 @@ export function piecesAChercher(manques: readonly PieceAChercher[], o: {
   });
 }
 
+/**
+ * Les recherches de toutes les factures d'un dossier réunies : pour chaque pièce, la recherche la plus récente.
+ * « Jamais deux recherches pour le même manque » vaut pour le dossier : une pièce cherchée pour une facture ne l'est pas
+ * une seconde fois pour une autre facture du même dossier (sauf « chercher à nouveau »). null : aucune.
+ */
+export function fusionnerRecherches(liste: readonly (RecherchePieces | null | undefined)[]): RecherchePieces | null {
+  const lues = liste.filter((r): r is RecherchePieces => !!r);
+  if (!lues.length) return null;
+  const cherchees: Record<string, PieceCherchee> = {};
+  for (const r of lues) for (const [cle, c] of Object.entries(r.cherchees)) if (!cherchees[cle] || cherchees[cle].le < c.le) cherchees[cle] = c;
+  const ou = lues.map((r) => r.ou).find(Boolean);
+  return { logiciel: lues[0].logiciel, ...(ou ? { ou } : {}), cherchees };
+}
+
 /** La recherche notée sur la facture une fois la mission créée (les pièces déjà cherchées gardent leur résultat). */
 export function avecRecherche(details: unknown, o: { pieces: readonly PieceAChercher[]; missionId: string | null; logiciel: string; le: string }): Record<string, unknown> {
   const d = objet(details);
@@ -271,6 +346,25 @@ export function rechercheFinie(details: unknown, o: { missions: Readonly<Record<
   return change ? { ...d, recherche_pieces: { ...objet(d.recherche_pieces), cherchees } } : null;
 }
 
+/**
+ * Les données de la mission de recherche, portées par ce que le site écrit (le robot en service, même d'avant ce lot,
+ * les applique sans mise à jour) :
+ * - `vente.autorisations` : « jamais » pour chaque opération du magasin (Facturer en tête : ce n'est pas une
+ *   facturation ; ni télétransmission, ni commande, ni envoi), la décision la plus prudente l'emporte sur les réglages ;
+ * - `facturation_portail` : le portail de la plateforme, facturé par l'opticien et fermé aux robots (`sans_portail`) :
+ *   jamais ouvert, et aucune action sur une page de ce portail, même atteinte par un lien depuis le logiciel ;
+ * - `lecture_seule` et les pièces cherchées (lues par le robot à jour, lib/pieces-lecture-seule.ts).
+ */
+export function donneesRecherche(o: { factureId: string; pieces: readonly PieceAChercher[]; portail: string; noms?: readonly string[]; logiciel: string }): Record<string, unknown> {
+  const noms = [...new Set([o.portail, ...(o.noms ?? [])].map((n) => texte(n, 120)).filter(Boolean))];
+  const operations = ["auto.facture", ...OPERATIONS.map((x) => x.id).filter((id) => id !== "auto.facture")];
+  return {
+    facture_id: o.factureId, pieces: o.pieces, portail: o.portail, logiciel: o.logiciel, lecture_seule: true, ou: ouChercher(o.logiciel),
+    vente: { motif: "Recherche de pièces en lecture seule dans le logiciel", autorisations: operations.map((operation) => ({ operation, decision: "jamais" })) },
+    facturation_portail: { par: "opticien", plateforme: o.portail, noms, sans_portail: true },
+  };
+}
+
 /** Le titre de la mission (« Récupérer les pièces pour le dépôt sur Ociane Matmut — NOM »). */
 export const titreRecherche = (portail: string, client: string) =>
   `Récupérer les pièces pour le dépôt sur ${portail}${client ? ` — ${client}` : ""}`;
@@ -296,20 +390,19 @@ export function instructionsRecherche(o: {
     `1. Ouvre la fiche du client « ${o.client} »${ne} dans ${o.logiciel}.`,
     "2. Regarde les documents et les scans attachés à la fiche (ordonnance lunettes, ordonnance lentilles, accord de prise en charge). " +
       "Pour chaque pièce cherchée : ouvre-la ou télécharge-la, lis-la (lire_document), puis dis ce qu'elle est avec nommer_document " +
-      "(ordonnance avec son équipement lunettes ou lentilles, accord_pec, facture avec son numéro). Une pièce d'un autre client ou d'un autre équipement ne compte pas.",
+      "(ordonnance avec son équipement lunettes ou lentilles, accord_pec, facture avec son numéro). Une pièce d'un autre client ou d'un autre équipement ne compte pas. " +
+      "Chaque document ouvert ou téléchargé est nommé avant la fin (« autre » s'il n'est pas une pièce cherchée) : ce qui n'est pas une pièce cherchée n'est pas gardé.",
     ...(facture ? [`3. La facture n° ${o.numeroFacture} : ouvre seulement son aperçu « Facture Client », comme pour une facturation déjà faite, et télécharge le PDF. Ne clique JAMAIS sur « Facturer ».`] : []),
-    `Interdits : ne modifie rien dans ${o.logiciel}, ne crée rien, ne refacture pas, ne télétransmets pas, ne commande rien, n'envoie rien. ` +
-      `N'ouvre JAMAIS le portail ${o.portail} ni aucun autre site que ${o.logiciel}.`,
+    `Interdits : ne modifie rien dans ${o.logiciel}, ne crée rien, n'enregistre rien, ne supprime rien, ne coche rien, ne refacture pas, ne télétransmets pas, ne commande rien, n'envoie rien. ` +
+      "Seulement naviguer et lire : ouvrir, aperçu, télécharger, rechercher (le nom du client dans un champ de recherche), fermer, onglets. " +
+      `N'ouvre JAMAIS le portail ${o.portail} ni aucun autre site que ${o.logiciel} ; un lien qui y mène : n'y fais rien, reviens sur ${o.logiciel}.`,
     `Pièce introuvable : n'utilise pas document_manquant. Termine la mission (succes = true) en listant les pièces trouvées et celles qui ne sont pas dans ${o.logiciel}. ` +
       "Ne demande rien à l'opticien, sauf si la connexion au logiciel l'exige (code reçu par SMS).",
   ].join("\n");
 }
 
-/** Le refus du robot quand une recherche de pièces tente un geste qui engage (« Facturer », « Télétransmettre », « Envoyer »…). */
-export const messageLectureSeule = (libelle: string) =>
-  `Geste refusé : cette mission est en LECTURE SEULE dans le logiciel (recherche de pièces). Ne clique pas sur « ${libelle} » ` +
-  "et ne cherche aucun autre moyen de facturer, de télétransmettre, d'envoyer ou de commander. Continue à chercher les pièces, " +
-  "puis termine la mission en listant celles trouvées et celles introuvables.";
+/** Le refus du robot quand une recherche de pièces tente un geste qui écrit (lib/pieces-lecture-seule.ts). */
+export { messageLectureSeule } from "./pieces-lecture-seule";
 /** La réponse du robot quand une recherche de pièces appelle document_manquant : rien n'est mis en attente. */
 export const MESSAGE_PAS_DE_DOCUMENT_MANQUANT =
   "Pas de document_manquant dans cette mission : le dossier ne doit pas passer « En attente de document ». " +
@@ -319,6 +412,15 @@ export const MESSAGE_PAS_DE_DOCUMENT_MANQUANT =
 // La lecture d'un document douteux
 // ---------------------------------------------------------------------------
 /** Ce que Miya lit dans un document douteux (schéma de la lecture, lib/pieces-preparation-serveur.ts). */
+const jjmmaaaaIso = (iso: string) => (/^\d{4}-\d{2}-\d{2}/.test(iso) ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : iso.trim());
+/**
+ * Les personnes du dossier, données à la lecture d'un document douteux pour reconnaître le bon client : le client, sa
+ * date de naissance, et l'assuré qui porte le contrat (un enfant peut être sur la facture ou l'accord de son parent).
+ */
+export const personnesDuDossier = (o: { client: string; assure?: string | null; naissance?: string | null }) =>
+  [`Client du dossier : ${o.client || "inconnu"}${o.naissance ? ` (né(e) le ${jjmmaaaaIso(o.naissance)})` : ""}.`,
+    o.assure && o.assure.trim() && o.assure.trim() !== o.client ? `Assuré (titulaire du contrat de mutuelle) : ${o.assure.trim()}.` : ""].filter(Boolean).join(" ");
+
 export type LecturePiece = {
   genre: "accord_pec" | "refus_pec" | "demande_pec" | "facture" | "ordonnance" | "devis" | "devis_signe" | "carte_mutuelle" | "attestation_vitale" | "bon_commande" | "autre";
   numero_facture: string | null; numero_accord: string | null;

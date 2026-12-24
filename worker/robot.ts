@@ -57,6 +57,10 @@ import { genreAffirmeParLeNom, numeroPourNom, type ContexteNom, type SujetNom } 
 import { envoisAInscrire, piecesEnvoyees, siteDUtilisation, utilisation, type PieceJointe, type QuoiUtilisation } from "../lib/utilisations-document";
 import { piecesALaReprise } from "../lib/pieces-reprise";
 import { estRecherchePieces, MESSAGE_PAS_DE_DOCUMENT_MANQUANT, messageLectureSeule } from "../lib/pieces-preparation";
+import {
+  agitSurLaPageEnRecherche, champActif, champAuPoint, champDeLaReference, horsDesSites, MESSAGE_HORS_DES_SITES, MESSAGE_PIECES_LECTURE_SEULE,
+  refusLectureSeule, type ChampVise,
+} from "../lib/pieces-lecture-seule";
 import { departPasEncore } from "../lib/pas-avant";
 import { accesHorsPortail, journalRefusFacturationPortail, messageRefusFacturationPortail, portailSansRobot, regleDeMission, surSiteDeLaPlateforme } from "../lib/facturation-portail";
 import { factureEnvoyeeParMission } from "../lib/facture-logiciel";
@@ -1145,6 +1149,12 @@ async function executerMission(m: MissionAvecBail) {
   const contexteDuNom = async () => (contexteNomMission ??= await lireContexteNom(db, m.owner_id, m.dossier_id));
   // Documents créés par cette exécution : nom actuel, ce qu'il dit, fichier joignable (nommer_document, n° de facture)
   const rangesIci = new Map<string, { nom: string; sujet: SujetNom; fichier: string | null }>();
+  // Recherche de pièces : les fichiers du logiciel rangés pour un temps par cette exécution, et ceux que l'IA a nommés
+  // comme pièce cherchée (facture, accord : gardés ; ordonnance : temporaire). Les autres sont supprimés à la fin.
+  const temporairesIci = new Set<string>();
+  const nommesIci = new Set<string>();
+  const piecesGardees = new Set<string>();
+  let rappelNommage = false;
   /**
    * Range un document récupéré sur un site, sous son nom clair. Facture du logiciel pendant une facturation : FACTURE
    * (avec le n° déjà connu du dossier) ; ailleurs, le genre que dit le nom d'origine, sinon DOCUMENT : l'IA le précise
@@ -1155,8 +1165,18 @@ async function executerMission(m: MissionAvecBail) {
     const empreinte = empreinteDe(contenu);
     const connu = parEmpreinte.get(empreinte);
     const sujet: SujetNom = logiciel && facturation && type === "application/pdf" ? { genre: "facture" } : { genre: genreAffirmeParLeNom(nomOrigine) ?? "autre" };
+    // Recherche de pièces : un fichier du logiciel n'est gardé que nommé comme pièce cherchée (le reste, ouvert pour
+    // voir ce que c'était, est supprimé à la fin ; jamais hébergé pour toujours)
+    const pourUnTemps = recherchePieces && logiciel;
     const doc: DocumentRange | null = connu ? { ...connu, existant: true, empreinte }
-      : await rangerDocumentNomme(db, { ownerId: m.owner_id, dossierId: m.dossier_id, contenu, mime: type, nomOrigine, source: "portail", sujet, contexte: await contexteDuNom() });
+      : await rangerDocumentNomme(db, { ownerId: m.owner_id, dossierId: m.dossier_id, contenu, mime: type, nomOrigine, source: "portail", sujet, contexte: await contexteDuNom(),
+        ...(pourUnTemps ? { temporaire: true } : {}) });
+    if (pourUnTemps && doc && !doc.existant && !temporairesIci.has(doc.id)) {
+      temporairesIci.add(doc.id);
+      // Échéance courte (douze heures, bien après la fin de la mission) : si le robot s'arrête avant la fin, le passage
+      // des ordonnances temporaires le supprime ; jamais pendant que la mission le regarde encore
+      await db.from("documents").update({ expire_le: new Date(Date.now() + 12 * 3600_000).toISOString() }).eq("id", doc.id).eq("owner_id", m.owner_id).then(() => null, () => null);
+    }
     if (type === "application/pdf") dernierPdf = { nom: doc?.nom ?? nomOrigine, contenu, ...(doc ? { id: doc.id } : {}) };
     if (!doc) return null;
     parEmpreinte.set(empreinte, { id: doc.id, nom: doc.nom });
@@ -1533,10 +1553,30 @@ async function executerMission(m: MissionAvecBail) {
   const champ = (nom: string) => (nom ? `dans « ${nom} »` : "dans le champ");
 
   /**
+   * Recherche de pièces (LECTURE SEULE dans le logiciel) : refus d'une action sur la page avant qu'elle soit faite, ou
+   * null. Rien sur une page hors des sites de la mission (portail ouvert par un lien, connexion unique) ; aucune pièce
+   * jointe ; pas de glisser-déposer ; une saisie, la touche Entrée ou une touche qui efface seulement dans un champ de
+   * recherche ou de connexion. Les clics sont jugés par garde (bouton visé et son écran).
+   */
+  const refusRecherche = async (outil: string, input: Record<string, unknown>): Promise<string | null> => {
+    if (!recherchePieces || !agitSurLaPageEnRecherche(outil)) return null;
+    if (horsDesSites(page.url(), domaines)) return MESSAGE_HORS_DES_SITES;
+    if (outil === "choisir_pieces") return MESSAGE_PIECES_LECTURE_SEULE;
+    if (outil === "left_click_drag") return refusLectureSeule({ outil: "glisser" });
+    if (outil === "type") return refusLectureSeule({ outil: "saisie", champ: await champActif(page) });
+    if (outil === "key" || outil === "hold_key") return refusLectureSeule({ outil: "touche", touche: String(input.text ?? ""), champ: await champActif(page) });
+    if (outil === "remplir" || outil === "choisir") {
+      const ref = String(input.ref ?? "").replace(/^ref=/, "");
+      return refusLectureSeule({ outil: "saisie", champ: await champDeLaReference(page.locator(`aria-ref=${ref}`)) });
+    }
+    return null;
+  };
+
+  /**
    * Garde-fou avant un clic ou une touche Entrée du robot : rend null si le geste peut être fait, sinon le message
    * pour l'IA (le geste n'est PAS fait). Un geste autorisé qui engage le magasin est noté dans la mission avant d'être fait.
    */
-  const garde = async (cible: CibleEcran, clics = 1): Promise<string | null> => {
+  const garde = async (cible: CibleEcran, clics = 1, champVise: ChampVise | null = null): Promise<string | null> => {
     // Comment les réglages du magasin classent ce geste (rien pour un geste sans libellé)
     const geste = cible.libelle ? gesteEngageant({
       libelle: cible.libelle, ecran: cible.ecran, connexion: cible.connexion, apresMotDePasse,
@@ -1554,18 +1594,24 @@ async function executerMission(m: MissionAvecBail) {
       await diffuser();
       return messageRefusFacturationPortail(portail.regle, cible.libelle);
     }
+    // Recherche de pièces : LECTURE SEULE. Seulement naviguer et lire : tout bouton qui écrit (enregistrer, valider,
+    // supprimer, modifier, créer, envoyer, transmettre, facturer, commander…), « OK » ou « Oui » sur un écran qui parle
+    // d'écrire, une case cochée, et tout geste qui engage d'après les réglages sont refusés AVANT d'être faits, quels que
+    // soient les réglages du magasin (lib/pieces-lecture-seule.ts). Un clic sans libellé n'est jugé que par son écran.
+    if (recherchePieces) {
+      const refus = refusLectureSeule({ outil: "clic", libelle: cible.libelle, ecran: cible.ecran, connexion: cible.connexion, ligne: cible.ligne, champ: champVise })
+        ?? (geste ? messageLectureSeule(cible.libelle) : null);
+      if (refus) {
+        journal.push({ t: new Date().toISOString(), texte: `Lecture seule : « ${cible.libelle || "élément sans nom"} » n'est pas cliqué (recherche de pièces).` });
+        await diffuser();
+        return refus;
+      }
+    }
     if (!cible.libelle) return null;
     // Nouveau message dans la messagerie : il n'a pas encore la facture, il faudra la joindre avant « Envoyer » ; les
     // pièces du brouillon précédent ne partiront pas avec lui
     if (factureJointe && site.type === "email" && ouvreNouveauMessage(cible.libelle)) noterFactureJointe(false);
     if (site.type === "email" && ouvreNouveauMessage(cible.libelle)) jointesEnCours.delete(siteDUtilisation(site) ?? "");
-    // Recherche de pièces : LECTURE SEULE, aucun geste qui engage n'est cliqué (pas de validation possible), la mission
-    // continue sa recherche
-    if (recherchePieces && geste) {
-      journal.push({ t: new Date().toISOString(), texte: `Lecture seule : « ${cible.libelle} » n'est pas cliqué (recherche de pièces).` });
-      await diffuser();
-      return messageLectureSeule(cible.libelle);
-    }
     // Ancienne mission : un « Valider » déjà donné à « Je valide ? » vaut validation de cet envoi, une fois (jamais
     // contre « Jamais Miya » ni « Préparer sans envoyer »)
     const ancienValider = valideeAncienne({ confirmation, site, cible, apresMotDePasse, engage: !!geste?.sur });
@@ -2831,6 +2877,14 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
               resultats.push({ type: "tool_result", tool_use_id: a.id, toolset_name: "computer", is_error: true, content: avecAvis(saisieHorsSite, signal) });
               continue;
             }
+            // Recherche de pièces : lecture seule (page hors du logiciel, saisie, touche, glisser-déposer)
+            const refusLecture = await refusRecherche(a.name, a.input as Record<string, unknown>);
+            if (refusLecture) {
+              echecPrecedent = true;
+              journal.push({ t: new Date().toISOString(), texte: `🛑 Lecture seule : ${a.name} refusé (recherche de pièces)` });
+              resultats.push({ type: "tool_result", tool_use_id: a.id, toolset_name: "computer", is_error: true, content: avecAvis(refusLecture, signal) });
+              continue;
+            }
             const etape = decrire(a.name, a.input);
             // Relevé AVANT l'action : ce qui se trouve sous le curseur (clic) ou l'élément actif (touche Entrée)
             const clic = /click|mouse_up/.test(a.name);
@@ -2844,7 +2898,8 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
                 : await page.evaluate(() => { const el = document.activeElement as HTMLElement | null; return (el?.innerText || el?.getAttribute("aria-label") || (el as HTMLInputElement | null)?.value || "").trim().slice(0, 60); }).catch(() => "");
               const cible = clic ? await cibleDuClic(page, x, y) : await cibleEntree(page);
               // Garde-fou : autorisations du magasin, « préparer sans envoyer », envoi déjà tenté (le geste refusé n'est pas fait)
-              const refuse = await garde(envoiClavier ? { ...cible, libelle: "Envoyer", connexion: false } : cible, a.name === "double_click" ? 2 : a.name === "triple_click" ? 3 : 1);
+              const refuse = await garde(envoiClavier ? { ...cible, libelle: "Envoyer", connexion: false } : cible, a.name === "double_click" ? 2 : a.name === "triple_click" ? 3 : 1,
+                recherchePieces && clic ? await champAuPoint(page, x, y) : null);
               if (refuse) {
                 echecPrecedent = true;
                 resultats.push({ type: "tool_result", tool_use_id: a.id, toolset_name: "computer", is_error: true, content: avecAvis(refuse, signal) });
@@ -2891,6 +2946,13 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
           resultats.push({ type: "tool_result", tool_use_id: a.id, is_error: true, content: avecAvis(saisieHorsSite, signal) });
           continue;
         }
+        // Recherche de pièces : lecture seule (page hors du logiciel, saisie hors d'un champ de recherche, pièce jointe)
+        const refusLecture = await refusRecherche(a.name, a.input as Record<string, unknown>);
+        if (refusLecture) {
+          journal.push({ t: new Date().toISOString(), texte: `🛑 Lecture seule : ${a.name} refusé (recherche de pièces)` });
+          resultats.push({ type: "tool_result", tool_use_id: a.id, is_error: true, content: avecAvis(refusLecture, signal) });
+          continue;
+        }
         if (signal) signaux.set(resultats.length, signal);
         let texte = "OK";
         let erreur = false;
@@ -2915,7 +2977,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             if (a.name === "cliquer") {
               const libelle = await el.evaluate((n) => ((n as HTMLElement).innerText || n.getAttribute("aria-label") || (n as HTMLInputElement).value || "").trim().slice(0, 60), undefined, { timeout: 3000 }).catch(() => "");
               // Garde-fou : même contrôle que pour un clic à l'écran
-              const refuse = await garde(await cibleElement(el));
+              const refuse = await garde(await cibleElement(el), 1, recherchePieces ? await champDeLaReference(el) : null);
               if (refuse) { texte = refuse; erreur = true; break; }
               if (libelle && estActionSensible(libelle)) sensibles.push({ t: new Date().toISOString(), texte: `clic sur « ${libelle} » (${site.nom})` });
             }
@@ -3163,6 +3225,15 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             if (sujet.genre === "ordonnance" && recherchePieces) {
               await db.from("documents").update({ temporaire: true, expire_le: new Date().toISOString() }).eq("id", cibleId).eq("owner_id", m.owner_id).then(() => null, () => null);
             }
+            // Recherche de pièces : une facture ou un accord nommé est gardé pour de bon ; le reste reste temporaire
+            if (recherchePieces) {
+              nommesIci.add(cibleId);
+              if (sujet.genre === "facture" || sujet.genre === "accord_pec") {
+                await db.from("documents").update({ temporaire: false, expire_le: null }).eq("id", cibleId).eq("owner_id", m.owner_id).then(() => null, () => null);
+              }
+              if (sujet.genre === "facture" || sujet.genre === "accord_pec" || sujet.genre === "ordonnance") piecesGardees.add(cibleId);
+              else piecesGardees.delete(cibleId);
+            }
             if (!nouveau) { texte = `Le document garde son nom « ${cible.nom} ».`; break; }
             journal.push({ t: new Date().toISOString(), texte: `Document renommé : « ${nouveau} »` });
             // Le fichier joignable prend le même nom (la pièce jointe partira sous ce nom)
@@ -3273,6 +3344,15 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
           }
           case "terminer_mission": {
             const f = a.input as unknown as Fin;
+            // Recherche de pièces : chaque fichier ouvert est nommé avant la fin (une fois rappelé), sinon il n'est pas gardé
+            const sansNom = recherchePieces ? [...temporairesIci].filter((id) => !nommesIci.has(id)) : [];
+            if (sansNom.length && !rappelNommage) {
+              rappelNommage = true;
+              erreur = true;
+              texte = `Pas encore terminé : dis ce qu'est chaque document ouvert, avec nommer_document (« autre » s'il n'est pas une pièce cherchée) : ` +
+                `${sansNom.map((id) => `« ${rangesIci.get(id)?.nom ?? id} »`).join(", ")}. Un document non nommé n'est pas gardé. Puis rappelle terminer_mission.`;
+              break;
+            }
             // Toujours récupérer les documents de la plateforme (accord, refus, accusé…)
             if (pecAvecDocument && f.succes && telecharges.length === 0 && !rappelDocument && !sansEnvoi && !refus.length) {
               rappelDocument = true;
@@ -3493,6 +3573,18 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       ...(aVous.length ? { a_vous: aVous.map((r) => r.verdict.operation) } : {}),
       ...(apprises.length ? { apprentissage_site: apprises } : {}),
     };
+    // Recherche de pièces : les fichiers du logiciel ouverts par cette exécution qui ne sont pas une pièce cherchée
+    // (facture, accord, ordonnance nommés) sont supprimés : rien d'autre n'est hébergé
+    if (recherchePieces && !demo) {
+      for (const id of [...temporairesIci].filter((x) => !piecesGardees.has(x))) {
+        const { data: d } = await db.from("documents").select("id, chemin").eq("id", id).eq("owner_id", m.owner_id).eq("temporaire", true).maybeSingle();
+        if (!d) continue;
+        await db.storage.from("documents").remove([String(d.chemin)]).catch(() => null);
+        await db.from("documents").delete().eq("id", id).eq("owner_id", m.owner_id).eq("temporaire", true).then(() => null, () => null);
+        const i = telecharges.indexOf(id);
+        if (i >= 0) telecharges.splice(i, 1);
+      }
+    }
     await db.from("missions").update({
       // Mesures (compteurs seulement) : tours, modèles utilisés, escalades, lectures évitées, captures
       statut,

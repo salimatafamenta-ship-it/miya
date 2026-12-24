@@ -11,8 +11,8 @@ import {
   construireChaine, lendemain, regleDeLaLigne,
   type BlocChaine, type DossierChaine, type FichePortail, type PecLue, type PieceVue, type PreparationMagasin,
 } from "./facturer-chaine";
-import { preparationDuMagasin, statutDeRecherche, TYPE_RECHERCHE_PIECES } from "./pieces-preparation";
-import { ecrireDateDepot, retirerDateDepot } from "./date-depot";
+import { preparationDuMagasin, statutDeRecherche, TYPE_RECHERCHE_PIECES, type RecherchePieces, lireRecherche } from "./pieces-preparation";
+import { corrigerDateDepot, dateDepotTapee } from "./date-depot";
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 const texte = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -66,15 +66,45 @@ export async function contextePreparation(db: SupabaseClient, ownerId: string): 
   } catch { return { lecture: false, logiciel: null, demo: true }; }
 }
 
-/** Les missions de recherche de pièces de ces dossiers (magasin `ownerId`), avec leur statut lu par statutDeRecherche. */
-export async function missionsDeRecherche(db: SupabaseClient, ownerId: string, dossierIds: readonly string[]): Promise<{ id: string; dossier_id: string; statut: string; creee: string }[]> {
-  const sortie: { id: string; dossier_id: string; statut: string; creee: string }[] = [];
+/** Une mission de recherche de pièces lue : son statut lu par statutDeRecherche, et son statut en base (`brut`). */
+export type MissionRecherche = { id: string; dossier_id: string; statut: string; brut: string; creee: string; donnees: unknown };
+/**
+ * Les missions de recherche de pièces de ces dossiers (magasin `ownerId`). null si une lecture échoue : rien ne se
+ * conclut alors (une recherche qui tourne n'est jamais notée finie ou en échec sur la foi d'une lecture ratée).
+ */
+export async function missionsDeRecherche(db: SupabaseClient, ownerId: string, dossierIds: readonly string[]): Promise<MissionRecherche[] | null> {
+  const sortie: MissionRecherche[] = [];
   for (let i = 0; i < dossierIds.length; i += 200) {
     const { data, error } = await db.from("missions").select("id, dossier_id, statut, donnees, created_at")
       .eq("owner_id", ownerId).eq("type", TYPE_RECHERCHE_PIECES).in("dossier_id", dossierIds.slice(i, i + 200));
-    if (error) continue;
+    if (error) return null;
     for (const m of (data ?? []) as { id: string; dossier_id: string; statut: string; donnees?: unknown; created_at?: string }[]) {
-      sortie.push({ id: m.id, dossier_id: m.dossier_id, statut: statutDeRecherche(m), creee: String(m.created_at ?? "") });
+      sortie.push({ id: m.id, dossier_id: m.dossier_id, statut: statutDeRecherche(m), brut: String(m.statut ?? ""), creee: String(m.created_at ?? ""), donnees: m.donnees ?? null });
+    }
+  }
+  return sortie;
+}
+
+/** Les documents rangés par une recherche de pièces finie (donnees.recherche_robot.rangees). */
+const rangeesDeLaRecherche = (donnees: unknown): string[] => {
+  const r = (donnees && typeof donnees === "object" ? (donnees as { recherche_robot?: { rangees?: unknown } }).recherche_robot : null)?.rangees;
+  return Array.isArray(r) ? r.filter((x): x is string => typeof x === "string") : [];
+};
+
+/**
+ * Les pièces déjà cherchées dans chaque dossier (magasin `ownerId`), toutes factures du dossier réunies, même celles
+ * déjà déposées : « jamais deux recherches pour le même manque » vaut pour le dossier, pas pour une seule facture.
+ * null si une lecture échoue (aucune recherche ne part alors : elle pourrait refaire celle d'une autre facture).
+ */
+export async function recherchesDesDossiers(db: SupabaseClient, ownerId: string, dossierIds: readonly string[]): Promise<Record<string, RecherchePieces[]> | null> {
+  const sortie: Record<string, RecherchePieces[]> = {};
+  for (let i = 0; i < dossierIds.length; i += 200) {
+    const { data, error } = await db.from("factures").select("dossier_id, recherche:details->recherche_pieces")
+      .eq("owner_id", ownerId).in("dossier_id", dossierIds.slice(i, i + 200));
+    if (error) return null;
+    for (const f of (data ?? []) as { dossier_id: string | null; recherche?: unknown }[]) {
+      const r = f.dossier_id ? lireRecherche({ recherche_pieces: f.recherche }) : null;
+      if (r && f.dossier_id) (sortie[f.dossier_id] ??= []).push(r);
     }
   }
   return sortie;
@@ -89,7 +119,11 @@ export async function missionsDeRecherche(db: SupabaseClient, ownerId: string, d
 export async function lireChaine(db: SupabaseClient, ownerId: string, aujourdhui = jourParis(new Date()), o: { liens?: boolean } = {}): Promise<{
   blocs: BlocAvecLiens[]; documentsLus: boolean; fichesLues: boolean;
   /** Ce que Miya peut faire pour les pièces, et les missions de recherche lues (pour la préparation en arrière-plan). */
-  preparation: Omit<PreparationMagasin, "missions"> & { demo: boolean; missions: { id: string; dossier_id: string; statut: string; creee: string }[] };
+  preparation: Omit<PreparationMagasin, "missions" | "recherches"> & {
+    demo: boolean; missions: MissionRecherche[]; missionsLues: boolean; recherches: Readonly<Record<string, RecherchePieces[]>>;
+    /** false : les recherches des autres factures des dossiers n'ont pas pu être lues (aucune nouvelle recherche). */
+    recherchesLues: boolean;
+  };
 } | null> {
   const { data: factures, error } = await db.from("factures")
     .select("id, dossier_id, numero, statut, date_emission, montant_ttc, part_mutuelle, client_nom, details")
@@ -112,17 +146,21 @@ export async function lireChaine(db: SupabaseClient, ownerId: string, aujourdhui
     dossiers.push(...((d.data ?? []) as DossierChaine[]));
     if (!p.error) pecs.push(...((p.data ?? []) as PecLue[]));
   }
-  const [documents, champs, fiches, contexte, missions] = await Promise.all([
+  const [documents, champs, fiches, contexte, missionsLues, recherchesLues] = await Promise.all([
     ids.length ? documentsDesDossiers(db, ownerId, ids).catch(() => null) : Promise.resolve([]),
     champsActifs(db).catch(() => []),
     chargerFichesPortail(db),
     contextePreparation(db, ownerId),
-    ids.length ? missionsDeRecherche(db, ownerId, ids).catch(() => []) : Promise.resolve([]),
+    ids.length ? missionsDeRecherche(db, ownerId, ids).catch(() => null) : Promise.resolve([]),
+    ids.length ? recherchesDesDossiers(db, ownerId, ids).catch(() => null) : Promise.resolve({}),
   ]);
+  const missions = missionsLues ?? [];
+  const recherches = recherchesLues ?? {};
   const blocs = construireChaine({
     factures: lues, dossiers, documents: documents ?? [], pecs, aujourdhui,
     champs: champs.map((c) => ({ cle: c.cle, nom: c.nom, type: c.type })), fiches: fiches ?? [],
-    preparation: { lecture: contexte.lecture, logiciel: contexte.logiciel, missions: Object.fromEntries(missions.map((m) => [m.id, m.statut])) },
+    preparation: { lecture: contexte.lecture, logiciel: contexte.logiciel, missions: Object.fromEntries(missions.map((m) => [m.id, m.statut])),
+      missionsLues: !!missionsLues, recherches, rangees: missions.flatMap((m) => rangeesDeLaRecherche(m.donnees)) },
   });
   // Sans liens (préparation en arrière-plan) : aucune demande au stockage
   const liens = o.liens === false ? new Map<string, string>()
@@ -136,7 +174,7 @@ export async function lireChaine(db: SupabaseClient, ownerId: string, aujourdhui
       verifications: documents ? l.verifications : [],
       pieces: l.pieces.map((p) => ({ ...p, lien: p.document && liens.has(p.document.chemin) ? lienDeTelechargement(liens.get(p.document.chemin)!, p.document.nom) : null })) };
   }) }));
-  return { blocs: avecLiens, documentsLus: !!documents, fichesLues: !!fiches, preparation: { ...contexte, missions } };
+  return { blocs: avecLiens, documentsLus: !!documents, fichesLues: !!fiches, preparation: { ...contexte, missions, missionsLues: !!missionsLues, recherches, recherchesLues: !!recherchesLues } };
 }
 
 // ---------------------------------------------------------------------------
@@ -149,7 +187,7 @@ const MARQUE = /^[a-zA-Z0-9-]{8,64}$/;
 const ANNULATION_MAX_MS = 10 * 60 * 1000;
 
 /** Le délai de paiement réglé dans la fiche du portail de cette facture, ou null (le repli de 30 jours s'applique). */
-async function delaiDeLaFiche(db: SupabaseClient, details: unknown): Promise<number | null> {
+export async function delaiDeLaFiche(db: SupabaseClient, details: unknown): Promise<number | null> {
   const plateforme = plateformeAFacturer({ statut: "emise", details });
   if (!plateforme) return null;
   const fiches = await chargerFichesPortail(db);
@@ -181,9 +219,10 @@ export async function enregistrerEnvoiFacture(db: SupabaseClient, ownerId: strin
   if (!faite?.length) return { ok: false, message: "La facture n’a pas pu être mise à jour : rechargez la page pour voir son état." };
   await db.from("observations").insert({ owner_id: ownerId, dossier_id: o.dossierId, auteur: "ia", agent_id: "robot",
     texte: noteEnvoi(String(f.numero), o.date, f.details) });
-  // La date du dépôt (ou de l'envoi) dans la fiche du dossier, « Date de dépôt / d'envoi » (lib/date-depot.ts). Le
-  // suivi du paiement part de la date enregistrée sur la facture ci-dessus : ce champ ne le change pas
-  await ecrireDateDepot(db, ownerId, o.dossierId, o.date).catch(() => false);
+  // La date du dépôt (ou de l'envoi) est celle enregistrée ci-dessus sur la facture : le champ « Date de dépôt /
+  // d'envoi » de la fiche la reprend (lib/date-depot.ts), rien n'est recopié dans le dossier
+  // Une recherche de pièces pour cette facture encore dans la file : devenue inutile, elle ne part pas
+  if (surPortail) await annulerRecherchesEnFile(db, ownerId, o.dossierId, o.factureId).catch(() => 0);
   const reglees = await reglerMissionsFacturation(db, ownerId, o.dossierId).catch(() => 0);
   // Une mission réglée par ce clic : « Annuler » ne remettrait pas tout comme avant, il n'est plus proposé
   if (marque && reglees > 0) {
@@ -213,13 +252,41 @@ export async function annulerEnvoiPortail(db: SupabaseClient, ownerId: string, o
   const { data: faite } = await db.from("factures").update({ details: { ...reste, envoi_mutuelle: "a_faire" }, echeance: clic.echeance_avant ?? null })
     .eq("id", o.factureId).eq("owner_id", ownerId).eq("details->>envoi_mutuelle", "envoyee").eq("details->facture_portail->>marque", o.marque).select("id");
   if (!faite?.length) return { ok: false, message: "Ce « Facturé » ne peut plus être annulé ici : rechargez la page." };
-  // La date de dépôt écrite par ce clic quitte la fiche du dossier (si l'opticien ne l'a pas changée depuis)
-  const date = texte(_le);
-  if (date) await retirerDateDepot(db, ownerId, o.dossierId, date, o.factureId).catch(() => false);
+  // La date de dépôt n'était que sur la facture : la fiche du dossier reprend d'elle-même celle d'une autre facture
+  // partie, ou rien (une date tapée par l'opticien n'a jamais été touchée)
   const plateforme = plateformeAFacturer({ statut: f.statut as string, details: { ...reste, envoi_mutuelle: "a_faire" } }) ?? "la plateforme";
   await db.from("observations").insert({ owner_id: ownerId, dossier_id: o.dossierId, auteur: "ia", agent_id: "robot",
     texte: `« Facturé sur ${plateforme} » annulé par l’opticien : la facture n°${f.numero} est de nouveau à facturer sur ${plateforme}.` });
   return { ok: true, message: "Annulé : la facture est de nouveau à faire." };
+}
+
+/**
+ * « Facturé sur X » : les recherches de pièces de cette facture encore dans la file (pas commencées) sont annulées, avec
+ * une note dans la conversation. Une recherche déjà commencée finit sa lecture (lecture seule). Rend le nombre annulé.
+ */
+async function annulerRecherchesEnFile(db: SupabaseClient, ownerId: string, dossierId: string, factureId: string): Promise<number> {
+  const { data } = await db.from("missions").update({ statut: "annulee", updated_at: new Date().toISOString() })
+    .eq("owner_id", ownerId).eq("dossier_id", dossierId).eq("type", TYPE_RECHERCHE_PIECES).eq("statut", "en_attente")
+    .eq("donnees->>facture_id", factureId).select("id");
+  const n = data?.length ?? 0;
+  if (n) {
+    await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot",
+      texte: "Facture déposée : la recherche des pièces dans le logiciel, pas encore commencée, est annulée." });
+  }
+  return n;
+}
+
+/**
+ * La date de dépôt tapée par l'opticien dans la fiche du dossier (champ « Date de dépôt / d'envoi ») : reportée sur la
+ * facture partie le plus récemment, sa date de dépôt et son échéance (corrigerDateDepot, lib/date-depot.ts), puis la
+ * fiche reprend la date de la facture. Appelée par la page du dossier avant de lire le dossier (comme
+ * confirmerFacturesEmises). Rend le message, ou null s'il n'y a rien à reporter.
+ */
+export async function reporterDateDepotTapee(db: SupabaseClient, ownerId: string, dossierId: string, aujourdhui = jourParis(new Date())) {
+  const { data: d } = await db.from("dossiers").select("champs").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
+  const date = d ? dateDepotTapee(d.champs) : null;
+  if (!date) return null;
+  return corrigerDateDepot(db, ownerId, dossierId, date, { aujourdhui, delaiDe: (details) => delaiDeLaFiche(db, details) });
 }
 
 /**

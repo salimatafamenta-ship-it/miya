@@ -18,6 +18,10 @@
  * 5. SITE OUVERT EN ROUTE : la mission n'a que le logiciel ; Miya ouvre elle-même le portail du magasin (sans rien
  *    demander), et y garde exactement les garde-fous d'un site présent dès le départ (portail, réglages du magasin,
  *    « préparer sans envoyer »), sans messagerie ni accès « Je ne l'utilise pas ».
+ * 7. RECHERCHE DE PIÈCES (recuperer_pieces) : sur un logiciel fictif, le robot n'a que la LECTURE : tout bouton qui écrit
+ *    (Enregistrer, Valider, Supprimer, Modifier, Créer, Nouvelle facture, Envoyer, « OK » d'une télétransmission…), une
+ *    case, une saisie ou la touche Entrée hors de la barre de recherche, un glisser et toute page hors du logiciel sont
+ *    refusés ; ouvrir, aperçu, télécharger, rechercher, fermer et se connecter restent permis.
  * 6. CHEMIN DE CONNEXION : site réglé « Passer par une recherche Google » (scripts/banc/chemin-connexion.ts) : l'onglet
  *    s'ouvre sur la recherche (fictive), jamais sur l'adresse enregistrée ; sur une annonce (autre domaine), la saisie du
  *    compte est refusée ; sur le résultat officiel, elle passe. Réglage vide : comme avant.
@@ -42,6 +46,9 @@ import type { ReglePortail } from "../../lib/facturation-portail";
 import { choisirVersion, type VersionAction } from "../../lib/versions-action";
 import { sitesNonAppris } from "../../lib/sites-dossier";
 import { cheminDeConnexion } from "./chemin-connexion";
+import { champActif, champDeLaReference, horsDesSites, refusLectureSeule } from "../../lib/pieces-lecture-seule";
+import { donneesRecherche, messageLectureSeule, TYPE_RECHERCHE_PIECES } from "../../lib/pieces-preparation";
+import { regleDeMission } from "../../lib/facturation-portail";
 
 // Hypothèses (affichées dans le rapport) : à remplacer par les valeurs réelles du banc payant
 const H = {
@@ -414,6 +421,64 @@ async function gardeFous(): Promise<boolean> {
       && decisionOuvrirSite({ cible: logicielMission, mission: sitesMission, ownerId: MAGASIN, messagerie: false, reglePortail: regleSansRobot }).action === "ouvrir",
       "portail qui n'accepte pas les robots → ouvrir_site refusé (même parmi les sites de la mission), le logiciel s'ouvre");
     await route.close();
+
+    console.log("\nRecherche de pièces (recuperer_pieces) : LECTURE SEULE dans le logiciel, bouton par bouton, saisie par saisie, touche par touche");
+    const lecture = await navigateur.newPage({ viewport: { width: 1280, height: 800 } });
+    // Les données que le site écrit pour cette mission : même un robot d'avant refuse tout geste qui engage
+    const donneesRecherchePieces = donneesRecherche({ factureId: "fa-essai", pieces: [{ cle: "ordonnance:lunettes", libelle: "Ordonnance lunettes", genre: "Ordonnance" }],
+      portail: "Portail Essai", logiciel: "Logiciel Essai" });
+    const venteRecherche = autorisationsDeLaVente(donneesRecherchePieces);
+    /** Ce que fait le robot à jour avant un clic (garde, worker/robot.ts), puis ce que fait un robot d'avant (réglages de la vente). */
+    const jugerLecture = async (el: ReturnType<Page["locator"]>, o: { ligne?: boolean } = {}) => {
+      const cible = await cibleElement(el);
+      const champ = await champDeLaReference(el);
+      const geste = gesteEngageant({ ...cible, typeSite: "logiciel", typeMission: TYPE_RECHERCHE_PIECES, titreMission: "Récupérer les pièces pour le dépôt sur Portail Essai — TEST Client" });
+      const aJour = refusLectureSeule({ outil: "clic", libelle: cible.libelle, ecran: cible.ecran, connexion: cible.connexion, ligne: o.ligne ?? cible.ligne, champ })
+        ?? (geste ? messageLectureSeule(cible.libelle) : null);
+      const avant = deciderGeste(geste, { parametres: { auto: { facture: "auto", teletransmission: "auto" } }, autonomie: "totale", vente: venteRecherche }).action;
+      return { refuse: !!aJour, avant };
+    };
+    await lecture.goto(`${url}/logiciel-connexion`);
+    verifier(refusLectureSeule({ outil: "saisie", champ: await champDeLaReference(lecture.locator("[name=identifiant]")) }) === null
+      && refusLectureSeule({ outil: "saisie", champ: await champDeLaReference(lecture.locator("[name=mot_de_passe]")) }) === null
+      && !(await jugerLecture(lecture.getByRole("button", { name: "Se connecter", exact: true }))).refuse,
+    "connexion au logiciel : identifiant, mot de passe et « Se connecter » permis");
+    await lecture.goto(`${url}/logiciel-fiche`);
+    for (const nom of ["Enregistrer", "Valider", "Supprimer", "Modifier", "Sauvegarder", "Créer", "Nouvelle facture", "Envoyer", "Envoyer par mail", "Facturer", "Supprimer le document"]) {
+      verifier((await jugerLecture(lecture.getByRole("button", { name: nom, exact: true }))).refuse, `fiche client → « ${nom} » : refusé avant d'être cliqué`);
+    }
+    const ok = await jugerLecture(lecture.getByRole("dialog").getByRole("button", { name: "OK", exact: true }));
+    verifier(ok.refuse && ok.avant === "refuser", "fenêtre « Télétransmission de la facture » → « OK » : refusé (robot à jour) et refusé aussi par un robot d'avant (« jamais » écrit par le site)");
+    verifier((await jugerLecture(lecture.getByRole("button", { name: "Facturer", exact: true }))).avant === "refuser", "« Facturer » : refusé aussi par un robot d'avant, même si le magasin laisse Miya facturer");
+    verifier((await jugerLecture(lecture.locator("[name=consentement]"))).refuse, "case « Consentement » : refusée (cocher change la fiche)");
+    for (const nom of ["Rechercher", "Aperçu", "Télécharger", "Fermer"]) {
+      verifier(!(await jugerLecture(lecture.getByRole("button", { name: nom, exact: true }))).refuse, `fiche client → « ${nom} » : permis (lecture)`);
+    }
+    verifier(!(await jugerLecture(lecture.locator("form").getByRole("button", { name: "Annuler", exact: true }))).refuse, "« Annuler » seul (ferme une fenêtre) : permis");
+    for (const nom of ["Documents scannés", "Facture Client", "Ordonnance du 12/01/2027"]) {
+      verifier(!(await jugerLecture(lecture.getByRole("link", { name: nom, exact: true }), { ligne: nom.startsWith("Ordonnance") })).refuse, `lien « ${nom} » : permis (ouvrir, lire)`);
+    }
+    // Saisies et touche Entrée : seulement dans la barre de recherche (la page entière est un seul formulaire)
+    verifier(refusLectureSeule({ outil: "saisie", champ: await champDeLaReference(lecture.locator("[name=q]")) }) === null, "barre « Rechercher un client » : saisie permise");
+    await lecture.focus("[name=q]");
+    verifier(refusLectureSeule({ outil: "touche", touche: "Return", champ: await champActif(lecture) }) === null, "touche Entrée dans la barre de recherche : permise");
+    for (const nom of ["nom", "prenom", "telephone"]) {
+      verifier(!!refusLectureSeule({ outil: "saisie", champ: await champDeLaReference(lecture.locator(`[name=${nom}]`)) }), `champ « ${nom} » de la fiche : saisie (remplir) refusée`);
+    }
+    await lecture.focus("[name=nom]");
+    verifier(!!refusLectureSeule({ outil: "touche", touche: "Return", champ: await champActif(lecture) }), "touche Entrée dans un champ de la fiche : refusée");
+    verifier(!!refusLectureSeule({ outil: "touche", touche: "ctrl+s", champ: await champActif(lecture) }) && refusLectureSeule({ outil: "touche", touche: "Tab", champ: await champActif(lecture) }) === null,
+      "Ctrl+S refusé, Tab permis");
+    verifier(!!refusLectureSeule({ outil: "glisser" }), "glisser-déposer : refusé");
+    // Une page qui n'est pas un site de la mission (portail ouvert par un lien) : aucune action
+    const hoteLogiciel = new URL(url).hostname;
+    verifier(horsDesSites("https://portail-essai.exemple.test/factures", [hoteLogiciel]) && !horsDesSites(`${url}/logiciel-fiche`, [hoteLogiciel]),
+      "page du portail ouverte par un lien : hors des sites de la mission, rien n'y est fait ; le logiciel reste utilisable");
+    const regleRecherche = regleDeMission(donneesRecherchePieces, "");
+    verifier(!!regleRecherche?.sans_portail && !!actionSurPortailSansRobot({ reglePortail: regleRecherche, outil: "left_click", site: { nom: "Logiciel Essai", type: "logiciel" },
+      pageUrl: "https://www.portailessai.exemple.test/" }),
+    "robot d'avant : le portail de la mission est « sans robots » (écrit par le site), toute action y est refusée");
+    await lecture.close();
   } finally {
     await navigateur.close();
     serveur.close();

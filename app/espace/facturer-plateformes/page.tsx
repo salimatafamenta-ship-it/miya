@@ -69,7 +69,7 @@ export default async function FacturerPlateformes() {
           {!chaine.fichesLues && <p className="notice attention pas-imprime" role="status">
             <span className="notice-texte">Les fiches des plateformes n’ont pas pu être lues : les portails sont « à vérifier » le temps de recharger la page.</span>
           </p>}
-          <ListeChaine blocs={blocs} aujourdhui={aujourdhui} sites={sites} />
+          <ListeChaine blocs={blocs} sites={sites} />
           <p className="muted pas-imprime fp-aide">Un clic sur une pièce la télécharge sous son nom (liens valables 30 minutes : rechargez la page au-delà).
             Rond en pointillé : la pièce n’est pas encore dans le dossier ; la note sous la ligne dit où en est Miya. « Facturé sur … » note le dépôt d’aujourd’hui
             dans le dossier ; le suivi du paiement part de ce jour.</p>

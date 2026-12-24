@@ -127,7 +127,8 @@
 .facturer-plateformes .fp-message.forte svg { color: var(--err); }
 .facturer-plateformes .fp-message.manque svg { color: var(--warn); }
 .facturer-plateformes .fp-message.miya svg { color: var(--muted); }
-.facturer-plateformes .fp-message-texte { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Deux lignes au plus (toutes les raisons restent lisibles, même sans survol sur un écran tactile) */
+.facturer-plateformes .fp-message-texte { flex: 0 1 auto; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
 .facturer-plateformes .fp-raison-miya { color: var(--muted); }
 .facturer-plateformes .fp-message .fp-lien { flex: none; }
 .facturer-plateformes .fp-erreur { grid-column: 1 / -1; margin: 0; font-size: 13.5px; }
@@ -169,6 +170,12 @@
 .facturer-plateformes .fp-fin { align-items: flex-start; }
 
 /* ---------------------------------------------------------------- Téléphone et petites fenêtres */
+/* Écrans de 901 à 1399 px : la ligne reste fine (pastilles sur une rangée, rien de coupé) ; le bouton dit « Facturé »
+   (le portail est le titre du bloc ; « sur X » reste lu par le lecteur d'écran) */
+@media (min-width: 901px) and (max-width: 1399px) {
+  .facturer-plateformes .fp-facture-sur { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .facturer-plateformes .fp-ligne { gap: 2px 12px; padding: 8px 16px; }
+}
 @media (max-width: 900px) {
   .facturer-plateformes .fp-bloc-tete { grid-template-columns: 1fr; padding: 16px; }
   .facturer-plateformes .fp-bloc-actions { justify-content: flex-start; }
