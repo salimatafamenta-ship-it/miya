@@ -89,9 +89,14 @@ export default async function MutuellesCreateurPage() {
             {e.note && <><br /><span className="muted">{e.note}</span></>}
           </span>
           <span className="actions-ligne">
-            <form action={publierEntreeCommune.bind(null, genre, e.id, !e.publie)}>
-              <button className="btn secondaire petit">{e.publie ? <><EyeOff size={16} aria-hidden />Retirer</> : <><Eye size={16} aria-hidden />Publier</>}</button>
-            </form>
+            {e.publie
+              ? <BoutonConfirmer action={publierEntreeCommune.bind(null, genre, e.id, false)} className="btn secondaire petit"
+                  message={`Retirer « ${e.nom} » du catalogue ? Elle ne sera plus proposée aux magasins. Sa fiche est gardée : vous pourrez la publier à nouveau.`}>
+                  <EyeOff size={16} aria-hidden />Retirer
+                </BoutonConfirmer>
+              : <form action={publierEntreeCommune.bind(null, genre, e.id, true)}>
+                  <button className="btn secondaire petit"><Eye size={16} aria-hidden />Publier</button>
+                </form>}
             <BoutonConfirmer action={supprimerEntreeCommune.bind(null, genre, e.id)} className="btn fantome petit"
               message={`Supprimer « ${e.nom} » du catalogue commun ? Les accès des magasins reliés perdent seulement ce lien ; les règles ne la ciblent plus.`}>
               <Trash2 size={16} aria-hidden />Supprimer

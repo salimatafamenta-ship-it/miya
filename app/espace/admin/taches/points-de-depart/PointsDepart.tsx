@@ -75,6 +75,7 @@ function Gestion({ point, modifier, choisir }: { point: PointSaisi; modifier: ()
   const [pending, start] = useTransition();
   const [retour, setRetour] = useState<RetourGestion | null>(null);
   const [confirmer, setConfirmer] = useState(false);
+  const [confirmerRetrait, setConfirmerRetrait] = useState(false);
   const lancer = (f: () => Promise<RetourGestion>, suite?: (r: RetourGestion) => void) => start(async () => {
     setRetour(null);
     try { const r = await f(); setRetour(r); if (r.ok) suite?.(r); }
@@ -85,9 +86,18 @@ function Gestion({ point, modifier, choisir }: { point: PointSaisi; modifier: ()
       <div className="pt-boutons">
         <button type="button" className="btn primaire petit" onClick={modifier} disabled={pending}>Modifier</button>
         <button type="button" className="btn secondaire petit" disabled={pending} onClick={() => lancer(() => dupliquerPointDepart(point.id), (r) => r.id && choisir(r.id))}>Dupliquer</button>
-        <button type="button" className="btn secondaire petit" disabled={pending} onClick={() => lancer(() => retirerPointDepart(point.id, point.actif))}>{point.actif ? "Retirer" : "Remettre"}</button>
+        <button type="button" className="btn secondaire petit" disabled={pending} onClick={() => (point.actif ? setConfirmerRetrait(true) : lancer(() => retirerPointDepart(point.id, false)))}>{point.actif ? "Retirer" : "Remettre"}</button>
         {point.supprimable && !confirmer && <button type="button" className="btn secondaire petit pt-danger" disabled={pending} onClick={() => setConfirmer(true)}>Supprimer</button>}
       </div>
+      {confirmerRetrait && point.actif && (
+        <div className="pt-confirmer" role="alertdialog" aria-label="Confirmer le retrait">
+          <span>Retirer « {point.nom} » ? Il ne sera plus proposé pour les prochaines ventes, dans tous les magasins. Les dossiers déjà créés ne changent pas.</span>
+          <div className="pt-boutons">
+            <button type="button" className="btn primaire petit pt-danger" disabled={pending} onClick={() => { setConfirmerRetrait(false); lancer(() => retirerPointDepart(point.id, true)); }}>Oui, retirer</button>
+            <button type="button" className="btn secondaire petit" disabled={pending} onClick={() => setConfirmerRetrait(false)}>Annuler</button>
+          </div>
+        </div>
+      )}
       {confirmer && (
         <div className="pt-confirmer" role="alertdialog" aria-label="Confirmer la suppression">
           <span>Supprimer définitivement le brouillon « {point.nom} » ? Il n’a jamais servi à un dossier.</span>

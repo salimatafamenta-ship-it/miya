@@ -9,13 +9,11 @@ import {
   opChangerStatut, opCreerFacture, opGenererFacturesDuMois, opMarquerRetards, opModeDemo, opModifierAbonnement,
   opModifierParametres, opProlongerEssai, opStatuerFacture,
 } from "@/lib/pilotage-ops";
+import { nombreSaisi as nombre } from "@/lib/saisie-nombre";
 import { changerStatutProspect, importerProspects, lireListe, type StatutProspect } from "@/lib/marketing";
 
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
-const nombre = (s: string) => {
-  const n = Number(s.replace(/\s/g, "").replace(",", "."));
-  return Number.isFinite(n) ? n : null;
-};
+
 
 /** Pilotage : réservé au créateur de Miya (app_metadata.role = 'admin'). Client serveur sans RLS. */
 async function requireAdmin() {

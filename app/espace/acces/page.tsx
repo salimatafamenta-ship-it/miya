@@ -200,7 +200,7 @@ export default async function AccesPage({ searchParams }: { searchParams: Promis
           ))}
           {!liste.length && <p className="muted">Aucun site ne correspond.</p>}
           <div className="row between">
-            {!!liste.length && <button form="suppression-groupee" className="btn secondaire">Supprimer les sites cochés</button>}
+            {!!liste.length && <BoutonConfirmer formulaire="suppression-groupee" className="btn secondaire" message="Supprimer de vos accès tous les sites cochés ? Leurs identifiants et mots de passe enregistrés dans Miya seront effacés.">Supprimer les sites cochés</BoutonConfirmer>}
             {pages > 1 && (
               <span className="row">
                 {page > 1 && <Link href={lien({ page: String(page - 1) })} className="btn secondary"><ArrowLeft size={18} strokeWidth={1.75} aria-hidden />Précédents</Link>}

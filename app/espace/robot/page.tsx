@@ -1,3 +1,4 @@
+import { BoutonConfirmer } from "@/components/BoutonConfirmer";
 import { FormulaireActionProtegee } from "@/components/FormulaireActionProtegee";
 import { OngletsParametres } from "@/components/OngletsParametres";
 import { affecterMissionPoste, deconnecterPoste, demanderReconnexionPoste, modifierPoste, recupererMissionPoste } from "./actions-postes";
@@ -148,7 +149,7 @@ export default async function RobotPage() {
                       </select></label>
                     </FormulaireActionProtegee></details>}
                   <form action={demanderReconnexionPoste.bind(null, r.id)}><button className="btn secondaire petit">Reconnecter le compte Google</button></form>
-                  <form action={deconnecterPoste.bind(null, r.id)}><button className="btn fantome petit">Déconnecter ce PC</button></form>
+                  <BoutonConfirmer action={deconnecterPoste.bind(null, r.id)} className="btn fantome petit" message={`Déconnecter « ${r.nom} » ? Miya ne pourra plus travailler sur ce PC tant qu'il n'aura pas été jumelé à nouveau.`}>Déconnecter ce PC</BoutonConfirmer>
                 </span>
               </li>
             ); })}

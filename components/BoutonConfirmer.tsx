@@ -3,9 +3,12 @@
 import { unstable_rethrow } from "next/navigation";
 import { useId, useRef, useState, useTransition, type ReactNode } from "react";
 
-/** Confirmation accessible : dialogue natif, présentation Miya, action inchangée. */
-export function BoutonConfirmer({ action, message, children, className = "secondary", libelle }: {
-  action: () => Promise<void>; message: string; children: ReactNode;
+/**
+ * Confirmation accessible : dialogue natif, présentation Miya, action inchangée.
+ * Avec `formulaire` (identifiant d'un <form> de la page), « Confirmer » envoie ce formulaire au lieu d'appeler `action`.
+ */
+export function BoutonConfirmer({ action, formulaire, message, children, className = "secondary", libelle }: {
+  action?: () => Promise<unknown>; formulaire?: string; message: string; children: ReactNode;
   className?: string; libelle?: string;
 }) {
   const [pending, start] = useTransition();
@@ -30,6 +33,13 @@ export function BoutonConfirmer({ action, message, children, className = "second
 
   function confirmer() {
     if (verrou.current) return;
+    if (formulaire) {
+      dialog.current?.close();
+      const f = document.getElementById(formulaire);
+      if (f instanceof HTMLFormElement) f.requestSubmit();
+      return;
+    }
+    if (!action) return;
     verrou.current = true;
     setErreur("");
     start(async () => {

@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { appelerClaude, executerAgent } from "@/lib/agents/run";
 import { releverEmails } from "@/lib/mail";
 import { creerTache } from "@/lib/taches-ecriture";
+import { scanProuve } from "@/lib/scan-ordonnance";
 import { TRANSMISSION_PORTAIL_OPTICIEN } from "@/lib/facture-logiciel";
 import { chargerFacturationPortail } from "@/lib/cartes-plateformes";
 import { chargerFichesPortail } from "@/lib/facturer-chaine-serveur";
@@ -145,8 +146,6 @@ de naissance, montant d'un cas précis). Ne répète pas une leçon déjà exist
  * Ordonnances que le robot n'a pas pu mettre dans les scans du logiciel du magasin :
  * Miya les garde 5 jours, prévient l'opticien (tâche « à scanner avant le JJ/MM »), puis les supprime.
  */
-// Compte rendu du robot qui dit que le scan de l'ordonnance n'a pas pu être fait
-const SCAN_RATE = /(scan|numéris)[^.]{0,60}(pas|impossible|échou|non fait)|(pas pu|impossible|n'ai pas|échec)[^.]{0,60}(scan|numéris)/i;
 
 /** Le délai de conservation habituel d'une ordonnance temporaire (jours), celui de la tâche « à scanner avant le … ». */
 const JOURS_CONSERVATION = 5;
@@ -229,12 +228,12 @@ export async function ordonnancesTemporaires(admin: SupabaseClient) {
   for (const d of docs) {
     const { data: missions } = await admin.from("missions").select("type, statut, resultat")
       .eq("owner_id", d.owner_id).contains("document_ids", [d.id]);
-    // Une mission de vente terminée a fait l'étape « Scan » ; l'archivage terminé est géré par le robot
+    // Une mission de vente terminée n'est plus « en cours » ; l'archivage terminé est géré par le robot
     const venteFinie = (x: { type: string; statut: string }) => x.statut === "terminee" && x.type !== "archiver_document";
     const enCours = (missions ?? []).some((x) => !ECHECS.includes(x.statut as string) && !venteFinie(x));
     if (enCours) continue;
-    const scannee = (missions ?? []).some((x) => venteFinie(x)
-      && !SCAN_RATE.test(String((x.resultat as { resume?: string } | null)?.resume ?? "")));
+    // Supprimée seulement si un compte rendu dit que le scan est fait ; sinon gardée 5 jours, l'opticien est prévenu
+    const scannee = (missions ?? []).some((x) => venteFinie(x) && scanProuve((x.resultat as { resume?: string } | null)?.resume));
     if (scannee) {
       // Facture encore à facturer sur un portail qui demande l'ordonnance : gardée jusqu'au clic « Facturé sur X »
       if (garderEtape1(d)) continue;

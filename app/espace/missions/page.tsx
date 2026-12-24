@@ -1,3 +1,4 @@
+import { BoutonConfirmer } from "@/components/BoutonConfirmer";
 import { ListePaginee } from "@/components/ListePaginee";
 import { sansEmoji } from "@/lib/affichage-texte";
 import Link from "next/link";
@@ -141,11 +142,9 @@ export default async function MissionsPage({ searchParams }: { searchParams: Pro
                           <button className={`btn ${reglee ? "fantome" : "secondaire"}`}><Play size={18} strokeWidth={1.75} aria-hidden />{m.statut === "a_valider" ? ((m.donnees as { tache?: { en_attente?: boolean } } | null)?.tache?.en_attente ? "Lancer" : "Valider et lancer") : m.statut === "pause_budget" || enPause ? "Reprendre" : "Relancer"}</button>
                         </form>
                       )}
-                      <form action={annulerMission.bind(null, m.id)}>
-                        <button className="btn fantome">
-                          {m.statut === "en_cours" || m.statut === "prise_en_main" || enPause ? "Arrêter" : "Supprimer"}
-                        </button>
-                      </form>
+                      {m.statut === "en_cours" || m.statut === "prise_en_main" || enPause
+                        ? <BoutonConfirmer action={annulerMission.bind(null, m.id)} className="btn fantome" message={`Arrêter la mission « ${m.titre} » ? Miya s'arrête là ; le journal de la mission reste lisible.`}>Arrêter</BoutonConfirmer>
+                        : <BoutonConfirmer action={annulerMission.bind(null, m.id)} className="btn fantome" message={`Supprimer la mission « ${m.titre} » ? Son journal et sa capture d'écran seront effacés.`}>Supprimer</BoutonConfirmer>}
                       {m.dossier_id && <Link href={`/espace/dossiers/${m.dossier_id}`} className="btn fantome"><FolderOpen size={18} strokeWidth={1.75} aria-hidden />Voir le dossier</Link>}
                     </div>
                     {captures.get(m.id) && <img src={captures.get(m.id)} alt="Capture finale de la mission" className="capture-mission" />}

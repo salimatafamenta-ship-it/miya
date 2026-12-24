@@ -4,12 +4,13 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { adminDb } from "@/lib/pilotage";
 import { requireUser } from "@/lib/supabase/server";
+import { nombreSaisi } from "@/lib/saisie-nombre";
 import { routageValide } from "@/lib/ia/routeur";
 
 const CATEGORIES = ["simple", "standard", "complexe", "decouverte"] as const;
 const montant = (v: FormDataEntryValue | null, min = 0, max = 10_000) => {
-  const n = Number(String(v ?? "").replace(/\s/g, "").replace(",", "."));
-  return Number.isFinite(n) && n >= min && n <= max ? Math.round(n * 10_000) / 10_000 : null;
+  const n = nombreSaisi(String(v ?? ""));
+  return n !== null && n >= min && n <= max ? Math.round(n * 10_000) / 10_000 : null;
 };
 
 /** Réglages du budget IA : enveloppe de campagne, plafonds par catégorie, catégorie de chaque opération. */

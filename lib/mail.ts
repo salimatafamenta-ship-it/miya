@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { dechiffrer } from "@/lib/crypto";
 import { conserverFichiers, executerAgent, type Fichier } from "@/lib/agents/run";
 import { creerTache } from "@/lib/taches-ecriture";
+import { emailNonLu, tacheEmailNonLu } from "@/lib/email-non-lu";
 
 const MAX_PAR_RELEVE = 20;
 const TYPES_PJ = ["application/pdf", "image/jpeg", "image/png", "image/webp", "image/gif"];
@@ -74,11 +75,20 @@ export async function releverEmails(ownerId: string): Promise<number> {
       .filter((f) => TYPES_PJ.includes(f.type) && Buffer.byteLength(f.base64, "base64") <= TAILLE_MAX_PJ)
       .slice(0, 3);
 
+    // Une analyse qui plante compte comme un échec : l'email est rangé « non lu », la relève continue
     const res = await executerAgent(admin, ownerId, "courrier", {
       texte: `De : ${expediteur}\nObjet : ${mail.subject ?? ""}\nDate : ${mail.date?.toISOString() ?? ""}\n` +
         `Pièces jointes : ${pieces.map((p) => p.nom).join(", ") || "aucune"}\n\n${contenu}`,
-    }, fichiers, { conserver: false });
-    if (!res.ok) continue;
+    }, fichiers, { conserver: false }).catch(() => ({ ok: false as const }));
+    if (!res.ok) {
+      // Analyse impossible : l'email est quand même rangé « à traiter » avec une tâche, jamais perdu. Un email déjà
+      // rangé (même message_id) n'est pas touché.
+      const { data: garde } = await admin.from("emails").upsert(emailNonLu({
+        ownerId, messageId, expediteur, sujet: mail.subject ?? "", recuLe: mail.date?.toISOString() ?? null, contenu,
+      }), { onConflict: "owner_id,message_id", ignoreDuplicates: true }).select("id").maybeSingle();
+      if (garde) await creerTache(admin, ownerId, tacheEmailNonLu({ expediteur, sujet: mail.subject ?? "", emailId: garde.id as string }));
+      continue;
+    }
     // Pièces jointes conservées, sauf si l'email contient une ordonnance (jamais hébergée)
     const ordonnance = (res.output as { contient_ordonnance?: boolean }).contient_ordonnance === true;
     if (pieces.length && !ordonnance) await conserverFichiers(admin, ownerId, res.dossierId, pieces, "email");
