@@ -1,0 +1,12 @@
+/* Dossier lentilles « En attente de facturation des lunettes » (fiche du dossier) */
+.attente-lunettes { align-items: flex-start; flex-wrap: wrap; }
+.attente-lunettes-texte { display: flex; flex-direction: column; gap: 6px; flex: 1 1 280px; min-width: 0; }
+.attente-lunettes-texte > * { overflow-wrap: anywhere; }
+.attente-lunettes-lien { display: inline-flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%; }
+.attente-lunettes-boutons { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+.attente-lunettes-form { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.attente-lunettes-form .action-protegee-champs { border: 0; margin: 0; padding: 0; min-width: 0; }
+@media (max-width: 600px) {
+  .attente-lunettes-boutons { width: 100%; flex-direction: column; }
+  .attente-lunettes-form, .attente-lunettes-form button { width: 100%; justify-content: center; }
+}

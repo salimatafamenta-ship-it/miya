@@ -18,6 +18,7 @@ import { MenuDossier } from "./MenuDossier";
 import { ChangerTache } from "./ChangerTache";
 import { DepartDiffere } from "./DepartDiffere";
 import { PropositionTache } from "./PropositionTache";
+import { AttenteLunettes } from "./AttenteLunettes";
 import { ApercuConversation, FilMiya, SaisieMiya, type MessageFil } from "./ConversationDossier";
 import { FiltresDocuments } from "./FiltresDocuments";
 import { InfosDossier } from "./InfosDossier";
@@ -515,6 +516,8 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
 
       <DepartDiffere dossierId={d.id} />
       <PropositionTache dossierId={d.id} etape={d.etape} champs={d.champs} />
+      <AttenteLunettes dossierId={d.id} attente={d.etape === "attente_document" ? null : d.attente}
+        titreLunettes={parent && (d.attente as { dossier_lunettes?: string } | null)?.dossier_lunettes === parent.id ? parent.titre : null} />
       {!!choixPoints.length && <PointsDossier id={id} points={choixPoints.map(({ id, nom, requis, documents }) => ({ id, nom, requis, documents }))} documents={docs ?? []} />}
       {(vente?.point || processus) && <details className="carte depliable bandeau-parcours">
         <summary>

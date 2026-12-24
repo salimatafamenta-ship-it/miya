@@ -8,6 +8,7 @@ import { executerPlanifications } from "@/lib/savoirs";
 import { confirmerFacturesEmises } from "@/lib/facture-emission";
 import { lancerMissionsPrevues } from "@/lib/tache-serveur";
 import { preparerPiecesAFacturer } from "@/lib/pieces-preparation-serveur";
+import { suivreLentillesEnAttente } from "@/lib/pec-mixte-serveur";
 
 export const maxDuration = 300;
 
@@ -41,6 +42,9 @@ export async function GET(req: NextRequest) {
   bilan.push(`factures emises:${await confirmerFacturesEmises(admin, null)}`);
   // Factures que Miya doit envoyer elle-même : tâches (accès, vérification) et relance UNE fois après une panne passagère
   bilan.push(await envoisParMiya(admin));
+  // Lunettes et lentilles (lib/pec-mixte.ts) : lentilles mises en attente d'après les visites lues par Miya, puis
+  // demandes lentilles débloquées dès que les lunettes sont facturées (factures du passage à jour)
+  bilan.push(await suivreLentillesEnAttente(admin).catch(() => "lentilles en attente:erreur"));
   bilan.push(await ordonnancesTemporaires(admin));
   // « À facturer sur les plateformes » : Miya lit les accords et documents douteux, et cherche les pièces absentes dans
   // le logiciel du magasin (lecture seule), en rattrapage des lignes déjà là (chaque magasin à part)
