@@ -30,8 +30,9 @@ cross join (values
 where not exists (select 1 from public.champs_norme n where n.genre = g.genre and n.cle = c.cle);
 
 -- Korelio (plateforme du catalogue commun) : demande mixte permise, pas deux demandes en même temps, la deuxième après
--- la facturation de la première, et la saisie mixte décrite par l'opticienne. Chaque réponse n'est posée que si la case
--- est vide (une réponse déjà donnée dans « La norme » n'est jamais remplacée), puis confirmée.
+-- la facturation de la première (les trois réponses de l'opticienne, posées confirmées), et un texte de saisie mixte
+-- tiré de sa consigne, posé NON confirmé : La norme l'affiche « à confirmer » pour que la créatrice le relise. Chaque
+-- réponse n'est posée que si la case est vide (une réponse déjà donnée dans « La norme » n'est jamais remplacée).
 update public.cartes_catalogue
 set reponses = coalesce(reponses, '{}'::jsonb) || jsonb_build_object('pec_mixte', 'Oui'),
   confirmes = case when 'pec_mixte' = any(confirmes) then confirmes else array_append(confirmes, 'pec_mixte') end,
@@ -53,7 +54,6 @@ where plateforme_id = '8f039bd8-4860-4887-8a08-fde4604f47d3' and coalesce(repons
 update public.cartes_catalogue
 set reponses = coalesce(reponses, '{}'::jsonb) || jsonb_build_object('saisie_mixte',
     'Une seule visite lunettes dans le logiciel. Composer normalement l''équipement lunettes. Ajouter les lentilles dans la rubrique Divers avec leurs références, quantités et tarifs. Une seule demande de PEC mixte. Les deux ordonnances et l''accord sur la même visite.'),
-  confirmes = case when 'saisie_mixte' = any(confirmes) then confirmes else array_append(confirmes, 'saisie_mixte') end,
   updated_at = now()
 where plateforme_id = '8f039bd8-4860-4887-8a08-fde4604f47d3' and coalesce(reponses->>'saisie_mixte', '') = '';
 
@@ -62,6 +62,6 @@ insert into public.cartes_catalogue (plateforme_id, reponses, confirmes)
 select '8f039bd8-4860-4887-8a08-fde4604f47d3',
   jsonb_build_object('pec_mixte', 'Oui', 'pec_simultanees', 'Non', 'deblocage_deuxieme_pec', 'Facturation de la première',
     'saisie_mixte', 'Une seule visite lunettes dans le logiciel. Composer normalement l''équipement lunettes. Ajouter les lentilles dans la rubrique Divers avec leurs références, quantités et tarifs. Une seule demande de PEC mixte. Les deux ordonnances et l''accord sur la même visite.'),
-  array['pec_mixte', 'pec_simultanees', 'deblocage_deuxieme_pec', 'saisie_mixte']
+  array['pec_mixte', 'pec_simultanees', 'deblocage_deuxieme_pec']
 where exists (select 1 from public.plateformes_tp where id = '8f039bd8-4860-4887-8a08-fde4604f47d3' and owner_id is null)
   and not exists (select 1 from public.cartes_catalogue where plateforme_id = '8f039bd8-4860-4887-8a08-fde4604f47d3');

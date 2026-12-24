@@ -5,8 +5,14 @@
 -- Attention : les réponses données depuis dans « La norme » pour d'autres fiches restent dans leurs réponses (sans le
 -- champ, elles ne s'affichent plus ; le site les lirait encore). Les dossiers mis en attente (dossiers.attente, genre
 -- « facturation_lunettes ») gardent leur attente : levez-la depuis la fiche du dossier si besoin.
+-- Avant d'appliquer, vérifier EN LECTURE SEULE qu'aucun de ces champs n'existait avant la migration (même clé créée à
+-- la main dans « La norme ») : ils seraient supprimés aussi. Lecture :
+--   select genre, cle, nom, updated_at from public.champs_norme
+--   where genre in ('plateforme', 'mutuelle') and cle in ('pec_mixte', 'pec_simultanees', 'deblocage_deuxieme_pec', 'saisie_mixte');
+-- Seules les lignes au nom posé par la migration sont retirées (un champ renommé depuis reste : retirez-le dans « La norme »).
 delete from public.champs_norme
-where genre in ('plateforme', 'mutuelle') and cle in ('pec_mixte', 'pec_simultanees', 'deblocage_deuxieme_pec', 'saisie_mixte');
+where genre in ('plateforme', 'mutuelle') and cle in ('pec_mixte', 'pec_simultanees', 'deblocage_deuxieme_pec', 'saisie_mixte')
+  and nom in ('PEC mixtes lunettes et lentilles', 'PEC simultanées', 'PEC suivante : condition de déblocage', 'Saisie de l''équipement mixte');
 
 update public.cartes_catalogue
 set reponses = reponses - 'pec_mixte', confirmes = array_remove(confirmes, 'pec_mixte'), updated_at = now()
