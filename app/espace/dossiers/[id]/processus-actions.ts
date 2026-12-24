@@ -142,19 +142,29 @@ async function lancerEtapeOrdinaire(
       return { ok: false, message: "Cette étape a été préparée en rejeu surveillé : elle ne peut pas repartir en mission ordinaire." };
     }
     const { data: m } = await supabase.from("missions").select("instructions, type, titre, donnees, dossier_id, acces_id, autres_acces_ids").eq("id", mission.id).eq("owner_id", ownerId).maybeSingle();
+    // Mission de facturation, facture déjà faite : la même garde que « Reprendre » (lib/envoi-par-miya-serveur.ts). Refus,
+    // rien n'est écrit (Miya dit l'avoir déjà déposée, accès manquant, facture déjà envoyée…)
+    const { noterRepriseEnvoi, repriseEnvoiFacture } = await import("@/lib/envoi-par-miya-serveur");
+    const envoi = m ? await repriseEnvoiFacture(supabase, ownerId, { ...m, id: mission.id, type: m.type as string, dossier_id: (m.dossier_id as string | null) ?? null })
+      : { genre: "libre" as const };
+    if (envoi.genre === "refus") return { ok: false, message: envoi.message };
     // Plateforme où l'opticien facture lui-même (« Qui facture sur le portail ») : consigne et règle relues, comme à la relance
     const portail = m ? await repriseAvecFacturationPortail(supabase, ownerId, m as Parameters<typeof repriseAvecFacturationPortail>[2], instructionsDeReprise(m.instructions as string | null))
       : { instructions: instructionsDeReprise(null), donnees: null };
     // Relancée, la mission n'est plus réglée : `donnees.reglee` est retiré (les autres clés restent)
     const sansReglee = donneesSansReglee(portail.donnees ?? m?.donnees);
-    const donnees = sansReglee ?? portail.donnees;
+    // Facture déjà faite : la consigne d'envoi seul en tête, une seule fois (et la trace du dépôt relancé)
+    const { donneesALaReprise, instructionsALaReprise } = await import("@/lib/envoi-par-miya");
+    const donnees = envoi.genre === "depot" ? donneesALaReprise(envoi, sansReglee ?? portail.donnees ?? m?.donnees, new Date().toISOString()) : sansReglee ?? portail.donnees;
+    const instructions = instructionsALaReprise(envoi, portail.instructions) ?? portail.instructions;
     // Les sites que sa tâche donne aujourd'hui au magasin la rejoignent (comme relancerMission) ; rien n'est retiré
     const sites = m ? await sitesAJourALaReprise(supabase, ownerId, { ...m, donnees: donnees ?? m.donnees }) : {};
     const { data: relancee } = await supabase.from("missions").update({
-      statut: "en_attente", tentatives: 0, instructions: portail.instructions, updated_at: new Date().toISOString(),
+      statut: "en_attente", tentatives: 0, instructions, updated_at: new Date().toISOString(),
       ...(donnees ? { donnees } : {}), ...sites,
     }).eq("id", mission.id).eq("owner_id", ownerId).eq("statut", mission.statut).eq("updated_at", mission.updated_at).select("id").maybeSingle();
     if (!relancee) return { ok: false, message: "La mission de cette étape a changé. Rechargez le dossier." };
+    if (envoi.genre === "depot") await noterRepriseEnvoi(supabase, ownerId, dossier, envoi);
     if (reference) await supabase.from("commandes_mission").insert({ mission_id: mission.id, type: "consigne", donnees: { texte: `Référence à rechercher : ${reference}` } });
     redirect(`/espace/missions/${mission.id}`);
   }

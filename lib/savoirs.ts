@@ -333,7 +333,18 @@ export async function missionDepuisSavoir(
       await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot", texte: decision.message });
       return null;
     }
-    if (decision.genre === "envoi_seul") consigneFactureFaite = `${decision.consigne}\n\n`;
+    if (decision.genre === "envoi_seul") {
+      // L'état de l'envoi relu (lib/envoi-par-miya-serveur.ts) : jamais de double dépôt (Miya dit l'avoir déposée, une de
+      // ses missions s'en occupe, accès manquant…) ; « À envoyer par Miya » : la consigne avec le dépôt
+      const { gardeEnvoiSeul } = await import("@/lib/envoi-par-miya-serveur");
+      const { consigneFactureFaite: consigne } = await import("@/lib/envoi-par-miya");
+      const envoi = await gardeEnvoiSeul(db, ownerId, dossierId, decision.numero);
+      if (envoi.genre === "refus") {
+        await db.from("observations").insert({ owner_id: ownerId, dossier_id: dossierId, auteur: "ia", agent_id: "robot", texte: envoi.message });
+        return null;
+      }
+      consigneFactureFaite = `${consigne(envoi) || decision.consigne}\n\n`;
+    }
   }
   // Autorisations du magasin, opération par opération : pour toute mission d'un dossier ou planifiée
   const garde = dossierId || origine === "planifie" || options.autorisations

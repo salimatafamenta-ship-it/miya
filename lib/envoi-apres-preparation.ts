@@ -25,7 +25,7 @@ import { CONSIGNE_SANS_ENVOI, MODE_SANS_ENVOI, QUI_FAIT, SUITES_APRES_ACCORD } f
 import { ecrireSurChampsRelus } from "./champs-ecriture";
 import { decisionDoubleFacture, type FactureGardee } from "./double-facture";
 import { instructionsAvecDepot } from "./envoi-par-miya";
-import { STATUTS_A_DEPOSER, verifieePasDeposee } from "./classement-portail";
+import { verifieePasDeposee } from "./classement-portail";
 import { estMissionFacturation } from "./facture-logiciel";
 
 type Objet = Record<string, unknown>;
@@ -446,9 +446,9 @@ export async function lireContexteEnvoi(db: Db, ownerId: string, m: MissionLue):
   ]);
   const illisible = !mag.data || [mag, savoir, pecs, emises, brouillons, missions].some((r) => !!r.error);
   // Factures déjà faites, toutes à envoyer par Miya (pas sur un portail où l'opticien facture lui-même) : envoi seul. Une
-  // facture en retard ou déjà payée en partie par le client reste à déposer, comme une facture émise
+  // facture en retard ou déjà payée en partie par le client reste à déposer, comme une facture émise (decisionDoubleFacture)
   const lues = (emises.data ?? []) as (FactureGardee & { details?: unknown })[];
-  const doubleFacture = emises.error ? null : decisionDoubleFacture(lues.map((f) => (STATUTS_A_DEPOSER.includes(f.statut) ? { ...f, statut: "emise" } : f)));
+  const doubleFacture = emises.error ? null : decisionDoubleFacture(lues);
   // « Pas déposée » noté par l'opticien sur une facture du dossier pour une mission (tant qu'elle n'est pas repartie)
   const dementies = ((missions.data ?? []) as { id: string; updated_at?: string | null; created_at?: string | null }[])
     .filter((x) => lues.some((f) => verifieePasDeposee(f.details, x))).map((x) => x.id);

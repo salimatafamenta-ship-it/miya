@@ -13,16 +13,17 @@
 // classement), jamais quand le magasin, ou la vente, a répondu « Je m'en occupe » pour l'envoi des factures ; une
 // facture que le magasin envoie par télétransmission ou par e-mail n'est pas un dépôt sur le portail (rien ici). Le
 // suivi du paiement ne démarre qu'au dépôt (aucune échéance n'est posée ici).
-// Testé dans tests/envoi-par-miya.test.ts. Le côté base : lib/envoi-par-miya-serveur.ts.
+// Testé dans tests/envoi-par-miya.test.ts, tests/envoi-miya-fin.test.ts et tests/envoi-miya-reprises.test.ts (missions
+// qui partent ou repartent sur une facture déjà faite). Le côté base :
+// lib/envoi-par-miya-serveur.ts.
 import { estMissionFacturation } from "./facture-logiciel";
-import { consigneEnvoiSeul } from "./double-facture";
+import { consigneEnvoiSeul, DEBUT_ENVOI_SEUL, factureAEnvoyerParMiya, FIN_DOUBLE_FACTURE } from "./double-facture";
 import {
-  depotDitPar, missionDeLaFacture, missionSansEnvoi, missionsEnRoute, STATUTS_A_DEPOSER, verifieePasDeposee, type FactureAClasser, type MissionDuDossier, type Organisme,
+  depotDitPar, missionDeLaFacture, missionSansEnvoi, missionsEnRoute, verifieePasDeposee, type FactureAClasser, type MissionDuDossier, type Organisme,
 } from "./classement-portail";
 import { regleeEnregistree } from "./fiche-dossier";
 import { accesDeLaFiche, siteNomme, type AccesConnu } from "./versions-action";
 import { mutuelleEnDirect, mutuelleParPlateforme, operationsSurLeSite } from "./sites-dossier";
-import { TRANSMISSION_PORTAIL_OPTICIEN } from "./facture-logiciel";
 import type { ReglePortail } from "./facturation-portail";
 import { BLOC_REPRISE, ENTETE_REPRISE } from "./reprise-mission";
 import { autorisationsDeLaVente } from "./robot-garde";
@@ -125,8 +126,8 @@ export function detailsAvecPasDeposee(details: unknown, missionId: string, le: s
  * annulée, ni payée), envoi « à faire », sans transmission par le portail de l'opticien, d'un dossier.
  */
 export function factureLaisseeAMiya(f: Pick<FactureAClasser, "dossier_id" | "statut" | "details">): boolean {
-  const d = objet(f.details);
-  return !!f.dossier_id && STATUTS_A_DEPOSER.includes(f.statut) && d.envoi_mutuelle === "a_faire" && d.transmission !== TRANSMISSION_PORTAIL_OPTICIEN;
+  // La même règle que la garde des doubles factures (decisionDoubleFacture) : émise, en retard ou payée en partie
+  return !!f.dossier_id && factureAEnvoyerParMiya(f);
 }
 
 /** La mission qui dit avoir déposé la facture a été vérifiée « Pas déposée » par l'opticien : elle ne compte plus. */
@@ -374,6 +375,103 @@ export function relanceAutomatique(f: FactureAClasser, etat: EtatEnvoi | null, c
   return { relancer: true, mission: m };
 }
 
+// ---------------------------------------------------------------- « Reprendre » une mission de facturation
+
+/** La fin de chaque refus de « Reprendre » : rien n'est écrit. */
+export const PAS_REPRISE = "La mission n'est pas reprise.";
+/** La fin d'un refus au départ d'une mission prévue (lib/tache-serveur.ts) : elle ne part pas. */
+export const PAS_DE_DEPART = "La mission prévue ne part pas.";
+
+/** Une facture du dossier laissée à Miya et son état relu comme si la mission reprise était arrêtée (undefined : illisible). */
+export type FactureReprise = { factureId: string; numero: string; etat: (EtatEnvoi & { accesMotif?: MotifAcces | null }) | null | undefined };
+
+/**
+ * Ce qu'une mission de facturation qui part ou repart fait d'une facture déjà faite : rien de plus, la consigne d'envoi
+ * seul avec le dépôt (« À envoyer par Miya »), la consigne d'envoi seul sans dépôt (Miya ne dépose pas cette facture),
+ * ou un refus (rien n'est écrit).
+ */
+export type RepriseEnvoi =
+  | { genre: "libre" }
+  | { genre: "depot"; factureId: string; numero: string; portail: string | null }
+  | { genre: "envoi_seul"; numero: string }
+  /** `illisible` : rien n'a pu être vérifié (lecture impossible) ; un nouvel essai plus tard peut aboutir. */
+  | { genre: "refus"; message: string; illisible?: true };
+
+/**
+ * « Reprendre » (relancerMission) une mission de facturation d'un dossier dont une facture est laissée à Miya, d'après
+ * l'état de chaque facture relu comme si cette mission était arrêtée (lib/envoi-par-miya-serveur.ts) ; `missionId` null :
+ * une NOUVELLE mission de facturation (aucune mission n'est la sienne, le refus le dit) ; `fin` : la fin des refus
+ * (par défaut « La mission n'est pas reprise. », ou pour une nouvelle mission « Aucune nouvelle mission… ») :
+ * - « À envoyer par Miya » : elle part avec la consigne d'envoi seul et le dépôt (jamais de nouvelle facture), comme
+ *   « Relancer l'envoi » ; la facture dont elle est la mission d'abord ;
+ * - refus, rien n'est écrit : Miya dit l'avoir déposée (« à vérifier » : jamais de double dépôt), accès au portail
+ *   manquant, une AUTRE mission en route ou qui attend l'opticien pour cette facture (jamais deux missions), facture
+ *   préparée (« C'est bon, envoyer »), état illisible (jamais à l'aveugle) ;
+ * - pas d'état (facture d'un portail où l'opticien facture lui-même, « Je m'en occupe », télétransmission) : rien ici ;
+ *   l'appelant met la consigne d'envoi seul sans dépôt (lib/envoi-par-miya-serveur.ts).
+ */
+export function repriseEnvoi(factures: readonly FactureReprise[], missionId: string | null, o: { fin?: string } = {}): RepriseEnvoi {
+  const fin = o.fin ?? (missionId ? PAS_REPRISE : FIN_DOUBLE_FACTURE);
+  let depot: Extract<RepriseEnvoi, { genre: "depot" }> | null = null;
+  let sienne = false;
+  for (const { factureId, numero: n, etat: e } of factures) {
+    if (e === undefined) {
+      return { genre: "refus", illisible: true, message: `Je n'ai pas pu vérifier où en est l'envoi de la facture n° ${n} : réessayez dans un instant. ${fin}` };
+    }
+    if (!e) continue;
+    const autre = !!e.mission && e.mission.id !== missionId;
+    // Le dernier geste de CETTE mission attend la vérification de l'opticien : « J'ai vérifié, reprendre » sur la mission
+    // (l'onglet Facturation montre « Miya attend votre réponse » tant qu'elle attend)
+    const sonGeste = !!missionId && e.mission?.id === missionId && !!e.mission && objet(e.mission.reprise).attente_verification === true && !objet(e.mission.reprise).verifiee;
+    if (e.cas === "a_verifier" && sonGeste) {
+      return { genre: "refus", message: `Miya a peut-être déjà déposé la facture n° ${n}${sur(e.portail)} à son dernier essai : elle ne la redépose jamais sans vérification. `
+        + `Vérifiez sur ${e.portail ?? "le portail"}, puis cliquez sur « J’ai vérifié, reprendre » sur la mission (dans le dossier ou dans Missions). ${fin}` };
+    }
+    if (e.cas === "a_verifier") {
+      return { genre: "refus", message: `Miya dit avoir déjà déposé la facture n° ${n}${sur(e.portail)} : elle ne la redépose jamais. `
+        + `Vérifiez sur ${e.portail ?? "le portail"}, puis dans le dossier (onglet Facturation) cliquez sur « C’est déposé » ou « Pas déposée ». ${fin}` };
+    }
+    if (e.cas === "acces_manquant") {
+      return { genre: "refus", message: e.accesMotif === "non_utilise"
+        ? `Votre accès ${e.portail} est indiqué « Je ne l'utilise pas » : changez cette réponse dans « Mes outils » (ou vérifiez l'accès dans « Sites & accès »), puis Miya enverra la facture n° ${n} elle-même. ${fin}`
+        : `Ajoutez d'abord l'accès ${e.portail} dans « Sites & accès » : Miya enverra ensuite la facture n° ${n} elle-même. ${fin}` };
+    }
+    if (e.cas === "en_route" && autre) {
+      return { genre: "refus", message: `Miya s'en occupe déjà : une ${missionId ? "autre " : ""}de ses missions est en route pour la facture n° ${n}. ${fin}` };
+    }
+    if (e.cas === "attend_opticien" && autre) {
+      return { genre: "refus", message: `Miya attend votre réponse sur une ${missionId ? "autre mission" : "de ses missions"} pour la facture n° ${n} : répondez-lui d'abord (ou cliquez sur « C'est réglé » sur cette mission). ${fin}` };
+    }
+    if (e.cas === "preparee") {
+      return { genre: "refus", message: `La facture n° ${n} est préparée par Miya : cliquez sur « C’est bon, envoyer » dans le dossier. ${fin}` };
+    }
+    if (e.cas === "a_envoyer" && (!depot || (!sienne && !!missionId && e.mission?.id === missionId))) {
+      depot = { genre: "depot", factureId, numero: n, portail: e.portail };
+      sienne = !!missionId && e.mission?.id === missionId;
+    }
+  }
+  return depot ?? { genre: "libre" };
+}
+
+/** Les instructions d'une mission qui part ou repart, selon la décision : la consigne en tête (une seule fois), ou telles quelles. */
+export function instructionsALaReprise(r: RepriseEnvoi, instructions: string | null): string | null {
+  if (r.genre === "depot") return instructionsAvecDepot(instructions, r.numero, r.portail);
+  if (r.genre === "envoi_seul") return instructionsAvecEnvoiSeul(instructions, r.numero);
+  return instructions;
+}
+
+/** Les données d'une mission qui repart : la trace de la relance pour un dépôt (`donnees.relance_envoi`), sinon les mêmes. */
+export function donneesALaReprise<T>(r: RepriseEnvoi, donnees: T, le: string): T | Record<string, unknown> {
+  return r.genre === "depot" ? donneesAvecRelance(donnees, { le, par: "opticien", facture: r.factureId, portail: r.portail }) : donnees;
+}
+
+/** La consigne à écrire en tête d'une NOUVELLE mission, selon la décision (vide : aucune). */
+export function consigneFactureFaite(r: RepriseEnvoi): string {
+  if (r.genre === "depot") return consigneDepot(r.numero, r.portail);
+  if (r.genre === "envoi_seul") return consigneEnvoiSeul(r.numero);
+  return "";
+}
+
 // ---------------------------------------------------------------- Consigne pour le robot
 
 /** Première ligne de la consigne d'envoi seul : sert aussi à ne pas l'écrire deux fois. */
@@ -394,16 +492,39 @@ export function consigneDepot(numero: string, portail: string | null): string {
  * Le bloc de reprise prudente (lib/reprise-mission.ts), s'il est en tête, y reste : la consigne vient juste après.
  */
 export function instructionsAvecDepot(instructions: string | null | undefined, numero: string, portail: string | null): string {
+  return avecConsigneEnTete(instructions, consigneDepot(numero, portail));
+}
+
+/**
+ * Les instructions avec la consigne d'envoi seul SANS dépôt en tête (Miya ne dépose pas cette facture : portail où
+ * l'opticien facture lui-même, « Je m'en occupe », télétransmission), une seule fois, comme instructionsAvecDepot.
+ */
+export function instructionsAvecEnvoiSeul(instructions: string | null | undefined, numero: string): string {
+  return avecConsigneEnTete(instructions, consigneEnvoiSeul(numero));
+}
+
+/** Retire chaque paragraphe qui commence par `debut` (en tête, ou après une ligne vide). */
+function sansParagraphe(texte: string, debut: string): string {
+  let t = texte;
+  for (let i = t.startsWith(debut) ? 0 : t.indexOf(`\n\n${debut}`); i >= 0; i = t.startsWith(debut) ? 0 : t.indexOf(`\n\n${debut}`)) {
+    const d = i === 0 && t.startsWith(debut) ? 0 : i + 2;
+    const fin = t.indexOf("\n\n", d);
+    t = fin >= 0 ? `${t.slice(0, d)}${t.slice(fin + 2)}` : t.slice(0, i);
+  }
+  return t;
+}
+
+/**
+ * La consigne en tête des instructions, une seule fois : une consigne plus ancienne (dépôt, ou envoi seul écrit à la
+ * création de la mission) est retirée. Le bloc de reprise prudente (lib/reprise-mission.ts), s'il est en tête, y reste.
+ */
+function avecConsigneEnTete(instructions: string | null | undefined, consigne: string): string {
   let t = instructions ?? "";
   const reprise = t.startsWith(ENTETE_REPRISE);
   // Le bloc de reprise n'a pas de ligne vide : il finit au premier saut de paragraphe
   if (reprise) t = t.indexOf("\n\n") >= 0 ? t.slice(t.indexOf("\n\n") + 2) : "";
-  const i = t.indexOf(ENTETE_ENVOI_SEUL);
-  if (i >= 0) {
-    const fin = t.indexOf("\n\n", i);
-    t = `${t.slice(0, i)}${fin >= 0 ? t.slice(fin + 2) : ""}`;
-  }
-  const avec = `${consigneDepot(numero, portail)}\n\n${t}`;
+  t = sansParagraphe(sansParagraphe(t, ENTETE_ENVOI_SEUL), DEBUT_ENVOI_SEUL);
+  const avec = `${consigne}\n\n${t}`;
   return reprise ? `${BLOC_REPRISE}\n\n${avec}` : avec;
 }
 

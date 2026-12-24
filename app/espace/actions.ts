@@ -1173,7 +1173,10 @@ export async function terminerTache(id: string) {
 
 export async function supprimerTache(id: string) {
   const { supabase, user } = await requireUser();
-  await supabase.from("taches").delete().eq("id", id).eq("owner_id", user.id);
+  // Une tâche « À envoyer par Miya » (vérifier un dépôt, ajouter un accès) passe « fait » au lieu d'être effacée : sinon
+  // le passage horaire suivant la recréerait (lib/taches-suppression.ts). Les autres sont effacées comme avant.
+  const { supprimerTacheDuMagasin } = await import("@/lib/taches-suppression");
+  await supprimerTacheDuMagasin(supabase, user.id, id);
   revalidatePath("/espace", "layout");
 }
 
@@ -2120,8 +2123,9 @@ export async function etatMission(id: string): Promise<EtatMission | null> {
 /**
  * Relance une mission. Une reprise après pause budget NE remet PAS le compteur à zéro : le plafond de la mission est
  * cumulé (toutes reprises comprises) et seule la créatrice peut l'augmenter (supplément, page Consommation IA).
+ * Rend le refus (message en clair, rien n'est écrit) quand la reprise n'est pas permise ; sinon rien.
  */
-export async function relancerMission(id: string) {
+export async function reprendreMission(id: string): Promise<{ ok: false; message: string; dossierId?: string | null } | undefined> {
   const { supabase, user } = await requireUser();
   const { data: m } = await supabase.from("missions").select("id, owner_id, statut, instructions, journal, donnees, resultat, dossier_id, titre, type, acces_id, autres_acces_ids, document_ids").eq("id", id).maybeSingle();
   if (!m) return;
@@ -2158,6 +2162,13 @@ export async function relancerMission(id: string) {
     if (m.dossier_id) revalidatePath(`/espace/dossiers/${m.dossier_id}`);
     return;
   }
+  // Mission de facturation d'un dossier dont la facture est déjà faite (lib/envoi-par-miya-serveur.ts, même garde
+  // qu'une nouvelle mission et même chemin que « Relancer l'envoi ») : elle repart avec la consigne d'envoi seul, jamais
+  // une nouvelle facture. Refusée, sans rien écrire, quand Miya dit l'avoir déjà déposée, que l'accès au portail manque,
+  // qu'une autre mission s'en occupe ou que la facture est déjà envoyée (ou à facturer par l'opticien sur son portail).
+  const { noterRepriseEnvoi, repriseEnvoiFacture } = await import("@/lib/envoi-par-miya-serveur");
+  const envoi = await repriseEnvoiFacture(supabase, m.owner_id as string, m);
+  if (envoi.genre === "refus") return { ok: false, message: envoi.message, dossierId: (m.dossier_id as string | null) ?? null };
   const accord = m.statut === "a_valider" && geste?.etat === "demandee"
     ? { donnees: { ...donneesLues, validation_geste: { ...geste, etat: "accordee", accordee_le: new Date().toISOString(), accordee_par: user.id } } }
     : {};
@@ -2181,7 +2192,11 @@ export async function relancerMission(id: string) {
   // Le site du dossier (plateforme, ou mutuelle dont le magasin a l'accès) relu aujourd'hui : où aller, sans rien demander
   const { instructionsSitesALaReprise } = await import("@/lib/savoirs");
   const instructionsSites = await instructionsSitesALaReprise(supabase, m.owner_id as string, m, instructionsLues);
-  const instructions = portail ? instructionsAvecFacturationPortail(instructionsSites, portail.regle) : instructionsSites;
+  const instructionsPortail = portail ? instructionsAvecFacturationPortail(instructionsSites, portail.regle) : instructionsSites;
+  // Facture déjà faite : « ne refais jamais de facture » en tête, une seule fois ; laissée à Miya, avec « il reste à la
+  // déposer sur X »
+  const { donneesALaReprise, instructionsALaReprise } = await import("@/lib/envoi-par-miya");
+  const instructions = instructionsALaReprise(envoi, instructionsPortail);
   const donneesPrevues = (portail ? donneesAvecReglePortail(accord.donnees ?? donneesLues, portail.regle) : null) ?? accord.donnees;
   // Une mission relancée n'est plus « réglée » (« C'est réglé », facture faite) : donnees.reglee est retiré, rien d'autre
   const { donneesSansReglee } = await import("@/lib/missions-reglees");
@@ -2189,7 +2204,9 @@ export async function relancerMission(id: string) {
   // Une mission qui repart n'est plus « en pause » : donnees.pause_par, pause_le et resultat.pause sont retirés, rien
   // d'autre (une marque restée d'une pause plus ancienne ferait lire une interruption plus tard comme une pause)
   const sansMarque = donneesSansMarquePause(donneesRelance ?? donneesLues);
-  const donnees = sansMarque !== (donneesRelance ?? donneesLues) ? sansMarque : donneesRelance;
+  const donneesReprise = sansMarque !== (donneesRelance ?? donneesLues) ? sansMarque : donneesRelance;
+  // La trace de la reprise pour le dépôt (donnees.relance_envoi), comme « Relancer l'envoi »
+  const donnees = envoi.genre === "depot" ? donneesALaReprise(envoi, donneesReprise ?? donneesLues, new Date().toISOString()) : donneesReprise;
   const resultat = resultatSansMarquePause(m.resultat);
   // Mission déjà commencée : consulter d'abord l'état réel, ne jamais recommencer un dépôt au résultat incertain.
   // Le statut lu est revérifié : deux reprises simultanées n'en font qu'une.
@@ -2208,8 +2225,28 @@ export async function relancerMission(id: string) {
   }
   // Mission relancée : ses anciennes tâches (échec, aide, prise en main) sont fermées, la nouvelle course dira où elle en est
   if (relancee?.length) await fermerTachesDeMission(supabase, user.id, id, "La mission a été relancée.");
+  if (relancee?.length && envoi.genre === "depot" && m.dossier_id) await noterRepriseEnvoi(supabase, m.owner_id as string, m.dossier_id as string, envoi);
   revalidatePath("/espace/missions");
   revalidatePath(`/espace/missions/${id}`);
+}
+
+/**
+ * La même reprise pour les formulaires (« Reprendre », « Valider et lancer ») : un refus laisse la mission telle quelle ;
+ * aucun message ne revient à l'écran, donc Miya dit pourquoi dans la conversation du dossier (une seule fois) et
+ * l'opticien y est mené (« à vérifier » : « C’est déposé » ou « Pas déposée » sous la facture ; accès à ajouter…).
+ */
+export async function relancerMission(id: string): Promise<void> {
+  const refus = await reprendreMission(id);
+  if (refus?.dossierId) await direLeRefus(refus.dossierId, refus.message);
+}
+
+/** Un refus de reprise venu d'un formulaire : la note de Miya dans la conversation du dossier, puis le dossier. */
+async function direLeRefus(dossierId: string, message: string): Promise<never> {
+  const { supabase, user } = await requireUser();
+  const { noterRefusReprise } = await import("@/lib/envoi-par-miya-serveur");
+  await noterRefusReprise(supabase, user.id, dossierId, message);
+  revalidatePath(`/espace/dossiers/${dossierId}`);
+  redirect(`/espace/dossiers/${dossierId}#conversation`);
 }
 
 /**
@@ -2223,6 +2260,17 @@ export async function verifierEtReprendreMission(id: string) {
   const donnees = { ...((m.donnees ?? {}) as Record<string, unknown>) };
   const reprise = donnees.reprise as Record<string, unknown> | undefined;
   if (!reprise?.attente_verification) return;
+  // Mission de facturation, facture déjà faite : la même garde que « Reprendre » (lib/envoi-par-miya-serveur.ts). Le
+  // clic répond à la vérification du dernier geste de CETTE mission (« peut-être déposée ») : il ne la bloque plus, et le
+  // dépôt repart avec « vérifie d'abord sur le portail qu'elle n'y est pas déjà ». Une autre mission qui dit l'avoir
+  // déposée, un accès manquant, une facture déjà envoyée… : refus, la mission reste telle quelle et Miya dit pourquoi
+  // dans la conversation du dossier.
+  const { noterRepriseEnvoi, repriseEnvoiFacture } = await import("@/lib/envoi-par-miya-serveur");
+  const envoi = await repriseEnvoiFacture(supabase, m.owner_id as string, { ...m, id } as Parameters<typeof repriseEnvoiFacture>[2], { verifiee: true });
+  if (envoi.genre === "refus") {
+    if (m.dossier_id) await direLeRefus(m.dossier_id as string, envoi.message);
+    return;
+  }
   donnees.reprise = { ...reprise, attente_verification: false, verifiee: true, verifiee_par: user.id, verifiee_le: new Date().toISOString() };
   // Les documents actuels du dossier rejoignent les pièces de la mission (comme relancerMission)
   const { piecesALaReprise } = await import("@/lib/pieces-reprise");
@@ -2242,16 +2290,20 @@ export async function verifierEtReprendreMission(id: string) {
   // Une mission qui repart n'est plus « réglée » : donnees.reglee est retiré, rien d'autre
   const { donneesSansReglee } = await import("@/lib/missions-reglees");
   const donneesReprise = (portail ? donneesAvecReglePortail(donnees, portail.regle) : null) ?? donnees;
+  // Facture déjà faite : « ne refais jamais de facture » en tête (et le dépôt, avec sa trace, si elle est laissée à Miya)
+  const { donneesALaReprise, instructionsALaReprise } = await import("@/lib/envoi-par-miya");
+  const instructionsPortail = portail ? instructionsAvecFacturationPortail(instructions, portail.regle) : instructions;
   // Reprise prudente : l'état réel d'abord, jamais un dépôt au résultat incertain recommencé
   const { data: repartie } = await supabase.from("missions").update({
     statut: "en_attente", tentatives: 0, updated_at: new Date().toISOString(),
-    donnees: donneesSansReglee(donneesReprise) ?? donneesReprise,
-    instructions: portail ? instructionsAvecFacturationPortail(instructions, portail.regle) : instructions,
+    donnees: donneesALaReprise(envoi, donneesSansReglee(donneesReprise) ?? donneesReprise, new Date().toISOString()),
+    instructions: instructionsALaReprise(envoi, instructionsPortail) ?? instructionsPortail,
     ...(pieces ? { document_ids: pieces } : {}),
     ...(autres.join() !== autresAvant.join() ? { autres_acces_ids: autres } : {}),
   }).eq("id", id).eq("statut", "besoin_humain").select("id");
   // L'opticien a vérifié : l'« envoi à vérifier » est réglé avec les autres tâches de la mission
   if (repartie?.length) await fermerTachesDeMission(supabase, user.id, id, "Vous avez vérifié l’envoi : la mission a été relancée.", "verifie");
+  if (repartie?.length && envoi.genre === "depot" && m.dossier_id) await noterRepriseEnvoi(supabase, m.owner_id as string, m.dossier_id as string, envoi);
   revalidatePath("/espace/missions");
 }
 
