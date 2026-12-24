@@ -69,6 +69,11 @@ export class FausseBase {
         return b;
       },
       gt(c: string, v: number) { filtres.push((l) => Number(lire(l, c)) > v); return b; },
+      // Dates ISO (comparées comme du texte) ou nombres
+      gte(c: string, v: unknown) {
+        filtres.push((l) => { const x = lire(l, c); return x != null && (typeof v === "number" ? Number(x) >= v : String(x) >= String(v)); });
+        return b;
+      },
       contains() { return b; },
       or() { return b; },
       order() { return b; },
