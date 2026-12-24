@@ -95,7 +95,9 @@ export async function missionEnCoursDuDossier(
  * tâche pour l'opticien. En mode « validation », la mission attend son feu vert.
  */
 export async function creerMission(db: SupabaseClient, ownerId: string, m: {
-  type: "envoyer_pec" | "annuler_pec" | "commander_verres" | "archiver_document" | "facturer_logiciel" | "adaptation_ordonnance" | "dossier_pec_complet";
+  type: "envoyer_pec" | "annuler_pec" | "commander_verres" | "archiver_document" | "facturer_logiciel" | "adaptation_ordonnance" | "dossier_pec_complet"
+    /** Recherche des pièces d'un dépôt dans le logiciel, en lecture seule (lib/pieces-preparation-serveur.ts) */
+    | "recuperer_pieces";
   titre: string; instructions: string; donnees?: Record<string, unknown>;
   dossierId: string | null; pecId?: string | null; documentIds?: string[];
   acces: TypeAcces; indiceAcces?: string | null; autonomie: string;
