@@ -1,5 +1,6 @@
 "use server";
 
+import { messagePieceIllisible } from "@/lib/une-seule-fois";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
@@ -951,6 +952,16 @@ type MontureExtraite = {
 
 export async function ajouterAuStock(runId: string) {
   const { supabase, output: o } = await lireRun(runId);
+  // Un bon de livraison ne s'ajoute qu'une fois : sa tâche est fermée avant l'ajout, un second clic ne trouve plus rien
+  const { decisionAjoutStock } = await import("@/lib/une-seule-fois");
+  const { data: tachesDuBon } = await supabase.from("taches").select("statut").eq("type", "stock").contains("lien", { run_id: runId });
+  const decision = decisionAjoutStock(tachesDuBon);
+  if (decision === "deja") redirect("/espace/stock");
+  if (decision === "reserver") {
+    const { data: prises } = await supabase.from("taches").update({ statut: "fait" })
+      .eq("type", "stock").eq("statut", "a_faire").contains("lien", { run_id: runId }).select("id");
+    if (!prises?.length) redirect("/espace/stock");
+  }
   for (const m of (o.montures as MontureExtraite[]) ?? []) {
     const cle = { marque: m.marque, reference: m.reference, coloris: m.coloris, calibre: m.calibre };
     const { data: existe } = await supabase.from("montures").select("id, quantite").match(cle).maybeSingle();
@@ -964,7 +975,10 @@ export async function ajouterAuStock(runId: string) {
       });
     }
   }
-  await supabase.from("taches").update({ statut: "fait" }).eq("type", "stock").contains("lien", { run_id: runId });
+  // Bon lu à la main (aucune tâche) : une trace « faite » refuse le clic suivant
+  if (decision === "marquer") {
+    await supabase.from("taches").insert({ type: "stock", statut: "fait", source: "agent", titre: "Montures ajoutées au stock", lien: { run_id: runId } });
+  }
   redirect("/espace/stock");
 }
 
@@ -1197,21 +1211,36 @@ export async function supprimerDoublons() {
   revalidatePath("/espace", "layout");
 }
 
-export async function envoyerBrouillon(form: FormData) {
+export async function envoyerBrouillon(form: FormData): Promise<{ erreur?: string }> {
   const { supabase, user } = await requireUser();
   // La tâche est relue en base (RLS) : on ne fait pas confiance au formulaire pour le dossier ou la PEC
-  const { data: t } = await supabase.from("taches").select("id, dossier_id, lien").eq("id", txt(form, "tache_id")).maybeSingle();
+  const { data: t } = await supabase.from("taches").select("id, dossier_id, lien, statut").eq("id", txt(form, "tache_id")).maybeSingle();
+  // Déjà envoyé (second clic, autre onglet) : rien ne repart
+  if (t && t.statut !== "a_faire") { revalidatePath("/espace"); return {}; }
   const lien = (t?.lien ?? {}) as { pec_id?: string | null };
   const pieces: { filename: string; content: Buffer; contentType?: string }[] = [];
+  const illisibles: string[] = [];
   if (t?.dossier_id && form.get("joindre") === "on") {
     const { data: docs } = await supabase.from("documents").select("nom, type, chemin").eq("dossier_id", t.dossier_id).limit(10);
     for (const d of docs ?? []) {
       const { data: f } = await supabase.storage.from("documents").download(d.chemin as string);
       if (f) pieces.push({ filename: d.nom as string, content: Buffer.from(await f.arrayBuffer()), contentType: (d.type as string) || undefined });
+      else illisibles.push(String(d.nom ?? "document"));
     }
+    // Une pièce manque : l'e-mail ne part pas incomplet
+    if (illisibles.length) return { erreur: messagePieceIllisible(illisibles) };
   }
-  await envoyerEmail(user.id, { to: txt(form, "to"), subject: txt(form, "subject"), text: txt(form, "text"), pieces });
-  if (t) await supabase.from("taches").update({ statut: "fait" }).eq("id", t.id);
+  // La tâche est fermée avant l'envoi : de deux clics, un seul y parvient et envoie. Envoi raté : elle est rouverte.
+  if (t) {
+    const { data: prise } = await supabase.from("taches").update({ statut: "fait" }).eq("id", t.id).eq("statut", "a_faire").select("id");
+    if (!prise?.length) { revalidatePath("/espace"); return {}; }
+  }
+  try {
+    await envoyerEmail(user.id, { to: txt(form, "to"), subject: txt(form, "subject"), text: txt(form, "text"), pieces });
+  } catch {
+    if (t) await supabase.from("taches").update({ statut: "a_faire" }).eq("id", t.id);
+    return { erreur: "L'e-mail n'est pas parti. Vérifiez l'adresse du destinataire et votre boîte mail, puis réessayez." };
+  }
   if (lien.pec_id) {
     // Envoi noté (details.etat_envoi), sans preuve de dépôt : un e-mail parti n'en est pas une, la fiche lit « Envoi à vérifier »
     const { data: demande } = await supabase.from("prises_en_charge").select("details").eq("id", lien.pec_id).eq("owner_id", user.id).maybeSingle();
@@ -1225,6 +1254,7 @@ export async function envoyerBrouillon(form: FormData) {
       texte: `E-mail envoyé à ${txt(form, "to")} : « ${txt(form, "subject")} »${pieces.length ? ` avec ${pieces.length} pièce(s) jointe(s)` : ""}.` });
   }
   revalidatePath("/espace");
+  return {};
 }
 
 // ---------------------------------------------------------------- Emails
@@ -1233,11 +1263,19 @@ export async function repondreEmail(form: FormData) {
   const { data: e } = await supabase.from("emails").select("id, message_id, expediteur").eq("id", txt(form, "email_id")).single();
   if (!e) return;
   const to = e.expediteur.match(/<([^>]+)>/)?.[1] ?? e.expediteur;
-  await envoyerEmail(user.id, {
-    to, subject: txt(form, "subject"), text: txt(form, "text"),
-    inReplyTo: e.message_id.startsWith("uid-") ? undefined : e.message_id,
-  });
-  await supabase.from("emails").update({ statut: "repondu", reponse: txt(form, "text") }).eq("id", e.id);
+  // L'email est noté « répondu » avant l'envoi : de deux clics, un seul y parvient et envoie. Envoi raté : il redevient « à traiter ».
+  const { data: pris } = await supabase.from("emails").update({ statut: "repondu", reponse: txt(form, "text") })
+    .eq("id", e.id).eq("statut", "a_traiter").select("id");
+  if (!pris?.length) { revalidatePath("/espace/emails"); return; }
+  try {
+    await envoyerEmail(user.id, {
+      to, subject: txt(form, "subject"), text: txt(form, "text"),
+      inReplyTo: e.message_id.startsWith("uid-") ? undefined : e.message_id,
+    });
+  } catch (erreur) {
+    await supabase.from("emails").update({ statut: "a_traiter" }).eq("id", e.id);
+    throw erreur;
+  }
   await supabase.from("taches").update({ statut: "fait" }).contains("lien", { email_id: e.id });
   revalidatePath("/espace/emails");
 }

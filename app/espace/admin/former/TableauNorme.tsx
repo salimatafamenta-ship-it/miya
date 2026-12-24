@@ -1,5 +1,6 @@
 "use client";
 
+import { LONGUEUR_REPONSE } from "@/lib/reponses-fiche";
 import { Fragment, useLayoutEffect, useRef, useState, useTransition, type CSSProperties } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -260,7 +261,7 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
       d: `${f.genre === "logiciel" ? "Un chemin écrit pour chaque action qui se fait dans le logiciel. " : ""}${pl(total - nT - nC - nO, "réponse confirmée", "réponses confirmées")} pour tous, ${nC} à confirmer d’un clic, ${nT} à compléter${nO ? `, ${nO} au choix de chaque opticien` : ""}.${sert}`,
       l1: etatF(f) === "pret" ? "Revoir la fiche" : nT ? "Relire et compléter" : "Relire et confirmer", go1: () => ouvrirFiche(f.id),
       l2: f.supprimable ? "Retirer cette fiche" : undefined,
-      go2: f.supprimable ? () => { if (window.confirm(`Retirer la fiche « ${f.nom} » de la norme ?`)) agir(async () => { await retirerFiche(f.id); return { sel: "", toast: `Fiche « ${f.nom} » retirée.` }; }); } : undefined,
+      go2: f.supprimable ? () => { if (window.confirm(`Retirer la fiche « ${f.nom} » de la norme ? Toutes ses réponses seront effacées. C’est définitif.`)) agir(async () => { await retirerFiche(f.id); return { sel: "", toast: `Fiche « ${f.nom} » retirée.` }; }); } : undefined,
     };
   } else if (selKind === "g") {
     const a = G.get(selId)!;
@@ -684,7 +685,7 @@ export function TableauNorme({ d, ouvrir }: { d: DonneesNorme; ouvrir?: { fiche?
         main = ecranQuestion({
           sur: titre, question: c.question || `${c.nom} ?`, aide: enCorr && cur ? `Miya avait noté : « ${cur} »` : `${avisPerdue}${aide(c)}`,
           opts: base.map((n) => ({ n, d: PRECISION[n], on: enCorr && !!cur && cur.startsWith(n), pick: () => poser(c, n) })),
-          apres: <>{saisie(ph, "Valider", true, () => { const t = st.brouillon.trim().slice(0, 200); if (t) poser(c, t); else dire("Écrivez une réponse, ou choisissez une proposition."); })}{retirer}</>,
+          apres: <>{saisie(ph, "Valider", true, () => { const t = st.brouillon.trim().slice(0, LONGUEUR_REPONSE); if (t) poser(c, t); else dire("Écrivez une réponse, ou choisissez une proposition."); })}{retirer}</>,
           passer,
         });
       }

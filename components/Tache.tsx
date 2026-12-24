@@ -15,7 +15,14 @@ export type TacheRow = {
 export function Tache({ t }: { t: TacheRow }) {
   const [ouvert, setOuvert] = useState(false);
   const [pending, start] = useTransition();
+  const [erreurEnvoi, setErreurEnvoi] = useState("");
   const b = t.lien?.brouillon;
+  // Envoi du brouillon : bouton bloqué pendant l'envoi, et le refus (pièce illisible, envoi raté) est affiché
+  const envoyer = (form: FormData) => start(async () => {
+    setErreurEnvoi("");
+    try { setErreurEnvoi((await envoyerBrouillon(form))?.erreur ?? ""); }
+    catch { setErreurEnvoi("L'e-mail n'est pas parti. Rechargez la page avant de réessayer."); }
+  });
 
   return (
     <li className="tache">
@@ -31,13 +38,14 @@ export function Tache({ t }: { t: TacheRow }) {
           {t.detail && <p className="pre">{t.detail}</p>}
 
           {b && (
-            <form action={envoyerBrouillon} className="stack">
+            <form action={envoyer} className="stack">
               <input type="hidden" name="tache_id" value={t.id} />
               <label>Destinataire<input name="to" type="email" defaultValue={b.to} required /></label>
               <label>Objet<input name="subject" defaultValue={b.subject} /></label>
               <label>Message<textarea name="text" rows={6} defaultValue={b.text} /></label>
               {t.dossier_id && <label className="row inline"><input type="checkbox" name="joindre" defaultChecked={!!t.lien?.pec_id} /> Joindre les documents du dossier</label>}
-              <button>Envoyer l'email</button>
+              {erreurEnvoi && <p className="error" role="alert">{erreurEnvoi}</p>}
+              <button disabled={pending} aria-busy={pending || undefined}>Envoyer l'email</button>
             </form>
           )}
           {t.type === "stock" && t.lien?.run_id && (

@@ -98,7 +98,7 @@ export default async function MutuellesCreateurPage() {
                   <button className="btn secondaire petit"><Eye size={16} aria-hidden />Publier</button>
                 </form>}
             <BoutonConfirmer action={supprimerEntreeCommune.bind(null, genre, e.id)} className="btn fantome petit"
-              message={`Supprimer « ${e.nom} » du catalogue commun ? Les accès des magasins reliés perdent seulement ce lien ; les règles ne la ciblent plus.`}>
+              message={`Supprimer « ${e.nom} » du catalogue commun ? Sa fiche, ses réponses et ses consignes seront effacées. C’est définitif. Les règles ne la ciblent plus. Les accès des magasins reliés sont gardés : ils perdent seulement ce lien.`}>
               <Trash2 size={16} aria-hidden />Supprimer
             </BoutonConfirmer>
           </span>
