@@ -1,10 +1,12 @@
 // Jamais deux factures pour un dossier : une nouvelle mission de facturation (« Confier une tâche », la conversation,
 // la Nouvelle vente, une étape lancée depuis la fiche) sur un dossier qui a déjà une facture émise non annulée est
 // refusée, avec le même message que pour les ventes sans tiers payant. Une seule exception : la facture est faite dans
-// le logiciel et Miya doit encore l'ENVOYER à la mutuelle (envoi « à faire » par Miya, pas sur un portail où l'opticien
-// facture lui-même) ; la mission part alors avec la consigne de ne faire que l'envoi. Fonctions pures.
+// le logiciel et Miya doit encore l'ENVOYER à la mutuelle (émise, en retard ou payée en partie par le client, envoi
+// « à faire » par Miya, pas sur un portail où l'opticien facture lui-même) ; la mission part alors avec la consigne de
+// ne faire que l'envoi. Une facture déjà envoyée (`envoi_mutuelle` « envoyee ») n'est jamais redéposée. Fonctions pures.
 import { factureParPortailOpticien } from "./facture-logiciel";
 import { MESSAGE_FACTURE_EMISE } from "./facture-emission";
+import { STATUTS_A_DEPOSER } from "./classement-portail";
 
 export type FactureGardee = { numero?: string | null; statut: string; details?: unknown };
 
@@ -40,6 +42,14 @@ export function refaitUneFacture(o: { principale: string | null | undefined; tit
 }
 
 /**
+ * La facture est-elle encore à envoyer par Miya ? Émise, en retard ou payée en partie par le client (STATUTS_A_DEPOSER,
+ * la même liste que le classement et « À envoyer par Miya »), envoi « à faire », pas sur un portail où l'opticien facture
+ * lui-même. Payée en totalité, envoyée, ou envoi déjà fait (`envoi_mutuelle` « envoyee ») : non.
+ */
+export const factureAEnvoyerParMiya = (f: FactureGardee) =>
+  STATUTS_A_DEPOSER.includes(f.statut) && objet(f.details).envoi_mutuelle === "a_faire" && !factureParPortailOpticien(f.details);
+
+/**
  * La décision pour une nouvelle mission de facturation, d'après les factures du dossier (`null` : lecture impossible,
  * refus : jamais de facture à l'aveugle). Brouillons et factures annulées ne comptent pas.
  */
@@ -47,8 +57,7 @@ export function decisionDoubleFacture(factures: readonly FactureGardee[] | null)
   if (!factures) return { genre: "refus", message: MESSAGE_FACTURES_ILLISIBLES };
   const emises = factures.filter((f) => !["brouillon", "annulee"].includes(f.statut));
   if (!emises.length) return { genre: "libre" };
-  const aEnvoyerParMiya = (f: FactureGardee) => f.statut === "emise" && objet(f.details).envoi_mutuelle === "a_faire" && !factureParPortailOpticien(f.details);
-  if (emises.every(aEnvoyerParMiya)) {
+  if (emises.every(factureAEnvoyerParMiya)) {
     const numero = String(emises[0].numero ?? "").trim();
     if (numero) return { genre: "envoi_seul", numero, consigne: consigneEnvoiSeul(numero) };
   }

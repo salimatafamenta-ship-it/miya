@@ -13,16 +13,16 @@
 // classement), jamais quand le magasin, ou la vente, a répondu « Je m'en occupe » pour l'envoi des factures ; une
 // facture que le magasin envoie par télétransmission ou par e-mail n'est pas un dépôt sur le portail (rien ici). Le
 // suivi du paiement ne démarre qu'au dépôt (aucune échéance n'est posée ici).
-// Testé dans tests/envoi-par-miya.test.ts. Le côté base : lib/envoi-par-miya-serveur.ts.
+// Testé dans tests/envoi-par-miya.test.ts et tests/envoi-miya-fin.test.ts (« Reprendre »). Le côté base :
+// lib/envoi-par-miya-serveur.ts.
 import { estMissionFacturation } from "./facture-logiciel";
-import { consigneEnvoiSeul } from "./double-facture";
+import { consigneEnvoiSeul, factureAEnvoyerParMiya } from "./double-facture";
 import {
-  depotDitPar, missionDeLaFacture, missionSansEnvoi, missionsEnRoute, STATUTS_A_DEPOSER, verifieePasDeposee, type FactureAClasser, type MissionDuDossier, type Organisme,
+  depotDitPar, missionDeLaFacture, missionSansEnvoi, missionsEnRoute, verifieePasDeposee, type FactureAClasser, type MissionDuDossier, type Organisme,
 } from "./classement-portail";
 import { regleeEnregistree } from "./fiche-dossier";
 import { accesDeLaFiche, siteNomme, type AccesConnu } from "./versions-action";
 import { mutuelleEnDirect, mutuelleParPlateforme, operationsSurLeSite } from "./sites-dossier";
-import { TRANSMISSION_PORTAIL_OPTICIEN } from "./facture-logiciel";
 import type { ReglePortail } from "./facturation-portail";
 import { BLOC_REPRISE, ENTETE_REPRISE } from "./reprise-mission";
 import { autorisationsDeLaVente } from "./robot-garde";
@@ -125,8 +125,8 @@ export function detailsAvecPasDeposee(details: unknown, missionId: string, le: s
  * annulée, ni payée), envoi « à faire », sans transmission par le portail de l'opticien, d'un dossier.
  */
 export function factureLaisseeAMiya(f: Pick<FactureAClasser, "dossier_id" | "statut" | "details">): boolean {
-  const d = objet(f.details);
-  return !!f.dossier_id && STATUTS_A_DEPOSER.includes(f.statut) && d.envoi_mutuelle === "a_faire" && d.transmission !== TRANSMISSION_PORTAIL_OPTICIEN;
+  // La même règle que la garde des doubles factures (decisionDoubleFacture) : émise, en retard ou payée en partie
+  return !!f.dossier_id && factureAEnvoyerParMiya(f);
 }
 
 /** La mission qui dit avoir déposé la facture a été vérifiée « Pas déposée » par l'opticien : elle ne compte plus. */
