@@ -4,7 +4,7 @@ import { sansEmoji } from "@/lib/affichage-texte";
 import { ArrowDown, ArrowUp, CheckCircle2, FolderOpen, Hand, Maximize, Minimize, PanelRightClose, PanelRightOpen, Pause, Play, Square } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import Link from "next/link";
-import { envoyerCommande, etatMission, relancerMission, type EtatMission } from "@/app/espace/actions";
+import { envoyerCommande, etatMission, reprendreMission, type EtatMission } from "@/app/espace/actions";
 import { libelleMissionPrevue } from "@/app/espace/missions/prevue-actions";
 import { ConfirmationMission } from "@/app/espace/missions/ConfirmationMission";
 import { LIBELLE_EN_PAUSE, PAUSE_DEMANDEE, pauseDeLaMission, phrasePause, STATUT_EN_PAUSE } from "@/lib/mission-pause";
@@ -175,7 +175,9 @@ export function MissionDirect({ id, initial }: { id: string; initial: EtatMissio
     setEnvoi(true);
     setErreurCommande("");
     try {
-      await relancerMission(id);
+      // Reprise refusée (facture que Miya dit avoir déposée, accès manquant…) : le motif s'affiche, rien n'a changé
+      const refus = await reprendreMission(id);
+      if (refus) setErreurCommande(refus.message);
       const suivant = await etatMission(id);
       if (suivant) setEtat(suivant);
     } catch {

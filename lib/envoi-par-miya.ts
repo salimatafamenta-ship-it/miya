@@ -374,6 +374,66 @@ export function relanceAutomatique(f: FactureAClasser, etat: EtatEnvoi | null, c
   return { relancer: true, mission: m };
 }
 
+// ---------------------------------------------------------------- « Reprendre » une mission de facturation
+
+/** La fin de chaque refus de « Reprendre » : rien n'est écrit. */
+export const PAS_REPRISE = "La mission n'est pas reprise.";
+
+/** Une facture du dossier laissée à Miya et son état relu comme si la mission reprise était arrêtée (undefined : illisible). */
+export type FactureReprise = { factureId: string; numero: string; etat: (EtatEnvoi & { accesMotif?: MotifAcces | null }) | null | undefined };
+
+/** Ce que « Reprendre » fait d'une mission de facturation : rien de plus, la consigne d'envoi seul, ou un refus. */
+export type RepriseEnvoi =
+  | { genre: "libre" }
+  | { genre: "depot"; factureId: string; numero: string; portail: string | null }
+  | { genre: "refus"; message: string };
+
+/**
+ * « Reprendre » (relancerMission) une mission de facturation d'un dossier dont une facture est laissée à Miya, d'après
+ * l'état de chaque facture relu comme si cette mission était arrêtée (lib/envoi-par-miya-serveur.ts) :
+ * - « À envoyer par Miya » : elle repart avec la consigne d'envoi seul (jamais de nouvelle facture), comme « Relancer
+ *   l'envoi » ; la facture dont elle est la mission d'abord ;
+ * - refus, rien n'est écrit : Miya dit l'avoir déposée (« à vérifier » : jamais de double dépôt), accès au portail
+ *   manquant, une AUTRE mission en route ou qui attend l'opticien pour cette facture (jamais deux missions), facture
+ *   préparée (« C'est bon, envoyer »), état illisible (jamais à l'aveugle) ;
+ * - pas d'état (facture d'un portail où l'opticien facture lui-même, « Je m'en occupe », télétransmission) : rien ne
+ *   change, la reprise se fait comme avant.
+ */
+export function repriseEnvoi(factures: readonly FactureReprise[], missionId: string): RepriseEnvoi {
+  let depot: Extract<RepriseEnvoi, { genre: "depot" }> | null = null;
+  let sienne = false;
+  for (const { factureId, numero: n, etat: e } of factures) {
+    if (e === undefined) {
+      return { genre: "refus", message: `Je n'ai pas pu vérifier où en est l'envoi de la facture n° ${n} : réessayez dans un instant. ${PAS_REPRISE}` };
+    }
+    if (!e) continue;
+    const autre = !!e.mission && e.mission.id !== missionId;
+    if (e.cas === "a_verifier") {
+      return { genre: "refus", message: `Miya dit avoir déjà déposé la facture n° ${n}${sur(e.portail)} : elle ne la redépose jamais. `
+        + `Vérifiez sur ${e.portail ?? "le portail"}, puis dans le dossier (onglet Facturation) cliquez sur « C’est déposé » ou « Pas déposée ». ${PAS_REPRISE}` };
+    }
+    if (e.cas === "acces_manquant") {
+      return { genre: "refus", message: e.accesMotif === "non_utilise"
+        ? `Votre accès ${e.portail} est indiqué « Je ne l'utilise pas » : changez cette réponse dans « Mes outils » (ou vérifiez l'accès dans « Sites & accès »), puis Miya enverra la facture n° ${n} elle-même. ${PAS_REPRISE}`
+        : `Ajoutez d'abord l'accès ${e.portail} dans « Sites & accès » : Miya enverra ensuite la facture n° ${n} elle-même. ${PAS_REPRISE}` };
+    }
+    if (e.cas === "en_route" && autre) {
+      return { genre: "refus", message: `Miya s'en occupe déjà : une autre de ses missions est en route pour la facture n° ${n}. ${PAS_REPRISE}` };
+    }
+    if (e.cas === "attend_opticien" && autre) {
+      return { genre: "refus", message: `Miya attend votre réponse sur une autre mission pour la facture n° ${n} : répondez-lui d'abord (ou cliquez sur « C'est réglé » sur cette mission). ${PAS_REPRISE}` };
+    }
+    if (e.cas === "preparee") {
+      return { genre: "refus", message: `La facture n° ${n} est préparée par Miya : cliquez sur « C’est bon, envoyer » dans le dossier. ${PAS_REPRISE}` };
+    }
+    if (e.cas === "a_envoyer" && (!depot || (!sienne && e.mission?.id === missionId))) {
+      depot = { genre: "depot", factureId, numero: n, portail: e.portail };
+      sienne = e.mission?.id === missionId;
+    }
+  }
+  return depot ?? { genre: "libre" };
+}
+
 // ---------------------------------------------------------------- Consigne pour le robot
 
 /** Première ligne de la consigne d'envoi seul : sert aussi à ne pas l'écrire deux fois. */

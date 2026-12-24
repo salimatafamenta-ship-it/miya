@@ -11,15 +11,17 @@
 // - la relance automatique du passage horaire : une seule fois par facture, une seule exécution, seulement après une
 //   panne passagère ;
 // - la vérification de l'opticien : « C'est déposé » (envoi noté à la date donnée, le suivi du paiement démarre) ou
-//   « Pas déposée » (la facture redevient à envoyer par Miya ; rien n'est redéposé d'office).
+//   « Pas déposée » (la facture redevient à envoyer par Miya ; rien n'est redéposé d'office) ;
+// - « Reprendre » une mission de facturation (relancerMission) : la même consigne d'envoi seul que « Relancer l'envoi »,
+//   ou un refus sans rien écrire (Miya dit l'avoir déposée, accès manquant, une autre mission s'en occupe).
 // Chaque lecture et chaque écriture restent limitées au magasin (owner_id), y compris avec la clé serveur. Des accès du
 // magasin, seuls l'existence, le nom, le type et l'adresse sont lus (jamais un identifiant).
-// Testé dans tests/envoi-par-miya-serveur.test.ts.
+// Testé dans tests/envoi-par-miya-serveur.test.ts et tests/envoi-miya-fin.test.ts.
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { cartesCompletes, chargerDefautsPlateformes, chargerFacturationPortail } from "./cartes-plateformes";
 import { chargerFichesCatalogue } from "./classement-portail-passage";
-import { organismeDuDossier, STATUTS_A_DEPOSER, type FactureAClasser } from "./classement-portail";
+import { missionDeLaFacture, MISSION_EN_ROUTE, organismeDuDossier, STATUTS_A_DEPOSER, type FactureAClasser } from "./classement-portail";
 import { nomsDuDossier, type PecMission } from "./contexte-dossier";
 import { regleFacturationPortail, donneesAvecReglePortail, instructionsAvecFacturationPortail } from "./facturation-portail";
 import { decisionPour } from "./autorisations";
@@ -35,9 +37,10 @@ import { PARCOURS } from "./departs";
 import { nomsPourLesSites } from "./sites-dossier";
 import {
   accesDuPortail, detailsAvecPasDeposee, donneesAvecRelance, etatEnvoi, factureHorsPortail, factureLaisseeAMiya, instructionsAvecDepot,
-  MISSION_A_RELANCER, noteRelanceAuto, notePasDeposee, noteRelanceOpticien, phraseDepot, relanceAutomatique, titreAccesManquant,
-  titreAccesNonUtilise, titreVerification, traceEnvoi, venteGardeLEnvoi, type EtatEnvoi, type MissionEnvoi, type MotifAcces,
+  MISSION_A_RELANCER, noteRelanceAuto, PAS_REPRISE, notePasDeposee, noteRelanceOpticien, phraseDepot, relanceAutomatique, repriseEnvoi, titreAccesManquant,
+  titreAccesNonUtilise, titreVerification, traceEnvoi, venteGardeLEnvoi, type EtatEnvoi, type MissionEnvoi, type MotifAcces, type RepriseEnvoi,
 } from "./envoi-par-miya";
+import { estMissionFacturation, type MissionAFacturer } from "./facture-logiciel";
 
 type Db = SupabaseClient;
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
@@ -71,9 +74,10 @@ type PecLue = PecMission & { dossier_id?: string | null; created_at?: string | n
 
 /**
  * Les états des factures (toutes d'un même magasin), lus une fois. Une lecture impossible ne dit rien (map vide) :
- * l'affichage d'avant reste. Une facture qui n'est pas laissée à Miya a l'état null.
+ * l'affichage d'avant reste. Une facture qui n'est pas laissée à Miya a l'état null. `reprise` : la mission que
+ * l'opticien reprend (« Reprendre ») compte comme arrêtée, pour lire l'état tel qu'il serait à sa reprise.
  */
-export async function lireEtatsEnvoi(db: Db, ownerId: string, factures: readonly FactureAClasser[]): Promise<EtatsLus> {
+export async function lireEtatsEnvoi(db: Db, ownerId: string, factures: readonly FactureAClasser[], o: { reprise?: string | null } = {}): Promise<EtatsLus> {
   const sortie: EtatsLus = new Map();
   for (const f of factures) if (f.owner_id === ownerId && !factureLaisseeAMiya(f)) sortie.set(f.id, null);
   const siennes = factures.filter((f) => f.owner_id === ownerId && factureLaisseeAMiya(f));
@@ -93,7 +97,8 @@ export async function lireEtatsEnvoi(db: Db, ownerId: string, factures: readonly
     if (d.error || p.error || m.error || mag.error || !cartes || !fiches) return sortie;
     const dossiers = new Map(((d.data ?? []) as { id: string; owner_id: string; champs?: unknown }[]).filter((x) => x.owner_id === ownerId).map((x) => [x.id, x]));
     const pecs = (p.data ?? []) as PecLue[];
-    const missions = ((m.data ?? []) as unknown as MissionEnvoi[]).filter((x) => !x.owner_id || x.owner_id === ownerId);
+    const missions = ((m.data ?? []) as unknown as MissionEnvoi[]).filter((x) => !x.owner_id || x.owner_id === ownerId)
+      .map((x) => (x.id === o.reprise && MISSION_EN_ROUTE.includes(x.statut) ? { ...x, statut: "echec" } : x));
     const parametres = (mag.data?.parametres as Record<string, unknown> | null) ?? null;
     const envoiParOpticien = !!mag.data && decisionPour("auto.envoi_facture", parametres, mag.data.autonomie as string | null) === "jamais";
     const reponses = reponsesDesFiches(avecReglagesDeBase((parametres?.connaissances ?? {}) as Connaissances, defauts));
@@ -405,6 +410,36 @@ export async function relancerEnvoiFacture(db: Db, ownerId: string, factureId: s
   }
   await noterUneFois(db, ownerId, dossierId as string, note);
   return { ok: true, message: "C'est lancé : Miya dépose la facture, sans la refaire.", missionId, dossierId };
+}
+
+// ---------------------------------------------------------------- « Reprendre » une mission de facturation
+
+/**
+ * « Reprendre » (relancerMission, app/espace/actions.ts) une mission de facturation, ou la mission qui a fait une facture
+ * laissée à Miya : l'état de chaque facture « envoi à faire » du dossier est relu comme si cette mission était arrêtée,
+ * puis repriseEnvoi décide (consigne d'envoi seul, refus sans rien écrire, ou rien de plus). Une autre mission, une
+ * mission sans dossier ou un dossier sans facture laissée à Miya : rien de plus. Lecture des factures impossible pour une
+ * mission de facturation : refus (jamais de facture ni de dépôt à l'aveugle). Lectures seulement, limitées au magasin.
+ */
+export async function repriseEnvoiFacture(db: Db, ownerId: string, m: MissionAFacturer & { id: string; dossier_id?: string | null }): Promise<RepriseEnvoi> {
+  if (!m.dossier_id) return { genre: "libre" };
+  const facturation = estMissionFacturation(m);
+  const factures = await facturesAEnvoyer(db, ownerId, m.dossier_id).catch(() => null);
+  if (!factures) {
+    return facturation ? { genre: "refus", message: `Je n'ai pas pu vérifier la facture de ce dossier : réessayez dans un instant. ${PAS_REPRISE}` } : { genre: "libre" };
+  }
+  const laissees = factures.filter((f) => factureLaisseeAMiya(f));
+  if (!laissees.length) return { genre: "libre" };
+  // La mission qui a fait la facture compte aussi, même si elle n'est pas une mission « Facturation »
+  const elle = { ...m, dossier_id: m.dossier_id, statut: "" };
+  if (!facturation && !laissees.some((f) => missionDeLaFacture(f, [elle]))) return { genre: "libre" };
+  const etats = await lireEtatsEnvoi(db, ownerId, laissees, { reprise: m.id });
+  return repriseEnvoi(laissees.map((f) => ({ factureId: f.id, numero: f.numero, etat: etats.get(f.id) })), m.id);
+}
+
+/** Après « Reprendre » avec la consigne d'envoi seul : la note dans la conversation du dossier, une seule fois. */
+export async function noterRepriseEnvoi(db: Db, ownerId: string, dossierId: string, r: Extract<RepriseEnvoi, { genre: "depot" }>): Promise<void> {
+  await noterUneFois(db, ownerId, dossierId, noteRelanceOpticien(r.numero, r.portail)).catch(() => undefined);
 }
 
 // ---------------------------------------------------------------- Vérification par l'opticien
