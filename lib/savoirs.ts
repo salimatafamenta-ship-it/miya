@@ -18,7 +18,7 @@ import { donneesAvecReglePortail, idsHorsPortail, instructionsAvecFacturationPor
 import { estMissionFacturation, portailALaReprise } from "@/lib/facture-logiciel";
 import { decisionDoubleFacture, refaitUneFacture, type FactureGardee } from "@/lib/double-facture";
 import { contexteDossier, MAX_PIECES_MISSION, nomsDuDossier, venteDuDossier, type PecMission } from "@/lib/contexte-dossier";
-import { gardeMission, instructionsSavoir, messageDejaEnCours, messagePecDejaEnvoyee, operationsDuSavoir, pecDejaEnvoyee, type OperationsMission } from "@/lib/garde-mission";
+import { gardeMission, instructionsSavoir, messageDejaEnCours, messagePecDejaEnvoyee, operationsDuSavoir, pecDejaEnvoyee, type DecisionsVente, type OperationsMission } from "@/lib/garde-mission";
 import { sujetsDe } from "@/lib/connaissances";
 import { etapesPourVente, sansActionsFaites } from "@/lib/points-depart";
 import { consignesPlateformeAJour, estChoixVente, type ChoixVente } from "@/lib/vente";
@@ -280,6 +280,10 @@ export async function missionDepuisSavoir(
      * Tâche non publiée lancée par la créatrice sur son dossier (« à former ») : la consigne d'apprentissage EN TÊTE
      * des instructions et donnees.a_former (Miya la fait seule, selon les autorisations du magasin ; ses gestes deviennent une proposition).
      */ aFormer?: boolean;
+    /**
+     * Les choix faits pour cette vente, opération par opération (« Qui fait la suite », « Validation avant envoi »,
+     * autorisations figées à la vente) : appliqués par la garde en plus de ceux du magasin, seulement plus prudents.
+     */ decisionsVente?: DecisionsVente;
   } = {},
 ) {
   // Jamais deux fois la même opération sur un dossier : la mission déjà en cours est rendue, rien n'est créé
@@ -348,7 +352,7 @@ export async function missionDepuisSavoir(
   }
   // Autorisations du magasin, opération par opération : pour toute mission d'un dossier ou planifiée
   const garde = dossierId || origine === "planifie" || options.autorisations
-    ? gardeMission(options.operations ?? operations, parametres, mag?.autonomie as string | null, origine, sf.titre)
+    ? gardeMission(options.operations ?? operations, parametres, mag?.autonomie as string | null, origine, sf.titre, options.decisionsVente)
     : null;
   if (garde && !garde.creer) {
     await creerTache(db, ownerId, { type: "autre", source: "agent", dossier_id: dossierId, titre: `${sf.titre} : à faire par vous`, detail: garde.message ?? "" });

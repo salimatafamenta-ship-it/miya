@@ -11,12 +11,13 @@
 // Une autre réponse (dès l'accord, à réception, sur consigne…) n'est pas faite ici : elle garde son fonctionnement d'avant.
 //
 // Garde-fous : seulement un dossier pas encore « À facturer » (ni plus loin, ni clos, ni sans suite, ni en attente de
-// document), sans facture faite, dont l'accord est reçu et daté ; le N-ième jour du lundi au vendredi après l'accord,
+// document), sans facture faite (ni notée à la vente), dont l'accord est reçu et daté ; le N-ième jour du lundi au vendredi après l'accord,
 // une seule fois par accord (champs.a_facturer_auto) ; jamais si l'opticien a fait reculer l'étape ou changé de tâche
 // depuis l'accord (son choix reste) ; jamais tant qu'une mission du dossier tourne, attend, ou s'est arrêtée sans être
 // réglée (une commande en échec ne doit jamais devenir « réglée » parce que le dossier passe « À facturer » : un accord
-// ne vaut ni commande ni facture). Le classement n'émet aucune facture. Fonctions pures, testées dans
-// tests/a-facturer-apres-accord.test.ts.
+// ne vaut ni commande ni facture). Le classement n'émet aucune facture : la facturation est lancée ensuite, à part,
+// selon « Facturer le dossier » et les choix de la vente (lib/facturation-apres-classement.ts). Fonctions pures,
+// testées dans tests/a-facturer-apres-accord.test.ts.
 import { lireDate } from "./champs-dossier";
 import { ETAPES, ETAPE_LIBELLE } from "./dossiers";
 import { missionReglee, type MissionAReglee } from "./fiche-dossier";
@@ -216,6 +217,18 @@ export function missionQuiRetient(missions: readonly MissionLue[], etape: string
 }
 
 export type FactureLue = { statut?: string | null };
+
+/**
+ * Une facture déjà faite, notée à la vente (« Facture existante » de Nouvelle vente : n° de facture, date de la
+ * facture ou « Facture envoyée à la mutuelle ? » répondu) : la vente dit que la facture existe dans le logiciel.
+ * Rend son n° ("" s'il n'est pas noté), ou null si la vente n'en dit rien.
+ */
+export function factureNoteeALaVente(champsDossier: unknown): string | null {
+  const f = objet(objet(objet(objet(champsDossier).vente).fiche).facture);
+  const numero = texte(f.numero);
+  return (numero || texte(f.date) || ["oui", "non"].includes(texte(f.envoyee))) ? numero : null;
+}
+
 export type DossierAFacturer = {
   etape: string | null | undefined;
   champs: unknown;
@@ -255,7 +268,8 @@ export function decisionAFacturer(d: DossierAFacturer, regle: RegleAFacturer | n
   const etape = texte(d.etape);
   if (!(ETAPES_AVANT_A_FACTURER as readonly string[]).includes(etape)) return { classer: false, raison: "etape" };
   const champs = objet(d.champs);
-  if (texte(champs.numero_facture) || d.factures.some((f) => !FACTURES_SANS_EFFET.includes(texte(f.statut) || "brouillon"))) return { classer: false, raison: "facture" };
+  if (texte(champs.numero_facture) || factureNoteeALaVente(champs) !== null
+    || d.factures.some((f) => !FACTURES_SANS_EFFET.includes(texte(f.statut) || "brouillon"))) return { classer: false, raison: "facture" };
   if (!regle) return { classer: false, raison: "regle" };
   const accord = accordDuDossier(champs, d.pecs);
   if (!accord) return { classer: false, raison: "accord" };
@@ -270,7 +284,7 @@ export function decisionAFacturer(d: DossierAFacturer, regle: RegleAFacturer | n
   return {
     classer: true, jour,
     note: `Étape : ${ETAPE_LIBELLE[etape] ?? etape} → ${ETAPE_LIBELLE.a_facturer} (${jours(regle.jours)} après l'accord du ${jjmmaaaa(accord.jour)}, ` +
-      `du lundi au vendredi : ${selon}). Miya l'a classé d'elle-même ; aucune facture n'est émise.`,
+      `du lundi au vendredi : ${selon}). Miya l'a classé d'elle-même ; la facture suit votre réglage « Facturer le dossier » et vos choix pour cette vente.`,
     marque: { le: maintenant.toISOString(), accord: accord.jour, jours: regle.jours, source: regle.source, de: etape },
   };
 }

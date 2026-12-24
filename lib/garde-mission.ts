@@ -58,6 +58,10 @@ export type GardeMission = {
   principale: { operation: string; decision: Decision } | null;
 };
 
+/** Les décisions propres à une vente, opération par opération (choix faits dans « Nouvelle vente »). */
+export type DecisionsVente = Readonly<Partial<Record<string, Decision>>>;
+const PRUDENCE: Record<Decision, number> = { jamais: 0, valider: 1, seule: 2 };
+
 /**
  * Ce que le site fait d'une mission selon les autorisations du magasin.
  * - « Je m'en occupe » sur l'opération principale : pas de mission, l'opticien est prévenu.
@@ -65,25 +69,36 @@ export type GardeMission = {
  *   mission planifiée, que personne ne vient de demander, attend d'abord le feu vert (« à valider »).
  * - Une décision n'est écrite que si l'opticien a répondu, ou si elle n'est pas « seule » : un ancien compte en
  *   autonomie totale sans réponse garde exactement ses missions d'avant.
+ * - `vente` : les choix faits pour cette vente (« Qui fait la suite », « Validation avant envoi »). Ils ne peuvent que
+ *   rendre Miya plus prudente que le magasin, jamais l'autoriser davantage ; sans eux, rien ne change.
  */
 export function gardeMission(
   ops: OperationsMission, parametres: Parametres, autonomie: string | null | undefined, origine: "manuel" | "planifie" | "vente", titre = "",
+  vente: DecisionsVente = {},
 ): GardeMission {
-  const decision = (operation: string) => decisionPour(operation, parametres, autonomie);
+  const duMagasin = (operation: string) => decisionPour(operation, parametres, autonomie);
+  // Le choix de la vente, seulement s'il est plus prudent que celui du magasin
+  const deLaVente = (operation: string): Decision | null => {
+    const v = vente[operation];
+    return v && PRUDENCE[v] !== undefined && PRUDENCE[v] < PRUDENCE[duMagasin(operation)] ? v : null;
+  };
+  const decision = (operation: string) => deLaVente(operation) ?? duMagasin(operation);
   const principale = ops.principale ? { operation: ops.principale, decision: decision(ops.principale) } : null;
   if (principale?.decision === "jamais") {
     const nom = libelleOperation(principale.operation);
     return {
       creer: false, statut: "en_attente", consignes: [], principale,
-      message: `Je ne lance pas ${titre ? `« ${titre} »` : "cette mission"} : vous avez répondu « Je m’en occupe » pour « ${nom} ». ` +
-        "Rien n'est parti. Pour me le confier, changez cette réponse dans « Mes habitudes et autorisations ».",
+      message: deLaVente(principale.operation)
+        ? `Je ne lance pas ${titre ? `« ${titre} »` : "cette mission"} : pour cette vente, vous avez choisi « Je m’en occupe » pour « ${nom} ». Rien n'est parti.`
+        : `Je ne lance pas ${titre ? `« ${titre} »` : "cette mission"} : vous avez répondu « Je m’en occupe » pour « ${nom} ». ` +
+          "Rien n'est parti. Pour me le confier, changez cette réponse dans « Mes habitudes et autorisations ».",
     };
   }
   const concernees = [...new Set([...(ops.principale ? [ops.principale] : []), ...ops.autres])];
   const consignes = concernees
     .map((operation) => ({ operation, decision: decision(operation) }))
     .filter((d) => d.decision !== "seule" || reponseOperation(parametres, d.operation) !== "")
-    .map((d) => `- ${consigneDecision(d.operation, d.decision)}`);
+    .map((d) => `- ${consigneDecision(d.operation, d.decision)}${deLaVente(d.operation) ? " (choix de cette vente)" : ""}`);
   if (concernees.some((operation) => decision(operation) === "valider")) {
     consignes.push("- Pour demander la validation : arrête-toi sur le dernier écran sans cliquer sur l'envoi ni sur la validation, " +
       "puis appelle attendre_validation_humaine si tu as cet outil, sinon demander_prise_en_main, en disant ce qui est prêt.");

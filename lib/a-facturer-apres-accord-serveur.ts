@@ -34,7 +34,7 @@ type Reponse = { data: unknown; error: unknown };
 export type DossierLeger = {
   id: string; owner_id: string; etape: string | null; updated_at: string | null;
   date_accord?: unknown; numero_facture?: unknown; etape_changee?: unknown; marque?: unknown; reponses?: unknown;
-  accord_vente?: unknown; classement_vente?: unknown; changement_vente?: unknown;
+  accord_vente?: unknown; classement_vente?: unknown; changement_vente?: unknown; facture_vente?: unknown;
 };
 export type BilanAFacturer = { magasins: number; dossiers: number; classes: number };
 
@@ -42,7 +42,7 @@ export type BilanAFacturer = { magasins: number; dossiers: number; classes: numb
 const COLONNES_LEGERES = "id, owner_id, etape, updated_at, date_accord:champs->date_accord, numero_facture:champs->numero_facture, " +
   "etape_changee:champs->etape_changee, marque:champs->a_facturer_auto, reponses:champs->reponses_taches, " +
   "accord_vente:champs->vente->fiche->accord->date, classement_vente:champs->vente->fiche->apresAccord->classement, " +
-  "changement_vente:champs->vente->changement->le";
+  "changement_vente:champs->vente->changement->le, facture_vente:champs->vente->fiche->facture";
 
 const objet = (v: unknown): Ligne => (v && typeof v === "object" && !Array.isArray(v) ? v as Ligne : {});
 const texte = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -53,7 +53,10 @@ export function champsLegers(d: DossierLeger): Ligne {
   return sans({
     date_accord: d.date_accord, numero_facture: d.numero_facture, etape_changee: d.etape_changee, a_facturer_auto: d.marque,
     reponses_taches: d.reponses,
-    vente: { fiche: { accord: { date: d.accord_vente ?? null }, apresAccord: { classement: d.classement_vente ?? null } }, changement: { le: d.changement_vente ?? null } },
+    vente: {
+      fiche: { accord: { date: d.accord_vente ?? null }, apresAccord: { classement: d.classement_vente ?? null }, facture: d.facture_vente ?? null },
+      changement: { le: d.changement_vente ?? null },
+    },
   });
 }
 

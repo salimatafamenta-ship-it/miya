@@ -5,7 +5,12 @@
 //   modifié. Absent, non publié ou illisible : rien n'est lancé, les dossiers gardent leur marque pour un passage suivant.
 // - missionDepuisSavoir (lib/savoirs.ts), origine « planifie » : toutes les gardes de toute mission s'appliquent
 //   (autorisation « Facturer le dossier », jamais la même opération deux fois, jamais deux factures, portails où
-//   l'opticien facture lui-même). L'accès est celui du magasin (son logiciel), jamais celui de la créatrice.
+//   l'opticien facture lui-même), avec les choix de la vente quand ils sont plus prudents que le magasin (statut « à
+//   valider », consignes pour l'envoi et la télétransmission, donnees.vente.autorisations lues par le robot) et la
+//   consigne de vérifier d'abord qu'aucune facture n'existe dans le logiciel. L'accès est celui du magasin (son
+//   logiciel), jamais celui de la créatrice.
+// - « Jamais Miya » (ou « Je m'en occupe » pour cette vente) : aucune mission, aucune tâche, aucun message ; la marque
+//   le garde, le dossier reste simplement « À facturer ».
 // - Une seule fois par dossier : la marque passe à « faite » (avec l'identifiant de la future mission) AVANT l'appel,
 //   seulement si le dossier n'a pas bougé depuis la lecture. Elle n'est jamais remise à « a_lancer ».
 // - Chaque lecture et écriture est limitée au magasin du dossier (owner_id). Une lecture en échec : rien n'est conclu,
@@ -16,11 +21,13 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { CORRECTION_ETAPE, type CorrectionLue } from "./a-facturer-apres-accord";
-import { decisionPour } from "./autorisations";
+import { venteDuDossier } from "./contexte-dossier";
 import { PARCOURS } from "./departs";
+import { colonneAbsente } from "./documents-rangement";
 import {
-  CLE_FACTURATION_AUTO, OPERATION_FACTURER, bilanVide, champsAvecFacturationFaite, decisionLancement, marqueFaite, noteFacturationLancee,
-  type BilanFacturation, type MarqueFaite, type MissionDuDossierLue,
+  CLE_FACTURATION_AUTO, CONSIGNE_LANCEMENT_AUTO, bilanVide, champsAvecFacturationFaite, decisionLancement, decisionsFacturation, marqueFaite,
+  noteFacturationLancee, noteFactureDejaFaite, venteAvecAutorisations,
+  type BilanFacturation, type DocumentDuDossierLu, type MarqueFaite, type MissionDuDossierLue,
 } from "./facturation-apres-classement";
 import { chercherAcces } from "./missions";
 import { missionDepuisSavoir } from "./savoirs";
@@ -31,7 +38,7 @@ export const LANCEMENTS_PAR_PASSAGE = 10;
 export const BUDGET_MS = 60_000;
 /** Dossiers en attente lus au plus par passage (les suivants le sont aux passages d'après). */
 const ATTENTE_LUE = 1000;
-/** Lignes lues au plus pour un dossier (factures, missions, corrections) : au-delà, la lecture est dite incomplète. */
+/** Lignes lues au plus pour un dossier (factures, missions, corrections, documents) : au-delà, la lecture est dite incomplète. */
 const LIGNES_DOSSIER = 1000;
 
 type Ligne = Record<string, unknown>;
@@ -72,6 +79,13 @@ async function completerMarque(db: SupabaseClient, ownerId: string, dossierId: s
   await ecrireMarque(db, ownerId, dossierId, lu as Ligne, { ...(avant as MarqueFaite), ...ajout }, maintenant, false);
 }
 
+/** Les documents du dossier, avec leur genre ; sans lui avant la migration du 23/12 (colonne absente). */
+async function lireDocuments(db: SupabaseClient, ownerId: string, dossierId: string): Promise<{ data: unknown; error: unknown }> {
+  const lire = (colonnes: string) => db.from("documents").select(colonnes).eq("owner_id", ownerId).eq("dossier_id", dossierId).limit(LIGNES_DOSSIER);
+  const avec = await lire("id, owner_id, nom, type, genre");
+  return avec.error && colonneAbsente(avec.error) ? await lire("id, owner_id, nom, type") : avec;
+}
+
 /** Les lignes lues pour un dossier, seulement de ce magasin ; null si la lecture échoue ou n'est pas complète. */
 function completes<T>(r: { data: unknown; error: unknown }, ownerId: string): T[] | null {
   if (r.error || !Array.isArray(r.data) || r.data.length >= LIGNES_DOSSIER) return null;
@@ -83,26 +97,43 @@ async function traiter(db: SupabaseClient, ownerId: string, dossierId: string, s
   const { data: d, error } = await db.from("dossiers").select("etape, champs, updated_at, supprime_le").eq("id", dossierId).eq("owner_id", ownerId).maybeSingle();
   if (error || !d) return { issue: "reporte", appel: false };
   const lu = d as Ligne;
-  // Toutes les factures et toutes les missions du dossier, quel que soit leur statut ; les corrections d'étape faites à la main
-  const [rf, rm, rc] = await Promise.all([
+  // Toutes les factures et toutes les missions du dossier, quel que soit leur statut ; les corrections d'étape faites à la
+  // main ; les documents du dossier (un document « Facture » dit que la facture est faite)
+  const [rf, rm, rc, rd] = await Promise.all([
     db.from("factures").select("id, owner_id, statut").eq("owner_id", ownerId).eq("dossier_id", dossierId).limit(LIGNES_DOSSIER),
     db.from("missions").select("id, owner_id, type, titre, statut, donnees").eq("owner_id", ownerId).eq("dossier_id", dossierId).limit(LIGNES_DOSSIER),
     db.from("observations").select("id, owner_id, texte, created_at").eq("owner_id", ownerId).eq("dossier_id", dossierId)
       .eq("auteur", "opticien").eq("genre", "correction").like("texte", `${CORRECTION_ETAPE}%`).limit(LIGNES_DOSSIER),
+    lireDocuments(db, ownerId, dossierId),
   ]);
   const factures = completes<Ligne>(rf, ownerId), missions = completes<MissionDuDossierLue>(rm, ownerId), corrections = completes<CorrectionLue>(rc, ownerId);
-  if (!factures || !missions || !corrections) return { issue: "reporte", appel: false };
-  const decision = decisionLancement({ etape: texte(lu.etape), champs: lu.champs, supprime_le: lu.supprime_le as string | null, factures, missions, corrections }, maintenant);
+  const documents = completes<DocumentDuDossierLu>(rd, ownerId);
+  if (!factures || !missions || !corrections || !documents) return { issue: "reporte", appel: false };
+  const decision = decisionLancement({ etape: texte(lu.etape), champs: lu.champs, supprime_le: lu.supprime_le as string | null, factures, missions, corrections, documents }, maintenant);
   if (!decision.lancer) {
-    if (decision.finale && decision.raison !== "deja") await ecrireMarque(db, ownerId, dossierId, lu, marqueFaite(lu.champs, maintenant, { raison: decision.raison }), maintenant, false);
+    if (decision.finale && decision.raison !== "deja") {
+      const ecrite = await ecrireMarque(db, ownerId, dossierId, lu, marqueFaite(lu.champs, maintenant, { raison: decision.raison }), maintenant, false);
+      // Une facture devinée d'après la vente ou un document : dit une fois, l'opticienne vérifie et lance elle-même
+      const note = ecrite ? noteFactureDejaFaite(decision.preuve, sf.titre) : null;
+      if (note) await noter(db, ownerId, dossierId, note);
+    }
     return { issue: "sans", appel: false };
   }
 
-  // L'autorisation « Facturer le dossier » (la même que la garde de missionDepuisSavoir) : pour la marque, et pour ne
-  // pas réclamer d'accès au logiciel à un magasin qui facture lui-même (la garde le prévient seule)
-  const autorisation = decisionPour(OPERATION_FACTURER, magasin.parametres, magasin.autonomie);
-  const choix = autorisation === "jamais" ? null : await chercherAcces(db, ownerId, { site: sf.site }, magasin.parametres);
-  if (choix && !choix.acces) {
+  // « Facturer le dossier » pour CE dossier : le magasin, rendu plus prudent par les choix de la vente (comme une vente
+  // lancée depuis « À facturer ») ; la même décision que la garde de missionDepuisSavoir, qui reçoit ces choix
+  const decisions = decisionsFacturation(lu.champs, magasin.parametres, magasin.autonomie);
+  const autorisation = decisions.principale;
+  // « Jamais Miya », ou « Je m'en occupe » pour cette vente : ni mission, ni tâche, ni message ; une seule fois
+  if (autorisation === "jamais") {
+    const raison = decisions.magasin === "jamais" ? "jamais" : "vente";
+    if (!(await ecrireMarque(db, ownerId, dossierId, lu, marqueFaite(lu.champs, maintenant, { autorisation, raison }), maintenant, false))) {
+      return { issue: "reporte", appel: false };
+    }
+    return { issue: "jamais", appel: false };
+  }
+  const choix = await chercherAcces(db, ownerId, { site: sf.site }, magasin.parametres);
+  if (!choix.acces) {
     if (await ecrireMarque(db, ownerId, dossierId, lu, marqueFaite(lu.champs, maintenant, { autorisation, raison: "acces" }), maintenant, false)) {
       await noter(db, ownerId, dossierId, messageAccesManquant(sf.titre, sf.site, choix.motif));
     }
@@ -111,14 +142,17 @@ async function traiter(db: SupabaseClient, ownerId: string, dossierId: string, s
 
   // La marque d'abord (une seule fois par dossier, même si la suite échoue), avec l'identifiant de la mission à créer
   const missionId = randomUUID();
-  const marque = marqueFaite(lu.champs, maintenant, autorisation === "jamais" ? { autorisation, raison: "jamais" } : { autorisation, mission_id: missionId });
+  const marque = marqueFaite(lu.champs, maintenant, { autorisation, mission_id: missionId });
   // Le dossier a bougé entre la lecture et la marque (l'opticienne vient d'enregistrer) : il sera revu au prochain passage
   if (!(await ecrireMarque(db, ownerId, dossierId, lu, marque, maintenant, true))) return { issue: "reporte", appel: false };
 
   let id: string | null = null;
   try {
-    id = await missionDepuisSavoir(db, ownerId, { id: sf.id, titre: sf.titre, procedure: sf.procedure, acces_id: choix?.acces?.id ?? null },
-      "planifie", dossierId, "", [], undefined, { id: missionId });
+    // Les choix de la vente plus prudents que le magasin : imposés à la garde, et emportés dans donnees.vente (le robot
+    // les applique avant chaque geste) ; sinon la mission emporte la vente du dossier, comme toute mission du dossier
+    const vente = venteAvecAutorisations(venteDuDossier(lu.champs), decisions) ?? undefined;
+    id = await missionDepuisSavoir(db, ownerId, { id: sf.id, titre: sf.titre, procedure: sf.procedure, acces_id: choix.acces.id },
+      "planifie", dossierId, "", [], vente, { id: missionId, complement: CONSIGNE_LANCEMENT_AUTO, decisionsVente: decisions.plusPrudentes });
   } catch {
     id = null;
   }
@@ -131,15 +165,13 @@ async function traiter(db: SupabaseClient, ownerId: string, dossierId: string, s
     ? await db.from("missions").select("statut, donnees").eq("id", id).eq("owner_id", ownerId).maybeSingle()
     : { data: null };
   if (!creee) {
-    // « Jamais Miya » : la garde a écrit son message et la tâche « à faire par vous » ; rien de plus
-    if (autorisation === "jamais") return { issue: "jamais", appel: true };
+    // Refusée par une garde (double facture, accès…) : elle a écrit son message ; rien de plus
     await completerMarque(db, ownerId, dossierId, { mission_id: undefined, raison: "non_creee" }, maintenant);
     return { issue: "sans", appel: true };
   }
   const m = creee as Ligne;
-  if (autorisation === "jamais") await completerMarque(db, ownerId, dossierId, { mission_id: missionId, raison: undefined }, maintenant);
   const note = noteFacturationLancee({
-    titre: sf.titre, statut: texte(m.statut), parametres: magasin.parametres,
+    titre: sf.titre, statut: texte(m.statut), parametres: magasin.parametres, pourquoi: decisions.pourquoi,
     portail: texte(objet(objet(m.donnees).facturation_portail).plateforme) || null,
   });
   if (note) await noter(db, ownerId, dossierId, note);

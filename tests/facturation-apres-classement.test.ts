@@ -13,9 +13,10 @@ import { PARCOURS } from "../lib/departs";
 import { cleReservee } from "../lib/champs-dossier";
 import { CLE_A_FACTURER_AUTO } from "../lib/a-facturer-apres-accord";
 import {
-  CLE_FACTURATION_AUTO, champsAvecFacturationALancer, decisionLancement, etapeChangeeALaMainDepuis, noteFacturationLancee,
-  texteBilanFacturation, bilanVide, type DossierALancer,
+  CLE_FACTURATION_AUTO, CONSIGNE_LANCEMENT_AUTO, champsAvecFacturationALancer, decisionLancement, decisionsFacturation, etapeChangeeALaMainDepuis,
+  noteFacturationLancee, texteBilanFacturation, bilanVide, venteAvecAutorisations, type DossierALancer,
 } from "../lib/facturation-apres-classement";
+import { gardeMission, operationsDuSavoir } from "../lib/garde-mission";
 
 // Modules réservés au serveur : le marqueur « server-only » est remplacé par sa version vide
 const M = Module as unknown as { _resolveFilename: (demande: string, ...reste: unknown[]) => string };
@@ -140,10 +141,15 @@ test("les notes : en français simple, avec le réglage qui a décidé ; rien po
   assert.equal(noteFacturationLancee({ titre: TITRE, statut: "en_attente", parametres: p }),
     `Facturation lancée par Miya : maintenant que le dossier est « À facturer », Miya fait la facture (« ${TITRE} »), ` +
     "selon votre réglage « Facturer le dossier » : « Miya le fait seule ». Vous suivez la mission depuis ce dossier.");
+  // « À valider » : rien n'est encore préparé ; une fois lancée, Miya s'arrête avant de valider la facture
   assert.equal(noteFacturationLancee({ titre: TITRE, statut: "a_valider", parametres: parametresA(VALIDER) }),
-    `Facturation prête, à valider : maintenant que le dossier est « À facturer », Miya a préparé « ${TITRE} », ` +
-    "selon votre réglage « Facturer le dossier » : « Miya prépare, je valide ». Elle vous attend dans « À traiter », " +
-    "rubrique « Validations nécessaires » : rien ne part sans votre accord.");
+    `Facturation à valider : maintenant que le dossier est « À facturer », Miya attend votre feu vert pour lancer « ${TITRE} », ` +
+    "selon votre réglage « Facturer le dossier » : « Miya prépare, je valide ». Vous la trouvez dans « À traiter », " +
+    "rubrique « Validations nécessaires ». Une fois lancée, Miya prépare la facture et s'arrête avant de la valider : " +
+    "rien ne part sans votre accord.");
+  // Le choix de la vente qui a rendu Miya plus prudente est dit à la place du réglage du magasin
+  assert.match(String(noteFacturationLancee({ titre: TITRE, statut: "a_valider", parametres: p, pourquoi: "la « Validation avant envoi » demandée pour cette vente" })),
+    /Miya attend votre feu vert pour lancer « Facturation · Vente prête à facturer », selon la « Validation avant envoi » demandée pour cette vente\. /);
   // Sans réponse : le réglage général du magasin ; plateforme où l'opticienne dépose elle-même : dit
   assert.match(String(noteFacturationLancee({ titre: TITRE, statut: "en_attente", parametres: {}, portail: "Plateforme Fictive" })),
     /selon le réglage général du magasin \(vous n'avez pas encore répondu pour « Facturer le dossier » dans « Mes habitudes et autorisations »\)\. .* Sur Plateforme Fictive, c'est vous qui déposez la facture : .*« À facturer sur les plateformes »\.$/);
@@ -197,7 +203,7 @@ test("« Miya prépare, je valide » : la mission attend dans « Validations né
   assert.equal((marqueDe(f, "d1") as Ligne).autorisation, "valider");
   const notes = notesDe(f, "d1");
   assert.equal(notes.length, 2);
-  assert.match(notes[1], /^Facturation prête, à valider : .* Elle vous attend dans « À traiter », rubrique « Validations nécessaires »/);
+  assert.match(notes[1], /^Facturation à valider : .* Vous la trouvez dans « À traiter », rubrique « Validations nécessaires »/);
   // Un nouveau magasin qui n'a pas répondu : Miya prépare et demande (jamais seule)
   const g = base({ magasins: [{ owner_id: A, autonomie: "autonome", parametres: { ...parametresA(), inscription: { version: 2, nouveau: true } } }] });
   await classer(g);
@@ -206,22 +212,28 @@ test("« Miya prépare, je valide » : la mission attend dans « Validations né
   assert.match(notesDe(g, "d1")[1], /vous n'avez pas encore répondu pour « Facturer le dossier »/);
 });
 
-test("« Jamais Miya » : aucune mission, le dossier reste « À facturer », un seul message (celui de la garde)", async () => {
+test("« Jamais Miya » : aucune mission, aucune tâche, aucun message, le dossier reste simplement « À facturer »", async () => {
   // Même sans accès au logiciel : rien n'est réclamé à un magasin qui facture lui-même
   const f = base({ facturer: JAMAIS, acces: [] });
   await classer(f);
   assert.deepEqual(await lancer(f), bilan({ en_attente: 1, jamais: 1 }));
   assert.equal(f.lignes("missions").length, 0);
+  assert.equal(f.lignes("taches").length, 0);
   assert.equal(leDossier(f, "d1").etape, "a_facturer");
+  // Seule la note du classement : ni « Je ne lance pas… », ni accès réclamé
   const notes = notesDe(f, "d1");
-  assert.equal(notes.length, 2);
-  assert.match(notes[1], /^Je ne lance pas « Facturation · Vente prête à facturer » : vous avez répondu « Je m’en occupe » pour « Facturer le dossier »\./);
-  assert.ok(!notes.some((n) => /^Facturation (lancée|prête)|accès/.test(n)));
-  assert.equal(f.lignes("taches").length, 1);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /^Étape : Devis → À facturer .* Miya l'a classé d'elle-même ; la facture suit votre réglage « Facturer le dossier » et vos choix pour cette vente\.$/);
   assert.deepEqual({ ...marqueDe(f, "d1"), le: null }, { etat: "faite", classe_le: LE_23.toISOString(), le: null, autorisation: "jamais", raison: "jamais" });
-  // Une seule fois : pas de second message au passage suivant
+  // La marque ne remonte pas le dossier (aucun lancement)
+  assert.equal(leDossier(f, "d1").updated_at, LE_23.toISOString());
+  // Une seule fois : rien au passage suivant
   assert.equal((await lancer(f, PLUS_TARD)).en_attente, 0);
-  assert.equal(notesDe(f, "d1").length, 2);
+  assert.equal(notesDe(f, "d1").length, 1);
+  // Douze dossiers classés : toujours ni tâche, ni message, ni mission
+  const g = base({ facturer: JAMAIS, dossiers: Array.from({ length: 12 }, (_, i) => dossierALancer(`j${i}`)) });
+  assert.equal((await lancer(g)).jamais, 12);
+  assert.equal(g.lignes("taches").length + g.lignes("observations").length + g.lignes("missions").length, 0);
 });
 
 test("plateforme où l'opticienne facture elle-même : Miya fait la facture dans le logiciel, le dépôt reste à elle (dit dans la note)", async () => {
@@ -397,4 +409,176 @@ test("branchement : le passage horaire lance la facturation juste après le clas
   assert.match(serveur, /missionDepuisSavoir\(db, ownerId, [^;]*"planifie", dossierId/);
   const robot = readFileSync(path.join(process.cwd(), "worker/robot.ts"), "utf8");
   assert.doesNotMatch(robot, /facturation_auto/);
+});
+
+// ---------------------------------------------------------------- Relecture : choix de la vente, facture déjà faite
+
+/** Un dossier « Devis » dont la vente a ses propres choix (Nouvelle vente : « Qui fait la suite », exceptions…). */
+const dossierVente = (id: string, fiche: Ligne, vente: Ligne = {}) => dossierDevis(id, A, {
+  champs: { date_accord: "14/12/2026", mutuelle: "MUTUELLE FICTIVE", vente: { equipement: "Lunettes", fiche, ...vente } },
+});
+const instructionsDe = (f: FausseBase) => String(f.lignes("missions")[0]?.instructions ?? "");
+const autorisationsDe = (f: FausseBase) => ((f.lignes("missions")[0]?.donnees as Ligne)?.vente as Ligne | undefined)?.autorisations;
+
+test("vente « Je m'en occupe » pour « Émission de la facture » : rien n'est lancé, même si le magasin dit « Miya le fait seule »", async () => {
+  const f = base({ facturer: SEULE, dossiers: [dossierVente("d1", { apresAccord: { suites: { facture: "jamais" } } })] });
+  assert.equal((await classer(f)).classes, 1);
+  assert.deepEqual(await lancer(f), bilan({ en_attente: 1, jamais: 1 }));
+  assert.equal(f.lignes("missions").length + f.lignes("taches").length, 0);
+  assert.equal(notesDe(f, "d1").length, 1);
+  assert.deepEqual({ ...marqueDe(f, "d1"), le: null }, { etat: "faite", classe_le: LE_23.toISOString(), le: null, autorisation: "jamais", raison: "vente" });
+  assert.equal((await lancer(f, PLUS_TARD)).en_attente, 0);
+});
+
+test("vente « Miya prépare, je valide » pour la facture : mission « à valider », consigne et note le disent", async () => {
+  const f = base({ facturer: SEULE, dossiers: [dossierVente("d1", { apresAccord: { suites: { facture: "valider" } } })] });
+  await classer(f);
+  assert.deepEqual(await lancer(f), bilan({ en_attente: 1, a_valider: 1 }));
+  const [m] = f.lignes("missions");
+  assert.equal(m.statut, "a_valider");
+  assert.match(instructionsDe(f), /- Facturer le dossier : prépare tout jusqu'au dernier écran, n'envoie et ne valide rien, puis demande la validation de l'opticien\. \(choix de cette vente\)/);
+  assert.match(instructionsDe(f), /Pour demander la validation : arrête-toi sur le dernier écran/);
+  assert.doesNotMatch(instructionsDe(f), /Facturer le dossier : autorisé/);
+  // Le robot la lit aussi avant chaque geste (donnees.vente.autorisations), « Facturer » en tête
+  assert.deepEqual((autorisationsDe(f) as Ligne[])[0], { operation: "auto.facture", decision: "valider", exception: "exception pour cette vente" });
+  assert.equal((marqueDe(f, "d1") as Ligne).autorisation, "valider");
+  assert.match(notesDe(f, "d1")[1], /^Facturation à valider : .*, selon votre choix pour cette vente : « Émission de la facture » : « Miya prépare, je valide »\. /);
+});
+
+test("vente « Validation avant envoi » : rien ne part seul, toutes les opérations de la facturation attendent la validation", async () => {
+  const f = base({ facturer: SEULE, dossiers: [dossierVente("d1", { exceptions: { validerAvantEnvoi: true } })] });
+  await classer(f);
+  assert.equal((await lancer(f)).a_valider, 1);
+  assert.equal(f.lignes("missions")[0].statut, "a_valider");
+  for (const nom of ["Facturer le dossier", "Transformer le devis en vente", "Envoyer la facture à la mutuelle", "Télétransmettre"]) {
+    assert.match(instructionsDe(f), new RegExp(`- ${nom} : prépare tout jusqu'au dernier écran[^\\n]*\\(choix de cette vente\\)`), nom);
+  }
+  assert.doesNotMatch(instructionsDe(f), /autorisé, Miya le fait seule/);
+  assert.match(notesDe(f, "d1")[1], /selon la « Validation avant envoi » demandée pour cette vente\. /);
+});
+
+test("vente : « Transmission à la mutuelle » et « Télétransmission » rendues plus prudentes ; la facture reste au réglage du magasin", async () => {
+  const f = base({ facturer: SEULE, dossiers: [dossierVente("d1", { apresAccord: { suites: { envoiMutuelle: "jamais", teletransmission: "valider" } } })] });
+  await classer(f);
+  assert.equal((await lancer(f)).lancees, 1);
+  assert.equal(f.lignes("missions")[0].statut, "en_attente");
+  assert.match(instructionsDe(f), /- Facturer le dossier : autorisé, Miya le fait seule\.\n/);
+  assert.match(instructionsDe(f), /- Envoyer la facture à la mutuelle : interdit, l'opticien s'en occupe lui-même\.[^\n]*\(choix de cette vente\)/);
+  assert.match(instructionsDe(f), /- Télétransmettre : prépare tout jusqu'au dernier écran[^\n]*\(choix de cette vente\)/);
+  const lignes = autorisationsDe(f) as Ligne[];
+  assert.equal(lignes.find((l) => l.operation === "auto.envoi_facture")?.decision, "jamais");
+  assert.equal(lignes.find((l) => l.operation === "auto.teletransmission")?.decision, "valider");
+  assert.match(notesDe(f, "d1")[1], /^Facturation lancée par Miya : .* selon votre réglage « Facturer le dossier » : « Miya le fait seule »\./);
+});
+
+test("autorisations figées à la vente plus prudentes : appliquées ; un choix de vente moins prudent que le magasin : ignoré", async () => {
+  const figees = [{ operation: "auto.pec", decision: "seule" }, { operation: "auto.facture", decision: "valider" }];
+  const f = base({ facturer: SEULE, dossiers: [dossierVente("d1", {}, { autorisations: figees })] });
+  await classer(f);
+  assert.equal((await lancer(f)).a_valider, 1);
+  assert.match(notesDe(f, "d1")[1], /selon les autorisations enregistrées pour cette vente dans « Nouvelle vente »\. /);
+  const lignes = autorisationsDe(f) as Ligne[];
+  assert.deepEqual(lignes[0], { operation: "auto.facture", decision: "valider", exception: "choix enregistré pour cette vente" });
+  // Les autres lignes de la vente restent, sans doublon pour la facture
+  assert.deepEqual(lignes.filter((l) => l.operation === "auto.pec"), [{ operation: "auto.pec", decision: "seule" }]);
+  assert.equal(lignes.filter((l) => l.operation === "auto.facture").length, 1);
+  // « Miya le fait seule » pour la vente, « Miya prépare, je valide » pour le magasin : le magasin l'emporte ; la mission
+  // emporte la vente du dossier telle quelle (aucune ligne ajoutée)
+  const g = base({ facturer: VALIDER, dossiers: [dossierVente("d1", { apresAccord: { suites: { facture: "seule" } } })] });
+  await classer(g);
+  assert.equal((await lancer(g)).a_valider, 1);
+  assert.doesNotMatch(instructionsDe(g), /choix de cette vente/);
+  assert.equal(autorisationsDe(g), undefined);
+  assert.match(notesDe(g, "d1")[1], /selon votre réglage « Facturer le dossier » : « Miya prépare, je valide »\. /);
+});
+
+test("décisions de la facturation : magasin, puis choix de la vente plus prudents seulement", () => {
+  const p = parametresA(SEULE);
+  const sans = decisionsFacturation({ mutuelle: "M" }, p, "autonome");
+  assert.deepEqual([sans.principale, sans.magasin, sans.plusPrudentes, sans.pourquoi], ["seule", "seule", {}, null]);
+  assert.equal(sans.lignes[0].operation, "auto.facture");
+  assert.equal(venteAvecAutorisations({ equipement: "Lunettes" }, sans), null);
+  // Une valeur illisible dans « Qui fait la suite » est ignorée
+  assert.equal(decisionsFacturation({ vente: { fiche: { apresAccord: { suites: { facture: "peut-etre" } } } } }, p, "autonome").principale, "seule");
+  const jamais = decisionsFacturation({ vente: { fiche: { apresAccord: { suites: { facture: "jamais" } } } } }, p, "autonome");
+  assert.deepEqual([jamais.principale, jamais.magasin], ["jamais", "seule"]);
+  assert.equal(jamais.pourquoi, "votre choix pour cette vente : « Émission de la facture » : « Je m’en occupe »");
+  // Un magasin « Jamais Miya » le reste, quoi que dise la vente
+  assert.equal(decisionsFacturation({ vente: { fiche: { apresAccord: { suites: { facture: "seule" } } } } }, parametresA(JAMAIS), "autonome").principale, "jamais");
+});
+
+test("facture notée à la vente : jamais classée « À facturer » d'office ; notée après le classement : rien n'est lancé, c'est dit une fois", async () => {
+  const f = base({ dossiers: [dossierVente("d1", { facture: { numero: "F-FICTIVE-9", date: "2026-12-15", envoyee: "non" } })] });
+  assert.equal((await classer(f)).classes, 0);
+  assert.equal(leDossier(f, "d1").etape, "devis");
+  assert.deepEqual(await lancer(f), bilanVide());
+  // Classé, puis la facture est notée avant le lancement (passage reporté) : la facturation n'est pas lancée
+  const g = base({ dossiers: [dossierALancer("d1", A, { vente: { equipement: "Lunettes", fiche: { facture: { numero: "F-FICTIVE-9" } } } })] });
+  assert.deepEqual(await lancer(g), bilan({ en_attente: 1, sans_lancement: 1 }));
+  assert.equal(g.lignes("missions").length, 0);
+  assert.deepEqual(notesDe(g, "d1"), [
+    "Facturation non lancée par Miya : une facture est notée pour cette vente (n° F-FICTIVE-9). Si elle n'est pas encore faite " +
+    "dans votre logiciel, lancez « Facturation · Vente prête à facturer » depuis ce dossier.",
+  ]);
+  assert.equal((marqueDe(g, "d1") as Ligne).raison, "facture");
+  assert.equal((await lancer(g, PLUS_TARD)).en_attente, 0);
+  assert.equal(notesDe(g, "d1").length, 1);
+});
+
+test("document « Facture » dans le dossier : rien n'est lancé (nom ou genre, PDF ou image) ; même avant la migration du genre", async () => {
+  const doc = (id: string, dossier: string, nom: string, plus: Ligne = {}) => ({ id, owner_id: A, dossier_id: dossier, nom, type: "application/pdf", chemin: `${A}/${id}`, ...plus });
+  const f = base({ dossiers: ["d1", "d2", "d3", "d4", "d5"].map((id) => dossierALancer(id)) });
+  f.lignes("documents").push(
+    doc("x1", "d1", "Facture_5409.pdf"),
+    doc("x2", "d2", "DOSSIER FICTIF DOCUMENT 2026.jpg", { type: "image/jpeg", genre: "facture" }),
+    doc("x3", "d3", "facture-scannee.jpg", { type: "image/jpeg" }),
+    // Une ordonnance, et une facture d'un AUTRE magasin rattachée au même dossier : rien ne retient la facturation
+    doc("x4", "d4", "Ordonnance.pdf"), { ...doc("x5", "d4", "Facture_9999.pdf"), owner_id: B },
+    // Le genre enregistré l'emporte sur le nom
+    doc("x6", "d5", "facture.pdf", { genre: "ordonnance" }),
+  );
+  assert.deepEqual(await lancer(f), bilan({ en_attente: 5, lancees: 2, sans_lancement: 3 }));
+  assert.deepEqual(f.lignes("missions").map((m) => m.dossier_id).sort(), ["d4", "d5"]);
+  assert.deepEqual(["d1", "d2", "d3"].map((id) => (marqueDe(f, id) as Ligne).raison), ["facture", "facture", "facture"]);
+  assert.deepEqual(notesDe(f, "d1"), ["Facturation non lancée par Miya : le dossier contient déjà une facture (« Facture_5409.pdf »). " +
+    "Si elle n'est pas encore faite dans votre logiciel, lancez « Facturation · Vente prête à facturer » depuis ce dossier."]);
+  // Base sans la colonne « genre » (migration du 23/12 pas encore appliquée) : relu sans elle, le nom suffit
+  const g = base({ dossiers: [dossierALancer("d1")] });
+  g.lignes("documents").push(doc("x1", "d1", "MARTIN FICTIF FACTURE 5448 LUNETTES 2026.pdf"));
+  g.erreurLecture = (table, sel) => (table === "documents" && sel.includes("genre") ? { code: "42703", message: "column documents.genre does not exist" } : null);
+  assert.deepEqual(await lancer(g), bilan({ en_attente: 1, sans_lancement: 1 }));
+  assert.equal(g.lignes("missions").length, 0);
+  // Lecture des documents impossible : rien n'est conclu
+  const h = base({ dossiers: [dossierALancer("d1")] });
+  h.enPanne.add("documents");
+  assert.deepEqual(await lancer(h), bilan({ en_attente: 1, reportees: 1 }));
+  assert.equal((marqueDe(h, "d1") as Ligne).etat, "a_lancer");
+});
+
+test("consigne du lancement automatique : vérifier d'abord dans le logiciel qu'aucune facture n'existe (lisible par tout robot)", async () => {
+  const f = base({ facturer: SEULE });
+  await classer(f);
+  await lancer(f);
+  assert.equal(CONSIGNE_LANCEMENT_AUTO, "Lancement automatique par Miya, le jour où le dossier est passé « À facturer » : " +
+    "Vérifie d'abord qu'aucune facture n'existe déjà pour cette vente. S'il y en a une, n'en crée pas d'autre et préviens l'opticien.");
+  assert.ok(instructionsDe(f).includes(CONSIGNE_LANCEMENT_AUTO));
+});
+
+test("garde de toute mission : les choix d'une vente ne font que rendre Miya plus prudente ; sans eux, rien ne change", () => {
+  const ops = operationsDuSavoir({ id: PARCOURS.facturer });
+  const p = parametresA(SEULE);
+  const avant = gardeMission(ops, p, "autonome", "planifie", TITRE);
+  assert.deepEqual(gardeMission(ops, p, "autonome", "planifie", TITRE, {}), avant);
+  assert.equal(avant.statut, "en_attente");
+  // Plus prudente : appliquée et dite ; moins prudente ou illisible : ignorée
+  const valider = gardeMission(ops, p, "autonome", "planifie", TITRE, { "auto.facture": "valider" });
+  assert.equal(valider.statut, "a_valider");
+  assert.ok(valider.consignes.some((c) => /^- Facturer le dossier : prépare tout.*\(choix de cette vente\)$/.test(c)));
+  const pv = parametresA(VALIDER);
+  assert.deepEqual(gardeMission(ops, pv, "autonome", "planifie", TITRE, { "auto.facture": "seule" }), gardeMission(ops, pv, "autonome", "planifie", TITRE));
+  assert.deepEqual(gardeMission(ops, p, "autonome", "planifie", TITRE, { "auto.facture": "n'importe" as "seule" }), avant);
+  // « Je m'en occupe » pour cette vente : pas de mission, avec un message qui le dit (sans renvoyer aux réglages du magasin)
+  const jamais = gardeMission(ops, p, "autonome", "planifie", TITRE, { "auto.facture": "jamais" });
+  assert.equal(jamais.creer, false);
+  assert.equal(jamais.message, `Je ne lance pas « ${TITRE} » : pour cette vente, vous avez choisi « Je m’en occupe » pour « Facturer le dossier ». Rien n'est parti.`);
 });

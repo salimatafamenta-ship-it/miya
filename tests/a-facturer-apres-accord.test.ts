@@ -11,7 +11,7 @@ import { FausseBase } from "./faux-db-classement";
 import {
   CLE_A_FACTURER_AUTO, RATTRAPAGE_JOURS, accordDuDossier, champsAvecClassement, changementDeLaCorrection, consigneClassementPourRobot,
   decisionAFacturer, etapeChangeeDepuis, etapeRecule, jourOuvreApres, jourParis, missionQuiRetient, regleAFacturer, regleDuMagasin,
-  reponseTacheClassement, type DossierAFacturer, type MissionLue,
+  factureNoteeALaVente, reponseTacheClassement, type DossierAFacturer, type MissionLue,
 } from "../lib/a-facturer-apres-accord";
 import { lignesFiche, CLASSEMENT_PAR_MIYA, type FicheVente } from "../lib/vente";
 import { cleReservee } from "../lib/champs-dossier";
@@ -91,7 +91,7 @@ test("le jour venu, une seule fois : le dossier passe « À facturer », avec la
   if (!r.classer) return;
   assert.equal(r.jour, "2026-12-23");
   assert.equal(r.note, "Étape : Devis → À facturer (7 jours après l'accord du 14/12/2026, du lundi au vendredi : règle du magasin). " +
-    "Miya l'a classé d'elle-même ; aucune facture n'est émise.");
+    "Miya l'a classé d'elle-même ; la facture suit votre réglage « Facturer le dossier » et vos choix pour cette vente.");
   assert.deepEqual(r.marque, { le: LE_23.toISOString(), accord: "2026-12-14", jours: 7, source: "magasin", de: "devis" });
   // Les autres clés du dossier restent ; la marque empêche un second classement
   const champs = champsAvecClassement({ date_accord: "14/12/2026", mutuelle: "M" }, r.marque);
@@ -111,6 +111,15 @@ test("jamais trop tôt, jamais un dossier déjà plus loin, clos, sans suite, en
     assert.deepEqual(decisionAFacturer(dossier({ etape }), regle, LE_23), { classer: false, raison: "etape" }, String(etape));
   }
   assert.deepEqual(decisionAFacturer(dossier({ champs: { date_accord: "14/12/2026", numero_facture: "F-1" } }), regle, LE_23), { classer: false, raison: "facture" });
+  // Une facture notée à la vente (« Facture existante » : n°, date ou envoi répondu) : déjà faite dans le logiciel
+  const factureVente = (facture: Record<string, string>) => ({ date_accord: "14/12/2026", vente: { fiche: { facture } } });
+  for (const facture of [{ numero: "F-FICTIVE-9" }, { date: "2026-12-15" }, { envoyee: "non" }, { envoyee: "oui" }] as Record<string, string>[]) {
+    assert.deepEqual(decisionAFacturer(dossier({ champs: factureVente(facture) }), regle, LE_23), { classer: false, raison: "facture" }, JSON.stringify(facture));
+  }
+  assert.equal(decisionAFacturer(dossier({ champs: factureVente({ envoyee: "" }) }), regle, LE_23).classer, true);
+  assert.equal(factureNoteeALaVente(factureVente({ numero: " F-FICTIVE-9 " })), "F-FICTIVE-9");
+  assert.equal(factureNoteeALaVente(factureVente({ date: "2026-12-15" })), "");
+  assert.equal(factureNoteeALaVente({ vente: { fiche: {} } }), null);
   for (const statut of ["emise", "envoyee", "payee", "en_retard"]) {
     assert.deepEqual(decisionAFacturer(dossier({ factures: [{ statut }] }), regle, LE_23), { classer: false, raison: "facture" }, statut);
   }
