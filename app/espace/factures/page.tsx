@@ -5,6 +5,7 @@ import { ajouterPaiement } from "../actions";
 import { factureNonEnvoyee, MONTANT_A_COMPLETER, montantACompleter, partInconnue, plateformeAFacturer } from "@/lib/facture-logiciel";
 import { confirmerFacturesEmises } from "@/lib/facture-emission";
 import { ecartAVerifier, raisonACompleter } from "@/lib/montants-facture";
+import { depotDeLaFacture } from "@/lib/date-depot";
 import "./factures.css";
 
 const euros = (n: number) => Number(n).toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
@@ -75,7 +76,8 @@ export default async function FacturesPage() {
               {liste.map((f) => (
                 <tr key={f.id}>
                   <td>{f.numero}</td><td>{f.client_nom}</td>
-                  <td className="date">{date(f.date_emission)}</td>
+                  {/* La date de la facture, et dessous celle du dépôt sur le portail ou de l'envoi (d'où part le suivi du paiement) */}
+                  <td className="date">{date(f.date_emission)}{depotDeLaFacture(f.details) && <><br /><small className="muted">{depotDeLaFacture(f.details)!.mot} le {date(depotDeLaFacture(f.details)!.date)}</small></>}</td>
                   <td className="date">{f.echeance ? date(f.echeance) : "—"}</td>
                   {montantACompleter(f.details) ? <>
                     {/* Pourquoi le montant manque, et où le compléter : les montants de la fiche du dossier (« Vente et facture ») */}

@@ -827,7 +827,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
               <summary>Facturé sur {aFacturerSur}</summary>
               <p className="muted">À cocher une fois la facture faite par vous sur le site {deNom(aFacturerSur)}. Elle sort alors de la liste <Link href="/espace/facturer-plateformes">« À facturer sur les plateformes »</Link>.</p>
               <FormulaireAFacturer action={marquerFactureeSurPlateforme.bind(null, id, f.id)} libelle="Enregistrer la facturation" attente="Enregistrement…">
-                <label>Date de facturation sur la plateforme
+                <label>Date de dépôt sur la plateforme
                   <input name="envoyee_le" type="date" required defaultValue={aujourdhui} max={aujourdhui} />
                 </label>
               </FormulaireAFacturer>

@@ -37,7 +37,7 @@ test("Trois libellés bien distincts pour un dossier facturé", () => {
 
 test("Ligne « Envoi » et note de la conversation : plateforme ou e-mail", () => {
   assert.equal(envoiMutuelle(aFacturer.details)?.valeur, "À facturer par vous sur Mercer Pro Santé");
-  assert.equal(envoiMutuelle({ ...aFacturer.details, envoi_mutuelle: "envoyee", envoyee_le: "2026-12-23" })?.valeur, "Facturé sur Mercer Pro Santé le 23/12/2026");
+  assert.equal(envoiMutuelle({ ...aFacturer.details, envoi_mutuelle: "envoyee", envoyee_le: "2026-12-23" })?.valeur, "Déposée sur Mercer Pro Santé le 23/12/2026");
   assert.equal(envoiMutuelle({ envoi_mutuelle: "a_faire" })?.valeur, "Pas encore envoyée à la mutuelle");
   assert.equal(noteEnvoi("7738", "2026-12-23", aFacturer.details), "Facturé sur Mercer Pro Santé par l'opticien le 23/12/2026 (facture n°7738).");
   assert.equal(noteEnvoi("7709", "2026-12-23", { envoi_mutuelle: "a_faire" }), "Facture n°7709 envoyée à la mutuelle le 23/12/2026 (indiqué par l'opticien).");
