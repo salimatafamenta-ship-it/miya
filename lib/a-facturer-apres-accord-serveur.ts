@@ -62,12 +62,19 @@ export async function classerAFacturerApresAccord(db: SupabaseClient, maintenant
   for (const m of magasins as Ligne[]) if (texte(m.owner_id)) parametres.set(texte(m.owner_id), objet(m.parametres));
   bilan.magasins = [...parametres.values()].filter((p) => regleDuMagasin(p)).length;
 
-  // Colonnes légères : la règle de la vente et la marque suffisent pour trier ; le dossier entier est relu avant d'écrire
-  const { data, error } = await db.from("dossiers")
-    .select("id, owner_id, etape, updated_at, classement_vente:champs->vente->fiche->apresAccord->classement, marque:champs->a_facturer_auto")
-    .in("etape", [...ETAPES_AVANT_A_FACTURER]).is("supprime_le", null).order("updated_at", { ascending: false }).limit(DOSSIERS_PAR_PASSAGE);
-  if (error || !Array.isArray(data)) return bilan;
-  const candidats = (data as unknown as DossierLu[]).filter((d) => {
+  // Deux lectures, chacune bornée : les dossiers des magasins qui ont la règle, et ceux dont la vente a choisi « Dans X
+  // jours » (même dans un magasin sans règle). Colonnes légères : le dossier entier est relu avant d'écrire.
+  const colonnes = "id, owner_id, etape, updated_at, classement_vente:champs->vente->fiche->apresAccord->classement, marque:champs->a_facturer_auto";
+  const avant = () => db.from("dossiers").select(colonnes).in("etape", [...ETAPES_AVANT_A_FACTURER]).is("supprime_le", null);
+  const avecRegle = [...parametres].filter(([, p]) => regleDuMagasin(p)).map(([id]) => id);
+  const lectures = await Promise.all([
+    avecRegle.length ? avant().in("owner_id", avecRegle).order("updated_at", { ascending: false }).limit(DOSSIERS_PAR_PASSAGE) : Promise.resolve({ data: [], error: null }),
+    avant().eq("champs->vente->fiche->apresAccord->classement->>quand", "jours").order("updated_at", { ascending: false }).limit(DOSSIERS_PAR_PASSAGE),
+  ]);
+  if (lectures.some((l) => l.error || !Array.isArray(l.data))) return bilan;
+  const parId = new Map<string, DossierLu>();
+  for (const l of lectures) for (const d of l.data as unknown as DossierLu[]) parId.set(d.id, d);
+  const candidats = [...parId.values()].filter((d) => {
     if (!parametres.has(texte(d.owner_id)) || (d.marque !== null && d.marque !== undefined)) return false;
     return !!regleAFacturer(parametres.get(texte(d.owner_id)), { vente: { fiche: { apresAccord: { classement: d.classement_vente } } } });
   });
