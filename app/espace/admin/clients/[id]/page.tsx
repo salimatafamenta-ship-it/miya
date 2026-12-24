@@ -146,7 +146,7 @@ export default async function FicheClient({ params }: { params: Promise<{ id: st
                 <td><span className={`chip ${BADGE_FACTURE[f.statut as StatutFacture]}`}>{LIBELLE_FACTURE[f.statut as StatutFacture]}</span>{f.payee_le && <div className="muted">le {dateFr(f.payee_le)} · {f.moyen}</div>}</td>
                 <td className="muted">{dateFr(f.echeance)}</td>
                 <td>{f.statut !== "payee" && f.statut !== "annulee" && (
-                  <form action={statuerFacture.bind(null, f.id, "payee")}><button className="btn secondaire petit">Marquer payée</button></form>
+                  <BoutonConfirmer action={statuerFacture.bind(null, f.id, "payee", undefined)} className="btn secondaire petit" message={`Marquer la facture ${f.numero} comme payée ? Elle sera notée payée aujourd’hui, par virement.`}>Marquer payée</BoutonConfirmer>
                 )}</td>
               </tr>
             ))}

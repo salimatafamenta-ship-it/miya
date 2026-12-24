@@ -1,6 +1,9 @@
 "use server";
 
 import { messagePieceIllisible } from "@/lib/une-seule-fois";
+import { pecAAnnulerSansNumero } from "@/lib/pec-annulation";
+import { bilanImportAcces } from "@/lib/import-acces-bilan";
+import { nombreSaisi } from "@/lib/saisie-nombre";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/supabase/server";
@@ -1022,8 +1025,18 @@ export async function enregistrerPec(runId: string) {
     if (dossierId) await supabase.from("dossiers").update({ etape: "devis" }).eq("id", dossierId);
     await noter(supabase, dossierId, `Demande de PEC préparée : ${o.organisme} via ${o.plateforme}, ${o.montant_demande_mutuelle} € demandés. En attente d'envoi.`, "ia");
   } else {
-    const { data: pec } = await supabase.from("prises_en_charge").select("id")
-      .eq("numero_pec", o.numero_pec ?? "").limit(1).maybeSingle();
+    // Avec un numéro : la prise en charge de ce numéro. Sans numéro : la seule au même nom, prénom et montant demandé ;
+    // aucune ou plusieurs, Miya n'en modifie aucune (jamais celle d'un autre client, jamais « la plus récente »)
+    const numero = (o.numero_pec ?? "").trim();
+    let pec: { id: string } | null = null;
+    if (numero) {
+      ({ data: pec } = await supabase.from("prises_en_charge").select("id").eq("owner_id", user.id).eq("numero_pec", numero).limit(1).maybeSingle());
+    } else if (Number(o.montant_demande_mutuelle) > 0) {
+      const { data: memeMontant } = await supabase.from("prises_en_charge").select("id, client_nom, montant_demande, statut")
+        .eq("owner_id", user.id).eq("montant_demande", o.montant_demande_mutuelle).limit(200);
+      const id = pecAAnnulerSansNumero(memeMontant, { nom: o.beneficiaire?.nom, prenom: o.beneficiaire?.prenom, montant: o.montant_demande_mutuelle });
+      pec = id ? { id } : null;
+    }
     if (pec) {
       await supabase.from("prises_en_charge").update({
         statut: "annulation_demandee", motif: o.motif_annulation ?? "", updated_at: new Date().toISOString(),
@@ -1034,7 +1047,8 @@ export async function enregistrerPec(runId: string) {
       titre: `Annuler la prise en charge n° ${o.numero_pec ?? "?"} — ${client} (${o.plateforme})`,
       detail: `Motif : ${o.motif_annulation ?? "—"}\n\nÀ faire sur ${o.plateforme} :\n${etapes}` +
         (o.message_mutuelle ? `\n\nMessage à envoyer si pas d'annulation en ligne :\n${o.message_mutuelle}` : "") +
-        (pec ? "" : "\n\nPEC introuvable dans l'application : vérifier le numéro."),
+        (pec ? "" : numero ? "\n\nPEC introuvable dans l'application : vérifier le numéro."
+          : "\n\nPrise en charge à choisir par vous : sans numéro, Miya n'a pas trouvé une seule prise en charge au même nom, prénom et montant. Aucune n'a été modifiée."),
       lien: { run_id: runId },
     });
     await noter(supabase, dossierId, `Annulation de la PEC n° ${o.numero_pec ?? "?"} préparée (${o.plateforme}). Motif : ${o.motif_annulation ?? "—"}.`, "ia");
@@ -1050,14 +1064,17 @@ export async function majPec(form: FormData) {
   const statut = txt(form, "statut");
   const motif = txt(form, "motif");
   const numero = txt(form, "numero_pec");
-  const montant = txt(form, "montant_accorde").replace(",", ".");
+  // Montant illisible : l'ancien est gardé (jamais remplacé par un montant vide)
+  const montantSaisi = nombreSaisi(txt(form, "montant_accorde"));
+  const montantLu = montantSaisi !== null && montantSaisi >= 0 ? montantSaisi : null;
+  const montant = montantLu === null ? "" : String(montantLu);
   const { data: avant } = await supabase.from("prises_en_charge").select("details").eq("id", id).eq("owner_id", user.id).maybeSingle();
   if (!avant) return;
   const { data: pec } = await supabase.from("prises_en_charge")
     .update({
       statut, motif,
       ...(numero ? { numero_pec: numero } : {}),
-      ...(montant ? { montant_accorde: Number(montant) } : {}),
+      ...(montantLu !== null ? { montant_accorde: montantLu } : {}),
       ...(txt(form, "date_validite") ? { date_validite: txt(form, "date_validite") } : {}),
       // Envoyée : l'état d'envoi est noté, et la preuve de dépôt seulement si un numéro est saisi (fusion des détails)
       ...(statut === "envoyee" ? { details: detailsApresEnvoi(avant.details, numero, new Date().toISOString()) } : {}),
@@ -1442,7 +1459,7 @@ export async function importerAccesChrome(lignes: LigneImport[]): Promise<{ ok: 
   if (!Array.isArray(lignes) || !lignes.length || lignes.length > 300) return { ok: false, message: "Rien à importer." };
   const { data: existants } = await supabase.from("acces").select("id, url, identifiant, consignes").eq("owner_id", user.id);
   const hote = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
-  let crees = 0, mis = 0;
+  let crees = 0, mis = 0, echecs = 0;
   for (const l of lignes) {
     let url: URL;
     try { url = new URL(String(l.url)); } catch { continue; }
@@ -1453,8 +1470,9 @@ export async function importerAccesChrome(lignes: LigneImport[]): Promise<{ ok: 
     // Favori : seulement si aucun site enregistré n'a déjà cette adresse (sinon il n'apporte rien)
     if (l.source === "favori") {
       if ((existants ?? []).some((a) => hote(a.url) === hote(url.href))) continue;
-      await supabase.from("acces").insert({ nom: String(l.nom ?? "").slice(0, 80) || url.hostname, type, url: url.href,
+      const { error } = await supabase.from("acces").insert({ nom: String(l.nom ?? "").slice(0, 80) || url.hostname, type, url: url.href,
         identifiant: "", mot_de_passe_chiffre: "", consignes: MARQUE_FAVORI });
+      if (error) { echecs++; continue; }
       existants?.push({ id: "", url: url.href, identifiant: "", consignes: MARQUE_FAVORI });
       crees++; continue;
     }
@@ -1464,15 +1482,17 @@ export async function importerAccesChrome(lignes: LigneImport[]): Promise<{ ok: 
       ...(mdp ? { mot_de_passe_chiffre: chiffrer(mdp) } : {}) };
     if (deja) {
       // Seule la mention « favori » est retirée : les consignes apprises par le robot restent
-      await supabase.from("acces").update({ ...champs, ...(deja.consignes?.startsWith("⭐") ? { consignes: "" } : {}) }).eq("id", deja.id);
+      const { error } = await supabase.from("acces").update({ ...champs, ...(deja.consignes?.startsWith("⭐") ? { consignes: "" } : {}) }).eq("id", deja.id);
+      if (error) { echecs++; continue; }
       deja.identifiant = identifiant; mis++; // un favori devient un compte ; le compte suivant du même site ne l'écrase pas
     } else {
-      await supabase.from("acces").insert({ ...champs, mot_de_passe_chiffre: mdp ? chiffrer(mdp) : "" });
+      const { error } = await supabase.from("acces").insert({ ...champs, mot_de_passe_chiffre: mdp ? chiffrer(mdp) : "" });
+      if (error) { echecs++; continue; }
       existants?.push({ id: "", url: url.href, identifiant, consignes: "" }); crees++;
     }
   }
   revalidatePath("/espace/acces");
-  return { ok: true, message: `${crees} site(s) ajouté(s), ${mis} mis à jour. Pensez à supprimer le fichier CSV de l'ordinateur.` };
+  return bilanImportAcces({ crees, mis, echecs });
 }
 
 /** Où travaille l'assistant : Chrome du PC du magasin (mots de passe enregistrés) ou serveur. */

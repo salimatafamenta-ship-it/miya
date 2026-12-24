@@ -85,9 +85,12 @@ export async function supprimerDefinitivement(id: string): Promise<void> {
   if (v.bloque) throw new Error(v.bloque);
   const { data: docs } = await db.from("documents").select("id, chemin").eq("owner_id", user.id).in("dossier_id", ids);
   const chemins = (docs ?? []).map((x) => x.chemin as string).filter(Boolean);
-  for (let i = 0; i < chemins.length; i += 100) await db.storage.from("documents").remove(chemins.slice(i, i + 100));
+  // Le dossier d'abord : s'il ne part pas, ses documents sont intacts. Sous-dossiers, tâches et notes suivent par
+  // cascade ; missions, PEC et factures sont détachées (historique)
+  const { data: parti, error } = await db.from("dossiers").delete().eq("owner_id", user.id).eq("id", id).not("supprime_le", "is", null).select("id");
+  if (error || !parti?.length) throw new Error("Le dossier n'a pas pu être supprimé. Rien n'a été effacé.");
+  // Puis ses documents (relevés avant la suppression) et leurs fichiers
   if (docs?.length) await db.from("documents").delete().eq("owner_id", user.id).in("id", docs.map((x) => x.id as string));
-  // Sous-dossiers, tâches et notes suivent par cascade ; missions, PEC et factures sont détachées (historique)
-  await db.from("dossiers").delete().eq("owner_id", user.id).eq("id", id).not("supprime_le", "is", null);
+  for (let i = 0; i < chemins.length; i += 100) await db.storage.from("documents").remove(chemins.slice(i, i + 100));
   revalidatePath("/espace/dossiers", "layout");
 }
