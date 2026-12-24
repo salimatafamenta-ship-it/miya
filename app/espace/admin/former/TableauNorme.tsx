@@ -52,6 +52,11 @@ const AIDE: Record<string, string> = {
   "mutuelle.presentation_pieces": "Pour une mutuelle qui a son propre portail. Si elle passe par une plateforme, c’est la fiche de la plateforme qui compte.",
   "mutuelle.delai_paiement_jours": "Compté à partir du dépôt sur son portail (30 jours si rien n’est réglé). Si elle passe par une plateforme, c’est la fiche de la plateforme qui compte.",
   "mutuelle.pieces_portail": "Sur son propre portail : les pièces à déposer. Si elle passe par une plateforme : des pièces en plus de celles de la plateforme.",
+  // Lunettes et lentilles d'un même client (lib/pec-mixte.ts) : réglages de la créatrice, jamais demandés à l'opticien
+  pec_mixte: "Oui : lunettes et lentilles d’un même client partent en une seule demande, dans un seul dossier. Vide ou « À confirmer » : deux dossiers et deux demandes, comme aujourd’hui.",
+  pec_simultanees: "Non : la deuxième demande attend la condition ci-dessous (un sous-dossier lentilles « En attente de facturation des lunettes »). Vide ou « À confirmer » : rien ne change.",
+  deblocage_deuxieme_pec: "Facturation ou paiement : Miya lance la deuxième demande toute seule dès que c’est fait. Autre condition : l’opticien la débloque lui-même.",
+  saisie_mixte: "Comment saisir l’équipement mixte dans le logiciel du magasin (selon sa version). Miya le lit avant chaque demande mixte.",
 };
 const EXEMPLE: Record<string, string> = {
   "plateforme.canal": "Autre façon de faire", simulation: "Autre : précisez", "plateforme.pieces": "Autre pièce", verriers_imposes: "Autre : précisez",
@@ -70,12 +75,17 @@ const PRECISION: Record<string, string> = {
   "Ouvrir l'adresse enregistrée": "L’adresse de « Sites et accès », comme aujourd’hui",
   "Passer par une recherche Google": "Miya cherche le nom du site et clique sur le résultat officiel",
   "Passer par la page d'accueil du site": "Miya part de l’accueil du site, puis suit « Où cliquer »",
+  "À confirmer": "Comme aujourd’hui, tant que ce n’est pas confirmé",
+  "Facturation de la première": "La deuxième demande part dès que la première est facturée",
+  "Paiement de la première": "La deuxième demande part dès que la première est payée",
+  "Autre condition": "L’opticien débloque lui-même la deuxième demande",
 };
 const SEULS = ["Aucune", "Rien de particulier"];
 const HORS_LISTE = ["Je ne l'utilise pas", "Je ne l’utilise pas", "Je ne commande pas chez eux"];
 /** Champs dont le vrai Miya se sert déjà : on peut les renommer ou changer qui répond, pas les supprimer. */
 const UTILISES = ["canal", "simulation", "pieces", "consignes", "verriers_imposes", "reglement", "facturation", "facturation_portail", "habitudes", "via", "chemin_connexion",
-  "donnees_facture", "infos_portail", "pieces_portail", "presentation_pieces", "delai_paiement_jours"];
+  "donnees_facture", "infos_portail", "pieces_portail", "presentation_pieces", "delai_paiement_jours",
+  "pec_mixte", "pec_simultanees", "deblocage_deuxieme_pec", "saisie_mixte"];
 const IDEES: Record<GenreFiche, string[]> = {
   logiciel: ["Téléphone du support", "Version du logiciel"],
   plateforme: ["Règle commune à tous les opticiens", "Téléphone du service optique", "Délai de réponse habituel", "Contact en cas de blocage"],
