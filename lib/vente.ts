@@ -408,6 +408,13 @@ export function consignesPlateformeAJour(instructions: string): string {
 }
 
 /**
+ * « Dans X jours » : c'est le site qui passe le dossier « À facturer » le jour venu (passage horaire,
+ * lib/a-facturer-apres-accord.ts). Le robot n'a rien à programmer ni à classer lui-même.
+ */
+export const CLASSEMENT_PAR_MIYA = "Miya le fait toute seule le jour venu, d'après la date de l'accord : tu n'as rien à programmer, " +
+  "ni dans Miya ni dans le logiciel, et tu ne changes pas l'étape du dossier toi-même. ";
+
+/**
  * Le bloc d'informations des six rubriques, écrit pour le robot (une ligne par sujet, seulement ce qui est rempli).
  * Les choix d'origine (équipement, couverture, commande, correction OD/OG) ont déjà leurs lignes dans la mission.
  */
@@ -442,7 +449,7 @@ export function lignesFiche(f: FicheVente): string[] {
     (cmd.fournisseur || cmd.reference || cmd.date || cmd.livraison) && `Commande déjà passée : ${joindre([cmd.fournisseur && `fournisseur ${cmd.fournisseur}`, cmd.reference && `référence ${cmd.reference}`, cmd.date && `du ${dateFr(cmd.date)}`, cmd.livraison && `livraison prévue le ${dateFr(cmd.livraison)}`])}`,
     cmd.reprise && `Commande en attente, reprise à : ${cmd.reprise}`,
     cmd.consignes && `Consignes de commande : ${cmd.consignes}`,
-    classement && `Classer « À facturer » : ${classement}. Le classement n'émet pas de facture.`,
+    classement && `Classer « À facturer » : ${classement}. ${a.classement.quand === "jours" ? CLASSEMENT_PAR_MIYA : ""}Le classement n'émet pas de facture.`,
     (a.devis.exige || a.devis.etat) && `Devis signé : ${joindre([a.devis.exige && libelleDe(DEVIS_SIGNE, a.devis.exige), a.devis.etat && `état ${libelleDe(ETATS_DEVIS, a.devis.etat).toLocaleLowerCase("fr")}`])}`,
     suites.length && `Qui fait la suite : ${suites.join(" ; ")}`,
     f.exceptions.racPlafond && `Plafond de reste à charge pour cette vente : ${f.exceptions.racPlafond} % du total net`,

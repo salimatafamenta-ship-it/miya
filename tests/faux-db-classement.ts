@@ -40,6 +40,8 @@ export class FausseBase {
   perdreUpdate: ((table: string, maj: Ligne) => boolean) | null = null;
   /** Une ligne qu'une lecture ne rend pas (colonnes lues `sel`) : sert à simuler une facture absente de la liste. */
   masquerLecture: ((table: string, ligne: Ligne, sel: string) => boolean) | null = null;
+  /** L'erreur rendue par une lecture (colonnes lues `sel`), ou null : sert à simuler une colonne pas encore créée. */
+  erreurLecture: ((table: string, sel: string) => unknown) | null = null;
   /** Les valeurs par défaut des colonnes, comme la base les pose (supabase/schema.sql). */
   defauts: Record<string, Ligne> = { taches: { statut: "a_faire", detail: "", lien: {} }, observations: {} };
   private n = 0;
@@ -69,6 +71,12 @@ export class FausseBase {
         return b;
       },
       gt(c: string, v: number) { filtres.push((l) => Number(lire(l, c)) > v); return b; },
+      // « like » de la base : % pour n'importe quelle suite de caractères, _ pour un caractère
+      like(c: string, motif: string) {
+        const re = new RegExp(`^${motif.split("").map((x) => (x === "%" ? ".*" : x === "_" ? "." : x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("")}$`, "s");
+        filtres.push((l) => re.test(String(lire(l, c) ?? "")));
+        return b;
+      },
       contains() { return b; },
       or() { return b; },
       order() { return b; },
@@ -98,6 +106,8 @@ export class FausseBase {
           if (cibles.length) base.ecritures.push({ table, quoi: "update", valeur: maj });
           return { data: retour ? cibles.map((x) => colonnes(retour as string, x)) : null, error: null };
         }
+        const erreur = base.erreurLecture?.(table, sel);
+        if (erreur) return { data: null, error: erreur };
         const trouvees = lignes.filter((l) => filtres.every((f) => f(l)) && !base.masquerLecture?.(table, l, sel)).slice(0, limite).map((l) => colonnes(sel, l));
         if (unique) return { data: trouvees[0] ?? null, error: unique === "single" && !trouvees.length ? { message: "aucune" } : null };
         return { data: trouvees, error: null };

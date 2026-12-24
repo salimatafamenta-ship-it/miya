@@ -371,6 +371,17 @@ export function champsAvecEtapeChangee(champs: unknown, de: string | null, vers:
   return { ...c, [CLE_ETAPE_CHANGEE]: marque };
 }
 
+/**
+ * Le même changement noté aussi sur un dossier SANS vente (conversation du dossier) : la trace sert au classement
+ * « À facturer » après l'accord (lib/a-facturer-apres-accord.ts), qui ne passe jamais outre un retour en arrière fait
+ * par l'opticien. Sans vente, aucune tâche n'est proposée (propositionTache lit la vente). null si l'étape ne change pas.
+ */
+export function champsAvecEtapeNotee(champs: unknown, de: string | null, vers: string, par: EtapeChangee["par"], maintenant: Date): Record<string, unknown> | null {
+  if (de === vers) return null;
+  const marque: EtapeChangee = { de, vers, le: maintenant.toISOString(), par };
+  return champsAvecEtapeChangee(champs, de, vers, par, maintenant) ?? { ...objet(champs), [CLE_ETAPE_CHANGEE]: marque };
+}
+
 /** « Non, garder » : les champs avec le changement en cours marqué gardé ; null s'il n'y a rien à garder pour cette étape. */
 export function champsTacheGardee(champs: unknown, etape: string | null): Record<string, unknown> | null {
   const c = objet(champs), marque = objet(c[CLE_ETAPE_CHANGEE]);

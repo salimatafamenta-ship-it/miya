@@ -39,7 +39,7 @@ export const CLE_CHAMP = /^[a-z0-9_]{1,60}$/;
 export const CLES_RESERVEES = [
   "vente", "vente_suivi", "parcours_points", "reponses_taches", "questions_ajoutees", "questions_ajoutees_taches",
   "resultat", "type_optique", "od", "og", "type", "compte", "choix", "bouton", "nom", "saisies_opticien", "historique_champs",
-  "etape_suivie",
+  "etape_suivie", "a_facturer_auto", "facturation_auto",
 ];
 export const cleReservee = (cle: string) => CLES_RESERVEES.includes(cle) || cle.startsWith("questions_") || cle.startsWith("reponses_");
 

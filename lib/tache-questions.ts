@@ -239,13 +239,20 @@ export function reponsesRetenues(parcours: CleParcours | null, brutes: Readonly<
   return res;
 }
 
+/**
+ * « Dans X jours » avec son nombre de jours : c'est le site qui passe le dossier « À facturer » le jour venu (passage
+ * horaire, lib/a-facturer-apres-accord.ts) ; le robot le lit à côté de la réponse et ne programme rien.
+ */
+export const CLASSEMENT_FAIT_PAR_MIYA = " (Miya passe elle-même le dossier « À facturer » le jour venu : rien à programmer, ni dans Miya ni dans le logiciel)";
+
 /** Les réponses en lignes pour le robot : la question, puis la réponse. */
 export function lignesReponses(reponses: Readonly<Record<string, string>>): { question: string; valeur: string }[] {
   return Object.entries(reponses).flatMap(([id, valeur]) => {
     const qn = QUESTIONS_TACHES.find((x) => x.id === id);
     if (!qn) return [];
     const v = qn.type === "date" ? valeur.split("-").reverse().join("/") : valeur;
-    return [{ question: qn.label, valeur: v }];
+    const parMiya = id === "classement.quand" && /dans\s*x\s*jours/i.test(valeur) && /^\d{1,2}$/.test(String(reponses["classement.jours"] ?? "").trim());
+    return [{ question: qn.label, valeur: parMiya ? `${v}${CLASSEMENT_FAIT_PAR_MIYA}` : v }];
   });
 }
 

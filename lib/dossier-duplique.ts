@@ -12,6 +12,9 @@ export const CLES_NON_DUPLIQUEES = [
   "numero_pec", "numero_vente", "numero_facture", "date_facture", "numero_commande", "date_commande", "date_livraison",
   "statut_commande", "date_accord", "montant_accorde", "date_validite", "saisies_opticien", "historique_champs",
   "etape_suivie", "vente_suivi", "montant_total", "part_mutuelle", "part_secu", "reste_a_charge",
+  // Classement « À facturer » fait par Miya après l'accord (lib/a-facturer-apres-accord.ts) et la facturation lancée
+  // ensuite (lib/facturation-apres-classement.ts) : ils appartiennent à l'ancien dossier
+  "a_facturer_auto", "facturation_auto",
 ] as const;
 
 const rempli = (v: unknown) => (typeof v === "string" ? v.trim() !== "" : typeof v === "number");

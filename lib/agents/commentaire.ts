@@ -24,7 +24,7 @@ import { STATUTS_ARRETES } from "@/lib/fiche-dossier";
 import { donneesSansReglee, marquerMissionReglee } from "@/lib/missions-reglees";
 import { relanceRetenue } from "@/lib/relance-reglee";
 import { donneesSansMarquePause, estEnPause, resultatSansMarquePause, STATUT_EN_PAUSE } from "@/lib/mission-pause";
-import { champsAvecEtapeChangee, phraseProposition, propositionTache } from "@/lib/changer-tache";
+import { champsAvecEtapeChangee, champsAvecEtapeNotee, phraseProposition, propositionTache } from "@/lib/changer-tache";
 import { departsDuMagasin } from "@/lib/departs-serveur";
 import { ETAPES_FERMEES, factureAFacturerSurPortail, facturesEnTexte, refusFermeture, type FactureDuDossier } from "@/lib/dossier-clos-garde";
 import { AGENT_DEPOT_PORTAIL, questionDepot, regleSoiMeme, reponseApresDepot, reponseDepot } from "@/lib/depot-portail";
@@ -259,6 +259,9 @@ export async function reagirAuCommentaire(
       // réponse le propose en une phrase. Miya ne lance rien elle-même : l'opticien choisit « Changer de tâche ».
       const champsNotes = nouvelleEtape ? champsAvecEtapeChangee(champs ?? champsFrais, d.etape as string | null, nouvelleEtape, "conversation", new Date()) : null;
       if (champsNotes) champs = champsNotes;
+      // Dossier sans vente : le changement est noté quand même (sans proposition de tâche), pour que Miya ne revienne
+      // jamais d'elle-même sur un retour en arrière demandé ici (classement « À facturer » après l'accord)
+      else if (nouvelleEtape) champs = champsAvecEtapeNotee(champs ?? champsFrais, d.etape as string | null, nouvelleEtape, "conversation", new Date()) ?? champs;
       const maj = { ...(champs ? { champs } : {}), ...(nouvelleEtape ? { etape: nouvelleEtape } : {}) };
       return { maj: Object.keys(maj).length ? maj : null, resultat: { notes, champsNotes } };
     });

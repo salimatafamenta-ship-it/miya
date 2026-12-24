@@ -74,12 +74,14 @@ export function elaguerParLots(messages: Anthropic.MessageParam[], seuilCaptures
   oublierAnciennesCaptures(messages);
   oublierAnciennesLectures(messages);
   if (mesurer(messages).octets > SEUIL_OCTETS) {
-    // Les PDF déjà lus (sauf le dernier message) : leur contenu a été exploité, on garde la mention
+    // Les PDF déjà lus (sauf le dernier message) : leur contenu a été exploité, on garde la mention ; de même pour une
+    // image d'un document de la mission lue par son nom (lire_document, jointe hors des résultats d'outil)
     for (let i = 0; i < messages.length - 1; i++) {
       const c = messages[i].content;
       if (typeof c === "string") continue;
       messages[i].content = c.map((bloc) => bloc.type === "document"
         ? { type: "text" as const, text: `[document « ${(bloc as Anthropic.DocumentBlockParam).title ?? "PDF"} » déjà lu, retiré]` }
+        : bloc.type === "image" ? { type: "text" as const, text: "[image d'un document déjà lue, retirée]" }
         : bloc);
     }
   }

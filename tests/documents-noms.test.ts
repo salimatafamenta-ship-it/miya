@@ -413,7 +413,9 @@ test("renommage par l'IA : seulement un genre qu'elle peut affirmer, numéro de 
   assert.deepEqual(sujetNomme("facture", "aucun"), { genre: "facture" });
   // Ordonnance récupérée dans le logiciel pour un dépôt (recherche de pièces) : nommable, avec son équipement
   assert.deepEqual(sujetNomme("ordonnance"), { genre: "ordonnance" });
-  assert.equal(sujetNomme("devis"), null);
+  // Devis normalisé (24/12) : nommable, signé ou non ; une commande n'est pas un genre
+  assert.deepEqual(sujetNomme("devis"), { genre: "devis" });
+  assert.deepEqual(sujetNomme("devis_signe"), { genre: "devis_signe" });
   assert.equal(sujetNomme("commande"), null);
 });
 
