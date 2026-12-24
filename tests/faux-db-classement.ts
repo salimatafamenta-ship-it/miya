@@ -69,6 +69,12 @@ export class FausseBase {
         return b;
       },
       gt(c: string, v: number) { filtres.push((l) => Number(lire(l, c)) > v); return b; },
+      // « like » de la base : % pour n'importe quelle suite de caractères, _ pour un caractère
+      like(c: string, motif: string) {
+        const re = new RegExp(`^${motif.split("").map((x) => (x === "%" ? ".*" : x === "_" ? "." : x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("")}$`, "s");
+        filtres.push((l) => re.test(String(lire(l, c) ?? "")));
+        return b;
+      },
       contains() { return b; },
       or() { return b; },
       order() { return b; },

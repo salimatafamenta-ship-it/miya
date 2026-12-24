@@ -43,7 +43,8 @@ export async function GET(req: NextRequest) {
   // Factures que Miya doit envoyer elle-même : tâches (accès, vérification) et relance UNE fois après une panne passagère
   bilan.push(await envoisParMiya(admin));
   // « Quelques jours après l'accord (du lundi au vendredi) » : le dossier passe « À facturer » le jour venu, une seule
-  // fois, seulement pour les magasins (ou les ventes) qui ont cette règle. Aucune facture n'est émise.
+  // fois, seulement pour les magasins (ou les ventes, ou les tâches « Ventes à facturer ») qui ont cette règle, jamais
+  // tant qu'une mission du dossier n'est pas finie ou réglée. Aucune facture n'est émise.
   bilan.push(`a facturer apres accord:${await classerAFacturerApresAccord(admin).then((b) => `${b.classes} classe(s) sur ${b.dossiers} dossier(s), ${b.magasins} magasin(s) avec la regle`).catch(() => "erreur")}`);
   bilan.push(await ordonnancesTemporaires(admin));
   // « À facturer sur les plateformes » : Miya lit les accords et documents douteux, et cherche les pièces absentes dans
