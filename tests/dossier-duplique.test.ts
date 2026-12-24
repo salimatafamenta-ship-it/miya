@@ -23,7 +23,10 @@ test("dossier dupliqué : l'équipement et la mutuelle sont repris, pas la vente
     mutuelle: "MUTUELLE FICTIVE", monture: "MONTURE FICTIVE", verres: "VERRES FICTIFS", prix_monture: "90", vente: { choix: "pec" },
     saisies_opticien: { mutuelle: { le: "x", valeur: "MUTUELLE FICTIVE" } },
   });
-  assert.equal(CLES_NON_DUPLIQUEES.length, 19);
+  // 19 clés d'origine, plus la marque du classement « À facturer » fait par Miya après l'accord (24/12)
+  assert.equal(CLES_NON_DUPLIQUEES.length, 20);
+  assert.ok((CLES_NON_DUPLIQUEES as readonly string[]).includes("a_facturer_auto"));
+  assert.equal(champsPourDuplicata({ mutuelle: "M", a_facturer_auto: { le: "x" } }).a_facturer_auto, undefined);
   for (const cle of ["montant_total", "part_mutuelle", "part_secu", "reste_a_charge"]) assert.ok((CLES_NON_DUPLIQUEES as readonly string[]).includes(cle), cle);
   // L'ancien dossier n'est pas modifié
   assert.equal(ancien.numero_facture, "F-1");

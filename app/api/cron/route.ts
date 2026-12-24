@@ -8,6 +8,7 @@ import { executerPlanifications } from "@/lib/savoirs";
 import { confirmerFacturesEmises } from "@/lib/facture-emission";
 import { lancerMissionsPrevues } from "@/lib/tache-serveur";
 import { preparerPiecesAFacturer } from "@/lib/pieces-preparation-serveur";
+import { classerAFacturerApresAccord } from "@/lib/a-facturer-apres-accord-serveur";
 
 export const maxDuration = 300;
 
@@ -41,6 +42,9 @@ export async function GET(req: NextRequest) {
   bilan.push(`factures emises:${await confirmerFacturesEmises(admin, null)}`);
   // Factures que Miya doit envoyer elle-même : tâches (accès, vérification) et relance UNE fois après une panne passagère
   bilan.push(await envoisParMiya(admin));
+  // « Quelques jours après l'accord (du lundi au vendredi) » : le dossier passe « À facturer » le jour venu, une seule
+  // fois, seulement pour les magasins (ou les ventes) qui ont cette règle. Aucune facture n'est émise.
+  bilan.push(`a facturer apres accord:${await classerAFacturerApresAccord(admin).then((b) => `${b.classes} classe(s) sur ${b.dossiers} dossier(s), ${b.magasins} magasin(s) avec la regle`).catch(() => "erreur")}`);
   bilan.push(await ordonnancesTemporaires(admin));
   // « À facturer sur les plateformes » : Miya lit les accords et documents douteux, et cherche les pièces absentes dans
   // le logiciel du magasin (lecture seule), en rattrapage des lignes déjà là (chaque magasin à part)
