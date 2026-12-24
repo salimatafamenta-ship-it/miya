@@ -9,8 +9,10 @@ import { documentsDesDossiers, liensSignes, LIMITE_A_FACTURER } from "./liste-fa
 import { lienDeTelechargement, type FactureLue } from "./liste-facturer-plateformes";
 import {
   construireChaine, lendemain, regleDeLaLigne,
-  type BlocChaine, type DossierChaine, type FichePortail, type PecLue, type PieceVue,
+  type BlocChaine, type DossierChaine, type FichePortail, type PecLue, type PieceVue, type PreparationMagasin,
 } from "./facturer-chaine";
+import { preparationDuMagasin, statutDeRecherche, TYPE_RECHERCHE_PIECES } from "./pieces-preparation";
+import { ecrireDateDepot, retirerDateDepot } from "./date-depot";
 
 const objet = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
 const texte = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -48,12 +50,47 @@ export type LigneAvecLiens = Omit<BlocChaine["lignes"][number], "pieces"> & { pi
 export type BlocAvecLiens = Omit<BlocChaine, "lignes"> & { lignes: LigneAvecLiens[] };
 
 /**
+ * Ce que Miya peut faire pour préparer les pièces du magasin `ownerId` (preparationDuMagasin) : lire les documents
+ * (pas pendant l'essai) et chercher dans le logiciel (robot du magasin et accès « logiciel » enregistré). Seuls le nom
+ * et l'adresse des accès sont lus, jamais l'identifiant ni le mot de passe. Lecture en échec : rien (comme l'essai).
+ */
+export async function contextePreparation(db: SupabaseClient, ownerId: string): Promise<Omit<PreparationMagasin, "missions"> & { demo: boolean }> {
+  try {
+    const [m, a] = await Promise.all([
+      db.from("magasins").select("robot, mode_demo, parametres").eq("owner_id", ownerId).maybeSingle(),
+      db.from("acces").select("nom, url, type").eq("owner_id", ownerId).eq("type", "logiciel"),
+    ]);
+    if (m.error || !m.data) return { lecture: false, logiciel: null, demo: true };
+    const p = preparationDuMagasin(m.data as { robot?: string | null; mode_demo?: boolean | null; parametres?: unknown }, a.error ? [] : (a.data ?? []) as { nom?: string | null; url?: string | null }[]);
+    return { ...p, demo: m.data.mode_demo === true };
+  } catch { return { lecture: false, logiciel: null, demo: true }; }
+}
+
+/** Les missions de recherche de pièces de ces dossiers (magasin `ownerId`), avec leur statut lu par statutDeRecherche. */
+export async function missionsDeRecherche(db: SupabaseClient, ownerId: string, dossierIds: readonly string[]): Promise<{ id: string; dossier_id: string; statut: string; creee: string }[]> {
+  const sortie: { id: string; dossier_id: string; statut: string; creee: string }[] = [];
+  for (let i = 0; i < dossierIds.length; i += 200) {
+    const { data, error } = await db.from("missions").select("id, dossier_id, statut, donnees, created_at")
+      .eq("owner_id", ownerId).eq("type", TYPE_RECHERCHE_PIECES).in("dossier_id", dossierIds.slice(i, i + 200));
+    if (error) continue;
+    for (const m of (data ?? []) as { id: string; dossier_id: string; statut: string; donnees?: unknown; created_at?: string }[]) {
+      sortie.push({ id: m.id, dossier_id: m.dossier_id, statut: statutDeRecherche(m), creee: String(m.created_at ?? "") });
+    }
+  }
+  return sortie;
+}
+
+/**
  * La page entière du magasin `ownerId` : factures à facturer par l'opticien sur un portail, dossiers, documents,
  * prises en charge, champs de la fiche du dossier et fiches de La norme, puis les blocs (construireChaine) avec un lien
  * signé court par pièce. null si les factures ne se lisent pas ; `documentsLus: false` si les documents ne se lisent
  * pas (les pièces sont alors dites « pas dans Miya » à tort : l'écran le dit et rien n'est « Prêt »).
  */
-export async function lireChaine(db: SupabaseClient, ownerId: string, aujourdhui = jourParis(new Date())): Promise<{ blocs: BlocAvecLiens[]; documentsLus: boolean; fichesLues: boolean } | null> {
+export async function lireChaine(db: SupabaseClient, ownerId: string, aujourdhui = jourParis(new Date()), o: { liens?: boolean } = {}): Promise<{
+  blocs: BlocAvecLiens[]; documentsLus: boolean; fichesLues: boolean;
+  /** Ce que Miya peut faire pour les pièces, et les missions de recherche lues (pour la préparation en arrière-plan). */
+  preparation: Omit<PreparationMagasin, "missions"> & { demo: boolean; missions: { id: string; dossier_id: string; statut: string; creee: string }[] };
+} | null> {
   const { data: factures, error } = await db.from("factures")
     .select("id, dossier_id, numero, statut, date_emission, montant_ttc, part_mutuelle, client_nom, details")
     .eq("owner_id", ownerId).eq("details->>transmission", TRANSMISSION_PORTAIL_OPTICIEN).eq("details->>envoi_mutuelle", "a_faire")
@@ -75,24 +112,31 @@ export async function lireChaine(db: SupabaseClient, ownerId: string, aujourdhui
     dossiers.push(...((d.data ?? []) as DossierChaine[]));
     if (!p.error) pecs.push(...((p.data ?? []) as PecLue[]));
   }
-  const [documents, champs, fiches] = await Promise.all([
+  const [documents, champs, fiches, contexte, missions] = await Promise.all([
     ids.length ? documentsDesDossiers(db, ownerId, ids).catch(() => null) : Promise.resolve([]),
     champsActifs(db).catch(() => []),
     chargerFichesPortail(db),
+    contextePreparation(db, ownerId),
+    ids.length ? missionsDeRecherche(db, ownerId, ids).catch(() => []) : Promise.resolve([]),
   ]);
   const blocs = construireChaine({
     factures: lues, dossiers, documents: documents ?? [], pecs, aujourdhui,
     champs: champs.map((c) => ({ cle: c.cle, nom: c.nom, type: c.type })), fiches: fiches ?? [],
+    preparation: { lecture: contexte.lecture, logiciel: contexte.logiciel, missions: Object.fromEntries(missions.map((m) => [m.id, m.statut])) },
   });
-  const liens = await liensSignes(db, blocs.flatMap((b) => b.lignes.flatMap((l) => l.pieces.flatMap((p) => (p.document ? [p.document.chemin] : [])))));
+  // Sans liens (préparation en arrière-plan) : aucune demande au stockage
+  const liens = o.liens === false ? new Map<string, string>()
+    : await liensSignes(db, blocs.flatMap((b) => b.lignes.flatMap((l) => l.pieces.flatMap((p) => (p.document ? [p.document.chemin] : [])))));
   const avecLiens: BlocAvecLiens[] = blocs.map((b) => ({ ...b, lignes: b.lignes.map((l) => {
-    // Documents illisibles : rien n'est « Prêt » sur la foi d'une lecture incomplète
-    const etat = documents ? l.etat : l.etat === "pret" ? "a_verifier" : l.etat;
-    return { ...l, etat, phrase: documents ? l.phrase : etat === l.etat ? l.phrase : "À vérifier : les documents du dossier n’ont pas pu être lus",
+    // Documents illisibles : rien n'est « Prêt » sur la foi d'une lecture incomplète (incomplet : ce n'est pas à
+    // l'opticien de vérifier, la page se recharge)
+    const etat = documents ? l.etat : l.etat === "pret" ? "incomplet" : l.etat;
+    return { ...l, etat, phrase: documents ? l.phrase : etat === l.etat ? l.phrase : "Incomplet : les documents du dossier n’ont pas pu être lus, rechargez la page",
+      raisons: documents || etat === l.etat ? l.raisons : [{ texte: "Les documents du dossier n’ont pas pu être lus : rechargez la page", poids: "manque" as const }],
       verifications: documents ? l.verifications : [],
       pieces: l.pieces.map((p) => ({ ...p, lien: p.document && liens.has(p.document.chemin) ? lienDeTelechargement(liens.get(p.document.chemin)!, p.document.nom) : null })) };
   }) }));
-  return { blocs: avecLiens, documentsLus: !!documents, fichesLues: !!fiches };
+  return { blocs: avecLiens, documentsLus: !!documents, fichesLues: !!fiches, preparation: { ...contexte, missions } };
 }
 
 // ---------------------------------------------------------------------------
@@ -137,6 +181,9 @@ export async function enregistrerEnvoiFacture(db: SupabaseClient, ownerId: strin
   if (!faite?.length) return { ok: false, message: "La facture n’a pas pu être mise à jour : rechargez la page pour voir son état." };
   await db.from("observations").insert({ owner_id: ownerId, dossier_id: o.dossierId, auteur: "ia", agent_id: "robot",
     texte: noteEnvoi(String(f.numero), o.date, f.details) });
+  // La date du dépôt (ou de l'envoi) dans la fiche du dossier, « Date de dépôt / d'envoi » (lib/date-depot.ts). Le
+  // suivi du paiement part de la date enregistrée sur la facture ci-dessus : ce champ ne le change pas
+  await ecrireDateDepot(db, ownerId, o.dossierId, o.date).catch(() => false);
   const reglees = await reglerMissionsFacturation(db, ownerId, o.dossierId).catch(() => 0);
   // Une mission réglée par ce clic : « Annuler » ne remettrait pas tout comme avant, il n'est plus proposé
   if (marque && reglees > 0) {
@@ -166,6 +213,9 @@ export async function annulerEnvoiPortail(db: SupabaseClient, ownerId: string, o
   const { data: faite } = await db.from("factures").update({ details: { ...reste, envoi_mutuelle: "a_faire" }, echeance: clic.echeance_avant ?? null })
     .eq("id", o.factureId).eq("owner_id", ownerId).eq("details->>envoi_mutuelle", "envoyee").eq("details->facture_portail->>marque", o.marque).select("id");
   if (!faite?.length) return { ok: false, message: "Ce « Facturé » ne peut plus être annulé ici : rechargez la page." };
+  // La date de dépôt écrite par ce clic quitte la fiche du dossier (si l'opticien ne l'a pas changée depuis)
+  const date = texte(_le);
+  if (date) await retirerDateDepot(db, ownerId, o.dossierId, date, o.factureId).catch(() => false);
   const plateforme = plateformeAFacturer({ statut: f.statut as string, details: { ...reste, envoi_mutuelle: "a_faire" } }) ?? "la plateforme";
   await db.from("observations").insert({ owner_id: ownerId, dossier_id: o.dossierId, auteur: "ia", agent_id: "robot",
     texte: `« Facturé sur ${plateforme} » annulé par l’opticien : la facture n°${f.numero} est de nouveau à facturer sur ${plateforme}.` });

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { requireUser } from "@/lib/supabase/server";
 import { compterAFacturer } from "@/lib/liste-facturer-plateformes-serveur";
 import { annulerEnvoiPortail, reglerLigne } from "@/lib/facturer-chaine-serveur";
+import { preparerPiecesAFacturer } from "@/lib/pieces-preparation-serveur";
 import { executerAgent } from "@/lib/agents/run";
 import { documentsDuDossier, LISIBLES } from "@/lib/agents/commentaire";
 import { clientDuTitre } from "@/lib/facture-logiciel";
@@ -56,7 +57,22 @@ export async function reporterLigne(dossierId: string, factureId: string, retire
 }
 
 /**
- * « Miya lit l'accord » : l'accord de prise en charge déjà dans le dossier (fait par l'opticien sur un portail fermé à
+ * « chercher à nouveau » (petite note « Ordonnance lunettes : pas dans MyEasy ») : Miya relance la recherche des pièces
+ * encore absentes de cette ligne dans le logiciel du magasin, en lecture seule (mission « Récupérer les pièces pour le
+ * dépôt sur X »). Jamais deux recherches à la fois sur un dossier. Magasin connecté seulement.
+ */
+export async function chercherPiecesANouveau(dossierId: string, factureId: string): Promise<RetourLigne> {
+  const { supabase, user } = await requireUser();
+  if (!ids(dossierId, factureId)) return { ok: false, message: "Facture invalide." };
+  const b = await preparerPiecesAFacturer(supabase, user.id, { factureId, relancer: true, lectures: false }).catch(() => null);
+  revalidatePath("/espace/facturer-plateformes");
+  if (!b) return { ok: false, message: "La recherche n’a pas pu partir. Réessayez dans un instant." };
+  return b.recherches ? { ok: true, message: "Miya cherche de nouveau les pièces dans le logiciel du magasin." }
+    : { ok: false, message: "Une recherche est déjà en cours sur ce dossier, ou il n’y a plus rien à chercher : rechargez la page." };
+}
+
+/**
+ * « relire » (petite note « Accord illisible ») : l'accord de prise en charge déjà dans le dossier (fait par l'opticien sur un portail fermé à
  * Miya) est lu par la lecture de documents existante (assistant « Traiter un email ou un courrier », sans superviseur),
  * qui note le n° d'accord, le montant accordé et la date de fin de validité dans la fiche du dossier (« la lecture de
  * Miya passe devant »). Rien n'est envoyé nulle part ; le document reste tel quel. Magasin connecté seulement.
