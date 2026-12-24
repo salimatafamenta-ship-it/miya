@@ -13,8 +13,10 @@ import { sujetsDe } from "@/lib/connaissances";
 import { bilanParcours, type ActionCatalogue, type LienVersion } from "@/lib/departs-createur";
 import { PARCOURS } from "@/lib/departs";
 import {
-  STATUTS_EN_COURS, gardeMission, messageDejaEnCours, messagePecDejaEnvoyee, operationsDuSavoir, pecDejaEnvoyee,
+  STATUTS_EN_COURS, gardeMission, messageDejaEnCours, messagePecDejaEnvoyee, operationDuType, operationsConnues, operationsDuSavoir, pecDejaEnvoyee,
 } from "@/lib/garde-mission";
+import { donneesPecMixte, engageUnePec, instructionsAvecAttenteLunettes, instructionsAvecPecMixte, messageAttenteLunettes } from "@/lib/pec-mixte";
+import { lireAttenteLunettes, pecMixteDeLaMission } from "@/lib/pec-mixte-lecture";
 import { OPERATIONS } from "@/lib/inscription";
 import { chercherAcces, missionEnCoursDuDossier } from "@/lib/missions";
 import { accesPropresDuMagasin } from "@/lib/sites-mission";
@@ -224,6 +226,13 @@ export async function creerMissionTache(
     const envoyee = pecDejaEnvoyee(pecs ?? []);
     if (envoyee) return { genre: "refus", message: messagePecDejaEnvoyee(envoyee) };
   }
+  // Lunettes et lentilles d'un même client (lib/pec-mixte.ts) : un dossier lentilles qui attend la facturation des
+  // lunettes ne lance aucune demande de prise en charge ; sinon la règle de la plateforme (La norme), si elle en a une,
+  // passe en tête des instructions. Sans règle : rien ne change.
+  const engage = engageUnePec({ operations: sf ? operationsConnues({ id: sf.id as string, declencheur: complete?.declencheur ?? (sf.declencheur as string | null) }) : null,
+    titre: sf ? titre : libre });
+  const pecMixte = dossierId ? await pecMixteDeLaMission(db, ownerId, dossierId, { plateformes, mutuelles }, { regle: engage }) : null;
+  if (pecMixte?.attente && engage) return { genre: "refus", message: messageAttenteLunettes(pecMixte.attente) };
   // Jamais deux factures pour un dossier (lib/double-facture.ts) : refus si une facture est déjà émise, sauf pour reprendre
   // l'envoi d'une facture déjà faite dans le logiciel (consigne en tête des instructions : pas de nouvelle facture)
   let consigneFactureFaite = "";
@@ -300,6 +309,12 @@ export async function creerMissionTache(
     ligneEcrite = { ...ligneEcrite, instructions: `${CONSIGNE_A_FORMER}\n\n${ligneEcrite.instructions}`, donnees: { ...ligneEcrite.donnees, a_former: true } };
   }
   if (consigneFactureFaite) ligneEcrite = { ...ligneEcrite, instructions: `${consigneFactureFaite}\n\n${ligneEcrite.instructions}` };
+  // Lunettes et lentilles : le rappel de l'attente (mission qui ne fait pas de demande), ou la règle de la plateforme
+  if (pecMixte?.attente) ligneEcrite = { ...ligneEcrite, instructions: instructionsAvecAttenteLunettes(ligneEcrite.instructions, pecMixte.attente) };
+  else if (engage && pecMixte?.regle) {
+    ligneEcrite = { ...ligneEcrite, instructions: instructionsAvecPecMixte(ligneEcrite.instructions, pecMixte.regle, pecMixte.situation, o.maintenant ?? new Date()),
+      donnees: { ...ligneEcrite.donnees, pec_mixte: donneesPecMixte(pecMixte.regle, pecMixte.situation) } };
+  }
   const enAttente = demande.mode === "attente";
   const { data, error } = await db.from("missions").insert(ligneEcrite).select("id").single();
   if (error || !data) return { genre: "refus", message: "La mission n’a pas pu être enregistrée. Réessayez dans un instant." };
@@ -429,6 +444,9 @@ export async function demarrerPrevue(db: Db, m: MissionPrevue, quand = new Date(
   const l = lireLancement(m.donnees);
   if (!l || l.parti_le) return false;
   const base = (m.donnees ?? {}) as Record<string, unknown>;
+  // Dossier lentilles qui attend la facturation des lunettes (lib/pec-mixte.ts) : une demande de prise en charge ne part
+  // pas, même au feu vert de l'opticien ; elle reste prévue et partira au premier passage après le déblocage
+  if (typeof m.dossier_id === "string" && await demandeEnAttenteDesLunettes(db, m)) return false;
   const parFormulaire = !!(base.tache && typeof base.tache === "object");
   const revue = parFormulaire ? await revoirAuDepart(db, m, l) : null;
   // Rien n'a pu être vérifié (factures illisibles) : elle reste prévue, rien n'est écrit, le passage suivant réessaie
@@ -482,6 +500,16 @@ export async function demarrerPrevue(db: Db, m: MissionPrevue, quand = new Date(
       { suite: true, maintenant: quand });
   }
   return true;
+}
+
+/** La mission prévue peut-elle demander une prise en charge, sur un dossier lentilles qui attend les lunettes ? */
+async function demandeEnAttenteDesLunettes(db: Db, m: MissionPrevue): Promise<boolean> {
+  const donnees = (m.donnees ?? {}) as Record<string, unknown>;
+  const sfId = typeof donnees.savoir_faire_id === "string" ? donnees.savoir_faire_id : null;
+  const parType = typeof m.type === "string" ? operationDuType(m.type) : null;
+  const operations = sfId ? operationsConnues({ id: sfId }) : parType ? { principale: parType, autres: [] } : null;
+  if (!engageUnePec({ operations, titre: typeof m.titre === "string" ? m.titre : "" })) return false;
+  return !!(await lireAttenteLunettes(db, m.owner_id, m.dossier_id as string));
 }
 
 /** Passage horaire : les missions prévues dont le jour est venu partent. Rend le nombre de missions parties. */

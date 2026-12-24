@@ -22,6 +22,7 @@ import { champsActifs } from "./champs-dossier-lecture";
 import { champsAppris, type ChampAppris } from "./champs-appris";
 import { ecrireSurChampsRelus } from "./champs-ecriture";
 import { fermerTachesDeMission } from "./taches-ecriture";
+import { attenteApresDocument } from "./pec-mixte";
 import {
   apresPanneDeLecture, avecLecture, personnesDuDossier, avecRecherche, donneesRecherche, fusionnerRecherches, instructionsRecherche, LECTURES_PAR_PASSAGE, lecturePropre,
   lireLectures, lireRecherche, nomAvecSigne, pieceReconnue, piecesAChercher, rechercheEnCours, rechercheFinie, RECHERCHES_PAR_PASSAGE,
@@ -288,7 +289,7 @@ async function sortirDeLAttente(db: SupabaseClient, ownerId: string, m: MissionR
   const attente = objet(d?.attente);
   if (d?.etape === "attente_document" && attente.mission_id === m.id) {
     const avant = typeof attente.etape_avant === "string" && attente.etape_avant && attente.etape_avant !== "attente_document" ? attente.etape_avant : "pec_a_faire";
-    await db.from("dossiers").update({ etape: avant, attente: null, updated_at: le })
+    await db.from("dossiers").update({ etape: avant, attente: attenteApresDocument(d.attente), updated_at: le })
       .eq("id", m.dossier_id).eq("owner_id", ownerId).eq("etape", "attente_document");
   }
   await fermerTachesDeMission(db, ownerId, m.id, "Recherche des pièces terminée : rien à ajouter pour elle.").catch(() => 0);

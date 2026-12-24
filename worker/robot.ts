@@ -64,6 +64,7 @@ import {
 import { departPasEncore } from "../lib/pas-avant";
 import { accesHorsPortail, journalRefusFacturationPortail, messageRefusFacturationPortail, portailSansRobot, regleDeMission, surSiteDeLaPlateforme } from "../lib/facturation-portail";
 import { factureEnvoyeeParMission } from "../lib/facture-logiciel";
+import { attenteDocumentAvecLunettes, HISTORIQUES } from "../lib/pec-mixte";
 import { enregistrerFactureEnFin } from "../lib/facture-fin-mission";
 import {
   confirmationAuDemarrage, confirmationDe, confirmationEnFin, confirmationUtilisee, siteAApprendreSous, sitesAApprendreDe, valideeAncienne,
@@ -444,6 +445,8 @@ type Fin = {
   numero_pec?: string | null; numero_facture?: string | null; numero_commande?: string | null; numero_vente?: string | null;
   // Facturation : les montants lus sur la facture faite dans le logiciel (relus par avecMontantsFacture avant d'être gardés)
   montants_facture?: unknown;
+  // Lunettes et lentilles : ce que Miya a lu des visites de l'année (lib/pec-mixte.ts, lu par le passage horaire du site)
+  historique_equipements?: string | null;
 };
 
 // ---------------------------------------------------------------------------
@@ -657,6 +660,11 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
             total_ttc: { type: ["number", "null"] }, part_mutuelle: { type: ["number", "null"] },
             part_secu: { type: ["number", "null"] }, reste_a_charge: { type: ["number", "null"] },
           },
+        },
+        historique_equipements: {
+          type: ["string", "null"], enum: [...HISTORIQUES, null],
+          description: "Seulement si les instructions demandent de vérifier les visites de l'année du bénéficiaire (lunettes et lentilles) : " +
+            "ce que tu as trouvé (aucun, lunettes_facturees, lunettes_accordees_non_facturees, lentilles_faites, les_deux_faits). null sinon.",
         },
       },
       required: ["succes", "resume", "numero", "numero_pec", "numero_facture", "numero_commande", "numero_vente", "statut_pec", "montant_accorde", "date_validite", "motif"],
@@ -3598,7 +3606,8 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
     if (prepare && sansEnvoi) {
       // Rien n'a pu partir : ni numéro, ni statut de prise en charge, quoi que dise le compte rendu
       finRetenue = { succes: true, resume: `Préparé sans envoyer : rien n'est parti.${finIA?.resume ? ` ${finIA.resume}` : ""}`,
-        numero: null, statut_pec: null, montant_accorde: null, date_validite: null, motif: null };
+        numero: null, statut_pec: null, montant_accorde: null, date_validite: null, motif: null,
+        ...(finIA?.historique_equipements ? { historique_equipements: finIA.historique_equipements } : {}) };
     } else if (prepare) {
       const reste = aVous.map((r) => libelleOperation(r.verdict.operation ?? "")).join(", ");
       finRetenue = { ...(finIA ?? { numero: null, statut_pec: null, montant_accorde: null, date_validite: null, motif: null }),
@@ -3870,10 +3879,12 @@ async function mettreEnAttente(m: Mission, manquant: { documents: string[]; rais
   if (m.dossier_id) {
     const { data: d } = await db.from("dossiers").select("etape, attente").eq("id", m.dossier_id).maybeSingle();
     const etapeAvant = d?.etape === "attente_document" ? (d.attente as { etape_avant?: string } | null)?.etape_avant : d?.etape;
+    // Un dossier lentilles qui attendait la facturation des lunettes la garde (attente.lunettes) : elle revient quand
+    // le document arrive (lib/pec-mixte.ts)
     await db.from("dossiers").update({
       etape: "attente_document", updated_at: new Date().toISOString(),
-      attente: { documents: manquant.documents, raison: manquant.raison, depuis: new Date().toISOString(),
-        etape_avant: etapeAvant ?? "pec_a_faire", mission_id: m.id, relances: 0 },
+      attente: attenteDocumentAvecLunettes({ documents: manquant.documents, raison: manquant.raison, depuis: new Date().toISOString(),
+        etape_avant: etapeAvant ?? "pec_a_faire", mission_id: m.id, relances: 0 }, d?.attente),
     }).eq("id", m.dossier_id);
   }
   await tache(m, `📄 Document manquant : ${liste}`,

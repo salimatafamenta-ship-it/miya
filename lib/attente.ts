@@ -4,6 +4,7 @@ import { instructionsDeReprise } from "./reprise-mission";
 import { missionARelancer } from "./reprise-document";
 import { regleeEnregistree } from "./fiche-dossier";
 import { creerTache, fermerTachesDeMission } from "./taches-ecriture";
+import { attenteApresDocument } from "./pec-mixte";
 
 type Attente = { documents: string[]; raison?: string; depuis: string; etape_avant?: string; mission_id?: string; relances?: number };
 const JOUR = 86400_000;
@@ -24,7 +25,7 @@ export async function reprendreSiDocument(db: SupabaseClient, dossierId: string,
     docs = (recus ?? []).map((x) => x.id as string);
   }
   if (!docs.length) return false;
-  await db.from("dossiers").update({ etape: a.etape_avant ?? "pec_a_faire", attente: null, updated_at: new Date().toISOString() }).eq("id", dossierId);
+  await db.from("dossiers").update({ etape: a.etape_avant ?? "pec_a_faire", attente: attenteApresDocument(d.attente), updated_at: new Date().toISOString() }).eq("id", dossierId);
   await db.from("taches").update({ statut: "fait" }).eq("dossier_id", dossierId).eq("statut", "a_faire").or("titre.like.📄 Document manquant%,titre.like.Document manquant%");
   await db.from("taches").update({ statut: "fait" }).eq("dossier_id", dossierId).eq("statut", "a_faire").or("titre.like.🔔 Relance%,titre.like.Relance J+%");
   // Seule la mission qui attendait ce document repart (jamais une mission arrêtée par l'opticien, terminée ou en

@@ -12,6 +12,7 @@ import type { PlanProcessus } from "./points-depart";
 import { appliquerFermetures, fermerTachesDeMission } from "./taches-ecriture";
 import { TYPES_MISSION, fermeturesMissionsReglees } from "./taches-fermeture";
 import { missionDeTache, type TacheTri } from "./taches-priorite";
+import { attenteApresDocument } from "./pec-mixte";
 
 /**
  * Ce qui est écrit dans `donnees.reglee`. « plateforme » : facture faite dans le logiciel, à facturer par l'opticien sur
@@ -45,7 +46,7 @@ async function libererAttente(db: SupabaseClient, ownerId: string, dossierId: st
   const attente = objet(d?.attente);
   if (!d || d.etape !== "attente_document" || attente.mission_id !== missionId) return;
   const avant = typeof attente.etape_avant === "string" && attente.etape_avant ? attente.etape_avant : "pec_a_faire";
-  await db.from("dossiers").update({ etape: etapeApres ? etapeApres(avant) : avant, attente: null, updated_at: new Date().toISOString() })
+  await db.from("dossiers").update({ etape: etapeApres ? etapeApres(avant) : avant, attente: attenteApresDocument(d.attente), updated_at: new Date().toISOString() })
     .eq("id", dossierId).eq("owner_id", ownerId).eq("etape", "attente_document");
 }
 
