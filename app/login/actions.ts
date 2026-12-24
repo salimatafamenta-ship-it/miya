@@ -56,6 +56,8 @@ export async function changerMotDePasse(_: AuthState, form: FormData): Promise<A
 
 export async function seDeconnecter() {
   const supabase = await createClient();
-  await supabase.auth.signOut();
+  // Seulement ce navigateur : la déconnexion du site ne ferme jamais la session du robot du magasin ni celle d'un autre
+  // appareil (sans « local », toutes les sessions du compte étaient fermées et le robot ne pouvait plus rien enregistrer)
+  await supabase.auth.signOut({ scope: "local" });
   redirect("/login");
 }

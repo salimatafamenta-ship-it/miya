@@ -78,6 +78,10 @@ import {
   refusOnglet, refusOuvrirUrl, refusSaisieDuCompte, texteCheminsConnexion, type FicheChemin, type PlanChemin,
 } from "../lib/robot-chemin-connexion";
 import { nomsDuDossier } from "../lib/contexte-dossier";
+import {
+  attendreSessionUtilisable, avecDelai, codeErreur, creerGardeSession, DELAI_VERIFICATION_MS, ecrireAvecReprise, INTERVALLE_VERIFICATION_MS,
+  lireUtilisateurSansEffacer, peutPrendreMission, type ReponseEcriture,
+} from "../lib/robot-session";
 import { messageAccesDossierManquant, nomsDeLaMission, nomsPourLesSites, type CatalogueSites } from "../lib/sites-dossier";
 import { chargerCatalogueSites } from "../lib/catalogue-sites";
 import {
@@ -353,8 +357,57 @@ async function sessionAJour() {
   const client = createClient(s.supabase_url, s.supabase_cle, { auth: { persistSession: false, autoRefreshToken: false } });
   const { error } = await client.auth.verifyOtp({ token_hash: s.token_hash, type: "magiclink" });
   if (error) throw new Error(`Session refusée : ${error.message}`);
+  // Session effacée par ce client (fermée ailleurs : déconnexion du site, jeton refusé) : revérifiée au prochain appel
+  // de la garde, sans appel réseau ici. Seul le client en service compte : celui d'avant ne fait plus rien
+  ecouteSession?.unsubscribe();
+  ecouteSession = client.auth.onAuthStateChange((evenement) => {
+    if (evenement === "SIGNED_OUT" && db === client) gardeSession.signalerFermeture();
+  }).data.subscription;
   if (!magasinJumele) console.log(`Robot Miya connecté au magasin « ${s.magasin} ».`);
   db = client; magasinJumele = s.owner_id; sessionOuverteLe = Date.now();
+  // Client à part pour vérifier la session (voir lireUtilisateurSansEffacer) : jamais de session à lui, jamais d'écriture
+  verificateurSession = createClient(s.supabase_url, s.supabase_cle, { auth: { persistSession: false, autoRefreshToken: false } });
+  gardeSession.ouverte();
+}
+
+let ecouteSession: { unsubscribe(): void } | null = null;
+let verificateurSession: SupabaseClient | null = null;
+/**
+ * Utilisateur de la session du magasin, vérifié sans jamais effacer la session du client en service : si elle a été
+ * fermée ailleurs et que la réouverture échoue, son jeton reste utilisable jusqu'à son expiration (lib/robot-session.ts).
+ */
+const lireUtilisateurDuMagasin = () => lireUtilisateurSansEffacer(db, verificateurSession);
+/**
+ * La session du magasin peut être fermée ailleurs (déconnexion du site sur un appareil, mot de passe changé…) : le robot
+ * n'aurait plus le droit de rien écrire (ni image, ni journal, ni résultat), sans que rien ne le dise. La garde
+ * (lib/robot-session.ts) la vérifie auprès du serveur d'authentification au plus une fois par minute hors mission (tout de
+ * suite si ce client l'a vue fermée) et la rouvre avec le jeton du robot, comme au démarrage. « perdue » : pas rouverte,
+ * aucune mission n'est prise (l'ancien client reste en service tant que son jeton marche). Une coupure réseau ou un délai
+ * dépassé ne rouvre rien et ne bloque rien.
+ */
+const gardeSession = creerGardeSession({
+  actif: JUMELE,
+  lireUtilisateur: () => avecDelai(lireUtilisateurDuMagasin(), DELAI_VERIFICATION_MS),
+  rouvrir: async () => { sessionOuverteLe = 0; await sessionAJour(); },
+});
+/** Gratuite : vérifie seulement si le client a vu sa session fermée (ou si elle est perdue, au plus toutes les 30 s). */
+const sessionSiSignalee = () => gardeSession.verifier(Infinity);
+
+/**
+ * Écriture de fin d'une mission (statut, résultat, journal) : jamais perdue sans bruit. Session rouverte d'abord si
+ * nécessaire ; sans ligne écrite (en anonyme, la base répond 0 ligne sans erreur) ou en erreur, la session est revérifiée
+ * tout de suite et l'écriture refaite une fois. `ecrire` relit `db` à chaque essai. Vrai : la ligne est écrite.
+ */
+async function ecrireFinMission(missionId: string, quoi: string, ecrire: () => PromiseLike<ReponseEcriture>): Promise<boolean> {
+  await gardeSession.verifier(INTERVALLE_VERIFICATION_MS);
+  const r = await ecrireAvecReprise(ecrire, () => gardeSession.verifier(0));
+  if (r.ecrite) {
+    if (r.essais === 2) console.log(`Mission ${missionId} : ${quoi} enregistré au second essai (session ${r.etat}).`);
+    return true;
+  }
+  console.error(`\n######## ATTENTION – MISSION ${missionId} : ${quoi} NON ENREGISTRÉ DANS MIYA (${r.erreur} ; session du magasin : ` +
+    `${r.etat}). La mission peut rester « en cours » et bloquer la file : à vérifier. ########\n`);
+  return false;
 }
 
 /** Magasin servi par ce robot : celui du jumelage, ou ROBOT_MAGASIN (ancien mode). */
@@ -763,18 +816,28 @@ async function tache(m: Mission, titre: string, detail: string) {
 const createurs = new Map<string, boolean>();
 async function estCreateur(ownerId: string) {
   if (createurs.has(ownerId)) return createurs.get(ownerId) as boolean;
-  let r = false;
   try {
+    let r: boolean;
     if (JUMELE) {
-      const { data } = await db.auth.getUser();
-      r = data.user?.id === ownerId && data.user?.app_metadata?.role === "admin";
+      // Lu sans toucher au client en service : une réponse « session fermée » n'efface pas son jeton encore valable
+      const { erreur, utilisateur } = await lireUtilisateurDuMagasin();
+      if (erreur) throw erreur;
+      r = utilisateur?.id === ownerId && utilisateur?.app_metadata?.role === "admin";
     } else {
-      const { data } = await db.auth.admin.getUserById(ownerId);
+      const { data, error } = await db.auth.admin.getUserById(ownerId);
+      if (error) throw error;
       r = data.user?.app_metadata?.role === "admin";
     }
-  } catch (e) { console.error("Rôle du magasin illisible (traité comme un magasin) :", e); }
-  createurs.set(ownerId, r);
-  return r;
+    // Gardé en mémoire seulement quand la réponse est sûre
+    createurs.set(ownerId, r);
+    return r;
+  } catch (e) {
+    // Rien n'est gardé : relu à la mission suivante. La session a pu être fermée ailleurs : vérifiée par la garde (au plus
+    // une fois par minute) et rouverte si elle manque
+    console.error(`Rôle du magasin illisible (${codeErreur(e)}) : traité comme un magasin pour cette mission.`);
+    await gardeSession.verifier(INTERVALLE_VERIFICATION_MS);
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1383,7 +1446,13 @@ async function executerMission(m: MissionAvecBail) {
     if (sortieForcee) return; // mission déjà mise de côté depuis l'extérieur : son journal enregistré ne change plus
     try {
       const img = await page.screenshot({ type: "jpeg", quality: 60 });
-      await db.storage.from("documents").upload(capture, img, { contentType: "image/jpeg", upsert: true });
+      // Session vue fermée par le client (déconnexion du site ailleurs) : rouverte avant d'envoyer (aucun appel sinon)
+      await sessionSiSignalee();
+      const envoi = () => db.storage.from("documents").upload(capture, img, { contentType: "image/jpeg", upsert: true });
+      const { error } = await envoi();
+      // Image refusée : la session du magasin a peut-être été fermée ailleurs ; vérifiée (au plus une fois par minute)
+      // et rouverte, l'image et le journal repartent aussitôt
+      if (error && await gardeSession.verifier(INTERVALLE_VERIFICATION_MS) === "rouverte") await envoi();
       await db.from("missions").update({ journal, capture, updated_at: new Date().toISOString() }).eq("id", m.id);
     } catch { /* la diffusion ne doit jamais bloquer la mission */ }
   };
@@ -1703,6 +1772,10 @@ async function executerMission(m: MissionAvecBail) {
       if (sortieForcee) throw new Error(ARRET_EXTERIEUR);
       const motifPoste = ecouteArret ? motifArret(controleDesktop.demande()?.action, false) : null;
       if (motifPoste) { arretPoint = motifPoste; break; }
+      // Session vue fermée par le client (jeton refusé…) : rouverte avant de lire les ordres de l'opticien, sinon ils
+      // seraient lus en anonyme (rien lu, sans erreur). Aucun appel réseau sinon. Ici, les gestes sont ceux de l'opticien :
+      // sans session, rien n'est lu donc rien n'est fait
+      await sessionSiSignalee();
       const { data: etatCourant } = await db.from("missions").select("statut").eq("id", m.id).maybeSingle();
       if (etatCourant?.statut === "annulee") { arrete = true; rendu = true; break; }
       const { data: cmds } = await db.from("commandes_mission").select("id, type, donnees")
@@ -2597,6 +2670,18 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
     ecouteArret = true;
     for (let tour = 0; tour < maxTours && !fin && !humain && !manquant && !aValider && !arretGarde && !questionLiberee && !arrete && !arretPoint; tour++) {
       if (sortieForcee) throw new Error(ARRET_EXTERIEUR);
+      // Session vue fermée par le client (jeton refusé, fermée ailleurs) : rouverte AVANT de lire les ordres de l'opticien,
+      // sinon « Arrêter » ou « Pause » seraient lus en anonyme (rien lu, sans erreur). Aucun appel réseau sinon. Pas
+      // rouverte : aucun nouveau geste avant sa réouverture ; « Redémarrer », « Quitter » et la pause du poste restent possibles
+      arretPoint = await attendreSessionUtilisable({
+        verifier: sessionSiSignalee,
+        arretDemande: () => {
+          if (sortieForcee) throw new Error(ARRET_EXTERIEUR);
+          return motifArret(controleDesktop.demande()?.action, false);
+        },
+        attendre: (ms) => new Promise((r) => setTimeout(r, ms)),
+      });
+      if (arretPoint) break;
       // Ce que l'opticien a dit ou demandé pendant que Claude travaillait
       const { data: etatMissionCourante } = await db.from("missions").select("statut").eq("id", m.id).maybeSingle();
       if (etatMissionCourante?.statut === "annulee") { arrete = true; break; }
@@ -3289,6 +3374,9 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
     const preuveFinale = page.waitForTimeout(2000).then(() => diffuser());
     if (sortieTronquee) await preuveFinale.catch(console.error);
     else await preuveFinale;
+    // Fin de mission : la session du magasin doit pouvoir écrire (fermée ailleurs pendant la mission, elle est rouverte
+    // d'abord ; au plus une vérification par minute), sinon statut, résultat et journal partiraient en anonyme
+    await gardeSession.verifier(INTERVALLE_VERIFICATION_MS);
 
     // Ancienne mission : un « Valider » resté inutilisé (échec, arrêt, pause…) ne vaut pas pour une exécution suivante
     if (!demo && confirmation?.etat === "validee") {
@@ -3326,9 +3414,8 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
     }
     if (arrete) {
       journal.push({ t: new Date().toISOString(), texte: "⏹ Mission arrêtée à votre demande." });
-      await db.from("missions").update({
-        statut: "annulee", resultat: { raison: "Arrêtée par l'opticien" }, journal, capture, updated_at: new Date().toISOString(),
-      }).eq("id", m.id);
+      const arretee = { statut: "annulee", resultat: { raison: "Arrêtée par l'opticien" }, journal, capture, updated_at: new Date().toISOString() };
+      await ecrireFinMission(m.id, "arrêt demandé (statut annulée)", () => db.from("missions").update(arretee).eq("id", m.id).select("id"));
       await noter(m, `Mission « ${m.titre} » arrêtée par l'opticien.`);
       return;
     }
@@ -3386,10 +3473,11 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
     if (reprise) { delete donnees.reprise; await db.from("missions").update({ donnees }).eq("id", m.id); }
 
     if (manquant) {
-      await db.from("missions").update({
+      const enAttente = {
         statut: "attente_document", resultat: { raison: manquant.raison, documents: manquant.documents, mesures }, journal, capture,
         updated_at: new Date().toISOString(),
-      }).eq("id", m.id);
+      };
+      await ecrireFinMission(m.id, "attente d'un document (statut)", () => db.from("missions").update(enAttente).eq("id", m.id).select("id"));
       await mettreEnAttente(m, manquant);
       return;
     }
@@ -3464,13 +3552,16 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
       ...(aVous.length ? { a_vous: aVous.map((r) => r.verdict.operation) } : {}),
       ...(apprises.length ? { apprentissage_site: apprises } : {}),
     };
-    await db.from("missions").update({
+    const ecritureFin = {
       // Mesures (compteurs seulement) : tours, modèles utilisés, escalades, lectures évitées, captures
       statut,
       ...(repriseFin ? { donnees: { ...donnees, reprise: repriseFin } } : {}),
       resultat: resultatFin, journal, capture,
       updated_at: maintenant,
-    }).eq("id", m.id);
+    };
+    // Vérifiée (au moins une ligne revenue), refaite une fois après réouverture de la session sinon
+    await ecrireFinMission(m.id, `fin de mission (statut ${statut}, résultat, journal)`,
+      () => db.from("missions").update(ecritureFin).eq("id", m.id).select("id"));
     // Inscription sous les documents : une pièce jointe sur un site où l'envoi est confirmé (mission terminée, dépôt
     // prouvé) devient « Envoyé à … » ; une facture rangée sans numéro prend celui que la mission a trouvé
     if (!demo && statut === "terminee" && !rienParti && (etatEnvoi === "envoye" || !!preuve)) {
@@ -4168,6 +4259,12 @@ async function boucle() {
           continue;
         }
         await sessionAJour();
+        // Session fermée ailleurs depuis (déconnexion du site…) : vérifiée au plus une fois par minute (tout de suite si
+        // le client l'a vue fermée) et rouverte AVANT de prendre une mission. Perdue : aucune mission ce tour-ci (prise,
+        // elle resterait « en cours » sans rien pouvoir enregistrer, et sa libération serait refusée) ; nouvel essai dans 30 s
+        if (!peutPrendreMission(await gardeSession.verifier(INTERVALLE_VERIFICATION_MS))) {
+          throw new Error("Session du magasin perdue et pas rouverte : aucune mission prise, nouvel essai dans 30 s.");
+        }
       } catch (e) {
         desktop.connexion(false);
         if (await desktop.actualiser() === "arret") arreter();
@@ -4214,31 +4311,42 @@ async function boucle() {
     guet?.unref();
     try {
       await desktop.occuper(m.id);
+      // La session a été vérifiée juste avant de prendre la mission (boucle) : rien à revérifier ici
       await executerMission(m);
     } catch (e) {
       // Mission mise de côté depuis l'extérieur : rien d'autre n'est écrit, le robot s'arrête
       if (sortieForcee) continue;
       console.error(m.id, e);
+      // La session du magasin a pu être fermée pendant la mission : rouverte d'abord si nécessaire, sinon tout ce qui suit
+      // partirait en anonyme sans rien écrire (et la mission resterait « en cours »)
+      await gardeSession.verifier(INTERVALLE_VERIFICATION_MS);
       // Un geste d'envoi a peut-être abouti juste avant l'interruption : la demande concernée passe « Envoi à vérifier »
       await marquerEnvoiIncertain(m).catch(() => {});
       if (estBudgetAtteint(e)) {
         // Refus du budget hors de la boucle principale (avant le premier tour) : pause sans réessai automatique
-        await db.from("missions").update({
-          statut: "pause_budget", resultat: { raison: `Pause : ${e.message}` }, updated_at: new Date().toISOString(),
-        }).eq("id", m.id);
+        const pauseBudget = { statut: "pause_budget", resultat: { raison: `Pause : ${e.message}` }, updated_at: new Date().toISOString() };
+        await ecrireFinMission(m.id, "pause budget (statut)", () => db.from("missions").update(pauseBudget).eq("id", m.id).select("id"));
         await tache(m, `${m.titre} : en pause`, "Plafond de dépense atteint ou contrôle du budget indisponible. L'équipe Miya a été prévenue ; reprenez ensuite la mission depuis la page Missions.");
         continue;
       }
       if (e instanceof Error && e.message === REFUS_MODELE) {
         // Refus de sécurité : aucune nouvelle tentative automatique, un humain décide
-        await db.from("missions").update({ statut: "echec", resultat: { erreur: "Demande refusée pour raison de sécurité : aucune nouvelle tentative automatique." }, updated_at: new Date().toISOString() }).eq("id", m.id);
+        const refusee = { statut: "echec", resultat: { erreur: "Demande refusée pour raison de sécurité : aucune nouvelle tentative automatique." }, updated_at: new Date().toISOString() };
+        await ecrireFinMission(m.id, "refus de sécurité (statut échec)", () => db.from("missions").update(refusee).eq("id", m.id).select("id"));
         await tache(m, `${m.titre} : refusée`, "Miya a refusé cette mission pour une raison de sécurité. Elle ne sera pas relancée automatiquement ; vérifiez la demande.");
         continue;
       }
       if (m.bailExecution) {
         // Une exception peut suivre un clic irréversible. Toute nouvelle tentative demande
         // donc de vérifier d'abord ce qui a réellement été appliqué sur la plateforme.
-        const { data: courant } = await db.from("missions").select("donnees, journal, statut, resultat").eq("id", m.id).maybeSingle();
+        const lireCourant = () => db.from("missions").select("donnees, journal, statut, resultat").eq("id", m.id).maybeSingle();
+        let { data: courant } = await lireCourant();
+        // Rien lu : lecture peut-être anonyme (session fermée ailleurs) ; session revérifiée tout de suite, relue une fois
+        if (!courant && JUMELE) {
+          await gardeSession.verifier(0);
+          ({ data: courant } = await lireCourant());
+          if (!courant) console.error(`\n######## ATTENTION – MISSION ${m.id} interrompue mais illisible : son statut n'a pas pu être mis à jour (elle peut rester « en cours »). ########\n`);
+        }
         if (courant && ["en_cours", "prise_en_main", "terminee"].includes(courant.statut)) {
           const donnees = (courant.donnees ?? {}) as Record<string, unknown> & { reprise?: Reprise };
           const raison = "Mission interrompue : vérifiez la dernière opération sur la plateforme avant de reprendre.";
@@ -4248,12 +4356,15 @@ async function boucle() {
             sensibles: donnees.reprise?.sensibles ?? [], tours: donnees.reprise?.tours ?? 0,
             gestes: donnees.reprise?.gestes, du_logiciel: donnees.reprise?.du_logiciel,
           });
-          const { error } = await db.from("missions").update({
+          const aVerifier = {
             // Sans marque de pause : une interruption après « Reprendre » attend une vérification, ce n'est pas une pause
             statut: "besoin_humain", resultat: { ...resultatSansMarquePause((courant.resultat ?? {}) as object), raison }, updated_at: new Date().toISOString(),
             donnees: { ...donnees, reprise: { ...reprise, attente_verification: true } },
-          }).eq("id", m.id).eq("statut", courant.statut);
-          if (!error) await tache(m, `${m.titre} : vérification nécessaire`, raison);
+          };
+          const statutLu = courant.statut;
+          const ecrite = await ecrireFinMission(m.id, "interruption à vérifier (statut besoin_humain)",
+            () => db.from("missions").update(aVerifier).eq("id", m.id).eq("statut", statutLu).select("id"));
+          if (ecrite) await tache(m, `${m.titre} : vérification nécessaire`, raison);
         }
         continue;
       }
@@ -4264,10 +4375,9 @@ async function boucle() {
         ? "Service Miya momentanément indisponible : l'équipe Miya a été prévenue. Relancez la mission un peu plus tard."
         : e instanceof Error ? e.message : String(e);
       const encore = !credits && m.tentatives < 2;
-      await db.from("missions").update({
-        statut: encore ? "en_attente" : "echec",
-        resultat: { erreur: raison }, updated_at: new Date().toISOString(),
-      }).eq("id", m.id);
+      const apresErreur = { statut: encore ? "en_attente" : "echec", resultat: { erreur: raison }, updated_at: new Date().toISOString() };
+      await ecrireFinMission(m.id, `erreur de mission (statut ${apresErreur.statut})`,
+        () => db.from("missions").update(apresErreur).eq("id", m.id).select("id"));
       if (!encore) await tache(m, credits ? "⏸️ Service Miya momentanément indisponible" : `⚠️ ${m.titre} : échec technique`, raison);
     } finally {
       clearInterval(maintien);
