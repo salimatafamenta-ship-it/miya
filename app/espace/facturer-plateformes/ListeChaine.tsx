@@ -1,18 +1,19 @@
 "use client";
-// « À facturer sur les plateformes » : filtres-compteurs, un bloc par portail, une ligne par facture (informations à
-// copier, pièces à télécharger, état, date limite, « Facturé sur X » en un clic avec « Annuler » pendant 10 secondes,
-// menu ⋯), et « Travailler à la chaîne » (un dossier prêt à la fois). Les décisions viennent du serveur
-// (lib/facturer-chaine.ts) ; ici, seulement l'affichage et les clics.
+// « À facturer sur les plateformes » : filtres-compteurs, un bloc par portail, une ligne fine par facture (client,
+// « Facture n° … du … », type, pièces à télécharger, informations à copier, date limite, état, « Facturé sur X » en un
+// clic avec « Annuler » pendant 10 secondes, menu ⋯) et, seulement s'il y en a un, le message en une petite ligne
+// dessous (ce qui manque, ce que Miya fait) ; puis « Travailler à la chaîne » (un dossier prêt à la fois). Les décisions
+// viennent du serveur (lib/facturer-chaine.ts) ; ici, seulement l'affichage et les clics.
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
-  Check, CheckCheck, ChevronDown, Clock, Copy, CreditCard, Download, Ellipsis, ExternalLink, Eye, FileQuestion, FileSignature,
-  FileText, Glasses, Keyboard, Play, Receipt, ScanText, ShieldCheck, TriangleAlert, X,
+  Check, CheckCheck, ChevronDown, CircleAlert, Clock, Copy, CreditCard, Download, Ellipsis, ExternalLink, Eye, FileQuestion, FileSignature,
+  FileText, Glasses, Keyboard, Play, Receipt, Search, ShieldCheck, TriangleAlert, X,
 } from "lucide-react";
 import type { BlocAvecLiens, LigneAvecLiens, PieceAvecLien } from "@/lib/facturer-chaine-serveur";
 import { marquerFactureeSurPlateforme } from "../dossiers/[id]/facture-actions";
-import { annulerFactureSurPlateforme, lireAccordParMiya, reporterLigne, signalerRefusPortail } from "./actions";
+import { annulerFactureSurPlateforme, chercherPiecesANouveau, lireAccordParMiya, reporterLigne, signalerRefusPortail } from "./actions";
 import { signalerAFacturer } from "@/lib/signal-a-facturer";
 
 type Filtre = "tous" | "pret" | "incomplet" | "a_verifier" | "avant";
@@ -20,6 +21,19 @@ type Parti = { factureId: string; dossierId: string; client: string; date: strin
 
 const jjmm = (iso: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : "");
 const jjmmaaaa = (iso: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : "");
+/** « Facture n° 1234 du 02/01/2027 » (date inconnue : le n° seul). */
+const factureDu = (l: Pick<LigneAvecLiens, "numero" | "dateFacture">) => `Facture n° ${l.numero}${l.dateFacture ? ` du ${jjmmaaaa(l.dateFacture)}` : ""}`;
+type InfoAffichee = LigneAvecLiens["infos"][number];
+/**
+ * Sur la ligne fine, le n° et la date de facture que le portail demande se copient dans « Facture n° … du … » (sans
+ * pastille en double) ; seulement quand l'information montre exactement ce n° ou cette date.
+ */
+function infosDeLaFacture(l: Pick<LigneAvecLiens, "numero" | "dateFacture" | "infos">) {
+  const deFacture = (i: InfoAffichee) => !i.manque && !i.inconnue && /factur/i.test(i.libelle);
+  const numero = l.infos.find((i) => deFacture(i) && !/date/i.test(i.libelle) && i.affichee === l.numero) ?? null;
+  const date = l.dateFacture ? l.infos.find((i) => deFacture(i) && /date/i.test(i.libelle) && i.affichee === jjmmaaaa(l.dateFacture)) ?? null : null;
+  return { numero, date, autres: l.infos.filter((i) => i !== numero && i !== date) };
+}
 const pl = (n: number, s: string, p = `${s}s`) => `${n} ${n > 1 ? p : s}`;
 const ETAT: Record<LigneAvecLiens["etat"], { mot: string; classe: string }> = {
   pret: { mot: "Prêt", classe: "succes" }, incomplet: { mot: "Incomplet", classe: "attention" }, a_verifier: { mot: "À vérifier", classe: "danger" },
@@ -35,7 +49,10 @@ function toutTelecharger(pieces: readonly PieceAvecLien[]) {
   }, i * 600));
 }
 
-export function ListeChaine({ blocs, aujourdhui, sites }: { blocs: BlocAvecLiens[]; aujourdhui: string; sites: Record<string, string | null> }) {
+/** Le jour du clic, à Paris (AAAA-MM-JJ) : seulement pour le message « déposée le … » (le serveur prend le sien). */
+const jourDuClic = () => new Intl.DateTimeFormat("fr-CA", { timeZone: "Europe/Paris", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+
+export function ListeChaine({ blocs, sites }: { blocs: BlocAvecLiens[]; sites: Record<string, string | null> }) {
   const router = useRouter();
   const [filtre, setFiltre] = useState<Filtre>("tous");
   const [partis, setPartis] = useState<Record<string, Parti>>({});
@@ -65,11 +82,14 @@ export function ListeChaine({ blocs, aujourdhui, sites }: { blocs: BlocAvecLiens
   }, []);
   useEffect(() => () => { if (minuteur.current) clearTimeout(minuteur.current); }, []);
 
-  /** « Facturé sur X » : un clic, date du jour (ou la date choisie), sans fenêtre. */
-  const facturer = useCallback(async (l: LigneAvecLiens, date: string): Promise<string | null> => {
+  /**
+   * « Facturé sur X » : un clic, sans fenêtre ; la date du dépôt est celle du jour du clic, prise par le serveur (une
+   * page restée ouverte après minuit ne note jamais la veille). La fiche du dossier la reprend de la facture.
+   */
+  const facturer = useCallback(async (l: LigneAvecLiens): Promise<string | null> => {
     const marque = nouvelleMarque();
+    const date = jourDuClic();
     const form = new FormData();
-    form.set("envoyee_le", date);
     form.set("marque", marque);
     try {
       const r = await marquerFactureeSurPlateforme(l.dossierId, l.factureId, form);
@@ -142,23 +162,23 @@ export function ListeChaine({ blocs, aujourdhui, sites }: { blocs: BlocAvecLiens
             {b.unSeulPdf && <p className="fp-note"><FileText size={14} strokeWidth={1.75} aria-hidden /> Toutes les pièces dans un seul PDF</p>}
           </header>
           {lignes.length === 0 ? <p className="muted fp-aucune">Aucun dossier de ce bloc pour ce filtre.</p>
-            : <ul className="fp-lignes">{lignes.map((l) => <Ligne key={l.factureId} l={l} bloc={b} aujourdhui={aujourdhui} facturer={facturer} rafraichir={() => router.refresh()} dire={setMessage} />)}</ul>}
+            : <ul className="fp-lignes">{lignes.map((l) => <Ligne key={l.factureId} l={l} bloc={b} facturer={facturer} rafraichir={() => router.refresh()} dire={setMessage} />)}</ul>}
         </section>;
       })}
 
       {toast && !chaine && <Toast toast={toast} annuler={annuler} />}
 
       {chaine && <Chaine key={chaine.portail} bloc={chaine.bloc} autres={visibles.filter((b) => b.portail !== chaine.portail && !b.inconnu)} site={chaine.site} partis={partis}
-        aujourdhui={aujourdhui} facturer={facturer} fermer={() => { setChaine(null); router.refresh(); }} changer={lancer}
+        facturer={facturer} fermer={() => { setChaine(null); router.refresh(); }} changer={lancer}
         pied={toast ? <Toast toast={toast} annuler={annuler} /> : null} />}
     </div>
   );
 }
 
-/** « NOM : facturé le JJ/MM. Annuler » pendant 10 secondes après « Facturé sur X ». */
+/** « NOM : déposée le JJ/MM. Annuler » pendant 10 secondes après « Facturé sur X ». */
 function Toast({ toast, annuler }: { toast: Parti; annuler: (p: Parti) => void }) {
   return <div className="fp-toast pas-imprime" role="status">
-    <span><strong>{toast.client}</strong> : facturé le {jjmm(toast.date)}.</span>
+    <span><strong>{toast.client}</strong> : déposée le {jjmm(toast.date)}.</span>
     <button type="button" className="btn secondaire petit" onClick={() => annuler(toast)}>Annuler</button>
   </div>;
 }
@@ -168,10 +188,20 @@ function InfoACopier({ libelle, affichee, valeur, grand = false }: { libelle: st
   const [copie, setCopie] = useState(false);
   const Icone = copie ? Check : Copy;
   return <button type="button" className={`btn secondaire ${grand ? "" : "petit "}fp-info${grand ? " grand" : ""}`} aria-label={`Copier ${libelle} : ${affichee}`}
-    onClick={async () => { try { await navigator.clipboard.writeText(valeur); setCopie(true); setTimeout(() => setCopie(false), 1500); } catch { /* presse-papiers refusé */ } }}>
+    title={`${libelle} : ${affichee}`} onClick={async () => { try { await navigator.clipboard.writeText(valeur); setCopie(true); setTimeout(() => setCopie(false), 1500); } catch { /* presse-papiers refusé */ } }}>
     <span className="fp-info-libelle">{libelle}</span>
     <span className="fp-info-valeur">{affichee}</span>
-    <span className="fp-info-copier"><Icone size={grand ? 16 : 14} strokeWidth={1.75} aria-hidden />{copie ? "Copié" : "Copier"}</span>
+    <span className="fp-info-copier"><Icone size={grand ? 16 : 14} strokeWidth={1.75} aria-hidden /><span className="fp-info-copier-mot">{copie ? "Copié" : "Copier"}</span></span>
+  </button>;
+}
+
+/** Le n° ou la date de facture dans « Facture n° … du … », qui se copie d'un clic (ligne fine). */
+function CopieCourte({ i }: { i: InfoAffichee }) {
+  const [copie, setCopie] = useState(false);
+  const Icone = copie ? Check : Copy;
+  return <button type="button" className="link fp-copie" aria-label={`Copier ${i.libelle} : ${i.affichee}`} title={copie ? "Copié" : `Copier : ${i.libelle}`}
+    onClick={async () => { try { await navigator.clipboard.writeText(i.copie); setCopie(true); setTimeout(() => setCopie(false), 1500); } catch { /* presse-papiers refusé */ } }}>
+    {i.affichee}<Icone size={11} strokeWidth={1.75} aria-hidden />
   </button>;
 }
 
@@ -191,35 +221,63 @@ function IconePiece({ p, taille = 15 }: { p: PieceAvecLien; taille?: number }) {
     : p.genre ? FileText : FileQuestion;
   return <Icone size={taille} strokeWidth={1.25} aria-hidden />;
 }
-/** Une pièce que Miya ne sait pas relier n'est pas absente : c'est à vous de voir laquelle prendre. */
-const A_VERIFIER_INCONNUE = "à vérifier par vous : Miya ne sait pas quel document c’est";
-const bulle = (p: PieceAvecLien) => (p.inconnue && !p.document ? [p.libelle, A_VERIFIER_INCONNUE] : [
-  `${p.libelle}${p.enPlus ? ` (en plus pour ${p.enPlus})` : ""}`,
-  p.document ? `« ${p.document.nom} »` : "pas dans Miya",
-  p.aVerifier ?? p.manque ?? "",
-  p.document && !p.lien ? "lien indisponible, rechargez la page" : "",
-]).filter(Boolean).join(" : ");
+/** Une pièce que Miya ne sait pas relier (option de la fiche qu'elle ne comprend pas) : c'est à vous de la trouver. */
+const A_TROUVER_INCONNUE = "à trouver par vous : Miya ne sait pas quel document c’est";
+/** Ce qu'on lit d'une pièce (bulle au survol, lecteur d'écran, « Travailler à la chaîne »). */
+const etatPiece = (p: PieceAvecLien) => (p.inconnue && !p.document ? A_TROUVER_INCONNUE
+  : p.douteux ? `Miya lit « ${p.douteux} »`
+  : p.document ? `« ${p.document.nom} »${p.lien ? "" : ", lien indisponible, rechargez la page"}`
+  : p.note ?? "pas dans Miya");
+const bulle = (p: PieceAvecLien) => [`${p.libelle}${p.enPlus ? ` (en plus pour ${p.enPlus})` : ""}`, etatPiece(p), p.manque ?? ""].filter(Boolean).join(" : ");
 
-/** Les petits ronds à trait fin : un clic télécharge la pièce ; orange = à vérifier ; pointillé = pas dans Miya. */
+/**
+ * Les petits ronds à trait fin : un clic télécharge la pièce ; gris = Miya la lit ou la cherche dans le logiciel ;
+ * pointillé = pas dans Miya. Jamais « à vérifier » : une pièce n'est pas à l'opticien de vérifier.
+ */
 function Pieces({ pieces, client }: { pieces: PieceAvecLien[]; client: string }) {
   if (!pieces.length) return null;
   return <ul className="fp-pieces" aria-label="Pièces à déposer">
-    {pieces.map((p, i) => <li key={`${p.libelle}-${i}`}>
-      {p.lien ? <a className={`fp-piece${p.aVerifier ? " a-verifier" : ""}`} href={p.lien} download={p.document?.nom} title={bulle(p)}
-        aria-label={`Télécharger ${p.libelle} de ${client}${p.aVerifier ? ", à vérifier" : ""}`}><IconePiece p={p} /></a>
-        : <span className={`fp-piece${p.inconnue ? " a-verifier" : " absent"}`} role="img" title={bulle(p)} aria-label={`${p.libelle} de ${client} : ${p.inconnue ? A_VERIFIER_INCONNUE : p.document ? "lien indisponible" : "pas dans Miya"}`}><IconePiece p={p} /></span>}
-    </li>)}
+    {pieces.map((p, i) => {
+      const miya = !!p.douteux || p.recherche === "a_lancer" || p.recherche === "en_cours";
+      return <li key={`${p.libelle}-${i}`}>
+        {p.lien && !p.douteux ? <a className="fp-piece" href={p.lien} download={p.document?.nom} title={bulle(p)}
+          aria-label={`Télécharger ${p.libelle} de ${client}`}><IconePiece p={p} /></a>
+          : <span className={`fp-piece${p.document && !p.douteux ? "" : " absent"}${miya ? " miya" : ""}`} role="img" title={bulle(p)}
+            aria-label={`${p.libelle} de ${client} : ${etatPiece(p)}`}><IconePiece p={p} /></span>}
+      </li>;
+    })}
   </ul>;
 }
 
-function Ligne({ l, bloc, aujourdhui, facturer, rafraichir, dire }: {
-  l: LigneAvecLiens; bloc: BlocAvecLiens; aujourdhui: string;
-  facturer: (l: LigneAvecLiens, date: string) => Promise<string | null>; rafraichir: () => void; dire: (m: string) => void;
+/**
+ * Le message de la ligne, en UNE petite ligne sous la rangée (seulement s'il y en a un) : ce qui manque, ce que Miya
+ * fait (en gris), ou ce que l'opticien doit décider (« À vérifier »). Petits liens « relire » (accord illisible) et
+ * « chercher à nouveau » (pièce pas dans le logiciel).
+ */
+function Message({ l, pending, faire }: { l: LigneAvecLiens; pending: boolean; faire: (f: () => Promise<{ ok: boolean; message: string }>) => void }) {
+  if (l.etat === "pret" || !l.raisons.length) return null;
+  const ordre = l.etat === "a_verifier" ? ["forte", "manque", "miya"] : ["manque", "miya", "forte"];
+  const raisons = ordre.flatMap((p) => l.raisons.filter((r) => r.poids === p));
+  const ton = raisons[0].poids;
+  const Icone = ton === "forte" ? TriangleAlert : ton === "miya" ? Search : CircleAlert;
+  const texte = raisons.map((r) => r.texte).join(" · ");
+  const relire = l.accordARelire && raisons.some((r) => r.action === "relire_accord");
+  const chercher = raisons.some((r) => r.action === "chercher");
+  return <p className={`fp-message ${ton}`}>
+    <Icone size={14} strokeWidth={1.75} aria-hidden />
+    <span className="fp-message-texte" title={texte}>{raisons.map((r, i) => <span key={i} className={`fp-raison-${r.poids}`}>{i ? " · " : ""}{r.texte}</span>)}</span>
+    {relire && <button type="button" className="link fp-lien" disabled={pending} onClick={() => faire(() => lireAccordParMiya(l.dossierId, l.accordARelire!))}>{pending ? "lecture…" : "relire"}</button>}
+    {chercher && <button type="button" className="link fp-lien" disabled={pending} onClick={() => faire(() => chercherPiecesANouveau(l.dossierId, l.factureId))}>chercher à nouveau</button>}
+  </p>;
+}
+
+function Ligne({ l, bloc, facturer, rafraichir, dire }: {
+  l: LigneAvecLiens; bloc: BlocAvecLiens;
+  facturer: (l: LigneAvecLiens) => Promise<string | null>; rafraichir: () => void; dire: (m: string) => void;
 }) {
   const [pending, start] = useTransition();
   const [erreur, setErreur] = useState("");
-  const [ouvert, setOuvert] = useState<"" | "date" | "refus" | "menu">("");
-  const [date, setDate] = useState(aujourdhui);
+  const [ouvert, setOuvert] = useState<"" | "refus" | "menu">("");
   const [motif, setMotif] = useState("");
   const menu = useRef<HTMLDivElement>(null);
   const boutonMenu = useRef<HTMLButtonElement>(null);
@@ -235,73 +293,63 @@ function Ligne({ l, bloc, aujourdhui, facturer, rafraichir, dire }: {
     return () => { document.removeEventListener("mousedown", fermer); document.removeEventListener("keydown", fermer); };
   }, [ouvert]);
   const etat = ETAT[l.etat];
-  const raisons = l.etat === "pret" ? "" : l.phrase.replace(/^(Incomplet|À vérifier) : /, "");
   const faire = (f: () => Promise<{ ok: boolean; message: string }>, ok?: () => void) => start(async () => {
+    setErreur("");
     const r = await f().catch(() => ({ ok: false, message: "L’enregistrement n’a pas abouti. Rechargez la page." }));
     if (r.ok) { setOuvert(""); ok?.(); rafraichir(); dire(r.message); } else setErreur(r.message);
   });
   const portail = bloc.inconnu ? l.portail : bloc.portail;
+  // Né(e) le, assuré : dans la bulle du nom (la ligne reste fine) et dans « Travailler à la chaîne »
+  const autour = [l.naissance ? `Né(e) le ${jjmmaaaa(l.naissance)}` : "", l.assure ?? ""].filter(Boolean).join(" · ");
+  // Portail inconnu : les informations habituelles ne sont qu'une supposition, elles restent dans le dossier (la ligne
+  // dit de vérifier la plateforme) ; le n° et la date de facture se copient dans « Facture n° … du … »
+  const facture = infosDeLaFacture(bloc.inconnu ? { ...l, infos: [] } : l);
 
   return <li className={`fp-ligne etat-${l.etat}${l.reportee ? " reportee" : ""}`}>
     <div className="fp-client">
-      <Link href={`/espace/dossiers/${l.dossierId}#facturation`} className="fp-nom">{l.client}</Link>
-      {l.naissance && <span className="muted">Né(e) le {jjmmaaaa(l.naissance)}</span>}
-      <span className="muted fp-numero">Facture n° {l.numero}</span>
-      {l.assure && <span className="muted">{l.assure}</span>}
-      <span className="fp-tags">
-        {l.equipement && <span className="fp-tag">{l.equipement}</span>}
-        {bloc.inconnu && <span className="fp-tag">{l.portail}</span>}
-        {l.reportee && <span className="fp-tag">Reportée à demain</span>}
-      </span>
+      <Link href={`/espace/dossiers/${l.dossierId}#facturation`} className="fp-nom" title={[l.client, autour].filter(Boolean).join(" · ")}>{l.client}</Link>
+      <span className="muted fp-numero">Facture n° {facture.numero ? <CopieCourte i={facture.numero} /> : l.numero}
+        {l.dateFacture && <> du {facture.date ? <CopieCourte i={facture.date} /> : jjmmaaaa(l.dateFacture)}</>}</span>
     </div>
+    <span className="fp-tags">
+      {l.equipement && <span className="fp-tag">{l.equipement}</span>}
+      {bloc.inconnu && <span className="fp-tag">{l.portail}</span>}
+      {l.reportee && <span className="fp-tag">Reportée à demain</span>}
+    </span>
     <div className="fp-milieu">
       <Pieces pieces={l.pieces} client={l.client} />
-      {l.infos.length > 0 && <ul className="fp-infos">
-        {l.infos.map((i) => <li key={i.libelle}>
+      {facture.autres.length > 0 && <ul className="fp-infos">
+        {facture.autres.map((i) => <li key={i.libelle}>
           {i.manque ? <InfoManquante libelle={i.libelle} affichee={i.affichee} /> : <InfoACopier libelle={i.libelle} affichee={i.affichee} valeur={i.copie} />}
         </li>)}
       </ul>}
     </div>
     <div className="fp-droite">
-      <div className="fp-etat">
-        {l.limite && !l.limite.expire && <span className={`fp-limite${l.limite.urgent ? " urgent" : ""}`}><Clock size={14} strokeWidth={1.75} aria-hidden />Avant le {jjmm(l.limite.date)}</span>}
+      <span className="fp-statut">
         <span className={`chip ${etat.classe}`}>{etat.mot}</span>
-      </div>
-      <button type="button" className={`btn ${l.etat === "pret" ? "fp-facture" : "secondaire"} petit`} disabled={pending}
-        onClick={() => start(async () => { setErreur(""); const e = await facturer(l, aujourdhui); if (e) setErreur(e); })}>
-        <CheckCheck size={16} strokeWidth={1.75} aria-hidden />Facturé sur {portail}
+        {l.limite && !l.limite.expire && <span className={`fp-limite${l.limite.urgent ? " urgent" : ""}`}><Clock size={12} strokeWidth={1.75} aria-hidden />Avant le {jjmm(l.limite.date)}</span>}
+      </span>
+      <button type="button" className={`btn ${l.etat === "pret" ? "fp-facture" : "secondaire"} petit fp-bouton-facture`} disabled={pending}
+        onClick={() => start(async () => { setErreur(""); const e = await facturer(l); if (e) setErreur(e); })}>
+        <CheckCheck size={16} strokeWidth={1.75} aria-hidden />Facturé<span className="fp-facture-sur"> sur {portail}</span>
       </button>
-      <div className="fp-boutons">
-        <button type="button" className="link fp-lien" onClick={() => setOuvert(ouvert === "date" ? "" : "date")}>autre date</button>
-        <div className="fp-menu" ref={menu}>
-          <button type="button" ref={boutonMenu} className="icone-btn fp-menu-bouton" aria-expanded={ouvert === "menu"} aria-controls={`fp-menu-${l.factureId}`} aria-label={`Autres actions pour ${l.client}`}
-            onClick={() => setOuvert(ouvert === "menu" ? "" : "menu")}><Ellipsis size={18} aria-hidden /></button>
-          {ouvert === "menu" && <div className="fp-menu-liste" id={`fp-menu-${l.factureId}`}>
-            <button type="button" className="link" onClick={() => setOuvert("date")}>Déjà facturé sur le portail</button>
-            {l.refus ? <button type="button" className="link" onClick={() => faire(() => signalerRefusPortail(l.dossierId, l.factureId, "", true))}>Retirer « Le portail refuse »</button>
-              : <button type="button" className="link" onClick={() => setOuvert("refus")}>Le portail refuse</button>}
-            <button type="button" className="link" onClick={() => faire(() => reporterLigne(l.dossierId, l.factureId, l.reportee))}>{l.reportee ? "Ne plus reporter" : "Reporter à demain"}</button>
-            <Link href={`/espace/dossiers/${l.dossierId}#facturation`}>Ouvrir le dossier</Link>
-          </div>}
-        </div>
+      <div className="fp-menu" ref={menu}>
+        <button type="button" ref={boutonMenu} className="icone-btn fp-menu-bouton" aria-expanded={ouvert === "menu"} aria-controls={`fp-menu-${l.factureId}`} aria-label={`Autres actions pour ${l.client}`}
+          onClick={() => setOuvert(ouvert === "menu" ? "" : "menu")}><Ellipsis size={18} aria-hidden /></button>
+        {ouvert === "menu" && <div className="fp-menu-liste" id={`fp-menu-${l.factureId}`}>
+          {l.refus ? <button type="button" className="link" onClick={() => faire(() => signalerRefusPortail(l.dossierId, l.factureId, "", true))}>Retirer « Le portail refuse »</button>
+            : <button type="button" className="link" onClick={() => setOuvert("refus")}>Le portail refuse</button>}
+          <button type="button" className="link" onClick={() => faire(() => reporterLigne(l.dossierId, l.factureId, l.reportee))}>{l.reportee ? "Ne plus reporter" : "Reporter à demain"}</button>
+          <Link href={`/espace/dossiers/${l.dossierId}#facturation`}>Ouvrir le dossier</Link>
+        </div>}
       </div>
     </div>
-    {ouvert === "date" && <form className="fp-sous-form" onSubmit={(e) => { e.preventDefault(); start(async () => { setErreur(""); const r = await facturer(l, date); if (r) setErreur(r); }); }}>
-      <label>Facturé sur {portail} le <input type="date" value={date} max={aujourdhui} required onChange={(e) => setDate(e.target.value)} /></label>
-      <button type="submit" className="btn primaire petit" disabled={pending || !date || date > aujourdhui}>Enregistrer</button>
-      <button type="button" className="btn secondaire petit" onClick={() => setOuvert("")}>Fermer</button>
-    </form>}
     {ouvert === "refus" && <form className="fp-sous-form" onSubmit={(e) => { e.preventDefault(); faire(() => signalerRefusPortail(l.dossierId, l.factureId, motif)); }}>
       <label>Ce que répond {portail} <input type="text" value={motif} maxLength={300} required placeholder="Ex. accord introuvable" onChange={(e) => setMotif(e.target.value)} /></label>
       <button type="submit" className="btn primaire petit" disabled={pending || !motif.trim()}>Noter</button>
       <button type="button" className="btn secondaire petit" onClick={() => setOuvert("")}>Fermer</button>
     </form>}
-    {raisons && <div className={`fp-raison ${l.etat}`}>
-      <TriangleAlert size={16} strokeWidth={1.75} aria-hidden />
-      <span>{raisons}</span>
-      {l.accordALire && <button type="button" className="btn secondaire petit" disabled={pending}
-        onClick={() => faire(() => lireAccordParMiya(l.dossierId, l.accordALire!))}><ScanText size={15} strokeWidth={1.75} aria-hidden />{pending ? "Lecture…" : "Miya lit l’accord"}</button>}
-    </div>}
+    <Message l={l} pending={pending} faire={faire} />
     {erreur && <p className="error fp-erreur" role="alert">{erreur}</p>}
   </li>;
 }
@@ -331,25 +379,24 @@ async function telechargerPdfUnique(factureId: string): Promise<{ aPart: string[
  * est sur la fenêtre elle-même : sur un bouton ou un lien, Entrée fait ce qu'il fait d'habitude) ; → = passer.
  * À la fin, l'autre portail qui a encore des dossiers prêts est proposé.
  */
-function Chaine({ bloc, autres, site, partis, aujourdhui, facturer, fermer, changer, pied }: {
-  bloc: BlocAvecLiens; autres: BlocAvecLiens[]; site: string | null; aujourdhui: string;
+function Chaine({ bloc, autres, site, partis, facturer, fermer, changer, pied }: {
+  bloc: BlocAvecLiens; autres: BlocAvecLiens[]; site: string | null;
   /** Les factures marquées « Facturé » sur cette page (sans celles annulées depuis) : le compte de l'écran de fin. */ partis: Record<string, Parti>;
-  facturer: (l: LigneAvecLiens, date: string) => Promise<string | null>; fermer: () => void; changer: (portail: string) => void;
+  facturer: (l: LigneAvecLiens) => Promise<string | null>; fermer: () => void; changer: (portail: string) => void;
   /** Le message « facturé … Annuler » : dans la fenêtre, sinon caché derrière elle. */ pied: ReactNode;
 }) {
   const [file] = useState(() => bloc.lignes.filter((l) => l.etat === "pret" && !l.reportee));
   const [pos, setPos] = useState(0);
   const [erreur, setErreur] = useState("");
-  const [autreDate, setAutreDate] = useState<string | null>(null);
   const [probleme, setProbleme] = useState<string | null>(null);
   const [horsPdf, setHorsPdf] = useState<string[]>([]);
   const [pending, start] = useTransition();
   const dialog = useRef<HTMLDialogElement>(null);
   const l = file[pos] ?? null;
-  const suivant = () => { setErreur(""); setAutreDate(null); setProbleme(null); setHorsPdf([]); setPos((p) => p + 1); };
+  const suivant = () => { setErreur(""); setProbleme(null); setHorsPdf([]); setPos((p) => p + 1); };
   const [valides, setValides] = useState<string[]>([]);
-  const valider = (date: string) => { if (!l || pending) return; start(async () => {
-    const e = await facturer(l, date); if (e) setErreur(e); else { setValides((v) => [...v, l.factureId]); suivant(); }
+  const valider = () => { if (!l || pending) return; start(async () => {
+    const e = await facturer(l); if (e) setErreur(e); else { setValides((v) => [...v, l.factureId]); suivant(); }
   }); };
   // Facturés dans cette chaîne, moins ceux annulés depuis (« Annuler » du message) ; les autres ont été passés ou signalés
   const faits = valides.filter((id) => partis[id]).length, annules = valides.length - faits, passes = Math.max(0, file.length - valides.length);
@@ -367,11 +414,11 @@ function Chaine({ bloc, autres, site, partis, aujourdhui, facturer, fermer, chan
       const cible = e.target as HTMLElement;
       // Entrée = « facturé, suivant » seulement quand le curseur est sur la fenêtre elle-même (pas sur un bouton, un lien
       // ou un champ) : sur « Copier », « Télécharger », « Annuler »… la touche fait ce qu'elle fait d'habitude.
-      if (!l || pending || autreDate !== null || probleme !== null || ["INPUT", "TEXTAREA", "SELECT"].includes(cible.tagName)) return;
+      if (!l || pending || probleme !== null || ["INPUT", "TEXTAREA", "SELECT"].includes(cible.tagName)) return;
       const surLaFenetre = cible === corps.current || cible === dialog.current || cible === document.body;
       if (e.key === "Enter") {
         if (!surLaFenetre) return;
-        e.preventDefault(); valider(aujourdhui);
+        e.preventDefault(); valider();
       } else if (e.key === "ArrowRight" && (surLaFenetre || cible.tagName === "BUTTON" || cible.tagName === "A")) { e.preventDefault(); suivant(); }
     };
     document.addEventListener("keydown", touche);
@@ -392,7 +439,7 @@ function Chaine({ bloc, autres, site, partis, aujourdhui, facturer, fermer, chan
     {l ? <div className="fp-chaine-corps" key={l.factureId} ref={corps} tabIndex={-1}>
       <p className="muted fp-chaine-pos">Dossier {pos + 1} sur {file.length}</p>
       <h3>{l.client}</h3>
-      <p className="muted">{[l.naissance ? `Né(e) le ${jjmmaaaa(l.naissance)}` : "", l.equipement, `Facture n° ${l.numero}`].filter(Boolean).join(" · ")}</p>
+      <p className="muted">{[l.naissance ? `Né(e) le ${jjmmaaaa(l.naissance)}` : "", l.equipement, factureDu(l)].filter(Boolean).join(" · ")}</p>
       {l.assure && <p className="muted">{l.assure}</p>}
       {l.pieces.length > 0 && <section className="fp-chaine-section">
         <div className="fp-chaine-section-tete">
@@ -407,8 +454,8 @@ function Chaine({ bloc, autres, site, partis, aujourdhui, facturer, fermer, chan
         </div>
         <ul className="fp-grandes-pieces">{l.pieces.map((p, i) => <li key={i}>
           <span className="fp-piece"><IconePiece p={p} taille={17} /></span>
-          <span className="fp-gp-texte"><strong>{p.libelle}{p.enPlus ? ` (en plus pour ${p.enPlus})` : ""}</strong><span className="muted">{p.document?.nom ?? (p.inconnue ? A_VERIFIER_INCONNUE : "pas dans Miya")}</span></span>
-          {p.lien && <a className="btn fantome petit" href={p.lien} download={p.document?.nom}><Download size={16} strokeWidth={1.75} aria-hidden />Télécharger</a>}
+          <span className="fp-gp-texte"><strong>{p.libelle}{p.enPlus ? ` (en plus pour ${p.enPlus})` : ""}</strong><span className="muted">{p.document && !p.douteux ? p.document.nom : etatPiece(p)}</span></span>
+          {p.lien && !p.douteux && <a className="btn fantome petit" href={p.lien} download={p.document?.nom}><Download size={16} strokeWidth={1.75} aria-hidden />Télécharger</a>}
         </li>)}</ul>
         {horsPdf.length > 0 && <p className="fp-note" role="status"><TriangleAlert size={14} strokeWidth={1.75} aria-hidden /> Pas dans le PDF, à déposer à part : {horsPdf.join(" ; ")}</p>}
       </section>}
@@ -420,19 +467,14 @@ function Chaine({ bloc, autres, site, partis, aujourdhui, facturer, fermer, chan
       </section>}
       {l.verifications.length > 0 && <ul className="fp-verifie">{l.verifications.map((v) => <li key={v}><Check size={15} strokeWidth={1.75} aria-hidden />{v}</li>)}</ul>}
       {erreur && <p className="error" role="alert">{erreur}</p>}
-      {autreDate !== null ? <form className="fp-sous-form" onSubmit={(e) => { e.preventDefault(); valider(autreDate); }}>
-        <label>Facturé sur {bloc.portail} le <input type="date" value={autreDate} max={aujourdhui} required onChange={(e) => setAutreDate(e.target.value)} autoFocus /></label>
-        <button type="submit" className="btn primaire petit" disabled={pending || !autreDate || autreDate > aujourdhui}>Facturé, suivant</button>
-        <button type="button" className="btn secondaire petit" onClick={() => setAutreDate(null)}>Retour</button>
-      </form> : probleme !== null ? <form className="fp-sous-form" onSubmit={(e) => { e.preventDefault(); signaler(probleme); }}>
+      {probleme !== null ? <form className="fp-sous-form" onSubmit={(e) => { e.preventDefault(); signaler(probleme); }}>
         <label>Ce que répond {bloc.portail} <input type="text" value={probleme} maxLength={300} required placeholder="Ex. accord introuvable" onChange={(e) => setProbleme(e.target.value)} autoFocus /></label>
         <button type="submit" className="btn primaire petit" disabled={pending || !probleme.trim()}>Noter et passer</button>
         <button type="button" className="btn secondaire petit" onClick={() => setProbleme(null)}>Retour</button>
       </form> : <div className="fp-chaine-actions">
-        <button type="button" className="btn fp-facture" disabled={pending} onClick={() => valider(aujourdhui)}><CheckCheck size={18} strokeWidth={1.75} aria-hidden />Facturé, suivant</button>
+        <button type="button" className="btn fp-facture" disabled={pending} onClick={() => valider()}><CheckCheck size={18} strokeWidth={1.75} aria-hidden />Facturé, suivant</button>
         <button type="button" className="btn secondaire" disabled={pending} onClick={suivant}>Passer</button>
         <button type="button" className="btn secondaire" disabled={pending} onClick={() => setProbleme("")}>Un problème</button>
-        <button type="button" className="link fp-lien" onClick={() => setAutreDate(aujourdhui)}>autre date</button>
       </div>}
       <p className="muted fp-touches">Entrée : facturé, suivant · Flèche droite : passer · Sur un bouton, Entrée fait ce que dit le bouton</p>
     </div> : <div className="fp-chaine-corps fp-fin">

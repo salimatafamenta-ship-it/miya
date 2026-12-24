@@ -56,40 +56,59 @@
 .facturer-plateformes .fp-aide { font-size: 13px; margin: 0; }
 
 .facturer-plateformes .fp-lignes { list-style: none; margin: 0; padding: 0; }
-.facturer-plateformes .fp-ligne { display: grid; grid-template-columns: minmax(150px, 180px) minmax(0, 1fr) auto; gap: 10px 16px; padding: 16px 20px; border-top: 1px solid var(--border); align-items: start; }
-.facturer-plateformes .fp-numero { white-space: nowrap; }
+/* Une ligne fine par dossier, sur une seule rangée : client et « Facture n° … du … », type, pièces et informations,
+   date limite, état, « Facturé sur X », ⋯ ; le message éventuel en une petite ligne dessous (.fp-message) */
+.facturer-plateformes .fp-ligne { display: grid; grid-template-columns: minmax(150px, 240px) auto minmax(0, 1fr) auto; gap: 2px 14px; padding: 8px 20px; border-top: 1px solid var(--border); align-items: center; }
+.facturer-plateformes .fp-numero { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+/* Le n° et la date de facture que le portail demande : copiés d'un clic, dans « Facture n° … du … » */
+.facturer-plateformes .fp-copie { display: inline-flex; align-items: center; gap: 3px; font: inherit; font-weight: 600; color: var(--text); text-decoration: underline dashed; text-decoration-color: var(--border); text-underline-offset: 3px; min-height: 0; vertical-align: baseline; }
+.facturer-plateformes .fp-copie svg { color: var(--muted); }
+.facturer-plateformes .fp-copie:hover { text-decoration-color: var(--text); }
+.facturer-plateformes .fp-copie:hover svg { color: var(--text); }
 .facturer-plateformes .fp-ligne:first-child { border-top: 0; }
 .facturer-plateformes .fp-ligne:last-child { border-radius: 0 0 calc(var(--radius) - 1px) calc(var(--radius) - 1px); }
 .facturer-plateformes .fp-ligne.reportee { background: color-mix(in srgb, var(--hover) 45%, transparent); }
-.facturer-plateformes .fp-client { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: 13px; }
-.facturer-plateformes .fp-nom { font-size: 15px; font-weight: 650; color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.facturer-plateformes .fp-client { display: flex; flex-direction: column; gap: 1px; min-width: 0; font-size: 13px; line-height: 1.35; }
+.facturer-plateformes .fp-nom { font-size: 14.5px; font-weight: 650; color: var(--text); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .facturer-plateformes .fp-nom:hover { text-decoration: underline; }
-.facturer-plateformes .fp-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.facturer-plateformes .fp-tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .facturer-plateformes .fp-tag { padding: 1px 7px; border-radius: 999px; background: var(--hover); font-size: 12px; font-weight: 600; color: var(--text); }
-.facturer-plateformes .fp-milieu { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.facturer-plateformes .fp-milieu { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
 .facturer-plateformes .fp-infos { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .facturer-plateformes .fp-infos li { display: flex; min-width: 0; max-width: 100%; }
 /* Une information : la pastille entière copie la valeur (bouton secondaire « petit ») ; manquante, en pointillé sans bouton */
 .facturer-plateformes .fp-info { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; font-size: 13px; font-weight: 500; text-align: left; }
-.facturer-plateformes .fp-info.manque { padding: 6px 12px; border: 1px dashed var(--border); border-radius: var(--radius-champ); min-height: 36px; }
+.facturer-plateformes .fp-info.manque { padding: 4px 10px; border: 1px dashed var(--border); border-radius: var(--radius-champ); min-height: 30px; }
 .facturer-plateformes .fp-info-libelle { color: var(--muted); white-space: nowrap; font-weight: 500; }
 .facturer-plateformes .fp-info-valeur { font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; color: var(--text); }
 .facturer-plateformes .fp-info.manque .fp-info-valeur { color: var(--err); font-style: italic; font-weight: 500; }
 .facturer-plateformes .fp-info-copier { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; font-weight: 500; padding-left: 6px; border-left: 1px solid var(--border); }
-.facturer-plateformes .fp-infos .fp-info.petit { padding-inline: 10px; }
+/* Sur la ligne fine : la pastille en deux petites lignes (libellé au-dessus de la valeur), l'icône « copier » à droite */
+.facturer-plateformes .fp-infos .btn.fp-info, .facturer-plateformes .fp-infos .fp-info { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px; align-items: center; min-height: 0; padding: 3px 8px; font-size: 12.5px; line-height: 1.2; gap: 0 6px; }
+.facturer-plateformes .fp-infos .fp-info .fp-info-libelle { grid-column: 1; font-size: 11px; }
+.facturer-plateformes .fp-infos .fp-info .fp-info-valeur { grid-column: 1; grid-row: 2; }
+.facturer-plateformes .fp-infos .fp-info .fp-info-copier { grid-column: 2; grid-row: 1 / span 2; align-self: stretch; }
+.facturer-plateformes .fp-infos .fp-info.manque { min-height: 0; padding: 3px 8px; }
+/* Sur la ligne fine, « Copier » se dit par l'icône (le mot reste lu par le lecteur d'écran, et affiché dans la chaîne) */
+.facturer-plateformes .fp-infos .fp-info-copier-mot { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .facturer-plateformes .fp-info:hover .fp-info-copier, .facturer-plateformes .fp-info:focus-visible .fp-info-copier { color: var(--text); }
 .facturer-plateformes .fp-pieces { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-/* Pièces : un petit rond à trait fin par pièce réglée, un clic la télécharge ; orange = à vérifier, pointillé grisé = pas dans Miya */
-.facturer-plateformes .fp-piece { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--border); background: var(--card); color: var(--text); text-decoration: none; flex: none; }
+/* Pièces : un petit rond à trait fin par pièce réglée, un clic la télécharge ; gris = Miya la lit ou la cherche,
+   pointillé grisé = pas dans Miya (jamais « à vérifier ») */
+.facturer-plateformes .fp-piece { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--border); background: var(--card); color: var(--text); text-decoration: none; flex: none; }
 .facturer-plateformes a.fp-piece:hover { background: var(--hover); border-color: var(--text); }
 .facturer-plateformes a.fp-piece:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.facturer-plateformes .fp-piece.a-verifier { border-color: var(--warn); color: var(--warn); background: var(--warn-bg); }
 .facturer-plateformes .fp-piece.absent { border-style: dashed; color: var(--muted); opacity: .55; background: transparent; }
-.facturer-plateformes .fp-droite { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-.facturer-plateformes .fp-limite { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--muted); font-weight: 500; }
+.facturer-plateformes .fp-piece.miya { border-style: dashed; color: var(--muted); opacity: .85; background: var(--hover); }
+.facturer-plateformes .fp-droite { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+/* L'état et la date limite l'un sous l'autre (la rangée reste fine) */
+.facturer-plateformes .fp-statut { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; }
+.facturer-plateformes .fp-statut .chip { padding-block: 2px; }
+.facturer-plateformes .fp-droite .chip { white-space: nowrap; }
+.facturer-plateformes .fp-bouton-facture { white-space: nowrap; }
+.facturer-plateformes .fp-droite .btn.fp-bouton-facture { min-height: 34px; padding: 6px 12px; font-size: 13px; }
+.facturer-plateformes .fp-limite { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); font-weight: 500; white-space: nowrap; }
 .facturer-plateformes .fp-limite.urgent { color: var(--err); font-weight: 650; }
-.facturer-plateformes .fp-etat { display: flex; align-items: center; gap: 10px; }
-.facturer-plateformes .fp-boutons { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .facturer-plateformes .btn.fp-facture { background: var(--ok); border-color: var(--ok); color: var(--card); }
 .facturer-plateformes .btn.fp-facture:hover { background: color-mix(in srgb, var(--ok) 88%, var(--text)); }
 .facturer-plateformes .fp-lien { background: none; border: 0; padding: 0; color: var(--muted); font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; font-weight: 400; }
@@ -102,11 +121,16 @@
 .facturer-plateformes .fp-sous-form { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; background: var(--bg); border-radius: var(--radius-sm); font-size: 14px; }
 .facturer-plateformes .fp-sous-form label { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .facturer-plateformes .fp-sous-form input[type=text] { min-width: 220px; }
-.facturer-plateformes .fp-raison { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: var(--radius-sm); font-size: 13.5px; line-height: 1.4; }
-.facturer-plateformes .fp-raison > span { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
-.facturer-plateformes .fp-raison svg { flex: none; }
-.facturer-plateformes .fp-raison.incomplet { background: var(--warn-bg); color: var(--text); } .facturer-plateformes .fp-raison.incomplet svg { color: var(--warn); }
-.facturer-plateformes .fp-raison.a_verifier { background: var(--err-bg); color: var(--text); } .facturer-plateformes .fp-raison.a_verifier svg { color: var(--err); }
+/* Le message : UNE petite ligne sous la rangée, sans bandeau ; ce que Miya fait est en gris */
+.facturer-plateformes .fp-message { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; margin: 0; min-width: 0; font-size: 12.5px; line-height: 1.35; color: var(--text); }
+.facturer-plateformes .fp-message svg { flex: none; }
+.facturer-plateformes .fp-message.forte svg { color: var(--err); }
+.facturer-plateformes .fp-message.manque svg { color: var(--warn); }
+.facturer-plateformes .fp-message.miya svg { color: var(--muted); }
+/* Deux lignes au plus (toutes les raisons restent lisibles, même sans survol sur un écran tactile) */
+.facturer-plateformes .fp-message-texte { flex: 0 1 auto; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
+.facturer-plateformes .fp-raison-miya { color: var(--muted); }
+.facturer-plateformes .fp-message .fp-lien { flex: none; }
 .facturer-plateformes .fp-erreur { grid-column: 1 / -1; margin: 0; font-size: 13.5px; }
 .facturer-plateformes .fp-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 14px; padding: 10px 10px 10px 16px;
   background: var(--primary); color: var(--primary-text); border-radius: var(--radius-sm); box-shadow: var(--shadow-lg); font-size: 14px; max-width: calc(100vw - 32px); }
@@ -146,21 +170,31 @@
 .facturer-plateformes .fp-fin { align-items: flex-start; }
 
 /* ---------------------------------------------------------------- Téléphone et petites fenêtres */
+/* Écrans de 901 à 1399 px : la ligne reste fine (pastilles sur une rangée, rien de coupé) ; le bouton dit « Facturé »
+   (le portail est le titre du bloc ; « sur X » reste lu par le lecteur d'écran) */
+@media (min-width: 901px) and (max-width: 1399px) {
+  .facturer-plateformes .fp-facture-sur { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .facturer-plateformes .fp-ligne { gap: 2px 12px; padding: 8px 16px; }
+}
 @media (max-width: 900px) {
   .facturer-plateformes .fp-bloc-tete { grid-template-columns: 1fr; padding: 16px; }
   .facturer-plateformes .fp-bloc-actions { justify-content: flex-start; }
-  .facturer-plateformes .fp-ligne { grid-template-columns: 1fr; padding: 14px 16px; gap: 10px; }
-  .facturer-plateformes .fp-droite { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; }
+  .facturer-plateformes .fp-ligne { grid-template-columns: minmax(0, 1fr) auto; padding: 12px 16px; gap: 8px 10px; }
+  .facturer-plateformes .fp-milieu, .facturer-plateformes .fp-droite { grid-column: 1 / -1; }
+  .facturer-plateformes .fp-droite { flex-wrap: wrap; justify-content: flex-start; }
+  .facturer-plateformes .fp-statut { flex-direction: row; align-items: center; gap: 8px; }
+  .facturer-plateformes .fp-nom, .facturer-plateformes .fp-numero { white-space: normal; overflow-wrap: anywhere; }
+  .facturer-plateformes .fp-bouton-facture { white-space: normal; }
   /* Le menu ⋯ s'ouvre DANS la ligne, sur toute sa largeur, sous ses boutons : jamais hors de l'écran ni sous la
      barre du bas (la ligne s'allonge, la page défile) */
-  .facturer-plateformes .fp-boutons, .facturer-plateformes .fp-menu { display: contents; }
+  .facturer-plateformes .fp-menu { display: contents; }
   .facturer-plateformes .fp-menu-liste { position: static; flex: 1 1 100%; min-width: 0; }
-  .facturer-plateformes .fp-etat { flex: 1 1 100%; }
   .facturer-plateformes .fp-piece { width: 38px; height: 38px; }
+  .facturer-plateformes .fp-message { align-items: flex-start; flex-wrap: wrap; }
+  .facturer-plateformes .fp-message-texte { white-space: normal; overflow-wrap: anywhere; flex: 1 1 200px; }
   .facturer-plateformes .fp-infos li { flex: 1 1 100%; }
   .facturer-plateformes .fp-infos .fp-info { width: 100%; justify-content: flex-start; }
   .facturer-plateformes .fp-infos .fp-info-copier { margin-left: auto; }
-  .facturer-plateformes .fp-raison { flex-wrap: wrap; }
   .facturer-plateformes .fp-info.grand { flex-wrap: wrap; }
   .facturer-plateformes .fp-info.grand .fp-info-libelle { flex: 1 1 100%; }
   .facturer-plateformes .fp-chaine-corps, .facturer-plateformes .fp-chaine-tete { padding-left: 16px; padding-right: 16px; }

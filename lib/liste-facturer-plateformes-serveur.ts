@@ -58,7 +58,7 @@ export type DocumentsAvecLiens = { genre: GenreAFacturer; document: (DocumentCho
  */
 export const DOSSIERS_PAR_LECTURE = 50, DOCUMENTS_PAR_PAGE = 500, PAGES_DOCUMENTS = 20;
 /** Les colonnes des documents lues pour la liste (jamais leur contenu). */
-const COLONNES_DOCUMENTS = "id, dossier_id, nom, chemin, source, created_at";
+const COLONNES_DOCUMENTS = "id, dossier_id, nom, chemin, source, created_at, type";
 
 /**
  * Les documents de ces dossiers du magasin `ownerId`, par paquets de dossiers, page par page. null si la lecture
@@ -67,8 +67,8 @@ const COLONNES_DOCUMENTS = "id, dossier_id, nom, chemin, source, created_at";
 export async function documentsDesDossiers(db: SupabaseClient, ownerId: string, dossierIds: readonly string[]): Promise<DocumentLu[] | null> {
   const ids = [...new Set(dossierIds)];
   const docs: DocumentLu[] = [];
-  // Genre enregistré et nom d'origine (migration du 23/12) : relus sans eux si la base ne les a pas encore
-  let colonnes = `${COLONNES_DOCUMENTS}, genre, nom_origine`;
+  // Genre enregistré, nom d'origine et « Lu par Miya » (migration du 23/12) : relus sans eux si la base ne les a pas encore
+  let colonnes = `${COLONNES_DOCUMENTS}, genre, nom_origine, utilisations`;
   for (let i = 0; i < ids.length; i += DOSSIERS_PAR_LECTURE) {
     for (let page = 0; ; page++) {
       if (page >= PAGES_DOCUMENTS) return null;

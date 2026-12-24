@@ -25,9 +25,13 @@ export type LigneAFacturer = {
   /** AAAA-MM-JJ */ delivrance: string; numero: string; montant: number | null;
   /** Le n° donné par le logiciel du magasin, quand il diffère du n° de Miya (sert à reconnaître le PDF de la facture). */
   numeroLogiciel?: string;
-  /** Bloc « Dépôt » du PDF : l'équipement facturé et chaque pièce à déposer, dans Miya ou manquante. */
-  /** `aVerifier` : pièce que Miya ne sait pas relier (imprimée « à vérifier », pas « manque »). */
-  depot?: { equipement: string; pieces: { libelle: string; ok: boolean; aVerifier?: boolean }[] };
+  /** La date de la facture (AAAA-MM-JJ) : imprimée à côté de son n° (« N° 1234 du 02/01/2027 »). */
+  dateFacture?: string;
+  /**
+   * Bloc « Dépôt » du PDF : l'équipement facturé et chaque pièce à déposer, dans Miya ou manquante. `aTrouver` : pièce
+   * que Miya ne sait pas relier (imprimée « à trouver par vous ») ; `note` : ce que Miya en dit (« pas dans MyEasy »).
+   */
+  depot?: { equipement: string; pieces: { libelle: string; ok: boolean; aTrouver?: boolean; note?: string }[] };
 };
 /** `depot` : bloc d'un portail où l'opticien dépose des pièces (colonnes Client, Équipement, Pièces, Fait). */
 export type GroupeAFacturer = { plateforme: string; lignes: LigneAFacturer[]; depot?: boolean };
@@ -128,6 +132,8 @@ export type GenreAFacturer = (typeof DOCUMENTS_A_FACTURER)[number];
 export type DocumentLu = {
   id: string; dossier_id: string | null; nom: string; chemin: string; source?: string | null; created_at: string;
   genre?: string | null; nom_origine?: string | null;
+  /** Le type du fichier (PDF, photo) et ce que Miya en a fait (« Lu par Miya ») : pour la préparation des pièces. */
+  type?: string | null; utilisations?: unknown;
 };
 /**
  * Le document retenu pour un genre. `autres` : les noms des autres documents du même genre dans le dossier ;
@@ -211,9 +217,11 @@ const PAS_UN_ACCORD = /\bdemande|\baccuse|\brefus|\brejet|\bannul/;
 const estUnAccord = (d: DocumentLu) => !PAS_UN_ACCORD.test(sansAccents(d.nom.replace(/_+/g, " ")));
 
 /**
- * Les documents au nom non reconnu qui peuvent être de ce genre (« document-2026-12-20-3.pdf » : un PDF qu'une
+ * Les documents au nom non reconnu qui peuvent être de ce genre (« document-2027-01-02-3.pdf » : un PDF qu'une
  * plateforme a ouvert dans un onglet, rangé par le robot). Ceux du robot (source « portail ») viennent d'une plateforme
- * ou du logiciel : un accord, un refus, une facture, jamais une ordonnance. Ceux que Miya crée (« genere ») sont nommés.
+ * ou du logiciel : un accord, un refus, une facture, jamais une ordonnance ; sauf ceux rangés par une recherche de
+ * pièces dans le logiciel du magasin (source « logiciel », lib/facturer-chaine.ts), qui peuvent l'être. Ceux que Miya
+ * crée (« genere ») sont nommés.
  */
 const peutEtre = (genre: GenreAFacturer, d: DocumentLu) =>
   genreDuDocument(d) === null && d.source !== "genere" && (genre !== "Ordonnance" || d.source !== "portail");
@@ -334,8 +342,9 @@ const NOIR = rgb(0.1, 0.1, 0.09), GRIS = rgb(0.42, 0.4, 0.37), TRAIT = rgb(0.78,
 
 /** Les colonnes du tableau, en points (somme = largeur utile). */
 export const COLONNES_PDF = [
-  { titre: "Client", largeur: 140 }, { titre: "Naissance", largeur: 62 }, { titre: "N° d'accord", largeur: 88 },
-  { titre: "Délivrance", largeur: 62 }, { titre: "N° facture", largeur: 70 }, { titre: "Montant", largeur: 64 }, { titre: "Fait", largeur: 37.28 },
+  { titre: "Client", largeur: 116 }, { titre: "Naissance", largeur: 56 }, { titre: "N° d'accord", largeur: 80 },
+  { titre: "Délivrance", largeur: 56 }, { titre: "N° facture", largeur: 64 }, { titre: "Date facture", largeur: 56 }, { titre: "Montant", largeur: 58 },
+  { titre: "Fait", largeur: 37.28 },
 ] as const;
 
 // Les polices standard ne couvrent que WinAnsi (ASCII, Latin-1, et € Œ œ Š š Ÿ Ž ž) : une autre lettre accentuée perd
@@ -372,13 +381,17 @@ export function lignesCellule(t: string, police: PDFFont, taille: number, largeu
 
 /** Les colonnes d'un bloc « Dépôt » (somme = largeur utile, comme COLONNES_PDF). */
 export const COLONNES_DEPOT_PDF = [
-  { titre: "Client", largeur: 150 }, { titre: "Équipement", largeur: 95 }, { titre: "Pièces", largeur: 241 }, { titre: "Fait", largeur: 37.28 },
+  { titre: "Client", largeur: 128 }, { titre: "Facture", largeur: 98 }, { titre: "Équipement", largeur: 70 }, { titre: "Pièces", largeur: 190 },
+  { titre: "Fait", largeur: 37.28 },
 ] as const;
+/** « N° 1234 du 02/01/2027 » (ou le n° seul si la date est inconnue). */
+export const factureEtDate = (numero: string, date?: string) => `N° ${numero}${date && dateFr(date) ? ` du ${dateFr(date)}` : ""}`;
 
 /**
  * Le PDF de la liste : nom du magasin, date, un bloc par plateforme avec les colonnes de l'écran et une case
  * « Fait » vide, plusieurs pages si besoin (l'en-tête du tableau est répété), « Page x / n » en bas. Bloc « Dépôt »
- * (groupe.depot) : Client, Équipement, chaque pièce cochée (dans Miya) ou « manque », Fait. Jamais de n° de sécurité sociale.
+ * (groupe.depot) : Client, Facture (n° et date), Équipement, chaque pièce cochée (dans Miya) ou avec sa note (« manque »,
+ * « pas dans MyEasy »…), Fait. Jamais de n° de sécurité sociale.
  */
 export async function pdfAFacturer(o: { magasin: string; date: string; groupes: readonly GroupeAFacturer[] }): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
@@ -427,8 +440,8 @@ export async function pdfAFacturer(o: { magasin: string; date: string; groupes: 
     for (const l of g.lignes) {
       if (g.depot) {
         const pieces = l.depot?.pieces ?? [];
-        const cellules = [l.client, l.depot?.equipement ?? ""].map((v, i) => lignesCellule(v || "-", i === 0 ? gras : normal, 9, COLONNES_DEPOT_PDF[i].largeur - 8));
-        const textes = pieces.map((p) => lignesCellule(p.ok ? p.libelle : `${p.libelle} : ${p.aVerifier ? "à vérifier" : "manque"}`, p.ok ? normal : gras, 8.5, COLONNES_DEPOT_PDF[2].largeur - 20));
+        const cellules = [l.client, factureEtDate(l.numero, l.dateFacture), l.depot?.equipement ?? ""].map((v, i) => lignesCellule(v || "-", i === 0 ? gras : normal, 9, COLONNES_DEPOT_PDF[i].largeur - 8));
+        const textes = pieces.map((p) => lignesCellule(p.ok ? p.libelle : `${p.libelle} : ${p.aTrouver ? "à trouver par vous" : p.note ?? "manque"}`, p.ok ? normal : gras, 8.5, COLONNES_DEPOT_PDF[3].largeur - 20));
         const hauteurPieces = textes.reduce((h, t) => h + t.lignes.length * INTERLIGNE + (INTERLIGNE_PIECE - INTERLIGNE), 0) - (INTERLIGNE_PIECE - INTERLIGNE);
         const enPlus = Math.max(0, (Math.max(...cellules.map((c) => c.lignes.length)) - 1) * INTERLIGNE, hauteurPieces - INTERLIGNE);
         if (y - enPlus < MARGE + 30) { nouvellePage(); ecrire(`${g.plateforme} (suite)`, MARGE, 10, gras); y -= 16; entete(); }
@@ -444,13 +457,13 @@ export async function pdfAFacturer(o: { magasin: string; date: string; groupes: 
           textes[k].lignes.forEach((t, j) => page.drawText(t, { x: x + 16, y: yp - j * INTERLIGNE, size: textes[k].taille, font: p.ok ? normal : gras, color: NOIR }));
           yp -= textes[k].lignes.length * INTERLIGNE + (INTERLIGNE_PIECE - INTERLIGNE);
         });
-        x += COLONNES_DEPOT_PDF[2].largeur;
+        x += COLONNES_DEPOT_PDF[3].largeur;
         page.drawRectangle({ x: x + 12, y: y - 2, width: 11, height: 11, borderColor: NOIR, borderWidth: 0.8 });
         page.drawLine({ start: { x: MARGE, y: y - 7 - enPlus }, end: { x: LARGEUR - MARGE, y: y - 7 - enPlus }, thickness: 0.5, color: TRAIT });
         y -= HAUT_LIGNE + enPlus;
         continue;
       }
-      const valeurs = [l.client, dateFr(l.naissance), l.accord, dateFr(l.delivrance), l.numero, montantFr(l.montant)];
+      const valeurs = [l.client, dateFr(l.naissance), l.accord, dateFr(l.delivrance), l.numero, dateFr(l.dateFacture ?? ""), montantFr(l.montant)];
       const cellules = valeurs.map((v, i) => lignesCellule(v || "-", i === 0 ? gras : normal, 9, COLONNES_PDF[i].largeur - 8));
       const enPlus = (Math.max(...cellules.map((c) => c.lignes.length)) - 1) * INTERLIGNE;
       if (y - enPlus < MARGE + 30) { nouvellePage(); ecrire(`${g.plateforme} (suite)`, MARGE, 10, gras); y -= 16; entete(); }

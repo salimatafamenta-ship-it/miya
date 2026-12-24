@@ -7,7 +7,7 @@ import {
   equipementsDeLaLigne, estReportee, estSecuriteSociale, etatDeLaLigne, ficheDuPortail, informationsDeLaLigne, joursDuDelai,
   libelleEquipement, montantACopier, phraseEtat, piecesAttendues, piecesDeLaLigne, refusDuPortail, regleDeLaLigne, relierInformation,
   reponsesListe, trierLignes, valeurInformation, verificationsDeLaLigne,
-  construireChaine, genreDeLOption, groupesPourPapier, mutuelleDuDossier, titrePiecesPapier, unSeulPdf,
+  champDeCetteFacture, construireChaine, dateFactureDuDossier, genreDeLOption, groupesPourPapier, mutuelleDuDossier, titrePiecesPapier, unSeulPdf,
   type ChampConnu, type EntreeEtat, type FichePortail, type InfoLigne, type PieceLigne, type SourcesLigne,
 } from "../lib/facturer-chaine";
 import type { DocumentLu } from "../lib/liste-facturer-plateformes";
@@ -142,7 +142,8 @@ test("équipement : noms de l'accord et de la facture, champs mixtes, vente, typ
   assert.deepEqual(equipementsDeLaLigne({ docs: [], venteEquipement: "Lunettes" }), ["LUNETTES"]);
   assert.deepEqual(equipementsDeLaLigne({ docs: [], typeDossier: "Lentilles" }), ["LENTILLES"]);
   assert.deepEqual(equipementsDeLaLigne({ docs: [], typeDossier: "Autre" }), []);
-  assert.equal(libelleEquipement(["LENTILLES", "LUNETTES"]), "Lunettes + lentilles");
+  // Lunettes et lentilles : « Mixte » (type court de la ligne fine)
+  assert.equal(libelleEquipement(["LENTILLES", "LUNETTES"]), "Mixte");
   assert.equal(libelleEquipement(["LENTILLES"]), "Lentilles");
   assert.equal(libelleEquipement([]), "");
 });
@@ -237,9 +238,9 @@ test("état de la ligne : Prêt, Incomplet (ce qui manque est nommé), À vérif
   const ecart = etatDeLaLigne(entree({ montant: controleMontant(200, 212.09), pieces: [piece("Facture", "Facture", { document: null, manque: "x" })] }));
   assert.equal(ecart.etat, "a_verifier");
   assert.equal(phraseEtat(ecart.etat, ecart.raisons), "À vérifier : Écart de 12,09 € : la facture dépasse l’accord ; il manque la facture");
-  // Montant de l'accord inconnu : à vérifier
+  // Montant de l'accord inconnu : incomplet (à noter dans le dossier), jamais Prêt ; « À vérifier » reste pour l'écart
   const inconnu = etatDeLaLigne(entree({ montant: controleMontant(null, 200) }));
-  assert.equal(phraseEtat(inconnu.etat, inconnu.raisons), "À vérifier : Montant de l’accord inconnu");
+  assert.equal(phraseEtat(inconnu.etat, inconnu.raisons), "Incomplet : Montant de l’accord inconnu");
   // Accord expiré : jamais Prêt
   const exp = etatDeLaLigne(entree({ limite: dateLimite("2026-12-20", "2026-12-23") }));
   assert.equal(phraseEtat(exp.etat, exp.raisons), "À vérifier : Accord expiré le 20/12/2026 : refaire la demande");
@@ -248,25 +249,46 @@ test("état de la ligne : Prêt, Incomplet (ce qui manque est nommé), À vérif
   // Le portail refuse : à vérifier, avec le motif
   const refus = etatDeLaLigne(entree({ refus: { motif: "accord introuvable" } }));
   assert.equal(phraseEtat(refus.etat, refus.raisons), "À vérifier : Le portail refuse : accord introuvable");
-  // Pièce à vérifier (orange) et option incomprise : à vérifier, jamais Prêt
-  assert.equal(etatDeLaLigne(entree({ pieces: [piece("Facture", "Facture", { aVerifier: "son nom…" })] })).etat, "a_verifier");
-  assert.equal(etatDeLaLigne(entree({ pieces: [piece("Photo", null, { document: null, inconnue: true, aVerifier: "?" })] })).etat, "a_verifier");
+  // Une pièce n'est JAMAIS « à vérifier » (24/12) : document douteux, Miya le lit ; option incomprise, à trouver par vous
+  const douteux = etatDeLaLigne(entree({ pieces: [piece("Facture", "Facture", { aVerifier: "son nom…" })] }));
+  assert.equal(phraseEtat(douteux.etat, douteux.raisons), "Incomplet : Miya lit « Facture.pdf »");
+  const inconnue = etatDeLaLigne(entree({ pieces: [piece("Photo", null, { document: null, inconnue: true, aVerifier: "?" })] }));
+  assert.equal(phraseEtat(inconnue.etat, inconnue.raisons), "Incomplet : « Photo » : à trouver par vous");
 });
 
-test("accord fait par l'opticien : à scanner par vous, ou pas encore lu par Miya (bouton « Miya lit l'accord »)", () => {
+test("accord fait par l'opticien : Miya le lit toute seule (jamais « à vérifier ») ; illisible : petite note et « relire »", () => {
   const manque = { affichee: "manque", copie: "", manque: true };
-  // Aucun accord : Incomplet « accord à scanner par vous », sans répéter le n° d'accord manquant
-  const sans = etatDeLaLigne(entree({ accord: { document: false, numero: false, validite: false, montant: false }, montant: controleMontant(null, 200),
-    infos: [info("N° PEC", { cle: "numero_pec", ...manque })], limite: null }));
+  const accordSansValeurs = { document: true, numero: false, validite: false, montant: false };
+  const base = { montant: controleMontant(null, 200), infos: [info("N° PEC", { cle: "numero_pec", ...manque })], limite: null };
+  // Aucun accord, pas de logiciel où chercher : Incomplet « accord à scanner par vous », sans répéter le n° d'accord manquant
+  const sans = etatDeLaLigne(entree({ ...base, accord: { document: false, numero: false, validite: false, montant: false } }));
   assert.equal(phraseEtat(sans.etat, sans.raisons), "Incomplet : Accord à scanner par vous");
-  // Accord présent, pas encore lu : À vérifier avec l'action de lecture, sans répéter le montant inconnu
-  const nonLu = etatDeLaLigne(entree({ accord: { document: true, numero: false, validite: false, montant: false }, montant: controleMontant(null, 200),
-    infos: [info("N° PEC", { cle: "numero_pec", ...manque })], limite: null }));
-  assert.equal(nonLu.etat, "a_verifier");
-  assert.equal(phraseEtat(nonLu.etat, nonLu.raisons), "À vérifier : Miya n’a pas encore lu l’accord");
-  assert.equal(nonLu.raisons[0].action, "lire_accord");
-  // Jamais « Miya va le chercher »
-  assert.doesNotMatch(JSON.stringify([sans, nonLu]), /va le chercher/);
+  // Aucun accord, logiciel du magasin : Miya le cherche (en gris), puis « pas dans MyEasy » avec « chercher à nouveau »
+  const cherche = etatDeLaLigne(entree({ ...base, logiciel: "MyEasy", accord: { document: false, numero: false, validite: false, montant: false, recherche: "en_cours" } }));
+  assert.equal(phraseEtat(cherche.etat, cherche.raisons), "Incomplet : Miya cherche l’accord dans MyEasy");
+  assert.equal(cherche.raisons[0].poids, "miya");
+  const introuvable = etatDeLaLigne(entree({ ...base, logiciel: "MyEasy", accord: { document: false, numero: false, validite: false, montant: false, recherche: "introuvable" } }));
+  assert.equal(phraseEtat(introuvable.etat, introuvable.raisons), "Incomplet : Accord : pas dans MyEasy");
+  assert.equal(introuvable.raisons[0].action, "chercher");
+  // Accord présent, pas encore lu : « Miya lit l'accord » en gris, la ligne est Incomplet (pas de bouton à cliquer)
+  const nonLu = etatDeLaLigne(entree({ ...base, accord: accordSansValeurs, lecture: true }));
+  assert.equal(nonLu.etat, "incomplet");
+  assert.equal(phraseEtat(nonLu.etat, nonLu.raisons), "Incomplet : Miya lit l’accord");
+  assert.deepEqual(nonLu.raisons.map((r) => [r.poids, r.action ?? null]), [["miya", null]]);
+  // Lecture en échec : « Accord illisible : notez le n° dans le dossier », petit lien « relire »
+  const illisible = etatDeLaLigne(entree({ ...base, accord: { ...accordSansValeurs, lu: true, illisible: true }, lecture: true }));
+  assert.equal(phraseEtat(illisible.etat, illisible.raisons), "Incomplet : Accord illisible : notez le n° dans le dossier");
+  assert.equal(illisible.raisons[0].action, "relire_accord");
+  // Lu sans échec mais sans n° : le n° est à noter (rien n'est « illisible »), « relire » reste
+  const luSansNumero = etatDeLaLigne(entree({ ...base, accord: { ...accordSansValeurs, lu: true }, lecture: true }));
+  assert.equal(phraseEtat(luSansNumero.etat, luSansNumero.raisons), "Incomplet : N° de l’accord à noter dans le dossier");
+  assert.equal(luSansNumero.raisons[0].action, "relire_accord");
+  // Lu, n° connu, date de fin et montant absents : à noter dans le dossier
+  const sansFin = etatDeLaLigne(entree({ ...base, accord: { document: true, numero: true, validite: false, montant: false, lu: true }, lecture: true }));
+  assert.equal(phraseEtat(sansFin.etat, sansFin.raisons), "Incomplet : Accord : notez la date de fin et le montant dans le dossier");
+  // Jamais « à vérifier » ni « Miya va le chercher » pour l'accord d'une ligne connue
+  for (const e of [sans, cherche, introuvable, nonLu, illisible, sansFin]) assert.notEqual(e.etat, "a_verifier");
+  assert.doesNotMatch(JSON.stringify([sans, nonLu]), /va le chercher|vérifier/);
 });
 
 test("ce que Miya a vérifié, tri par date limite (reportées en bas), compteurs", () => {
@@ -346,18 +368,21 @@ test("montant ou fin de validité inconnus : jamais « Prêt », même sans acco
   // Fiche sans accord (ni pièce ni n° PEC) : le montant inconnu reste écrit
   const sansAccord = etatDeLaLigne(entree({ infos: [info("N° de facture", { cle: "numero_facture" })], pieces: [piece("Facture", "Facture")],
     accord: { document: false, numero: false, validite: false, montant: false }, montant: controleMontant(null, 200), limite: null }));
-  assert.equal(sansAccord.etat, "a_verifier");
+  assert.equal(sansAccord.etat, "incomplet");
   assert.match(phraseEtat(sansAccord.etat, sansAccord.raisons), /Montant de l’accord inconnu/);
-  // Accord connu (n° et montant), sans document ni date de fin : à vérifier
+  // Accord connu (n° et montant), sans document ni date de fin : incomplet, la date est à noter dans le dossier
   const sansFin = etatDeLaLigne(entree({ accord: { document: false, numero: true, validite: false, montant: true }, limite: null }));
-  assert.equal(sansFin.etat, "a_verifier");
-  assert.equal(phraseEtat(sansFin.etat, sansFin.raisons), "À vérifier : Date de fin de l’accord inconnue : vérifiez qu’il est encore valable");
+  assert.equal(sansFin.etat, "incomplet");
+  assert.equal(phraseEtat(sansFin.etat, sansFin.raisons), "Incomplet : Date de fin de l’accord inconnue : notez-la dans le dossier");
   // Le même accord avec sa date : Prêt
   assert.equal(etatDeLaLigne(entree({ accord: { document: false, numero: true, validite: true, montant: true } })).etat, "pret");
-  // Incomplet : les points à vérifier sont dits aussi (et le bouton « Miya lit l'accord » a sa phrase)
+  // Incomplet : tout ce qui manque est dit, ce que Miya fait ensuite (en gris)
   const inc = etatDeLaLigne(entree({ accord: { document: true, numero: true, validite: false, montant: true }, limite: null,
     pieces: [piece("Facture", "Facture"), piece("Devis signé", "Devis signé", { document: null, manque: "x" })] }));
-  assert.equal(phraseEtat(inc.etat, inc.raisons), "Incomplet : il manque le devis signé ; Miya n’a pas encore lu l’accord");
+  assert.equal(phraseEtat(inc.etat, inc.raisons), "Incomplet : Accord : notez la date de fin dans le dossier ; il manque le devis signé");
+  const incLu = etatDeLaLigne(entree({ accord: { document: true, numero: true, validite: false, montant: true }, limite: null, lecture: true,
+    pieces: [piece("Facture", "Facture"), piece("Devis signé", "Devis signé", { document: null, manque: "x" })] }));
+  assert.equal(phraseEtat(incLu.etat, incLu.raisons), "Incomplet : il manque le devis signé ; Miya lit l’accord");
 });
 
 test("informations : sécurité sociale sous tous ses noms (pas la « Part Sécu »), synonymes, vente, date de facture du logiciel", () => {
@@ -407,9 +432,33 @@ test("Ociane (accord, ordonnance, facture) avec les noms que Miya donne : la lig
   const groupes = groupesPourPapier([{ ...bloc, badges: { saisie: true, depot: true } }]);
   assert.deepEqual(groupes.map((g) => [g.plateforme, !!g.depot]), [["Mutuelle Portail Test", false], [titrePiecesPapier("Mutuelle Portail Test"), true]]);
   assert.deepEqual(groupesPourPapier([{ ...bloc, badges: { saisie: false, depot: true } }]).map((g) => !!g.depot), [true]);
-  // Sur papier, une pièce que Miya ne sait pas relier est « à vérifier », pas « manque »
+  // Sur papier, une pièce que Miya ne sait pas relier est « à trouver par vous » (jamais « à vérifier »), une pièce
+  // absente porte la note de sa recherche ; la date de la facture est imprimée avec son n°
   const inconnue = { ...bloc.lignes[0].pieces[0], libelle: "Bon de livraison", document: null, inconnue: true };
-  const manquante = { ...bloc.lignes[0].pieces[1], document: null };
+  const manquante = { ...bloc.lignes[0].pieces[1], document: null, note: "pas dans MyEasy" };
   const [papier] = groupesPourPapier([{ ...bloc, badges: { saisie: false, depot: true }, lignes: [{ ...bloc.lignes[0], pieces: [inconnue, manquante] }] }]);
-  assert.deepEqual(papier.lignes[0].depot?.pieces, [{ libelle: "Bon de livraison", ok: false, aVerifier: true }, { libelle: "Ordonnance lunettes", ok: false }]);
+  assert.deepEqual(papier.lignes[0].depot?.pieces, [{ libelle: "Bon de livraison", ok: false, aTrouver: true }, { libelle: "Ordonnance lunettes", ok: false, note: "pas dans MyEasy" }]);
+  assert.equal(papier.lignes[0].dateFacture, "2026-12-20");
+  assert.equal(bloc.lignes[0].dateFacture, "2026-12-20");
+});
+
+test("dossier à deux factures : chaque ligne a SA date de facture (le champ du dossier ne vaut que pour son n°)", () => {
+  const facture = (id: string, numero: string, date: string) => ({ id, dossier_id: "d1", numero, statut: "emise", date_emission: date, montant_ttc: 300, part_mutuelle: 100,
+    client_nom: "TEST Client", details: { envoi_mutuelle: "a_faire", transmission: "portail_opticien", portail: { plateforme: "Plateforme Exemple Santé" } } });
+  const chaine = (champsDossier: Record<string, unknown>) => construireChaine({
+    factures: [facture("fa1", "9001", "2026-12-21"), facture("fa2", "9002", "2026-12-24")],
+    dossiers: [{ id: "d1", titre: "TEST Client", champs: champsDossier, type: "Lunettes" }], documents: [], pecs: [], champs, fiches, aujourdhui: "2026-12-24",
+  }).flatMap((b) => b.lignes).map((l) => [l.numero, l.dateFacture]);
+  // Le dossier a lu la date de la facture 9002 dans le logiciel : la 9001 garde la sienne
+  assert.deepEqual(chaine({ numero_facture: "9002", date_facture: "2026-12-23" }).sort(), [["9001", "2026-12-21"], ["9002", "2026-12-23"]]);
+  // N° écrit autrement (espaces, tirets, zéros) : c'est le même
+  assert.equal(champDeCetteFacture(" 0-9002 ", { numero: "9002" }), true);
+  assert.equal(champDeCetteFacture("FA 9002", { numero: "FA-9002" }), true);
+  assert.equal(champDeCetteFacture("9002", { numero: "M-1", numeroLogiciel: "9002" }), true);
+  assert.equal(champDeCetteFacture("9002", { numero: "9001" }), false);
+  // Sans n° dans le dossier : rien ne dit le contraire, la date lue vaut pour la facture
+  assert.equal(champDeCetteFacture("", { numero: "9001" }), true);
+  assert.equal(dateFactureDuDossier({ date_facture: "2026-12-23" }, { numero: "9001", dateEmission: "2026-12-24" }), "2026-12-23");
+  assert.equal(dateFactureDuDossier({ numero_facture: "9002", date_facture: "2026-12-23" }, { numero: "9001", dateEmission: "2026-12-21" }), "2026-12-21");
+  assert.equal(dateFactureDuDossier(null, { numero: "9001", dateEmission: null }), "");
 });

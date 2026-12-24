@@ -7,6 +7,7 @@ import { suivreDocumentsManquants } from "@/lib/attente";
 import { executerPlanifications } from "@/lib/savoirs";
 import { confirmerFacturesEmises } from "@/lib/facture-emission";
 import { lancerMissionsPrevues } from "@/lib/tache-serveur";
+import { preparerPiecesAFacturer } from "@/lib/pieces-preparation-serveur";
 
 export const maxDuration = 300;
 
@@ -41,6 +42,9 @@ export async function GET(req: NextRequest) {
   // Factures que Miya doit envoyer elle-même : tâches (accès, vérification) et relance UNE fois après une panne passagère
   bilan.push(await envoisParMiya(admin));
   bilan.push(await ordonnancesTemporaires(admin));
+  // « À facturer sur les plateformes » : Miya lit les accords et documents douteux, et cherche les pièces absentes dans
+  // le logiciel du magasin (lecture seule), en rattrapage des lignes déjà là (chaque magasin à part)
+  bilan.push(`pieces a deposer:${await preparerPiecesAFacturer(admin, null).then((b) => `${b.magasins} magasins, ${b.accords} accords lus, ${b.documents} documents lus, ${b.recherches} recherches, ${b.finies} finies`).catch(() => "erreur")}`);
   bilan.push(await fermerTicketsInactifs(admin));
   bilan.push(await suivreDocumentsManquants(admin));
   // Amélioration continue : une fois par jour, à partir de 3 h (UTC)

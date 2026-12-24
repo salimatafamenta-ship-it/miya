@@ -69,6 +69,7 @@ const LIBELLE_AGENT = new Map<string, string>([
 export const maxDuration = 300;
 import { ETAPES, ETAPE_LIBELLE, TYPES_DOSSIER } from "@/lib/dossiers";
 import { confirmerFacturesEmises, MISSIONS_ARRETEES } from "@/lib/facture-emission";
+import { reporterDateDepotTapee } from "@/lib/facturer-chaine-serveur";
 import { confirmerFactureDansLogiciel, enregistrerFactureDejaFaite, enregistrerFactureSansPlateforme, marquerFactureEnvoyee, marquerFactureeSurPlateforme, passerFactureSurPlateforme } from "./facture-actions";
 import { FormulaireAFacturer } from "./FormulaireAFacturer";
 import { dernierNumeroFacturation, envoiMutuelle, estMissionFacturation, factureNonEnvoyee, factureParPortailOpticien, jourParis, libelleEtapeDossier, libelleFactureNonEnvoyee, MONTANT_A_COMPLETER, montantACompleter, peutPasserSurPlateforme, plateformeAFacturer } from "@/lib/facture-logiciel";
@@ -203,6 +204,9 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
   // Facture brouillon dont le logiciel a donné le numéro (mission terminée) : elle devient émise, et le dossier
   // « Facturé », avant la lecture du dossier et de ses factures
   await confirmerFacturesEmises(supabase, user.id, id);
+  // Date de dépôt corrigée par l'opticien dans la fiche : reportée sur la facture (date de dépôt et échéance), pour
+  // qu'il n'y ait qu'une date de dépôt (lib/date-depot.ts)
+  await reporterDateDepotTapee(supabase, user.id, id).catch(() => null);
   // Factures que Miya doit envoyer elle-même (« À envoyer par Miya sur X ») : leur état, et les tâches qui vont avec
   // (accès à ajouter, dépôt à vérifier), avant la lecture des tâches. Une lecture impossible ne montre rien de plus.
   const { etats: etatsEnvoi } = await suivreEnvoisMiya(supabase, user.id, { dossierId: id });
@@ -872,7 +876,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
               <summary>Facturé sur {aFacturerSur}</summary>
               <p className="muted">À cocher une fois la facture faite par vous sur le site {deNom(aFacturerSur)}. Elle sort alors de la liste <Link href="/espace/facturer-plateformes">« À facturer sur les plateformes »</Link>.</p>
               <FormulaireAFacturer action={marquerFactureeSurPlateforme.bind(null, id, f.id)} libelle="Enregistrer la facturation" attente="Enregistrement…">
-                <label>Date de facturation sur la plateforme
+                <label>Date de dépôt sur la plateforme
                   <input name="envoyee_le" type="date" required defaultValue={aujourdhui} max={aujourdhui} />
                 </label>
               </FormulaireAFacturer>

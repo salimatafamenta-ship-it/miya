@@ -7,6 +7,8 @@ import { suivreEnvoisMiya } from "@/lib/envoi-par-miya-serveur";
 import { EtatEnvoiMiya, PastilleEnvoiMiya } from "@/components/EtatEnvoiMiya";
 import { confirmerFacturesEmises } from "@/lib/facture-emission";
 import { ecartAVerifier, raisonACompleter } from "@/lib/montants-facture";
+import { depotDeLaFacture } from "@/lib/date-depot";
+import { dateFactureDuDossier } from "@/lib/facturer-chaine";
 import "./factures.css";
 
 const euros = (n: number) => Number(n).toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
@@ -30,6 +32,18 @@ export default async function FacturesPage() {
     .select("id, dossier_id, numero, client_nom, date_emission, echeance, montant_ttc, part_secu, part_mutuelle, reste_a_charge, montant_paye, statut, details")
     .order("date_emission", { ascending: false }).limit(200);
   const liste = factures ?? [];
+  // La date de facture lue dans le logiciel (fiche du dossier), comme la liste « À facturer sur les plateformes » : seulement
+  // si le n° de facture du dossier est celui de la facture (dateFactureDuDossier) ; sinon la date d'émission
+  const idsDossiers = [...new Set(liste.map((f) => f.dossier_id).filter((x): x is string => !!x))];
+  const { data: champsLus } = idsDossiers.length
+    ? await supabase.from("dossiers").select("id, date_facture:champs->>date_facture, numero_facture:champs->>numero_facture").eq("owner_id", user.id).in("id", idsDossiers)
+    : { data: [] as { id: string; date_facture: string | null; numero_facture: string | null }[] };
+  const champsDe = new Map(((champsLus ?? []) as { id: string; date_facture: string | null; numero_facture: string | null }[]).map((d) => [d.id, d]));
+  const dateDeLaFacture = (f: (typeof liste)[number]) => {
+    const det = (f.details && typeof f.details === "object" ? f.details : {}) as { numero_logiciel?: unknown };
+    return dateFactureDuDossier(f.dossier_id ? champsDe.get(f.dossier_id) : null,
+      { numero: f.numero, numeroLogiciel: typeof det.numero_logiciel === "string" ? det.numero_logiciel : null, dateEmission: f.date_emission }) || f.date_emission;
+  };
   const ouvertes = liste.filter((f) => !["payee", "annulee", "brouillon"].includes(f.statut));
   // Une facture faite dans le logiciel sans montant connu reste ouverte, mais n'entre pas dans le reste à encaisser
   const du = ouvertes.filter((f) => !montantACompleter(f.details)).reduce((s, f) => s + Number(f.montant_ttc) - Number(f.montant_paye), 0);
@@ -80,7 +94,8 @@ export default async function FacturesPage() {
               {liste.map((f) => (
                 <tr key={f.id}>
                   <td>{f.numero}</td><td>{f.client_nom}</td>
-                  <td className="date">{date(f.date_emission)}</td>
+                  {/* La date de la facture, et dessous celle du dépôt sur le portail ou de l'envoi (d'où part le suivi du paiement) */}
+                  <td className="date">{date(dateDeLaFacture(f))}{depotDeLaFacture(f.details) && <><br /><small className="muted">{depotDeLaFacture(f.details)!.mot} le {date(depotDeLaFacture(f.details)!.date)}</small></>}</td>
                   <td className="date">{f.echeance ? date(f.echeance) : "—"}</td>
                   {montantACompleter(f.details) ? <>
                     {/* Pourquoi le montant manque, et où le compléter : les montants de la fiche du dossier (« Vente et facture ») */}

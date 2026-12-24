@@ -15,7 +15,7 @@ const ENTETE_PIECES_A_PART = "X-Pieces-A-Part"; // lu par ListeChaine.tsx (Chain
  * « Toutes les pièces dans un seul PDF » (fiche du portail, « Présentation des pièces ») : les pièces de la ligne,
  * dans l'ordre de la fiche, réunies en un PDF à déposer (pages des PDF recopiées, photos JPEG ou PNG posées sur une
  * page A4). Ce fichier est déposé tel quel chez la mutuelle : il ne contient que les pièces, jamais de page de Miya.
- * Une pièce absente, à vérifier par vous, ou dans un autre format est dite dans l'en-tête ENTETE_PIECES_A_PART (la
+ * Une pièce absente, à trouver par vous, encore lue par Miya ou dans un autre format est dite dans l'en-tête ENTETE_PIECES_A_PART (la
  * fenêtre l'écrit à l'écran). Aucune pièce n'entre dans le PDF : pas de fichier, un message. Généré à la demande,
  * jamais rangé. Documents du magasin connecté seulement (les mêmes que ceux de la liste).
  */
@@ -35,7 +35,8 @@ export async function GET(req: Request) {
   sortie.setCreator("Miya");
   const absentes: string[] = [];
   for (const p of ligne.pieces) {
-    if (!p.document) { absentes.push(`${p.libelle} : ${p.inconnue ? "à vérifier par vous, Miya ne sait pas quel document c’est" : "pas dans Miya"}`); continue; }
+    // Une pièce que Miya lit encore (document douteux) n'entre pas dans le fichier à déposer
+    if (!p.document || p.douteux) { absentes.push(`${p.libelle} : ${p.inconnue ? "à trouver par vous, Miya ne sait pas quel document c’est" : p.douteux ? "Miya lit encore le document" : p.note ?? "pas dans Miya"}`); continue; }
     try {
       const { data, error } = await supabase.storage.from("documents").download(p.document.chemin);
       if (error || !data) { absentes.push(`${p.libelle} : fichier indisponible`); continue; }
