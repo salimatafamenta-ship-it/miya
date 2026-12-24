@@ -193,8 +193,10 @@ export async function renommerDocument(db: SupabaseClient, o: {
  * Un genre que l'IA du robot peut donner à un document qu'elle a lu sur une plateforme, une mutuelle ou dans le logiciel
  * du magasin. « ordonnance » (avec son équipement) : seulement une ordonnance récupérée dans le logiciel pour un dépôt
  * (mission « Récupérer les pièces pour le dépôt sur X ») ; elle reste temporaire (lib/jobs.ts ordonnancesTemporaires).
+ * « devis » / « devis_signe » (24/12) : un devis normalisé, par exemple exporté du logiciel ; nommé « NOM PRENOM DEVIS
+ * LUNETTES 2026.pdf », un devis non signé passe dans « À faire signer » (lib/fiche-dossier.ts, classerDocument).
  */
-export const GENRES_NOMMABLES = ["accord_pec", "refus_pec", "demande_pec", "facture", "ordonnance", "bon_commande", "autre"] as const satisfies readonly GenreDocument[];
+export const GENRES_NOMMABLES = ["accord_pec", "refus_pec", "demande_pec", "facture", "devis", "devis_signe", "ordonnance", "bon_commande", "autre"] as const satisfies readonly GenreDocument[];
 
 /** Le sujet du nom demandé par l'IA (genre connu, numéro de facture lisible), ou null. */
 export function sujetNomme(genre: unknown, numero?: unknown): SujetNom | null {
