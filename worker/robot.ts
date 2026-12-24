@@ -55,7 +55,7 @@ import { estFacture, factureDejaJointe, factureFournie, idsDuLogiciel, ouvreNouv
 import { colonneAbsente, empreinteDe, GENRES_NOMMABLES, inscrireUtilisation, lireContexteNom, rangerDocumentNomme, renommerDocument, sujetNomme, type DocumentRange } from "../lib/documents-rangement";
 import { genreAffirmeParLeNom, numeroPourNom, type ContexteNom, type SujetNom } from "../lib/nom-document";
 import { consigneClassementPourRobot } from "../lib/a-facturer-apres-accord";
-import { blocsLecture, documentFourniNommable, lecturePossible, rangeDepuisLeLogiciel, texteDevisRange, type DocumentALire } from "../lib/robot-documents-mission";
+import { blocsLecture, documentFourniNommable, lecturePossible, rangeDepuisLeLogiciel, sansFactureDuLogiciel, texteDevisRange, type DocumentALire } from "../lib/robot-documents-mission";
 import { envoisAInscrire, piecesEnvoyees, siteDUtilisation, utilisation, type PieceJointe, type QuoiUtilisation } from "../lib/utilisations-document";
 import { piecesALaReprise } from "../lib/pieces-reprise";
 import { estRecherchePieces, MESSAGE_PAS_DE_DOCUMENT_MANQUANT, messageLectureSeule } from "../lib/pieces-preparation";
@@ -539,9 +539,9 @@ const OUTILS_ROBOT: Anthropic.Tool[] = [
   },
   {
     name: "nommer_document",
-    description: "Dis ce qu'est un document que cette mission a récupéré sur un site (téléchargé ou ouvert en PDF), une fois que tu l'as lu (lire_document ou à l'écran) : accord de prise en charge, refus, demande ou accusé de dépôt, facture, devis, devis signé, bon de commande, ou autre. Miya le renomme dans le dossier (« NOM PRENOM ACCORD PEC LUNETTES 2026.pdf ») et la pièce jointe portera ce nom. Sans « document », c'est le dernier document lu. N'affirme jamais un genre que le document ne dit pas : dans le doute, « autre ». Un accord n'est ni une commande ni une facture. " +
+    description: "Dis ce qu'est un document que cette mission a récupéré sur un site (téléchargé ou ouvert en PDF), une fois que tu l'as lu (lire_document ou à l'écran) : accord de prise en charge, refus, demande ou accusé de dépôt, facture, devis, devis signé, bon de commande, ou autre. Miya le renomme dans le dossier (« NOM PRENOM ACCORD PEC LUNETTES 2026.pdf ») et la pièce jointe portera ce nom. Sans « document », c'est le dernier PDF ouvert ou téléchargé sur le site ; un document lu par son nom (lire_document avec « document ») se nomme toujours avec son nom. N'affirme jamais un genre que le document ne dit pas : dans le doute, « autre ». Un accord n'est ni une commande ni une facture. " +
       "Devis normalisé exporté du logiciel du magasin (PDF) : genre devis (devis_signe seulement s'il porte la signature du client) ; Miya le range alors dans le dossier sous « NOM PRENOM DEVIS LUNETTES 2026.pdf » (un devis non signé passe dans « À faire signer »), et tu peux le joindre sous ce nom avec choisir_pieces (ex. dans les documents de la visite). " +
-      "Un document fourni à la mission encore rangé sans type (« … DOCUMENT … ») peut aussi être nommé, après l'avoir lu avec lire_document.",
+      "Un document fourni à la mission encore rangé sans type (« … DOCUMENT … ») peut aussi être nommé, après l'avoir lu avec lire_document, en donnant son nom dans « document ».",
     input_schema: {
       type: "object",
       properties: {
@@ -1226,10 +1226,8 @@ async function executerMission(m: MissionAvecBail) {
   // choisir_pieces et lire_document les retrouvent par leur nom
   const fichiersDuLogiciel = new Map<string, { nom: string; type: string }>();
   // Documents de la mission lus en entier par leur nom (lire_document) : un document fourni encore sans type peut ensuite
-  // être nommé. luParNom : la dernière lecture par nom, tant qu'aucun autre PDF n'a été vu depuis (pdf : dernierPdf d'alors)
+  // être nommé, toujours par son nom (nommer_document sans nom vise le dernier PDF du site, jamais un document fourni)
   const lusParNom = new Set<string>();
-  type LuParNom = { id?: string; fichier: string; pdf: unknown };
-  let luParNom: LuParNom | null = null;
   // Le nom des documents rangés : client, équipement et dates du dossier, lus une fois par mission
   let contexteNomMission: ContexteNom | null = null;
   const contexteDuNom = async () => (contexteNomMission ??= await lireContexteNom(db, m.owner_id, m.dossier_id));
@@ -3341,13 +3339,12 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
               if (!possible.ok || !contenu) { texte = possible.ok ? `Le document « ${nomLu} » n'a pas pu être ouvert.` : possible.texte; erreur = true; break; }
               const idLu = idDuFichier.get(f);
               const fourni = idLu ? fournis.get(idLu) : undefined;
-              const aNommer = idLu && rangesIci.has(idLu) ? " Une fois lu, dis ce qu'il est avec nommer_document (accord, refus, demande ou accusé de dépôt, facture, devis…)."
+              const aNommer = idLu && rangesIci.has(idLu) ? ` Une fois lu, dis ce qu'il est avec nommer_document (document : « ${nomLu} » ; accord, refus, demande ou accusé de dépôt, facture, devis…).`
                 : fourni && documentFourniNommable(fourni) ? ` Il est encore rangé sans type : une fois lu, dis ce qu'il est avec nommer_document (document : « ${fourni.nom} »).`
                 : fichiersDuLogiciel.has(f) && possible.type === "application/pdf" ? ` S'il s'agit du devis normalisé, nomme-le devis avec nommer_document (document : « ${nomLu} ») : Miya le range dans le dossier.` : "";
               texte = `Le document « ${nomLu} » est joint dans le message suivant.${aNommer}`;
               aLire.push({ nom: nomLu, contenu, type: possible.type });
               journal.push({ t: new Date().toISOString(), texte: `📄 Lit le document « ${nomLu} »` });
-              luParNom = { ...(idLu ? { id: idLu } : {}), fichier: f, pdf: dernierPdf };
               if (idLu) { lusParNom.add(idLu); await inscrire(idLu, "lu"); }
               break;
             }
@@ -3359,7 +3356,6 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
               texte = `Le document « ${doc.nom} » est joint dans le message suivant.` +
                 (doc.id && rangesIci.has(doc.id) ? " Une fois lu, dis ce qu'il est avec nommer_document (accord, refus, demande ou accusé de dépôt, facture…)." : "") +
                 (!doc.id && doc.fichier && fichiersDuLogiciel.has(doc.fichier) ? " S'il s'agit du devis normalisé, nomme-le devis avec nommer_document : Miya le range dans le dossier." : "");
-              luParNom = null;
               aLire.push({ nom: doc.nom, contenu: doc.contenu });
               journal.push({ t: new Date().toISOString(), texte: `📄 Lit le document « ${doc.nom} »` });
               // Document du dossier : inscrit « Lu par Miya »
@@ -3372,19 +3368,17 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             const sujet = sujetNomme(a.input.genre, a.input.numero_facture);
             const demande = String(a.input.document ?? "").trim().toLowerCase();
             const pareil = (nom: string) => nom.toLowerCase() === demande || nomDeFichierSur(nom).toLowerCase() === demande;
-            // Sans nom : le dernier document lu (lu par son nom, si aucun autre PDF n'a été vu depuis)
-            const lu = luParNom as LuParNom | null;
-            const luAvant: LuParNom | null = !demande && lu && lu.pdf === dernierPdf ? lu : null;
+            // Sans nom : le dernier PDF ouvert ou téléchargé sur le site (comme avant) ; un document lu par son nom se nomme
+            // toujours avec son nom (jamais une photo déposée par l'opticienne renommée à la place d'un accord téléchargé)
             const cibleId = demande
               ? [...rangesIci].find(([, r]) => r.nom.toLowerCase() === demande || nomDeFichierSur(r.nom).toLowerCase() === demande)?.[0]
-              : luAvant ? luAvant.id : (dernierPdf as { id?: string } | null)?.id;
+              : (dernierPdf as { id?: string } | null)?.id;
             const cible = cibleId ? rangesIci.get(cibleId) : undefined;
             if (!sujet) { texte = `Genre inconnu. Choisis parmi : ${GENRES_NOMMABLES.join(", ")}.`; erreur = true; break; }
             if (!cibleId || !cible) {
               // Fichier du logiciel vu par cette mission sans être rangé (devis normalisé exporté) : rangé seulement s'il est un devis
               const duLogicielVu = demande
                 ? [...fichiersDuLogiciel].find(([f, v]) => pareil(v.nom) || pareil(nomDuFichier(f)))?.[0]
-                : luAvant ? (fichiersDuLogiciel.has(luAvant.fichier) ? luAvant.fichier : undefined)
                 : (dernierPdf as { id?: string; fichier?: string } | null)?.id ? undefined : (dernierPdf as { fichier?: string } | null)?.fichier;
               if (duLogicielVu && fichiersDuLogiciel.has(duLogicielVu)) {
                 const vu = fichiersDuLogiciel.get(duLogicielVu)!;
@@ -3409,8 +3403,8 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
                 break;
               }
               // Document fourni à la mission, lu par son nom dans cette mission, encore rangé sans type (ex. l'accord PEC) :
-              // son type est donné ; jamais un document dont le type est déjà choisi
-              const fourni: PieceLue | undefined = demande ? [...fournis.values()].find((d) => pareil(d.nom)) : luAvant?.id ? fournis.get(luAvant.id) : undefined;
+              // son type est donné, seulement quand son nom est donné ; jamais un document dont le type est déjà choisi
+              const fourni: PieceLue | undefined = demande ? [...fournis.values()].find((d) => pareil(d.nom)) : undefined;
               if (fourni && lusParNom.has(fourni.id) && documentFourniNommable(fourni)) {
                 const equipementFourni = a.input.equipement === "lentilles" ? "LENTILLES" : a.input.equipement === "lunettes" ? "LUNETTES" : null;
                 const nouveau = await renommerDocument(db, { ownerId: m.owner_id, documentId: fourni.id, dossierId: m.dossier_id, nomActuel: fourni.nom, sujet, contexte: await contexteDuNom(),
@@ -3425,7 +3419,6 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
                     if (piecesChoisies) piecesChoisies = piecesChoisies.map((x) => (x === ancien ? f : x));
                     if (facturesFichiers.delete(ancien)) facturesFichiers.add(f);
                     idDuFichier.delete(ancien); idDuFichier.set(f, fourni.id);
-                    if (lu && lu.fichier === ancien) lu.fichier = f;
                   }
                 }
                 fourni.nom = nouveau; fourni.genre = sujet.genre;
@@ -3435,7 +3428,8 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
               const noms = [...rangesIci.values()].map((r) => `« ${r.nom} »`).join(", ") || "aucun";
               texte = `Ce document n'a pas été récupéré par cette mission : il garde son nom. Documents que tu peux nommer : ${noms}.` +
                 (fichiersDuLogiciel.size ? ` Fichiers du logiciel (rangés seulement comme devis) : ${[...fichiersDuLogiciel.keys()].map((f) => `« ${nomDuFichier(f)} »`).join(", ")}.` : "") +
-                (fourni && !lusParNom.has(fourni.id) ? " Un document fourni encore sans type se nomme après l'avoir lu avec lire_document (son nom dans « document »)." : "");
+                (fourni && !lusParNom.has(fourni.id) ? " Un document fourni encore sans type se nomme après l'avoir lu avec lire_document (son nom dans « document »)." : "") +
+                (!demande && lusParNom.size ? " Un document de la mission lu par son nom se nomme avec son nom dans « document »." : "");
               erreur = true; break;
             }
             // Une ordonnance ne se nomme que dans une recherche de pièces (ailleurs, elle n'est pas hébergée)
@@ -3471,6 +3465,15 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
             }
             cible.nom = nouveau; cible.sujet = sujet;
             if (dernierPdf && (dernierPdf as { id?: string }).id === cibleId) (dernierPdf as { nom: string }).nom = nouveau;
+            // Facturation : un PDF du logiciel rangé d'office comme FACTURE, nommé autrement (devis, accusé…), n'est plus la
+            // facture : la garde « pas d'envoi sans facture » et la reprise ne le comptent plus
+            if (facturation && sujet.genre !== "facture" && (idsFactures.has(cibleId) || idsDuLogiciel(donnees).includes(cibleId) || (!!cible.fichier && facturesFichiers.has(cible.fichier)))) {
+              if (cible.fichier) facturesFichiers.delete(cible.fichier);
+              idsFactures.delete(cibleId);
+              for (let i = duLogiciel.indexOf(cibleId); i >= 0; i = duLogiciel.indexOf(cibleId)) duLogiciel.splice(i, 1);
+              Object.assign(donnees, sansFactureDuLogiciel(donnees, cibleId));
+              await db.from("missions").update({ donnees }).eq("id", m.id).eq("owner_id", m.owner_id).then(() => {}, () => {});
+            }
             texte = `Document renommé dans le dossier : « ${nouveau} ».`;
             break;
           }

@@ -6,10 +6,13 @@
 //   robot ; il n'entre dans Miya que si l'IA le nomme devis (ou devis signé) : il est alors rangé dans le dossier sous
 //   « NOM PRENOM DEVIS LUNETTES 2026.pdf » (filtre « À faire signer » de l'onglet Documents) et joignable sous ce nom.
 // - lire_document lit aussi, par son nom, un document de la mission (fourni au départ ou joignable) : PDF ou image,
-//   avec la même limite de taille que les PDF de la documentation lus en entier (lire_documentation). Seuls les fichiers
-//   de cette mission sont cherchés (jamais la base) : rien d'un autre magasin ne peut être lu.
+//   au plus TAILLE_MAX_LECTURE (le relais du site refuse un envoi de plus de ~4,5 Mo, lib/ia/elagage.ts). Seuls les
+//   fichiers de cette mission sont cherchés (jamais la base) : rien d'un autre magasin ne peut être lu.
 // - Un document fourni à la mission que personne n'a encore classé (« DOCUMENT ») peut être nommé par l'IA après l'avoir
-//   lu (ex. l'accord PEC rangé sans type) ; jamais un document dont le type est déjà choisi.
+//   lu (ex. l'accord PEC rangé sans type), toujours en le désignant par son nom ; jamais un document dont le type est
+//   déjà choisi.
+// - Mission de facturation : un fichier du logiciel rangé d'office comme FACTURE que l'IA nomme autrement (devis,
+//   accusé…) n'est plus compté comme la facture (sansFactureDuLogiciel).
 // Fonctions pures, testées dans tests/robot-documents-mission.test.ts.
 import type Anthropic from "@anthropic-ai/sdk";
 import { genreDuNom, NOM_CLAIR, nomClairDit, type GenreDocument } from "./nom-document";
@@ -18,8 +21,12 @@ import { genreDuNom, NOM_CLAIR, nomClairDit, type GenreDocument } from "./nom-do
 export const GENRES_DEPUIS_LOGICIEL = ["devis", "devis_signe"] as const satisfies readonly GenreDocument[];
 export const rangeDepuisLeLogiciel = (genre: string): boolean => (GENRES_DEPUIS_LOGICIEL as readonly string[]).includes(genre);
 
-/** La même limite que les PDF de la documentation lus en entier par lire_documentation (lib/documentation-miya.ts). */
-export const TAILLE_MAX_LECTURE = 3 * 1024 * 1024;
+/**
+ * Taille maximale d'un document lu par son nom : 2 Mo, soit environ 2,8 Mo une fois encodé pour l'IA. Le document reste
+ * dans le dernier message, jamais élagué, et le relais du site refuse un envoi de plus de ~4,5 Mo (lib/ia/elagage.ts) :
+ * il reste ainsi de la place pour la conversation et les captures récentes.
+ */
+export const TAILLE_MAX_LECTURE = 2 * 1024 * 1024;
 
 /** Ce que l'IA sait lire en entier : un PDF, ou une image JPEG, PNG, GIF ou WebP. */
 export type TypeLisible = "application/pdf" | "image/jpeg" | "image/png" | "image/gif" | "image/webp";
@@ -79,4 +86,18 @@ export function texteDevisRange(nom: string, genre: string, existant: boolean): 
   const ou = genre === "devis" ? " Il est dans « À faire signer » de l'onglet Documents du dossier." : "";
   return (existant ? `Ce devis était déjà dans le dossier : « ${nom} ».` : `Devis rangé dans le dossier : « ${nom} ».`) + ou +
     ` Pour le joindre (visite du logiciel, plateforme, e-mail), appelle choisir_pieces avec ce nom, puis clique sur le bouton de fichier.`;
+}
+
+/**
+ * Les données de la mission sans ce document parmi les factures du logiciel (donnees.factures_logiciel et
+ * donnees.reprise.du_logiciel, lus par idsDuLogiciel, lib/facture-pdf.ts) : un PDF du logiciel rangé d'office comme
+ * FACTURE dans une mission de facturation, que l'IA a nommé autrement après l'avoir lu. Les autres clés restent.
+ */
+export function sansFactureDuLogiciel(donnees: Readonly<Record<string, unknown>>, id: string): Record<string, unknown> {
+  const sans = (v: unknown) => (Array.isArray(v) ? v.filter((x) => x !== id) : v);
+  const r: Record<string, unknown> = { ...donnees };
+  if (Array.isArray(r.factures_logiciel)) r.factures_logiciel = sans(r.factures_logiciel);
+  const reprise = r.reprise && typeof r.reprise === "object" && !Array.isArray(r.reprise) ? r.reprise as Record<string, unknown> : null;
+  if (reprise && Array.isArray(reprise.du_logiciel)) r.reprise = { ...reprise, du_logiciel: sans(reprise.du_logiciel) };
+  return r;
 }

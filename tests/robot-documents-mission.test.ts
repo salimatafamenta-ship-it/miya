@@ -8,12 +8,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   GENRES_DEPUIS_LOGICIEL, TAILLE_MAX_LECTURE, blocsLecture, documentFourniNommable, lecturePossible, rangeDepuisLeLogiciel,
-  texteDevisRange, typeLisible,
+  sansFactureDuLogiciel, texteDevisRange, typeLisible,
 } from "../lib/robot-documents-mission";
+import { idsDuLogiciel } from "../lib/facture-pdf";
 import { GENRES_NOMMABLES, sujetNomme } from "../lib/documents-rangement";
 import { nomPourDocument, type ContexteNom } from "../lib/nom-document";
 import { classerDocument } from "../lib/fiche-dossier";
-import { TAILLE_MAX_PDF } from "../lib/documentation-miya";
 import { trouverPieces, fichiersAJoindre } from "../lib/robot-onglets";
 import { elaguerParLots, SEUIL_OCTETS } from "../lib/ia/elagage";
 import type Anthropic from "@anthropic-ai/sdk";
@@ -107,12 +107,15 @@ test("lecture d'un document de la mission : PDF ou image d'après son contenu, t
   assert.deepEqual(lecturePossible("accord.pdf", pdf), { ok: true, type: "application/pdf" });
   assert.deepEqual(lecturePossible("photo.jpg", jpeg), { ok: true, type: "image/jpeg" });
   assert.equal(lecturePossible("vide.pdf", null).ok, false);
-  // Même limite que les PDF de la documentation lus en entier
-  assert.equal(TAILLE_MAX_LECTURE, TAILLE_MAX_PDF);
+  // 2 Mo au plus : une fois encodé (≈ 2,8 Mo), le document laisse de la place sous la limite du relais du site (~4,5 Mo)
+  assert.equal(TAILLE_MAX_LECTURE, 2 * 1024 * 1024);
+  assert.ok(Math.ceil(TAILLE_MAX_LECTURE / 3) * 4 + SEUIL_OCTETS / 2 < 4_500_000);
   const lourd = Buffer.concat([pdf, Buffer.alloc(TAILLE_MAX_LECTURE)]);
   const r = lecturePossible("gros.pdf", lourd);
   assert.equal(r.ok, false);
-  assert.match(!r.ok ? r.texte : "", /trop lourd pour être lu en entier \(3,0 Mo, au plus 3,0 Mo\)/);
+  assert.match(!r.ok ? r.texte : "", /trop lourd pour être lu en entier \(2,0 Mo, au plus 2,0 Mo\)/);
+  // Une photo de téléphone de 2,5 Mo n'est plus envoyée en entier : elle se lit sur une capture d'écran
+  assert.equal(lecturePossible("photo.jpg", Buffer.concat([jpeg, Buffer.alloc(2.5 * 1024 * 1024)])).ok, false);
   assert.equal(lecturePossible("juste.pdf", Buffer.concat([pdf, Buffer.alloc(TAILLE_MAX_LECTURE - pdf.length)])).ok, true);
 });
 
@@ -178,4 +181,35 @@ test("conversation trop lourde : une image de document déjà lue est retirée c
   assert.deepEqual(premier.map((b) => b.type), ["text", "text", "text"]);
   assert.deepEqual(premier[1], { type: "text", text: "[image d'un document déjà lue, retirée]" });
   assert.deepEqual((messages[2].content as Anthropic.ContentBlockParam[]).map((b) => b.type), ["text", "image", "text"]);
+});
+
+test("nommer_document sans nom vise le dernier PDF du site : un document lu par son nom se nomme toujours par son nom", () => {
+  const nommer = cas("nommer_document");
+  // Plus de cible par défaut tirée de la dernière lecture par nom (une photo de l'opticienne n'est jamais renommée
+  // à la place de l'accord téléchargé)
+  assert.doesNotMatch(robot, /luParNom|luAvant/);
+  assert.match(nommer, /: \(dernierPdf as \{ id\?: string \} \| null\)\?\.id;/);
+  assert.match(nommer, /const fourni: PieceLue \| undefined = demande \? \[\.\.\.fournis\.values\(\)\]\.find\(\(d\) => pareil\(d\.nom\)\) : undefined;/);
+  assert.match(nommer, /Un document de la mission lu par son nom se nomme avec son nom dans « document »/);
+  assert.match(robot, /Sans « document », c'est le dernier PDF ouvert ou téléchargé sur le site ; un document lu par son nom \(lire_document avec « document »\) se nomme toujours avec son nom\./);
+  // La lecture par nom dit le nom à donner
+  assert.match(cas("lire_document"), /nommer_document \(document : « \$\{nomLu\} » ; accord, refus/);
+});
+
+test("facturation : un PDF du logiciel rangé comme FACTURE puis nommé devis n'est plus compté comme la facture", () => {
+  const donnees = { factures_logiciel: ["doc-1", "doc-2"], reprise: { du_logiciel: ["doc-1", "doc-3"], tours: 4 }, vente: { choix: "facturer" } };
+  const sans = sansFactureDuLogiciel(donnees, "doc-1");
+  assert.deepEqual(idsDuLogiciel(sans).sort(), ["doc-2", "doc-3"]);
+  // Les autres clés restent ; l'objet d'origine n'est pas touché
+  assert.deepEqual(sans.vente, { choix: "facturer" });
+  assert.equal((sans.reprise as { tours: number }).tours, 4);
+  assert.deepEqual(donnees.factures_logiciel, ["doc-1", "doc-2"]);
+  // Rien à retirer : rien ne change
+  assert.deepEqual(sansFactureDuLogiciel({ autre: 1 }, "doc-1"), { autre: 1 });
+  // Robot : seulement en facturation, seulement pour un genre autre que facture, et noté dans la mission
+  const nommer = cas("nommer_document");
+  assert.match(nommer, /if \(facturation && sujet\.genre !== "facture" && \(idsFactures\.has\(cibleId\)/);
+  assert.match(nommer, /if \(cible\.fichier\) facturesFichiers\.delete\(cible\.fichier\);/);
+  assert.match(nommer, /Object\.assign\(donnees, sansFactureDuLogiciel\(donnees, cibleId\)\);/);
+  assert.match(nommer, /await db\.from\("missions"\)\.update\(\{ donnees \}\)\.eq\("id", m\.id\)\.eq\("owner_id", m\.owner_id\)/);
 });
