@@ -44,6 +44,12 @@ export function operationsDuSavoir(sf: { id?: string | null; declencheur?: strin
     ?? { principale: null, autres: OPERATIONS.map((o) => o.id) };
 }
 export const operationDuType = (type: string): string | null => PAR_TYPE[type] ?? null;
+/**
+ * Les opérations d'un parcours publié, ou d'une tâche réglée sur un départ de vente ; null pour une action inconnue de
+ * cette liste (operationsDuSavoir lui donne alors toutes les opérations, par prudence pour les autorisations).
+ */
+export const operationsConnues = (sf: { id?: string | null; declencheur?: string | null }): OperationsMission | null =>
+  PAR_PARCOURS[sf.id ?? ""] ?? PAR_PARCOURS[PAR_DECLENCHEUR[sf.declencheur ?? ""] ?? ""] ?? null;
 /** Les opérations d'un des 15 parcours publiés, ou null pour tout autre identifiant. */
 export const operationsDuParcours = (id: string | null | undefined): OperationsMission | null => PAR_PARCOURS[id ?? ""] ?? null;
 
