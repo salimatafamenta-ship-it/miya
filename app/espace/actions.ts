@@ -64,6 +64,7 @@ import { lireChampsDossier } from "@/lib/champs-dossier-serveur";
 import { CLE_DATE_DEPOT } from "@/lib/date-depot";
 import { reporterDateDepotTapee } from "@/lib/facturer-chaine-serveur";
 import { valeursReprises } from "@/lib/detail-dossier";
+import { reprendreDocumentsAPart } from "@/lib/envoi-direct-serveur";
 
 export type EtatAgent = Resultat | null;
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -151,6 +152,9 @@ export type EtatVente = { erreur?: string; ligne?: ResultatLigne } | null;
  */
 export async function lancerVente(_: EtatVente, form: FormData): Promise<EtatVente> {
   const { supabase, user } = await requireUser();
+  // Documents trop lourds pour l'hébergeur, déposés à part par le navigateur : repris à leur place avant tout le reste
+  const aPart = await reprendreDocumentsAPart(supabase, user.id, form);
+  if (aPart.erreur) return { erreur: aPart.erreur };
   const lot = lireLigneLot(form);
   if (lot && "erreur" in lot) return { erreur: lot.erreur };
   // Tâche choisie par Miya d'après la conversation : rien ne part tant que l'opticien ne l'a pas confirmée

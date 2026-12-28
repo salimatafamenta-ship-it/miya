@@ -142,7 +142,8 @@ test("code : refus et gardes du changement de tâche, avant toute écriture", ()
 
 test("code : l'écran garde la saisie (réponse du serveur, rafraîchissement, sous-page réaffichée)", () => {
   const form = lire("app/espace/vente/FormulaireVente.tsx");
-  assert.match(form, /f\.addEventListener\("reset", garder\)/);
+  // En phase de capture : l'annulation précède l'écoute de PiecesJointes, qui garde alors les pièces déposées
+  assert.match(form, /f\.addEventListener\("reset", garder, true\)/);
   assert.match(form, /if \(!f\.elements\.namedItem\(nom\)\) \{ posees\.current\.delete\(nom\); continue; \}/);
   assert.match(form, /paires=\{dossier\?\.paires\}/);
   const page = lire("app/espace/vente/page.tsx");

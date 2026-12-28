@@ -214,3 +214,18 @@ main .vente-conv { gap: 16px; }
   .vente-recap-tache > .btn { flex: 1 1 100%; justify-content: center; }
   .vente-recap-tache-case { width: 100%; }
 }
+
+/* Ce qui empêche l'envoi, dit en clair : le message (haut de la sous-page ou au-dessus des boutons) et le champ encadré */
+.vente-alerte { margin: 0; scroll-margin: 96px 0; }
+.vente-ecran-form [data-a-corriger] { outline: 2px solid var(--err); outline-offset: 4px; border-radius: var(--radius-champ); }
+.vente-ecran-form [data-a-corriger]::after { content: "À compléter ou à corriger pour envoyer"; color: var(--err); font-size: 13px; font-weight: 600; }
+/* « C'est bien cette tâche » juste au-dessus des boutons (la même case que celle du haut du récapitulatif) */
+.vente-confirmer { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.vente-confirmer p { margin: 0; }
+.vente-confirmer .case { font-weight: 600; }
+.vente-lot [data-a-corriger] { outline: 2px solid var(--err); outline-offset: 2px; }
+/* Le message reste en haut de l'écran pendant qu'on fait défiler la sous-page jusqu'au champ encadré (sous la barre du haut) */
+.vente-ecran-form .vente-alerte-fixe { position: sticky; top: 72px; z-index: 6; box-shadow: var(--shadow-lg); }
+@media (max-width: 900px) { .vente-ecran-form .vente-alerte-fixe { top: 64px; } }
+/* « Retirer » sous les champs « Ordonnance lunettes » et « Ordonnance lentilles » */
+.vente-retirer { align-self: flex-start; min-height: 0; padding: 0; font-size: 14px; }

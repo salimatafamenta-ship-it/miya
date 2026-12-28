@@ -2,13 +2,17 @@
 
 import { LoaderCircle, Plus, Upload, X } from "lucide-react";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ANTIREFLETS, COULEURS_TRANSITION, COUVERTURES, RESPONSABLES_VERRES, TYPES_PIECE_VENTE, lireVente } from "@/lib/vente";
 import { bilanLot, controlerLot, EQUIPEMENTS_LOT, formulaireDeLigne, lignesAEnvoyer, MAX_LIGNES_LOT, type ExigencesLigne, type LigneLot, type ResultatLigne } from "@/lib/vente-lot";
 import { reglagesDuChoix } from "@/lib/departs";
 import { exigencesPoints, facultativesPoints } from "@/lib/points-depart";
 import { typePieceDevine } from "@/lib/vente-formulaire";
 import { ChoixMutuelle } from "@/components/ChoixMutuelle";
+import { alleger } from "@/components/PiecesJointes";
+import { poidsEnvoi } from "@/lib/envoi-formulaire";
+import { envoyerLesLourdsAPart, messageApresEchec } from "@/lib/envoi-navigateur";
+import { LienReconnexion } from "@/components/LienReconnexion";
 import { mutuelleDeLaListe } from "@/lib/mutuelles-liste";
 import { pagesDeLaVente, questionsDuLot, questionsSansReponse, questionVisible } from "@/lib/formulaire-vente";
 import { lancerVente } from "../actions";
@@ -43,6 +47,12 @@ export function PlusieursDossiers({ donnees, initial = null }: { donnees: Donnee
     : [nouvelleLigne(1)]));
   const [resultats, setResultats] = useState<Record<string, ResultatLigne>>({});
   const [enCours, setEnCours] = useState<string | null>(null);
+  // Un clic sur un bouton d'envoi alors que rien ne peut partir : ce qui manque est dit sous les boutons (au lieu de
+  // boutons grisés sans explication), et suit la saisie jusqu'à ce que ce soit corrigé
+  const [clicBloque, setClicBloque] = useState(false);
+  // La page est prête une fois chargée dans le navigateur : avant, les boutons restent grisés (un clic ne ferait rien)
+  const [pret, setPret] = useState(false);
+  useEffect(() => setPret(true), []);
   const [choix, setChoix] = useState(() => (!initial ? "pec" : departs.some((d) => d.id === initial.choix && d.disponible) ? initial.choix : ""));
   const [commandePartie, setCommandePartie] = useState("");
   const [couverture, setCouverture] = useState<string>(h.couverture);
@@ -114,6 +124,24 @@ export function PlusieursDossiers({ donnees, initial = null }: { donnees: Donnee
     return l.length >= MAX_LIGNES_LOT || !libre ? l : [...l, nouvelleLigne(libre)];
   });
 
+  const aReprendre = lignes.find((l) => !resultats[l.id]?.dossierId);
+  const manqueLigne = aReprendre ? (resultats[aReprendre.id]?.etat === "erreur" ? resultats[aReprendre.id]?.message : etats.get(aReprendre.numero)?.motifs.join(" ; ")) : "";
+  const blocageLot = manqueCommun.length ? `Rien n’est parti : dans « Réglages communs au lot », ${manqueCommun.join(" ; ")}.`
+    : prets > 0 ? ""
+    : aReprendre ? `Rien n’est parti : aucune ligne n’est prête. La ligne ${aReprendre.numero} (encadrée)${manqueLigne ? ` attend : ${manqueLigne}` : " est à compléter"}. Complétez-la, puis cliquez de nouveau.`
+    : "Toutes les lignes sont déjà créées : ajoutez une ligne pour un autre dossier.";
+  /** Un clic sur un bouton d'envoi : ce qui manque est dit près des boutons et la ligne ou les réglages en cause sont encadrés ; sinon les lignes prêtes partent. */
+  function cliquer(mode: string) {
+    if (blocageLot) {
+      setClicBloque(true);
+      const ou = manqueCommun.length ? document.querySelector(".vente-lot-communs") : aReprendre ? document.querySelector(`[data-ligne="${aReprendre.numero}"]`) : null;
+      ou?.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    setClicBloque(false);
+    void envoyer(mode);
+  }
+
   async function envoyer(mode: string) {
     if (envoi.current || manqueCommun.length || apercu) return; // double clic : un seul envoi à la fois
     envoi.current = true;
@@ -122,11 +150,20 @@ export function PlusieursDossiers({ donnees, initial = null }: { donnees: Donnee
       for (const ligne of lignesAEnvoyer(lignes, resultats, exigences, TYPES_PIECE_VENTE, manqueAjouts, reglesMixte)) {
         setEnCours(ligne.id);
         let r: ResultatLigne;
+        const formulaire = formulaireDeLigne(commun, { ...ligne, ajouts: ajoutsEnvoyes(ligne) }, lot);
+        let poids = poidsEnvoi(formulaire);
         try {
-          const rep = await lancerVente(null, formulaireDeLigne(commun, { ...ligne, ajouts: ajoutsEnvoyes(ligne) }, lot));
-          r = rep?.ligne ?? { numero: ligne.numero, venteId: ligne.id, etat: "erreur", message: rep?.erreur ?? "Réponse inattendue : renvoyez cette ligne." };
-        } catch {
-          r = { numero: ligne.numero, venteId: ligne.id, etat: "erreur", message: "Connexion interrompue : renvoyez cette ligne, elle ne sera pas créée deux fois." };
+          // Trop lourd pour l'hébergeur : les pièces les plus lourdes de la ligne partent d'abord à part (lib/envoi-direct.ts)
+          const pret = await envoyerLesLourdsAPart(formulaire);
+          if ("erreur" in pret) {
+            r = { numero: ligne.numero, venteId: ligne.id, etat: "erreur", message: pret.erreur };
+          } else {
+            poids = poidsEnvoi(pret.formulaire);
+            const rep = await lancerVente(null, pret.formulaire);
+            r = rep?.ligne ?? { numero: ligne.numero, venteId: ligne.id, etat: "erreur", message: rep?.erreur ?? "Réponse inattendue : renvoyez cette ligne." };
+          }
+        } catch (e) {
+          r = { numero: ligne.numero, venteId: ligne.id, etat: "erreur", message: await messageApresEchec(e, poids) };
         }
         setResultats((avant) => ({ ...avant, [ligne.id]: r }));
       }
@@ -151,7 +188,7 @@ export function PlusieursDossiers({ donnees, initial = null }: { donnees: Donnee
           </ul>}
           {initial.clients?.some((c) => c.nonRepris.length) && <p>Pour garder ces informations, revenez à la conversation et choisissez « Traiter ce client seul ».</p>}
         </div>}
-        <fieldset className="champs-2 vente-lot-communs" disabled={!!enCours}>
+        <fieldset className="champs-2 vente-lot-communs" disabled={!!enCours} data-a-corriger={clicBloque && manqueCommun.length ? "" : undefined}>
           <legend className="sr-only">Réglages communs au lot</legend>
           <ChampVente id="lot.choix">
             <select value={choix} onChange={(e) => setChoix(e.target.value)}>
@@ -210,7 +247,7 @@ export function PlusieursDossiers({ donnees, initial = null }: { donnees: Donnee
             const r = resultats[l.id], e = etats.get(l.numero), cree = !!r?.dossierId;
             const avant = o.mutuelles.find((x) => cle(x.nom) === cle(l.mutuelle ?? ""))?.plateforme ?? null;
             const infos = infosDemandees(l);
-            return <li key={l.id} className="vente-lot-ligne" data-ligne={l.numero}>
+            return <li key={l.id} className="vente-lot-ligne" data-ligne={l.numero} data-a-corriger={clicBloque && blocageLot && !manqueCommun.length && aReprendre?.id === l.id ? "" : undefined}>
               <div className="vente-lot-num" aria-label={`Dossier ${l.numero}`}>{l.numero}</div>
               <fieldset className="vente-lot-champs" disabled={cree || !!enCours}>
                 <legend className="sr-only">Dossier {l.numero}</legend>
@@ -263,12 +300,17 @@ export function PlusieursDossiers({ donnees, initial = null }: { donnees: Donnee
                   </ul>
                   <label className="btn secondaire vente-lot-ajout">
                     <Upload {...I} />Ajouter des pièces
-                    <input type="file" multiple accept="image/*,application/pdf" className="sr-only" onChange={(ev) => {
+                    <input type="file" multiple accept="image/*,application/pdf" className="sr-only" onChange={async (ev) => {
                       const fichiers = Array.from(ev.target.files ?? []);
                       ev.target.value = "";
-                      let ordo = l.pieces.some((p) => p.type.startsWith("Ordonnance"));
-                      const ajout = fichiers.map((f) => { const type = typePieceDevine(f.name, ordo); if (type.startsWith("Ordonnance")) ordo = true; return { fichier: f, type, nom: f.name }; });
-                      modifier(l.id, { pieces: [...l.pieces, ...ajout] });
+                      // Les photos sont allégées comme dans « Un dossier à la fois » (sinon la ligne dépasserait vite la limite d'envoi)
+                      const legers = await Promise.all(fichiers.map(alleger));
+                      setLignes((toutes) => toutes.map((x) => {
+                        if (x.id !== l.id) return x;
+                        let ordo = x.pieces.some((p) => p.type.startsWith("Ordonnance"));
+                        const ajout = legers.map((f) => { const type = typePieceDevine(f.name, ordo); if (type.startsWith("Ordonnance")) ordo = true; return { fichier: f, type, nom: f.name }; });
+                        return { ...x, pieces: [...x.pieces, ...ajout] };
+                      }));
                     }} />
                   </label>
                 </ChampVente>
@@ -282,7 +324,7 @@ export function PlusieursDossiers({ donnees, initial = null }: { donnees: Donnee
                     <Link href={`/espace/dossiers/${r.dossierId}`} className="link">Voir le dossier</Link>
                     {r.missionId && <Link href={`/espace/missions/${r.missionId}`} className="link">Voir la mission</Link>}
                   </>
-                  : r?.etat === "erreur" ? <><span className="chip danger">À reprendre</span><span className="vente-aide">{r.message}</span></>
+                  : r?.etat === "erreur" ? <><span className="chip danger">À reprendre</span><span className="vente-aide">{r.message}<LienReconnexion texte={r.message} /></span></>
                   : e?.etat === "pret" ? <span className="chip succes">Prêt</span>
                   : <><span className="chip attention">{e?.etat === "a_verifier" ? "À vérifier" : "À compléter"}</span><span className="vente-aide">{e?.motifs.join(" ; ")}</span></>}
                 {!cree && !enCours && lignes.length > 1 && <button type="button" className="secondary petit" onClick={() => setLignes((x) => x.filter((y) => y.id !== l.id))}>Retirer la ligne</button>}
@@ -295,10 +337,15 @@ export function PlusieursDossiers({ donnees, initial = null }: { donnees: Donnee
 
       <section className="carte vente-section">
         <ChampVente id="lot.mode" forme="groupe" aide="Seules les lignes prêtes partent, chacune avec son propre dossier. Les autres attendent leurs précisions sans retenir le lot. Renvoyer ne recrée jamais un dossier déjà créé.">
+          {clicBloque && blocageLot && <p className="error" role="alert">{blocageLot}</p>}
           <div className="vente-boutons vente-boutons-3">
-            {MODES_LOT.map((m) => <button key={m.id} type="button" className={`btn ${m.classe}`} disabled={!!enCours || prets === 0 || manqueCommun.length > 0 || apercu} onClick={() => envoyer(m.id)}>{m.label}</button>)}
+            {MODES_LOT.map((m) => <button key={m.id} type="button" className={`btn ${m.classe}`} disabled={!!enCours || apercu || !pret} onClick={() => cliquer(m.id)}>{m.label}</button>)}
           </div>
-          {manqueCommun.length > 0 && <p className="vente-aide" role="status">Avant d’envoyer, dans les réglages communs : {manqueCommun.join(" ; ")}.</p>}
+          {!pret && !apercu && <p className="vente-aide" role="status">La page se prépare : les boutons seront disponibles dans un instant. Si cela dure, rechargez la page.</p>}
+          {clicBloque && blocageLot ? null : <>
+            {manqueCommun.length > 0 && <p className="vente-aide" role="status">Avant d’envoyer, dans les réglages communs : {manqueCommun.join(" ; ")}.</p>}
+            {!manqueCommun.length && prets === 0 && aReprendre && !enCours && <p className="vente-aide" role="status">Aucune ligne n’est prête à partir : chaque ligne dit ce qui lui manque.</p>}
+          </>}
         </ChampVente>
         {Object.keys(resultats).length > 0 && <p className="vente-aide" role="status">
           {bilan.dossiers} dossier(s) créé(s), {bilan.missions} mission(s) confiée(s){bilan.erreurs ? `, ${bilan.erreurs} ligne(s) à reprendre` : ""}.

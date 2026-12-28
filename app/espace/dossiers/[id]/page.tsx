@@ -43,7 +43,6 @@ import { suivreEnvoisMiya, type EtatAffiche } from "@/lib/envoi-par-miya-serveur
 import { evaluerEnvoi, lireContexteEnvoi, propsBouton, type MissionLue as MissionEnvoi } from "@/lib/envoi-apres-preparation";
 import { estSansEnvoi } from "@/lib/robot-garde";
 import { ListePaginee } from "@/components/ListePaginee";
-import { PiecesJointes } from "@/components/PiecesJointes";
 import { BoutonAide } from "@/components/BoutonAide";
 import { questionDuRobot } from "@/lib/question-robot";
 import { AGENTS } from "@/lib/agents/definitions";
@@ -73,6 +72,7 @@ import { confirmerFacturesEmises, MISSIONS_ARRETEES } from "@/lib/facture-emissi
 import { reporterDateDepotTapee } from "@/lib/facturer-chaine-serveur";
 import { confirmerFactureDansLogiciel, enregistrerFactureDejaFaite, enregistrerFactureSansPlateforme, marquerFactureEnvoyee, marquerFactureeSurPlateforme, passerFactureSurPlateforme } from "./facture-actions";
 import { FormulaireAFacturer } from "./FormulaireAFacturer";
+import { AjoutDocuments } from "./AjoutDocuments";
 import { dernierNumeroFacturation, envoiMutuelle, estMissionFacturation, factureNonEnvoyee, factureParPortailOpticien, jourParis, libelleEtapeDossier, libelleFactureNonEnvoyee, MONTANT_A_COMPLETER, montantACompleter, peutPasserSurPlateforme, plateformeAFacturer } from "@/lib/facture-logiciel";
 import { ETAPES_FERMEES, factureAFacturerSurPortail, type FactureDuDossier } from "@/lib/dossier-clos-garde";
 import { avertissementClos } from "@/lib/depot-portail";
@@ -81,7 +81,7 @@ import { chargerFacturationPortail } from "@/lib/cartes-plateformes";
 import { nomsDuDossier, type PecMission } from "@/lib/contexte-dossier";
 import "./facture-logiciel.css";
 import { DirectDossier } from "@/components/DirectDossier";
-import { ajouterDocumentsDossier, ajouterTacheDossier, etatMission, missionActiveDuDossier, changerEtape, creerSousDossier, dupliquerDossier, lancerTacheMiya, majPec, relancerMission, verifierEtReprendreMission } from "../../actions";
+import { ajouterTacheDossier, etatMission, missionActiveDuDossier, changerEtape, creerSousDossier, dupliquerDossier, lancerTacheMiya, majPec, relancerMission, verifierEtReprendreMission } from "../../actions";
 
 const PEC_STATUT: Record<string, string> = {
   a_envoyer: "À envoyer", envoyee: "Envoyée", accordee: "Accordée", refusee: "Refusée",
@@ -736,14 +736,7 @@ export default async function DossierPage({ params }: { params: Promise<{ id: st
       <section className="carte" id="documents" data-section-dossier="documents">
         <h2>Documents · {docs?.length ?? 0}</h2>
         <p className="muted">L'ordonnance est rangée dans les scans de votre logiciel puis supprimée de Miya (5 jours au plus).</p>
-        <form action={ajouterDocumentsDossier} className="stack">
-          <input type="hidden" name="dossier_id" value={d.id} />
-          <PiecesJointes name="fichier" texte="Ajouter des documents (photo ou PDF)" />
-          <div className="row between">
-            <label className="row muted"><input type="checkbox" name="miya" defaultChecked /> Prévenir Miya</label>
-            <BoutonEnvoi className="secondary" attente="Envoi…">Ajouter au dossier</BoutonEnvoi>
-          </div>
-        </form>
+        <AjoutDocuments dossierId={d.id} />
         <FiltresDocuments
           manquants={manquants.map((nom) => <li key={`manquant-${nom}`} className="doc-manquant">
             <span className="pieces-vignette"><FileWarning size={20} strokeWidth={1.75} aria-hidden /></span>
