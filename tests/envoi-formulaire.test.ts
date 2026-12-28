@@ -2,6 +2,8 @@
 // Tests GRATUITS, données fictives.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   envoiTropLourd, LIMITE_ENVOI, MESSAGE_ENVOI_INTERROMPU, MESSAGE_REFUSE_TROP_LOURD, messageChampBloquant, messageDocumentsManquants,
   messageEchecEnvoi, messageTropLourd, poidsEnvoi, raisonChampInvalide, tailleEnClair, typesPiecesEnvoyees,
@@ -125,4 +127,22 @@ test("types des pièces : comme le serveur, l'ordonnance lunettes de son propre 
   const sansType = new FormData();
   sansType.append("pieces", fichier(10));
   assert.deepEqual(typesPiecesEnvoyees(sansType), ["Autre"]);
+});
+
+test("code : un échec d'envoi devient un message, jamais un écran planté ; la redirection d'un envoi réussi passe", () => {
+  const lire = (f: string) => readFileSync(join(process.cwd(), f), "utf8");
+  for (const f of ["app/espace/vente/FormulaireVente.tsx", "app/espace/confier/FormulaireConfier.tsx"]) {
+    const src = lire(f);
+    assert.match(src, /catch \(e\) \{\s*unstable_rethrow\(e\);\s*return \{ erreur: messageEchecEnvoi\(e, /, f);
+    // La saisie reste après une réponse du serveur (React vide le formulaire après chaque action)
+    assert.match(src, /addEventListener\("reset", \w+, true\)/, f);
+  }
+  // Les pièces déposées ne sont plus effacées quand l'écran annule ce vidage
+  assert.match(lire("components/PiecesJointes.tsx"), /const vider = \(e: Event\) => \{\s*if \(e\.defaultPrevented\) return;/);
+  // Une étape cachée ne bloque plus l'envoi en silence : le formulaire montre lui-même le champ à corriger
+  assert.match(lire("app/espace/confier/FormulaireConfier.tsx"), /className="conf-form"[^>]*noValidate[\s\S]{0,400}onSubmit=\{avantEnvoi\}/);
+  // Plusieurs dossiers : les boutons ne sont plus grisés faute de ligne prête, le clic dit ce qui manque
+  assert.match(lire("app/espace/vente/PlusieursDossiers.tsx"), /disabled=\{!!enCours \|\| apercu\} onClick=\{\(\) => cliquer\(m\.id\)\}/);
+  // Un écran qui s'interrompt malgré tout s'explique en français
+  assert.match(lire("app/espace/error.tsx"), /Cet écran s’est interrompu/);
 });
