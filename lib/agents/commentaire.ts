@@ -23,7 +23,8 @@ import { tacheDeConversation } from "@/lib/taches-conversation";
 import { STATUTS_ARRETES } from "@/lib/fiche-dossier";
 import { donneesSansReglee, marquerMissionReglee } from "@/lib/missions-reglees";
 import { relanceRetenue } from "@/lib/relance-reglee";
-import { donneesSansMarquePause, estEnPause, resultatSansMarquePause, STATUT_EN_PAUSE } from "@/lib/mission-pause";
+import { donneesSansMarquePause, pauseDeLaMission, resultatSansMarquePause, STATUT_EN_PAUSE } from "@/lib/mission-pause";
+import { PAUSE_ETAPES } from "@/lib/robot-etapes";
 import { champsAvecEtapeChangee, champsAvecEtapeNotee, phraseProposition, propositionTache } from "@/lib/changer-tache";
 import { departsDuMagasin } from "@/lib/departs-serveur";
 import { ETAPES_FERMEES, factureAFacturerSurPortail, facturesEnTexte, refusFermeture, type FactureDuDossier } from "@/lib/dossier-clos-garde";
@@ -40,8 +41,9 @@ Tu es Miya, son assistante : lis le commentaire avec tout le contexte du dossier
 Ce que tu peux faire (une seule action principale) :
 - "relancer_mission" : une mission du robot sur ce dossier s'est arrêtée (échec, crédits épuisés,
   besoin d'aide, à valider, en pause) et l'opticien veut qu'elle reprenne → donne son id. Une mission en pause
-  (statut en_pause, ou « mise en pause par l'opticien ») a été arrêtée volontairement : ne la relance que si
-  l'opticien le demande ; elle repart d'où elle s'était arrêtée, sans refaire ce qui est fait.
+  (statut en_pause, ou « mise en pause par l'opticien ») a été arrêtée volontairement, ou mise en pause par Miya
+  au bout de ses étapes (« mise en pause par Miya au bout de ses étapes ») : ne la relance que si l'opticien le
+  demande ; elle repart d'où elle s'était arrêtée, sans refaire ce qui est fait.
 - "consigne_mission" : une mission est en cours ou attend de l'aide et le commentaire est une
   indication pour le robot (ex. « le n° adhérent est 123 ») → donne son id ; le texte de la consigne
   part au robot.
@@ -100,6 +102,15 @@ const SCHEMA = z.object({
 });
 
 const ARRETEES = ["a_valider", "echec", "besoin_humain", STATUT_EN_PAUSE];
+/**
+ * Qui a mis la mission en pause, dit à l'assistant : Miya au bout de ses étapes (« en_pause » ou son repli), sinon
+ * l'opticien pour le repli « besoin_humain » d'une pause (le statut « en_pause » se lit de lui-même).
+ */
+const notePause = (m: { statut: unknown; pause?: unknown; pause_raison?: unknown }): string => {
+  const p = pauseDeLaMission({ statut: m.statut, resultat: { pause: m.pause, raison: m.pause_raison } });
+  if (p?.par === PAUSE_ETAPES) return " (mise en pause par Miya au bout de ses étapes)";
+  return p && m.statut !== STATUT_EN_PAUSE ? " (mise en pause par l'opticien)" : "";
+};
 /** Les sites complémentaires d'une tâche publiée (noms enregistrés avec sa première étape), pour la liste des tâches. */
 const sitesEnPlus = (v: unknown) => {
   const noms = Array.isArray(v) ? v.filter((n): n is string => typeof n === "string" && !!n.trim()) : [];
@@ -194,7 +205,7 @@ export async function reagirAuCommentaire(
     `Champs : ${JSON.stringify(champsPourAssistant(d.champs))}`,
     `Champs de la fiche (clés possibles de « champs_a_modifier », avec ce que chacun attend) :\n${clesPourAssistant(listeChamps, (d.type as string | null) ?? null) || "—"}`,
     `Fil (du plus récent au plus ancien) :\n${(obs ?? []).map((o) => `- ${o.created_at.slice(0, 16)} ${o.auteur === "ia" ? `Miya (${o.agent_id ?? ""})` : "Opticien"} : ${o.texte}`).join("\n") || "—"}`,
-    `Missions du robot :\n${(missions ?? []).map((m) => `- id ${m.id} · ${m.titre} · statut ${m.statut}${m.statut !== STATUT_EN_PAUSE && estEnPause({ statut: m.statut, resultat: { pause: m.pause, raison: m.pause_raison } }) ? " (mise en pause par l'opticien)" : ""}${m.reglee ? " (déjà réglée par l'opticien)" : ""} · maj ${String(m.updated_at ?? m.created_at).slice(0, 16)}`).join("\n") || "aucune"}`,
+    `Missions du robot :\n${(missions ?? []).map((m) => `- id ${m.id} · ${m.titre} · statut ${m.statut}${notePause(m)}${m.reglee ? " (déjà réglée par l'opticien)" : ""} · maj ${String(m.updated_at ?? m.created_at).slice(0, 16)}`).join("\n") || "aucune"}`,
     blocMoyensMissions(moyens, accesNommes, (piecesMissions ?? []) as PieceNommee[]),
     `Tâches à faire :\n${(taches ?? []).map((t) => `- [${t.type}] ${t.titre}${t.detail ? ` — ${String(t.detail).slice(0, 600)}` : ""}`).join("\n") || "aucune"}`,
     `Documents joints : ${(docs ?? []).map((x) => x.nom).join(", ") || "aucun"}`,
