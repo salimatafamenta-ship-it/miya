@@ -42,7 +42,7 @@ export function ChampVente({ id, forme = "champ", libelle, aide, habitude, class
   const classes = (base: string) => [base, className].filter(Boolean).join(" ");
   if (forme === "groupe") {
     return (
-      <fieldset className={classes("vente-champ vente-groupe")} data-champ={id}>
+      <fieldset className={classes("vente-champ vente-groupe")} data-champ={id} data-libelle={titre}>
         <legend className="vente-libelle">{titre}{marque}</legend>
         {texteAide && <p className="vente-aide">{texteAide}</p>}
         {children}
@@ -51,7 +51,7 @@ export function ChampVente({ id, forme = "champ", libelle, aide, habitude, class
   }
   if (forme === "case") {
     return (
-      <label className={classes("vente-case vente-champ")} data-champ={id}>
+      <label className={classes("vente-case vente-champ")} data-champ={id} data-libelle={titre}>
         {children}
         <span><strong>{titre}</strong>{texteAide && <small>{texteAide}</small>}</span>
         {marque}
@@ -59,7 +59,7 @@ export function ChampVente({ id, forme = "champ", libelle, aide, habitude, class
     );
   }
   return (
-    <label className={classes("vente-champ")} data-champ={id}>
+    <label className={classes("vente-champ")} data-champ={id} data-libelle={titre}>
       <span className="vente-libelle">{titre}{marque}</span>
       {children}
       {texteAide && <small className="vente-aide">{texteAide}</small>}

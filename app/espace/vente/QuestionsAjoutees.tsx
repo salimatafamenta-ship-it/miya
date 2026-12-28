@@ -29,7 +29,7 @@ export function ChampAjoute({ q, valeur, modifier }: { q: QuestionVente; valeur?
 
   if (q.type === "multi") {
     return (
-      <fieldset className={classe(q, "vente-champ vente-groupe")} data-champ={q.id}>
+      <fieldset className={classe(q, "vente-champ vente-groupe")} data-champ={q.id} data-libelle={q.label}>
         <legend className="vente-libelle">{q.label}</legend>
         {q.aide && <p className="vente-aide">{q.aide}</p>}
         <div className="vente-cases">
@@ -56,7 +56,7 @@ export function ChampAjoute({ q, valeur, modifier }: { q: QuestionVente; valeur?
       : <input name={nom} required={requis} autoComplete="off" maxLength={BORNES_REPONSE.texte} {...attributs}
         type={q.type === "date" ? "date" : "text"} inputMode={q.type === "nombre" ? "decimal" : undefined} />;
   return (
-    <label className={classe(q, "vente-champ")} data-champ={q.id}>
+    <label className={classe(q, "vente-champ")} data-champ={q.id} data-libelle={q.label}>
       <span className="vente-libelle">{q.label}</span>
       {champ}
       {q.aide && <small className="vente-aide">{q.aide}</small>}

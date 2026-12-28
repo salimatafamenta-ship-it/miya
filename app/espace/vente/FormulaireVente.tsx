@@ -2,21 +2,26 @@
 
 import { ArrowLeftRight, Check, ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
 import Link from "next/link";
-import { Fragment, isValidElement, useActionState, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { unstable_rethrow } from "next/navigation";
+import { Fragment, isValidElement, useActionState, useEffect, useRef, useState, type ChangeEvent, type MouseEvent, type ReactNode } from "react";
 import { CAS_PARTICULIERS, raccourciVente, reglagesDuChoix, type ChoixPropose } from "@/lib/departs";
 import { cleExigence, DOCS_DEPART, INFOS_DEPART, niveauxDemandes, type NiveauDemande } from "@/lib/points-depart";
 import {
   CHOIX_ARTICLES, CHOIX_VISITE, CLASSEMENTS, COULEURS_TRANSITION, COUVERTURES, DEBUTS, DEVIS_SIGNE, EQUIPEMENTS_DETAIL, EQUIPEMENTS_VENTE,
   ETATS_DEVIS, PRIORITES, QUI_FAIT, RESPONSABLES_VERRES, SUITES_APRES_ACCORD, TYPES_OPTIQUES, TYPES_PIECE_VENTE,
-  CONDITIONS_VENTE, pieceRangee, type ChoixVente,
+  CONDITIONS_VENTE, type ChoixVente,
 } from "@/lib/vente";
 import { libelleClassement, type HabitudesVente, type OrganismesVente } from "@/lib/vente-habitudes";
 import {
   CHAMPS_VENTE, existantDuChoix, pagesVisibles, RUBRIQUES_VENTE, rubriqueDePage, typePieceDevine, type IdChamp, type IdPage,
 } from "@/lib/vente-formulaire";
+import {
+  envoiTropLourd, messageChampBloquant, messageDocumentsManquants, messageEchecEnvoi, messageTropLourd, poidsEnvoi, raisonChampInvalide,
+  typesPiecesEnvoyees,
+} from "@/lib/envoi-formulaire";
 import { titreRubrique, type VenteReglee } from "@/lib/formulaire-vente";
 import { aCompleter, CHAMPS_CONVERSATION, nomDEnvoi, organismeDuClient, type IdLu } from "@/lib/vente-conversation";
-import { PiecesJointes } from "@/components/PiecesJointes";
+import { alleger, PiecesJointes } from "@/components/PiecesJointes";
 import { ChoixMutuelle } from "@/components/ChoixMutuelle";
 import { aideAccesMutuelle, mutuelleDeLaListe } from "@/lib/mutuelles-liste";
 import { lancerVente, type EtatVente } from "../actions";
@@ -75,10 +80,35 @@ function lire(form: HTMLFormElement) {
     if (k.startsWith("ajout:") && x.trim()) (ajouts[k.slice(6)] ??= []).push(x);
     if (!(k in v)) v[k] = x;
   }
-  // Le type de chaque pièce déposée, rangé comme le serveur le range (« Ordonnance lunettes » compte pour « Ordonnance »)
-  const types = f.getAll("pieces_type").map(String);
-  const typesPieces = f.getAll("pieces").flatMap((x, i) => (typeof x !== "string" && x.size > 0 ? [pieceRangee(types[i] || "Autre").type] : []));
-  return { v, pieces, typesPieces, ajouts };
+  // Le type de chaque pièce déposée, rangé comme le serveur le range (« Ordonnance lunettes » compte pour « Ordonnance »,
+  // y compris celle déposée dans son propre champ pour des lunettes avec lentilles)
+  const typesPieces = typesPiecesEnvoyees(f);
+  // Ce que pèse l'envoi : au-delà de la limite de l'hébergeur, rien n'arriverait à Miya
+  const poids = poidsEnvoi(f);
+  return { v, pieces, typesPieces, ajouts, poids };
+}
+
+/** Ce qui empêche l'envoi : le message, la sous-page où le corriger, et le champ à montrer. */
+type Blocage = { texte: string; page: IdPage; element: HTMLElement | null };
+const PAGE_BOUTONS: IdPage = "recapitulatif.lancement";
+
+/** Un champ du formulaire qui ne passe pas les contrôles du navigateur (requis vide, date incomplète…). */
+function premierInvalide(f: HTMLFormElement) {
+  return Array.from(f.elements).find((el): el is HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement =>
+    (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) && !el.checkValidity());
+}
+/** Le libellé affiché du champ (habillage commun, question ajoutée, ou son étiquette). */
+function libelleAffiche(el: HTMLElement): string {
+  const porte = el.closest<HTMLElement>("[data-libelle]")?.dataset.libelle;
+  if (porte) return porte;
+  const etiquette = (el as HTMLInputElement).labels?.[0]?.textContent ?? el.getAttribute("aria-label") ?? "";
+  return etiquette.trim().replace(/\s+/g, " ");
+}
+/** Encadre le champ à corriger (et retire l'encadré précédent du formulaire ; sans champ, retire seulement). */
+function signaler(f: HTMLFormElement, el: HTMLElement | null) {
+  f.querySelectorAll("[data-a-corriger]").forEach((x) => x.removeAttribute("data-a-corriger"));
+  const zone = el?.closest<HTMLElement>("[data-libelle]") ?? el?.closest<HTMLElement>("label, fieldset");
+  zone?.setAttribute("data-a-corriger", "");
 }
 
 /**
@@ -89,7 +119,17 @@ function lire(form: HTMLFormElement) {
 export function FormulaireVente({ donnees, prerempli = null }: { donnees: DonneesVente; prerempli?: PreremplissageVente | null }) {
   const { idVente, departs, habitudes: h, organismes: o, apercu = false, dossier = null } = donnees;
   const reglee = useVenteReglee();
-  const [etat, action, pending] = useActionState<EtatVente, FormData>(lancerVente, null);
+  // L'action, protégée : un envoi refusé avant d'arriver à Miya (documents trop lourds pour l'hébergeur, connexion
+  // coupée, délai dépassé) devient un message sous les boutons, jamais une page d'erreur. La redirection d'un envoi
+  // réussi (vers la mission ou le dossier) passe telle quelle.
+  const [etat, action, pending] = useActionState<EtatVente, FormData>(async (avant, envoi) => {
+    try {
+      return await lancerVente(avant, envoi);
+    } catch (e) {
+      unstable_rethrow(e);
+      return { erreur: messageEchecEnvoi(e, poidsEnvoi(envoi)) };
+    }
+  }, null);
   const form = useRef<HTMLFormElement>(null);
   // Valeurs de départ de la conversation (vides sans conversation : le formulaire d'origine)
   // « Changer de tâche » : ce que le dossier sait déjà sert de valeurs de départ, comme une conversation (sans « Lu par Miya »)
@@ -105,6 +145,8 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
   // confier, tant que l'opticien ne l'a pas choisie lui-même dans « Où en est le dossier ? »
   const [choisiParOpticien, setChoisiParOpticien] = useState(false);
   const [tacheConfirmee, setTacheConfirmee] = useState(false);
+  // La case « C'est bien cette tâche » juste au-dessus des boutons (la même valeur que celle du haut du récapitulatif)
+  const caseConfirmer = useRef<HTMLInputElement>(null);
   // « Changer de tâche » : la réponse enregistrée à « La commande est-elle déjà partie ? » (choix 5), sinon « Je ne sais pas »
   const [commandePartie, setCommandePartie] = useState((choixLu || donnees.choixInitial) === "commande" ? lu.commande_partie ?? "" : "");
   const [type, setType] = useState<string>(lu.type ?? "Lunettes");
@@ -123,19 +165,37 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
   const selectPlateforme2 = useRef<HTMLSelectElement>(null);
   const [responsable, setResponsable] = useState<string>(lu.responsable_verres ?? h.responsable);
   const [transition, setTransition] = useState(lu.transition ?? "Non");
-  const [instant, setInstant] = useState<ReturnType<typeof lire>>({ v: {}, pieces: 0, typesPieces: [], ajouts: {} });
+  const [instant, setInstant] = useState<ReturnType<typeof lire>>({ v: {}, pieces: 0, typesPieces: [], ajouts: {}, poids: 0 });
+  // Ce qui a empêché le dernier clic sur un bouton d'envoi : affiché en haut de la sous-page ouverte, ou juste
+  // au-dessus des boutons dans le récapitulatif ; il disparaît dès que c'est corrigé
+  const [alerte, setAlerte] = useState<{ texte: string; mode: string; bouton: string } | null>(null);
   const relire = () => { if (form.current) setInstant(lire(form.current)); };
+  /** « Ordonnance lunettes » et « Ordonnance lentilles » : une photo est allégée comme les autres pièces. */
+  async function allegerOrdonnance(e: ChangeEvent<HTMLInputElement>) {
+    const champ = e.currentTarget;
+    const fichier = champ.files?.[0];
+    if (fichier) {
+      const leger = await alleger(fichier);
+      if (leger !== fichier && champ.files?.[0] === fichier) {
+        const dt = new DataTransfer();
+        dt.items.add(leger);
+        champ.files = dt.files;
+      }
+    }
+    relire();
+  }
   useEffect(relire, [page, choix, type, couverture, responsable, plateforme, deuxieme]);
   const v = instant.v;
   // Après une réponse du serveur (une erreur à corriger), React vide le formulaire : la saisie est gardée, sinon un nouvel
   // envoi enregistrerait une fiche presque vide (et, pour « Changer de tâche », l'écrirait dans le dossier). Écouteur du
   // navigateur : React ignore ses propres gestionnaires pendant qu'il applique ce changement.
+  // Écouté avant les autres (phase de capture) : les pièces jointes voient que la remise à zéro est annulée et restent.
   useEffect(() => {
     const f = form.current;
     if (!f) return;
     const garder = (e: Event) => e.preventDefault();
-    f.addEventListener("reset", garder);
-    return () => f.removeEventListener("reset", garder);
+    f.addEventListener("reset", garder, true);
+    return () => f.removeEventListener("reset", garder, true);
   }, []);
 
   // Conversation : les champs non pilotés reçoivent leur valeur une fois, à l'ouverture ; les pièces du client rejoignent
@@ -286,27 +346,78 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
     setAvecLentilles(false);
     aller("documents.pieces");
   }
-  /** Avant l'envoi : un champ obligatoire d'une autre sous-page y ramène, au lieu d'un refus silencieux du navigateur. */
+  /** « 5. Après l'accord › 5.2 Facturation et suite » : la sous-page comme l'opticien la voit (numéros et titres affichés). */
+  function nomDePage(p: IdPage): string {
+    const r = rubriqueDePage(p);
+    if (r.numero === 0) return r.titre;
+    const visibles = r.pages.filter((x) => pages.includes(x.id));
+    const i = visibles.findIndex((x) => x.id === p);
+    const sous = visibles.length > 1 && i >= 0 ? ` › ${r.numero}.${i + 1} ${reglee?.pages[p]?.titre ?? visibles[i].titre}` : "";
+    return `${r.numero}. ${titreRubrique(reglee, r.numero)}${sous}`;
+  }
+  /**
+   * Ce qui empêche l'envoi par ce bouton, dans l'ordre où l'opticien le corrige : la tâche choisie par Miya à confirmer,
+   * un champ requis vide ou mal rempli (sur n'importe quelle sous-page), une pièce exigée par le point de départ,
+   * des documents trop lourds pour l'hébergeur. Rien : l'envoi part. Aucune règle n'est ajoutée ici : ce sont les
+   * contrôles du navigateur, du point de départ et de l'hébergeur, dits en clair au lieu d'un clic sans effet.
+   */
+  function blocage(f: HTMLFormElement, mode: string, bouton: string): Blocage | null {
+    const retour = (p: IdPage) => (p === PAGE_BOUTONS ? null : nomDePage(PAGE_BOUTONS));
+    if (aConfirmer && mode !== "brouillon") {
+      return { page: PAGE_BOUTONS, element: caseConfirmer.current,
+        texte: `Miya a choisi la tâche « ${choisi ? `${choisi.numero}. ${choisi.label}` : ""} » d’après votre message : confirmez-la en cochant « C’est bien cette tâche » ci-dessous (ou choisissez-en une autre avec « Changer »), puis cliquez de nouveau sur « ${bouton} ».` };
+    }
+    const invalide = premierInvalide(f);
+    if (invalide) {
+      const p = (invalide.closest<HTMLElement>("[data-page]")?.dataset.page as IdPage | undefined) ?? page;
+      return { page: p, element: invalide, texte: messageChampBloquant({
+        libelle: libelleAffiche(invalide), ou: nomDePage(p), manque: invalide.validity.valueMissing,
+        raison: raisonChampInvalide(invalide.validity, invalide.type, invalide.validationMessage), bouton, retour: retour(p),
+      }) };
+    }
+    const etat = lire(f);
+    const docs = demandes.filter((n) => n.genre === "document" && n.requis && pieceDuVente(n.nom) && !dejaLa(n.nom, etat.typesPieces)).map((n) => n.nom);
+    if (docs.length) return { page: "documents.pieces", element: null, texte: messageDocumentsManquants(docs, nomDePage("documents.pieces"), bouton) };
+    if (envoiTropLourd(etat.poids)) return { page: "documents.pieces", element: null, texte: messageTropLourd(etat.poids) };
+    return null;
+  }
+  /** Avant l'envoi : ce qui bloque est dit en clair, et la sous-page où le corriger s'ouvre, le champ encadré. */
   function verifier(e: MouseEvent<HTMLButtonElement>) {
     const f = e.currentTarget.form;
     if (!f) return;
-    const invalide = Array.from(f.elements).find((el): el is HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement =>
-      (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) && !el.checkValidity());
-    if (!invalide) {
-      // Une pièce exigée par le point de départ manque : la page des documents la montre, rien n'est envoyé
-      const etat = lire(f);
-      if (demandes.some((n) => n.genre === "document" && n.requis && pieceDuVente(n.nom) && !dejaLa(n.nom, etat.typesPieces))) {
-        e.preventDefault();
-        setInstant(etat);
-        aller("documents.pieces");
-      }
-      return;
-    }
+    const bouton = (e.currentTarget.textContent ?? "").trim();
+    const b = blocage(f, e.currentTarget.value, bouton);
+    if (!b) { setAlerte(null); signaler(f, null); return; }
     e.preventDefault();
-    const p = invalide.closest<HTMLElement>("[data-page]")?.dataset.page as IdPage | undefined;
-    if (p) setPage(p);
-    setTimeout(() => invalide.reportValidity(), 50);
+    setInstant(lire(f));
+    setAlerte({ texte: b.texte, mode: e.currentTarget.value, bouton });
+    if (b.page !== page) aller(b.page);
+    const el = b.element;
+    signaler(f, el);
+    // Une fois la sous-page affichée : le champ reçoit le curseur et reste visible, avec la bulle du navigateur
+    setTimeout(() => {
+      const cible = el ?? document.getElementById("vente-alerte");
+      if (!cible) return;
+      el?.focus({ preventScroll: true });
+      const r = cible.getBoundingClientRect();
+      if (r.top < 0 || r.bottom > window.innerHeight) cible.scrollIntoView({ block: "center" });
+      if (el && "reportValidity" in el) (el as HTMLInputElement).reportValidity();
+    }, 80);
   }
+  // Une alerte affichée suit la saisie : elle change si un autre point bloque encore, et disparaît une fois tout corrigé
+  useEffect(() => {
+    const f = form.current;
+    if (!alerte || !f) return;
+    const b = blocage(f, alerte.mode, alerte.bouton);
+    if (!b) { setAlerte(null); signaler(f, null); return; }
+    if (b.texte !== alerte.texte) { setAlerte({ ...alerte, texte: b.texte }); signaler(f, b.element); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [instant, tacheConfirmee, choix, choisiParOpticien]);
+  // Une erreur renvoyée par le serveur : visible juste au-dessus des boutons, même après un long envoi
+  const erreurServeur = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (etat?.erreur) erreurServeur.current?.scrollIntoView({ block: "nearest" });
+  }, [etat]);
 
   const optionsPlateformes = (aucune: string) => {
     const miennes = o.plateformes.filter((p) => p.duMagasin), autres = o.plateformes.filter((p) => !p.duMagasin);
@@ -370,6 +481,7 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
             </div>}
             {intro && <p className="vente-aide">{intro}</p>}
           </header>
+          {alerte && page !== PAGE_BOUTONS && <p className="error vente-alerte" role="alert" id="vente-alerte">{alerte.texte}</p>}
 
           {section("depart.choix", <>
             <ChampVente id="depart.choix" forme="groupe" libelle="Choisissez le point de départ">
@@ -404,10 +516,10 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
                 </li>)}
               </ul>
               {demandes.filter((n) => n.genre === "information" && !INFOS_DEPART.some((x) => x === n.nom)).map((n) =>
-                <label key={`i:${n.nom}`} className="vente-champ"><span className="vente-libelle">{n.nom}</span>
+                <label key={`i:${n.nom}`} className="vente-champ" data-libelle={n.nom}><span className="vente-libelle">{n.nom}</span>
                   <input name={cleExigence("information", n.nom)} required={n.requis} maxLength={1000} autoComplete="off" /></label>)}
               {demandes.filter((n) => n.genre === "document" && !pieceDuVente(n.nom)).map((n) =>
-                <label key={`d:${n.nom}`} className="vente-champ"><span className="vente-libelle">{n.nom}</span>
+                <label key={`d:${n.nom}`} className="vente-champ" data-libelle={n.nom}><span className="vente-libelle">{n.nom}</span>
                   <input type="file" name={cleExigence("document", n.nom)} required={n.requis} accept="image/*,application/pdf" /></label>)}
             </ChampVente>}
             <ChampVente id="depart.cas_particuliers" forme="groupe">
@@ -425,7 +537,7 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
 
           {section("documents.pieces", <>
             <ChampVente id="documents.pieces" forme="groupe">
-              <PiecesJointes name="pieces" texte="Ordonnance, carte de mutuelle, devis, accord…" types={TYPES_PIECE_VENTE} deviner={devinerPiece} />
+              <PiecesJointes name="pieces" texte="Ordonnance, carte de mutuelle, devis, accord…" types={TYPES_PIECE_VENTE} deviner={devinerPiece} changer={relire} />
             </ChampVente>
             {dossier && <p className="vente-aide vente-pieces-dossier">{dossier.pieces.length
               ? <>Déjà dans le dossier ({dossier.pieces.length}) : {dossier.pieces.join(" ; ")}. Elles restent : déposez seulement les nouvelles pièces.</>
@@ -434,9 +546,11 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
               <strong>Demandé pour ce point de départ :</strong> {docsManquants.map((d) => `« ${d} »`).join(", ")}. Déposez la pièce et choisissez ce type dans la liste.
             </p>}
             {lunettes && avecLentilles && <Rangee className="champs-2">
-              <ChampVente id="documents.ordonnance_lunettes"><input type="file" name="ordonnance_lunettes" accept="image/*,application/pdf" /></ChampVente>
-              <ChampVente id="documents.ordonnance_lentilles"><input type="file" name="ordonnance_lentilles" accept="image/*,application/pdf" /></ChampVente>
+              <ChampVente id="documents.ordonnance_lunettes"><input type="file" name="ordonnance_lunettes" accept="image/*,application/pdf" onChange={allegerOrdonnance} /></ChampVente>
+              <ChampVente id="documents.ordonnance_lentilles"><input type="file" name="ordonnance_lentilles" accept="image/*,application/pdf" onChange={allegerOrdonnance} /></ChampVente>
             </Rangee>}
+            {/* Toutes les pièces de la vente comptées ensemble (les deux ordonnances ci-dessus comprises) */}
+            {!alerte && envoiTropLourd(instant.poids) && <p className="error" role="alert">{messageTropLourd(instant.poids)}</p>}
             <p className="vente-aide">L’ordonnance sert à Miya puis est rangée dans les scans de votre logiciel ; elle n’est pas gardée dans Miya (5 jours au plus si elle n’a pas pu être scannée).</p>
           </>)}
 
@@ -718,25 +832,32 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
               <textarea name="notes" rows={3} maxLength={2000} placeholder="Particularités, souhaits du client…" required={requise("notes")} />
             </ChampVente>
             {ajouts("recapitulatif.lancement")}
-            {etat?.erreur && <p className="error" role="alert">{etat.erreur}</p>}
+            {etat?.erreur && !alerte && <p ref={erreurServeur} className="error" role="alert">{etat.erreur}</p>}
+            {alerte && page === PAGE_BOUTONS && <p className="error vente-alerte" role="alert" id="vente-alerte">{alerte.texte}</p>}
             {apercu && <p className="vente-garde" role="status"><strong>Aperçu :</strong> rien n’est enregistré ni envoyé depuis cette page.</p>}
             <ChampVente id="lancement.mode" forme="groupe">
-              {aConfirmer && <p className="vente-garde" role="status">Cochez « C’est bien cette tâche » pour préparer ou confier la vente à Miya. « Enregistrer en brouillon » reste possible.</p>}
+              {parMiya && <div className="vente-garde vente-confirmer" role="status" data-libelle="C’est bien cette tâche">
+                {aConfirmer && <p>Cochez « C’est bien cette tâche » pour préparer ou confier la vente à Miya. « Enregistrer en brouillon » reste possible.</p>}
+                <label className="case">
+                  <input ref={caseConfirmer} type="checkbox" checked={tacheConfirmee} onChange={(e) => setTacheConfirmee(e.target.checked)} />
+                  C’est bien cette tâche : « {choisi ? `${choisi.numero}. ${choisi.label}` : ""} »
+                </label>
+              </div>}
               <div className="vente-boutons">
                 <div className="vente-bouton">
                   <button type="submit" name="mode" value="brouillon" className="btn secondaire" disabled={pending || apercu} onClick={verifier}>Enregistrer en brouillon</button>
                   <small>{dossier ? "Le dossier est mis à jour, rien n’est lancé." : "Le dossier est créé, rien n’est lancé."}</small>
                 </div>
                 <div className="vente-bouton">
-                  <button type="submit" name="mode" value="preparer" className="btn secondaire" disabled={pending || apercu || aConfirmer} onClick={verifier}>Préparer sans envoyer</button>
+                  <button type="submit" name="mode" value="preparer" className="btn secondaire" disabled={pending || apercu} onClick={verifier}>Préparer sans envoyer</button>
                   <small>Miya prépare tout, sans transmission, commande ni facture.</small>
                 </div>
                 <div className="vente-bouton">
-                  <button type="submit" name="mode" value="confier" className="btn primaire" disabled={pending || apercu || aConfirmer} onClick={verifier}>Confier à Miya</button>
+                  <button type="submit" name="mode" value="confier" className="btn primaire" disabled={pending || apercu} onClick={verifier}>Confier à Miya</button>
                   <small>Miya lance la mission, dans les limites de vos autorisations.</small>
                 </div>
                 <div className="vente-bouton">
-                  <button type="submit" name="mode" value="confier_suivant" className="btn primaire" disabled={pending || apercu || aConfirmer} onClick={verifier}>Confier à Miya et créer le dossier suivant</button>
+                  <button type="submit" name="mode" value="confier_suivant" className="btn primaire" disabled={pending || apercu} onClick={verifier}>Confier à Miya et créer le dossier suivant</button>
                   <small>Puis un formulaire vierge : seules les habitudes du magasin sont reprises.</small>
                 </div>
               </div>
