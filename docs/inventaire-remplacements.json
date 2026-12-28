@@ -147,5 +147,9 @@
   "actions:majChamps": {
     "par": "enregistrerChampsDossier",
     "raison": "Fiche complète : les champs du dossier se corrigent par rubrique ; seuls les champs changés partent, avec vérification des types."
+  },
+  "actions:ajouterDocumentsDossier": {
+    "par": "ajouterDocumentsAuDossier",
+    "raison": "« Ajouter au dossier » passe par AjoutDocuments, qui envoie à part les scans lourds ; l'action appelle toujours ajouterDocumentsDossier côté serveur."
   }
 }
