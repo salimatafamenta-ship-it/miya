@@ -2,7 +2,7 @@
 
 import { LoaderCircle, Plus, Upload, X } from "lucide-react";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ANTIREFLETS, COULEURS_TRANSITION, COUVERTURES, RESPONSABLES_VERRES, TYPES_PIECE_VENTE, lireVente } from "@/lib/vente";
 import { bilanLot, controlerLot, EQUIPEMENTS_LOT, formulaireDeLigne, lignesAEnvoyer, MAX_LIGNES_LOT, type ExigencesLigne, type LigneLot, type ResultatLigne } from "@/lib/vente-lot";
 import { reglagesDuChoix } from "@/lib/departs";
@@ -10,7 +10,9 @@ import { exigencesPoints, facultativesPoints } from "@/lib/points-depart";
 import { typePieceDevine } from "@/lib/vente-formulaire";
 import { ChoixMutuelle } from "@/components/ChoixMutuelle";
 import { alleger } from "@/components/PiecesJointes";
-import { envoiTropLourd, messageEchecEnvoi, messageTropLourd, poidsEnvoi } from "@/lib/envoi-formulaire";
+import { poidsEnvoi } from "@/lib/envoi-formulaire";
+import { envoyerLesLourdsAPart, messageApresEchec } from "@/lib/envoi-navigateur";
+import { LienReconnexion } from "@/components/LienReconnexion";
 import { mutuelleDeLaListe } from "@/lib/mutuelles-liste";
 import { pagesDeLaVente, questionsDuLot, questionsSansReponse, questionVisible } from "@/lib/formulaire-vente";
 import { lancerVente } from "../actions";
@@ -48,6 +50,9 @@ export function PlusieursDossiers({ donnees, initial = null }: { donnees: Donnee
   // Un clic sur un bouton d'envoi alors que rien ne peut partir : ce qui manque est dit sous les boutons (au lieu de
   // boutons grisés sans explication), et suit la saisie jusqu'à ce que ce soit corrigé
   const [clicBloque, setClicBloque] = useState(false);
+  // La page est prête une fois chargée dans le navigateur : avant, les boutons restent grisés (un clic ne ferait rien)
+  const [pret, setPret] = useState(false);
+  useEffect(() => setPret(true), []);
   const [choix, setChoix] = useState(() => (!initial ? "pec" : departs.some((d) => d.id === initial.choix && d.disponible) ? initial.choix : ""));
   const [commandePartie, setCommandePartie] = useState("");
   const [couverture, setCouverture] = useState<string>(h.couverture);
@@ -146,17 +151,19 @@ export function PlusieursDossiers({ donnees, initial = null }: { donnees: Donnee
         setEnCours(ligne.id);
         let r: ResultatLigne;
         const formulaire = formulaireDeLigne(commun, { ...ligne, ajouts: ajoutsEnvoyes(ligne) }, lot);
-        const poids = poidsEnvoi(formulaire);
-        if (envoiTropLourd(poids)) {
-          // Trop lourd pour l'hébergeur : la ligne ne part pas (elle serait refusée avant d'arriver à Miya) et le dit
-          r = { numero: ligne.numero, venteId: ligne.id, etat: "erreur", message: messageTropLourd(poids) };
-        } else {
-          try {
-            const rep = await lancerVente(null, formulaire);
+        let poids = poidsEnvoi(formulaire);
+        try {
+          // Trop lourd pour l'hébergeur : les pièces les plus lourdes de la ligne partent d'abord à part (lib/envoi-direct.ts)
+          const pret = await envoyerLesLourdsAPart(formulaire);
+          if ("erreur" in pret) {
+            r = { numero: ligne.numero, venteId: ligne.id, etat: "erreur", message: pret.erreur };
+          } else {
+            poids = poidsEnvoi(pret.formulaire);
+            const rep = await lancerVente(null, pret.formulaire);
             r = rep?.ligne ?? { numero: ligne.numero, venteId: ligne.id, etat: "erreur", message: rep?.erreur ?? "Réponse inattendue : renvoyez cette ligne." };
-          } catch (e) {
-            r = { numero: ligne.numero, venteId: ligne.id, etat: "erreur", message: messageEchecEnvoi(e, poids) };
           }
+        } catch (e) {
+          r = { numero: ligne.numero, venteId: ligne.id, etat: "erreur", message: await messageApresEchec(e, poids) };
         }
         setResultats((avant) => ({ ...avant, [ligne.id]: r }));
       }
@@ -317,7 +324,7 @@ export function PlusieursDossiers({ donnees, initial = null }: { donnees: Donnee
                     <Link href={`/espace/dossiers/${r.dossierId}`} className="link">Voir le dossier</Link>
                     {r.missionId && <Link href={`/espace/missions/${r.missionId}`} className="link">Voir la mission</Link>}
                   </>
-                  : r?.etat === "erreur" ? <><span className="chip danger">À reprendre</span><span className="vente-aide">{r.message}</span></>
+                  : r?.etat === "erreur" ? <><span className="chip danger">À reprendre</span><span className="vente-aide">{r.message}<LienReconnexion texte={r.message} /></span></>
                   : e?.etat === "pret" ? <span className="chip succes">Prêt</span>
                   : <><span className="chip attention">{e?.etat === "a_verifier" ? "À vérifier" : "À compléter"}</span><span className="vente-aide">{e?.motifs.join(" ; ")}</span></>}
                 {!cree && !enCours && lignes.length > 1 && <button type="button" className="secondary petit" onClick={() => setLignes((x) => x.filter((y) => y.id !== l.id))}>Retirer la ligne</button>}
@@ -332,8 +339,9 @@ export function PlusieursDossiers({ donnees, initial = null }: { donnees: Donnee
         <ChampVente id="lot.mode" forme="groupe" aide="Seules les lignes prêtes partent, chacune avec son propre dossier. Les autres attendent leurs précisions sans retenir le lot. Renvoyer ne recrée jamais un dossier déjà créé.">
           {clicBloque && blocageLot && <p className="error" role="alert">{blocageLot}</p>}
           <div className="vente-boutons vente-boutons-3">
-            {MODES_LOT.map((m) => <button key={m.id} type="button" className={`btn ${m.classe}`} disabled={!!enCours || apercu} onClick={() => cliquer(m.id)}>{m.label}</button>)}
+            {MODES_LOT.map((m) => <button key={m.id} type="button" className={`btn ${m.classe}`} disabled={!!enCours || apercu || !pret} onClick={() => cliquer(m.id)}>{m.label}</button>)}
           </div>
+          {!pret && !apercu && <p className="vente-aide" role="status">La page se prépare : les boutons seront disponibles dans un instant. Si cela dure, rechargez la page.</p>}
           {clicBloque && blocageLot ? null : <>
             {manqueCommun.length > 0 && <p className="vente-aide" role="status">Avant d’envoyer, dans les réglages communs : {manqueCommun.join(" ; ")}.</p>}
             {!manqueCommun.length && prets === 0 && aReprendre && !enCours && <p className="vente-aide" role="status">Aucune ligne n’est prête à partir : chaque ligne dit ce qui lui manque.</p>}

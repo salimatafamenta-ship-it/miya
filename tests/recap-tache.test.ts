@@ -39,7 +39,8 @@ test("écran : la tâche en premier, « Changer », la case et les boutons reten
   assert.match(recap, /C’est bien cette tâche/);
   // Brouillon toujours possible ; préparer et confier retenus tant que la tâche n'est pas confirmée. Les boutons ne sont plus
   // grisés pour autant : le clic dit quoi faire et amène à la case, posée aussi juste au-dessus des boutons.
-  for (const m of ["brouillon", "preparer", "confier", "confier_suivant"]) assert.match(recap, new RegExp(`value="${m}" className="btn \\w+" disabled=\\{pending \\|\\| apercu\\} onClick=\\{verifier\\}`), m);
+  // Grisés seulement le temps que la page se prépare dans le navigateur (avant, un clic ne ferait rien)
+  for (const m of ["brouillon", "preparer", "confier", "confier_suivant"]) assert.match(recap, new RegExp(`value="${m}" className="btn \\w+" disabled=\\{!pret \\|\\| pending \\|\\| apercu\\} onClick=\\{verifier\\}`), m);
   assert.match(ecran, /if \(aConfirmer && mode !== "brouillon"\) \{/);
   assert.match(recap, /className="vente-garde vente-confirmer"[^>]*data-libelle="C’est bien cette tâche"/);
   assert.match(recap, /ref=\{caseConfirmer\} type="checkbox" checked=\{tacheConfirmee\} onChange=\{\(e\) => setTacheConfirmee\(e\.target\.checked\)\}/);

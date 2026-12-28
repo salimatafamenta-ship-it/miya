@@ -3,7 +3,8 @@ import { FileText, Upload, X } from "lucide-react";
 
 import { useEffect, useRef, useState } from "react";
 import { typeProposePourFichier, type TypePieceDossier } from "@/lib/nom-document";
-import { LIMITE_ENVOI } from "@/lib/envoi-formulaire";
+import { LIMITE_ENVOI, tailleEnClair } from "@/lib/envoi-formulaire";
+import { LIMITE_DOCUMENT } from "@/lib/envoi-direct";
 
 // « Facture » : une facture ajoutée dans l'onglet Documents reste reconnue comme la facture (nom et genre « facture »)
 export const TYPES_PIECE = ["Ordonnance", "Carte mutuelle", "Attestation Vitale", "Devis signé", "Accord PEC", "Facture", "Autre"] as const satisfies readonly TypePieceDossier[];
@@ -44,12 +45,14 @@ const typeParDefaut = (nom: string, dejaOrdonnance: boolean): string => typeProp
  * Pièces jointes à ajouter en plusieurs fois : aperçu, type de chaque pièce, retrait avant l'envoi.
  * Les fichiers partent dans le champ `name`, leurs types dans `${name}_type` (même ordre).
  */
-export function PiecesJointes({ name, texte = "Ordonnance, carte mutuelle, devis signé…", sansType = false, types = TYPES_PIECE, deviner = typeParDefaut, changer }: {
+export function PiecesJointes({ name, texte = "Ordonnance, carte mutuelle, devis signé…", sansType = false, types = TYPES_PIECE, deviner = typeParDefaut, changer, envoiAPart = false }: {
   name: string; texte?: string; /** Pas de type par pièce (ex. captures pour un ticket) */ sansType?: boolean;
   /** Types proposés pour chaque pièce (Nouvelle vente propose sa propre liste) et type deviné d'après le nom du fichier. */
   types?: readonly string[]; deviner?: (nom: string, dejaOrdonnance: boolean) => string;
   /** Appelé quand la liste des fichiers du formulaire change (Nouvelle vente : résumé et poids de l'envoi à jour). */
   changer?: () => void;
+  /** L'écran envoie à part les documents trop lourds pour un seul envoi (lib/envoi-direct.ts) : seul un document de plus de 20 Mo bloque. */
+  envoiAPart?: boolean;
 }) {
   const [pieces, setPieces] = useState<Piece[]>([]);
   const [survol, setSurvol] = useState(false);
@@ -151,12 +154,19 @@ export function PiecesJointes({ name, texte = "Ordonnance, carte mutuelle, devis
           ))}
         </ul>
       )}
-      {!!pieces.length && (
+      {!!pieces.length && (envoiAPart ? (() => {
+        const enTrop = pieces.find((p) => p.fichier.size > LIMITE_DOCUMENT);
+        return <p className={enTrop ? "error" : "muted"}>
+          {pieces.length} document(s) · {taille(total)}
+          {enTrop ? ` — « ${enTrop.fichier.name} » dépasse ${tailleEnClair(LIMITE_DOCUMENT)} : remplacez-le par une version plus légère.`
+            : total > LIMITE ? " — les plus lourds partiront à part : l’envoi prendra quelques secondes de plus." : ""}
+        </p>;
+      })() : (
         <p className={total > LIMITE ? "error" : "muted"}>
           {pieces.length} document(s) · {taille(total)}
           {total > LIMITE ? " — trop lourd pour un seul envoi : retirez un PDF et ajoutez-le ensuite depuis le dossier." : ""}
         </p>
-      )}
+      ))}
     </div>
   );
 }

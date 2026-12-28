@@ -5,7 +5,8 @@ import { pieceRangee } from "./vente";
 
 /**
  * L'hébergeur du site refuse, avant même qu'il n'arrive à Miya, tout envoi de plus de 4,5 Mo environ : rien n'est lu
- * ni créé. Au-delà de 4 Mo, l'écran ne l'envoie pas et le dit (même seuil que les pièces jointes).
+ * ni créé. Au-delà de 4 Mo, les documents les plus lourds partent à part (lib/envoi-direct.ts), le reste du formulaire
+ * comme d'habitude (même seuil que l'allègement des photos).
  */
 export const LIMITE_ENVOI = 4 * 1024 * 1024;
 
@@ -26,15 +27,28 @@ export function tailleEnClair(octets: number): string {
   return `${Math.max(1, Math.round(octets / 1024))} Ko`;
 }
 
-/** Documents trop lourds pour un seul envoi : ce qu'ils pèsent, que rien n'est parti, et quoi faire. */
+/**
+ * Documents trop lourds pour un seul envoi, quand ils n'ont pas pu partir à part : ce qu'ils pèsent, que rien n'est
+ * parti, et quoi faire (la fiche du dossier envoie elle aussi à part les documents lourds).
+ */
 export function messageTropLourd(octets: number): string {
   return `Vos documents pèsent ${tailleEnClair(octets)} : c’est trop pour un seul envoi (${tailleEnClair(LIMITE_ENVOI)} au plus). `
-    + "Rien n’a été envoyé. Retirez un PDF ou une photo : vous pourrez l’ajouter ensuite depuis le dossier.";
+    + "Rien n’a été envoyé. Cliquez de nouveau sur le bouton ; si cela recommence, retirez le PDF le plus lourd et ajoutez-le ensuite "
+    + "depuis le dossier, onglet « Documents ».";
 }
 
 /** L'hébergeur a refusé l'envoi parce qu'il était trop lourd (le poids exact n'est pas connu de l'écran). */
 export const MESSAGE_REFUSE_TROP_LOURD =
-  "L’envoi a été refusé parce que les documents sont trop lourds : rien n’a été créé. Retirez un PDF ou une photo, puis cliquez de nouveau. Vous pourrez ajouter ce document ensuite depuis le dossier.";
+  "L’envoi a été refusé parce que les documents sont trop lourds : rien n’a été créé. Cliquez de nouveau sur le bouton ; si cela recommence, "
+  + "retirez le PDF le plus lourd et ajoutez-le ensuite depuis le dossier, onglet « Documents ».";
+
+/**
+ * La connexion à Miya a expiré pendant la saisie : le site a renvoyé l'envoi vers la page de connexion, rien n'est
+ * arrivé. Un nouveau clic échouerait pareil : il faut se reconnecter, sans quitter la page (la saisie y est gardée).
+ */
+export const MESSAGE_SESSION_EXPIREE =
+  "Votre connexion à Miya a expiré : rien n’a été envoyé. Votre saisie est gardée sur cette page. Cliquez sur « Se reconnecter » "
+  + "ci-dessous (un nouvel onglet s’ouvre), connectez-vous, puis revenez sur cet onglet et cliquez de nouveau sur le bouton.";
 
 /** Connexion coupée, serveur trop lent, mise à jour du site pendant la saisie. Un second envoi ne crée rien en double. */
 export const MESSAGE_ENVOI_INTERROMPU =

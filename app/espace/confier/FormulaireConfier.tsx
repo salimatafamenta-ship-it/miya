@@ -3,7 +3,9 @@
 import { useActionState, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { unstable_rethrow } from "next/navigation";
 import { Search } from "lucide-react";
-import { messageEchecEnvoi, raisonChampInvalide } from "@/lib/envoi-formulaire";
+import { raisonChampInvalide } from "@/lib/envoi-formulaire";
+import { messageApresEchec } from "@/lib/envoi-navigateur";
+import { LienReconnexion } from "@/components/LienReconnexion";
 import { confierTache, type EtatConfier } from "./actions";
 import { QuestionsAjouteesTache } from "./QuestionsAjoutees";
 import { PERIODES, PHRASE_A_FORMER, RESULTATS, RUBRIQUE_A_FORMER, SOURCES, TYPES_PERIMETRE, recapitulatif, tacheCorrespond, type Resultat } from "@/lib/tache-confier";
@@ -75,16 +77,19 @@ function Champ({ q, valeur, changer }: { q: QuestionTache; valeur: string; chang
 }
 
 export function FormulaireConfier({ d }: { d: DonneesConfier }) {
-  // L'action, protégée : un envoi coupé (connexion, délai) devient un message près des boutons, jamais une page
-  // d'erreur ; la redirection vers la mission créée passe telle quelle
+  // L'action, protégée : un envoi coupé (connexion coupée ou expirée, délai) devient un message près des boutons,
+  // jamais une page d'erreur ; la redirection vers la mission créée passe telle quelle
   const [etat, action, pending] = useActionState<EtatConfier, FormData>(async (avant, envoi) => {
     try {
       return await confierTache(avant, envoi);
     } catch (e) {
       unstable_rethrow(e);
-      return { erreur: messageEchecEnvoi(e, 0) };
+      return { erreur: await messageApresEchec(e, 0) };
     }
   }, null);
+  // La page est prête une fois chargée dans le navigateur : avant, les boutons d'envoi restent grisés (un clic ne ferait rien)
+  const [pret, setPret] = useState(false);
+  useEffect(() => setPret(true), []);
   const formulaire = useRef<HTMLFormElement>(null);
   // Après une réponse du serveur (une erreur à corriger), React remet le formulaire à zéro : la tâche cochée, les
   // réponses et la date resteraient affichées mais ne partiraient plus. La saisie est gardée (comme Nouvelle vente).
@@ -175,10 +180,17 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
     if (!e) { setEtape(i); document.getElementById("conf-haut")?.scrollIntoView({ block: "nearest" }); }
   };
   const derniere = etape === etapes.length - 1;
-  // Le message (alerte de l'écran ou erreur du serveur) est montré dans la barre des boutons, là où l'opticien regarde
+  // Le message (alerte de l'écran ou erreur du serveur) est juste au-dessus de la barre des boutons, et amené à l'écran
+  // en entier, sans passer sous cette barre collée en bas (ni sous les raccourcis du téléphone). Hors de la barre : sur
+  // téléphone, elle garderait sinon la moitié de l'écran et cacherait les champs.
   const messages = useRef<HTMLDivElement>(null);
+  const barre = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (alerte || etat?.erreur) messages.current?.scrollIntoView({ block: "nearest" });
+    const m = messages.current;
+    if (!m || !(alerte || etat?.erreur)) return;
+    const raccourcis = window.matchMedia("(max-width: 900px)").matches ? 62 : 0;
+    m.style.scrollMarginBottom = `${(barre.current?.getBoundingClientRect().height ?? 0) + raccourcis + 12}px`;
+    m.scrollIntoView({ block: "nearest" });
   }, [alerte, etat]);
 
   /** Avant l'envoi : un contrôle de l'écran, puis un champ mal rempli sur une étape cachée (date incomplète, nombre). */
@@ -376,19 +388,20 @@ export function FormulaireConfier({ d }: { d: DonneesConfier }) {
             <QuestionsAjouteesTache reglee={reglee} etape={4} valeurs={ajouts} changer={changerAjout} />
           </section>}
 
-          <div className="conf-bas">
-            {(alerte || etat?.erreur) && <div className="conf-messages" ref={messages}>
-              {alerte && <p className="error" role="alert">{alerte}</p>}
-              {etat?.erreur && !alerte && <p className="error" role="alert">{etat.erreur}</p>}
-            </div>}
+          {(alerte || etat?.erreur) && <div className="conf-messages" ref={messages}>
+            {alerte && <p className="error" role="alert">{alerte}</p>}
+            {etat?.erreur && !alerte && <p className="error" role="alert">{etat.erreur}<LienReconnexion texte={etat.erreur} /></p>}
+          </div>}
+          <div className="conf-bas" ref={barre}>
             {etape > 0 && <button type="button" className="secondary" onClick={() => aller(etape - 1)}>Retour</button>}
             {!derniere && <button type="button" onClick={() => aller(etape + 1)}>Suivant</button>}
             {derniere && <div className="conf-boutons">
-              {quand === "maintenant" && <button name="mode" value="attente" className="secondary" disabled={pending}>Enregistrer en attente</button>}
-              {d.genre === "dossier" && <button name="mode" value="preparer" className="secondary" disabled={pending}>Préparer sans envoyer</button>}
-              <button name="mode" value="confier" disabled={pending}>{pending ? "Envoi…" : "Confier à Miya"}</button>
+              {quand === "maintenant" && <button name="mode" value="attente" className="secondary" disabled={pending || !pret}>Enregistrer en attente</button>}
+              {d.genre === "dossier" && <button name="mode" value="preparer" className="secondary" disabled={pending || !pret}>Préparer sans envoyer</button>}
+              <button name="mode" value="confier" disabled={pending || !pret}>{pending ? "Envoi…" : "Confier à Miya"}</button>
             </div>}
           </div>
+          {derniere && !pret && <p className="muted" role="status">La page se prépare : les boutons seront disponibles dans un instant. Si cela dure, rechargez la page.</p>}
           {derniere && <p className="muted conf-aide-boutons">{quand === "maintenant"
             ? "« Enregistrer en attente » garde la demande sans la lancer : vous la lancez depuis « Missions de Miya »."
             : "Avec une date, « Confier à Miya » garde la mission prévue jusqu’à ce jour. Pour la garder sans date, choisissez « Maintenant » puis « Enregistrer en attente »."}

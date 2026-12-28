@@ -16,9 +16,11 @@ import {
   CHAMPS_VENTE, existantDuChoix, pagesVisibles, RUBRIQUES_VENTE, rubriqueDePage, typePieceDevine, type IdChamp, type IdPage,
 } from "@/lib/vente-formulaire";
 import {
-  envoiTropLourd, messageChampBloquant, messageDocumentsManquants, messageEchecEnvoi, messageTropLourd, poidsEnvoi, raisonChampInvalide,
-  typesPiecesEnvoyees,
+  LIMITE_ENVOI, messageChampBloquant, messageDocumentsManquants, poidsEnvoi, raisonChampInvalide, tailleEnClair, typesPiecesEnvoyees,
 } from "@/lib/envoi-formulaire";
+import { LIMITE_DOCUMENT, messageDocumentTropLourd } from "@/lib/envoi-direct";
+import { envoyerLesLourdsAPart, messageApresEchec } from "@/lib/envoi-navigateur";
+import { LienReconnexion } from "@/components/LienReconnexion";
 import { titreRubrique, type VenteReglee } from "@/lib/formulaire-vente";
 import { aCompleter, CHAMPS_CONVERSATION, nomDEnvoi, organismeDuClient, type IdLu } from "@/lib/vente-conversation";
 import { alleger, PiecesJointes } from "@/components/PiecesJointes";
@@ -74,18 +76,24 @@ function lire(form: HTMLFormElement) {
   // Réponses aux questions ajoutées par la créatrice (toutes les valeurs : un choix multiple en a plusieurs)
   const ajouts: Record<string, string[]> = {};
   let pieces = 0;
+  // Le document le plus lourd (au-delà de 20 Mo, même l'envoi à part le refuserait)
+  let plusLourd: { nom: string; taille: number; cle: string } | null = null;
   const f = new FormData(form);
   for (const [k, x] of f) {
-    if (typeof x !== "string") { if (x.size > 0) pieces++; continue; }
+    if (typeof x !== "string") {
+      if (x.size > 0) pieces++;
+      if (x.size > (plusLourd?.taille ?? 0)) plusLourd = { nom: x.name, taille: x.size, cle: k };
+      continue;
+    }
     if (k.startsWith("ajout:") && x.trim()) (ajouts[k.slice(6)] ??= []).push(x);
     if (!(k in v)) v[k] = x;
   }
   // Le type de chaque pièce déposée, rangé comme le serveur le range (« Ordonnance lunettes » compte pour « Ordonnance »,
   // y compris celle déposée dans son propre champ pour des lunettes avec lentilles)
   const typesPieces = typesPiecesEnvoyees(f);
-  // Ce que pèse l'envoi : au-delà de la limite de l'hébergeur, rien n'arriverait à Miya
+  // Ce que pèse l'envoi (au-delà de la limite de l'hébergeur, les documents les plus lourds partent à part)
   const poids = poidsEnvoi(f);
-  return { v, pieces, typesPieces, ajouts, poids };
+  return { v, pieces, typesPieces, ajouts, poids, plusLourd };
 }
 
 /** Ce qui empêche l'envoi : le message, la sous-page où le corriger, et le champ à montrer. */
@@ -119,17 +127,24 @@ function signaler(f: HTMLFormElement, el: HTMLElement | null) {
 export function FormulaireVente({ donnees, prerempli = null }: { donnees: DonneesVente; prerempli?: PreremplissageVente | null }) {
   const { idVente, departs, habitudes: h, organismes: o, apercu = false, dossier = null } = donnees;
   const reglee = useVenteReglee();
-  // L'action, protégée : un envoi refusé avant d'arriver à Miya (documents trop lourds pour l'hébergeur, connexion
-  // coupée, délai dépassé) devient un message sous les boutons, jamais une page d'erreur. La redirection d'un envoi
-  // réussi (vers la mission ou le dossier) passe telle quelle.
+  // L'action, protégée : les documents trop lourds pour l'hébergeur partent d'abord à part (un scan de 5 Mo passe) ;
+  // un envoi qui échoue avant d'arriver à Miya (connexion coupée ou expirée, délai dépassé) devient un message près
+  // des boutons, jamais une page d'erreur. La redirection d'un envoi réussi (vers la mission ou le dossier) passe telle quelle.
   const [etat, action, pending] = useActionState<EtatVente, FormData>(async (avant, envoi) => {
+    let poids = poidsEnvoi(envoi);
     try {
-      return await lancerVente(avant, envoi);
+      const pret = await envoyerLesLourdsAPart(envoi);
+      if ("erreur" in pret) return { erreur: pret.erreur };
+      poids = poidsEnvoi(pret.formulaire);
+      return await lancerVente(avant, pret.formulaire);
     } catch (e) {
       unstable_rethrow(e);
-      return { erreur: messageEchecEnvoi(e, poidsEnvoi(envoi)) };
+      return { erreur: await messageApresEchec(e, poids) };
     }
   }, null);
+  // La page est prête une fois chargée dans le navigateur : avant, les boutons restent grisés (un clic ne ferait rien)
+  const [pret, setPret] = useState(false);
+  useEffect(() => setPret(true), []);
   const form = useRef<HTMLFormElement>(null);
   // Valeurs de départ de la conversation (vides sans conversation : le formulaire d'origine)
   // « Changer de tâche » : ce que le dossier sait déjà sert de valeurs de départ, comme une conversation (sans « Lu par Miya »)
@@ -165,15 +180,18 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
   const selectPlateforme2 = useRef<HTMLSelectElement>(null);
   const [responsable, setResponsable] = useState<string>(lu.responsable_verres ?? h.responsable);
   const [transition, setTransition] = useState(lu.transition ?? "Non");
-  const [instant, setInstant] = useState<ReturnType<typeof lire>>({ v: {}, pieces: 0, typesPieces: [], ajouts: {}, poids: 0 });
+  const [instant, setInstant] = useState<ReturnType<typeof lire>>({ v: {}, pieces: 0, typesPieces: [], ajouts: {}, poids: 0, plusLourd: null });
   // Ce qui a empêché le dernier clic sur un bouton d'envoi : affiché en haut de la sous-page ouverte, ou juste
   // au-dessus des boutons dans le récapitulatif ; il disparaît dès que c'est corrigé
   const [alerte, setAlerte] = useState<{ texte: string; mode: string; bouton: string } | null>(null);
   const relire = () => { if (form.current) setInstant(lire(form.current)); };
+  // « Ordonnance lunettes » et « Ordonnance lentilles » : le nom du fichier choisi dans chaque champ (pour « Retirer »)
+  const [ordonnances, setOrdonnances] = useState<Record<string, string>>({});
   /** « Ordonnance lunettes » et « Ordonnance lentilles » : une photo est allégée comme les autres pièces. */
   async function allegerOrdonnance(e: ChangeEvent<HTMLInputElement>) {
     const champ = e.currentTarget;
     const fichier = champ.files?.[0];
+    setOrdonnances((o) => ({ ...o, [champ.name]: fichier?.name ?? "" }));
     if (fichier) {
       const leger = await alleger(fichier);
       if (leger !== fichier && champ.files?.[0] === fichier) {
@@ -182,6 +200,18 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
         champ.files = dt.files;
       }
     }
+    relire();
+  }
+  /** Un des deux champs d'ordonnance, avec « Retirer » une fois un fichier choisi. */
+  const champOrdonnance = (nom: "ordonnance_lunettes" | "ordonnance_lentilles") => <>
+    <input type="file" name={nom} accept="image/*,application/pdf" onChange={allegerOrdonnance} />
+    {ordonnances[nom] && <button type="button" className="link vente-retirer" onClick={() => retirerOrdonnance(nom)}>Retirer « {ordonnances[nom]} »</button>}
+  </>;
+  /** Retire le fichier choisi dans un des deux champs d'ordonnance (ils n'ont pas de liste de pièces). */
+  function retirerOrdonnance(nom: string) {
+    const champ = form.current?.elements.namedItem(nom);
+    if (champ instanceof HTMLInputElement) champ.value = "";
+    setOrdonnances((o) => ({ ...o, [nom]: "" }));
     relire();
   }
   useEffect(relire, [page, choix, type, couverture, responsable, plateforme, deuxieme]);
@@ -282,6 +312,8 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
     return () => window.removeEventListener("popstate", retour);
   }, []);
   const lunettes = type === "Lunettes";
+  // Les deux champs d'ordonnance disparaissent (et leurs fichiers avec) quand les lentilles sont décochées
+  useEffect(() => { if (!(lunettes && avecLentilles)) setOrdonnances({}); }, [lunettes, avecLentilles]);
   const estRA = lunettes && optique === TYPES_OPTIQUES[2];
   // Le choix tel que la créatrice l'a réglé (libellé, aide, ce qu'il demande), le même que le serveur contrôle
   const choisi = departs.find((d) => d.id === choix);
@@ -358,8 +390,8 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
   /**
    * Ce qui empêche l'envoi par ce bouton, dans l'ordre où l'opticien le corrige : la tâche choisie par Miya à confirmer,
    * un champ requis vide ou mal rempli (sur n'importe quelle sous-page), une pièce exigée par le point de départ,
-   * des documents trop lourds pour l'hébergeur. Rien : l'envoi part. Aucune règle n'est ajoutée ici : ce sont les
-   * contrôles du navigateur, du point de départ et de l'hébergeur, dits en clair au lieu d'un clic sans effet.
+   * un document de plus de 20 Mo (les autres documents lourds partent à part). Rien : l'envoi part. Aucune règle
+   * n'est ajoutée ici : ce sont les contrôles du navigateur, du point de départ et du stockage, dits en clair.
    */
   function blocage(f: HTMLFormElement, mode: string, bouton: string): Blocage | null {
     const retour = (p: IdPage) => (p === PAGE_BOUTONS ? null : nomDePage(PAGE_BOUTONS));
@@ -378,7 +410,9 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
     const etat = lire(f);
     const docs = demandes.filter((n) => n.genre === "document" && n.requis && pieceDuVente(n.nom) && !dejaLa(n.nom, etat.typesPieces)).map((n) => n.nom);
     if (docs.length) return { page: "documents.pieces", element: null, texte: messageDocumentsManquants(docs, nomDePage("documents.pieces"), bouton) };
-    if (envoiTropLourd(etat.poids)) return { page: "documents.pieces", element: null, texte: messageTropLourd(etat.poids) };
+    if (etat.plusLourd && etat.plusLourd.taille > LIMITE_DOCUMENT) {
+      return { page: "documents.pieces", element: null, texte: messageDocumentTropLourd(etat.plusLourd.nom, etat.plusLourd.taille) };
+    }
     return null;
   }
   /** Avant l'envoi : ce qui bloque est dit en clair, et la sous-page où le corriger s'ouvre, le champ encadré. */
@@ -394,14 +428,14 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
     if (b.page !== page) aller(b.page);
     const el = b.element;
     signaler(f, el);
-    // Une fois la sous-page affichée : le champ reçoit le curseur et reste visible, avec la bulle du navigateur
+    // Une fois la sous-page affichée : le champ reçoit le curseur et reste visible, sous le message (qui reste en haut de l'écran)
     setTimeout(() => {
       const cible = el ?? document.getElementById("vente-alerte");
       if (!cible) return;
       el?.focus({ preventScroll: true });
       const r = cible.getBoundingClientRect();
       if (r.top < 0 || r.bottom > window.innerHeight) cible.scrollIntoView({ block: "center" });
-      if (el && "reportValidity" in el) (el as HTMLInputElement).reportValidity();
+      // Pas de bulle du navigateur par-dessus le champ : le message en français, qui reste en haut de l'écran, dit déjà pourquoi
     }, 80);
   }
   // Une alerte affichée suit la saisie : elle change si un autre point bloque encore, et disparaît une fois tout corrigé
@@ -481,7 +515,7 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
             </div>}
             {intro && <p className="vente-aide">{intro}</p>}
           </header>
-          {alerte && page !== PAGE_BOUTONS && <p className="error vente-alerte" role="alert" id="vente-alerte">{alerte.texte}</p>}
+          {alerte && page !== PAGE_BOUTONS && <p className="error vente-alerte vente-alerte-fixe" role="alert" id="vente-alerte">{alerte.texte}</p>}
 
           {section("depart.choix", <>
             <ChampVente id="depart.choix" forme="groupe" libelle="Choisissez le point de départ">
@@ -537,7 +571,7 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
 
           {section("documents.pieces", <>
             <ChampVente id="documents.pieces" forme="groupe">
-              <PiecesJointes name="pieces" texte="Ordonnance, carte de mutuelle, devis, accord…" types={TYPES_PIECE_VENTE} deviner={devinerPiece} changer={relire} />
+              <PiecesJointes name="pieces" texte="Ordonnance, carte de mutuelle, devis, accord…" types={TYPES_PIECE_VENTE} deviner={devinerPiece} changer={relire} envoiAPart />
             </ChampVente>
             {dossier && <p className="vente-aide vente-pieces-dossier">{dossier.pieces.length
               ? <>Déjà dans le dossier ({dossier.pieces.length}) : {dossier.pieces.join(" ; ")}. Elles restent : déposez seulement les nouvelles pièces.</>
@@ -546,11 +580,14 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
               <strong>Demandé pour ce point de départ :</strong> {docsManquants.map((d) => `« ${d} »`).join(", ")}. Déposez la pièce et choisissez ce type dans la liste.
             </p>}
             {lunettes && avecLentilles && <Rangee className="champs-2">
-              <ChampVente id="documents.ordonnance_lunettes"><input type="file" name="ordonnance_lunettes" accept="image/*,application/pdf" onChange={allegerOrdonnance} /></ChampVente>
-              <ChampVente id="documents.ordonnance_lentilles"><input type="file" name="ordonnance_lentilles" accept="image/*,application/pdf" onChange={allegerOrdonnance} /></ChampVente>
+              <ChampVente id="documents.ordonnance_lunettes">{champOrdonnance("ordonnance_lunettes")}</ChampVente>
+              <ChampVente id="documents.ordonnance_lentilles">{champOrdonnance("ordonnance_lentilles")}</ChampVente>
             </Rangee>}
             {/* Toutes les pièces de la vente comptées ensemble (les deux ordonnances ci-dessus comprises) */}
-            {!alerte && envoiTropLourd(instant.poids) && <p className="error" role="alert">{messageTropLourd(instant.poids)}</p>}
+            {/* Les pièces ci-dessus ont leur propre résumé ; ici, ce que les deux champs d'ordonnance y ajoutent */}
+            {!alerte && instant.plusLourd && instant.plusLourd.taille > LIMITE_DOCUMENT && instant.plusLourd.cle !== "pieces"
+              && <p className="error" role="alert">{messageDocumentTropLourd(instant.plusLourd.nom, instant.plusLourd.taille)}</p>}
+            {lunettes && avecLentilles && instant.poids > LIMITE_ENVOI && (instant.plusLourd?.taille ?? 0) <= LIMITE_DOCUMENT && <p className="vente-aide" role="status">Avec les ordonnances, vos documents pèsent {tailleEnClair(instant.poids)} : les plus lourds partiront à part, directement dans votre espace privé. L’envoi prendra quelques secondes de plus.</p>}
             <p className="vente-aide">L’ordonnance sert à Miya puis est rangée dans les scans de votre logiciel ; elle n’est pas gardée dans Miya (5 jours au plus si elle n’a pas pu être scannée).</p>
           </>)}
 
@@ -832,7 +869,7 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
               <textarea name="notes" rows={3} maxLength={2000} placeholder="Particularités, souhaits du client…" required={requise("notes")} />
             </ChampVente>
             {ajouts("recapitulatif.lancement")}
-            {etat?.erreur && !alerte && <p ref={erreurServeur} className="error" role="alert">{etat.erreur}</p>}
+            {etat?.erreur && !alerte && <p ref={erreurServeur} className="error" role="alert">{etat.erreur}<LienReconnexion texte={etat.erreur} /></p>}
             {alerte && page === PAGE_BOUTONS && <p className="error vente-alerte" role="alert" id="vente-alerte">{alerte.texte}</p>}
             {apercu && <p className="vente-garde" role="status"><strong>Aperçu :</strong> rien n’est enregistré ni envoyé depuis cette page.</p>}
             <ChampVente id="lancement.mode" forme="groupe">
@@ -845,22 +882,23 @@ export function FormulaireVente({ donnees, prerempli = null }: { donnees: Donnee
               </div>}
               <div className="vente-boutons">
                 <div className="vente-bouton">
-                  <button type="submit" name="mode" value="brouillon" className="btn secondaire" disabled={pending || apercu} onClick={verifier}>Enregistrer en brouillon</button>
+                  <button type="submit" name="mode" value="brouillon" className="btn secondaire" disabled={!pret || pending || apercu} onClick={verifier}>Enregistrer en brouillon</button>
                   <small>{dossier ? "Le dossier est mis à jour, rien n’est lancé." : "Le dossier est créé, rien n’est lancé."}</small>
                 </div>
                 <div className="vente-bouton">
-                  <button type="submit" name="mode" value="preparer" className="btn secondaire" disabled={pending || apercu} onClick={verifier}>Préparer sans envoyer</button>
+                  <button type="submit" name="mode" value="preparer" className="btn secondaire" disabled={!pret || pending || apercu} onClick={verifier}>Préparer sans envoyer</button>
                   <small>Miya prépare tout, sans transmission, commande ni facture.</small>
                 </div>
                 <div className="vente-bouton">
-                  <button type="submit" name="mode" value="confier" className="btn primaire" disabled={pending || apercu} onClick={verifier}>Confier à Miya</button>
+                  <button type="submit" name="mode" value="confier" className="btn primaire" disabled={!pret || pending || apercu} onClick={verifier}>Confier à Miya</button>
                   <small>Miya lance la mission, dans les limites de vos autorisations.</small>
                 </div>
                 <div className="vente-bouton">
-                  <button type="submit" name="mode" value="confier_suivant" className="btn primaire" disabled={pending || apercu} onClick={verifier}>Confier à Miya et créer le dossier suivant</button>
+                  <button type="submit" name="mode" value="confier_suivant" className="btn primaire" disabled={!pret || pending || apercu} onClick={verifier}>Confier à Miya et créer le dossier suivant</button>
                   <small>Puis un formulaire vierge : seules les habitudes du magasin sont reprises.</small>
                 </div>
               </div>
+              {!pret && !apercu && <p className="vente-aide" role="status">La page se prépare : les boutons seront disponibles dans un instant. Si cela dure, rechargez la page.</p>}
               {pending && <p className="vente-aide" role="status"><LoaderCircle {...I} className="vente-spinner" /> {dossier ? "Mise à jour du dossier en cours…" : "Création du dossier en cours…"}</p>}
             </ChampVente>
           </>, false)}

@@ -224,3 +224,8 @@ main .vente-conv { gap: 16px; }
 .vente-confirmer p { margin: 0; }
 .vente-confirmer .case { font-weight: 600; }
 .vente-lot [data-a-corriger] { outline: 2px solid var(--err); outline-offset: 2px; }
+/* Le message reste en haut de l'écran pendant qu'on fait défiler la sous-page jusqu'au champ encadré (sous la barre du haut) */
+.vente-ecran-form .vente-alerte-fixe { position: sticky; top: 72px; z-index: 6; box-shadow: var(--shadow-lg); }
+@media (max-width: 900px) { .vente-ecran-form .vente-alerte-fixe { top: 64px; } }
+/* « Retirer » sous les champs « Ordonnance lunettes » et « Ordonnance lentilles » */
+.vente-retirer { align-self: flex-start; min-height: 0; padding: 0; font-size: 14px; }

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  envoiTropLourd, LIMITE_ENVOI, MESSAGE_ENVOI_INTERROMPU, MESSAGE_REFUSE_TROP_LOURD, messageChampBloquant, messageDocumentsManquants,
+  envoiTropLourd, LIMITE_ENVOI, MESSAGE_ENVOI_INTERROMPU, MESSAGE_REFUSE_TROP_LOURD, MESSAGE_SESSION_EXPIREE, messageChampBloquant, messageDocumentsManquants,
   messageEchecEnvoi, messageTropLourd, poidsEnvoi, raisonChampInvalide, tailleEnClair, typesPiecesEnvoyees,
 } from "../lib/envoi-formulaire";
 
@@ -45,7 +45,7 @@ test("documents trop lourds : le poids, rien n'est parti, et quoi faire", () => 
   assert.match(m, /6,1 Mo/);
   assert.match(m, /4,0 Mo au plus/);
   assert.match(m, /Rien n’a été envoyé/);
-  assert.match(m, /depuis le dossier/);
+  assert.match(m, /depuis le dossier, onglet « Documents »/);
 });
 
 test("échec de l'envoi : refus de l'hébergeur, réponse inattendue, coupure", () => {
@@ -58,7 +58,11 @@ test("échec de l'envoi : refus de l'hébergeur, réponse inattendue, coupure", 
   assert.equal(messageEchecEnvoi(new TypeError("Failed to fetch"), 1000), MESSAGE_ENVOI_INTERROMPU);
   assert.equal(messageEchecEnvoi(undefined, 0), MESSAGE_ENVOI_INTERROMPU);
   // Jamais d'anglais ni de jargon dans ce que voit l'opticien
-  for (const m of [MESSAGE_ENVOI_INTERROMPU, MESSAGE_REFUSE_TROP_LOURD]) assert.doesNotMatch(m, /error|server|fetch|413/i);
+  for (const m of [MESSAGE_ENVOI_INTERROMPU, MESSAGE_REFUSE_TROP_LOURD, MESSAGE_SESSION_EXPIREE]) assert.doesNotMatch(m, /error|server|fetch|413|session/i);
+  // Connexion expirée : le message dit de se reconnecter sans quitter la page (un nouveau clic seul échouerait pareil)
+  assert.match(MESSAGE_SESSION_EXPIREE, /a expiré/);
+  assert.match(MESSAGE_SESSION_EXPIREE, /Votre saisie est gardée/);
+  assert.match(MESSAGE_SESSION_EXPIREE, /« Se reconnecter »/);
 });
 
 test("raison d'un champ qui bloque : en clair, le message de l'écran d'abord", () => {
@@ -133,7 +137,7 @@ test("code : un échec d'envoi devient un message, jamais un écran planté ; la
   const lire = (f: string) => readFileSync(join(process.cwd(), f), "utf8");
   for (const f of ["app/espace/vente/FormulaireVente.tsx", "app/espace/confier/FormulaireConfier.tsx"]) {
     const src = lire(f);
-    assert.match(src, /catch \(e\) \{\s*unstable_rethrow\(e\);\s*return \{ erreur: messageEchecEnvoi\(e, /, f);
+    assert.match(src, /catch \(e\) \{\s*unstable_rethrow\(e\);\s*return \{ erreur: await messageApresEchec\(e, /, f);
     // La saisie reste après une réponse du serveur (React vide le formulaire après chaque action)
     assert.match(src, /addEventListener\("reset", \w+, true\)/, f);
   }
@@ -142,7 +146,7 @@ test("code : un échec d'envoi devient un message, jamais un écran planté ; la
   // Une étape cachée ne bloque plus l'envoi en silence : le formulaire montre lui-même le champ à corriger
   assert.match(lire("app/espace/confier/FormulaireConfier.tsx"), /className="conf-form"[^>]*noValidate[\s\S]{0,400}onSubmit=\{avantEnvoi\}/);
   // Plusieurs dossiers : les boutons ne sont plus grisés faute de ligne prête, le clic dit ce qui manque
-  assert.match(lire("app/espace/vente/PlusieursDossiers.tsx"), /disabled=\{!!enCours \|\| apercu\} onClick=\{\(\) => cliquer\(m\.id\)\}/);
+  assert.match(lire("app/espace/vente/PlusieursDossiers.tsx"), /disabled=\{!!enCours \|\| apercu \|\| !pret\} onClick=\{\(\) => cliquer\(m\.id\)\}/);
   // Un écran qui s'interrompt malgré tout s'explique en français
   assert.match(lire("app/espace/error.tsx"), /Cet écran s’est interrompu/);
 });
