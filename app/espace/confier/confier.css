@@ -95,3 +95,7 @@ fieldset.conf-groupe > .conf-phrase { clear: both; font-size: 13px; line-height:
    de tâches ; sur mobile, juste au-dessus de la barre de raccourcis */
 .conf-bas { position: sticky; bottom: 0; z-index: 5; background: var(--card); padding: 8px 0; }
 @media (max-width: 900px) { .conf-bas { bottom: calc(62px + env(safe-area-inset-bottom)); } }
+
+/* Ce qui empêche l'envoi (écran ou serveur) : dans la barre des boutons, toujours visible au moment du clic */
+.conf-messages { flex: 1 1 100%; display: grid; gap: 8px; min-width: 0; }
+.conf-messages p { margin: 0; }
