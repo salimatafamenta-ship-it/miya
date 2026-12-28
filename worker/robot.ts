@@ -136,15 +136,19 @@ import { navigateurProcedure, observerGesteProcedure } from "../lib/procedures/p
 import { COMPTE_PILOTE_FICTIF, origineFictive, piloteFictif } from "../lib/procedures/pilote";
 import { controleReprise, dejaAppliquee, estActionSensible, memoriserReprise, type ActionSensible, type Reprise } from "../lib/ia/reprise";
 import {
-  arretAForcer, ecrireMiseDeCote, JOURNAL_ARRET, miseDeCote, motifArret, RAISON_ARRET_A_VERIFIER, relancerPausesDuPoste,
+  arretAForcer, ecrireMiseDeCote, JOURNAL_ARRET, miseDeCote, motifArret, pauseAuBoutDesEtapes, RAISON_ARRET_A_VERIFIER, relancerPausesDuPoste,
   repriseDepuisLaMission, STATUTS_EN_TRAVAIL, type MotifArret,
 } from "../lib/robot-arret";
 import { resultatSansMarquePause } from "../lib/mission-pause";
+import { finAuBoutDesEtapes, JOURNAL_PAUSE_ETAPES, MAX_ETAPES_PAR_EXECUTION, noteDePauseEtapes, REPRISE_PAUSE_ETAPES, tacheDePauseEtapes } from "../lib/robot-etapes";
 
 const MODELE = "claude-opus-5-5";
 const LARGEUR = 1280;
 const HAUTEUR = 800;
-const MAX_TOURS = 80;
+// Nombre maximal d'étapes (tours de Miya) d'une exécution, le même pour toutes les missions (dossier PEC complet
+// compris) : arrivée au bout sans avoir fini, Miya se met en pause et l'opticien la fait continuer avec « Reprendre »
+// (lib/robot-etapes.ts)
+const MAX_TOURS = MAX_ETAPES_PAR_EXECUTION;
 const PAUSE_MS = 3_000; // les missions démarrent dans les 3 secondes
 // ---------------------------------------------------------------------------
 // Robot Miya (installé chez le magasin) : jumelé par un code, il ne détient qu'un jeton.
@@ -2741,7 +2745,7 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
     const tools = [{ type: "computer_toolset_20260801" },
       ...OUTILS_ROBOT.filter((o) => (!createur || o.name !== "signaler_blocage_technique") && (o.name !== "noter_dossier" || !!ficheDossier))] as unknown as Anthropic.ToolUnion[];
 
-    const maxTours = m.type === "dossier_pec_complet" ? 160 : MAX_TOURS;
+    const maxTours = MAX_TOURS;
     let pause: BudgetAtteint | null = null;
     let prefixe = 0;   // entrée du tour précédent, relue depuis le cache (estimation seulement)
     let toursFaits = 0;
@@ -3753,6 +3757,45 @@ ${reglagesPourRobot(parametresMagasin, reglagesDeBase)}${reglesMutuelles ? `\n\n
         succes: true, resume: `Préparé${reste ? ` : ${reste} reste à faire par vous` : ""}.${finIA?.resume ? ` ${finIA.resume}` : ""}` };
     }
     const statut = arrete ? "annulee" : finRetenue ? (finRetenue.succes ? "terminee" : "echec") : humain ? "besoin_humain" : "echec";
+    // Toutes les étapes faites sans rien d'autre (ni fin, ni question, ni validation, ni document manquant, ni arrêt, ni
+    // pause, ni budget, ni réponse coupée) : la mission n'a pas échoué. Elle se met en pause avec ce qui est déjà fait,
+    // comme une pause de la page (lib/robot-etapes.ts), attend « Reprendre » et ne repart jamais d'elle-même. Ni tâche ni
+    // note d'échec ; les garde-fous des envois restent ceux d'avant (« Envoi à vérifier » après un geste qui engage).
+    if (finAuBoutDesEtapes({
+      // Chaque tour de la boucle qui va jusqu'à Miya compte une étape (toursFaits) : toutes faites, la limite est atteinte
+      limiteAtteinte: toursFaits >= maxTours, statut, fin: !!finRetenue, humain: !!humain, manquant: !!manquant, aValider: !!aValider,
+      question: !!questionLiberee, arretGarde, arrete, arretPoint: !!arretPoint, pauseBudget: !!pause, sortieTronquee,
+    })) {
+      // La mission reprendra sur cet écran (comme après une pause de la page)
+      garderLOnglet = true;
+      journal.push({ t: new Date().toISOString(), texte: JOURNAL_PAUSE_ETAPES });
+      const repriseEtapes = memoriserReprise(REPRISE_PAUSE_ETAPES, {
+        journal, telecharges, consignes: [...(reprise?.consignes ?? []), ...consignes],
+        sensibles: [...(reprise?.sensibles ?? []), ...sensibles], tours: (reprise?.tours ?? 0) + toursFaits,
+        gestes: gestesReprise, du_logiciel: duLogiciel,
+      });
+      const maintenant = new Date().toISOString();
+      // Le même état d'envoi que la fin « en échec » d'avant : « Envoi à vérifier » si un geste qui engage a été fait
+      const envoi = etatEnvoiApres({ prepare: false, tente: gestesEngages.length > 0, preuve: null });
+      // Apprendre en faisant : les gestes notés sont gardés le temps de la pause, comme pour une pause de la page.
+      // Écrite seulement si la mission est encore en travail (jamais une mission arrêtée par l'opticien entre-temps)
+      const ecrit = await ecrireMiseDeCote(db, m, pauseAuBoutDesEtapes(
+        { ...donnees, ...(etapesApprises.length ? { etapes_apprises: etapesApprises } : {}) }, repriseEtapes, maintenant, { mesures, envoi },
+      ), journal, capture, maintenant);
+      // Un geste d'envoi a été fait : la demande passe « Envoi à vérifier », comme avant
+      await marquerEnvoiIncertain(m, gestesEngages).catch(console.error);
+      if (!ecrit) return;
+      console.log(`Mission ${m.id} en pause : ${maxTours} étapes faites sans finir (${ecrit}).`);
+      const aReprendre = tacheDePauseEtapes(m.titre);
+      await tache(m, aReprendre.titre, aReprendre.detail);
+      await noter(m, noteDePauseEtapes(m.titre));
+      // « Jamais Miya » : l'opticien est prévenu de l'étape qu'il garde, comme avant
+      for (const r of aVous) {
+        await tache(m, `À vous : ${libelleOperation(r.verdict.operation ?? "")}`, messagePourOpticien(r.verdict, r.libelle, r.site));
+      }
+      await suivreEtape(m);
+      return;
+    }
     // « Préparer sans envoyer » : la mission attend « C'est bon, envoyer » de l'opticien, qui la relance sur cet écran
     if (prepare && sansEnvoi && statut === "terminee") garderLOnglet = true;
     // Preuve de dépôt : numéro rendu par le site, document téléchargé sur le site, ou écran de confirmation capturé

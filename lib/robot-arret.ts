@@ -9,6 +9,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { memoriserReprise, type Reprise } from "./ia/reprise";
 import { RAISON_PAUSE_REPLI, resultatSansMarquePause, STATUT_EN_PAUSE } from "./mission-pause";
 import { regleesDesMissions, type MissionDeListe } from "./missions-reglees";
+import { PAUSE_ETAPES, RAISON_PAUSE_ETAPES } from "./robot-etapes";
 
 export type MotifArret = "redemarrage" | "pause" | "pause_poste";
 
@@ -81,12 +82,31 @@ export function miseDeCote(
 }
 
 /**
+ * Miya a fait toutes les étapes de son exécution sans finir (lib/robot-etapes.ts) : la mission est mise en pause comme
+ * une pause de la page (« en_pause », mémoire de reprise gardée, « Reprendre » la fait continuer), notée « etapes »
+ * (donnees.pause_par, resultat.pause) : ce n'est pas l'opticien qui l'a mise en pause, et elle ne repart jamais d'elle-même
+ * (seule une pause du poste le fait, aRelancerParLePoste). `envoi` : l'état d'envoi que la fin de mission aurait écrit
+ * (« Envoi à vérifier » après un geste qui engage), gardé tel quel pour ne jamais refaire un envoi incertain.
+ */
+export function pauseAuBoutDesEtapes(
+  donnees: unknown, reprise: Reprise, maintenant: string, o: { mesures?: unknown; envoi?: string | null } = {},
+): MiseDeCote {
+  return {
+    statut: STATUT_EN_PAUSE,
+    donnees: { ...donneesSansPause(donnees), reprise, pause_par: PAUSE_ETAPES, pause_le: maintenant },
+    resultat: { raison: RAISON_PAUSE_ETAPES, pause: PAUSE_ETAPES, ...(o.envoi ? { etat_envoi: o.envoi } : {}), ...(o.mesures ? { mesures: o.mesures } : {}) },
+  };
+}
+
+/**
  * La base refuse encore « en_pause » (migration pas encore appliquée) : repli sûr sur « besoin_humain », que le site
- * sait déjà reprendre (« Reprendre »). La reprise et la marque de pause sont gardées : rien n'est perdu ni refait.
+ * sait déjà reprendre (« Reprendre »). La reprise et la marque de pause sont gardées : rien n'est perdu ni refait. Une
+ * pause au bout des étapes garde sa raison (ce n'est pas une pause « par vous »).
  */
 export function repliSansEnPause(maj: MiseDeCote): MiseDeCote {
   if (maj.statut !== STATUT_EN_PAUSE) return maj;
-  return { ...maj, statut: "besoin_humain", resultat: { ...maj.resultat, raison: RAISON_PAUSE_REPLI } };
+  const raison = maj.resultat.pause === PAUSE_ETAPES ? RAISON_PAUSE_ETAPES : RAISON_PAUSE_REPLI;
+  return { ...maj, statut: "besoin_humain", resultat: { ...maj.resultat, raison } };
 }
 
 /** Refus de la contrainte des statuts (Postgres « check_violation ») : le seul cas où le robot se replie. */
